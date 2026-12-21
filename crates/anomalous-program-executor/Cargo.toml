@@ -20,6 +20,11 @@ native_sidebar_preferences = [
     "anomalous-program-flow/native_sidebar_preferences",
     "anomalous-program-manifest/native_sidebar_preferences",
 ]
+native_conversation_preferences = [
+    "native_desktop_preferences",
+    "anomalous-program-flow/native_conversation_preferences",
+    "anomalous-program-manifest/native_conversation_preferences",
+]
 
 [[example]]
 name = "program_conformance_probe"

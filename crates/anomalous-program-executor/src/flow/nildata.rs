@@ -135,7 +135,7 @@ pub(super) struct arguments<'a> {
     pub(super) desktop: bool,
     #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     pub(super) sidebar: bool,
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
     pub(super) conversation: bool,
 }
 
@@ -255,7 +255,7 @@ impl workspace {
         let numeric_text = arguments.desktop;
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         let numeric_text = numeric_text || arguments.sidebar;
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
         if arguments.conversation {
             // Loading reads the snapshot as a whole. The release constructs
             // an integer fallback for revision, but never edits the document.
@@ -265,9 +265,9 @@ impl workspace {
                 _ => return Err(error::nildata_operation.into()),
             }
         }
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
         let numeric_text = numeric_text || arguments.conversation;
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
         let serialized_text = serialized_text || arguments.conversation;
         match operation.bytes(&self.input) {
             b"null" => return Ok(reply::literal(b"null")),
@@ -394,7 +394,11 @@ impl workspace {
         }
     }
 
-    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    #[cfg(any(
+        not(target_os = "none"),
+        feature = "native_setup_completion",
+        feature = "native_conversation_preferences"
+    ))]
     fn construct(&mut self, argument: span, flag: bool) -> Result<reply, failure> {
         json::parser::parse_at(
             &mut self.input[..argument.end],
@@ -845,7 +849,7 @@ mod tests {
             desktop: false,
             #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             sidebar: false,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
             conversation: false,
         };
 
@@ -893,7 +897,7 @@ mod tests {
             desktop: false,
             #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             sidebar: false,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
             conversation: false,
         };
         let first = requests
@@ -938,7 +942,7 @@ mod tests {
             desktop: false,
             #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             sidebar: false,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
             conversation: false,
         };
 
@@ -985,7 +989,7 @@ mod tests {
             boolean: false,
             desktop: true,
             sidebar: false,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
             conversation: false,
         }
     }
@@ -1345,7 +1349,7 @@ mod tests {
                 desktop: false,
                 #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
                 sidebar: false,
-                #[cfg(not(target_os = "none"))]
+                #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
                 conversation: false,
             };
             let reply = requests
@@ -1378,7 +1382,10 @@ mod tests {
                             feature = "native_sidebar_preferences"
                         ))]
                         sidebar: false,
-                        #[cfg(not(target_os = "none"))]
+                        #[cfg(any(
+                            not(target_os = "none"),
+                            feature = "native_conversation_preferences"
+                        ))]
                         conversation: false,
                     },
                     &mut text,

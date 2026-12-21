@@ -13,21 +13,50 @@ use anomalous_program_executor::{
     },
     service_error,
 };
-use anomalous_program_flow::{error as admission_error, preference_kind, validation_workspace};
+use anomalous_program_flow::{error as admission_error, validation_workspace};
 use core::{cell::Cell, mem::MaybeUninit};
 
 mod transport;
 
 // Select admission and the object scope together at build time. No request
 // field can switch the profile or increase the package reservation.
-#[cfg(not(feature = "sidebar-probe"))]
-use anomalous_program_flow::preference_response::desktop as profile;
-#[cfg(feature = "sidebar-probe")]
-use anomalous_program_flow::preference_response::sidebar as profile;
-#[cfg(not(feature = "sidebar-probe"))]
-const preference: preference_kind = preference_kind::desktop;
-#[cfg(feature = "sidebar-probe")]
-const preference: preference_kind = preference_kind::sidebar;
+#[cfg(all(
+    feature = "sidebar-probe",
+    feature = "conversation-probe",
+    not(feature = "conversation-shared-probe")
+))]
+compile_error!("select one preference probe or use conversation-shared-probe");
+
+#[cfg(feature = "conversation-probe")]
+use anomalous_program_flow::{
+    preference_kind::conversation as preference, preference_response::conversation as profile,
+};
+#[cfg(not(any(feature = "sidebar-probe", feature = "conversation-probe")))]
+use anomalous_program_flow::{
+    preference_kind::desktop as preference, preference_response::desktop as profile,
+};
+#[cfg(all(feature = "sidebar-probe", not(feature = "conversation-probe")))]
+use anomalous_program_flow::{
+    preference_kind::sidebar as preference, preference_response::sidebar as profile,
+};
+
+#[cfg(feature = "conversation-probe")]
+use flow::{
+    execute_with_extended_preference_state as execute_selected,
+    maximum_conversation_output_bytes as output_ceiling,
+};
+#[cfg(not(feature = "conversation-probe"))]
+use flow::{
+    execute_with_preference_state as execute_selected,
+    maximum_preference_output_bytes as output_ceiling,
+};
+
+// The shared build measures the largest existing reservation with sidebar
+// support linked in. It still accepts only conversation-sized packages.
+#[cfg(feature = "conversation-shared-probe")]
+use anomalous_program_flow::preference_response::desktop::maximum_image_bytes as package_capacity;
+#[cfg(not(feature = "conversation-shared-probe"))]
+use profile::maximum_image_bytes as package_capacity;
 
 const page: usize = 4096;
 const report_bytes: usize = 40;
@@ -40,7 +69,7 @@ const refused: u32 = u32::MAX - 1;
 struct buffers<'a> {
     reply: [u8; page],
     snapshot: [u8; page],
-    package: [u8; profile::maximum_image_bytes],
+    package: [u8; package_capacity],
     validation: MaybeUninit<validation_workspace<'a>>,
     execution: MaybeUninit<execution_workspace<'a>>,
 }
@@ -49,7 +78,8 @@ const _: () = {
     assert!(size_of::<buffers<'_>>() <= 320 * page);
     assert!(align_of::<buffers<'_>>() <= page);
     assert!(flow::maximum_preference_state_bytes == page);
-    assert!(report_bytes + flow::maximum_preference_output_bytes <= page);
+    assert!(profile::maximum_image_bytes <= package_capacity);
+    assert!(report_bytes + output_ceiling <= page);
 };
 
 #[inline(never)]
@@ -112,7 +142,7 @@ impl console_sink for reply<'_> {
             || request.sequence() != 1
             || request.edition_identity() != self.identity
             || bytes.is_empty()
-            || bytes.len() > flow::maximum_preference_output_bytes
+            || bytes.len() > output_ceiling
         {
             return Err(service_error::refused);
         }
@@ -131,7 +161,7 @@ extern "C" fn probe_run<'a>(storage: &'a mut buffers<'a>) {
     transport::read_exact(&mut request);
     let field = |at| u32::from_le_bytes(request[at..at + 4].try_into().unwrap());
     let length = field(0) as usize;
-    if length == 0 {
+    if length == 0 || length > profile::maximum_image_bytes {
         transport::exit(2);
     }
     let state = field(4);
@@ -201,13 +231,15 @@ extern "C" fn probe_run<'a>(storage: &'a mut buffers<'a>) {
         identity,
     };
     let workspace = initialize_execution(&mut storage.execution);
-    let result =
-        flow::execute_with_preference_state(&admitted, budget, workspace, &mut sink, &mut provider);
+    let result = execute_selected(&admitted, budget, workspace, &mut sink, &mut provider);
     let status = match result.outcome {
         Ok(0) => 0,
-        // Preserve the sidebar witness's document and project rejections.
-        #[cfg(feature = "sidebar-probe")]
-        Ok(code @ 42..=44) => code as u32,
+        // Both queries distinguish malformed and invalid documents.
+        // Only the sidebar witness also rejects invalid projects.
+        #[cfg(any(feature = "sidebar-probe", feature = "conversation-probe"))]
+        Ok(code @ 42..=43) => code as u32,
+        #[cfg(all(feature = "sidebar-probe", not(feature = "conversation-probe")))]
+        Ok(44) => 44,
         Err(error::output_limit) => 1,
         Err(error::instruction_limit) => 2,
         Err(error::service) => 3,

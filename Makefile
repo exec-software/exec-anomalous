@@ -5,7 +5,7 @@
 .PHONY: native-renderer-desktop-inspect native-renderer-desktop-image native-renderer-desktop-smoke
 .PHONY: native-renderer-sidebar-inspect native-renderer-sidebar-image native-renderer-sidebar-smoke native-renderer-replies-smoke
 .PHONY: native-setup-bridge-inspect native-setup-bridge-image native-setup-bridge-smoke
-.PHONY: conversation-preferences-proof
+.PHONY: conversation-preferences-proof conversation-preferences-freestanding-proof
 .PHONY: sidebar-preferences-proof sidebar-preferences-freestanding-proof
 .PHONY: setup-completion-proof desktop-preferences-proof desktop-preferences-freestanding-proof
 .PHONY: native-execution-inspect native-execution-image native-execution-smoke
@@ -236,6 +236,9 @@ native-setup-bridge-smoke:
 
 conversation-preferences-proof:
 	cargo xtask conversation-preferences-proof
+
+conversation-preferences-freestanding-proof:
+	cargo xtask conversation-preferences-freestanding-proof
 
 sidebar-preferences-proof:
 	cargo xtask sidebar-preferences-proof
@@ -704,6 +707,10 @@ check:
 	cargo clippy --package anomalous-program-flow --target x86_64-unknown-none --features native_sidebar_preferences -- -D warnings
 	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none --features native_sidebar_preferences -- -D warnings
 	cargo clippy --package desktop-preferences-probe --target x86_64-unknown-none --features sidebar-probe -- -D warnings
+	cargo clippy --package anomalous-program-flow --target x86_64-unknown-none --features native_conversation_preferences -- -D warnings
+	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none --features native_conversation_preferences -- -D warnings
+	cargo clippy --package desktop-preferences-probe --target x86_64-unknown-none --features conversation-probe -- -D warnings
+	cargo clippy --package desktop-preferences-probe --target x86_64-unknown-none --features conversation-shared-probe -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_preferences_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_desktop_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_sidebar_test -- -D warnings

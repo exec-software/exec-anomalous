@@ -169,13 +169,13 @@ impl mode {
         matches!(self, Self::preference(super::preference_kind::sidebar))
     }
 
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
     const fn conversation(self) -> bool {
         matches!(self, Self::preference(super::preference_kind::conversation))
     }
 
     const fn aliases(self) -> usize {
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
         if self.conversation() {
             return super::preference_response::conversation::aliases;
         }
@@ -189,7 +189,7 @@ impl mode {
     const fn wrappers(self) -> usize {
         match self {
             Self::response => 2,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
             Self::preference(super::preference_kind::conversation) => {
                 super::preference_response::conversation::wrapper_slots
             }
@@ -288,7 +288,7 @@ impl metadata {
                 write_annotation if matches!(mode, mode::completion) => {
                     (3, write_header, write_body)
                 }
-                #[cfg(not(target_os = "none"))]
+                #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
                 super::preference_response::conversation::state_annotation
                     if mode.conversation() =>
                 {
@@ -298,7 +298,7 @@ impl metadata {
                         super::preference_response::conversation::state_body,
                     )
                 }
-                #[cfg(not(target_os = "none"))]
+                #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
                 _ if mode.conversation() => {
                     let header = lines.clone().nth(1).ok_or(error::syntax)?.1.trim();
                     super::preference_response::conversation::wrapper(line, header)
@@ -355,7 +355,7 @@ impl metadata {
             }
         }
 
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
         if mode.conversation() && aliases[..mode.aliases()].iter().any(Option::is_none) {
             return Err(error::syntax);
         }

@@ -13,6 +13,7 @@ default = []
 execution_view = []
 native_desktop_preferences = []
 native_sidebar_preferences = ["native_desktop_preferences"]
+native_conversation_preferences = ["native_desktop_preferences"]
 
 [dependencies]
 sha2 = { version = "=0.10.9", default-features = false, features = ["force-soft"] }

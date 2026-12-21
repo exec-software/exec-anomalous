@@ -18,7 +18,7 @@ pub enum preference_kind {
     desktop,
     #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     sidebar,
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
     conversation,
 }
 
@@ -30,7 +30,7 @@ impl preference_kind {
             Self::desktop => authority::desktop_state_read,
             #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             Self::sidebar => authority::sidebar_state_read,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
             Self::conversation => authority::conversation_state_read,
         }
     }
@@ -331,8 +331,8 @@ pub mod sidebar {
     }
 }
 
-/// Host admission for the read-only Antimatter conversation snapshot query.
-#[cfg(not(target_os = "none"))]
+/// Admission for the read-only Antimatter conversation snapshot query.
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
 pub mod conversation {
     use super::{desktop, preference_kind};
     use crate::{
