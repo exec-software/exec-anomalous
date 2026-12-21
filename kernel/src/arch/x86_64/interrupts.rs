@@ -917,6 +917,15 @@ pub fn with_external_interrupts_disabled<T>(operation: impl FnOnce() -> T) -> Op
 /// a fresh source generation with sequence zero before unmasking delivery.
 /// Terminal event-identity exhaustion is never rearmed.
 pub fn rearm_keyboard_input_after_loss() -> Option<u32> {
+    let generation = reset_keyboard_transport()?;
+    input_available.store(true, Ordering::Release);
+    unmask_keyboard_line();
+    Some(generation)
+}
+
+/// Reset the transport and decoder without changing IRQ ownership. The
+/// polled renderer must keep IRQ1 masked even after a successful reset.
+fn reset_keyboard_transport() -> Option<u32> {
     if interrupts_enabled()
         || initialization.load(Ordering::Acquire) != initialization_ready
         || input_available.load(Ordering::Acquire)
@@ -947,8 +956,6 @@ pub fn rearm_keyboard_input_after_loss() -> Option<u32> {
         ps2_rearm_status::ready(generation) => {
             reset_empty_keyboard_streak(&empty_keyboard_streak);
             ps2_configured.store(true, Ordering::Release);
-            input_available.store(true, Ordering::Release);
-            unmask_keyboard_line();
             Some(generation)
         }
         ps2_rearm_status::pending_delivery => None,
@@ -1800,6 +1807,16 @@ fn handle_keyboard_interrupt() {
     }
 
     drain_keyboard();
+}
+
+#[cfg(all(feature = "native_renderer_baseline_test", not(test)))]
+pub(super) fn rearm_renderer_keyboard() -> bool {
+    reset_keyboard_transport().is_some()
+}
+
+#[cfg(all(feature = "native_renderer_baseline_test", not(test)))]
+pub(super) fn renderer_keyboard_configured() -> bool {
+    ps2_configured.load(Ordering::Acquire)
 }
 
 /// A renderer session waits for the next request on the bootstrap root with

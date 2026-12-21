@@ -15,13 +15,17 @@ pub(super) enum mode {
     saving,
     saved,
     retry,
+    interrupted,
     exhausted,
     refused,
 }
 
 impl mode {
     pub(super) fn typing(self) -> bool {
-        matches!(self, Self::editing | Self::full | Self::retry)
+        matches!(
+            self,
+            Self::editing | Self::full | Self::retry | Self::interrupted
+        )
     }
 }
 

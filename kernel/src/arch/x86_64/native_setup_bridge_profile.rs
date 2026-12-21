@@ -988,6 +988,15 @@ impl controller {
         let can_run = can_run
             && (method != renderer_bridge::edit_draft
                 || self.context.proposal.local_draft(&mut self.window));
+        // A terminal keyboard failure cannot be fixed by another request.
+        // Distinguish it from an editable refusal without returning text.
+        #[cfg(feature = "native_renderer_baseline_test")]
+        let status = if method == renderer_bridge::edit_draft && self.window.keyboard_unavailable()
+        {
+            wire_status::unsupported
+        } else {
+            status
+        };
         emit_ready(serial, self.initial, method, id, status, can_run);
         let records = can_run.then(|| self.run_query(route));
         if !in_session {

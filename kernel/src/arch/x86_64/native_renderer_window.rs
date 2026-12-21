@@ -72,10 +72,14 @@ impl presenter {
             view,
             scroll: 0,
             end: 0,
-            input_lost: false,
+            input_lost: !interrupts::renderer_keyboard_configured(),
             editor: editor::new(),
             keys: bootstrap_keymap::new(),
         }
+    }
+
+    pub(super) fn keyboard_unavailable(&self) -> bool {
+        self.input_lost
     }
 
     pub(super) fn poll(&mut self) {
@@ -91,9 +95,7 @@ impl presenter {
             Some(physical_input_delivery::transition(record)) => self.key(*record.payload(), armed),
             Some(physical_input_delivery::loss(_)) => {
                 self.keys.reset_after_loss();
-                self.editor.reset(mode::reader);
-                self.input_lost = true;
-                self.paint(false);
+                self.after_input_loss(interrupts::rearm_renderer_keyboard());
                 false
             }
             None => false,
@@ -106,7 +108,10 @@ impl presenter {
         if self.input_lost || self.view.titles().next().is_none() {
             return None;
         }
-        if !matches!(self.editor.mode, mode::saved | mode::retry) {
+        if !matches!(
+            self.editor.mode,
+            mode::saved | mode::retry | mode::interrupted
+        ) {
             self.editor.reset(mode::ready);
             self.paint(false);
         }
@@ -121,9 +126,19 @@ impl presenter {
 }
 
 impl window<'_> {
+    fn after_input_loss(&mut self, rearmed: bool) {
+        self.input_lost = !rearmed;
+        // An incomplete keystroke must never become a successful save.
+        // Preserve the visible text, caret and any stricter overflow guard.
+        if matches!(self.editor.mode, mode::editing | mode::retry) {
+            self.editor.mode = mode::interrupted;
+        }
+        self.paint(false);
+    }
+
     fn key(&mut self, edge: physical_key_transition, armed: bool) -> bool {
         let mapped = self.keys.map(edge);
-        if edge.state() != key_state::pressed {
+        if self.input_lost || edge.state() != key_state::pressed {
             return false;
         }
         let extended = edge.key().is_extended();
@@ -134,7 +149,7 @@ impl window<'_> {
             return false;
         }
         if self.editor.mode.typing() {
-            let retrying = self.editor.mode == mode::retry;
+            let retrying = matches!(self.editor.mode, mode::retry | mode::interrupted);
             let select_all = code == 0x1e && self.keys.control_only();
             match self.editor.press(extended, code, select_all, mapped) {
                 action::ignore => return false,
@@ -408,6 +423,7 @@ impl canvas<'_> {
         let label = match edit.mode {
             mode::full => "Draft full  -  delete text or cancel",
             mode::retry | mode::exhausted => "Unsaved draft",
+            mode::interrupted => "Input interrupted  -  check your text",
             mode::saving => "Saving draft...",
             _ => "Editing draft",
         };
@@ -482,7 +498,9 @@ impl canvas<'_> {
             mode::reader => ("Read only", secondary),
             mode::ready | mode::unavailable => ("Drafts", teal),
             mode::saved => ("Saved", teal),
-            mode::refused | mode::retry | mode::exhausted => ("Not saved", accent),
+            mode::refused | mode::retry | mode::interrupted | mode::exhausted => {
+                ("Not saved", accent)
+            }
             mode::saving => ("Saving", accent),
             mode::full | mode::editing => ("Editing", accent),
         };
@@ -506,13 +524,20 @@ impl canvas<'_> {
         self.fill(13, 710, 998, 1, border);
         self.text(36, 729, 18, "Anomalous", teal);
         if input_lost {
-            self.text(306, 729, 52, "Keyboard unavailable", secondary);
+            self.text(
+                306,
+                729,
+                52,
+                "Keyboard unavailable. Close QEMU to exit.",
+                secondary,
+            );
         } else {
             let hint = match edit.mode {
                 mode::reader => "Up/Down  Chats     PgUp/PgDn  Messages",
                 mode::unavailable => "Can't edit this draft. Up/Down  Choose chat",
                 mode::editing | mode::full => "Enter  Save     Esc  Cancel     Ctrl+A  Select all",
                 mode::saving => "Verifying the saved text...",
+                mode::interrupted => "Edit to continue, or Esc to discard",
                 mode::retry => "Shorten the draft and retry, or Esc to discard",
                 mode::exhausted => "Session full. Close QEMU to discard draft.",
                 mode::refused => "Draft refused. Previous state preserved.",
@@ -622,6 +647,14 @@ mod tests {
         }
         assert_eq!(window.editor.text(), "draftX");
         assert_ne!(window.pixels, typing);
+        window.after_input_loss(true);
+        assert!(!window.key(edge(0x1c), true));
+        assert!(window.editor.mode == mode::interrupted);
+        assert_eq!(window.editor.text(), "draftX");
+        assert_eq!(window.editor.cursor, 6);
+        assert!(!window.key(edge(0x0e), true));
+        assert!(window.editor.mode == mode::editing);
+        assert_eq!(window.editor.text(), "draft");
         let partial = window.pixels.to_vec();
         window.paint(false);
         assert_eq!(window.pixels, partial);
@@ -654,6 +687,12 @@ mod tests {
         assert!(window.editor.mode == mode::exhausted);
         assert!(!window.key(edge(0x1c), true));
         assert_eq!(window.editor.text(), "zzx");
+        window.editor.mode = mode::editing;
+        window.after_input_loss(false);
+        assert!(!window.key(edge(0x1c), true));
+        assert!(!window.key(edge(0x0e), true));
+        assert_eq!(window.editor.text(), "zzx");
+        window.input_lost = false;
         // A successful reader that returned the wrong text is insufficient.
         window.editor.mode = mode::saving;
         assert!(!window.prepare(reply.as_bytes()));
