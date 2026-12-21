@@ -59,6 +59,10 @@ pub const assistant_stream: u32 = 12;
 pub const renew_session: u32 = 13;
 /// Let the local keyboard create or rename a conversation, edit or stream.
 pub const manage_chat: u32 = 14;
+/// Manage the current page or request a neighboring page by local keyboard.
+pub const history_chat: u32 = 15;
+/// The original document plus 24 independent histories on the same disk.
+pub const history_pages: usize = 25;
 /// A finite lifetime bounds cumulative launch handles and device counters.
 pub const maximum_renewals: usize = u16::MAX as usize;
 
@@ -264,9 +268,19 @@ pub enum status {
     session_opened = 4,
     session_closed = 5,
     stale_request = 6,
+    previous_page = 7,
+    next_page = 8,
 }
 
 impl status {
+    pub const fn page_change(self) -> bool {
+        matches!(self, Self::previous_page | Self::next_page)
+    }
+
+    pub const fn publishes(self) -> bool {
+        matches!(self, Self::ok) || self.page_change()
+    }
+
     fn decode(value: u16) -> Result<Self, error> {
         match value {
             0 => Ok(Self::ok),
@@ -276,6 +290,8 @@ impl status {
             4 => Ok(Self::session_opened),
             5 => Ok(Self::session_closed),
             6 => Ok(Self::stale_request),
+            7 => Ok(Self::previous_page),
+            8 => Ok(Self::next_page),
             _ => Err(error::status),
         }
     }
@@ -333,6 +349,10 @@ pub enum session_action {
     },
     #[cfg(feature = "native_renderer_baseline")]
     manage_chat {
+        id: u64,
+    },
+    #[cfg(feature = "native_renderer_baseline")]
+    history_chat {
         id: u64,
     },
     reply {
@@ -507,6 +527,8 @@ impl session {
             #[cfg(feature = "native_renderer_baseline")]
             manage_chat if self.is_v5() => session_action::manage_chat { id },
             #[cfg(feature = "native_renderer_baseline")]
+            history_chat if self.is_v5() => session_action::history_chat { id },
+            #[cfg(feature = "native_renderer_baseline")]
             renew_session if self.is_v5() && self.renewals < maximum_renewals && id < u64::MAX => {
                 // Preserve the ID high-water mark and negotiated methods.
                 self.renewals += 1;
@@ -601,7 +623,10 @@ fn validate_reply(id: u64, status: status, length: usize, limit: usize) -> Resul
     if (status == status::bad_request) != (id == 0) {
         return Err(error::identity);
     }
-    if length > limit || (status == status::ok) == (length == 0) {
+    if status.page_change() && limit != maximum_baseline_body_bytes {
+        return Err(error::status);
+    }
+    if length > limit || status.publishes() == (length == 0) {
         return Err(error::body);
     }
     Ok(())
@@ -724,6 +749,7 @@ mod tests {
             compose_turn,
             compose_stream,
             manage_chat,
+            history_chat,
         ] {
             let edit = request::try_new(2, method).unwrap();
             let mut baseline = session::open_baseline(opening).unwrap();
@@ -761,8 +787,10 @@ mod tests {
                     session_action::compose_turn { id: 2 }
                 } else if method == compose_stream {
                     session_action::compose_stream { id: 2 }
-                } else {
+                } else if method == manage_chat {
                     session_action::manage_chat { id: 2 }
+                } else {
+                    session_action::history_chat { id: 2 }
                 })
             );
             assert_eq!(
@@ -773,6 +801,33 @@ mod tests {
                 })
             );
             assert_eq!(baseline.remaining(), session_frame_limit - 3);
+        }
+    }
+
+    #[test]
+    fn only_v5_can_publish_a_nonempty_page_change() {
+        for direction in [status::previous_page, status::next_page] {
+            assert_eq!(reply::try_new(9, direction, b"x"), Err(error::status));
+            assert_eq!(wide_reply::try_new(9, direction, b"x"), Err(error::status));
+            assert_eq!(
+                extended_reply::try_new(9, direction, b"x"),
+                Err(error::status)
+            );
+            assert_eq!(
+                persistence_reply::try_new(9, direction, b"x"),
+                Err(error::status)
+            );
+            assert_eq!(baseline_reply::try_new(9, direction, b""), Err(error::body));
+            assert_eq!(
+                baseline_reply::try_new(0, direction, b"x"),
+                Err(error::identity)
+            );
+            let original = baseline_reply::try_new(9, direction, b"state").unwrap();
+            let mut frame = original.encode_header().to_vec();
+            frame.extend_from_slice(original.body());
+            assert_eq!(baseline_reply::decode(&frame), Ok(original));
+            frame[8] = 4;
+            assert_eq!(persistence_reply::decode(&frame), Err(error::status));
         }
     }
 
@@ -1574,7 +1629,7 @@ mod tests {
         assert_eq!(reply::decode(&malformed.encode()), Ok(malformed));
         encoded[reply_header] = 1;
         assert_eq!(reply::decode(&encoded), Err(error::encoding));
-        encoded[12] = 7;
+        encoded[12] = 9;
         assert_eq!(reply::decode(&encoded), Err(error::status));
     }
 }

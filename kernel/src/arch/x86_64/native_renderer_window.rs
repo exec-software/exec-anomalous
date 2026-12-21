@@ -1,5 +1,5 @@
 //! Conversation window with a read-only default. An explicit v5 request
-//! waits for one conversation update, submitted only by the local keyboard.
+//! waits for a local keyboard update or history selection.
 //! The controller owns this projection on the bootstrap root. Neither the
 //! framebuffer nor its pixels, decoded text or input are mapped into a task.
 
@@ -36,6 +36,19 @@ const field_y: usize = 596;
 const field_width: usize = 670;
 const field_height: usize = 99;
 
+// Count only the durable JSON document inside the checked success envelope.
+const envelope_bytes: usize = br#"{"ok":true,"result":}"#.len();
+const page_capacity: usize = renderer_bridge::maximum_baseline_body_bytes - envelope_bytes;
+
+#[derive(Default)]
+struct history {
+    enabled: bool,
+    page: usize,
+    used: usize,
+    requested: Option<usize>,
+    held: [bool; 2],
+}
+
 pub(super) struct window<'a> {
     aperture: framebuffer_presenter,
     #[cfg(test)]
@@ -48,6 +61,7 @@ pub(super) struct window<'a> {
     editor: editor,
     keys: bootstrap_keymap,
     n_down: bool,
+    history: history,
 }
 
 #[cfg(not(test))]
@@ -84,6 +98,7 @@ impl presenter {
             editor: editor::new(),
             keys: bootstrap_keymap::new(),
             n_down: false,
+            history: history::default(),
         }
     }
 
@@ -129,7 +144,8 @@ impl presenter {
 
 impl window<'_> {
     fn arm(&mut self, method: u32) -> bool {
-        let managing = method == renderer_bridge::manage_chat;
+        let paging = method == renderer_bridge::history_chat;
+        let managing = paging || method == renderer_bridge::manage_chat;
         if self.input_lost || (!managing && self.view.titles().next().is_none()) {
             return false;
         }
@@ -143,7 +159,9 @@ impl window<'_> {
         let switched = self.editor.chat != chat
             || self.editor.inference != inference
             || self.editor.streaming != streaming
-            || self.editor.managing != managing;
+            || self.editor.managing != managing
+            || self.history.enabled != paging;
+        self.history.enabled = paging;
         self.editor.managing = managing;
         self.editor.streaming = streaming;
         self.editor.inference = inference;
@@ -151,9 +169,11 @@ impl window<'_> {
         // A correction is bound to its operation. Never expose a refused
         // title as a draft or let an older request perform a rename.
         let retain = match self.editor.mode {
-            mode::saved | mode::posted | mode::answered | mode::cancelled | mode::no_reply => true,
+            mode::saved | mode::answered | mode::cancelled | mode::no_reply => true,
+            mode::posted => !paging,
             mode::retry | mode::interrupted => !self.editor.renaming || managing,
             mode::refused => managing,
+            mode::ready | mode::page_failed => paging,
             _ => false,
         };
         if !retain {
@@ -164,6 +184,30 @@ impl window<'_> {
             self.paint(false);
         }
         true
+    }
+
+    pub(super) fn page(&self) -> usize {
+        self.history.page
+    }
+
+    pub(super) fn page_request(&self) -> Option<usize> {
+        self.history.requested
+    }
+
+    /// Complete a synchronous page load. Only a verified reader projection
+    /// can advance the visible page. A refused load retains the old view.
+    pub(super) fn finish_page(&mut self, success: bool) {
+        let Some(page) = self.history.requested.take() else {
+            return;
+        };
+        if success && self.editor.mode == mode::reader {
+            self.history.page = page;
+            self.editor.reset(mode::ready);
+            self.scroll = self.transcript_tail();
+        } else {
+            self.editor.reset(mode::page_failed);
+        }
+        self.paint(false);
     }
 
     fn proposal(&self, output: &mut [u8]) -> Option<usize> {
@@ -204,8 +248,22 @@ impl window<'_> {
             && code == 0x31
             && !core::mem::replace(&mut self.n_down, pressed)
             && self.keys.control_only();
-        if self.input_lost || !pressed {
+        // Track both edges even when typing, streaming or disarmed. A
+        // typematic repeat across a load must never skip a history page.
+        let page_key = !extended
+            && matches!(code, 0x41 | 0x42)
+            && !core::mem::replace(&mut self.history.held[usize::from(code - 0x41)], pressed);
+        if self.input_lost || !pressed || self.history.requested.is_some() {
             return false;
+        }
+        if page_key && armed && self.history.enabled && self.editor.mode.chat_idle() {
+            let page = self.page();
+            self.history.requested = if code == 0x41 {
+                page.checked_sub(1)
+            } else {
+                (page + 1 < renderer_bridge::history_pages).then_some(page + 1)
+            };
+            return self.history.requested.is_some();
         }
         if self.editor.mode == mode::waiting && self.editor.streaming && !extended && code == 0x01 {
             // The polled UART may already be receiving the next record.
@@ -284,7 +342,11 @@ impl window<'_> {
         {
             self.editor.start(Some(title), true);
             self.paint(false);
-        } else if armed && !extended && code == 0x3c {
+        } else if armed
+            && !extended
+            && code == 0x3c
+            && (!self.history.enabled || self.view.selection().is_some())
+        {
             self.editor.start(self.view.editable_draft().ok(), false);
             self.editor.draft_only = self.editor.chat && !self.view.can_post();
             self.paint(false);
@@ -397,8 +459,19 @@ impl window<'_> {
     /// Build the projection before publication. Unrepresentable data must
     /// neither terminate the session nor replace a readable disk snapshot.
     pub(super) fn prepare(&mut self, body: &[u8]) -> bool {
+        if body.len() > renderer_bridge::maximum_baseline_body_bytes {
+            return false;
+        }
         let text = self.editor.text();
         let verified = match self.editor.mode {
+            _ if self.page_request().is_some() => {
+                // The active reader clears itself on invalid input. Decode
+                // the candidate separately before handing it identical bytes.
+                let mut candidate = self.verification.reader();
+                let ok = candidate.load(body).is_ok();
+                candidate.clear();
+                ok
+            }
             mode::posting => self.view.verify_message(text, body, self.verification),
             mode::replying => self.view.verify_assistant(text, body, self.verification),
             mode::creating => self.view.verify_create(body, self.verification),
@@ -415,6 +488,7 @@ impl window<'_> {
             self.clear();
             return false;
         }
+        self.history.used = body.len() - envelope_bytes;
         self.scroll = if matches!(self.editor.mode, mode::posting | mode::replying) {
             self.transcript_tail()
         } else if self.editor.renaming {
@@ -454,6 +528,7 @@ impl window<'_> {
     pub(super) fn clear(&mut self) {
         self.editor.reset(mode::reader);
         self.view.clear();
+        self.history = history::default();
         self.scroll = 0;
         self.end = 0;
         self.paint(true);
@@ -531,7 +606,7 @@ impl window<'_> {
                 pixels.fill([0; 3]);
             } else {
                 let mut frame = canvas(pixels, width);
-                frame.shell(&self.view, self.input_lost, &self.editor);
+                frame.shell(&self.view, self.input_lost, &self.editor, &self.history);
                 self.end = frame.transcript(&self.view, self.scroll, self.editor.preview());
             }
             // Check the entire RGB8 frame before the first aperture write.
@@ -671,7 +746,14 @@ impl canvas<'_> {
         }
     }
 
-    fn shell(&mut self, view: &view::reader<'_>, input_lost: bool, edit: &editor) {
+    fn shell(
+        &mut self,
+        view: &view::reader<'_>,
+        input_lost: bool,
+        edit: &editor,
+        history: &history,
+    ) {
+        let paging = history.enabled && edit.mode != mode::reader;
         self.0.fill(background);
         self.fill(12, 12, 1000, 744, border);
         self.fill(13, 13, 998, 742, background);
@@ -693,19 +775,7 @@ impl canvas<'_> {
         }
         self.text(70, 36, 14, "Antimatter", ink);
         self.text(36, 104, 14, "Chats", secondary);
-        if edit.managing
-            && !input_lost
-            && matches!(
-                edit.mode,
-                mode::ready
-                    | mode::unavailable
-                    | mode::saved
-                    | mode::answered
-                    | mode::cancelled
-                    | mode::no_reply
-                    | mode::refused
-            )
-        {
+        if edit.managing && !input_lost && edit.mode.chat_idle() {
             self.text(121, 104, 11, "Ctrl+N  New", accent);
         }
         let selected = view.selection();
@@ -724,6 +794,8 @@ impl canvas<'_> {
             self.text(306, 36, 42, "Conversations", ink);
             let hint = if view.titles().next().is_some() {
                 "Choose a chat with Up or Down"
+            } else if paging {
+                "Empty page. Press Ctrl+N to start a chat."
             } else {
                 "No conversations yet"
             };
@@ -731,6 +803,7 @@ impl canvas<'_> {
         }
         let (badge, color) = match edit.mode {
             mode::reader => ("Read only", secondary),
+            mode::page_failed => ("Page error", accent),
             mode::ready | mode::unavailable if edit.inference => ("Qwen3", teal),
             mode::waiting if edit.preview().is_some() => ("Streaming", accent),
             mode::waiting | mode::replying => ("Thinking", accent),
@@ -806,6 +879,7 @@ impl canvas<'_> {
         } else {
             let hint = match edit.mode {
                 mode::reader => "Up/Down  Chats     PgUp/PgDn  Messages",
+                mode::page_failed => "Page unavailable. Current history unchanged.",
                 mode::unavailable => "Can't edit this draft. Up/Down  Choose chat",
                 mode::editing if edit.renaming => {
                     "Enter  Save     Esc  Cancel     Ctrl+A  Select all"
@@ -847,8 +921,47 @@ impl canvas<'_> {
             };
             self.text(306, 729, 52, hint, secondary);
         }
-        self.text(36, 635, 16, "Revision", secondary);
-        self.text(36, 663, 18, view.revision(), ink);
+        if paging {
+            let mut digits = [0u8; 11];
+            self.text(36, 626, 8, "History", secondary);
+            self.text(
+                132,
+                626,
+                10,
+                ratio(
+                    history.page + 1,
+                    renderer_bridge::history_pages,
+                    &mut digits,
+                ),
+                ink,
+            );
+            let usage = ratio(history.used, page_capacity, &mut digits);
+            self.text(36, 648, 11, usage, ink);
+            self.text(48 + 12 * usage.len(), 648, 5, "bytes", secondary);
+            let filled = (216 * history.used).div_ceil(page_capacity);
+            self.fill(36, 669, 216, 4, border);
+            self.fill(
+                36,
+                669,
+                filled,
+                4,
+                if filled >= 194 { accent } else { teal },
+            );
+            self.text(
+                36,
+                684,
+                18,
+                "F7 Prev   F8 Next",
+                if !edit.mode.chat_idle() || input_lost {
+                    secondary
+                } else {
+                    accent
+                },
+            );
+        } else {
+            self.text(36, 635, 16, "Revision", secondary);
+            self.text(36, 663, 18, view.revision(), ink);
+        }
     }
 
     fn transcript(
@@ -891,6 +1004,27 @@ impl canvas<'_> {
         }
         end
     }
+}
+
+// Page ordinals and byte counts fit in five decimal digits each.
+fn ratio(current: usize, total: usize, digits: &mut [u8; 11]) -> &str {
+    const _: () = assert!(page_capacity < 100_000 && renderer_bridge::history_pages < 100_000);
+    let mut start = digits.len();
+    for mut value in [total, current] {
+        if start != digits.len() {
+            start -= 1;
+            digits[start] = b'/';
+        }
+        loop {
+            start -= 1;
+            digits[start] = b'0' + (value % 10) as u8;
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+    }
+    core::str::from_utf8(&digits[start..]).unwrap_or("?")
 }
 
 /// Borrow one line at a time. Break long words at scalar boundaries and honor
@@ -1269,6 +1403,117 @@ mod tests {
     }
 
     #[test]
+    fn history_counts_fit_sidebar() {
+        assert_eq!(envelope_bytes, 21);
+        let mut digits = [0; 11];
+        assert_eq!(
+            ratio(1, renderer_bridge::history_pages, &mut digits),
+            "1/25"
+        );
+        assert_eq!(ratio(0, page_capacity, &mut digits), "0/16363");
+        assert_eq!(
+            ratio(page_capacity, page_capacity, &mut digits),
+            "16363/16363"
+        );
+    }
+
+    fn exercise_history(window: &mut window<'_>, body: &str) {
+        use crate::input::renderer_test_edge as edge;
+        use renderer_bridge::{history_chat, history_pages, manage_chat};
+        for code in [0xb1, 0x9d] {
+            assert!(!window.key(edge(code), false));
+        }
+        assert!(window.prepare(body.as_bytes()));
+        window.present();
+        let reader = window.pixels.to_vec();
+        assert!(window.arm(manage_chat));
+        assert!(!window.key(edge(0x42), true));
+        assert!(window.arm(history_chat));
+        assert!(window.editor.managing && window.editor.streaming && window.editor.inference);
+        assert_eq!(window.page(), 0);
+        assert_eq!(window.history.used, body.len() - 21);
+        assert_eq!(window.pixels[669 * width + 36], teal);
+        assert_eq!(window.pixels[669 * width + 251], border);
+        // No repeat across an arm, no wrap, no navigation from an editor.
+        for code in [0x42, 0xc2, 0x41, 0xc1] {
+            assert!(!window.key(edge(code), true));
+        }
+        window.navigate(0x50);
+        window.navigate(0x4f);
+        for (editor_key, expected) in [(0x3c, "draft"), (0x3d, "Two")] {
+            for code in [editor_key, 0x42, 0x41] {
+                assert!(!window.key(edge(code), true));
+            }
+            assert_eq!(window.editor.text(), expected);
+            for code in [0x01, 0x42, 0xc2, 0xc1] {
+                assert!(!window.key(edge(code), true));
+            }
+        }
+        window.editor.reset(mode::waiting);
+        assert!(!window.key(edge(0x42), false));
+        window.reply_failed();
+        assert!(!window.key(edge(0x42), true));
+        assert!(!window.key(edge(0xc2), true));
+        assert_eq!(window.page_request(), None);
+
+        let scroll = window.scroll;
+        assert!(scroll > 0);
+        assert!(window.key(edge(0x42), true));
+        assert_eq!(window.page_request(), Some(1));
+        assert!(!window.key(edge(0x41), true));
+        assert!(!window.key(edge(0xc1), true));
+        assert_eq!(window.page_request(), Some(1));
+        assert!(window.proposal(&mut [0; 128]).is_none());
+        assert_eq!(window.page(), 0);
+        assert!(!window.prepare(b"malformed"));
+        window.finish_page(false);
+        assert!(window.arm(history_chat));
+        assert!(window.editor.mode == mode::page_failed);
+        assert_eq!(window.view.selected_id(), Some("y"));
+        assert_eq!(window.view.draft(), Some("draft"));
+        assert_eq!(window.scroll, scroll);
+        assert_eq!(window.history.used, body.len() - 21);
+        assert_eq!(window.page_request(), None);
+        assert!(!window.key(edge(0x42), true));
+        assert!(!window.key(edge(0xc2), true));
+
+        let empty = br#"{"ok":true,"result":{"version":1,"activeThreadId":null,"drafts":{},"pinned":[],"revision":0,"threads":[]}}"#;
+        assert!(window.key(edge(0x42), true));
+        // A refused read may never make it to prepare.
+        window.finish_page(false);
+        assert_eq!(window.page(), 0);
+        assert_eq!(window.page_request(), None);
+        assert_eq!(window.view.selected_id(), Some("y"));
+        assert!(window.arm(history_chat));
+        assert!(!window.key(edge(0xc2), true));
+        assert!(window.key(edge(0x42), true));
+        assert!(window.prepare(empty));
+        assert_eq!(window.page(), 0);
+        window.finish_page(true);
+        assert_eq!(window.page(), 1);
+        assert_eq!(window.page_request(), None);
+        assert_eq!(window.view.selection(), None);
+        assert_eq!(window.history.used, empty.len() - 21);
+        assert!(window.arm(history_chat));
+        assert!(!window.key(edge(0x42), true));
+        assert!(!window.key(edge(0xc2), true));
+        assert!(window.key(edge(0x41), true));
+        assert_eq!(window.page_request(), Some(0));
+        assert!(window.prepare(body.as_bytes()));
+        window.finish_page(true);
+        assert_eq!(window.page(), 0);
+        assert_eq!(window.view.selected_id(), Some("x"));
+        assert!(!window.key(edge(0xc1), true));
+        window.history.page = history_pages - 1;
+        assert!(!window.key(edge(0x42), true));
+        assert_eq!(window.page_request(), None);
+        assert_eq!(window.page(), history_pages - 1);
+        assert!(window.prepare(body.as_bytes()));
+        window.present();
+        assert!(window.pixels == reader);
+    }
+
+    #[test]
     fn complete_frames_show_local_selection_scroll_and_clear() {
         let pitch = width * 4 + 16;
         let mut output = vec![0xa5u8; pitch * height];
@@ -1300,6 +1545,7 @@ mod tests {
             editor: editor::new(),
             keys: bootstrap_keymap::new(),
             n_down: false,
+            history: history::default(),
         };
         let reply = format!(
             r#"{{"ok":true,"result":{{"activeThreadId":"x","drafts":{{"y":{{"text":"draft"}}}},"pinned":[],"revision":1,"threads":[{{"id":"x","title":"One","createdAt":1,"messages":[]}},{{"id":"y","title":"Two","createdAt":2,"messages":[{{"role":"user","content":"{}end"}}]}}],"version":1}}}}"#,
@@ -1326,7 +1572,10 @@ mod tests {
         exercise_editor(&mut window, &ready);
         exercise_post(&mut window, &ready);
         exercise_management(&mut window, &ready);
+        exercise_history(&mut window, &ready);
         window.clear();
+        assert_eq!(window.page(), 0);
+        assert_eq!(window.page_request(), None);
         assert!(window.pixels.iter().all(|pixel| *pixel == [0; 3]));
         assert_eq!(window.view.selection(), None);
         for row in output.chunks_exact(pitch) {

@@ -32,9 +32,24 @@ pub(super) enum mode {
     interrupted,
     exhausted,
     refused,
+    page_failed,
 }
 
 impl mode {
+    pub(super) fn chat_idle(self) -> bool {
+        matches!(
+            self,
+            Self::ready
+                | Self::unavailable
+                | Self::saved
+                | Self::answered
+                | Self::cancelled
+                | Self::no_reply
+                | Self::refused
+                | Self::page_failed
+        )
+    }
+
     pub(super) fn typing(self) -> bool {
         matches!(
             self,

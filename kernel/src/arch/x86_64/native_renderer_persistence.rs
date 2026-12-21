@@ -32,6 +32,8 @@ pub(super) struct proposal {
     frame: &'static mut [u8; request_bytes + reply_capacity],
     length: usize,
     pub(super) commits: u64,
+    #[cfg(feature = "native_renderer_baseline_test")]
+    pub(super) page_commits: u64,
 }
 
 impl proposal {
@@ -46,6 +48,8 @@ impl proposal {
             frame: [0; request_bytes + reply_capacity],
             length: 0,
             commits: 0,
+            #[cfg(feature = "native_renderer_baseline_test")]
+            page_commits: 0,
         }
     }
 
@@ -168,6 +172,7 @@ pub(super) fn commit(
     device: &mut device,
     reply: &[u8],
     was_absent: bool,
+    #[cfg(feature = "native_renderer_baseline_test")] page: usize,
 ) -> bool {
     // Only the admitted reader's complete success envelope is publishable.
     let payload = reply
@@ -178,12 +183,11 @@ pub(super) fn commit(
     #[cfg(not(feature = "native_renderer_baseline_test"))]
     use store::commit as publish;
     #[cfg(feature = "native_renderer_baseline_test")]
-    use store::commit_baseline as publish;
-    let writes = if cfg!(feature = "native_renderer_baseline_test") {
-        129
-    } else {
-        7
-    };
+    let publish = |disk: &mut device, bytes: &[u8]| store::commit_history(disk, page, bytes);
+    #[cfg(feature = "native_renderer_baseline_test")]
+    let writes = if page == 0 { 129 } else { 33 };
+    #[cfg(not(feature = "native_renderer_baseline_test"))]
+    let writes = 7;
     let before = device.counters();
     // A read of missing state still returns the canonical empty document.
     // Preserve absence when the first request makes no effective change.

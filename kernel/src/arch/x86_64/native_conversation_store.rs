@@ -1,23 +1,30 @@
-//! A single opaque object for the opt-in renderer proof. The coordinator
+//! Opaque conversation snapshots for the opt-in renderer proof. The coordinator
 //! admits the task, validates the application output and owns the sole IDE
 //! device. Neither that task nor the on-disk records can choose an address.
 //!
 //! The host provisions a blank private extent at LBA 32 with the selected
 //! volume marker and 504 zero bytes. The guest never formats or upgrades it.
 //! Each slot has zero-padded data and a separately flushed publication record.
-//! The larger layout is selected by the controller, never by disk contents.
+//! The controller selects the layout and history page, never disk contents.
+//! Page zero preserves the original two slots. Each additional page has its
+//! own generation pair and uses the provisioned image's 0xa5 guard pattern
+//! as its virgin state. All pages share the same read-only volume marker.
 //! CRC32C detects accidental damage under the assumptions of ADR 0060. It
 //! grants no authority and cannot detect a rollback of the entire volume.
 
 use super::native_storage_device::{sector_bytes, storage_error};
+#[cfg(feature = "native_renderer_baseline_test")]
+use anomalous_native_runtime::renderer_bridge::history_pages;
 
 // Only this module constructs layouts. The device also bounds every command
 // to the selected extent, including when both formats are compiled in.
+#[derive(Clone, Copy)]
 pub(super) struct layout {
     volume: &'static [u8; 8],
     marker: &'static [u8; 8],
     data_sectors: usize,
     maximum: usize,
+    page: u32,
 }
 
 #[cfg(any(test, not(feature = "native_renderer_baseline_test")))]
@@ -26,6 +33,7 @@ pub(super) const legacy: &layout = &layout {
     marker: b"ANMCSLT1",
     data_sectors: 6,
     maximum: 3051,
+    page: 0,
 };
 
 #[cfg(feature = "native_renderer_baseline_test")]
@@ -34,11 +42,34 @@ pub(super) const baseline: &layout = &layout {
     marker: b"ANMCSLT2",
     data_sectors: 128,
     maximum: 65_536,
+    page: 0,
 };
+
+#[cfg(feature = "native_renderer_baseline_test")]
+pub(super) fn history(page: usize) -> Result<layout, error> {
+    // The 1 MiB image has exactly 24 reserved 72-sector strides past LBA 319.
+    const _: () = assert!(history_pages == 25);
+    match page {
+        0 => Ok(*baseline),
+        1..history_pages => Ok(layout {
+            volume: baseline.volume,
+            marker: b"ANMCHS01",
+            data_sectors: 32,
+            maximum: 32 * sector_bytes,
+            page: page as u32,
+        }),
+        _ => Err(error::invalid_page),
+    }
+}
 
 impl layout {
     pub(super) const fn extent_sectors(&self) -> usize {
         1 + 2 * (self.data_sectors + 1)
+    }
+
+    #[cfg(feature = "native_renderer_baseline_test")]
+    pub(super) const fn page(&self) -> u32 {
+        self.page
     }
 }
 
@@ -66,6 +97,8 @@ pub(super) enum error {
     unprovisioned,
     corrupt,
     invalid_size,
+    #[cfg(feature = "native_renderer_baseline_test")]
+    invalid_page,
     exhausted,
     io(storage_error),
     publication_uncertain(storage_error),
@@ -108,13 +141,15 @@ impl record {
         bytes[8..16].copy_from_slice(&self.generation.to_le_bytes());
         bytes[16..20].copy_from_slice(&(self.length as u32).to_le_bytes());
         bytes[20..24].copy_from_slice(&self.checksum.to_le_bytes());
+        bytes[24..28].copy_from_slice(&format.page.to_le_bytes());
         let checksum = crc32c(&bytes[..checksum_offset]);
         bytes[checksum_offset..].copy_from_slice(&checksum.to_le_bytes());
     }
 
     fn decode(format: &layout, bytes: &sector, start: usize) -> Option<Self> {
         if &bytes[..8] != format.marker
-            || bytes[24..checksum_offset].iter().any(|&byte| byte != 0)
+            || bytes[24..28] != format.page.to_le_bytes()
+            || bytes[28..checksum_offset].iter().any(|&byte| byte != 0)
             || crc32c(&bytes[..checksum_offset]).to_le_bytes() != bytes[checksum_offset..]
         {
             return None;
@@ -168,19 +203,20 @@ fn recover(
     }
 
     let data_sectors = format.data_sectors;
+    let virgin_byte = if format.page == 0 { 0 } else { 0xa5 };
     let mut blank = true;
     let mut slots = [None; 2];
     for (index, slot) in slots.iter_mut().enumerate() {
         let start = 1 + index * (data_sectors + 1);
         disk.read(format, start + data_sectors, header)?;
-        blank &= header.iter().all(|&byte| byte == 0);
+        blank &= header.iter().all(|&byte| byte == virgin_byte);
         *slot = record::decode(format, header, start);
     }
     if blank {
         for start in [1, 2 + data_sectors] {
             for index in start..start + data_sectors {
                 disk.read(format, index, header)?;
-                if header.iter().any(|&byte| byte != 0) {
+                if header.iter().any(|&byte| byte != virgin_byte) {
                     return Err(error::corrupt);
                 }
             }
@@ -243,12 +279,22 @@ pub(super) fn load(
     load_from(legacy, disk, destination)
 }
 
-#[cfg(feature = "native_renderer_baseline_test")]
+#[cfg(all(test, feature = "native_renderer_baseline_test"))]
 pub(super) fn load_baseline(
     disk: &mut impl media,
     destination: &mut [u8],
 ) -> Result<Option<usize>, error> {
-    load_from(baseline, disk, destination)
+    load_history(disk, 0, destination)
+}
+
+#[cfg(feature = "native_renderer_baseline_test")]
+pub(super) fn load_history(
+    disk: &mut impl media,
+    page: usize,
+    destination: &mut [u8],
+) -> Result<Option<usize>, error> {
+    let format = history(page).inspect_err(|_| destination.fill(0))?;
+    load_from(&format, disk, destination)
 }
 
 fn load_from(
@@ -271,9 +317,18 @@ pub(super) fn commit(disk: &mut impl media, payload: &[u8]) -> Result<bool, erro
     commit_to(legacy, disk, payload)
 }
 
-#[cfg(feature = "native_renderer_baseline_test")]
+#[cfg(all(test, feature = "native_renderer_baseline_test"))]
 pub(super) fn commit_baseline(disk: &mut impl media, payload: &[u8]) -> Result<bool, error> {
-    commit_to(baseline, disk, payload)
+    commit_history(disk, 0, payload)
+}
+
+#[cfg(feature = "native_renderer_baseline_test")]
+pub(super) fn commit_history(
+    disk: &mut impl media,
+    page: usize,
+    payload: &[u8],
+) -> Result<bool, error> {
+    commit_to(&history(page)?, disk, payload)
 }
 
 /// Returns false only for an exact byte match. The caller stops the proof
@@ -352,6 +407,9 @@ mod tests {
                 discard_write: None,
             };
             disk.sectors[0][..8].copy_from_slice(format.volume);
+            if format.page != 0 {
+                disk.sectors[1..].fill([0xa5; sector_bytes]);
+            }
             disk
         }
 
@@ -469,6 +527,7 @@ mod tests {
         assert_eq!(&disk.sectors[7][..8], b"ANMCSLT1");
         assert_eq!(&disk.sectors[7][8..16], &1u64.to_le_bytes());
         assert_eq!(&disk.sectors[7][16..20], &3051u32.to_le_bytes());
+        assert!(disk.sectors[7][24..checksum_offset].iter().all(|&b| b == 0));
         disk.expect_payload(&body);
         disk.log.clear();
         assert_eq!(commit(&mut disk, &body), Ok(false));
@@ -600,6 +659,163 @@ mod tests {
 
     #[cfg(feature = "native_renderer_baseline_test")]
     #[test]
+    fn history_accepts_only_bounded_pages_and_fully_virgin_extents() {
+        let mut disk = image::blank(&history(1).unwrap());
+        let mut destination = [0x55; 8];
+        for page in [25, usize::MAX] {
+            assert_eq!(
+                load_history(&mut disk, page, &mut destination),
+                Err(error::invalid_page)
+            );
+            assert_eq!(destination, [0; 8]);
+            assert_eq!(
+                commit_history(&mut disk, page, b"x"),
+                Err(error::invalid_page)
+            );
+        }
+        for payload in [&[][..], &vec![7; 16_385]] {
+            assert_eq!(
+                commit_history(&mut disk, 1, payload),
+                Err(error::invalid_size)
+            );
+        }
+        assert!(disk.log.is_empty());
+        assert_eq!(load_history(&mut disk, 1, &mut destination), Ok(None));
+        assert_eq!(disk.log.len(), 67);
+        disk.sectors[0][7] = b'1';
+        assert_eq!(
+            commit_history(&mut disk, 1, b"x"),
+            Err(error::unprovisioned)
+        );
+        disk.sectors[0][7] = b'2';
+        for index in 1..=66 {
+            disk.sectors[index][511] = 0;
+            assert_eq!(
+                load_history(&mut disk, 1, &mut destination),
+                Err(error::corrupt)
+            );
+            assert_eq!(commit_history(&mut disk, 1, b"x"), Err(error::corrupt));
+            disk.sectors[index][511] = 0xa5;
+        }
+        disk.sectors[1..].fill([0; sector_bytes]);
+        assert_eq!(
+            load_history(&mut disk, 1, &mut destination),
+            Err(error::corrupt)
+        );
+        assert_eq!(commit_history(&mut disk, 1, b"x"), Err(error::corrupt));
+        assert!(disk.log.iter().all(|op| matches!(op, operation::read(_))));
+    }
+
+    #[cfg(feature = "native_renderer_baseline_test")]
+    #[test]
+    fn history_publications_bind_page_and_parity_and_recover_a_complete_sibling() {
+        use operation::{flush, read, write};
+
+        let mut disk = image::blank(&history(24).unwrap());
+        let mut destination = vec![0x55; 16_384];
+        assert_eq!(commit_history(&mut disk, 24, b"old"), Ok(true));
+        assert!(disk.log[67..99].iter().copied().eq((1..=32).map(write)));
+        assert_eq!(
+            disk.log[99..105],
+            [flush, write(33), flush, read(0), read(33), read(66)]
+        );
+        assert_eq!(&disk.sectors[33][..8], b"ANMCHS01");
+        assert_eq!(&disk.sectors[33][24..28], &24u32.to_le_bytes());
+        assert!(disk.sectors[33][28..508].iter().all(|&b| b == 0));
+        assert_eq!(
+            &disk.sectors[33][508..],
+            &crc32c(&disk.sectors[33][..508]).to_le_bytes()
+        );
+        assert!(disk.sectors[34..].as_flattened().iter().all(|&b| b == 0xa5));
+        disk.log.clear();
+        assert_eq!(commit_history(&mut disk, 24, b"old"), Ok(false));
+        // Present a correctly checksummed slot from page 24 as another page.
+        assert_eq!(
+            load_history(&mut disk, 1, &mut destination),
+            Err(error::corrupt)
+        );
+        assert_eq!(commit_history(&mut disk, 1, b"new"), Err(error::corrupt));
+        assert!(disk.log.iter().all(|op| matches!(op, read(_))));
+        for byte in [8, 28] {
+            let mut damaged = disk.clone();
+            damaged.sectors[33][byte] += 1;
+            let crc = crc32c(&damaged.sectors[33][..508]);
+            damaged.sectors[33][508..].copy_from_slice(&crc.to_le_bytes());
+            assert_eq!(
+                load_history(&mut damaged, 24, &mut destination),
+                Err(error::corrupt)
+            );
+        }
+
+        let body = vec![0x25; 16_384];
+        assert_eq!(commit_history(&mut disk, 24, &body), Ok(true));
+        assert_eq!(&disk.sectors[66][8..16], &2u64.to_le_bytes());
+        assert_eq!(
+            load_history(&mut disk, 24, &mut destination),
+            Ok(Some(body.len()))
+        );
+        assert_eq!(destination, body);
+        assert_eq!(
+            load_history(&mut disk, 24, &mut destination[..3]),
+            Err(error::invalid_size)
+        );
+        disk.sectors[65][511] ^= 1;
+        assert_eq!(load_history(&mut disk, 24, &mut destination), Ok(Some(3)));
+        assert_eq!(&destination[..3], b"old");
+        assert!(destination[3..].iter().all(|&b| b == 0));
+        assert_eq!(commit_history(&mut disk, 24, b"new"), Ok(true));
+        assert_eq!(load_history(&mut disk, 24, &mut destination), Ok(Some(3)));
+        assert_eq!(&destination[..3], b"new");
+    }
+
+    #[cfg(feature = "native_renderer_baseline_test")]
+    #[test]
+    fn history_interrupted_writes_never_publish_partial_data() {
+        let mut original = image::blank(&history(1).unwrap());
+        let mut destination = [0x55; 3];
+        let mut interrupted = original.clone();
+        interrupted.fail_at = Some(100); // First record write, after the data flush.
+        assert_eq!(
+            commit_history(&mut interrupted, 1, b"old"),
+            Err(error::publication_uncertain(storage_error::device_error))
+        );
+        assert_eq!(
+            load_history(&mut interrupted, 1, &mut destination),
+            Err(error::corrupt)
+        );
+        assert_eq!(destination, [0; 3]);
+
+        assert_eq!(commit_history(&mut original, 1, b"old"), Ok(true));
+        original.log.clear();
+        // 35 reads, 32 data writes, flush, record, flush, 35 readbacks.
+        for cut in 0..105 {
+            let mut disk = original.clone();
+            disk.fail_at = Some(cut);
+            let reason = if cut < 68 {
+                error::io(storage_error::device_error)
+            } else {
+                error::publication_uncertain(storage_error::device_error)
+            };
+            assert_eq!(commit_history(&mut disk, 1, b"new"), Err(reason));
+            assert_eq!(disk.log.len(), cut + 1);
+            disk.fail_at = None;
+            assert_eq!(load_history(&mut disk, 1, &mut destination), Ok(Some(3)));
+            assert_eq!(&destination, if cut <= 68 { b"old" } else { b"new" });
+        }
+        for index in [34, 65, 66] {
+            let mut disk = original.clone();
+            disk.discard_write = Some(index);
+            assert_eq!(
+                commit_history(&mut disk, 1, b"new"),
+                Err(error::verification_failed)
+            );
+            assert_eq!(load_history(&mut disk, 1, &mut destination), Ok(Some(3)));
+            assert_eq!(&destination, b"old");
+        }
+    }
+
+    #[cfg(feature = "native_renderer_baseline_test")]
+    #[test]
     fn baseline_and_legacy_require_their_own_provisioning_and_record_markers() {
         let mut small = image::provision();
         assert_eq!(commit(&mut small, b"[1]"), Ok(true));
@@ -671,6 +887,11 @@ mod tests {
         assert_eq!(&disk.sectors[129][..8], b"ANMCSLT2");
         assert_eq!(&disk.sectors[129][16..20], &65_536u32.to_le_bytes());
         assert_eq!(&disk.sectors[129][20..24], &crc32c(&body).to_le_bytes());
+        assert!(
+            disk.sectors[129][24..checksum_offset]
+                .iter()
+                .all(|&b| b == 0)
+        );
         assert_eq!(load_baseline(&mut disk, &mut destination), Ok(Some(65_536)));
         assert_eq!(destination, body);
         disk.log.clear();

@@ -132,14 +132,30 @@ pub(super) fn read(
             // authenticated task holds its sole device borrow until close.
             let disk = unsafe { scope.device.as_mut() }.ok_or(program_status::closed)?;
             let before = disk.counters().sectors_read;
+            #[cfg(feature = "native_renderer_baseline_test")]
+            use super::super::super::super::native_conversation_store as store;
             #[cfg(not(feature = "native_renderer_baseline_test"))]
             use super::super::super::super::native_conversation_store::load;
-            #[cfg(feature = "native_renderer_baseline_test")]
-            use super::super::super::super::native_conversation_store::load_baseline as load;
+            #[cfg(not(feature = "native_renderer_baseline_test"))]
             let saved = load(disk, scratch).unwrap_or_else(|_| fail("conversation_recovery"));
+            #[cfg(feature = "native_renderer_baseline_test")]
+            let saved = match store::load_history(disk, scope.history_page, scratch) {
+                Ok(saved) => saved,
+                // Let the reader retire normally, but quarantine its empty
+                // projection. A damaged page is never editable as a new page.
+                Err(store::error::corrupt | store::error::invalid_size)
+                    if scope.history_page != 0 && scope.route == route::conversation =>
+                {
+                    scope.seen.damaged_page = true;
+                    None
+                }
+                Err(_) => fail("conversation_recovery"),
+            };
             scope.seen.volume_reads = disk.counters().sectors_read - before;
             match saved {
                 Some(length) => Ok(Some(length)),
+                #[cfg(feature = "native_renderer_baseline_test")]
+                None if scope.history_page != 0 => Ok(None),
                 None => linux_loader_source::conversation_snapshot(first_page(scratch)),
             }
         }

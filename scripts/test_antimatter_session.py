@@ -25,6 +25,75 @@ class session_test(unittest.TestCase):
         self.before["pinned"] = [{"threadId": "notes"}]
         self.before["threads"][0]["workspaceBinding"] = {"grant": "opaque"}
 
+    def page_reply(self, status, reply, method=preview.history_chat, *, declared=None, request=2):
+        size = len(reply) if declared is None else declared
+        self.bridge.recv.side_effect = [
+            struct.pack("<8sHHHHQ", b"ANMRS001", 5, 24 + size, status, size, request), reply, b""]
+        self.guest.request_id = 2
+        return self.guest.receive(method)
+
+    def test_history_page_changes_require_complete_correlated_publications(self):
+        self.guest.keyboard_method = preview.history_chat
+        body = envelope(preview.empty)
+        for method in (preview.load, preview.save, preview.assistant_stream, preview.manage_chat):
+            with self.assertRaises(ValueError):
+                self.page_reply(8, body, method)
+        for status, reply, options in [(7, body, {}), (8, b"", {}), (8, b"{}", {}),
+                                       (8, body, {"request": 1}), (8, body, {"declared": len(body) + 1}),
+                                       (8, body, {"declared": 16_385}), (9, body, {})]:
+            with self.assertRaises(ValueError):
+                self.page_reply(status, reply, **options)
+        self.assertEqual(self.page_reply(3, b""), b"")
+        self.assertEqual((self.guest.page, self.guest.page_digests), (0, {}))
+        self.guest.page = preview.history_pages - 1
+        with self.assertRaises(ValueError):
+            self.page_reply(8, body)
+        self.assertEqual(self.guest.page, preview.history_pages - 1)
+
+    def test_history_open_does_not_seed_a_blank_primary_on_a_used_disk(self):
+        self.guest.keyboard_method = preview.history_chat
+        self.guest.monitor = Mock()
+        self.guest.monitor.readline.return_value = b'{"QMP":true}'
+        self.guest.command = Mock()
+        self.guest.exchange = Mock(side_effect=[b"", envelope(preview.empty)])
+        self.bridge.recv.return_value = b"ANMRDY01"
+        self.assertEqual(self.guest.open(False, editing=True), envelope(preview.empty))
+        self.assertEqual([call.args for call in self.guest.exchange.call_args_list],
+                         [(preview.open_session,), (preview.load,)])
+
+    def test_history_revisit_verifies_the_last_publication_on_that_page_only(self):
+        self.guest.keyboard_method = preview.history_chat
+        first = preview.created(preview.empty)
+        second = preview.renamed(first, first["activeThreadId"], "Travel")
+        self.page_reply(0, envelope(first), preview.load)
+        self.page_reply(8, envelope(preview.empty))
+        self.page_reply(0, envelope(first))
+        self.page_reply(0, envelope(second))
+        with self.assertRaises(ValueError):
+            self.page_reply(7, envelope(second))
+        self.assertEqual(self.guest.page, 1)
+        self.page_reply(7, envelope(first))
+        with self.assertRaises(ValueError):
+            self.page_reply(8, envelope(first))
+        self.assertEqual(self.guest.page, 0)
+        self.page_reply(8, envelope(second))
+        self.assertEqual(self.guest.page, 1)
+
+    @patch("builtins.print")
+    def test_navigation_that_looks_like_a_post_never_dispatches(self, _print):
+        guest = self.guest
+        guest.keyboard_method = preview.history_chat
+        guest.request_id = 3
+        guest.remaining = preview.frame_limit - 2
+        guest.wait_for_input = Mock(side_effect=[True, False])
+        guest.complete_turn = Mock()
+        other = envelope(preview.appended(self.before, "notes", "user", "next"))
+        self.bridge.recv.side_effect = [
+            struct.pack("<8sHHHHQ", b"ANMRS001", 5, 24 + len(other), 8, len(other), 3), other]
+        guest.edit_interactively(Mock(), envelope(self.before))
+        guest.complete_turn.assert_not_called()
+        self.assertEqual(guest.page, 1)
+
     def test_renewal_preserves_ids_and_reserves_reply_and_close(self):
         for method in preview.keyboard_methods:
             with self.subTest(method=method):
@@ -107,7 +176,8 @@ class session_test(unittest.TestCase):
         draft["drafts"]["notes"]["text"] = ""
         post = preview.appended(self.before, "notes", "user", "next")
         for state, action in [(created, "create"), (renamed, "rename"), (draft, "draft"), (post, "post")]:
-            self.assertEqual(preview.keyboard_change(self.before, envelope(state), preview.manage_chat), action)
+            for method in preview.management_methods:
+                self.assertEqual(preview.keyboard_change(self.before, envelope(state), method), action)
             if action in ("create", "rename"):
                 for method in (preview.edit_draft, preview.compose_message, preview.compose_stream):
                     with self.assertRaises(ValueError):

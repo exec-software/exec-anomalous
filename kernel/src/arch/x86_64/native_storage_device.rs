@@ -360,6 +360,13 @@ impl<P: port_io> transport<P> {
         if index >= format.extent_sectors() || (writing && index == 0) {
             return Err(storage_error::outside_extent);
         }
+        // Logical sector zero is always the original read-only volume marker.
+        // Each extra page occupies 66 sectors, leaving six untouched guards
+        // before the next page or the end of the 2048-sector image.
+        #[cfg(feature = "native_renderer_baseline_test")]
+        if index != 0 && format.page() != 0 {
+            return Ok(320 + 72 * (format.page() - 1) + (index as u32 - 1));
+        }
         Ok(32 + index as u32)
     }
 
@@ -948,13 +955,21 @@ mod tests {
     fn conversation_addresses_leave_setup_grant_and_provisioning_marker_intact() {
         use super::super::native_conversation_store as store;
 
-        check_conversation_addresses(store::legacy, 15);
+        check_conversation_addresses(store::legacy, 15, 33);
         #[cfg(feature = "native_renderer_baseline_test")]
-        check_conversation_addresses(store::baseline, 259);
+        {
+            check_conversation_addresses(&store::history(0).unwrap(), 259, 33);
+            let mut start = 320;
+            for page in 1..=24 {
+                check_conversation_addresses(&store::history(page).unwrap(), 67, start);
+                start += 66 + 6;
+            }
+            assert_eq!(start, 2048);
+        }
     }
 
     #[cfg(feature = "native_renderer_persistence_test")]
-    fn check_conversation_addresses(format: &layout, limit: usize) {
+    fn check_conversation_addresses(format: &layout, limit: usize, first_data: u32) {
         let mut disk = transport::new(mock_ports::new(), 8).unwrap();
         assert_eq!(
             disk.conversation_address(format, 0, false),
@@ -968,7 +983,11 @@ mod tests {
         );
         disk.geometry.as_mut().unwrap().sectors = 2048;
         for index in 0..limit {
-            let expected = Ok(32 + index as u32);
+            let expected = Ok(if index == 0 {
+                32
+            } else {
+                first_data + index as u32 - 1
+            });
             assert_eq!(disk.conversation_address(format, index, false), expected);
             assert_eq!(
                 disk.conversation_address(format, index, true),
