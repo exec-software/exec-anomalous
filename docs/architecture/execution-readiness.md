@@ -1,5 +1,21 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux launch protections (2026-12-21)
+
+[ADR 0205](../adr/0205-protect-the-launched-linux-images.md)
+adds scenarios 19 and 20. The loader now receives 24 replies. The three
+successive `mprotect` calls leave four libc pages, one executable page and
+two interpreter pages read-only on the same caller root. All seven
+retain their physical frames. The last two interpreter pages stay
+writable and the loader uses that permission after resuming.
+
+The next observed syscall instruction is in libc at `0x10011d492`.
+It asks for the current process's stack limit with
+`prlimit64(0, RLIMIT_STACK, NULL, 0x7fff0000faa0)`. The supervisor retires
+the tasks with that call pending. Entry into the main executable and a
+Linux exit remain unobserved.
+[Guest log](../../notebook/Development/2026-12-21%20Linux%20Loader%20Launch%20RELRO%20Log.md)
+
 ## Pinned Linux loader libc protection (2026-12-21)
 
 [ADR 0204](../adr/0204-protect-the-relocated-libc-pages.md)

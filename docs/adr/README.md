@@ -208,3 +208,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0202 — Register the pinned Linux loader's robust list](0202-register-the-pinned-linux-loader-robust-list.md) — Return zero at sequence 20 and retain both caller registrations until the next held syscall.
 - [0203 — Return an unavailable result for the loader's rseq probe](0203-return-unavailable-for-the-loader-rseq-probe.md) — Deliver a scalar error and capture the interpreter's next read-only protection request.
 - [0204 — Protect the relocated libc pages](0204-protect-the-relocated-libc-pages.md) — Remove write access from four private pages, preserve all six pages of live data and verify the executable's next protection request.
+- [0205 — Protect the launched Linux images](0205-protect-the-launched-linux-images.md) — Protect one executable page and two interpreter pages in place, then restore them in reverse order after retirement.

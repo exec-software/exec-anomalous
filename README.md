@@ -29,8 +29,9 @@ desktop, or a security boundary for sensitive workloads.
   and [robust-list head](docs/adr/0202-register-the-pinned-linux-loader-robust-list.md).
   The loader takes its [fallback for unavailable restartable sequences](docs/adr/0203-return-unavailable-for-the-loader-rseq-probe.md)
   and [makes four relocated libc pages read-only](docs/adr/0204-protect-the-relocated-libc-pages.md).
-  After 22 replies it asks to protect one page of the executable. The
-  executable's entry point and Linux exit remain ahead.
+  It then [protects one executable page and two interpreter pages](docs/adr/0205-protect-the-launched-linux-images.md).
+  After 24 replies libc asks for the stack limit. The query remains
+  pending. The executable's entry point and Linux exit remain ahead.
 - An experimental host-only NIL executor runs admitted integer/text programs
   with bounded console output. A separate profile-2 increment adds validated
   static calls, branches, loops and bounded recursion, qualified by 25 final
