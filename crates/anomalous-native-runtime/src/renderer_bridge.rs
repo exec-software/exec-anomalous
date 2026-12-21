@@ -43,6 +43,9 @@ pub const conversation_save: u32 = 6;
 /// A bodyless v5 request waits for one local keyboard draft submission.
 /// It conveys no keystrokes, update data, thread selector or disk address.
 pub const edit_draft: u32 = 7;
+/// A bodyless v5 request permits a keyboard draft save or a local user
+/// message. No prompt, identity, assistant response or dispatch grant.
+pub const compose_message: u32 = 8;
 /// Negotiate repeated requests as the first frame on the bridge.
 pub const open_session: u32 = 0xffff_fffe;
 /// End a negotiated session after acknowledging this request.
@@ -283,6 +286,10 @@ pub enum session_action {
     edit_draft {
         id: u64,
     },
+    #[cfg(feature = "native_renderer_baseline")]
+    compose_message {
+        id: u64,
+    },
     reply {
         id: u64,
         status: status,
@@ -438,6 +445,8 @@ impl session {
             }
             #[cfg(feature = "native_renderer_baseline")]
             edit_draft if self.is_v5() => session_action::edit_draft { id },
+            #[cfg(feature = "native_renderer_baseline")]
+            compose_message if self.is_v5() => session_action::compose_message { id },
             close_session => {
                 self.remaining = 0;
                 session_action::reply {
@@ -640,44 +649,50 @@ mod tests {
     #[test]
     fn only_a_fresh_bodyless_v5_request_can_wait_for_the_keyboard() {
         let opening = request::try_new(1, open_session).unwrap();
-        let edit = request::try_new(2, edit_draft).unwrap();
-        let mut baseline = session::open_baseline(opening).unwrap();
-        let mut legacy = session::open_persistence(opening).unwrap();
-        assert_eq!(
-            legacy.accept(&edit.encode_v4()),
-            Some(session_action::reply {
-                id: 2,
-                status: status::unsupported,
-            })
-        );
-        assert_eq!(edit.encode_v5_header(1), Err(error::body));
-        let mut with_body = request::try_new(2, conversation_save)
-            .unwrap()
-            .encode_v5_header(1)
-            .unwrap()
-            .to_vec();
-        with_body[12..16].copy_from_slice(&edit_draft.to_le_bytes());
-        with_body.push(b'x');
-        assert_eq!(
-            baseline.accept(&with_body),
-            Some(session_action::reply {
-                id: 0,
-                status: status::bad_request,
-            })
-        );
-        let frame = edit.encode_v5_header(0).unwrap();
-        assert_eq!(
-            baseline.accept(&frame),
-            Some(session_action::edit_draft { id: 2 })
-        );
-        assert_eq!(
-            baseline.accept(&frame),
-            Some(session_action::reply {
-                id: 2,
-                status: status::stale_request,
-            })
-        );
-        assert_eq!(baseline.remaining(), session_frame_limit - 3);
+        for method in [edit_draft, compose_message] {
+            let edit = request::try_new(2, method).unwrap();
+            let mut baseline = session::open_baseline(opening).unwrap();
+            let mut legacy = session::open_persistence(opening).unwrap();
+            assert_eq!(
+                legacy.accept(&edit.encode_v4()),
+                Some(session_action::reply {
+                    id: 2,
+                    status: status::unsupported,
+                })
+            );
+            assert_eq!(edit.encode_v5_header(1), Err(error::body));
+            let mut with_body = request::try_new(2, conversation_save)
+                .unwrap()
+                .encode_v5_header(1)
+                .unwrap()
+                .to_vec();
+            with_body[12..16].copy_from_slice(&method.to_le_bytes());
+            with_body.push(b'x');
+            assert_eq!(
+                baseline.accept(&with_body),
+                Some(session_action::reply {
+                    id: 0,
+                    status: status::bad_request,
+                })
+            );
+            let frame = edit.encode_v5_header(0).unwrap();
+            assert_eq!(
+                baseline.accept(&frame),
+                Some(if method == edit_draft {
+                    session_action::edit_draft { id: 2 }
+                } else {
+                    session_action::compose_message { id: 2 }
+                })
+            );
+            assert_eq!(
+                baseline.accept(&frame),
+                Some(session_action::reply {
+                    id: 2,
+                    status: status::stale_request,
+                })
+            );
+            assert_eq!(baseline.remaining(), session_frame_limit - 3);
+        }
     }
 
     #[test]

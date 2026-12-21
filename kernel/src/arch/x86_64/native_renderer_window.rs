@@ -40,6 +40,7 @@ pub(super) struct window<'a> {
     #[cfg(test)]
     pixels: &'a mut [rgb],
     view: view::reader<'a>,
+    verification: &'a mut view::storage,
     scroll: usize,
     end: usize,
     input_lost: bool,
@@ -57,6 +58,7 @@ impl presenter {
     /// aperture. No other software writer may own the aperture or this BSS.
     pub(super) unsafe fn new(info: framebuffer_info) -> Self {
         static mut scene: view::storage = view::storage::empty;
+        static mut candidate: view::storage = view::storage::empty;
         // SAFETY: The bootstrap controller owns the unique withdrawn aperture.
         let aperture = unsafe { framebuffer_presenter::try_new(info) }
             .unwrap_or_else(|_| fail("conversation_window_aperture"));
@@ -67,9 +69,13 @@ impl presenter {
         // storage once. No other caller or user root can access the reader.
         let storage = &raw mut scene;
         let view = unsafe { (&mut *storage).reader() };
+        let verification = &raw mut candidate;
         Self {
             aperture,
             view,
+            // SAFETY: The same sole BSP controller owns this disjoint scratch
+            // throughout the session. It is cleared after every verification.
+            verification: unsafe { &mut *verification },
             scroll: 0,
             end: 0,
             input_lost: !interrupts::renderer_keyboard_configured(),
@@ -104,20 +110,30 @@ impl presenter {
 
     /// The bridge supplies a fresh correlation ID and an empty body. Only
     /// physical input during this wait can turn it into a proposal.
-    pub(super) fn wait_for_draft(&mut self, output: &mut [u8]) -> Option<usize> {
+    pub(super) fn wait_for_draft(&mut self, output: &mut [u8], chat: bool) -> Option<usize> {
         if self.input_lost || self.view.titles().next().is_none() {
             return None;
         }
+        let switched = self.editor.chat != chat;
+        self.editor.chat = chat;
         if !matches!(
             self.editor.mode,
-            mode::saved | mode::retry | mode::interrupted
+            mode::saved | mode::posted | mode::retry | mode::interrupted
         ) {
             self.editor.reset(mode::ready);
+            self.paint(false);
+        } else if switched {
+            self.editor.draft_only = chat && !self.view.can_post();
             self.paint(false);
         }
         while !self.input_lost {
             if self.poll_key(true) {
-                return self.view.draft_patch(self.editor.text(), output).ok();
+                return if self.editor.mode == mode::posting {
+                    self.view.message_patch(self.editor.text(), output)
+                } else {
+                    self.view.draft_patch(self.editor.text(), output)
+                }
+                .ok();
             }
             core::hint::spin_loop();
         }
@@ -150,6 +166,19 @@ impl window<'_> {
         }
         if self.editor.mode.typing() {
             let retrying = matches!(self.editor.mode, mode::retry | mode::interrupted);
+            // Ctrl+Enter can post even a previously saved, unchanged draft.
+            // A held key cannot post twice: only an active editor can submit.
+            if self.editor.chat && !extended && code == 0x1c && self.keys.control_only() {
+                if self.editor.mode != mode::editing
+                    || self.editor.draft_only
+                    || self.editor.text().trim_matches(' ').is_empty()
+                {
+                    return false;
+                }
+                self.editor.mode = mode::posting;
+                self.paint(false);
+                return true;
+            }
             let select_all = code == 0x1e && self.keys.control_only();
             match self.editor.press(extended, code, select_all, mapped) {
                 action::ignore => return false,
@@ -171,6 +200,7 @@ impl window<'_> {
             self.paint(false);
         } else if armed && !extended && code == 0x3c {
             self.editor.start(self.view.editable_draft().ok());
+            self.editor.draft_only = self.editor.chat && !self.view.can_post();
             self.paint(false);
         } else if extended {
             self.navigate(code);
@@ -181,6 +211,10 @@ impl window<'_> {
     /// A proposal must round-trip to this exact local thread and text.
     /// Matrix retains the persisted selection, which can be a different row.
     fn load(&mut self, body: &[u8]) -> bool {
+        if self.editor.mode == mode::posting {
+            // The already verified reply selected the posted conversation.
+            return self.view.load(body).is_ok();
+        }
         if self.editor.mode != mode::saving {
             self.editor.reset(mode::reader);
             return self.view.load(body).is_ok();
@@ -208,7 +242,7 @@ impl window<'_> {
     }
 
     pub(super) fn edit_refused(&mut self, retry_available: bool) {
-        if self.editor.mode == mode::saving {
+        if matches!(self.editor.mode, mode::saving | mode::posting) {
             // No candidate replaced the view. Keep the user's local text for
             // correction without retrying it or forwarding it to the host.
             self.editor.mode = if retry_available {
@@ -226,17 +260,37 @@ impl window<'_> {
     /// Build the projection before publication. Unrepresentable data must
     /// neither terminate the session nor replace a readable disk snapshot.
     pub(super) fn prepare(&mut self, body: &[u8]) -> bool {
+        if self.editor.mode == mode::posting
+            && !self
+                .view
+                .verify_message(self.editor.text(), body, self.verification)
+        {
+            // Preserve the old view, target and editable draft on a mismatched
+            // append. The unverified candidate must not reach the disk.
+            return false;
+        }
         if !self.load(body) {
             self.clear();
             return false;
         }
-        self.scroll = 0;
+        self.scroll = if self.editor.mode == mode::posting {
+            transcript_end(
+                self.view
+                    .messages()
+                    .map(|(_, content)| 2 + wrap(content, columns).count())
+                    .sum(),
+            )
+        } else {
+            0
+        };
         true
     }
 
     pub(super) fn present(&mut self) {
         if self.editor.mode == mode::saving {
             self.editor.reset(mode::saved);
+        } else if self.editor.mode == mode::posting {
+            self.editor.reset(mode::posted);
         }
         self.paint(false);
     }
@@ -425,6 +479,11 @@ impl canvas<'_> {
             mode::retry | mode::exhausted => "Unsaved draft",
             mode::interrupted => "Input interrupted  -  check your text",
             mode::saving => "Saving draft...",
+            mode::posting => "Saving local message...",
+            mode::editing if edit.draft_only => "Draft only  -  files or extra draft data",
+            mode::editing if edit.chat && edit.text().trim_matches(' ').is_empty() => {
+                "Type a message to post locally"
+            }
             _ => "Editing draft",
         };
         self.text(x + 17, y + 16, 52, label, accent);
@@ -496,7 +555,10 @@ impl canvas<'_> {
         }
         let (badge, color) = match edit.mode {
             mode::reader => ("Read only", secondary),
+            mode::ready | mode::unavailable if edit.chat => ("Local", teal),
             mode::ready | mode::unavailable => ("Drafts", teal),
+            mode::posted => ("Posted", teal),
+            mode::posting => ("Posting", accent),
             mode::saved => ("Saved", teal),
             mode::refused | mode::retry | mode::interrupted | mode::exhausted => {
                 ("Not saved", accent)
@@ -506,13 +568,33 @@ impl canvas<'_> {
         };
         self.fill(850, 40, 7, 7, if color == secondary { teal } else { color });
         self.text(870, 36, 10, badge, color);
-        if edit.mode.typing() || matches!(edit.mode, mode::saving | mode::exhausted) {
+        if edit.mode.typing() || matches!(edit.mode, mode::saving | mode::posting | mode::exhausted)
+        {
             self.field(edit, field_x, field_y);
         } else {
             self.fill(305, 596, 670, 99, border);
             self.fill(306, 597, 668, 97, panel);
-            self.text(322, 612, 18, "Saved draft", secondary);
-            let mut lines = wrap(view.draft().unwrap_or("No draft"), 52);
+            let compose = edit.chat
+                && edit.mode != mode::reader
+                && view.draft().is_none()
+                && selected.is_some();
+            self.text(
+                322,
+                612,
+                18,
+                if compose {
+                    "Local message"
+                } else {
+                    "Saved draft"
+                },
+                secondary,
+            );
+            let hint = if compose {
+                "Press F2 to compose."
+            } else {
+                "No draft"
+            };
+            let mut lines = wrap(view.draft().unwrap_or(hint), 52);
             self.text(322, 642, 52, lines.next().unwrap_or(""), ink);
             if let Some(line) = lines.next() {
                 self.text(322, 664, 52, line, ink);
@@ -535,9 +617,18 @@ impl canvas<'_> {
             let hint = match edit.mode {
                 mode::reader => "Up/Down  Chats     PgUp/PgDn  Messages",
                 mode::unavailable => "Can't edit this draft. Up/Down  Choose chat",
+                mode::editing if edit.chat && !edit.draft_only => {
+                    "Ctrl+Enter  Post locally    Enter  Save    Esc  Back"
+                }
+                mode::posting => "Verifying the local message...",
+                mode::posted => "Saved locally    F2  Compose    Up/Down  Chats",
+                mode::ready | mode::saved if edit.chat => {
+                    "F2  Compose    Up/Down  Chats    PgUp/PgDn  Read"
+                }
                 mode::editing | mode::full => "Enter  Save     Esc  Cancel     Ctrl+A  Select all",
                 mode::saving => "Verifying the saved text...",
                 mode::interrupted => "Edit to continue, or Esc to discard",
+                mode::retry if edit.chat => "Update refused. Edit and retry, or Esc to cancel.",
                 mode::retry => "Shorten the draft and retry, or Esc to discard",
                 mode::exhausted => "Session full. Close QEMU to discard draft.",
                 mode::refused => "Draft refused. Previous state preserved.",
@@ -573,7 +664,7 @@ impl canvas<'_> {
         if row == 0 && view.selection().is_some() {
             self.text(306, 108, columns, "No messages yet", secondary);
         }
-        let end = row.saturating_sub(visible_lines + 1);
+        let end = transcript_end(row);
         if end > 0 {
             let thumb = (470 * visible_lines / (visible_lines + end)).max(12);
             self.fill(989, 99, 4, 470, border);
@@ -585,6 +676,10 @@ impl canvas<'_> {
 
 /// Borrow one line at a time. Break long words at scalar boundaries and honor
 /// explicit line breaks, including blank lines. No per-line heap or stack copy.
+fn transcript_end(rows: usize) -> usize {
+    rows.saturating_sub(visible_lines + 1)
+}
+
 fn wrap(mut source: &str, cells: usize) -> impl Iterator<Item = &str> {
     core::iter::from_fn(move || {
         if source.is_empty() {
@@ -701,6 +796,63 @@ mod tests {
         assert_eq!(window.editor.text(), "");
     }
 
+    fn exercise_post(window: &mut window<'_>, before: &str) {
+        use crate::input::renderer_test_edge as edge;
+        assert!(window.prepare(before.as_bytes()));
+        window.present();
+        window.editor.reset(mode::ready);
+        window.navigate(0x50);
+        // Old draft-only sessions cannot turn Ctrl+Enter into a save or post.
+        for code in [0x3c, 0x1d, 0x1c, 0x9d, 0x01] {
+            assert!(!window.key(edge(code), true));
+        }
+        window.editor.chat = true;
+        // Extra modifiers must not turn an unrelated shortcut into a post.
+        for code in [
+            0x3c, 0x1d, 0x2a, 0x1c, 0xaa, 0x36, 0x1c, 0xb6, 0x38, 0x1c, 0xb8,
+        ] {
+            assert!(!window.key(edge(code), true));
+        }
+        assert!(window.key(edge(0x1c), true));
+        assert!(window.editor.mode == mode::posting);
+        // Reject a readback which silently retained the previous transcript.
+        assert!(!window.prepare(before.as_bytes()));
+        window.edit_refused(true);
+        assert_eq!(window.view.selected_id(), Some("y"));
+        assert_eq!(window.editor.text(), "draft");
+        assert!(!window.key(edge(0x1c), true));
+        for code in [0x9d, 0x2d, 0x1d] {
+            assert!(!window.key(edge(code), true));
+        }
+        assert!(window.key(edge(0x1c), true));
+        let posted = before
+            .replace(r#""activeThreadId":"x""#, r#""activeThreadId":"y""#)
+            .replace(r#"{"y":{"text":"draft"}}"#, "{}")
+            .replace(r#""revision":1,"threads""#, r#""revision":2,"threads""#)
+            .replace(
+                r#""revision":1,"createdAt":2"#,
+                r#""revision":2,"createdAt":2"#,
+            )
+            .replace(
+                r#"end"}]"#,
+                r#"end"},{"role":"user","content":"draftx","id":"anomalous-local-2"}]"#,
+            );
+        assert!(window.prepare(posted.as_bytes()));
+        assert!(window.editor.mode == mode::posting);
+        window.present();
+        assert!(window.editor.mode == mode::posted);
+        assert!(window.scroll > 0);
+        assert_eq!(window.scroll, window.end);
+        assert_eq!(window.view.messages().last(), Some(("You", "draftx")));
+        assert_eq!(window.view.draft(), None);
+        // A held Enter cannot append a second message after acknowledgement.
+        for code in [0x1c, 0x9d, 0x3c, 0x39, 0x1d, 0x1c, 0x9d] {
+            assert!(!window.key(edge(code), true));
+        }
+        assert_eq!(window.editor.text(), " ");
+        assert_eq!(window.view.messages().count(), 2);
+    }
+
     #[test]
     fn complete_frames_show_local_selection_scroll_and_clear() {
         let pitch = width * 4 + 16;
@@ -717,6 +869,7 @@ mod tests {
             blue: channel(0),
         };
         let mut storage = view::storage::empty;
+        let mut verification = view::storage::empty;
         let mut pixels = vec![[0; 3]; width * height];
         // SAFETY: Only the presenter touches the uniquely owned test buffer
         // until the window is dropped, and its pitch and extent are exact.
@@ -725,6 +878,7 @@ mod tests {
             aperture,
             pixels: &mut pixels,
             view: storage.reader(),
+            verification: &mut verification,
             scroll: 0,
             end: 0,
             input_lost: false,
@@ -754,6 +908,7 @@ mod tests {
         assert_eq!(window.pixels, first);
         let ready = reply.replace(r#""createdAt""#, r#""revision":1,"createdAt""#);
         exercise_editor(&mut window, &ready);
+        exercise_post(&mut window, &ready);
         window.clear();
         assert!(window.pixels.iter().all(|pixel| *pixel == [0; 3]));
         assert_eq!(window.view.selection(), None);

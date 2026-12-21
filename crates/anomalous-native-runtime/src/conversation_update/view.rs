@@ -1,5 +1,5 @@
 //! Bounded projection of a completed conversation reply. Local navigation is
-//! read-only. An explicit draft edit produces a separate proposal for Matrix
+//! read-only. An explicit edit or post produces a separate proposal for Matrix
 //! without changing the loaded snapshot or exposing thread bindings.
 
 use super::{
@@ -7,6 +7,8 @@ use super::{
     node, result, writer,
 };
 use core::str;
+
+mod message;
 
 pub struct storage {
     bytes: [u8; document_bytes],
@@ -190,6 +192,13 @@ impl reader<'_> {
     /// non-text field verbatim in meaning. No persistent selection is requested.
     /// Only the returned prefix is publishable, and only on success.
     pub fn draft_patch(&self, text: &str, output: &mut [u8]) -> result<usize> {
+        Self::encode_patch(output, |out| self.write_draft(text, out))
+    }
+
+    fn encode_patch(
+        output: &mut [u8],
+        write: impl FnOnce(&mut writer<'_>) -> result<()>,
+    ) -> result<usize> {
         let end = output
             .len()
             .min(crate::renderer_bridge::maximum_baseline_body_bytes);
@@ -198,7 +207,7 @@ impl reader<'_> {
             used: 0,
             nodes: 0,
         };
-        let result = self.write_draft(text, &mut out).and_then(|()| {
+        let result = write(&mut out).and_then(|()| {
             crate::validate_renderer_text(&out.output[..out.used]).map_err(|_| invalid)?;
             Ok(out.used)
         });

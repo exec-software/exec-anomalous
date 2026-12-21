@@ -926,7 +926,7 @@ impl controller {
             #[cfg(feature = "native_renderer_persistence_test")]
             renderer_bridge::conversation_save => route::save,
             #[cfg(feature = "native_renderer_baseline_test")]
-            renderer_bridge::edit_draft => route::save,
+            renderer_bridge::edit_draft | renderer_bridge::compose_message => route::save,
             _ => route::setup,
         };
         #[cfg(feature = "native_renderer_preferences_test")]
@@ -985,14 +985,21 @@ impl controller {
         // No service authority or user mappings survive while waiting for
         // the keyboard. The session is serialized until this request ends.
         #[cfg(feature = "native_renderer_baseline_test")]
+        let keyboard = matches!(
+            method,
+            renderer_bridge::edit_draft | renderer_bridge::compose_message
+        );
+        #[cfg(feature = "native_renderer_baseline_test")]
         let can_run = can_run
-            && (method != renderer_bridge::edit_draft
-                || self.context.proposal.local_draft(&mut self.window));
+            && (!keyboard
+                || self
+                    .context
+                    .proposal
+                    .local_draft(&mut self.window, method == renderer_bridge::compose_message));
         // A terminal keyboard failure cannot be fixed by another request.
         // Distinguish it from an editable refusal without returning text.
         #[cfg(feature = "native_renderer_baseline_test")]
-        let status = if method == renderer_bridge::edit_draft && self.window.keyboard_unavailable()
-        {
+        let status = if keyboard && self.window.keyboard_unavailable() {
             wire_status::unsupported
         } else {
             status
@@ -1429,10 +1436,14 @@ fn run_session(
                 }
             }
             #[cfg(feature = "native_renderer_baseline_test")]
-            session_action::edit_draft { id } => {
+            session_action::edit_draft { id } | session_action::compose_message { id } => {
                 save_requests += 1;
                 exchange {
-                    method: renderer_bridge::edit_draft,
+                    method: if matches!(action, session_action::compose_message { .. }) {
+                        renderer_bridge::compose_message
+                    } else {
+                        renderer_bridge::edit_draft
+                    },
                     id,
                     status: wire_status::ok,
                 }
@@ -1470,7 +1481,10 @@ fn run_session(
         };
         let id = request.id;
         #[cfg(feature = "native_renderer_baseline_test")]
-        let draft = request.method == renderer_bridge::edit_draft;
+        let draft = matches!(
+            request.method,
+            renderer_bridge::edit_draft | renderer_bridge::compose_message
+        );
         let status = controller.exchange(bridge, serial, request, true);
         #[cfg(feature = "native_renderer_baseline_test")]
         if draft && status == wire_status::service_failure {

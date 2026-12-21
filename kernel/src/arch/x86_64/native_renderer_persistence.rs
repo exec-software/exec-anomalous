@@ -76,12 +76,12 @@ impl proposal {
     }
 
     #[cfg(feature = "native_renderer_baseline_test")]
-    pub(super) fn local_draft(&mut self, window: &mut window::presenter) -> bool {
+    pub(super) fn local_draft(&mut self, window: &mut window::presenter, chat: bool) -> bool {
         if self.length != request_bytes {
             return false;
         }
         let output = &mut self.frame[request_bytes..];
-        match window.wait_for_draft(output) {
+        match window.wait_for_draft(output, chat) {
             Some(n) if (1..=output.len()).contains(&n) => {
                 self.length += n;
                 true
