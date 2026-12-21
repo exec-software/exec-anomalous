@@ -340,14 +340,7 @@ fn process(program: &[u8], interpreter: &[u8], random: &[u8; 16]) -> Result<proc
     });
     let argv: &[&[u8]] = &[b"/usr/bin/true"];
     let context = linux_startup::startup_context {
-        image: linux_startup::image_facts {
-            program_headers: main.phdr_address().ok_or("main PHDR missing")?,
-            program_header_entry_size: linux_image::program_header_size,
-            program_header_count: 14,
-            entry: main.entry().ok_or("main entry missing")?,
-            interpreter_base: Some(interpreter_bias),
-            page_size: 4096,
-        },
+        image: linux_process::startup_image_facts(main, loader)?,
         stack: linux_startup::stack_range {
             base: stack_start,
             end: stack_end,
