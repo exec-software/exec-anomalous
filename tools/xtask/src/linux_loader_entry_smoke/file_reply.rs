@@ -21,14 +21,16 @@ mod robust_list;
 mod rseq;
 mod stack_limit;
 mod stack_output;
+mod stdout_stat;
+mod stdout_write;
 mod tid;
 mod tls;
 mod write;
 mod zero;
 
-const boundary_limit: usize = 32;
+const boundary_limit: usize = 34;
 const stack_scenario: u64 = 21;
-const last_scenario: u64 = 27;
+const last_scenario: u64 = 29;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -377,7 +379,7 @@ fn verify_for(
 ) -> Result<run_evidence, String> {
     let (bytes, count) = match profile {
         program_profile::true_program => (transcript_byte_limit, 1040),
-        program_profile::echo => (672 * 1024, 592),
+        program_profile::echo => (864 * 1024, 783),
     };
     check(
         transcript.len() <= bytes,
@@ -577,6 +579,14 @@ fn verify_mapping_extensions(
                         plan,
                         scenario,
                     )?;
+                    if scenario >= 28 {
+                        let status = take(stdout_stat::event)?;
+                        stdout_stat::verify(&status, &heap, flow, plan, scenario)?;
+                        if scenario >= 29 {
+                            let write = take(stdout_write::event)?;
+                            stdout_write::verify(&write, &status, flow, scenario)?;
+                        }
+                    }
                 }
             }
         }
@@ -774,10 +784,15 @@ fn verify_program_flow(
                 after[0] == result && before[1..] == after[1..],
                 "file reply changed caller frame outside RAX",
             )?;
-            if scenario >= 12 && sequence >= 16 {
-                require_number(&reply, events[10], "copy_bytes", 0)?;
+            if profile == program_profile::echo && sequence == stdout_write::sequence {
+                stdout_write::verify_copy(&reply)?;
+                copied = Vec::new();
+            } else {
+                if scenario >= 12 && sequence >= 16 {
+                    require_number(&reply, events[10], "copy_bytes", 0)?;
+                }
+                copied = pathname(&reply, &boundary, plan, source, sequence)?;
             }
-            copied = pathname(&reply, &boundary, plan, source, sequence)?;
             flow.copy_bytes += required_number(&reply, events[10], "copy_bytes")?;
             if sequence <= 3 {
                 verify_boundary(&boundary, plan, source, sequence)?;
@@ -867,7 +882,7 @@ fn verify_program_flow(
                 sequence > 4
                     && (sequence < boundary_limit as u64
                         || (profile == program_profile::echo
-                            && scenario == 27
+                            && scenario == last_scenario
                             && sequence == echo::last_call)),
                 "terminal before useful file progress or at observation exhaustion",
             )?;
@@ -1527,7 +1542,9 @@ fn verify_passed(
         + clock_reads
         + u64::from(scenario >= 25)
         + u64::from(scenario >= 26)
-        + u64::from(scenario >= 27);
+        + u64::from(scenario >= 27)
+        + u64::from(scenario >= 28)
+        + u64::from(scenario >= 29);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1566,6 +1583,8 @@ fn verify_passed(
     // and context gates. Each clock read adds four sample calls and a
     // 14-call output journal, again without another file delivery. The
     // break query, growth refusal and heap mmap each add one context recheck.
+    // The stdout status rechecks context and uses the same 14 journal
+    // gates as the stack limit. It does not reopen the library service.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
@@ -1595,7 +1614,10 @@ fn verify_passed(
         + 5 * u64::from(scenario >= 19)
         + 5 * u64::from(scenario >= 20)
         + 14 * u64::from(scenario >= stack_scenario)
-        + 18 * clock_reads;
+        + 18 * clock_reads
+        + 14 * u64::from(scenario >= 28)
+        // The ten successful reads already contribute to flow.copy_bytes.
+        + 2 * u64::from(scenario >= 29);
     let numbers = [
         ("raw_calls", raw),
         ("caller_returns", raw - 1),
@@ -3368,6 +3390,7 @@ mod tests {
     mod robust_list_tests;
     mod rseq_tests;
     mod stack_limit_tests;
+    mod stdout_tests;
     mod tid_tests;
     mod tls_tests;
     mod write_tests;

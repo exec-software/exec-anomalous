@@ -1,6 +1,6 @@
 use super::*;
 use break_tests::{change_scalar, refusal_fixture};
-use echo_tests::{extend_echo, resume_held};
+use echo_tests::{extend_echo, resume_held, verify_prefix};
 use executable_relro_tests::history;
 use execute_tests::word_hex;
 use owned_rw_tests::position;
@@ -149,7 +149,7 @@ fn append_successor(end: &mut Vec<structured_record>) {
     }
 }
 
-fn fixture() -> (
+pub(super) fn fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
@@ -170,8 +170,9 @@ fn fixture() -> (
 #[test]
 fn echo_heap_requires_its_own_mapping_publication_and_successor() {
     let (rows, plan, source, file) = fixture();
-    let verify =
-        |rows: &[structured_record]| verify_echo(&transcript(rows), &plan, &source, &file, faults);
+    let verify = |rows: &[structured_record]| {
+        verify_prefix(scenario, &transcript(rows), &plan, &source, &file)
+    };
     assert_eq!(rows.len(), 592);
     verify(&rows).unwrap();
     assert!(verify(&rows[..501]).is_err());

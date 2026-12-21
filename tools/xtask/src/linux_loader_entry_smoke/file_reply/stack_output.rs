@@ -1,17 +1,17 @@
-//! Shared evidence for a 16-byte staged output immediately above the
+//! Shared evidence for a bounded staged output immediately above the
 //! suspended caller's stack pointer. Each service verifies its own payload.
 
 use super::*;
 use anomalous_veil_protocol::request_size;
 use zero::words;
 
-const length: usize = 16;
 pub(super) const stack_bytes: u64 = stack_end - stack_start;
 
 pub(super) struct journal {
     pub name: &'static str,
     pub seq: u64,
     pub address: u64,
+    pub length: usize,
     pub additional: &'static [&'static str],
 }
 
@@ -29,7 +29,9 @@ impl journal {
                 && plan[40..43] == [stack_start, stack_bytes / memory_frame_size, 3]
                 && rsp.checked_add(8) == Some(address)
                 && (stack_start..stack_end).contains(&rsp)
-                && address + length as u64 <= stack_end,
+                && address
+                    .checked_add(self.length as u64)
+                    .is_some_and(|end| end <= stack_end),
             "stack output does not start immediately above RSP on the initial RW/NX stack",
         )?;
         check(
@@ -44,7 +46,7 @@ impl journal {
         )?;
         // The preimage is mutable caller data. Constrain its full extent without
         // substituting either initialized source bytes or an assumed zero buffer.
-        decode_hex(record, self.name, "before_hex", length).map(|_| ())
+        decode_hex(record, self.name, "before_hex", self.length).map(|_| ())
     }
 
     pub(super) fn verify(
@@ -60,7 +62,7 @@ impl journal {
             ("sequence", seq),
             ("next_sequence", seq + 1),
             ("address", self.address),
-            ("length", length as u64),
+            ("length", self.length as u64),
             ("stack_base", stack_start),
             ("stack_bytes", stack_bytes),
             ("stage_token", seq),

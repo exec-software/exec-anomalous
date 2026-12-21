@@ -16,7 +16,7 @@ const second_clock: u64 = clock + 1;
 const break_query: u64 = second_clock + 1;
 const growth: u64 = break_query + 1;
 pub(super) const heap: u64 = growth + 1;
-pub(super) const last_call: u64 = heap + 1;
+pub(super) const last_call: u64 = stdout_write::sequence + 1;
 pub(super) const heap_base: u64 = 6 << 30;
 pub(super) const clock_event: &str = "kernel.linux_loader_entry_test.monotonic_clock";
 const clock_output: u64 = 0x7fff_0000_fba0;
@@ -72,24 +72,38 @@ pub(super) fn verify_invocation(
             0x7fff_0000_fac0,
             0,
         ),
+        stdout_stat::sequence => (
+            5,
+            [
+                1,
+                0x7fff_0000_faf0,
+                0x1_0020_2ee0,
+                0,
+                0x8002,
+                0x201_0000_0001,
+            ],
+            0x1_0011_7659,
+            0x7fff_0000_fae8,
+            0x1_0020_55c0,
+        ),
+        stdout_write::sequence => (
+            1,
+            [1, stdout_write::address, 10, 1, 0, 0],
+            0x1_0011_c842,
+            0x7fff_0000_fbc8,
+            10,
+        ),
         last_call => {
-            check(!returned, "echo returned after the held stdout fstat")?;
+            check(!returned, "echo returned after the held stdout close")?;
             (
-                5,
-                [
-                    1,
-                    0x7fff_0000_faf0,
-                    0x1_0020_2ee0,
-                    0,
-                    0x8002,
-                    0x201_0000_0001,
-                ],
-                0x1_0011_7659,
-                0x7fff_0000_fae8,
+                3,
+                [1, stdout_write::address, 0x1_0020_2ee0, 1, 0, 0],
+                0x1_0011_c8d9,
+                0x7fff_0000_fc58,
                 0x1_0020_55c0,
             )
         }
-        _ => return Err("echo resumed past the observed stdout fstat".into()),
+        _ => return Err("echo resumed past the observed stdout close".into()),
     };
     let request = boundary_invocation(boundary)?;
     check(
@@ -104,7 +118,7 @@ pub(super) fn verify_invocation(
             "echo getrandom must return the exact unavailable error",
         )?;
     }
-    if returned && matches!(sequence, clock | second_clock) {
+    if returned && matches!(sequence, clock | second_clock | stdout_stat::sequence) {
         require_number(boundary, events[9], "result_bits", 0)?;
     }
     // The shared hardware check verifies 0f05 in the retained libc RX file
@@ -113,11 +127,38 @@ pub(super) fn verify_invocation(
     require_number(boundary, events[9], "stack_pointer", rsp)?;
     let flags = match sequence {
         growth => 0x206,
-        last_call => 0x297,
+        stdout_stat::sequence | last_call => 0x297,
+        stdout_write::sequence => 0x202,
         _ => 0x246,
     };
     require_number(boundary, events[9], "r11", flags)?;
     if sequence == last_call {
+        return check(
+            [
+                frame[1], frame[4], frame[11], frame[12], frame[13], frame[14],
+            ] == [rbx, 0x7fff_0000_fc80, 0, 0x1_0020_3030, 0, 0x1_0020_5fc0],
+            "echo preserved registers differ from the stdout close caller",
+        );
+    }
+    if sequence == stdout_write::sequence {
+        if returned {
+            require_number(boundary, events[9], "result_bits", 10)?;
+        }
+        return check(
+            [
+                frame[1], frame[4], frame[11], frame[12], frame[13], frame[14],
+            ] == [
+                rbx,
+                0x7fff_0000_fbf0,
+                10,
+                stdout_write::address,
+                0x1_0020_55c0,
+                0x1_0020_2ee0,
+            ],
+            "echo preserved registers differ from the stdout write caller",
+        );
+    }
+    if sequence == stdout_stat::sequence {
         return check(
             [
                 frame[1], frame[4], frame[11], frame[12], frame[13], frame[14],
@@ -229,6 +270,7 @@ pub(super) fn verify_clock(
         name: clock_event,
         seq,
         address: clock_output,
+        length: 16,
         additional: &["tick", "elapsed_ns", "clock_rejections"],
     }
     .verify(record, flow, plan, scenario)?;
