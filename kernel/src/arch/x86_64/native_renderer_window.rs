@@ -1,5 +1,5 @@
 //! Conversation window with a read-only default. An explicit v5 request
-//! waits for one native draft update, submitted only by the local keyboard.
+//! waits for one conversation update, submitted only by the local keyboard.
 //! The controller owns this projection on the bootstrap root. Neither the
 //! framebuffer nor its pixels, decoded text or input are mapped into a task.
 
@@ -12,7 +12,6 @@ use crate::display::{
     framebuffer_presenter, rgb8_frame_height as height, rgb8_frame_width as width,
 };
 use anomalous_native_runtime::conversation_update::view;
-#[cfg(not(test))]
 use anomalous_native_runtime::renderer_bridge;
 
 #[path = "native_renderer_draft.rs"]
@@ -48,6 +47,7 @@ pub(super) struct window<'a> {
     input_lost: bool,
     editor: editor,
     keys: bootstrap_keymap,
+    n_down: bool,
 }
 
 #[cfg(not(test))]
@@ -83,6 +83,7 @@ impl presenter {
             input_lost: !interrupts::renderer_keyboard_configured(),
             editor: editor::new(),
             keys: bootstrap_keymap::new(),
+            n_down: false,
         }
     }
 
@@ -113,46 +114,12 @@ impl presenter {
     /// The bridge supplies a fresh correlation ID and an empty body. Only
     /// physical input during this wait can turn it into a proposal.
     pub(super) fn wait_for_draft(&mut self, output: &mut [u8], method: u32) -> Option<usize> {
-        if self.input_lost || self.view.titles().next().is_none() {
+        if !self.arm(method) {
             return None;
-        }
-        let chat = method != renderer_bridge::edit_draft;
-        let streaming = method == renderer_bridge::compose_stream;
-        let inference = streaming || method == renderer_bridge::compose_turn;
-        if inference && self.editor.mode == mode::reader {
-            // A bounded session can reopen immediately after a long answer.
-            self.scroll = self.end;
-        }
-        let switched = self.editor.chat != chat
-            || self.editor.inference != inference
-            || self.editor.streaming != streaming;
-        self.editor.streaming = streaming;
-        self.editor.inference = inference;
-        self.editor.chat = chat;
-        if !matches!(
-            self.editor.mode,
-            mode::saved
-                | mode::posted
-                | mode::retry
-                | mode::interrupted
-                | mode::answered
-                | mode::cancelled
-                | mode::no_reply
-        ) {
-            self.editor.reset(mode::ready);
-            self.paint(false);
-        } else if switched {
-            self.editor.draft_only = chat && !self.view.can_post();
-            self.paint(false);
         }
         while !self.input_lost {
             if self.poll_key(true) {
-                return if self.editor.mode == mode::posting {
-                    self.view.message_patch(self.editor.text(), output)
-                } else {
-                    self.view.draft_patch(self.editor.text(), output)
-                }
-                .ok();
+                return self.proposal(output);
             }
             core::hint::spin_loop();
         }
@@ -161,6 +128,57 @@ impl presenter {
 }
 
 impl window<'_> {
+    fn arm(&mut self, method: u32) -> bool {
+        let managing = method == renderer_bridge::manage_chat;
+        if self.input_lost || (!managing && self.view.titles().next().is_none()) {
+            return false;
+        }
+        let chat = method != renderer_bridge::edit_draft;
+        let streaming = managing || method == renderer_bridge::compose_stream;
+        let inference = streaming || method == renderer_bridge::compose_turn;
+        if inference && self.editor.mode == mode::reader {
+            // A bounded session can reopen immediately after a long answer.
+            self.scroll = self.end;
+        }
+        let switched = self.editor.chat != chat
+            || self.editor.inference != inference
+            || self.editor.streaming != streaming
+            || self.editor.managing != managing;
+        self.editor.managing = managing;
+        self.editor.streaming = streaming;
+        self.editor.inference = inference;
+        self.editor.chat = chat;
+        // A correction is bound to its operation. Never expose a refused
+        // title as a draft or let an older request perform a rename.
+        let retain = match self.editor.mode {
+            mode::saved | mode::posted | mode::answered | mode::cancelled | mode::no_reply => true,
+            mode::retry | mode::interrupted => !self.editor.renaming || managing,
+            mode::refused => managing,
+            _ => false,
+        };
+        if !retain {
+            self.editor.reset(mode::ready);
+            self.paint(false);
+        } else if switched {
+            self.editor.draft_only = chat && !self.view.can_post();
+            self.paint(false);
+        }
+        true
+    }
+
+    fn proposal(&self, output: &mut [u8]) -> Option<usize> {
+        match self.editor.mode {
+            mode::creating => self.view.create_patch(output),
+            mode::saving if self.editor.renaming => {
+                self.view.rename_patch(self.editor.text(), output)
+            }
+            mode::saving => self.view.draft_patch(self.editor.text(), output),
+            mode::posting => self.view.message_patch(self.editor.text(), output),
+            _ => return None,
+        }
+        .ok()
+    }
+
     fn after_input_loss(&mut self, rearmed: bool) {
         self.input_lost = !rearmed;
         if self.editor.streaming && self.waiting() {
@@ -177,11 +195,18 @@ impl window<'_> {
 
     fn key(&mut self, edge: physical_key_transition, armed: bool) -> bool {
         let mapped = self.keys.map(edge);
-        if self.input_lost || edge.state() != key_state::pressed {
-            return false;
-        }
+        let pressed = edge.state() == key_state::pressed;
         let extended = edge.key().is_extended();
         let code = edge.key().make_code();
+        // Typematic repeats may span many requests. Require a fresh N edge,
+        // even when the original press arrived during an unarmed interval.
+        let new_chat = !extended
+            && code == 0x31
+            && !core::mem::replace(&mut self.n_down, pressed)
+            && self.keys.control_only();
+        if self.input_lost || !pressed {
+            return false;
+        }
         if self.editor.mode == mode::waiting && self.editor.streaming && !extended && code == 0x01 {
             // The polled UART may already be receiving the next record.
             // Scrub here and repaint only after the controller drains it.
@@ -200,7 +225,12 @@ impl window<'_> {
             let retrying = matches!(self.editor.mode, mode::retry | mode::interrupted);
             // Ctrl+Enter can post even a previously saved, unchanged draft.
             // A held key cannot post twice: only an active editor can submit.
-            if self.editor.chat && !extended && code == 0x1c && self.keys.control_only() {
+            if self.editor.chat
+                && !self.editor.renaming
+                && !extended
+                && code == 0x1c
+                && self.keys.control_only()
+            {
                 if self.editor.mode != mode::editing
                     || self.editor.draft_only
                     || self.editor.text().trim_matches(' ').is_empty()
@@ -222,6 +252,18 @@ impl window<'_> {
                     }
                     return false;
                 }
+                action::submit if self.editor.renaming => {
+                    let title = self.editor.text().trim_matches(' ');
+                    if title.is_empty() {
+                        return false;
+                    }
+                    if self.view.selected_title() != Some(title) {
+                        self.editor.mode = mode::saving;
+                        self.paint(false);
+                        return true;
+                    }
+                    self.editor.reset(mode::ready);
+                }
                 action::submit if self.view.editable_draft() != Ok(self.editor.text()) => {
                     self.editor.mode = mode::saving;
                     self.paint(false);
@@ -230,8 +272,20 @@ impl window<'_> {
                 action::cancel | action::submit => self.editor.reset(mode::ready),
             }
             self.paint(false);
+        } else if armed && self.editor.managing && new_chat {
+            self.editor.reset(mode::creating);
+            self.paint(false);
+            return true;
+        } else if armed
+            && !extended
+            && self.editor.managing
+            && code == 0x3d
+            && let Some(title) = self.view.selected_title()
+        {
+            self.editor.start(Some(title), true);
+            self.paint(false);
         } else if armed && !extended && code == 0x3c {
-            self.editor.start(self.view.editable_draft().ok());
+            self.editor.start(self.view.editable_draft().ok(), false);
             self.editor.draft_only = self.editor.chat && !self.view.can_post();
             self.paint(false);
         } else if extended {
@@ -240,11 +294,14 @@ impl window<'_> {
         false
     }
 
-    /// A proposal must round-trip to this exact local thread and text.
-    /// Matrix retains the persisted selection, which can be a different row.
+    /// Only drafts can leave the persistent selection on a different row.
     fn load(&mut self, body: &[u8]) -> bool {
-        if matches!(self.editor.mode, mode::posting | mode::replying) {
-            // The already verified reply selected the posted conversation.
+        if matches!(
+            self.editor.mode,
+            mode::posting | mode::replying | mode::creating
+        ) || (self.editor.mode == mode::saving && self.editor.renaming)
+        {
+            // The verified reply selected the updated conversation.
             return self.view.load(body).is_ok();
         }
         if self.editor.mode != mode::saving {
@@ -283,7 +340,8 @@ impl window<'_> {
                 mode::exhausted
             };
         } else {
-            // No trusted projection remains to bind a correction to.
+            // Creation has no local text to correct. Other failures can
+            // leave no trusted projection to bind a correction to.
             self.editor.reset(mode::refused);
         }
         self.paint(false);
@@ -339,20 +397,18 @@ impl window<'_> {
     /// Build the projection before publication. Unrepresentable data must
     /// neither terminate the session nor replace a readable disk snapshot.
     pub(super) fn prepare(&mut self, body: &[u8]) -> bool {
-        if self.editor.mode == mode::posting
-            && !self
-                .view
-                .verify_message(self.editor.text(), body, self.verification)
-        {
-            // Preserve the old view, target and editable draft on a mismatched
-            // append. The unverified candidate must not reach the disk.
-            return false;
-        }
-        if self.editor.mode == mode::replying
-            && !self
-                .view
-                .verify_assistant(self.editor.text(), body, self.verification)
-        {
+        let text = self.editor.text();
+        let verified = match self.editor.mode {
+            mode::posting => self.view.verify_message(text, body, self.verification),
+            mode::replying => self.view.verify_assistant(text, body, self.verification),
+            mode::creating => self.view.verify_create(body, self.verification),
+            mode::saving if self.editor.renaming => {
+                self.view.verify_rename(text, body, self.verification)
+            }
+            _ => true,
+        };
+        if !verified {
+            // A mismatched candidate must not replace the view or reach disk.
             return false;
         }
         if !self.load(body) {
@@ -361,6 +417,8 @@ impl window<'_> {
         }
         self.scroll = if matches!(self.editor.mode, mode::posting | mode::replying) {
             self.transcript_tail()
+        } else if self.editor.renaming {
+            self.scroll
         } else {
             0
         };
@@ -379,7 +437,7 @@ impl window<'_> {
     }
 
     pub(super) fn present(&mut self) {
-        if self.editor.mode == mode::saving {
+        if matches!(self.editor.mode, mode::saving | mode::creating) {
             self.editor.reset(mode::saved);
         } else if self.editor.mode == mode::posting {
             self.editor.reset(if self.editor.inference {
@@ -573,11 +631,15 @@ impl canvas<'_> {
         self.fill(x, y, field_width, field_height, accent);
         self.fill(x + 2, y + 2, field_width - 4, field_height - 4, raised);
         let label = match edit.mode {
+            mode::full if edit.renaming => "Title full  -  delete text or cancel",
             mode::full => "Draft full  -  delete text or cancel",
+            mode::retry | mode::exhausted if edit.renaming => "Unsaved title",
             mode::retry | mode::exhausted => "Unsaved draft",
             mode::interrupted => "Input interrupted  -  check your text",
+            mode::saving if edit.renaming => "Saving title...",
             mode::saving => "Saving draft...",
             mode::posting => "Saving local message...",
+            mode::editing if edit.renaming => "Rename chat  -  1 to 64 characters",
             mode::editing if edit.draft_only => "Draft only  -  files or extra draft data",
             mode::editing if edit.inference => "Message for Qwen3 on the local host",
             mode::editing if edit.chat && edit.text().trim_matches(' ').is_empty() => {
@@ -631,6 +693,21 @@ impl canvas<'_> {
         }
         self.text(70, 36, 14, "Antimatter", ink);
         self.text(36, 104, 14, "Chats", secondary);
+        if edit.managing
+            && !input_lost
+            && matches!(
+                edit.mode,
+                mode::ready
+                    | mode::unavailable
+                    | mode::saved
+                    | mode::answered
+                    | mode::cancelled
+                    | mode::no_reply
+                    | mode::refused
+            )
+        {
+            self.text(121, 104, 11, "Ctrl+N  New", accent);
+        }
         let selected = view.selection();
         let first = selected.unwrap_or(0).saturating_sub(visible_chats - 1);
         for (row, title) in view.titles().enumerate().skip(first).take(visible_chats) {
@@ -668,7 +745,7 @@ impl canvas<'_> {
             mode::refused | mode::retry | mode::interrupted | mode::exhausted => {
                 ("Not saved", accent)
             }
-            mode::saving => ("Saving", accent),
+            mode::creating | mode::saving => ("Saving", accent),
             mode::full | mode::editing => ("Editing", accent),
         };
         self.fill(850, 40, 7, 7, if color == secondary { teal } else { color });
@@ -730,6 +807,9 @@ impl canvas<'_> {
             let hint = match edit.mode {
                 mode::reader => "Up/Down  Chats     PgUp/PgDn  Messages",
                 mode::unavailable => "Can't edit this draft. Up/Down  Choose chat",
+                mode::editing if edit.renaming => {
+                    "Enter  Save     Esc  Cancel     Ctrl+A  Select all"
+                }
                 mode::editing if edit.inference && !edit.draft_only => {
                     "Ctrl+Enter  Ask Qwen3    Enter  Save    Esc  Back"
                 }
@@ -737,6 +817,13 @@ impl canvas<'_> {
                 mode::waiting | mode::replying => "Waiting for the local model...",
                 mode::stopping | mode::cancelled => "Reply cancelled. No partial answer saved.",
                 mode::no_reply => "No reply saved. No automatic retry.",
+                mode::ready | mode::saved | mode::answered if edit.managing => {
+                    if selected.is_some() {
+                        "F2 Compose  F3 Rename  Up/Down Chats  PgUp/PgDn Read"
+                    } else {
+                        "Ctrl+N  New chat    Up/Down  Choose chat"
+                    }
+                }
                 mode::answered => "Reply saved    F2  Compose    PgUp/PgDn  Read",
                 mode::editing if edit.chat && !edit.draft_only => {
                     "Ctrl+Enter  Post locally    Enter  Save    Esc  Back"
@@ -747,11 +834,14 @@ impl canvas<'_> {
                     "F2  Compose    Up/Down  Chats    PgUp/PgDn  Read"
                 }
                 mode::editing | mode::full => "Enter  Save     Esc  Cancel     Ctrl+A  Select all",
+                mode::creating => "Creating a new chat...",
                 mode::saving => "Verifying the saved text...",
                 mode::interrupted => "Edit to continue, or Esc to discard",
                 mode::retry if edit.chat => "Update refused. Edit and retry, or Esc to cancel.",
                 mode::retry => "Shorten the draft and retry, or Esc to discard",
+                mode::exhausted if edit.renaming => "Session full. Close QEMU to discard title.",
                 mode::exhausted => "Session full. Close QEMU to discard draft.",
+                mode::refused if edit.managing => "Change refused. Ctrl+N  New    Up/Down  Chats",
                 mode::refused => "Draft refused. Previous state preserved.",
                 _ => "F2  Edit draft    Up/Down  Chats    PgUp/PgDn  Read",
             };
@@ -1084,6 +1174,100 @@ mod tests {
         assert_eq!(window.view.messages().last(), Some(("Assistant", "ok")));
     }
 
+    fn exercise_management(window: &mut window<'_>, before: &str) {
+        use crate::input::renderer_test_edge as edge;
+        use renderer_bridge::{compose_stream, manage_chat};
+        let mut frame = [0; 4096];
+        assert!(window.prepare(before.as_bytes()));
+        window.present();
+        assert!(window.arm(compose_stream));
+        for code in [0x3d, 0x1d, 0x31, 0xb1, 0x9d] {
+            assert!(!window.key(edge(code), true));
+        }
+        assert!(window.editor.mode == mode::ready);
+        assert!(window.arm(manage_chat));
+        window.navigate(0x50);
+        window.navigate(0x4f);
+        let previous = window.pixels.to_vec();
+        let end = window.scroll;
+        // No-op and cancelled changes preserve an inactive chat's draft,
+        // transcript position and local selection.
+        for code in [0x3d, 0x1c, 0x3d, 0x2c, 0x01] {
+            assert!(!window.key(edge(code), true));
+        }
+        assert!(window.pixels == previous);
+        assert!(!window.key(edge(0x3d), true));
+        assert_eq!(window.editor.text(), "Two");
+        // Neither Ctrl+N nor Ctrl+Enter may submit while editing a title.
+        for code in [0x1d, 0x31, 0xb1, 0x1c, 0x1e, 0x9d, 0x39, 0x1c] {
+            assert!(!window.key(edge(code), true));
+        }
+        assert_eq!(window.editor.text(), " ");
+        assert!(!window.key(edge(0x2c), true));
+        assert!(window.key(edge(0x1c), true));
+        assert!(window.proposal(&mut frame).is_some());
+        assert!(!window.prepare(before.as_bytes()));
+        window.edit_refused(true);
+        assert!(window.arm(manage_chat));
+        assert!(window.editor.renaming && window.editor.mode == mode::retry);
+        assert_eq!(window.editor.text(), " z");
+        assert!(!window.key(edge(0x1c), true));
+        assert!(!window.key(edge(0x2d), true));
+        assert!(window.key(edge(0x1c), true));
+        let renamed = before
+            .replace(r#""activeThreadId":"x""#, r#""activeThreadId":"y""#)
+            .replace(r#""revision":1,"threads""#, r#""revision":2,"threads""#)
+            .replace(r#""Two","revision":1"#, r#""zx","revision":2"#);
+        assert!(window.prepare(renamed.as_bytes()));
+        window.present();
+        assert!(window.editor.mode == mode::saved && !window.waiting());
+        assert_eq!(window.view.selected_title(), Some("zx"));
+        assert_eq!(window.view.draft(), Some("draft"));
+        assert_eq!(window.scroll, end);
+        assert!(window.editor.text().is_empty());
+
+        // Changing routes after a refusal cannot reinterpret a title as a
+        // draft, post it, or let an older opcode retry the rename.
+        assert!(window.arm(manage_chat));
+        assert!(!window.key(edge(0x3d), true));
+        assert!(!window.key(edge(0x2c), true));
+        assert!(window.key(edge(0x1c), true));
+        window.edit_refused(true);
+        assert!(window.arm(compose_stream));
+        assert!(window.editor.text().is_empty() && !window.editor.renaming);
+        assert!(!window.key(edge(0x1c), true));
+        assert!(window.proposal(&mut frame).is_none());
+
+        // An empty snapshot is a valid management target. A held Ctrl+N
+        // cannot retry even after rejection or a successful publication.
+        let empty = br#"{"ok":true,"result":{"version":1,"activeThreadId":null,"drafts":{},"pinned":[],"revision":0,"threads":[]}}"#;
+        let created = br#"{"ok":true,"result":{"version":1,"activeThreadId":"anomalous-chat-1","drafts":{},"pinned":[],"revision":1,"threads":[{"id":"anomalous-chat-1","title":"New Conversation","revision":1,"createdAt":1,"messages":[]}]}}"#;
+        assert!(window.prepare(empty));
+        window.present();
+        assert!(!window.arm(compose_stream));
+        assert!(window.arm(manage_chat));
+        for code in [0x1d, 0x31] {
+            assert!(!window.key(edge(code), false));
+        }
+        assert!(!window.key(edge(0x31), true));
+        assert!(!window.key(edge(0xb1), true));
+        assert!(window.key(edge(0x31), true));
+        assert!(window.proposal(&mut frame).is_some());
+        assert!(!window.prepare(empty));
+        window.edit_refused(true);
+        assert!(window.arm(manage_chat));
+        assert!(!window.key(edge(0x31), true));
+        assert!(!window.key(edge(0xb1), true));
+        assert!(window.key(edge(0x31), true));
+        assert!(window.prepare(created));
+        window.present();
+        assert!(window.arm(manage_chat));
+        assert!(!window.key(edge(0x31), true));
+        assert_eq!(window.view.selected_id(), Some("anomalous-chat-1"));
+        assert_eq!(window.view.messages().count(), 0);
+        assert!(window.editor.mode == mode::saved && !window.waiting());
+    }
+
     #[test]
     fn complete_frames_show_local_selection_scroll_and_clear() {
         let pitch = width * 4 + 16;
@@ -1115,6 +1299,7 @@ mod tests {
             input_lost: false,
             editor: editor::new(),
             keys: bootstrap_keymap::new(),
+            n_down: false,
         };
         let reply = format!(
             r#"{{"ok":true,"result":{{"activeThreadId":"x","drafts":{{"y":{{"text":"draft"}}}},"pinned":[],"revision":1,"threads":[{{"id":"x","title":"One","createdAt":1,"messages":[]}},{{"id":"y","title":"Two","createdAt":2,"messages":[{{"role":"user","content":"{}end"}}]}}],"version":1}}}}"#,
@@ -1140,6 +1325,7 @@ mod tests {
         let ready = reply.replace(r#""createdAt""#, r#""revision":1,"createdAt""#);
         exercise_editor(&mut window, &ready);
         exercise_post(&mut window, &ready);
+        exercise_management(&mut window, &ready);
         window.clear();
         assert!(window.pixels.iter().all(|pixel| *pixel == [0; 3]));
         assert_eq!(window.view.selection(), None);

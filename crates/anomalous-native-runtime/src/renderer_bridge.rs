@@ -55,6 +55,12 @@ pub const maximum_assistant_bytes: usize = 2048;
 pub const compose_stream: u32 = 11;
 /// Bodyless request for one bounded, acknowledged sequence of preview records.
 pub const assistant_stream: u32 = 12;
+/// A fresh bodyless v5 request can renew the frame allowance in place.
+pub const renew_session: u32 = 13;
+/// Let the local keyboard create or rename a conversation, edit or stream.
+pub const manage_chat: u32 = 14;
+/// A finite lifetime bounds cumulative launch handles and device counters.
+pub const maximum_renewals: usize = u16::MAX as usize;
 
 #[cfg(feature = "native_renderer_baseline")]
 pub mod stream;
@@ -62,7 +68,7 @@ pub mod stream;
 pub const open_session: u32 = 0xffff_fffe;
 /// End a negotiated session after acknowledging this request.
 pub const close_session: u32 = 0xffff_ffff;
-/// All frames after negotiation count, including malformed or stale frames.
+/// Frames per allowance, including renewal, malformed and stale frames.
 pub const session_frame_limit: usize = 8;
 
 const request_magic: &[u8; 8] = b"ANMRQ001";
@@ -325,6 +331,10 @@ pub enum session_action {
     assistant_stream {
         id: u64,
     },
+    #[cfg(feature = "native_renderer_baseline")]
+    manage_chat {
+        id: u64,
+    },
     reply {
         id: u64,
         status: status,
@@ -337,6 +347,8 @@ pub enum session_action {
 pub struct session {
     last_id: u64,
     remaining: usize,
+    #[cfg(feature = "native_renderer_baseline")]
+    renewals: usize,
     protocol: u16,
     #[cfg(feature = "native_renderer_desktop")]
     desktop: bool,
@@ -412,6 +424,8 @@ impl session {
             protocol,
             last_id: request.id(),
             remaining: session_frame_limit,
+            #[cfg(feature = "native_renderer_baseline")]
+            renewals: 0,
             #[cfg(feature = "native_renderer_desktop")]
             desktop: false,
             #[cfg(feature = "native_renderer_sidebar")]
@@ -490,6 +504,18 @@ impl session {
             compose_stream if self.is_v5() => session_action::compose_stream { id },
             #[cfg(feature = "native_renderer_baseline")]
             assistant_stream if self.is_v5() => session_action::assistant_stream { id },
+            #[cfg(feature = "native_renderer_baseline")]
+            manage_chat if self.is_v5() => session_action::manage_chat { id },
+            #[cfg(feature = "native_renderer_baseline")]
+            renew_session if self.is_v5() && self.renewals < maximum_renewals && id < u64::MAX => {
+                // Preserve the ID high-water mark and negotiated methods.
+                self.renewals += 1;
+                self.remaining = session_frame_limit;
+                session_action::reply {
+                    id,
+                    status: status::session_opened,
+                }
+            }
             close_session => {
                 self.remaining = 0;
                 session_action::reply {
@@ -692,7 +718,13 @@ mod tests {
     #[test]
     fn only_a_fresh_bodyless_v5_request_can_wait_for_the_keyboard() {
         let opening = request::try_new(1, open_session).unwrap();
-        for method in [edit_draft, compose_message, compose_turn, compose_stream] {
+        for method in [
+            edit_draft,
+            compose_message,
+            compose_turn,
+            compose_stream,
+            manage_chat,
+        ] {
             let edit = request::try_new(2, method).unwrap();
             let mut baseline = session::open_baseline(opening).unwrap();
             let mut legacy = session::open_persistence(opening).unwrap();
@@ -727,8 +759,10 @@ mod tests {
                     session_action::compose_message { id: 2 }
                 } else if method == compose_turn {
                     session_action::compose_turn { id: 2 }
-                } else {
+                } else if method == compose_stream {
                     session_action::compose_stream { id: 2 }
+                } else {
+                    session_action::manage_chat { id: 2 }
                 })
             );
             assert_eq!(
@@ -740,6 +774,66 @@ mod tests {
             );
             assert_eq!(baseline.remaining(), session_frame_limit - 3);
         }
+    }
+
+    #[cfg(feature = "native_renderer_baseline")]
+    #[test]
+    fn renewal_is_bodyless_fresh_finite_and_v5_only() {
+        let opening = request::try_new(1, open_session).unwrap();
+        let renew = request::try_new(9, renew_session).unwrap();
+        let mut legacy = session::open_persistence(opening).unwrap();
+        let reply = |id, status| Some(session_action::reply { id, status });
+        assert_eq!(
+            legacy.accept(&renew.encode_v4()),
+            reply(9, status::unsupported)
+        );
+        assert_eq!(legacy.remaining(), session_frame_limit - 1);
+        assert_eq!(renew.encode_v5_header(1), Err(error::body));
+        let mut malformed = renew.encode_v5_header(0).unwrap().to_vec();
+        malformed[10] += 1;
+        malformed.push(0);
+        let mut live = session::open_baseline(opening).unwrap();
+        for _ in 1..session_frame_limit {
+            assert_eq!(live.accept(&malformed), reply(0, status::bad_request));
+        }
+        let frame = renew.encode_v5_header(0).unwrap();
+        assert_eq!(live.remaining(), 1);
+        assert_eq!(live.accept(&frame), reply(9, status::session_opened));
+        assert_eq!(live.remaining(), session_frame_limit);
+        assert_eq!(live.accept(&frame), reply(9, status::stale_request));
+        let replay = request::try_new(8, manage_chat)
+            .unwrap()
+            .encode_v5_header(0)
+            .unwrap();
+        assert_eq!(live.accept(&replay), reply(8, status::stale_request));
+        assert_eq!(live.remaining(), session_frame_limit - 2);
+        let renewal = |id| {
+            request::try_new(id, renew_session)
+                .unwrap()
+                .encode_v5_header(0)
+                .unwrap()
+        };
+        for id in 10..9 + maximum_renewals as u64 {
+            assert_eq!(live.accept(&renewal(id)), reply(id, status::session_opened));
+        }
+        let id = 9 + maximum_renewals as u64;
+        assert_eq!(live.accept(&renewal(id)), reply(id, status::unsupported));
+        assert_eq!(live.remaining(), session_frame_limit - 1);
+        let close = request::try_new(id + 1, close_session)
+            .unwrap()
+            .encode_v5_header(0)
+            .unwrap();
+        assert_eq!(live.accept(&close), reply(id + 1, status::session_closed));
+        assert_eq!(live.accept(&renewal(id + 2)), None);
+        let mut exhausted = session::open_baseline(opening).unwrap();
+        assert_eq!(
+            exhausted.accept(&renewal(u64::MAX)),
+            reply(u64::MAX, status::unsupported)
+        );
+        for _ in 1..session_frame_limit {
+            assert_eq!(exhausted.accept(&frame), reply(9, status::stale_request));
+        }
+        assert_eq!(exhausted.accept(&frame), None);
     }
 
     #[cfg(feature = "native_renderer_baseline")]

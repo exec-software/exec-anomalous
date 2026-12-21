@@ -935,6 +935,7 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_tls_test,owned_source_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_dispatcher_test,workspace_dev -- -D warnings
 	bash -n scripts/run-virtualbox.sh
+	python3 -B -m unittest discover -s scripts -p 'test_antimatter*.py'
 	python3 -B -m unittest discover -s scripts -p test_virtualbox_proof.py
 
 clean:

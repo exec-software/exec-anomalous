@@ -1,5 +1,5 @@
 //! Bounded projection of a completed conversation reply. Local navigation is
-//! read-only. An explicit edit or post produces a separate proposal for Matrix
+//! read-only. An explicit edit produces a separate proposal for Matrix
 //! without changing the loaded snapshot or exposing thread bindings.
 
 use super::{
@@ -8,7 +8,10 @@ use super::{
 };
 use core::str;
 
+mod change;
 mod message;
+
+pub const maximum_title_bytes: usize = 64;
 
 pub struct storage {
     bytes: [u8; document_bytes],
@@ -141,6 +144,10 @@ impl reader<'_> {
         self.text(self.tree.get(self.selected, b"id"))
     }
 
+    pub fn selected_title(&self) -> Option<&str> {
+        self.text(self.tree.get(self.selected, b"title"))
+    }
+
     pub fn draft(&self) -> Option<&str> {
         let id = self.selected_id()?;
         let draft = self.tree.get(self.drafts, id.as_bytes());
@@ -151,12 +158,30 @@ impl reader<'_> {
     /// Missing drafts start empty. An opaque or lossy snapshot stays readable
     /// but cannot be used as the basis of an edit.
     pub fn editable_draft(&self) -> result<&str> {
+        self.check_snapshot()?;
+        if self.selected == absent {
+            return Err(invalid);
+        }
+        let tree = &self.tree;
+        let key = tree.value(tree.get(self.selected, b"id"));
+        let draft = tree.get(self.drafts, key);
+        if draft == absent {
+            return Ok("");
+        }
+        let attachments = tree.get(draft, b"attachments");
+        if attachments != absent && tree.node(attachments).shape != kind::array {
+            return Err(invalid);
+        }
+        self.text(tree.get(draft, b"text")).ok_or(invalid)
+    }
+
+    fn check_snapshot(&self) -> result<()> {
         let tree = &self.tree;
         let active = tree.get(self.root, b"activeThreadId");
         let pins = tree.get(self.root, b"pinned");
         // Even a drafts-only patch makes Matrix reconcile existing threads,
         // remove orphaned pins/drafts and normalize the persistent selection.
-        if self.selected == absent
+        if self.root == absent
             || active == absent
             || (tree.node(active).shape != kind::null
                 && tree.find_thread(self.threads, active) == absent)
@@ -175,16 +200,7 @@ impl reader<'_> {
         {
             return Err(invalid);
         }
-        let key = tree.value(tree.get(self.selected, b"id"));
-        let draft = tree.get(self.drafts, key);
-        if draft == absent {
-            return Ok("");
-        }
-        let attachments = tree.get(draft, b"attachments");
-        if attachments != absent && tree.node(attachments).shape != kind::array {
-            return Err(invalid);
-        }
-        self.text(tree.get(draft, b"text")).ok_or(invalid)
+        Ok(())
     }
 
     /// Build a drafts-only proposal against an exclusively owned snapshot.
