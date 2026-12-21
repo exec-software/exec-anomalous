@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-12-03
+date: 2026-12-21
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -8,7 +8,18 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current handoff — native conversation baseline to Linux ELF
+## Current Linux ELF checkpoint — robust-list registration
+
+The pinned `/usr/bin/true` interpreter has received 20 replies. After
+`set_robust_list` returned zero, the interpreter issued x86-64 syscall 334
+at `0x60014ff4` with FS at `0x140001180`. Continue at request 21,
+`rseq(0x140001aa0, 32, 0, 0x53053053)`. The supervisor retires the
+caller with that request pending. The interpreter has yet to transfer
+control to the executable.
+[ADR 0202](../../docs/adr/0202-register-the-pinned-linux-loader-robust-list.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Loader%20Robust%20List%20Log.md)
+
+## Native conversation baseline for Linux ELF
 
 Use the original reader plus the fixed two-turn replay as the native
 baseline. Both QEMU engines matched on the ordinary kernel and the
@@ -17,10 +28,9 @@ The stock Linux service returned the same 25 successful replies.
 Its HTTP errors have different bodies. Keep the transport check
 separate from exact application parity.
 
-The [loader checkpoint](#paused-linux-elf-checkpoint--task-id-registration)
-is ready to resume at request 20. Continue from the current public
-source tree with the native baseline intact. The earlier loader branch
-identifies the checkpoint before the native work.
+The [previous loader checkpoint](#paused-linux-elf-checkpoint--task-id-registration)
+records the branch before native work resumed. The current Linux proof
+includes the frozen native comparison.
 [ADR 0201](../../docs/adr/0201-freeze-antimatter-conversation-comparisons.md) ·
 [Comparison log](../Development/2026-12-21%20Antimatter%20Comparison%20Baseline%20Log.md)
 

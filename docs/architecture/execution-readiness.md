@@ -1,5 +1,16 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux loader robust-list registration (2026-12-21)
+
+[ADR 0202](../adr/0202-register-the-pinned-linux-loader-robust-list.md)
+adds a seventeenth lifetime. The veil returns zero for
+`set_robust_list(0x140001460, 24)` at sequence 20. The TID word and head
+remain bound to separate spans on the caller's private page. The
+interpreter issues `rseq(0x140001aa0, 32, 0, 0x53053053)` with FS still
+at `0x140001180`. The supervisor retires both registrations under that
+pending request before the page is released. No lock recovery or Linux
+exit occurs. [Guest log](../../notebook/Development/2026-12-21%20Linux%20Loader%20Robust%20List%20Log.md)
+
 ## Frozen conversation baseline for Linux ELF (2026-12-21)
 
 The original reader and the three-page keyboard replay are the native
@@ -10,8 +21,6 @@ bodies. A separate Linux host check requires the observed HTTP 400 and
 byte for byte. The host supplies fixed answers during replay and runs
 the model separately during live tests.
 
-Resume Linux loader work at the pending twentieth request in
-[ADR 0130](../adr/0130-return-the-pinned-linux-loader-tid.md).
 The stock guest WebView, full service and workspace remain open.
 [ADR 0201](../adr/0201-freeze-antimatter-conversation-comparisons.md) ·
 [Comparison log](../../notebook/Development/2026-12-21%20Antimatter%20Comparison%20Baseline%20Log.md)
