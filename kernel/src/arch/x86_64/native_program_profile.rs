@@ -1429,11 +1429,13 @@ fn run_program(
             ))
         ))]
         setup_outcome: state.setup_state.outcome(),
-        #[cfg(any(
+        #[cfg(all(
             feature = "native_setup_completion_test",
-            feature = "native_setup_bridge_test"
+            not(feature = "native_setup_bridge_test")
         ))]
         completion: state.completion.observation(),
+        #[cfg(feature = "native_setup_bridge_test")]
+        completion: state.completion.retire_reply(completion),
         #[cfg(not(feature = "native_manifest_test"))]
         clock_attempts: state.clock_attempts,
         #[cfg(not(feature = "native_manifest_test"))]

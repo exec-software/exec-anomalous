@@ -5,6 +5,9 @@ use desktop_preferences_proof as desktop_inputs;
 use preferences::{files, firmware, wide};
 use sidebar_preferences_proof as inputs;
 
+#[path = "native_renderer_replies_smoke.rs"]
+mod replies;
+
 pub(crate) const feature: &str = "native_renderer_sidebar_test";
 pub(crate) const code_pages: u64 = 45;
 pub(super) const edition_fwcfg: &str = "opt/anomalous-renderer-sidebar";
@@ -48,13 +51,37 @@ fn query_sidebar<'a>(
     instructions: u32,
     failure: Option<failure>,
 ) -> Result<exchange<'a>, String> {
+    query_sidebar_for(
+        reply_format::wide,
+        id,
+        snapshot,
+        body,
+        instructions,
+        failure,
+    )
+}
+
+fn query_sidebar_for<'a>(
+    protocol: reply_format,
+    id: u64,
+    snapshot: Option<&'a [u8]>,
+    body: &'a [u8],
+    instructions: u32,
+    failure: Option<failure>,
+) -> Result<exchange<'a>, String> {
+    let request = sidebar_request(envelope, id)?;
+    let (outgoing, limit) = match protocol {
+        reply_format::legacy => return Err("sidebar requires v2 or v3".into()),
+        reply_format::wide => (request.encode_v2(), wire::maximum_wide_body_bytes),
+        reply_format::extended => (request.encode_v3(), wire::maximum_extended_body_bytes),
+    };
     ensure(
-        body.is_empty() == failure.is_some() && body.len() <= wire::maximum_wide_body_bytes,
+        body.is_empty() == failure.is_some() && body.len() <= limit,
         "invalid sidebar reply expectation",
     )?;
     Ok(exchange {
         label: "sidebar",
-        outgoing: sidebar_request(envelope, id)?.encode_v2(),
+        outgoing,
         id,
         method: wire::sidebar_load,
         status: if failure.is_some() {
@@ -76,11 +103,27 @@ pub(crate) fn smoke() -> Result<(), String> {
 
 #[cfg(unix)]
 pub(crate) fn smoke() -> Result<(), String> {
-    preference_proof::run_proof("sidebar renderer", fixture_variable, prove)
+    preference_proof::run_proof("sidebar renderer", fixture_variable, |directory| {
+        prove(directory, false)
+    })
+}
+
+#[cfg(not(unix))]
+pub(crate) fn smoke_replies() -> Result<(), String> {
+    Err("native renderer replies smoke requires a host with Unix sockets".into())
 }
 
 #[cfg(unix)]
-fn prove(directory: &Path) -> Result<(), String> {
+pub(crate) fn smoke_replies() -> Result<(), String> {
+    preference_proof::run_proof(
+        "renderer replies",
+        "ANOMALOUS_NATIVE_RENDERER_REPLIES_FIXTURES",
+        |directory| prove(directory, true),
+    )
+}
+
+#[cfg(unix)]
+fn prove(directory: &Path, extended: bool) -> Result<(), String> {
     let fixtures = directory.join("sidebar");
     let source = inputs::edition.read(&fixtures)?;
     let package = inputs::prepare_program(&source, &mut validation_workspace::new())?;
@@ -111,7 +154,14 @@ fn prove(directory: &Path) -> Result<(), String> {
     build_and_inspect_normal_image()?;
     let image = build()?;
     let base = repository_root()?.join("build/native-renderer-sidebar");
-    let evidence = new_directory(&base, "sidebar-proof")?;
+    let evidence = new_directory(
+        &base,
+        if extended {
+            "replies-proof"
+        } else {
+            "sidebar-proof"
+        },
+    )?;
     let sockets = socket_directory(new_directory(Path::new("/tmp"), "anomalous-sidebar")?);
     let setup_path = evidence.join("edition.re");
     let program = evidence.join(inputs::package.file);
@@ -155,6 +205,28 @@ fn prove(directory: &Path) -> Result<(), String> {
         }),
         sidebar: None,
     };
+    let appearance_query = exchange {
+        label: "appearance",
+        outgoing: preferences::preference_request(preferences::envelope, 103)?.encode_v2(),
+        id: 103,
+        method: wire::appearance_get,
+        status: status::ok,
+        body: &appearance_body,
+        snapshot: Some(&appearance_state),
+        instructions: 323,
+        failure: None,
+    };
+    let setup_query = exchange {
+        label: "setup",
+        outgoing: setup_request(setup_envelope, 104)?.encode_v2(),
+        id: 104,
+        method: wire::setup_get,
+        status: status::ok,
+        body: &first,
+        snapshot: None,
+        instructions: 1686,
+        failure: None,
+    };
     let mut ram = Vec::new();
     for memory in ["96M", "320M"] {
         let guest = bridge_boot {
@@ -164,6 +236,17 @@ fn prove(directory: &Path) -> Result<(), String> {
             sockets: &sockets.0,
             memory,
         };
+        if extended {
+            ram.push(replies::run(
+                &guest,
+                directory,
+                &program,
+                configured,
+                appearance_query,
+                setup_query,
+            )?);
+            continue;
+        }
         let mut baseline = None;
         let open = control("open", 100, wire::open_session, status::session_opened)?;
         let close = control("close", 106, wire::close_session, status::session_closed)?;
@@ -266,24 +349,8 @@ fn prove(directory: &Path) -> Result<(), String> {
                     49_181,
                     None,
                 )?);
+                frames.push(appearance_query);
                 frames.push(exchange {
-                    label: "appearance",
-                    outgoing: preferences::preference_request(preferences::envelope, 103)?
-                        .encode_v2(),
-                    id: 103,
-                    method: wire::appearance_get,
-                    status: status::ok,
-                    body: &appearance_body,
-                    snapshot: Some(&appearance_state),
-                    instructions: 323,
-                    failure: None,
-                });
-                frames.push(exchange {
-                    label: "setup",
-                    outgoing: setup_request(setup_envelope, 104)?.encode_v2(),
-                    id: 104,
-                    method: wire::setup_get,
-                    status: status::ok,
                     body: if completed_setup {
                         &completed.response
                     } else {
@@ -291,7 +358,7 @@ fn prove(directory: &Path) -> Result<(), String> {
                     },
                     snapshot: setup_snapshot,
                     instructions: if completed_setup { 1690 } else { 1686 },
-                    failure: None,
+                    ..setup_query
                 });
             }
             if failure.is_none() {
@@ -392,10 +459,17 @@ fn prove(directory: &Path) -> Result<(), String> {
             format!("renderer input changed: {}", path.display()),
         )?;
     }
-    println!(
-        "native renderer sidebar matched Linux replies, checked project errors and output refusal, and verified mixed and isolated sessions at {}",
-        evidence.display()
-    );
+    if extended {
+        println!(
+            "native renderer replies matched Linux bytes, checked the v3 limit and recovery, and preserved v1 and v2 sessions at {}",
+            evidence.display()
+        );
+    } else {
+        println!(
+            "native renderer sidebar matched Linux replies, checked project errors and output refusal, and verified mixed and isolated sessions at {}",
+            evidence.display()
+        );
+    }
     Ok(())
 }
 

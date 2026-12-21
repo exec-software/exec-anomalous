@@ -3,7 +3,7 @@
 .PHONY: native-setup-completion-inspect native-setup-completion-image native-setup-completion-smoke
 .PHONY: native-renderer-preferences-inspect native-renderer-preferences-image native-renderer-preferences-smoke
 .PHONY: native-renderer-desktop-inspect native-renderer-desktop-image native-renderer-desktop-smoke
-.PHONY: native-renderer-sidebar-inspect native-renderer-sidebar-image native-renderer-sidebar-smoke
+.PHONY: native-renderer-sidebar-inspect native-renderer-sidebar-image native-renderer-sidebar-smoke native-renderer-replies-smoke
 .PHONY: native-setup-bridge-inspect native-setup-bridge-image native-setup-bridge-smoke
 .PHONY: sidebar-preferences-proof sidebar-preferences-freestanding-proof
 .PHONY: setup-completion-proof desktop-preferences-proof desktop-preferences-freestanding-proof
@@ -202,6 +202,9 @@ native-renderer-sidebar-image:
 
 native-renderer-sidebar-smoke:
 	cargo xtask smoke-native-renderer-sidebar
+
+native-renderer-replies-smoke:
+	cargo xtask smoke-native-renderer-replies
 
 native-renderer-desktop-inspect:
 	cargo xtask native-renderer-desktop-inspect

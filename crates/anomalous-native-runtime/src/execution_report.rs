@@ -11,6 +11,7 @@ pub const desktop_output_budget: u64 = crate::renderer_bridge::maximum_wide_body
 const desktop_authority: u64 = (1 << 10) | 1;
 pub const sidebar_fuel: u64 = 65_536;
 pub const sidebar_output_budget: u64 = crate::renderer_bridge::maximum_wide_body_bytes as u64;
+pub const extended_output_budget: u64 = crate::renderer_bridge::maximum_extended_body_bytes as u64;
 const sidebar_authority: u64 = (1 << 11) | 1;
 const sidebar_edition_limit: u64 = 112 * 1024;
 const legacy_edition_limit: u64 = 65_536;
@@ -192,7 +193,31 @@ impl<'a> report<'a> {
         Self::decode_for(bytes, profile::sidebar)
     }
 
+    /// Use only when the launcher selected extended desktop replies.
+    pub fn decode_desktop_extended(bytes: &'a [u8]) -> Result<Self, report_error> {
+        Self::decode_with_budget(bytes, profile::desktop, extended_output_budget)
+    }
+
+    /// Use only when the launcher selected extended sidebar replies.
+    pub fn decode_sidebar_extended(bytes: &'a [u8]) -> Result<Self, report_error> {
+        Self::decode_with_budget(bytes, profile::sidebar, extended_output_budget)
+    }
+
     fn decode_for(bytes: &'a [u8], selected: profile) -> Result<Self, report_error> {
+        let maximum_output = match selected {
+            profile::appearance => appearance_output_budget,
+            profile::desktop => desktop_output_budget,
+            profile::sidebar => sidebar_output_budget,
+            _ => output_budget,
+        };
+        Self::decode_with_budget(bytes, selected, maximum_output)
+    }
+
+    fn decode_with_budget(
+        bytes: &'a [u8],
+        selected: profile,
+        maximum_output: u64,
+    ) -> Result<Self, report_error> {
         if bytes.len() != report_bytes
             || &bytes[..8] != magic
             || u16::from_le_bytes(bytes[8..10].try_into().unwrap()) != version
@@ -214,11 +239,10 @@ impl<'a> report<'a> {
                 1 | setup_completion_authority,
             ),
         };
-        let (edition_limit, maximum_output) = match selected {
-            profile::appearance => (legacy_edition_limit, appearance_output_budget),
-            profile::desktop => (desktop_edition_limit, desktop_output_budget),
-            profile::sidebar => (sidebar_edition_limit, sidebar_output_budget),
-            _ => (legacy_edition_limit, output_budget),
+        let edition_limit = match selected {
+            profile::desktop => desktop_edition_limit,
+            profile::sidebar => sidebar_edition_limit,
+            _ => legacy_edition_limit,
         };
         if value.ceiling() & !allowed_ceiling != 0
             || !valid_fuel
@@ -525,6 +549,18 @@ mod tests {
             put32(&mut bytes, at, value);
         }
         assert_eq!(report::decode_desktop(&bytes).unwrap().result(), Some(0));
+        for size in [513, 2048, 2049] {
+            let mut extended = bytes;
+            put32(&mut extended, offset::console_bytes, size);
+            assert_eq!(
+                report::decode_desktop_extended(&extended).is_ok(),
+                size <= 2048
+            );
+            assert!(report::decode_desktop(&extended).is_err());
+            assert!(report::decode_sidebar_extended(&extended).is_err());
+            put32(&mut extended, offset::console_calls, 2);
+            assert!(report::decode_desktop_extended(&extended).is_err());
+        }
         assert!(report::decode_appearance(&bytes).is_err());
         assert!(report::decode_setup_state(&bytes).is_err());
         for (at, value) in [
@@ -540,6 +576,9 @@ mod tests {
             let mut altered = bytes;
             put32(&mut altered, at, value);
             assert!(report::decode_desktop(&altered).is_err());
+            if at != offset::console_bytes {
+                assert!(report::decode_desktop_extended(&altered).is_err());
+            }
         }
         put32(&mut bytes, offset::status, status::execution_refused);
         put32(&mut bytes, offset::reason, reason::instruction_limit);
@@ -548,6 +587,10 @@ mod tests {
         put32(&mut bytes, offset::console_calls, 0);
         put32(&mut bytes, offset::console_bytes, 0);
         assert_eq!(report::decode_desktop(&bytes).unwrap().result(), None);
+        assert_eq!(
+            report::decode_desktop_extended(&bytes).unwrap().result(),
+            None
+        );
     }
 
     #[test]
@@ -574,6 +617,18 @@ mod tests {
             put32(&mut bytes, at, value);
         }
         assert_eq!(report::decode_sidebar(&bytes).unwrap().result(), Some(0));
+        for size in [513, 2048, 2049] {
+            let mut extended = bytes;
+            put32(&mut extended, offset::console_bytes, size);
+            assert_eq!(
+                report::decode_sidebar_extended(&extended).is_ok(),
+                size <= 2048
+            );
+            assert!(report::decode_sidebar(&extended).is_err());
+            assert!(report::decode_desktop_extended(&extended).is_err());
+            put32(&mut extended, offset::console_calls, 2);
+            assert!(report::decode_sidebar_extended(&extended).is_err());
+        }
         assert!(report::decode_desktop(&bytes).is_err());
         assert!(report::decode_appearance(&bytes).is_err());
         for (at, value) in [
@@ -587,6 +642,9 @@ mod tests {
             let mut altered = bytes;
             put32(&mut altered, at, value);
             assert!(report::decode_sidebar(&altered).is_err());
+            if at != offset::console_bytes {
+                assert!(report::decode_sidebar_extended(&altered).is_err());
+            }
         }
         let mut large = bytes;
         for (at, value) in [
@@ -616,6 +674,10 @@ mod tests {
         put32(&mut bytes, offset::status, status::execution_refused);
         put32(&mut bytes, offset::reason, reason::output_limit);
         assert_eq!(report::decode_sidebar(&bytes).unwrap().result(), None);
+        assert_eq!(
+            report::decode_sidebar_extended(&bytes).unwrap().result(),
+            None
+        );
         put32(&mut bytes, offset::console_calls, 1);
         put32(&mut bytes, offset::console_bytes, 1);
         assert!(report::decode_sidebar(&bytes).is_err());
