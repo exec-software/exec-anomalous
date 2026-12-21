@@ -220,6 +220,15 @@ after a cold start. Model execution remains on Linux.
 [ADR 0198](../../docs/adr/0198-continue-native-antimatter-threads.md) ·
 [Continuation log](../Development/2026-12-21%20Native%20Antimatter%20Continuation%20Log.md)
 
+Threshold now streams kernel files up to 4 MiB through one 32 KiB
+BIOS buffer. The Antimatter kernel still occupies 384 KiB on disk
+and 852 KiB with BSS. Its owned address space allows 172 KiB of
+growth before the resident mapping must change. A test build used all
+43 remaining pages and passed the Matrix save and cold-reopen checks
+on KVM and TCG. The next page failed at build time.
+[ADR 0199](../../docs/adr/0199-stream-threshold-kernel.md) ·
+[Boot log](../Development/2026-12-21%20Threshold%20Kernel%20Streaming%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and

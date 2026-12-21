@@ -114,6 +114,10 @@ QEMU. It uses KVM when available and falls back to software emulation; set
 `ANOMALOUS_QEMU_ACCEL=tcg` to select software emulation explicitly. Close QEMU
 to stop the guest. Do not write development images to a physical disk.
 
+`make threshold-stream-smoke` tests the BIOS loader in QEMU with temporary
+images up to the [4 MiB kernel file limit](docs/architecture/boot.md#bios-kernel-transfer).
+It also checks that corrupted and oversized images stop before kernel entry.
+
 The basic Rust boot path does not import the optional Ny SDK or an AI model.
 Language experiments and external-binary proofs need separately provisioned
 inputs; see [optional runtime requirements](docs/optional-runtime.md).

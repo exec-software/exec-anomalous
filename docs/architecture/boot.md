@@ -6,29 +6,32 @@ boot menu or foreign operating-system loader.
 
 ## Milestone 0 BIOS path
 
-The implemented x86-64 path is:
+The x86-64 BIOS path has eight steps.
 
 1. Firmware loads stage_1 at physical address 0x7c00.
 2. The 512-byte stage validates BIOS LBA extensions, reads the fixed manifest
    from LBA 1, validates its version and integrity hash, then loads and validates
    only stage_2 at physical address 0x10000.
-3. Stage_2 validates the manifest independently, verifies the required x86-64
-   CPU features, and reads the separately linked kernel into low-memory staging
-   in chunks of at most 32 KiB. It verifies the kernel hash before continuing.
-4. Stage_2 gathers the E820 memory map to its defined `EBX=0` end. Firmware
-   carry, bad signature, a result shorter than 20 bytes, or a nonzero
-   continuation at the 64-record capacity is a human-visible pre-kernel fatal
-   error. It then enables and verifies A20, queries VBE controller information,
-   requires VBE 2.0 or newer, and requests mode 0x118 with a linear framebuffer.
-   VBE 2.x uses the legacy pitch and RGB fields; VBE 3.x or newer uses the
-   linear-framebuffer fields. Threshold requires the supported, graphics, and
-   linear-framebuffer mode attributes, then validates bit depth, pitch,
-   geometry, byte extent, channel bounds and pairwise separation, four-GiB
-   bounds, and separation from low and linked kernel memory before activating
-   graphics or publishing the framebuffer flag. VGA text remains the fallback.
-5. It masks NMI while no transition IDT exists, installs the GDT, enters 32-bit
-   protected mode, copies the kernel to its linked address at 1 MiB, and
-   establishes both zeroed-memory contracts.
+3. Stage_2 independently validates the manifest and CPU features. It gathers
+   the E820 memory map through the terminating `EBX=0` result. Firmware
+   carry, a bad signature, a result shorter than 20 bytes or a continuation
+   beyond 64 records stops boot with a visible error. Before probing A20,
+   it checks every frame of the kernel destination, including BSS, against
+   this map.
+4. Stage_2 enables A20 and checks that conventional memory covers the transfer
+   buffer. It reads the kernel through that buffer into its linked address at
+   1 MiB. The complete destination must match the manifest checksum before
+   graphics setup or kernel entry.
+5. Stage_2 queries VBE controller information, requires VBE 2.0 or newer
+   and requests mode 0x118 with a linear framebuffer. VBE 2.x uses the legacy
+   pitch and RGB fields. VBE 3.x or newer uses the linear-framebuffer fields.
+   Threshold requires the supported, graphics and linear-framebuffer mode
+   attributes, then validates bit depth, pitch, geometry, byte extent, channel
+   bounds and pairwise separation, four-GiB bounds and separation from low and
+   linked kernel memory before activating graphics or publishing the
+   framebuffer flag. VGA text remains the fallback. After the last firmware
+   call it checks A20 again, enters 32-bit protected mode and zeroes the
+   stage_2 and kernel BSS ranges.
 6. It builds 2 MiB page mappings for the first four GiB, enables PAE and long
    mode, and calls the entry address declared by the manifest.
 7. It passes a pointer to boot_omen in the first System V argument register. The
@@ -47,13 +50,47 @@ NMI remains masked. Ordinary interrupts remain disabled until the accepted
 masked and configured its controllers, and established acknowledgement paths;
 only then does the normal kernel arm PIT and, when healthy, keyboard IRQs.
 
-The build fails if stage_1 is not exactly 512 bytes, lacks the 0x55aa signature,
-if an unexpected linker section appears, if any linked and flattened extent
-disagrees, or if an address, size, entry point, or staging bound violates the
-manifest contract. Stage_2 retains a 127-sector ceiling, but the kernel is no
-longer coupled to it: the seed kernel may occupy up to the explicitly reserved
-384 KiB staging window. The resulting disk is padded to 16 MiB for stable VM
-geometry.
+## BIOS kernel transfer
+
+The build requires a 512-byte stage_1 with signature 0x55aa, known linker
+sections and identical linked and flattened file extents. The image builder
+checks load addresses, sizes and entry points. The disk is padded to 16 MiB
+for stable VM geometry.
+
+| Resource | Bound |
+| --- | --- |
+| Stage_2 file | 127 sectors loaded at 0x10000 |
+| Reusable kernel buffer | 32 KiB at 0x30000 through 0x37fff |
+| Kernel file | 1 byte through 4 MiB |
+| Kernel memory including BSS | File size through 64 MiB, starting at 0x100000 |
+| Native manifest profiles | Kernel and BSS must end at or below 0x200000 |
+
+The general file limit is independent of the size of the buffer and of
+each kernel profile's mapping budget. See
+[ADR 0199](../adr/0199-stream-threshold-kernel.md).
+
+Stage_2 checks the destination up to the next 4 KiB boundary. Each frame
+needs a covering type-1 record with attributes exactly 1. An overlapping
+enabled non-grant takes precedence. Disabled and empty records contribute
+nothing. A wrapping enabled range fails the check. Repeated scans extend
+the covered prefix through unordered adjacent grants. Failure to advance
+means a frame is missing. The kernel repeats its own checks before using
+the map for allocation.
+
+Each extended BIOS read requests at most 64 sectors into the same buffer.
+The loader checks carry, transfer count and A20. It masks interrupts and NMI,
+loads its GDT and enters a 16-bit protected code segment with flat data
+segments. It copies exactly the remaining file bytes up to the chunk length,
+restores 64 KiB segment limits and returns to real mode for firmware calls.
+The final protected copy also hashes the entire destination. NMI stays masked
+during transitions and at kernel handoff. A failed transfer or checksum
+stops in the text error path. The loader never executes a partially loaded
+image.
+
+`make threshold-stream-smoke` builds the normal disk, then boots temporary
+copies with a self-checking payload in QEMU. The test checks content across
+transfers, partial final sectors, zero-fill, the byte after the declared
+extent, the maximum file size and explicit firmware errors.
 
 ## Threshold manifest version 1
 
@@ -144,17 +181,13 @@ explicitly in the omen.
 
 ## Current limitations
 
-The BIOS frontend still assumes enhanced-disk services, a truthful firmware
-memory map, and sufficient conventional memory for the staged kernel, uses a
-fixed preferred VBE mode, and maps only the first four GiB. Its integrity
-hashes are not signatures. The
-milestone-0 kernel staging ceiling is 384 KiB and its linked memory ceiling is
-64 MiB. The complete-map flag detects truncation and structural discovery
-failure but does not authenticate firmware claims. NMI remains masked even
-though its diagnostic gate and stack now exist;
-deterministic NMI injection and nested-fault evidence are still required before
-unmasking it. UEFI, allocator-aware placement, pre-kernel transition fault
-handling, and verified boot are roadmap work. Direct BIOS E820 fault injection
-is not host-executed. Those firmware branches are inspected in loader code;
-QEMU and VirtualBox exercise the production initializer, while kernel tests and
-emulator gates exercise the fail-closed handoff boundary.
+The BIOS frontend assumes enhanced-disk services, a truthful firmware
+memory map and at least 224 KiB of conventional memory. It uses a fixed
+preferred VBE mode and maps only the first four GiB. The complete-map
+flag detects truncation and structural discovery failure. Firmware claims
+remain unauthenticated. NMI remains masked even though its diagnostic gate
+and stack now exist. Deterministic NMI injection and nested-fault evidence
+are still required before unmasking it. UEFI, allocator-aware placement,
+pre-kernel transition fault handling and verified boot remain roadmap work.
+Tests with synthetic descriptors exercise destination validation. Direct
+fault injection into the BIOS E820 enumeration service remains open.
