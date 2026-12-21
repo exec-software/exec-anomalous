@@ -5,6 +5,7 @@ Build with 'cargo xtask build-native-renderer-baseline'. Supply the two pinned
 Matrix packages with --fixtures DIR or ANOMALOUS_NATIVE_RENDERER_BASELINE_FIXTURES.
 The trusted local boot image is checked for Threshold integrity and the baseline
 profile, not authenticated. No network adapter or host renderer is used.
+With --edit, press F2 to edit the selected draft. Enter saves, Esc cancels.
 """
 
 import argparse
@@ -14,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import resource
+import select
 import socket
 import struct
 import subprocess
@@ -32,7 +34,8 @@ packages = {
                 "6aad5a4bfc0ebd9e7253b95e199e55e360fc0c54221b0c27d6aea394e604e723"),
 }
 open_session, close_session = 0xfffffffe, 0xffffffff
-load, save = 5, 6
+load, save, edit_draft = 5, 6, 7
+frame_limit = 8  # All frames after open, including the final close.
 empty = {"activeThreadId": None, "drafts": {}, "pinned": [], "revision": 0,
          "threads": [], "version": 1}
 
@@ -79,7 +82,7 @@ def checked_file(path, size):
     return data
 
 
-def check_boot(image):
+def check_boot(image, editing=False):
     # Use the same manifest offsets and FNV-1a checks as Threshold. A fresh
     # build can relink the kernel without changing the pinned Matrix editions.
     def check_sum(data, expected):
@@ -104,6 +107,8 @@ def check_boot(image):
         b"ANMCVOL2", b"conversation_window_readback", b"opt/anomalous-renderer-save",
         b"opt/anomalous-renderer-conversation", b"candidate_readback",
     )), "Expected the opt-in image from 'cargo xtask build-native-renderer-baseline'.")
+    if editing:
+        require(b"F2  Edit draft" in kernel, "Rebuild the baseline image to enable --edit.")
 
 
 def prepare(args, work):
@@ -114,7 +119,7 @@ def prepare(args, work):
         require(sha256(data).hexdigest() == digest, f"Unexpected {name} identity.")
         (work / name).write_bytes(data)
     image = checked_file(args.image, 16 * 1024 * 1024)
-    check_boot(image)
+    check_boot(image, getattr(args, "edit", False))
     (work / "boot.img").write_bytes(image)
     print(f"Boot image SHA-256 {sha256(image).hexdigest()}", flush=True)
 
@@ -145,7 +150,8 @@ class session:
                 require("return" in reply, f"QEMU rejected {action}.")
                 return
 
-    def exchange(self, method, body=b""):
+    def send(self, method, body=b""):
+        require(not body or method == save, "Only conversations:save accepts a proposal.")
         self.request_id += 1
         request = struct.pack("<8sHHIQ", b"ANMRQ001", 5, 24 + len(body), method, self.request_id)
         started = time.monotonic_ns()
@@ -154,24 +160,33 @@ class session:
         for start in range(0, len(body), 64):
             self.bridge.sendall(body[start:start + 64])
             time.sleep(0.0005)
+        return started
+
+    def receive(self, method):
         header = exact(self.bridge, 24)
         magic, version, size, status, length, number = struct.unpack("<8sHHHHQ", header)
         expected = {open_session: 4, close_session: 5}.get(method, 0)
+        if method == edit_draft and status == 3:
+            expected = 3  # A rejected edit is always bodyless.
         require((magic, version, size, status, number) ==
                 (b"ANMRS001", 5, length + 24, expected, self.request_id)
                 and (length == 0 if expected else 0 < length <= 16_384),
                 f"Invalid or refused v5 reply to method {method} (status {status}).")
-        reply = exact(self.bridge, length)
+        return exact(self.bridge, length)
+
+    def exchange(self, method, body=b""):
+        started = self.send(method, body)
+        reply = self.receive(method)
         if self.evidence is not None and method in (load, save):
             self.evidence["exchanges"].append({
                 "method": "conversations:load" if method == load else "conversations:save",
                 "request_bytes": len(body), "request_sha256": sha256(body).hexdigest(),
-                "reply_bytes": length, "reply_sha256": sha256(reply).hexdigest(),
+                "reply_bytes": len(reply), "reply_sha256": sha256(reply).hexdigest(),
             })
             self.evidence["elapsed_ns"].append(time.monotonic_ns() - started)
         return reply
 
-    def open(self, pristine):
+    def open(self, pristine, editing=False):
         require(json.loads(self.monitor.readline(4096)).get("QMP"), "Missing QMP greeting.")
         self.command("qmp_capabilities")
         self.command("cont")
@@ -183,10 +198,15 @@ class session:
         require(result["ok"] is True and state["version"] == 1 and isinstance(state["threads"], list),
                 "Invalid conversation load.")
         if not pristine:
+            require(not editing or state["threads"], "There are no chats with editable drafts.")
             require(state["revision"] > 0, "Refusing to seed a nonblank disk.")
             return reply
         require(state == empty, "Expected an empty guest volume.")
         proposal = sample()
+        if editing:
+            proposal["threads"][0]["messages"][-1]["content"] = (
+                "In edit mode, use F2 to change a draft. Enter saves it and Esc cancels. "
+                "Saving a draft does not send a message.")
         saved = self.exchange(save, json.dumps(proposal, separators=(",", ":")).encode())
         proposal["revision"] = 1
         for thread in proposal["threads"]:
@@ -231,22 +251,133 @@ class session:
                 raise ValueError(f"The guest did not repaint as expected after {key}.")
         return first
 
+    def close(self, process):
+        self.exchange(close_session)
+        require(process.wait(timeout=20) == 33 and not self.bridge.recv(1), "Guest did not close cleanly.")
 
-def verify_shutdown(log, seeded):
+    def edit_interactively(self, process, current):
+        print("Up/Down select a chat. F2 edits its draft. Enter saves and Esc cancels. "
+              "Wait for Saved before closing QEMU.", flush=True)
+        # Reserve a frame for correction after a refusal and one for close.
+        correcting = False
+        while self.request_id < frame_limit - 1 or correcting:
+            self.send(edit_draft)
+            # There is no deadline for human input. Once the first byte arrives,
+            # receive() still enforces the normal bounded serial read timeout.
+            select.select([self.bridge], [], [])
+            if not self.bridge.recv(1, socket.MSG_PEEK):
+                require(process.wait(timeout=20) == 0, "The editor exited unexpectedly.")
+                return None
+            reply = self.receive(edit_draft)
+            if not reply:
+                if self.request_id >= frame_limit:
+                    print("The session is full. Close QEMU to discard the unsaved draft. "
+                          "The previous save is intact.", flush=True)
+                    require(process.wait() == 0, "The editor exited unexpectedly.")
+                    return None
+                print("Draft not saved. Shorten it and press Enter, or press Esc to discard.", flush=True)
+                correcting = True
+                continue
+            correcting = False
+            revision = json.loads(current)["result"]["revision"] + 1
+            saved = json.loads(reply)
+            require(saved["ok"] is True and saved["result"]["version"] == 1
+                    and saved["result"]["revision"] == revision, "Unexpected draft save result.")
+            current = reply
+            print(f"Saved revision {revision}.", flush=True)
+        print("Reopening QEMU on the same encrypted disk for a new editing session.", flush=True)
+        return current
+
+    def edit_test(self, reply):
+        # Only QMP keyboard input changes the draft. Method 7 is a header
+        # with no body, including after cancellation or an unchanged Enter.
+        def key(chord):
+            self.command("send-key", keys=[{"type": "qcode", "data": code}
+                                          for code in chord.split("+")], **{"hold-time": 35})
+
+        def repaint(before):
+            previous = None
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                time.sleep(0.10)
+                current = self.frame()
+                if current != before and current == previous:
+                    return current
+                previous = current
+            raise ValueError("The guest editor did not repaint after keyboard input.")
+
+        def press(chord, before):
+            key(chord)
+            return repaint(before)
+
+        expected = json.loads(reply)
+        requests = []
+
+        def arm():
+            before = self.frame()
+            self.send(edit_draft)
+            requests.append(self.request_id)
+            # The first arm enables F2. Later ones keep the Saved indicator
+            # and local selection until the next key, with no extra repaint.
+            if len(requests) == 1:
+                return repaint(before)
+            time.sleep(0.20)
+            return self.frame()
+
+        def commit(frame, keys, thread, text):
+            for chord in keys.split():
+                frame = press(chord, frame)
+            key("ret")
+            saved = self.receive(edit_draft)
+            state = expected["result"]
+            state["drafts"][thread] = {"attachments": [], "text": text}
+            state["revision"] += 1
+            require(saved and json.loads(saved) == expected, "The edited conversation differs.")
+            return saved
+
+        first = arm()
+        editing = press("f2", first)
+        require(press("esc", press("x", editing)) == first, "Esc did not discard local changes.")
+        require(press("ret", press("f2", first)) == first, "Unchanged Enter did not cancel.")
+        require(not select.select([self.bridge], [], [], 0)[0], "Cancellation completed the request.")
+        commit(first, "f2 shift+s a v t left delete e shift+1 home shift+apostrophe end "
+               "shift+apostrophe", "welcome", '"Save!"')
+        commit(arm(), "down f2 ctrl+a a 9 dot", "notes", "a9.")
+        # Local selection must survive a save without changing activeThreadId.
+        saved = commit(arm(), "f2 backspace home right delete b shift+slash", "notes", "ab?")
+        require(self.exchange(load) == saved, "Reload changed the edited conversations.")
+        return saved, requests
+
+
+def verify_shutdown(log, seeded, edits=()):
     rows = [json.loads(line) for line in log.read_bytes().splitlines()
             if line.startswith(b'{"schema":1,"event":"kernel.native_setup_bridge_test.')]
     end = rows[-1] if rows else {}
+    loads = 1 + seeded + bool(edits)
+    saves = int(seeded) + len(edits)
     require(end.get("event") == "kernel.native_setup_bridge_test.session_end"
-            and end["conversation_requests"] == 1 + seeded and end["save_requests"] == int(seeded)
-            and end["program_tasks"] == (8 if seeded else 2)
+            and end["conversation_requests"] == loads and end["save_requests"] == saves
+            and end["program_tasks"] == 2 * loads + 4 * saves
             and end["termination"] == "closed" and end["resources_restored"]
-            and end["authority_revoked"] and end["commits"] == int(seeded)
-            and end["sector_writes"] == 129 * seeded and end["sector_flushes"] == 2 * seeded,
+            and end["authority_revoked"] and end["commits"] == saves
+            and end["sector_writes"] == 129 * saves and end["sector_flushes"] == 2 * saves,
             "Guest resource accounting or storage verification failed.")
     candidates = [row for row in rows if row["event"].endswith(".candidate_readback")]
-    require(len(candidates) == int(seeded) and all(
+    require(len(candidates) == saves and all(
         row["verified"] and row["resources_restored"] and row["authority_revoked"]
         for row in candidates), "Expected verified guest candidate readback.")
+    if edits:
+        accepted = [row for row in rows if row["event"].endswith(".passed")
+                    and row["method"] == edit_draft and row["reply_status"] == 0
+                    and row["program_tasks"] == 4 and row["reply_publications"] == 1
+                    and row["resources_restored"] and row["authority_revoked"]]
+        committed = [row for row in rows if row["event"].endswith(".conversation_commit")
+                     and row["changed"] and row["verified"]]
+        candidate_ids = [row["request_id"] for row in candidates if row["program_tasks"] == 2]
+        require(end["frames"] == loads + saves + 1
+                and [row["request_id"] for row in accepted] == edits
+                and candidate_ids == [row["request_id"] for row in committed] == [3, *edits],
+                "Guest edit requests, candidate reads or commits differed.")
     return {key: end[key] for key in (
         "program_tasks", "commits", "sector_writes", "sector_flushes",
         "authority_revoked", "resources_restored", "termination",
@@ -259,7 +390,7 @@ def stop(process):
         process.wait()
 
 
-def run(args, work, volume, pristine, evidence=None):
+def run(args, work, volume, pristine, evidence=None, previous=None):
     with ExitStack() as stack:
         bridge, com2 = socket.socketpair()
         control, qmp = socket.socketpair()
@@ -289,15 +420,24 @@ def run(args, work, volume, pristine, evidence=None):
         com2.close()
         qmp.close()
         guest = session(bridge, stack.enter_context(control.makefile("rwb")), work, evidence)
-        reply = guest.open(pristine)
+        editing = getattr(args, "edit", False)
+        reply = guest.open(pristine, editing)
+        require(previous is None or reply == previous, "The editing session reopened different data.")
         if not args.self_test:
+            if editing:
+                current = guest.edit_interactively(process, reply)
+                if current is not None:
+                    guest.close(process)
+                return current
             print("Up/Down select a chat. Page Up/Page Down scroll. Close QEMU to exit.", flush=True)
             require(process.wait() == 0, "The preview exited unexpectedly.")
             return
+        edits = ()
+        if editing and pristine:
+            reply, edits = guest.edit_test(reply)
         frame = guest.navigate() if pristine else guest.frame()
-        guest.exchange(close_session)
-        require(process.wait(timeout=20) == 33 and not bridge.recv(1), "Guest did not close cleanly.")
-        terminal = verify_shutdown(work / "boot.log", pristine)
+        guest.close(process)
+        terminal = verify_shutdown(work / "boot.log", pristine, edits)
         if evidence is not None:
             evidence["boots"].append(terminal)
             if not pristine:
@@ -336,9 +476,12 @@ def main():
     mode.add_argument("--self-test", action="store_true", help="test headless with a disposable disk")
     mode.add_argument("--profile", type=Path, metavar="DIR",
                       help="persist an encrypted disk in a private directory using Secret Service")
+    parser.add_argument("--edit", action="store_true", help="edit guest drafts with F2, Enter and Esc")
     parser.add_argument("--receipt", type=Path, metavar="FILE",
                         help="write a new JSON comparison record for --self-test only")
     args = parser.parse_args()
+    if args.receipt and args.edit:
+        parser.error("--edit and --receipt cannot be combined")
     if args.receipt and not args.self_test:
         parser.error("--receipt requires --self-test")
     evidence = ({"exchanges": [], "frames": {}, "boots": [], "elapsed_ns": []}
@@ -358,6 +501,12 @@ def main():
         with encrypted_volume(profile / "conversations.luks", persistent=bool(args.profile)) as volume:
             before = volume.initial
             first = run(args, work, volume, before == volume.seed, evidence)
+            if args.edit and not args.self_test:
+                while first is not None:
+                    volume.read()  # Validate all guards before reattaching the same volume.
+                    first = run(args, work, volume, False, previous=first)
+                volume.read()
+                return
             after = volume.read()
             if before != volume.seed:
                 require(before == after, "Browsing changed the saved disk.")
@@ -368,7 +517,10 @@ def main():
                         "Cold reopening changed the reply, the first frame or the disk.")
                 if args.receipt:
                     write_receipt(args.receipt, work, args.kvm, evidence, after)
-                print("Passed guest save, keyboard selection, scrolling and cold reopen.")
+                if args.edit:
+                    print("Passed guest draft cancellation, editing both chats and cold reopen.")
+                else:
+                    print("Passed guest save, keyboard selection, scrolling and cold reopen.")
 
 
 if __name__ == "__main__":
