@@ -16,6 +16,23 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Native Antimatter conversations with local inference (2026-12-21)
+
+In the opt-in `--inference` preview, Ctrl+Enter publishes a user message
+and requests one reply. The Linux launcher passes recent messages from
+that conversation to a local Qwen3-0.6B CPU worker. The guest checks
+that the completion belongs to the pending turn, builds the assistant
+update, runs the Matrix writer and an independent reader, and displays
+the reply after durable publication. A failed call leaves the post intact.
+Cold opening a profile cannot trigger another call.
+
+The two-turn guest transcript survived encrypted cold boot, Linux
+Antimatter Next load and two Linux autosaves byte for byte. The model,
+full WebView and workspace remain on Linux. The original reader
+comparison and Linux ELF checkpoint are unchanged.
+[ADR 0194](../adr/0194-correlate-local-model-replies-with-native-posts.md) ·
+[Reproduction and observations](../../notebook/Development/2026-12-21%20Native%20Antimatter%20Local%20Inference%20Log.md)
+
 ## Local Antimatter messages (2026-12-21)
 
 The opt-in `--chat` guest accepts Ctrl+Enter for a local user message.
@@ -24,9 +41,8 @@ its draft in one Matrix update. It verifies the complete change against
 the previous document before publication. A cold reopen recovers the
 selected conversation, new transcript and unrelated drafts.
 
-The reader and draft workloads remain independently selectable. Model
-dispatch, assistant responses, workspace access and the full WebView
-remain outside the guest. The Linux ELF checkpoint is unchanged.
+The reader and draft workloads remain independently selectable.
+Local-only chat does not invoke a model. The Linux ELF checkpoint is unchanged.
 [ADR 0193](../adr/0193-post-local-antimatter-messages.md) ·
 [Reproduction and observations](../../notebook/Development/2026-12-21%20Native%20Antimatter%20Local%20Messages%20Log.md)
 
