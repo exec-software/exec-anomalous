@@ -1,5 +1,16 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux loader libc protection (2026-12-21)
+
+[ADR 0204](../adr/0204-protect-the-relocated-libc-pages.md)
+adds a nineteenth lifetime. Sequence 22 returns zero after the kernel
+removes write access from four of six private libc pages. All six retain
+their physical frames and relocated contents. The final two remain
+writable. The loader then requests `mprotect(0x40005000, 4096, PROT_READ)`
+on the executable. This request stays pending through supervised
+retirement. The loader has yet to transfer control to the executable.
+[Guest log](../../notebook/Development/2026-12-21%20Linux%20Loader%20Libc%20RELRO%20Log.md)
+
 ## Pinned Linux loader rseq fallback (2026-12-21)
 
 [ADR 0203](../adr/0203-return-unavailable-for-the-loader-rseq-probe.md)
@@ -7,8 +18,8 @@ adds an eighteenth lifetime. The unchanged interpreter receives
 `-ENOSYS` for `rseq` at sequence 21 and then asks to make four libc pages
 read-only. The verifier distinguishes the committed error from the
 identical result bits on the previous lifetime's unanswered call.
-Sequence 22 remains pending through supervised retirement. Restartable
-sequences remain unavailable.
+Scenario 17 retains that stop at sequence 22. Restartable sequences
+remain unavailable.
 [Guest log](../../notebook/Development/2026-12-21%20Linux%20Loader%20Rseq%20Log.md)
 
 ## Pinned Linux loader robust-list registration (2026-12-21)

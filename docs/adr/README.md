@@ -207,3 +207,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0201 — Freeze the Antimatter conversation comparisons](0201-freeze-antimatter-conversation-comparisons.md) — Retain the reader and add a two-turn replay with distinct native, exact application and Linux service checks.
 - [0202 — Register the pinned Linux loader's robust list](0202-register-the-pinned-linux-loader-robust-list.md) — Return zero at sequence 20 and retain both caller registrations until the next held syscall.
 - [0203 — Return an unavailable result for the loader's rseq probe](0203-return-unavailable-for-the-loader-rseq-probe.md) — Deliver a scalar error and capture the interpreter's next read-only protection request.
+- [0204 — Protect the relocated libc pages](0204-protect-the-relocated-libc-pages.md) — Remove write access from four private pages, preserve all six pages of live data and verify the executable's next protection request.
