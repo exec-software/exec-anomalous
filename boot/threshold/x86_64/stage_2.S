@@ -25,8 +25,8 @@
 .set stage_2_load_address, 0x10000
 .set maximum_stage_2_sectors, 127
 .set kernel_staging_address, 0x30000
-.set kernel_staging_capacity, 0x60000
-.set maximum_kernel_sectors, kernel_staging_capacity / 512
+.set maximum_kernel_file_size, 0x00400000
+.set maximum_kernel_sectors, maximum_kernel_file_size / 512
 .set kernel_load_address, 0x100000
 .set maximum_kernel_memory_size, 0x04000000
 .set disk_chunk_sectors, 64
@@ -97,17 +97,22 @@ threshold_entry:
 
     call validate_manifest
     call validate_cpu
-    call load_kernel
     call discover_memory
+    call validate_kernel_memory
     call enable_a20
+    call load_kernel
     call configure_display
-    # VBE is the last firmware call; prove it did not disturb the gate before
-    # copying the kernel above 1 MiB.
+    # VBE is the last firmware call. Verify the gate again before zeroing BSS.
     call check_a20
     jc fatal_a20
 
-    # No IDT exists during the milestone-0 mode switch. Mask NMI as well as
-    # ordinary interrupts so an asynchronous event cannot force a triple fault.
+    call prepare_mode_switch
+    movl %eax, %cr0
+    ljmpl $0x08, $protected_mode_entry
+
+# Keep NMI masked from the first high copy through kernel handoff. Firmware
+# can change the gate or GDTR between chunks. Never rely on either surviving.
+prepare_mode_switch:
     cli
     inb $0x70, %al
     orb $nmi_mask, %al
@@ -115,8 +120,7 @@ threshold_entry:
     lgdt gdt_pointer - threshold_entry
     movl %cr0, %eax
     orl $cr0_protected_mode, %eax
-    movl %eax, %cr0
-    ljmpl $0x08, $protected_mode_entry
+    ret
 
 validate_manifest:
     cmpl $manifest_magic_low, %fs:manifest_address
@@ -179,10 +183,12 @@ validate_manifest:
     jz fatal_manifest
     cmpl $maximum_kernel_sectors, %eax
     ja fatal_manifest
+    addl %fs:manifest_address + kernel_lba_offset, %eax
+    jc fatal_manifest
     movl %fs:manifest_address + kernel_file_size_offset, %eax
     testl %eax, %eax
     jz fatal_manifest
-    cmpl $kernel_staging_capacity, %eax
+    cmpl $maximum_kernel_file_size, %eax
     ja fatal_manifest
     movl %eax, %edx
     addl $511, %eax
@@ -246,31 +252,23 @@ validate_cpu:
     ret
 
 load_kernel:
-    # Refuse to consume the EBDA or video aperture on machines with less
-    # conventional memory than this manifest instance requires.
+    # INT 12h bounds the single 32 KiB transfer buffer below the EBDA.
     int $0x12
     movw %cs, %dx
     movw %dx, %ds
     movw %dx, %es
-    movzwl %ax, %edx
-    shll $10, %edx
-    movl %fs:manifest_address + kernel_sector_count_offset, %eax
-    shll $9, %eax
-    addl $kernel_staging_address, %eax
-    jc fatal_kernel
-    cmpl %edx, %eax
-    ja fatal_kernel
+    xorw %dx, %dx
+    movw %dx, %fs
+    cmpw $((kernel_staging_address + disk_chunk_sectors * 512) / 1024), %ax
+    jb fatal_kernel
 
     movl %fs:manifest_address + kernel_lba_offset, %eax
     movl %eax, kernel_lba_work - threshold_entry
-    movl %fs:manifest_address + kernel_lba_offset + 4, %eax
-    movl %eax, kernel_lba_work + 4 - threshold_entry
     movl %fs:manifest_address + kernel_sector_count_offset, %eax
     movl %eax, kernel_sectors_remaining_work - threshold_entry
     movl %fs:manifest_address + kernel_file_size_offset, %eax
     movl %eax, kernel_bytes_remaining_work - threshold_entry
-    movl $kernel_staging_address, kernel_staging_work - threshold_entry
-    movl $fnv_offset_basis, kernel_hash_work - threshold_entry
+    movl $kernel_load_address, kernel_destination_work - threshold_entry
 
 kernel_read_next:
     movl kernel_sectors_remaining_work - threshold_entry, %eax
@@ -283,57 +281,97 @@ kernel_chunk_selected:
     movw %ax, kernel_chunk_work - threshold_entry
     movw %ax, disk_address_packet + 2 - threshold_entry
     movw $0, disk_address_packet + 4 - threshold_entry
-    movl kernel_staging_work - threshold_entry, %edx
-    shrl $4, %edx
-    movw %dx, disk_address_packet + 6 - threshold_entry
+    movw $(kernel_staging_address >> 4), disk_address_packet + 6 - threshold_entry
     movl kernel_lba_work - threshold_entry, %edx
     movl %edx, disk_address_packet + 8 - threshold_entry
-    movl kernel_lba_work + 4 - threshold_entry, %edx
-    movl %edx, disk_address_packet + 12 - threshold_entry
+    movl $0, disk_address_packet + 12 - threshold_entry
     movw $(disk_address_packet - threshold_entry), %si
     movb $0x42, %ah
     movb boot_drive_work - threshold_entry, %dl
+    sti
     int $0x13
     jc fatal_kernel
     movw %cs, %ax
     movw %ax, %ds
     movw %ax, %es
 
-    movzwl kernel_chunk_work - threshold_entry, %eax
-    shll $9, %eax
-    movl kernel_bytes_remaining_work - threshold_entry, %ecx
-    cmpl %eax, %ecx
-    jbe kernel_hash_size_selected
-    movl %eax, %ecx
-kernel_hash_size_selected:
-    movw %cx, kernel_hash_size_work - threshold_entry
-    movl kernel_hash_work - threshold_entry, %edx
-    movl kernel_staging_work - threshold_entry, %eax
-    shrl $4, %eax
-    movw kernel_hash_size_work - threshold_entry, %cx
-    pushw %ds
-    movw %ax, %ds
-    xorw %si, %si
-    call fnv_1a_continue
-    popw %ds
-    movl %edx, kernel_hash_work - threshold_entry
+    movw kernel_chunk_work - threshold_entry, %ax
+    cmpw disk_address_packet + 2 - threshold_entry, %ax
+    jne fatal_kernel
+    call check_a20
+    jc fatal_a20
 
-    movzwl kernel_hash_size_work - threshold_entry, %eax
-    subl %eax, kernel_bytes_remaining_work - threshold_entry
     movzwl kernel_chunk_work - threshold_entry, %eax
     subl %eax, kernel_sectors_remaining_work - threshold_entry
     addl %eax, kernel_lba_work - threshold_entry
-    adcl $0, kernel_lba_work + 4 - threshold_entry
     shll $9, %eax
-    addl %eax, kernel_staging_work - threshold_entry
+    movl kernel_bytes_remaining_work - threshold_entry, %ecx
+    cmpl %eax, %ecx
+    jbe kernel_copy_selected
+    movl %eax, %ecx
+kernel_copy_selected:
+    # Only the last transfer may include sector padding. Copy exact bytes.
+    subl %ecx, kernel_bytes_remaining_work - threshold_entry
+    movl kernel_bytes_remaining_work - threshold_entry, %ebp
+    movl kernel_destination_work - threshold_entry, %edi
+    movl $kernel_staging_address, %esi
+    call prepare_mode_switch
+    movl %eax, %cr0
+    ljmp $0x20, $(copy_kernel_chunk - threshold_entry)
+
+# Selector 0x20 is 16-bit code based at stage_2. Use flat data only inside
+# this interrupt-masked, stack-free interval. No BIOS call sees a wide limit.
+copy_kernel_chunk:
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    cld
+    addr32 rep movsb
+    testl %ebp, %ebp
+    jnz leave_kernel_copy
+
+    # Check the assembled destination, including every earlier transfer.
+    movl $kernel_load_address, %esi
+    movl $fnv_offset_basis, %edx
+kernel_hash_next:
+    movzbl (%esi), %eax
+    xorl %eax, %edx
+    imull $fnv_prime, %edx, %edx
+    incl %esi
+    cmpl %edi, %esi
+    jb kernel_hash_next
+
+leave_kernel_copy:
+    # Restore 64 KiB data limits and a 16-bit stack before clearing PE.
+    movw $0x28, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
+    movw %ax, %ss
+    movl %cr0, %eax
+    andl $~cr0_protected_mode, %eax
+    movl %eax, %cr0
+    ljmp $(stage_2_load_address >> 4), $(kernel_copy_return - threshold_entry)
+
+kernel_copy_return:
+    xorw %ax, %ax
+    movw %ax, %ss
+    movw %ax, %fs
+    movw %ax, %gs
+    movw %cs, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movl %edi, kernel_destination_work - threshold_entry
     jmp kernel_read_next
 
 kernel_read_done:
     cmpl $0, kernel_bytes_remaining_work - threshold_entry
     jne fatal_kernel
-    movl kernel_hash_work - threshold_entry, %eax
-    cmpl %fs:manifest_address + kernel_hash_offset, %eax
+    # EDX holds the final FNV result. No firmware runs between it and here.
+    cmpl %fs:manifest_address + kernel_hash_offset, %edx
     jne fatal_kernel
+    sti
     ret
 
 discover_memory:
@@ -378,6 +416,66 @@ memory_map_complete:
     movzwl memory_entry_count_work - threshold_entry, %eax
     movl %eax, boot_omen + 80 - threshold_entry
     movl $memory_entry_size, boot_omen + 84 - threshold_entry
+    ret
+
+# Before the A20 probe or any transfer, cover every destination frame
+# (including BSS) with enabled volatile RAM. Walk the unsorted map again
+# whenever adjacent grants extend the covered prefix. Any enabled conflicting
+# record wins, even if a previous grant already covered the entire image.
+validate_kernel_memory:
+    xorw %ax, %ax
+    movw %ax, %fs
+    movl %fs:manifest_address + kernel_memory_size_offset, %edi
+    addl $(kernel_load_address + 4095), %edi
+    andl $-4096, %edi
+    movl $kernel_load_address, %ebx
+kernel_memory_prefix:
+    movl %ebx, %ebp
+    movw $(memory_map - threshold_entry), %si
+    movw memory_entry_count_work - threshold_entry, %cx
+kernel_memory_entry:
+    testb $1, 20(%si)
+    jz kernel_memory_next
+    movl 8(%si), %eax
+    movl 12(%si), %edx
+    testl %edx, %edx
+    jnz kernel_memory_nonempty
+    testl %eax, %eax
+    jz kernel_memory_next
+kernel_memory_nonempty:
+    addl (%si), %eax
+    adcl 4(%si), %edx
+    jc fatal_memory
+    cmpl $0, 4(%si)
+    jne kernel_memory_next
+    cmpl %edi, (%si)
+    jae kernel_memory_next
+    testl %edx, %edx
+    jz kernel_memory_end_low
+    movl $-1, %eax
+kernel_memory_end_low:
+    cmpl $kernel_load_address, %eax
+    jbe kernel_memory_next
+    cmpl $1, 16(%si)
+    jne fatal_memory
+    cmpl $1, 20(%si)
+    jne fatal_memory
+    cmpl %ebx, (%si)
+    ja kernel_memory_next
+    andl $-4096, %eax
+    cmpl %ebp, %eax
+    jbe kernel_memory_next
+    movl %eax, %ebp
+kernel_memory_next:
+    addw $memory_entry_size, %si
+    loop kernel_memory_entry
+    cmpl %edi, %ebp
+    jae kernel_memory_ready
+    cmpl %ebx, %ebp
+    je fatal_memory
+    movl %ebp, %ebx
+    jmp kernel_memory_prefix
+kernel_memory_ready:
     ret
 
 enable_a20:
@@ -687,6 +785,8 @@ fatal_a20:
 fatal_memory:
     movw $(memory_error_message - threshold_entry), %si
 fatal_real:
+    sti
+    cld
     movw %cs, %ax
     movw %ax, %ds
 fatal_character:
@@ -713,17 +813,12 @@ protected_mode_entry:
     movl $0x7000, %esp
     cld
 
-    # Establish both stage-2 and kernel zero-initialization contracts, copying
-    # only the independently linked kernel's file-backed extent above 1 MiB.
+    # The file is already in place and verified. Zero only the two BSS ranges.
     movl $bss_start, %edi
     xorl %eax, %eax
     movl $(bss_end - bss_start), %ecx
     rep stosb
     movl $stack_top, %esp
-    movl manifest_address + kernel_staging_address_offset, %esi
-    movl manifest_address + kernel_load_address_offset, %edi
-    movl manifest_address + kernel_file_size_offset, %ecx
-    rep movsb
     movl manifest_address + kernel_load_address_offset, %edi
     addl manifest_address + kernel_file_size_offset, %edi
     movl manifest_address + kernel_memory_size_offset, %ecx
@@ -800,6 +895,8 @@ gdt:
     .quad 0x00cf9a000000ffff
     .quad 0x00cf92000000ffff
     .quad 0x00af9a000000ffff
+    .quad 0x00009a010000ffff    # 0x20 16-bit code, base 0x10000
+    .quad 0x000092000000ffff    # 0x28 16-bit data, base zero
 gdt_end:
 gdt_pointer:
     .word gdt_end - gdt - 1
@@ -829,8 +926,6 @@ a20_result_work:
     .skip 1
 kernel_chunk_work:
     .skip 2
-kernel_hash_size_work:
-    .skip 2
 vbe_version_work:
     .skip 2
 .balign 4
@@ -838,12 +933,10 @@ kernel_sectors_remaining_work:
     .skip 4
 kernel_bytes_remaining_work:
     .skip 4
-kernel_staging_work:
-    .skip 4
-kernel_hash_work:
+kernel_destination_work:
     .skip 4
 kernel_lba_work:
-    .skip 8
+    .skip 4
 .balign 4
 disk_address_packet:
     .skip 16

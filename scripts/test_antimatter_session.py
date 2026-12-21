@@ -1,4 +1,4 @@
-"""Session renewal and keyboard publication checks independent of QEMU."""
+"""Boot image, session renewal and keyboard publication checks independent of QEMU."""
 
 from copy import deepcopy
 import json
@@ -11,6 +11,57 @@ import preview_native_antimatter as preview
 
 def envelope(state):
     return json.dumps({"ok": True, "result": state}).encode()
+
+
+class boot_image_test(unittest.TestCase):
+    @staticmethod
+    def checksum(data):
+        value = 0x811c9dc5
+        for byte in data:
+            value = ((value ^ byte) * 0x01000193) & 0xffffffff
+        return value
+
+    def image(self, length, memory=1 << 20):
+        stage = b"stage"
+        kernel = (b"ANMCVOL2 conversation_window_readback opt/anomalous-renderer-save "
+                  b"opt/anomalous-renderer-conversation candidate_readback").ljust(length, b"K")
+        sectors = (length + 511) // 512
+        image = bytearray((3 + sectors) * 512)
+        image[510:512] = b"\x55\xaa"
+        struct.pack_into("<8sII", image, 512, b"THRESHLD", 1, 96)
+        struct.pack_into("<Q5I", image, 512 + 24, 2, len(stage), 1, 0x10000, 0x10000, self.checksum(stage))
+        struct.pack_into("<Q7I", image, 512 + 56, 3, length, memory, sectors,
+                         0x30000, 0x100000, 0x100000 + length - 1, self.checksum(kernel))
+        struct.pack_into("<I", image, 512 + 16, self.checksum(image[532:608]))
+        image[1024:1024 + len(stage)] = stage
+        image[1536:1536 + length] = kernel
+        return image
+
+    def test_streamed_kernel_checks_the_last_byte_but_excludes_sector_padding(self):
+        length = 384 * 1024 + 1
+        image = self.image(length)
+        image[1536 + length] ^= 1
+        preview.check_boot(image)
+        image[1536 + length - 1] ^= 1
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            preview.check_boot(image)
+
+    def test_streamed_kernel_extent_limits(self):
+        preview.check_boot(self.image(512))
+        with self.assertRaisesRegex(ValueError, "resident memory"):
+            preview.check_boot(self.image(512, (1 << 20) + 1))
+        with self.assertRaisesRegex(ValueError, "resident memory"):
+            preview.check_boot(self.image(4 << 20, 64 << 20))
+        with self.assertRaisesRegex(ValueError, "Invalid Threshold image layout"):
+            preview.check_boot(self.image((4 << 20) + 1, 64 << 20))
+        for offset, value in ((68, 511), (68, (64 << 20) + 1), (72, 2), (76, 0x38000),
+                              (80, 0x200000), (84, 0x100200)):
+            with self.subTest(offset=offset, value=value):
+                invalid = self.image(512)
+                struct.pack_into("<I", invalid, 512 + offset, value)
+                struct.pack_into("<I", invalid, 512 + 16, self.checksum(invalid[532:608]))
+                with self.assertRaisesRegex(ValueError, "Invalid Threshold image layout"):
+                    preview.check_boot(invalid)
 
 
 class session_test(unittest.TestCase):
