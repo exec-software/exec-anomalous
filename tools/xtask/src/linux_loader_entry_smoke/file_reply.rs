@@ -3286,6 +3286,7 @@ mod tests {
     }
 
     mod close_tests;
+    mod echo_tests;
     mod executable_relro_tests;
     mod execute_tests;
     mod interpreter_relro_tests;

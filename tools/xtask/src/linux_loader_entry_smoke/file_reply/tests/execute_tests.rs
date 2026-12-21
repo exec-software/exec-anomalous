@@ -29,6 +29,7 @@ pub(super) fn execute_fixture_with_site(
         .map(|index| test_file_source[index % test_file_source.len()])
         .collect::<Vec<_>>();
     // The later prlimit64 and exit_group boundaries originate in libc.
+    file[0xa9e87..0xa9e89].copy_from_slice(&[0x0f, 0x05]);
     file[0xee31b..0xee31d].copy_from_slice(&[0x0f, 0x05]);
     file[0x11d492..0x11d494].copy_from_slice(&[0x0f, 0x05]);
     if rx {
