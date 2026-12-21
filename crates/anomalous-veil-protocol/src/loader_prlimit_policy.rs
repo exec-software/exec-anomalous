@@ -6,6 +6,8 @@ use crate::invocation;
 const stack_bytes: u64 = 16 * 4096;
 const rlimit_stack: u64 = 3;
 const output_address: u64 = 0x7fff_0000_faa0;
+// The additional argv pointer and string lower the aligned echo stack by 16 bytes.
+const echo_output_address: u64 = 0x7fff_0000_fa90;
 const limits: [u8; 16] = {
     let mut bytes = [0; 16];
     let (soft, hard) = bytes.split_at_mut(8);
@@ -16,6 +18,22 @@ const limits: [u8; 16] = {
 
 /// Match only the observed query. The native copy gate checks the live output.
 pub fn stack_limit(request: invocation, acknowledged: u64) -> Option<(u64, &'static [u8; 16])> {
+    stack_limit_at(request, acknowledged, output_address)
+}
+
+/// Match the query on the separate two-argument echo launch stack.
+pub fn echo_stack_limit(
+    request: invocation,
+    acknowledged: u64,
+) -> Option<(u64, &'static [u8; 16])> {
+    stack_limit_at(request, acknowledged, echo_output_address)
+}
+
+fn stack_limit_at(
+    request: invocation,
+    acknowledged: u64,
+    destination: u64,
+) -> Option<(u64, &'static [u8; 16])> {
     let [pid, resource, new_limit, old_limit, ..] = request.arguments();
     (request.sequence() == 25
         && acknowledged == 24
@@ -23,7 +41,7 @@ pub fn stack_limit(request: invocation, acknowledged: u64) -> Option<(u64, &'sta
         && pid == 0
         && resource == rlimit_stack
         && new_limit == 0
-        && old_limit == output_address)
+        && old_limit == destination)
         .then_some((old_limit, &limits))
 }
 
@@ -43,6 +61,31 @@ mod tests {
             let (destination, bytes) = stack_limit(request, 24).unwrap();
             assert_eq!(destination, 0x7fff_0000_faa0);
             assert_eq!(bytes, &[0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn echo_stack_reply_is_bound_to_the_two_argument_launch() {
+        let mut echo = pinned;
+        echo[3] = 0x7fff_0000_fa90;
+        for args in [echo, [0, 3, 0, echo[3], u64::MAX, 7]] {
+            let query = invocation::new(25, 302, args).unwrap();
+            assert_eq!(echo_stack_limit(query, 24), Some((echo[3], &limits)));
+            assert_eq!(stack_limit(query, 24), None);
+        }
+        let original = invocation::new(25, 302, pinned).unwrap();
+        assert_eq!(echo_stack_limit(original, 24), None);
+        for index in 0..4 {
+            for mask in [1, 1 << 32] {
+                let mut args = echo;
+                args[index] ^= mask;
+                let query = invocation::new(25, 302, args).unwrap();
+                assert_eq!(echo_stack_limit(query, 24), None);
+            }
+        }
+        for (sequence, number, acknowledged) in [(26, 302, 25), (25, 302, 23), (25, 97, 24)] {
+            let query = invocation::new(sequence, number, echo).unwrap();
+            assert_eq!(echo_stack_limit(query, acknowledged), None);
         }
     }
 

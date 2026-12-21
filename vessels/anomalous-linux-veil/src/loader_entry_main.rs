@@ -41,8 +41,8 @@ static mut anomalous_linux_veil_file_source_report: [u8; source_read::report_siz
 static mut anomalous_linux_veil_file_source_buffer: [u8; source_read::source_chunk_limit] =
     [0; source_read::source_chunk_limit];
 
-const exit_group_scenario: u64 = 21;
-const last_scenario: u64 = exit_group_scenario;
+const stack_limit_scenario: u64 = 21;
+const last_scenario: u64 = stack_limit_scenario;
 const source_boundary_witness: u64 = 0x801ff8;
 
 #[repr(C)]
@@ -412,6 +412,8 @@ fn consume_file_source(sequence: u64) {
 extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
     assert!(matches!(role, 1 | 2) && reserved <= last_scenario);
     let policy = startup(role);
+    #[cfg(feature = "loader-echo")]
+    assert!(reserved == last_scenario && policy.initial_break() == 0x4000_a000);
     // SAFETY: This is the inspected initialized canary after the policy prefix.
     assert_eq!(
         unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) },

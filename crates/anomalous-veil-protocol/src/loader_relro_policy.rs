@@ -6,6 +6,7 @@ use crate::invocation;
 const base: u64 = 0x1_0020_0000;
 const length: u64 = 0x4000;
 const executable_base: u64 = 0x4000_5000;
+const echo_executable_base: u64 = 0x4000_8000;
 const executable_length: u64 = 4096;
 const interpreter_base: u64 = 0x6003_6000;
 const interpreter_length: u64 = 8192;
@@ -23,6 +24,18 @@ pub fn protect_executable(request: invocation, acknowledged: u64) -> Option<u64>
         acknowledged,
         23,
         executable_base,
+        executable_length,
+    )
+}
+
+/// The independently pinned echo image has three additional pages before
+/// its data segment. Its policy admits only that image's relocation page.
+pub fn protect_echo_executable(request: invocation, acknowledged: u64) -> Option<u64> {
+    protect(
+        request,
+        acknowledged,
+        23,
+        echo_executable_base,
         executable_length,
     )
 }
@@ -140,6 +153,36 @@ mod tests {
         );
         #[cfg(feature = "source-mapping")]
         assert_eq!(executable_length, crate::source_mapping::page_size);
+    }
+
+    #[test]
+    fn only_the_echo_profile_can_protect_its_own_relocation_page() {
+        let mut echo = executable;
+        echo[0] = 0x4000_8000;
+        for args in [echo, [echo[0], 4096, 1, u64::MAX, 0, 7]] {
+            let request = invocation::new(23, 10, args).unwrap();
+            assert_eq!(protect_echo_executable(request, 22), Some(echo[0]));
+            assert_eq!(protect_executable(request, 22), None);
+        }
+        let original = invocation::new(23, 10, executable).unwrap();
+        assert_eq!(protect_echo_executable(original, 22), None);
+        for (sequence, number, acknowledged) in [(24, 10, 23), (23, 10, 21), (23, 9, 22)] {
+            let request = invocation::new(sequence, number, echo).unwrap();
+            assert_eq!(protect_echo_executable(request, acknowledged), None);
+        }
+        for (index, value) in [
+            (0, echo[0] - 4096),
+            (0, echo[0] + 4096),
+            (0, echo[0] + 1),
+            (0, echo[0] | (1 << 32)),
+            (1, 8192),
+            (2, 3),
+        ] {
+            let mut args = echo;
+            args[index] = value;
+            let request = invocation::new(23, 10, args).unwrap();
+            assert_eq!(protect_echo_executable(request, 22), None);
+        }
     }
 
     #[test]
