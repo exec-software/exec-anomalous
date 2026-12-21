@@ -39,7 +39,7 @@ const boundary_capacity: usize = if echo_profile {
 const echo_profile: bool = cfg!(feature = "linux_loader_echo_test");
 const stack_scenario: u64 = 21;
 const first_scenario: u64 = if echo_profile { stack_scenario } else { 0 };
-const last_scenario: u64 = if echo_profile { 28 } else { stack_scenario };
+const last_scenario: u64 = if echo_profile { 29 } else { stack_scenario };
 
 // Each image has its own terminal disposition. A supervised stop never
 // establishes a successful process exit, even with an identical call count.
@@ -221,6 +221,8 @@ mod registration;
 mod relro;
 #[path = "linux_loader_entry_runtime/stack_output.rs"]
 mod stack_output;
+#[path = "linux_loader_entry_runtime/stdout.rs"]
+mod stdout;
 use registration::{head_observation, target, tid_observation};
 
 struct runtime {
@@ -266,6 +268,7 @@ struct runtime {
     // After descriptor close only actual stack deliveries consume journals.
     deliveries: [delivery_observation; file_deliveries + stack_output::delivery_count],
     stack_output: stack_output::observation,
+    stdout: stdout::stream,
     process_exit: Option<process_exit::receipt>,
     delivery_index: usize,
     stage_bytes: [u8; caller_read_capacity],
@@ -1274,6 +1277,8 @@ impl runtime {
             if self.delivery_index < output.delivery() {
                 self.stack_output.journal_mut(output).early_rejections += 1;
             }
+        } else if stdout::active(self.scenario, self.sequence) {
+            // Stream refusal counts belong to the pending capture.
         } else if self.scenario >= 20 && self.sequence >= relro::interpreter_sequence {
             self.relro.interpreter.completion_rejections += 1;
         } else if self.scenario >= 19 && self.sequence >= relro::executable_sequence {
@@ -1411,6 +1416,12 @@ impl runtime {
         let stack_reply = value.data == 0 && output.is_some();
         let scalar_reply =
             value.data == 0 && stack_output::scalar::at(self.scenario, self.sequence).is_some();
+        let stdout_reply = value.data == 0 && stdout::active(self.scenario, self.sequence);
+        let capture = if stdout_reply && !staged {
+            self.prepare_stdout(value.source_index)
+        } else {
+            None
+        };
         let readonly_target = relro::target_for(self.scenario, self.sequence);
         let readonly_reply = value.data == 0 && readonly_target.is_some();
         if matches!(self.scenario, 12..=last_scenario)
@@ -1425,6 +1436,8 @@ impl runtime {
                 value.source_index == 0
                     || u32::try_from(value.source_index).is_err()
                     || !tid_observation::inspect(self)
+            } else if stdout_reply {
+                capture.is_none()
             } else if heap_reply {
                 staged || !self.inspect_heap_reply(value.source_index)
             } else if scalar_reply {
@@ -1512,6 +1525,7 @@ impl runtime {
             && !scalar_reply
             && !readonly_reply
             && !stack_reply
+            && !stdout_reply
             && (self.mapping_preparations != 0 || self.execution.has_loader_mapping())
         {
             let context = super::owned_execution::loader_mapping_lifetime::lifetime_context {
@@ -1639,6 +1653,9 @@ impl runtime {
                     .stack_output
                     .journal(output.unwrap())
                     .prepared_matches(prepared.authorization()))
+            || capture
+                .as_ref()
+                .is_some_and(|record| !record.matches(prepared.authorization()))
             || exit
                 .as_ref()
                 .is_some_and(|receipt| !receipt.matches(prepared.authorization()))
@@ -1806,6 +1823,10 @@ impl runtime {
             self.mapping_execute.committed = true;
         } else {
             prepared.commit();
+        }
+        // Only the successful prepared reply can publish the stream.
+        if let Some(receipt) = capture {
+            self.stdout.committed = Some(receipt);
         }
         self.boundaries[index].result_bits = value.source_index;
         self.sequence = 0;
@@ -2006,6 +2027,7 @@ fn initialize(
         ptr::addr_of_mut!((*pointer).delivery_index).write(0);
         ptr::addr_of_mut!((*pointer).process_exit).write(None);
         ptr::addr_of_mut!((*pointer).stack_output).write(stack_output::observation::new(plan));
+        ptr::addr_of_mut!((*pointer).stdout).write(stdout::stream::default());
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).stage_bytes), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).service_report), 0, 1);
         ptr::addr_of_mut!((*pointer).fault_vector).write(0);
@@ -2301,6 +2323,7 @@ fn enter_lifetime() -> bool {
         || !state.registrations_qualified()
         || !state.readonly_qualified()
         || !state.stack_output_qualified()
+        || !state.stdout_qualified()
         || state.process_exit.is_some() != expects_process_exit(scenario)
         || state.execute_bytes != [0; 96]
         || state.execution.has_loader_mapping() != mapping_scenario
@@ -2596,6 +2619,10 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
+        } else if state.last_committed == stdout::sequence {
+            if !state.stdout_successor() {
+                fail("loader_stdout_next");
+            }
         } else if state.last_committed == stack_output::stat_sequence {
             if !state.stat_successor() {
                 fail("loader_stat_next");
@@ -3400,6 +3427,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
     stack_output::emit_startup(state, &mut serial);
     anonymous_reply::emit_heap(state, &mut serial);
     stack_output::emit_stat(state, &mut serial);
+    stdout::emit(state, &mut serial);
     process_exit::emit(state, &mut serial);
     let _ = writeln!(
         serial,
