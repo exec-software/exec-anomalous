@@ -32,9 +32,17 @@ use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
 const boundary_capacity: usize = 32;
 const last_scenario: u64 = 21;
+// The second image exercises one complete startup and stops at the next
+// held invocation. It cannot issue a successful process-exit receipt.
+const hold_after_stack: bool = cfg!(feature = "linux_loader_echo_test");
+const first_scenario: u64 = if hold_after_stack { last_scenario } else { 0 };
+
+fn expects_process_exit(scenario: u64) -> bool {
+    !hold_after_stack && scenario == last_scenario
+}
 const file_deliveries: usize = 4;
 const service_report_address: u64 = 0x8010d0;
-static next_service_incarnation: AtomicU64 = AtomicU64::new(1);
+static next_service_incarnation: AtomicU64 = AtomicU64::new(first_scenario + 1);
 const completion_status: u64 = 0x4c45;
 const file_binding_offset: usize = 136;
 const file_report_address: u64 = 0x8000b0;
@@ -1419,7 +1427,7 @@ impl runtime {
             } else {
                 value.data != 2
                     || value.source_index
-                        != if self.scenario >= 21 {
+                        != if expects_process_exit(self.scenario) {
                             0
                         } else {
                             (-38i64) as u64
@@ -1544,7 +1552,7 @@ impl runtime {
             }
             None
         };
-        let exit = if value.data == 2 && self.scenario == 21 {
+        let exit = if value.data == 2 && expects_process_exit(self.scenario) {
             Some(process_exit::receipt::capture(self, value))
         } else {
             None
@@ -2112,14 +2120,19 @@ fn prepare_lifetime(
     let source_pages =
         (plan.source_length.div_ceil(4096) + state.file_binding.length().div_ceil(4096)) as usize;
     let live = allocator.accounting();
-    // What this proof owns while it is live, pinned exactly. The data figure
-    // tracks what the two installed images map, so it moves when the host's
-    // packages do; the rest are structural. The measured values are reported
-    // before failing, because a pin that only refuses makes the next reviewer
-    // rediscover them from a QEMU run before they can judge the change.
-    let expected_free_consumed = 145 + source_pages;
-    let expected_data_owned = initial.data_owned + 117 + source_pages;
-    if live.free.checked_add(expected_free_consumed) != Some(initial.free)
+    // Pin the caller independently of the measured allocator delta. Both
+    // profiles use the same 36 companion pages and 28 page-table frames.
+    let caller_pages = if hold_after_stack { 84 } else { 81 };
+    let owned_data = caller_pages + 36 + source_pages;
+    let expected_free_consumed = owned_data + 28;
+    let expected_data_owned = initial.data_owned + owned_data;
+    if plan
+        .regions
+        .iter()
+        .map(|region| region.page_count)
+        .sum::<u64>()
+        != caller_pages as u64
+        || live.free.checked_add(expected_free_consumed) != Some(initial.free)
         || live.data_owned != expected_data_owned
         || live.table_owned != initial.table_owned + 28
         || live.active_leases != initial.active_leases + 23
@@ -2190,7 +2203,9 @@ fn enter_lifetime() -> bool {
         // SAFETY: Rearm the existing PIT cadence only once, after the first
         // preparation. Later cleaned lifetimes retain the running cadence;
         // all fresh owners and CPU state are ready before IRET enables IRQs.
-        if state.scenario == 0 && !unsafe { interrupts::rearm_multi_region_timer_before_entry() } {
+        if state.scenario == first_scenario
+            && !unsafe { interrupts::rearm_multi_region_timer_before_entry() }
+        {
             fail("loader_timer_rearm");
         }
         state.stage(frame);
@@ -2254,7 +2269,7 @@ fn enter_lifetime() -> bool {
         || !state.registrations_qualified()
         || !state.readonly_qualified()
         || !state.stack_output_qualified()
-        || state.process_exit.is_some() != (scenario == 21)
+        || state.process_exit.is_some() != expects_process_exit(scenario)
         || state.execute_bytes != [0; 96]
         || state.execution.has_loader_mapping() != mapping_scenario
         || state.execution.loader_mapping_resumed() != mapping_scenario
@@ -3065,7 +3080,7 @@ pub(super) fn run() -> ! {
             .write(native_plan::decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    for scenario in 0..=last_scenario {
+    for scenario in first_scenario..=last_scenario {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
             prepare_lifetime(allocator, plan, initial, scenario);

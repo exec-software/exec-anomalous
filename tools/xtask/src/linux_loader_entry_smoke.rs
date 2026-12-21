@@ -1,10 +1,20 @@
 //! Unchanged interpreter file replies and contained publication failures.
 use super::*;
-use linux_loader_entry_artifact::{plan_word_count, stack_end, stack_start};
+use linux_loader_entry_artifact::{plan_word_count, program_profile, stack_end, stack_start};
 
 mod file_reply;
 
 pub(super) const feature: &str = "linux_loader_entry_test";
+pub(super) const echo_feature: &str = "linux_loader_echo_test";
+
+pub(super) fn profile_for(features: &[&str]) -> program_profile {
+    if features.contains(&echo_feature) {
+        program_profile::echo
+    } else {
+        program_profile::true_program
+    }
+}
+
 const events: [&str; 19] = [
     "boot.kernel.enter",
     "kernel.fault_path.ready",
@@ -59,8 +69,12 @@ pub(super) fn selected(features: &[&str]) -> bool {
         })
 }
 
-pub(super) fn build() -> Result<built_image, String> {
-    let image = build_image_with_context(&[feature], None)?;
+pub(super) fn build(profile: program_profile) -> Result<built_image, String> {
+    let selected_feature = match profile {
+        program_profile::true_program => feature,
+        program_profile::echo => echo_feature,
+    };
+    let image = build_image_with_context(&[selected_feature], None)?;
     println!(
         "Linux loader-entry image inspected: {}",
         image.path.display()
@@ -68,21 +82,20 @@ pub(super) fn build() -> Result<built_image, String> {
     Ok(image)
 }
 
-pub(super) fn smoke() -> Result<(), String> {
+pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
     let root = repository_root()?;
     let build = root.join("build");
-    let logs = [
-        build.join("qemu_linux_loader_entry_96M.log"),
-        build.join("qemu_linux_loader_entry_320M.log"),
-    ];
+    let directory = build.join(profile.directory());
+    let name = profile.directory().replace('-', "_");
+    let logs = ["96M", "320M"].map(|ram| build.join(format!("qemu_{name}_{ram}.log")));
     for log in &logs {
         remove_optional_file(log)?;
     }
     build_and_inspect_normal_image()?;
-    let image = self::build()?;
-    let (plan, source) = linux_loader_entry_artifact::retained_plan(&root)?;
-    let file_source = linux_loader_entry_artifact::retained_file_source(&root)?;
-    let file_faults = linux_loader_entry_artifact::retained_file_faults(&root)?;
+    let image = self::build(profile)?;
+    let (plan, source) = linux_loader_entry_artifact::retained_plan_for(&root, profile)?;
+    let file_source = linux_loader_entry_artifact::retained_file_source_for(&root, profile)?;
+    let file_faults = linux_loader_entry_artifact::retained_file_faults_for(&root, profile)?;
     let mut evidence = Vec::new();
     for (memory, log) in ["96M", "320M"].into_iter().zip(logs) {
         let mut command = qemu_command_with_memory(&image.path, memory)?;
@@ -99,8 +112,8 @@ pub(super) fn smoke() -> Result<(), String> {
         ]);
         command.arg(format!(
             "name=opt/anomalous-linux-source,file={}",
-            build
-                .join("linux-loader-entry/source.bin")
+            directory
+                .join("source.bin")
                 .display()
                 .to_string()
                 .replace(',', ",,")
@@ -108,13 +121,13 @@ pub(super) fn smoke() -> Result<(), String> {
         command.arg("-fw_cfg").arg(format!(
             "name={},file={}",
             linux_loader_entry_artifact::file_source_name,
-            build
-                .join("linux-loader-entry/file-source.bin")
+            directory
+                .join("file-source.bin")
                 .display()
                 .to_string()
                 .replace(',', ",,")
         ));
-        println!("Linux loader-entry QEMU RAM: {memory}");
+        println!("{} QEMU RAM: {memory}", profile.directory());
         let mut observed = None;
         run_qemu_with_transcript(command, timeout, |status, transcript| {
             // Retain attempted output even when its oracle fails. It must never
@@ -124,6 +137,7 @@ pub(super) fn smoke() -> Result<(), String> {
                 return Err(format!("loader entry QEMU status was {:?}", status.code()));
             }
             observed = Some(verify_records(
+                profile,
                 transcript,
                 &plan,
                 &source,
@@ -145,18 +159,31 @@ pub(super) fn smoke() -> Result<(), String> {
     {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
-    println!(
-        "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
-    );
+    match profile {
+        program_profile::true_program => println!(
+            "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
+        ),
+        program_profile::echo => println!(
+            "Verified echo startup at 96/320 MiB through the stack-limit reply. Call 26 remains pending."
+        ),
+    }
     Ok(())
 }
 
-pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
+pub(super) fn verify_transcript(transcript: &str, profile: program_profile) -> Result<(), String> {
     let root = repository_root()?;
-    let (plan, source) = linux_loader_entry_artifact::retained_plan(&root)?;
-    let file_source = linux_loader_entry_artifact::retained_file_source(&root)?;
-    let file_faults = linux_loader_entry_artifact::retained_file_faults(&root)?;
-    verify_records(transcript, &plan, &source, &file_source, file_faults).map(|_| ())
+    let (plan, source) = linux_loader_entry_artifact::retained_plan_for(&root, profile)?;
+    let file_source = linux_loader_entry_artifact::retained_file_source_for(&root, profile)?;
+    let file_faults = linux_loader_entry_artifact::retained_file_faults_for(&root, profile)?;
+    verify_records(
+        profile,
+        transcript,
+        &plan,
+        &source,
+        &file_source,
+        file_faults,
+    )
+    .map(|_| ())
 }
 
 #[derive(Clone, Copy)]
@@ -167,13 +194,18 @@ struct run_evidence {
 }
 
 fn verify_records(
+    profile: program_profile,
     transcript: &str,
     plan: &[u64; plan_word_count],
     source: &[u8],
     file_source: &[u8],
     file_faults: [u64; 2],
 ) -> Result<run_evidence, String> {
-    file_reply::verify(transcript, plan, source, file_source, file_faults)
+    let verifier = match profile {
+        program_profile::true_program => file_reply::verify,
+        program_profile::echo => file_reply::verify_echo,
+    };
+    verifier(transcript, plan, source, file_source, file_faults)
 }
 
 // Keep the earlier strict source-read oracle and its hostile fixtures as a
