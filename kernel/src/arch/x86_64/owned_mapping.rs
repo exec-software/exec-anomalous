@@ -785,6 +785,46 @@ impl staged_mapping {
         }
     }
 
+    /// Enumerate one baseline table while observing a graft. A non-leaf slot
+    /// can only be present for a child prefix of the form parent * 512 + slot,
+    /// or for the supervisor alias. Build a conservative mask from the plan,
+    /// never from live words. Collisions just use the ordinary scalar lookup.
+    /// Callers still apply every overlay and compare every hardware word.
+    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    fn expected_table(
+        &self,
+        index: usize,
+    ) -> impl Iterator<Item = Result<u64, mapping_error>> + '_ {
+        let mut possible = [u64::MAX; entries_per_table / 64];
+        if let Some((level, prefix)) = self.complete_table_descriptor(index)
+            && level != table_level::leaf
+            && prefix.checked_mul(entries_per_table as u64).is_some()
+        {
+            possible.fill(0);
+            for child in 0..self.table_count() {
+                if let Some((_, child_prefix)) = self.complete_table_descriptor(child)
+                    && child_prefix / entries_per_table as u64 == prefix
+                {
+                    let slot = child_prefix as usize % entries_per_table;
+                    possible[slot / 64] |= 1 << (slot % 64);
+                }
+            }
+            if level == table_level::root
+                && let Some(residency) = &self.residency
+            {
+                let alias = residency.alias_slot();
+                possible[alias / 64] |= 1 << (alias % 64);
+            }
+        }
+        (0..entries_per_table).map(move |slot| {
+            if possible[slot / 64] & (1 << (slot % 64)) == 0 {
+                Ok(0)
+            } else {
+                self.expected_entry(index, slot)
+            }
+        })
+    }
+
     /// Use the same descriptor order for construction and readback, including
     /// roots without residency. Only user children get U/S on their edges.
     fn expected_entry(&self, table_index: usize, entry_index: usize) -> Result<u64, mapping_error> {
@@ -1629,6 +1669,45 @@ mod tests {
         }
         .unwrap();
         staged_mapping::new_resident(user, resident).unwrap()
+    }
+
+    #[test]
+    fn graft_table_baselines_match_scalar_entries_including_alias_and_empty_slots() {
+        // Exercise adjacent mask words and the final slot in both upper levels.
+        let boundaries = [63, 64, 511].map(|index| mapping_request {
+            virtual_address: (index << 30) | (index << 21),
+            page_count: 1,
+            permissions: read_only,
+        });
+        let sparse = mapping_plan::new(
+            &boundaries,
+            &[],
+            mapping_budget {
+                data_pages: 3,
+                table_frames: table_frame_capacity,
+            },
+        )
+        .unwrap();
+        for mut owner in [
+            staged_mapping::new(sparse),
+            staged_mapping::new(plan()),
+            two_leaf_owner(false),
+            two_leaf_owner(true),
+        ] {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let mut memory = fake_memory::new();
+            // SAFETY: Only the isolated RAM model backs these inactive tables.
+            unsafe { owner.build(&mut allocator, &mut memory) }.unwrap();
+            for table in 0..owner.table_count() {
+                let mut entries = owner.expected_table(table);
+                for slot in 0..entries_per_table {
+                    assert_eq!(entries.next(), Some(owner.expected_entry(table, slot)));
+                }
+                assert_eq!(entries.next(), None);
+            }
+            finish(&mut owner, &mut allocator, &mut memory);
+        }
     }
 
     #[test]

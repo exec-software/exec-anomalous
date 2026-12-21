@@ -809,6 +809,17 @@ impl pdpt_graft {
         let original = candidate
             .expected_entry(index, slot)
             .map_err(graft_error::mapping)?;
+        self.adjust_candidate_entry(candidate, index, slot, original, allow_pending)
+    }
+
+    fn adjust_candidate_entry(
+        &self,
+        candidate: &staged_mapping,
+        index: usize,
+        slot: usize,
+        original: u64,
+        allow_pending: bool,
+    ) -> Result<candidate_expectation, graft_error> {
         #[cfg(feature = "linux_loader_entry_test")]
         let (exact, terminal_alternative) = if let Some(state) = self.execute.as_ref() {
             state.expected(index, slot, original, allow_pending)?
@@ -889,8 +900,14 @@ impl pdpt_graft {
             let table = candidate
                 .table_address(index)
                 .map_err(graft_error::mapping)?;
-            for slot in 0..entries_per_table {
-                let expected = self.candidate_expectation(candidate, index, slot, allow_pending)?;
+            for (slot, baseline) in candidate.expected_table(index).enumerate() {
+                let expected = self.adjust_candidate_entry(
+                    candidate,
+                    index,
+                    slot,
+                    baseline.map_err(graft_error::mapping)?,
+                    allow_pending,
+                )?;
                 // SAFETY: The address comes from the retained candidate lease;
                 // no observed parent value selects a subsequent table address.
                 let actual = unsafe { memory.read_entry(table, slot) }
@@ -1085,10 +1102,8 @@ unsafe fn verify_caller_tree(
     let mut matched = 0;
     for index in 0..caller.table_count() {
         let table = caller.table_address(index).map_err(graft_error::mapping)?;
-        for slot in 0..entries_per_table {
-            let baseline = caller
-                .expected_entry(index, slot)
-                .map_err(graft_error::mapping)?;
+        for (slot, baseline) in caller.expected_table(index).enumerate() {
+            let baseline = baseline.map_err(graft_error::mapping)?;
             let (expected, permitted) = if let Some(edge) = edges
                 .iter()
                 .find(|edge| edge.table == table && edge.slot == slot)
