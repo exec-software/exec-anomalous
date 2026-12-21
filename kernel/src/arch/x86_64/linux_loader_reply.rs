@@ -4,10 +4,25 @@
 //! Pure entry-budget, caller-copy shape and saved-frame helpers.
 //! The runtime separately authenticates the task, saved frames and sealed call
 //! authority. Result bits carry no Linux interpretation or mapping authority.
+use super::interrupts::{pit_divisor, pit_input_hz};
 use super::scheduler_test::scheduler_frame;
+use crate::time::{boot_timebase, monotonic_instant};
 
 const max_synchronous_entries: u64 = 10_000;
 const max_consecutive_timer_entries: u64 = 10_000;
+
+/// Elapsed boot time at the resolution of the delivered PIT interrupts.
+/// Keep the fractional period until the final division to avoid cumulative drift.
+pub(super) fn elapsed_nanoseconds(instant: monotonic_instant) -> Option<u64> {
+    if instant.timebase() != boot_timebase || instant.is_saturated() {
+        return None;
+    }
+    let elapsed = u128::from(instant.tick())
+        .checked_mul(u128::from(pit_divisor))?
+        .checked_mul(1_000_000_000)?
+        .checked_div(u128::from(pit_input_hz))?;
+    u64::try_from(elapsed).ok()
+}
 
 /// Separate deterministic guest progress from timer delivery, which varies
 /// with guest speed. Each runtime stops on the first exhausted allowance.
@@ -136,6 +151,43 @@ pub(super) fn returned_frame(mut before: scheduler_frame, result: u64) -> schedu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boot_clock_rounds_down_once_after_accumulating_pit_periods() {
+        let elapsed = |ticks| elapsed_nanoseconds(monotonic_instant::new(boot_timebase, ticks));
+        assert_eq!(elapsed(0), Some(0));
+        assert_eq!(elapsed(1), Some(10_000_150));
+        assert_eq!(elapsed(2), Some(20_000_301));
+        assert_eq!(elapsed(100), Some(1_000_015_085));
+        assert_eq!(
+            elapsed(u64::from(pit_input_hz)),
+            Some(u64::from(pit_divisor) * 1_000_000_000)
+        );
+    }
+
+    #[test]
+    fn boot_clock_checks_the_final_nanosecond_range_after_wide_conversion() {
+        // The numerator exceeds u64 even for valid long-running clocks.
+        let elapsed = |ticks| elapsed_nanoseconds(monotonic_instant::new(boot_timebase, ticks));
+        assert_eq!(elapsed(1 << 32), Some(42_950_320_886_396_207));
+        assert_eq!(elapsed(1_844_646_579_563), Some(18_446_744_073_700_169_798));
+        assert_eq!(elapsed(1_844_646_579_564), None);
+        assert_eq!(elapsed(u64::MAX), None);
+    }
+
+    #[test]
+    fn boot_clock_refuses_other_timebases_and_saturated_samples() {
+        use crate::time::{monotonic_clock, timebase_id};
+
+        for other in [timebase_id::new(0, 2), timebase_id::new(1, 1)] {
+            assert_eq!(elapsed_nanoseconds(monotonic_instant::new(other, 0)), None);
+        }
+        let mut clock = monotonic_clock::new(boot_timebase);
+        clock.advance(u64::MAX);
+        let saturated = clock.advance(1);
+        assert!(saturated.is_saturated());
+        assert_eq!(elapsed_nanoseconds(saturated), None);
+    }
 
     #[test]
     fn stack_output_must_follow_the_return_address_and_fit_the_same_stack() {

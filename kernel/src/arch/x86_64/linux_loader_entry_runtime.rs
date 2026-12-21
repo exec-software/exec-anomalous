@@ -34,7 +34,7 @@ const boundary_capacity: usize = 32;
 const echo_profile: bool = cfg!(feature = "linux_loader_echo_test");
 const stack_scenario: u64 = 21;
 const first_scenario: u64 = if echo_profile { stack_scenario } else { 0 };
-const last_scenario: u64 = if echo_profile { 22 } else { stack_scenario };
+const last_scenario: u64 = if echo_profile { 23 } else { stack_scenario };
 
 // Each image has its own terminal disposition. A supervised stop never
 // establishes a successful process exit, even with an identical call count.
@@ -258,7 +258,7 @@ struct runtime {
     mapping_observation: loader_mapping_observation,
     mapping_readback: [u8; 4096],
     // The final journal is reserved for a service output after descriptor close.
-    deliveries: [delivery_observation; file_deliveries + 1],
+    deliveries: [delivery_observation; file_deliveries + 1 + echo_profile as usize],
     stack_output: stack_output::observation,
     process_exit: Option<process_exit::receipt>,
     delivery_index: usize,
@@ -1069,11 +1069,7 @@ impl runtime {
         let Some(candidate) = self.delivery_candidate() else {
             return (4, 0, 0);
         };
-        if candidate == file_deliveries
-            && (!self.stack_output_pending()
-                || (self.deliveries[candidate].probe_length == 0
-                    && !self.stack_output.matches_probe(&value)))
-        {
+        if candidate >= file_deliveries && !self.stack_stage_allowed(candidate, &value) {
             return (4, 0, 0);
         }
         if self.deliveries[candidate].probe_length == 0 {
@@ -1268,9 +1264,9 @@ impl runtime {
         let zero_replay = matches!(self.scenario, 12..=last_scenario)
             && self.sequence == 16
             && requested_sequence == 15;
-        if self.scenario >= 21 && self.sequence == stack_output::sequence {
-            if self.delivery_index < file_deliveries {
-                self.stack_output.early_rejections += 1;
+        if let Some(output) = stack_output::target::at(self.scenario, self.sequence) {
+            if self.delivery_index < output.delivery() {
+                self.stack_output.journal_mut(output).early_rejections += 1;
             }
         } else if self.scenario >= 20 && self.sequence >= relro::interpreter_sequence {
             self.relro.interpreter.completion_rejections += 1;
@@ -1402,11 +1398,11 @@ impl runtime {
         let unavailable_reply = value.data == 0
             && self.scenario >= 17
             && self.sequence == registration::unavailable_sequence;
-        let stack_reply =
-            value.data == 0 && self.scenario >= 21 && self.sequence == stack_output::sequence;
+        let output = stack_output::target::at(self.scenario, self.sequence);
+        let stack_reply = value.data == 0 && output.is_some();
         let scalar_reply = value.data == 0
             && self.scenario > stack_scenario
-            && self.sequence > stack_output::sequence;
+            && self.sequence == stack_output::sequence + 1;
         let readonly_target = relro::target_for(self.scenario, self.sequence);
         let readonly_reply = value.data == 0 && readonly_target.is_some();
         if matches!(self.scenario, 12..=last_scenario)
@@ -1424,7 +1420,7 @@ impl runtime {
             } else if scalar_reply {
                 staged || !self.inspect_startup_scalar(value.source_index)
             } else if stack_reply {
-                !self.inspect_stack_output(value.source_index)
+                !self.inspect_stack_output(output.unwrap(), value.source_index)
             } else if readonly_reply {
                 !self.inspect_readonly_reply(readonly_target.unwrap(), value.source_index)
             } else if unavailable_reply {
@@ -1623,7 +1619,11 @@ impl runtime {
             || (fs_reply && !self.fs.prepared_matches(prepared.authorization()))
             || (tid_reply && !self.tid.prepared_matches(prepared.authorization()))
             || (head_reply && !self.head.prepared_matches(prepared.authorization()))
-            || (stack_reply && !self.stack_output.prepared_matches(prepared.authorization()))
+            || (stack_reply
+                && !self
+                    .stack_output
+                    .journal(output.unwrap())
+                    .prepared_matches(prepared.authorization()))
             || exit
                 .as_ref()
                 .is_some_and(|receipt| !receipt.matches(prepared.authorization()))
@@ -2288,6 +2288,8 @@ fn enter_lifetime() -> bool {
                 1
             } else if matches!(scenario, 5 | 6) {
                 2
+            } else if scenario >= 23 {
+                file_deliveries + 1
             } else if scenario >= 21 {
                 file_deliveries
             } else {
@@ -2574,7 +2576,11 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
-        } else if state.last_committed > stack_output::sequence {
+        } else if state.last_committed == stack_output::clock_sequence {
+            if !state.clock_successor() {
+                fail("loader_clock_next");
+            }
+        } else if state.last_committed == stack_output::sequence + 1 {
             if !state.startup_scalar_successor() {
                 fail("loader_startup_scalar_next");
             }
@@ -2785,6 +2791,12 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             if state.selected == 2 && state.started[2] =>
         {
             reply = state.readonly_stage(relro::target::interpreter, value);
+            frame
+        }
+        anomalous_veil_protocol::caller_monotonic_operation
+            if echo_profile && state.selected == 2 && state.started[2] =>
+        {
+            reply = state.read_monotonic(value);
             frame
         }
         5 if state.selected == 1 && state.started[1] && state.terminal[0] && state.terminal[2] => {
