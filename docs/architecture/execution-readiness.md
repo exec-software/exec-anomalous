@@ -16,6 +16,20 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Local Antimatter messages (2026-12-21)
+
+The opt-in `--chat` guest accepts Ctrl+Enter for a local user message.
+Method 8 carries no content. The guest appends the message and consumes
+its draft in one Matrix update. It verifies the complete change against
+the previous document before publication. A cold reopen recovers the
+selected conversation, new transcript and unrelated drafts.
+
+The reader and draft workloads remain independently selectable. Model
+dispatch, assistant responses, workspace access and the full WebView
+remain outside the guest. The Linux ELF checkpoint is unchanged.
+[ADR 0193](../adr/0193-post-local-antimatter-messages.md) ·
+[Reproduction and observations](../../notebook/Development/2026-12-21%20Native%20Antimatter%20Local%20Messages%20Log.md)
+
 ## Native Antimatter draft editing (2026-12-20)
 
 The version-5 guest can edit a chat draft with its own keyboard and
