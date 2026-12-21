@@ -26,6 +26,7 @@ const ppm_size: usize = b"P6\n1024 768\n255\n".len() + 1024 * 768 * 3;
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !linux_loader_entry_smoke::requested(features)
         && !features.iter().any(|v| {
             matches!(
                 *v,
@@ -40,7 +41,6 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "veil_application_test"
                     | "shared_veil_test"
                     | "linux_tls_test"
-                    | "linux_loader_entry_test"
                     | "source_mapping_execute_test"
                     | "source_mapping_write_test"
                     | "source_mapping_zero_test"
