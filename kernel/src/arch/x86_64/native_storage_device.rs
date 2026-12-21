@@ -587,6 +587,16 @@ impl<P: port_io> transport<P> {
         loop {
             let status = self.sample(budget)?;
             if status & status_busy != 0 && status != 0xff {
+                // The preview's encrypted backing store can still be syncing
+                // while a software-emulated CPU burns through its whole poll
+                // budget. Space out sustained BUSY samples without issuing a
+                // second command or replenishing any part of that budget.
+                #[cfg(feature = "native_renderer_baseline_test")]
+                if *budget < poll_budget - 4096 {
+                    for _ in 0..8 {
+                        core::hint::spin_loop();
+                    }
+                }
                 core::hint::spin_loop();
                 continue;
             }
@@ -784,6 +794,7 @@ mod tests {
         transferred: usize,
         short_after: Option<usize>,
         busy_command: Option<u8>,
+        busy_until: u64,
         completion_error: bool,
         identify: [u8; sector_bytes],
         sector: [u8; sector_bytes],
@@ -818,6 +829,7 @@ mod tests {
                 transferred: 0,
                 short_after: None,
                 busy_command: None,
+                busy_until: u64::MAX,
                 completion_error: false,
                 identify,
                 sector: core::array::from_fn(|index| (index as u8).wrapping_mul(31)),
@@ -836,7 +848,7 @@ mod tests {
             if self.absent_before_select && !self.selected {
                 return 0xff;
             }
-            if self.busy_command == Some(self.command) {
+            if self.busy_command == Some(self.command) && self.reads < self.busy_until {
                 return status_busy;
             }
             if matches!(
@@ -1240,6 +1252,40 @@ mod tests {
         assert_eq!(device.flush(), Err(storage_error::poisoned));
         assert_eq!(device.counters, after);
         assert_port_accounting(&device);
+    }
+
+    #[cfg(feature = "native_renderer_baseline_test")]
+    #[test]
+    fn delayed_flush_uses_one_command_and_one_finite_poll_budget() {
+        let mut device = ready();
+        let before = device.counters;
+        device.ports.busy_command = Some(flush_command);
+        device.ports.busy_until = before.port_reads + 8192;
+        device.flush().unwrap();
+        assert_eq!(device.counters.port_reads - before.port_reads, 8192);
+        assert_eq!(device.counters.commands_issued - before.commands_issued, 1);
+        assert_eq!(
+            device.counters.commands_completed - before.commands_completed,
+            1
+        );
+        assert_eq!(device.counters.flushes, 1);
+        assert_port_accounting(&device);
+
+        let mut stuck = ready();
+        let before = stuck.counters;
+        stuck.ports.busy_command = Some(flush_command);
+        assert_eq!(stuck.flush(), Err(storage_error::poll_exhausted));
+        assert_eq!(
+            stuck.counters.port_reads - before.port_reads,
+            u64::from(poll_budget)
+        );
+        assert_eq!(stuck.counters.commands_issued - before.commands_issued, 1);
+        assert_eq!(stuck.counters.commands_completed, before.commands_completed);
+        let after = stuck.counters;
+        assert_eq!(stuck.flush(), Err(storage_error::poisoned));
+        assert_eq!(stuck.counters, after);
+        assert_eq!(after.flushes, 0);
+        assert_port_accounting(&stuck);
     }
 
     #[test]

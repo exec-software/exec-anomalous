@@ -129,7 +129,20 @@ pub(super) fn commit(
     // A read of missing state still returns the canonical empty document.
     // Preserve absence when the first request makes no effective change.
     let changed = !(was_absent && payload == anomalous_native_runtime::conversation_update::empty)
-        && publish(device, payload).unwrap_or_else(|_| fail("conversation_commit"));
+        && publish(device, payload).unwrap_or_else(|error| {
+            // Only kernel-defined error variants and counters cross COM1.
+            // A failed flush can leave an uncertain publication. Never replay.
+            let after = device.counters();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"{event_prefix}.conversation_commit_failed","level":"error","request_id":{id},"error":"{error:?}","commands_issued":{},"commands_completed":{},"sector_writes":{},"sector_flushes":{}}}"#,
+                after.commands_issued - before.commands_issued,
+                after.commands_completed - before.commands_completed,
+                after.sectors_written - before.sectors_written,
+                after.flushes - before.flushes,
+            );
+            fail("conversation_commit")
+        });
     let after = device.counters();
     if after.sectors_written != before.sectors_written + writes * u64::from(changed)
         || after.flushes != before.flushes + 2 * u64::from(changed)
