@@ -715,97 +715,6 @@ impl staged_mapping {
             .ok_or(mapping_error::invalid_lease)
     }
 
-    fn expected_entry(&self, table_index: usize, entry_index: usize) -> Result<u64, mapping_error> {
-        if entry_index >= entries_per_table {
-            return Err(mapping_error::invalid_plan);
-        }
-        #[cfg(any(test, feature = "owned_multi_region_test"))]
-        if self
-            .residency
-            .as_ref()
-            .is_some_and(resident_plan::completes_ancestry)
-        {
-            return self.expected_entry_with_ancestry(table_index, entry_index);
-        }
-        if table_index == self.plan.tables().len() {
-            let residency = self.residency.as_ref().ok_or(mapping_error::invalid_plan)?;
-            let address = entry_index as u64 * page_size;
-            for region in residency.regions() {
-                if address >= region.start() && address < region.end() {
-                    let flags = paging::leaf_flags(region.permissions())
-                        .ok_or(mapping_error::invalid_plan)?;
-                    return Ok(address | flags | ownership_marker);
-                }
-            }
-            return Ok(0);
-        }
-        let requirement = self
-            .plan
-            .tables()
-            .get(table_index)
-            .ok_or(mapping_error::invalid_plan)?;
-        if let Some(residency) = &self.residency {
-            if requirement.level() == table_level::root && entry_index == residency.alias_slot() {
-                return Ok(residency.alias_entry());
-            }
-            if requirement.level() == table_level::directory
-                && requirement.prefix() == 0
-                && entry_index == 0
-            {
-                return Ok(self.table_address(self.plan.tables().len())?
-                    | present
-                    | writable
-                    | ownership_marker);
-            }
-        }
-        let child_level = match requirement.level() {
-            table_level::root => Some(table_level::directory_pointer),
-            table_level::directory_pointer => Some(table_level::directory),
-            table_level::directory => Some(table_level::leaf),
-            table_level::leaf => None,
-        };
-        if let Some(level) = child_level {
-            let prefix = requirement
-                .prefix()
-                .checked_mul(entries_per_table as u64)
-                .and_then(|prefix| prefix.checked_add(entry_index as u64))
-                .ok_or(mapping_error::invalid_plan)?;
-            let Some(child) = self
-                .plan
-                .tables()
-                .iter()
-                .position(|node| node.level() == level && node.prefix() == prefix)
-            else {
-                return Ok(0);
-            };
-            return Ok(self.table_address(child)?
-                | present
-                | writable
-                | user_accessible
-                | ownership_marker);
-        }
-        let address = requirement
-            .prefix()
-            .checked_mul(entries_per_table as u64 * page_size)
-            .and_then(|base| base.checked_add(entry_index as u64 * page_size))
-            .ok_or(mapping_error::invalid_plan)?;
-        for (index, region) in self.plan.regions().enumerate() {
-            let extent = region.extent();
-            if address >= extent.start() && address < extent.end() {
-                let range = self.data_range(index).ok_or(mapping_error::invalid_lease)?;
-                let physical = range
-                    .base
-                    .checked_add(address - extent.start())
-                    .ok_or(mapping_error::invalid_lease)?;
-                let flags =
-                    paging::leaf_flags(region.permissions()).ok_or(mapping_error::invalid_plan)?;
-                return Ok(physical | flags | ownership_marker);
-            }
-        }
-        Ok(0)
-    }
-
-    #[cfg(any(test, feature = "owned_multi_region_test"))]
     fn complete_table_descriptor(&self, index: usize) -> Option<(table_level, u64)> {
         if let Some(node) = self.plan.tables().get(index) {
             Some((node.level(), node.prefix()))
@@ -816,20 +725,19 @@ impl staged_mapping {
         }
     }
 
-    /// Build only from the retained union of user and supervisor descriptors.
-    /// Shared ancestors retain U/S for their user descendants; supplemental
-    /// edges clear U/S. NX and writable leaf rights remain independently exact.
-    #[cfg(any(test, feature = "owned_multi_region_test"))]
-    fn expected_entry_with_ancestry(
-        &self,
-        table_index: usize,
-        entry_index: usize,
-    ) -> Result<u64, mapping_error> {
-        let residency = self.residency.as_ref().ok_or(mapping_error::invalid_plan)?;
+    /// Use the same descriptor order for construction and readback, including
+    /// roots without residency. Only user children get U/S on their edges.
+    fn expected_entry(&self, table_index: usize, entry_index: usize) -> Result<u64, mapping_error> {
+        if entry_index >= entries_per_table {
+            return Err(mapping_error::invalid_plan);
+        }
         let (level, prefix) = self
             .complete_table_descriptor(table_index)
             .ok_or(mapping_error::invalid_plan)?;
-        if level == table_level::root && entry_index == residency.alias_slot() {
+        if let Some(residency) = &self.residency
+            && level == table_level::root
+            && entry_index == residency.alias_slot()
+        {
             return Ok(residency.alias_entry());
         }
         let child_level = match level {
@@ -860,6 +768,7 @@ impl staged_mapping {
             .and_then(|base| base.checked_add(entry_index as u64 * page_size))
             .ok_or(mapping_error::invalid_plan)?;
         if table_index >= self.plan.tables().len() {
+            let residency = self.residency.as_ref().ok_or(mapping_error::invalid_plan)?;
             for region in residency.regions() {
                 if address >= region.start() && address < region.end() {
                     let flags = paging::leaf_flags(region.permissions())
@@ -897,28 +806,9 @@ impl staged_mapping {
         if !self.hardware_used || expected & present == 0 {
             return 0;
         }
-        #[cfg(any(test, feature = "owned_multi_region_test"))]
-        if self
-            .residency
-            .as_ref()
-            .is_some_and(resident_plan::completes_ancestry)
-        {
-            let leaf = self
-                .complete_table_descriptor(table_index)
-                .is_some_and(|(level, _)| level == table_level::leaf);
-            return accessed
-                | if leaf && expected & writable != 0 {
-                    dirty
-                } else {
-                    0
-                };
-        }
-        let leaf = table_index == self.plan.tables().len()
-            || self
-                .plan
-                .tables()
-                .get(table_index)
-                .is_some_and(|node| node.level() == table_level::leaf);
+        let leaf = self
+            .complete_table_descriptor(table_index)
+            .is_some_and(|(level, _)| level == table_level::leaf);
         accessed
             | if leaf && expected & writable != 0 {
                 dirty
@@ -1168,9 +1058,13 @@ mod tests {
     }
 
     fn small_plan() -> mapping_plan {
+        small_plan_at(0x400000)
+    }
+
+    fn small_plan_at(virtual_address: u64) -> mapping_plan {
         mapping_plan::new(
             &[mapping_request {
-                virtual_address: 0x400000,
+                virtual_address,
                 page_count: 1,
                 permissions: read_execute,
             }],
@@ -1634,6 +1528,181 @@ mod tests {
             assert!(memory.path(root, address).is_none());
         }
         finish(&mut owner, &mut allocator, &mut memory);
+    }
+
+    fn two_leaf_owner(high_only: bool) -> staged_mapping {
+        let user = small_plan_at(if high_only { distant_stack } else { 0x400000 });
+        let requests = [
+            (0x1ff000, 2, read_execute),
+            (0x202000, 1, read_only),
+            (0x3ff000, 1, read_write),
+        ]
+        .map(
+            |(virtual_address, page_count, permissions)| resident_request {
+                virtual_address,
+                page_count,
+                permissions: page_permissions {
+                    user: false,
+                    ..permissions
+                },
+            },
+        );
+        let alias = frame_count as u64 * page_size | present | writable | paging::no_execute;
+        let resident = if high_only {
+            resident_plan::new_with_ancestry(&user, &requests, alias, 8)
+        } else {
+            resident_plan::new(&user, &requests, alias, 6)
+        }
+        .unwrap();
+        staged_mapping::new_resident(user, resident).unwrap()
+    }
+
+    #[test]
+    fn two_resident_leaves_keep_distinct_identity_pages_and_user_slots() {
+        for high_only in [false, true] {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let mut memory = fake_memory::new();
+            let mut owner = two_leaf_owner(high_only);
+            // SAFETY: Only the isolated RAM vector backs the inactive tables.
+            unsafe { owner.build(&mut allocator, &mut memory) }.unwrap();
+            let root = owner.root_address().unwrap();
+            let count = if high_only { 8 } else { 6 };
+            assert_eq!(allocator.accounting().table_owned, count);
+            assert_eq!(allocator.accounting().data_owned, 1);
+            // The two pages at index 511 have different targets and rights.
+            for (address, flags) in [
+                (0x1ff000, 0),
+                (0x200000, 0),
+                (0x202000, paging::no_execute),
+                (0x3ff000, writable | paging::no_execute),
+            ] {
+                let path = memory.path(root, address).unwrap();
+                let leaf = owner
+                    .table_address(count - 2 + paging::indexes(address).directory)
+                    .unwrap();
+                assert_eq!(path[2], leaf | present | writable | ownership_marker);
+                assert_eq!(path[3], address | flags | present | ownership_marker);
+                let rights = paging::effective_permissions_from_path(&path);
+                assert!(!rights.user);
+                assert_eq!(rights.writable, flags & writable != 0);
+                assert_eq!(rights.executable, flags & paging::no_execute == 0);
+            }
+            for gap in [0, 0x2000, 0x1fe000, 0x201000, 0x3fe000] {
+                assert!(memory.path(root, gap).is_none(), "gap {gap:x}");
+            }
+            let user = memory
+                .path(root, if high_only { distant_stack } else { 0x400000 })
+                .unwrap();
+            assert_eq!(
+                paging::entry_address(user[2]),
+                owner.table_address(3).unwrap()
+            );
+            assert_eq!(
+                paging::entry_address(user[3]),
+                owner.data_range(0).unwrap().base
+            );
+            assert!(paging::effective_permissions_from_path(&user).user);
+            // SAFETY: Only the fake model selects this root for copy preflight.
+            memory.active = unsafe { owner.prepare_activation(&allocator, &mut memory) }.unwrap();
+            let reads = memory.reads;
+            // SAFETY: All leases and the modeled active root remain unchanged.
+            assert_eq!(
+                unsafe {
+                    owner.preflight_user_copy(&mut memory, copy_direction::from_user, 0x3fffff, 2)
+                }
+                .err(),
+                Some(user_copy_error::unmapped),
+            );
+            assert_eq!(memory.reads, reads);
+            memory.active = 0;
+            finish(&mut owner, &mut allocator, &mut memory);
+        }
+    }
+
+    #[test]
+    fn upper_residency_alone_leaves_the_first_directory_slot_absent() {
+        let user = small_plan();
+        let resident = resident_plan::new(
+            &user,
+            &[resident_request {
+                virtual_address: 0x200000,
+                page_count: 1,
+                permissions: page_permissions {
+                    user: false,
+                    ..read_only
+                },
+            }],
+            frame_count as u64 * page_size | present | writable | paging::no_execute,
+            5,
+        )
+        .unwrap();
+        let mut owner = staged_mapping::new_resident(user, resident).unwrap();
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let mut memory = fake_memory::new();
+        // SAFETY: The inactive root and its owned pages use only the RAM model.
+        unsafe { owner.build(&mut allocator, &mut memory) }.unwrap();
+        let root = owner.root_address().unwrap();
+        let path = memory.path(root, 0x200000).unwrap();
+        let directory = paging::entry_address(path[1]);
+        assert_eq!(memory.words[memory.word(directory, 0).unwrap()], 0);
+        assert_eq!(
+            paging::entry_address(path[2]),
+            owner.table_address(4).unwrap()
+        );
+        assert_eq!(paging::entry_address(path[3]), 0x200000);
+        assert_eq!(allocator.accounting().table_owned, 5);
+        finish(&mut owner, &mut allocator, &mut memory);
+    }
+
+    #[test]
+    fn second_resident_leaf_allows_only_hardware_updates_and_retains_failed_clears() {
+        for high_only in [false, true] {
+            for probe in 0..5 {
+                let mut ledger = [0; frame_count / 4];
+                let mut allocator = allocator(&mut ledger);
+                let mut memory = fake_memory::new();
+                let mut owner = two_leaf_owner(high_only);
+                // SAFETY: Construction and activation checks use only the RAM model.
+                unsafe { owner.build(&mut allocator, &mut memory) }.unwrap();
+                let root = unsafe { owner.prepare_activation(&allocator, &mut memory) }.unwrap();
+                let path = memory.path(root, 0x3ff000).unwrap();
+                let parent = memory.word(paging::entry_address(path[1]), 1).unwrap();
+                let leaf = paging::entry_address(path[2]);
+                let data = memory.word(leaf, 511).unwrap();
+                memory.words[parent] |= 1 << 5;
+                memory.words[data] |= (1 << 5) | (1 << 6);
+                // SAFETY: A/D changes are confined to the retained inactive tree.
+                unsafe { owner.validate(&allocator, &mut memory) }.unwrap();
+                let (slot, bits) = match probe {
+                    0 => (parent, user_accessible),
+                    1 => (parent, 1 << 6),
+                    2 => (memory.word(leaf, 2).unwrap(), 1 << 6),
+                    3 => (memory.word(leaf, 1).unwrap(), present),
+                    _ => (data, paging::no_execute),
+                };
+                memory.words[slot] ^= bits;
+                // SAFETY: No CPU uses this corrupted tree. Cleanup follows leases.
+                assert_eq!(
+                    unsafe { owner.validate(&allocator, &mut memory) },
+                    Err(mapping_error::entry_mismatch),
+                );
+                assert!(!owner.is_ready());
+                let tables = owner.table_range().unwrap();
+                memory.fail_clear = Some(memory.clears + 1);
+                // SAFETY: The model partially clears storage before reporting failure.
+                assert!(unsafe { owner.cleanup(&mut allocator, &mut memory) }.is_err());
+                assert_eq!(owner.table_range(), Some(tables));
+                assert_retained(&owner, &allocator);
+                finish(&mut owner, &mut allocator, &mut memory);
+                assert!(
+                    memory.words[memory.bounds(tables).unwrap()]
+                        .iter()
+                        .all(|word| *word == 0)
+                );
+            }
+        }
     }
 
     #[test]
@@ -2423,11 +2492,14 @@ mod tests {
         }
         // Fail after writing each synthesized path link. No hardware table path
         // is ever followed to discover cleanup ownership.
-        for high_only in [false, true] {
+        for (mut owner, link_count) in [
+            (ancestry_owner(false), 2),
+            (ancestry_owner(true), 3),
+            (two_leaf_owner(true), 4),
+        ] {
             let mut ledger = [0; frame_count / 4];
             let mut allocator = allocator(&mut ledger);
             let mut memory = fake_memory::new();
-            let mut owner = ancestry_owner(high_only);
             // SAFETY: Establish deterministic population positions in owned RAM.
             unsafe { owner.build(&mut allocator, &mut memory) }.unwrap();
             let first_extra = owner.table_address(owner.plan.tables().len()).unwrap();
@@ -2450,7 +2522,7 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(positions.len(), if high_only { 3 } else { 2 });
+            assert_eq!(positions.len(), link_count);
             finish(&mut owner, &mut allocator, &mut memory);
             for position in positions {
                 memory.writes = 0;
