@@ -80,7 +80,6 @@ pub fn inspect_process(arguments: Vec<OsString>) -> Result<(), String> {
         )
         .map_err(|error| format!("interpreter layout rejected: {error:?}"))?;
     validate_pair(main, loader)?;
-    let entry = main.entry().ok_or("program has no entry")?;
     let initial_rip = loader.entry().ok_or("interpreter has no entry")?;
     let stack_range = linux_startup::stack_range {
         base: stack_base,
@@ -88,19 +87,7 @@ pub fn inspect_process(arguments: Vec<OsString>) -> Result<(), String> {
     };
     let argv = [program_path.as_os_str().as_encoded_bytes()];
     let context = linux_startup::startup_context {
-        image: linux_startup::image_facts {
-            program_headers: main
-                .phdr_address()
-                .ok_or("program headers are not loaded; cannot emit AT_PHDR")?,
-            program_header_entry_size: linux_image::program_header_size,
-            program_header_count: main
-                .program_header_count()
-                .try_into()
-                .map_err(|_| "too many program headers")?,
-            entry,
-            interpreter_base: Some(loader.load_bias()),
-            page_size: linux_image::page_size,
-        },
+        image: startup_image_facts(main, loader)?,
         stack: stack_range,
         argv: &argv,
         envp: &[],
@@ -128,6 +115,27 @@ pub fn inspect_process(arguments: Vec<OsString>) -> Result<(), String> {
         output.display()
     );
     Ok(())
+}
+
+/// Both the inspection report and the runnable loader must advertise the
+/// program header table actually present in the main image.
+pub(super) fn startup_image_facts(
+    main: load_plan<'_>,
+    loader: load_plan<'_>,
+) -> Result<linux_startup::image_facts, String> {
+    Ok(linux_startup::image_facts {
+        program_headers: main
+            .phdr_address()
+            .ok_or("program headers are not loaded; cannot emit AT_PHDR")?,
+        program_header_entry_size: linux_image::program_header_size,
+        program_header_count: main
+            .program_header_count()
+            .try_into()
+            .map_err(|_| "too many program headers")?,
+        entry: main.entry().ok_or("program has no entry")?,
+        interpreter_base: Some(loader.load_bias()),
+        page_size: linux_image::page_size,
+    })
 }
 
 fn validate_pair(main: load_plan<'_>, loader: load_plan<'_>) -> Result<(), String> {
@@ -323,6 +331,50 @@ fn quoted(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_uses_the_main_program_header_table_including_non_load_entries() {
+        // Each image has a single RX LOAD followed by PT_NULL entries. Use
+        // different table sizes to catch a loader count or a stale constant.
+        fn image(count: u16) -> [u8; 4096] {
+            let mut bytes = [0u8; 4096];
+            bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+            for (offset, value) in [(16, 3), (18, 62), (52, 64), (54, 56), (56, count)] {
+                bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+            }
+            for (offset, value) in [(20, 1u32), (64, 1), (68, 5)] {
+                bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            for (offset, value) in [
+                (24, 2048u64),
+                (32, 64),
+                (96, 4096),
+                (104, 4096),
+                (112, 4096),
+            ] {
+                bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+            }
+            bytes
+        }
+        fn plan(bytes: &[u8], bias: u64) -> load_plan<'_> {
+            linux_image::image::parse(bytes, inspection_limits)
+                .unwrap()
+                .plan(bias, image_role::executable)
+                .unwrap()
+        }
+        let loader = image(7);
+        for count in [2, 13, 15] {
+            let main = image(count);
+            let facts =
+                startup_image_facts(plan(&main, program_bias), plan(&loader, interpreter_bias))
+                    .unwrap();
+            assert_eq!(facts.program_header_count, count);
+            assert_eq!(facts.program_headers, program_bias + 64);
+            assert_eq!(facts.program_header_entry_size, 56);
+            assert_eq!(facts.entry, program_bias + 2048);
+            assert_eq!(facts.interpreter_base, Some(interpreter_bias));
+        }
+    }
 
     #[test]
     fn process_ranges_reject_cross_image_aliases_and_allow_adjacent_or_empty_ranges() {
