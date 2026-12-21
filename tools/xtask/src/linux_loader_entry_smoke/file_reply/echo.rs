@@ -1,12 +1,18 @@
 //! Echo first leaves the nonblocking entropy probe suspended. Its next
 //! lifetime returns an unavailable result and reaches CLOCK_MONOTONIC.
+//! A third lifetime supplies the elapsed time on the same caller stack.
 
 use super::*;
-use anomalous_veil_protocol::loader_getrandom_policy::unsupported_getrandom;
+use anomalous_veil_protocol::{
+    loader_clock_policy::monotonic_destination, loader_getrandom_policy::unsupported_getrandom,
+};
 use zero::words;
 
 const getrandom: u64 = stack_limit::next_sequence;
-pub(super) const last_call: u64 = getrandom + 1;
+const clock: u64 = getrandom + 1;
+pub(super) const last_call: u64 = clock + 1;
+pub(super) const clock_event: &str = "kernel.linux_loader_entry_test.monotonic_clock";
+const clock_output: u64 = 0x7fff_0000_fba0;
 
 pub(super) fn verify_invocation(
     boundary: &structured_record,
@@ -24,7 +30,7 @@ pub(super) fn verify_invocation(
             0x7fff_0000_fba0,
             0x22,
         ),
-        last_call if !returned => (
+        clock | last_call => (
             228,
             [1, 0x7fff_0000_fba0, 1, 0x1_001a_7e80, 0, 0],
             0x1_000e_ca7d,
@@ -38,7 +44,13 @@ pub(super) fn verify_invocation(
         request.sequence() == sequence && request.number() == number && request.arguments() == args,
         "echo differs from the observed libc invocation",
     )?;
-    if returned {
+    if sequence == last_call {
+        check(
+            !returned,
+            "echo returned to the caller after the second clock request",
+        )?;
+    }
+    if returned && sequence == getrandom {
         let error = required_number(boundary, events[9], "result_bits")?;
         check(
             error == (-38i64) as u64
@@ -46,17 +58,26 @@ pub(super) fn verify_invocation(
             "echo getrandom must return the exact unavailable error",
         )?;
     }
+    if returned && sequence == clock {
+        require_number(boundary, events[9], "result_bits", 0)?;
+    }
     // The shared hardware check verifies 0f05 in the retained libc RX file
     // and binds both RIP and RCX to the instruction immediately after it.
     require_number(boundary, events[9], "syscall_instruction", instruction)?;
     require_number(boundary, events[9], "stack_pointer", rsp)?;
     require_number(boundary, events[9], "r11", 0x246)?;
-    // Bind even the preserved words that have no raw syscall field. The
-    // common checks compare the full frame and permit only a returned RAX.
+    // The same wrapper runs twice. Between samples libc shifts a live
+    // value into the high half of R12. Its upper bits vary with time. The
+    // full saved word must still be identical on both sides of suspension.
+    let r12_valid = if sequence == last_call {
+        frame[11] as u32 == 0
+    } else {
+        frame[11] == 0x7fff_0000_fc88
+    };
     check(
-        [
-            frame[1], frame[4], frame[11], frame[12], frame[13], frame[14],
-        ] == [rbx, 0x7fff_0000_fbd0, 0x7fff_0000_fc88, 0, 0x1_0020_5960, 0],
+        r12_valid
+            && [frame[1], frame[4], frame[12], frame[13], frame[14]]
+                == [rbx, 0x7fff_0000_fbd0, 0, 0x1_0020_5960, 0],
         "echo preserved registers differ from the suspended caller",
     )
 }
@@ -86,5 +107,46 @@ pub(super) fn verify_chain(
         words::<4>(limits, stack_limit::event, "next_correlation_hex")?
             == correlation(stack_limit::next_sequence),
         "echo stack limit is detached from its held successor",
+    )
+}
+
+// Widen before multiplying. A u64 tick times the proven PIT divisor and
+// nanoseconds per second fits in u128, but the native result must fit u64.
+fn elapsed(tick: u64) -> Result<u64, String> {
+    u64::try_from(u128::from(tick) * 11_932 * 1_000_000_000 / 1_193_182)
+        .map_err(|_| "echo monotonic sample exceeds the native clock range".into())
+}
+
+pub(super) fn verify_clock(
+    record: &structured_record,
+    flow: &flow,
+    plan: &[u64; plan_word_count],
+    scenario: u64,
+) -> Result<(), String> {
+    let request = stack_output::journal {
+        name: clock_event,
+        seq: clock,
+        address: clock_output,
+        additional: &["tick", "elapsed_ns", "clock_rejections"],
+    }
+    .verify(record, flow, plan, scenario)?;
+    check(
+        monotonic_destination(request, getrandom) == Some(clock_output),
+        "echo clock output is detached from the acknowledged monotonic request",
+    )?;
+    require_number(record, clock_event, "clock_rejections", 3)?;
+    let ns = elapsed(required_number(record, clock_event, "tick")?)?;
+    require_number(record, clock_event, "elapsed_ns", ns)?;
+    let expected = [ns / 1_000_000_000, ns % 1_000_000_000];
+    check(
+        words::<2>(record, clock_event, "stage_bytes_hex")? == expected
+            && words::<2>(record, clock_event, "after_hex")? == expected,
+        "echo clock output is not the exact little-endian timespec for this tick",
+    )?;
+    let generation = scenario - stack_scenario + 1;
+    check(
+        words::<4>(record, clock_event, "next_correlation_hex")?
+            == [generation, 0, clock * 2 + 1, clock * 2 + 2],
+        "echo clock sample is detached from its held successor",
     )
 }
