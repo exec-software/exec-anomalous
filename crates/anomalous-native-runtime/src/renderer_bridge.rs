@@ -61,6 +61,8 @@ pub const renew_session: u32 = 13;
 pub const manage_chat: u32 = 14;
 /// Manage the current page or request a neighboring page by local keyboard.
 pub const history_chat: u32 = 15;
+/// Page-aware editing with explicit continuation of the selected chat.
+pub const thread_chat: u32 = 16;
 /// The original document plus 24 independent histories on the same disk.
 pub const history_pages: usize = 25;
 /// A finite lifetime bounds cumulative launch handles and device counters.
@@ -270,11 +272,15 @@ pub enum status {
     stale_request = 6,
     previous_page = 7,
     next_page = 8,
+    thread_continued = 9,
 }
 
 impl status {
     pub const fn page_change(self) -> bool {
-        matches!(self, Self::previous_page | Self::next_page)
+        matches!(
+            self,
+            Self::previous_page | Self::next_page | Self::thread_continued
+        )
     }
 
     pub const fn publishes(self) -> bool {
@@ -292,6 +298,7 @@ impl status {
             6 => Ok(Self::stale_request),
             7 => Ok(Self::previous_page),
             8 => Ok(Self::next_page),
+            9 => Ok(Self::thread_continued),
             _ => Err(error::status),
         }
     }
@@ -353,6 +360,10 @@ pub enum session_action {
     },
     #[cfg(feature = "native_renderer_baseline")]
     history_chat {
+        id: u64,
+    },
+    #[cfg(feature = "native_renderer_baseline")]
+    thread_chat {
         id: u64,
     },
     reply {
@@ -528,6 +539,8 @@ impl session {
             manage_chat if self.is_v5() => session_action::manage_chat { id },
             #[cfg(feature = "native_renderer_baseline")]
             history_chat if self.is_v5() => session_action::history_chat { id },
+            #[cfg(feature = "native_renderer_baseline")]
+            thread_chat if self.is_v5() => session_action::thread_chat { id },
             #[cfg(feature = "native_renderer_baseline")]
             renew_session if self.is_v5() && self.renewals < maximum_renewals && id < u64::MAX => {
                 // Preserve the ID high-water mark and negotiated methods.
@@ -750,6 +763,7 @@ mod tests {
             compose_stream,
             manage_chat,
             history_chat,
+            thread_chat,
         ] {
             let edit = request::try_new(2, method).unwrap();
             let mut baseline = session::open_baseline(opening).unwrap();
@@ -789,8 +803,10 @@ mod tests {
                     session_action::compose_stream { id: 2 }
                 } else if method == manage_chat {
                     session_action::manage_chat { id: 2 }
-                } else {
+                } else if method == history_chat {
                     session_action::history_chat { id: 2 }
+                } else {
+                    session_action::thread_chat { id: 2 }
                 })
             );
             assert_eq!(
@@ -806,7 +822,11 @@ mod tests {
 
     #[test]
     fn only_v5_can_publish_a_nonempty_page_change() {
-        for direction in [status::previous_page, status::next_page] {
+        for direction in [
+            status::previous_page,
+            status::next_page,
+            status::thread_continued,
+        ] {
             assert_eq!(reply::try_new(9, direction, b"x"), Err(error::status));
             assert_eq!(wide_reply::try_new(9, direction, b"x"), Err(error::status));
             assert_eq!(
@@ -1629,7 +1649,7 @@ mod tests {
         assert_eq!(reply::decode(&malformed.encode()), Ok(malformed));
         encoded[reply_header] = 1;
         assert_eq!(reply::decode(&encoded), Err(error::encoding));
-        encoded[12] = 9;
+        encoded[12] = 10;
         assert_eq!(reply::decode(&encoded), Err(error::status));
     }
 }

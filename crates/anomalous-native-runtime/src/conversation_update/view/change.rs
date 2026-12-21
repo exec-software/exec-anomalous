@@ -44,7 +44,7 @@ enum action<'a> {
 }
 
 // Only called with positive values bounded by maximum_revision (16 digits).
-fn decimal(mut number: u64, buffer: &mut [u8]) -> usize {
+pub(super) fn decimal(mut number: u64, buffer: &mut [u8]) -> usize {
     let mut start = buffer.len();
     while number != 0 {
         start -= 1;

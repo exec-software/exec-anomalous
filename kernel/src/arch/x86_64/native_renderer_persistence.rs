@@ -80,7 +80,12 @@ impl proposal {
     }
 
     #[cfg(feature = "native_renderer_baseline_test")]
-    pub(super) fn local_update(&mut self, window: &mut window::presenter, method: u32) -> bool {
+    pub(super) fn local_update(
+        &mut self,
+        window: &mut window::presenter,
+        method: u32,
+        disk: Option<&mut device>,
+    ) -> bool {
         let output = &mut self.frame[request_bytes..];
         let length = self.length - request_bytes;
         self.length = request_bytes;
@@ -89,7 +94,12 @@ impl proposal {
             // replacing the frame with its own conditional Matrix proposal.
             window.assistant_proposal(length, output)
         } else if length == 0 {
-            window.wait_for_draft(output, method)
+            let patch = window.wait_for_draft(output, method);
+            if method == renderer_bridge::thread_chat && window.continuing() {
+                disk.and_then(|disk| continuation(window, disk, output))
+            } else {
+                patch
+            }
         } else {
             None
         };
@@ -164,6 +174,37 @@ impl proposal {
         scrub(&mut self.frame[..self.length]);
         self.length = 0;
     }
+}
+
+/// F9 searches while the controller owns the disk and no task is live.
+/// Do not strand a new segment behind a page that F8 cannot traverse.
+/// The proposal frame is private scratch until the destination is chosen.
+#[cfg(feature = "native_renderer_baseline_test")]
+fn continuation(
+    window: &mut window::presenter,
+    disk: &mut device,
+    output: &mut [u8],
+) -> Option<usize> {
+    const prefix: &[u8] = br#"{"ok":true,"result":"#;
+    let end = output.len() - 1;
+    for target in window.page() + 1..renderer_bridge::history_pages {
+        match store::load_history(disk, target, &mut output[prefix.len()..end]) {
+            Ok(None) => return window.continuation(target, output),
+            Ok(Some(length)) => {
+                output[..prefix.len()].copy_from_slice(prefix);
+                let last = prefix.len() + length;
+                output[last] = b'}';
+                let valid = window.can_visit(&output[..=last]);
+                scrub(&mut output[..=last]);
+                if !valid {
+                    break;
+                }
+            }
+            Err(store::error::corrupt | store::error::invalid_size) => break,
+            Err(_) => fail("conversation_recovery"),
+        }
+    }
+    None
 }
 
 pub(super) fn commit(

@@ -46,7 +46,8 @@ struct history {
     page: usize,
     used: usize,
     requested: Option<usize>,
-    held: [bool; 2],
+    held: [bool; 3],
+    threads: bool,
 }
 
 pub(super) struct window<'a> {
@@ -144,7 +145,8 @@ impl presenter {
 
 impl window<'_> {
     fn arm(&mut self, method: u32) -> bool {
-        let paging = method == renderer_bridge::history_chat;
+        let threads = method == renderer_bridge::thread_chat;
+        let paging = threads || method == renderer_bridge::history_chat;
         let managing = paging || method == renderer_bridge::manage_chat;
         if self.input_lost || (!managing && self.view.titles().next().is_none()) {
             return false;
@@ -160,7 +162,9 @@ impl window<'_> {
             || self.editor.inference != inference
             || self.editor.streaming != streaming
             || self.editor.managing != managing
-            || self.history.enabled != paging;
+            || self.history.enabled != paging
+            || self.history.threads != threads;
+        self.history.threads = threads;
         self.history.enabled = paging;
         self.editor.managing = managing;
         self.editor.streaming = streaming;
@@ -174,6 +178,7 @@ impl window<'_> {
             mode::retry | mode::interrupted => !self.editor.renaming || managing,
             mode::refused => managing,
             mode::ready | mode::page_failed => paging,
+            mode::continuation_failed => threads,
             _ => false,
         };
         if !retain {
@@ -194,15 +199,36 @@ impl window<'_> {
         self.history.requested
     }
 
+    pub(super) fn continuing(&self) -> bool {
+        self.editor.mode == mode::continuing
+    }
+
+    pub(super) fn can_visit(&mut self, body: &[u8]) -> bool {
+        let mut candidate = self.verification.reader();
+        let ok = candidate.load(body).is_ok();
+        candidate.clear();
+        ok
+    }
+
+    pub(super) fn continuation(&mut self, target: usize, output: &mut [u8]) -> Option<usize> {
+        let length = self
+            .view
+            .continuation_patch(self.page(), target, output)
+            .ok()?;
+        self.history.requested = Some(target);
+        Some(length)
+    }
+
     /// Complete a synchronous page load. Only a verified reader projection
     /// can advance the visible page. A refused load retains the old view.
-    pub(super) fn finish_page(&mut self, success: bool) {
+    pub(super) fn finish_page(&mut self, success: bool, saved: bool) {
         let Some(page) = self.history.requested.take() else {
             return;
         };
         if success && self.editor.mode == mode::reader {
             self.history.page = page;
-            self.editor.reset(mode::ready);
+            self.editor
+                .reset(if saved { mode::saved } else { mode::ready });
             self.scroll = self.transcript_tail();
         } else {
             self.editor.reset(mode::page_failed);
@@ -251,12 +277,20 @@ impl window<'_> {
         // Track both edges even when typing, streaming or disarmed. A
         // typematic repeat across a load must never skip a history page.
         let page_key = !extended
-            && matches!(code, 0x41 | 0x42)
+            && matches!(code, 0x41..=0x43)
             && !core::mem::replace(&mut self.history.held[usize::from(code - 0x41)], pressed);
         if self.input_lost || !pressed || self.history.requested.is_some() {
             return false;
         }
         if page_key && armed && self.history.enabled && self.editor.mode.chat_idle() {
+            if code == 0x43 {
+                if !self.history.threads {
+                    return false;
+                }
+                self.editor.reset(mode::continuing);
+                self.paint(false);
+                return true;
+            }
             let page = self.page();
             self.history.requested = if code == 0x41 {
                 page.checked_sub(1)
@@ -393,7 +427,10 @@ impl window<'_> {
     }
 
     pub(super) fn edit_refused(&mut self, retry_available: bool) {
-        if matches!(self.editor.mode, mode::saving | mode::posting) {
+        if self.continuing() {
+            self.history.requested = None;
+            self.editor.reset(mode::continuation_failed);
+        } else if matches!(self.editor.mode, mode::saving | mode::posting) {
             // No candidate replaced the view. Keep the user's local text for
             // correction without retrying it or forwarding it to the host.
             self.editor.mode = if retry_available {
@@ -464,13 +501,14 @@ impl window<'_> {
         }
         let text = self.editor.text();
         let verified = match self.editor.mode {
+            mode::continuing => self.history.requested.is_some_and(|target| {
+                self.view
+                    .verify_continuation(self.history.page, target, body, self.verification)
+            }),
             _ if self.page_request().is_some() => {
                 // The active reader clears itself on invalid input. Decode
                 // the candidate separately before handing it identical bytes.
-                let mut candidate = self.verification.reader();
-                let ok = candidate.load(body).is_ok();
-                candidate.clear();
-                ok
+                self.can_visit(body)
             }
             mode::posting => self.view.verify_message(text, body, self.verification),
             mode::replying => self.view.verify_assistant(text, body, self.verification),
@@ -779,8 +817,10 @@ impl canvas<'_> {
             self.text(121, 104, 11, "Ctrl+N  New", accent);
         }
         let selected = view.selection();
-        let first = selected.unwrap_or(0).saturating_sub(visible_chats - 1);
-        for (row, title) in view.titles().enumerate().skip(first).take(visible_chats) {
+        // Leave a line below the final row for the parent page.
+        let rows = visible_chats - usize::from(paging && history.threads);
+        let first = selected.unwrap_or(0).saturating_sub(rows - 1);
+        for (row, title) in view.titles().enumerate().skip(first).take(rows) {
             let y = 138 + (row - first) * 44;
             let active = Some(row) == selected;
             if active {
@@ -804,6 +844,8 @@ impl canvas<'_> {
         let (badge, color) = match edit.mode {
             mode::reader => ("Read only", secondary),
             mode::page_failed => ("Page error", accent),
+            mode::continuing => ("Continuing", accent),
+            mode::continuation_failed => ("Unchanged", accent),
             mode::ready | mode::unavailable if edit.inference => ("Qwen3", teal),
             mode::waiting if edit.preview().is_some() => ("Streaming", accent),
             mode::waiting | mode::replying => ("Thinking", accent),
@@ -867,7 +909,32 @@ impl canvas<'_> {
             }
         }
         self.fill(13, 710, 998, 1, border);
-        self.text(36, 729, 18, "Anomalous", teal);
+        if paging && history.threads && selected.is_some() {
+            self.text(
+                36,
+                729,
+                18,
+                "F9  Continue",
+                if edit.mode.chat_idle() && !input_lost {
+                    accent
+                } else {
+                    secondary
+                },
+            );
+            if let Some(source) = view.continued_from(history.page) {
+                let mut digits = [0; 11];
+                self.text(36, 600, 10, "From page", teal);
+                self.text(
+                    156,
+                    600,
+                    5,
+                    ratio(source + 1, renderer_bridge::history_pages, &mut digits),
+                    ink,
+                );
+            }
+        } else {
+            self.text(36, 729, 18, "Anomalous", teal);
+        }
         if input_lost {
             self.text(
                 306,
@@ -880,6 +947,8 @@ impl canvas<'_> {
             let hint = match edit.mode {
                 mode::reader => "Up/Down  Chats     PgUp/PgDn  Messages",
                 mode::page_failed => "Page unavailable. Current history unchanged.",
+                mode::continuing => "Looking for an unused history page...",
+                mode::continuation_failed => "Cannot continue. Check chat and free pages.",
                 mode::unavailable => "Can't edit this draft. Up/Down  Choose chat",
                 mode::editing if edit.renaming => {
                     "Enter  Save     Esc  Cancel     Ctrl+A  Select all"
@@ -1466,7 +1535,7 @@ mod tests {
         assert!(window.proposal(&mut [0; 128]).is_none());
         assert_eq!(window.page(), 0);
         assert!(!window.prepare(b"malformed"));
-        window.finish_page(false);
+        window.finish_page(false, false);
         assert!(window.arm(history_chat));
         assert!(window.editor.mode == mode::page_failed);
         assert_eq!(window.view.selected_id(), Some("y"));
@@ -1480,7 +1549,7 @@ mod tests {
         let empty = br#"{"ok":true,"result":{"version":1,"activeThreadId":null,"drafts":{},"pinned":[],"revision":0,"threads":[]}}"#;
         assert!(window.key(edge(0x42), true));
         // A refused read may never make it to prepare.
-        window.finish_page(false);
+        window.finish_page(false, false);
         assert_eq!(window.page(), 0);
         assert_eq!(window.page_request(), None);
         assert_eq!(window.view.selected_id(), Some("y"));
@@ -1489,7 +1558,7 @@ mod tests {
         assert!(window.key(edge(0x42), true));
         assert!(window.prepare(empty));
         assert_eq!(window.page(), 0);
-        window.finish_page(true);
+        window.finish_page(true, false);
         assert_eq!(window.page(), 1);
         assert_eq!(window.page_request(), None);
         assert_eq!(window.view.selection(), None);
@@ -1500,7 +1569,7 @@ mod tests {
         assert!(window.key(edge(0x41), true));
         assert_eq!(window.page_request(), Some(0));
         assert!(window.prepare(body.as_bytes()));
-        window.finish_page(true);
+        window.finish_page(true, false);
         assert_eq!(window.page(), 0);
         assert_eq!(window.view.selected_id(), Some("x"));
         assert!(!window.key(edge(0xc1), true));
@@ -1511,6 +1580,62 @@ mod tests {
         assert!(window.prepare(body.as_bytes()));
         window.present();
         assert!(window.pixels == reader);
+    }
+
+    fn exercise_continuation(window: &mut window<'_>) {
+        use crate::input::renderer_test_edge as edge;
+        use anomalous_native_runtime::conversation_update::reconcile;
+        use renderer_bridge::{history_chat, thread_chat};
+        window.clear();
+        let source = br#"{"ok":true,"result":{"activeThreadId":"a","drafts":{},"pinned":[],"revision":2,"threads":[{"id":"a","title":"Trip","revision":2,"createdAt":1,"messages":[{"id":"anomalous-local-2","role":"user","content":"Where?"}]}],"version":1}}"#;
+        assert!(window.prepare(source));
+        window.present();
+        assert!(window.arm(history_chat));
+        assert!(!window.key(edge(0x43), true));
+        assert!(window.arm(thread_chat));
+        assert!(!window.key(edge(0x43), true));
+        assert!(!window.key(edge(0xc3), true));
+        assert!(!window.key(edge(0x3c), true)); // F2
+        assert!(!window.key(edge(0x43), true));
+        assert!(!window.key(edge(0x01), true)); // Esc
+        assert!(!window.key(edge(0x43), true));
+        assert!(!window.key(edge(0xc3), true));
+
+        let mut patch = [0; 1024];
+        assert!(window.key(edge(0x43), true));
+        assert!(window.continuing());
+        assert!(window.continuation(2, &mut patch).is_some());
+        assert!(!window.prepare(source)); // A valid load is not a verified continuation.
+        window.edit_refused(true);
+        assert_eq!(window.page(), 0);
+        assert_eq!(window.page_request(), None);
+        assert_eq!(window.view.selected_id(), Some("a"));
+        assert!(window.arm(thread_chat));
+        assert!(!window.key(edge(0x43), true));
+        assert!(!window.key(edge(0xc3), true));
+
+        assert!(window.key(edge(0x43), true));
+        let n = window.continuation(2, &mut patch).unwrap();
+        let mut document = [0; 4096];
+        let length = reconcile(None, &patch[..n], &mut document).unwrap();
+        let body = [
+            br#"{"ok":true,"result":"#.as_slice(),
+            &document[..length],
+            b"}",
+        ]
+        .concat();
+        assert!(window.prepare(&body));
+        assert_eq!(window.page(), 0);
+        window.finish_page(true, true);
+        assert_eq!(window.page(), 2);
+        assert_eq!(window.view.continued_from(window.page()), Some(0));
+        assert!(window.editor.mode == mode::saved);
+        assert!(!window.waiting());
+        assert!(window.arm(thread_chat));
+        assert!(!window.key(edge(0x43), true)); // Holding the key cannot copy twice.
+        assert!(!window.key(edge(0xc3), false));
+        assert!(!window.key(edge(0x43), false));
+        assert!(!window.key(edge(0x43), true));
     }
 
     #[test]
@@ -1573,6 +1698,7 @@ mod tests {
         exercise_post(&mut window, &ready);
         exercise_management(&mut window, &ready);
         exercise_history(&mut window, &ready);
+        exercise_continuation(&mut window);
         window.clear();
         assert_eq!(window.page(), 0);
         assert_eq!(window.page_request(), None);
