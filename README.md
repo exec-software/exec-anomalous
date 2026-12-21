@@ -31,8 +31,11 @@ desktop, or a security boundary for sensitive workloads.
   and [makes four relocated libc pages read-only](docs/adr/0204-protect-the-relocated-libc-pages.md).
   It then [protects one executable page and two interpreter pages](docs/adr/0205-protect-the-launched-linux-images.md).
   Libc [receives the fixed stack limits](docs/adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md)
-  on call 25. Call 26 is `exit_group(0)`. This covers one reviewed
-  program, interpreter and libc combination.
+  on call 25. Call 26 is `exit_group(0)`.
+- A second opt-in launch runs the unchanged `/usr/bin/echo Anomalous`
+  through `main`, an unavailable entropy probe and
+  [two monotonic clock reads](docs/adr/0207-sample-monotonic-time-for-linux-echo.md).
+  It stops at `brk(0)` on call 29, before standard output or exit.
 - An experimental host-only NIL executor runs admitted integer/text programs
   with bounded console output. A separate profile-2 increment adds validated
   static calls, branches, loops and bounded recursion, qualified by 25 final
@@ -102,6 +105,15 @@ provisioning files and do not change guest paths or Linux compatibility policy.
 Run `make linux-loader-entry-smoke` to boot the 22 scenarios at 96 and
 320 MiB. The [Linux true log](notebook/Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
 also shows how to trace the executable's entry and `main` under QEMU.
+
+Run `make linux-loader-echo-smoke` for four echo launches at each memory
+size. The echo profile reads `/usr/bin/echo` by default. Set
+`ANOMALOUS_LINUX_LOADER_ECHO` to select a retained copy of the reviewed
+35,208-byte Ubuntu coreutils 9.4-3ubuntu6.3 executable. Its SHA-256 is
+`5c63567e30e1e9c99aabecc1b87a3780b3c134e3854de88c4ed48bedab736bf7`.
+Both profiles share the interpreter and libc pins. The
+[Linux echo log](notebook/Development/2026-12-21%20Linux%20Echo%20Startup%20Log.md)
+includes the independent trace and transcript checks.
 
 ## Build and boot
 

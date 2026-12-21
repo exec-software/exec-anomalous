@@ -8,7 +8,18 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux ELF checkpoint — the pinned true program exits successfully
+## Current Linux ELF checkpoint — echo reaches the heap query
+
+The second unchanged executable, `/usr/bin/echo Anomalous`, reaches
+`main` in four clean launches. The last receives 28 replies, including
+an unavailable entropy result and two monotonic clock reads. The same
+stack buffer holds both results in order. Call 29 is `brk(0)` in libc.
+Next, return the process break and follow the allocation path through
+verified stdout and exit. The existing `true` exit test stays separate.
+[ADR 0207](../../docs/adr/0207-sample-monotonic-time-for-linux-echo.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Echo%20Startup%20Log.md)
+
+## Previous Linux ELF checkpoint — the pinned true program exits successfully
 
 Scenario 21 reaches the unchanged `/usr/bin/true` entry point and `main`.
 Libc receives two 64 KiB limits for the original stack at sequence 25.

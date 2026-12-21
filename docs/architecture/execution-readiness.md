@@ -1,5 +1,21 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux echo startup (2026-12-21)
+
+[ADR 0207](../adr/0207-sample-monotonic-time-for-linux-echo.md) gives
+the second executable its own launch and verifier. The unchanged echo
+program reaches entry at `0x40003010` and `main` at `0x400024d0`. After
+the stack limits, libc receives `-ENOSYS` for its entropy probe. Two
+independent monotonic clock replies update the same 16 bytes of the
+caller stack. The second reply requires the first commit and a fresh
+sample. The verifier checks the tick conversion, both byte sequences
+and time order within the boot.
+
+The last launch has 28 replies. The supervisor holds the following
+`brk(0)` query and retires the tasks. Standard output, an echo exit
+status and the Linux Antimatter bundle remain open.
+[Guest log](../../notebook/Development/2026-12-21%20Linux%20Echo%20Startup%20Log.md)
+
 ## Pinned Linux program exit (2026-12-21)
 
 [ADR 0206](../adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md)
