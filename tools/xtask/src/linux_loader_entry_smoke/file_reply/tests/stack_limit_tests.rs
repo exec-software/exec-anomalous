@@ -7,7 +7,7 @@ use zero::words;
 const scenario: u64 = 21;
 const address: u64 = 0x7fff_0000_faa0;
 
-fn fixture() -> (
+pub(super) fn fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
