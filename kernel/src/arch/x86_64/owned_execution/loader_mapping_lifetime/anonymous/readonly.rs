@@ -8,6 +8,7 @@ use anomalous_veil_protocol::readonly_stage::readonly_pages;
 pub(in crate::arch::x86_64) enum readonly_target {
     private,
     executable,
+    interpreter,
 }
 
 impl readonly_target {
@@ -15,6 +16,7 @@ impl readonly_target {
         match self {
             Self::private => protection_sequence,
             Self::executable => executable_sequence,
+            Self::interpreter => interpreter_sequence,
         }
     }
 
@@ -22,6 +24,17 @@ impl readonly_target {
         match self {
             Self::private => readonly_pages,
             Self::executable => 1,
+            Self::interpreter => 2,
+        }
+    }
+
+    // The interpreter updates its writable tail before the next syscall.
+    // Compare all four pages while suspended. Only the sealed prefix is
+    // immutable once execution resumes, so bind all three digests to it.
+    pub(in crate::arch::x86_64) const fn terminal_bytes(self) -> usize {
+        match self {
+            Self::interpreter => self.protected_pages() as usize * page_size as usize,
+            Self::private | Self::executable => self.image_bytes(),
         }
     }
 
@@ -29,6 +42,7 @@ impl readonly_target {
         match self {
             Self::private => 6 * page_size as usize,
             Self::executable => 2 * page_size as usize,
+            Self::interpreter => 4 * page_size as usize,
         }
     }
 }
@@ -36,12 +50,14 @@ impl readonly_target {
 pub(in crate::arch::x86_64) enum readonly_sample<'a> {
     capture(&'a mut [u8]),
     compare(&'a [u8], &'a mut [u8; 4096]),
+    terminal(&'a [u8], &'a mut [u8; 4096]),
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum image_paths {
     private([[u64; 4]; 6]),
     executable([[u64; 4]; 2]),
+    interpreter([[u64; 4]; 4]),
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -54,11 +70,17 @@ pub(in crate::arch::x86_64) struct loader_readonly_observation {
     pub correlation: [u64; 4],
 }
 
+pub(in crate::arch::x86_64) struct readonly_restoration {
+    pub executable: [[u64; 4]; 2],
+    pub interpreter: Option<[[u64; 4]; 4]>,
+}
+
 impl loader_readonly_observation {
     pub(in crate::arch::x86_64) fn paths(&self) -> &[[u64; 4]] {
         match &self.paths {
             image_paths::private(paths) => paths,
             image_paths::executable(paths) => paths,
+            image_paths::interpreter(paths) => paths,
         }
     }
 
@@ -66,6 +88,7 @@ impl loader_readonly_observation {
         match self.paths {
             image_paths::private(_) => readonly_target::private,
             image_paths::executable(_) => readonly_target::executable,
+            image_paths::interpreter(_) => readonly_target::interpreter,
         }
     }
 }
@@ -81,7 +104,10 @@ impl owned_execution_group<3> {
         address: u64,
         sample: readonly_sample<'_>,
     ) -> Result<loader_readonly_observation, native_status> {
-        if !(target.sequence()..=retirement_sequence).contains(&context.sequence) {
+        if !(target.sequence()..=retirement_sequence).contains(&context.sequence)
+            || matches!(sample, readonly_sample::terminal(..))
+                != (context.sequence > target.sequence())
+        {
             return Err(native_status::invalid);
         }
         self.authenticated_overlay(allocator, &context, circles)?;
@@ -101,7 +127,7 @@ impl owned_execution_group<3> {
         )
     }
 
-    // Authenticate all three owners on each walk. For the executable the
+    // Authenticate all three owners on each walk. For both launch regions the
     // original caller supplies DATA, while libc still has to be protected.
     #[inline(never)]
     fn sample_readonly_image(
@@ -130,6 +156,13 @@ impl owned_execution_group<3> {
             overlay.observe_private_write(view, allocator, &mut self.access, request.base())
         }
         .map_err(|_| native_status::bad_copy)?;
+        if target != readonly_target::private
+            && private[..readonly_pages as usize]
+                .iter()
+                .any(|path| path[3] & paging::writable != 0)
+        {
+            return Err(native_status::denied);
+        }
         let (paths, candidate_root, start) = match target {
             readonly_target::private => {
                 let candidate = slot.owner.mapping();
@@ -150,18 +183,24 @@ impl owned_execution_group<3> {
                 (image_paths::private(private), Some(root), start)
             }
             readonly_target::executable => {
-                if private[..readonly_pages as usize]
-                    .iter()
-                    .any(|path| path[3] & paging::writable != 0)
-                {
-                    return Err(native_status::denied);
-                }
                 // SAFETY: The composition check just verified this caller's
                 // leases. The whole two-page DATA region must start here.
                 let paths = unsafe { caller.observe_caller_readonly(address, &mut self.access) }
                     .map_err(|_| native_status::bad_copy)?;
                 (
                     image_paths::executable(paths),
+                    None,
+                    paging::entry_address(paths[0][3]),
+                )
+            }
+            readonly_target::interpreter => {
+                // SAFETY: The composition check just verified this caller's
+                // leases. The whole four-page DATA region must start here.
+                let paths =
+                    unsafe { caller.observe_interpreter_readonly(address, &mut self.access) }
+                        .map_err(|_| native_status::bad_copy)?;
+                (
+                    image_paths::interpreter(paths),
                     None,
                     paging::entry_address(paths[0][3]),
                 )
@@ -188,7 +227,7 @@ impl owned_execution_group<3> {
         }
         // SAFETY: The complete contiguous span belongs to the verified DATA
         // lease. Only independent BSS buffers are used as destinations.
-        observed.digest = unsafe { sample.read(&mut self.access, start, target.image_bytes()) }?;
+        observed.digest = unsafe { sample.read(&mut self.access, start, target) }?;
         Ok(observed)
     }
 
@@ -302,6 +341,16 @@ impl owned_execution_group<3> {
                     .map_err(|_| native_status::bad_copy)?;
                 image_paths::executable(paths)
             }
+            readonly_target::interpreter => {
+                // SAFETY: The same prepared reply fences all selection. The
+                // retained launch keeps its root, DATA and frames throughout.
+                let caller =
+                    unsafe { launch.committed_mapping_mut() }.map_err(|_| native_status::denied)?;
+                let paths =
+                    unsafe { caller.protect_interpreter_readonly(prior.base, &mut self.access) }
+                        .map_err(|_| native_status::bad_copy)?;
+                image_paths::interpreter(paths)
+            }
         };
         // SAFETY: Flush all non-global translations before admission. No
         // asynchronous switch or user execution can intervene.
@@ -340,18 +389,19 @@ impl owned_execution_group<3> {
         Ok(after)
     }
 
-    /// Restore the original caller leaf before its original-tree check.
+    /// Restore launch leaves in reverse order before the original-tree check.
     ///
     /// # Safety
     /// All tasks are irrevocably terminal on the independent bootstrap root.
     /// The anonymous graft has already been detached. Keep the remaining
     /// owners fenced on every error and through primary withdrawal.
     #[inline(never)]
-    pub(in crate::arch::x86_64) unsafe fn withdraw_loader_executable_readonly(
+    pub(in crate::arch::x86_64) unsafe fn withdraw_loader_launch_readonly(
         &mut self,
         allocator: &frame_allocator<'_>,
         terminal: &loader_readonly_observation,
-    ) -> Result<[[u64; 4]; 2], native_status> {
+        interpreter: Option<&loader_readonly_observation>,
+    ) -> Result<readonly_restoration, native_status> {
         let image_paths::executable(mut expected) = terminal.paths else {
             return Err(native_status::invalid);
         };
@@ -383,6 +433,36 @@ impl owned_execution_group<3> {
         {
             return Err(native_status::bad_copy);
         }
+        let restored_interpreter = if let Some(observed) = interpreter {
+            let image_paths::interpreter(mut paths) = observed.paths else {
+                return Err(native_status::invalid);
+            };
+            if observed.caller_root != terminal.caller_root
+                || terminal.correlation != observed.correlation
+                || unsafe { caller.observe_interpreter_readonly(observed.base, &mut self.access) }
+                    != Ok(paths)
+            {
+                return Err(native_status::bad_copy);
+            }
+            for path in &mut paths[..readonly_target::interpreter.protected_pages() as usize] {
+                path[3] |= paging::writable;
+            }
+            // SAFETY: All users are terminal. Restore the newer reduction first
+            // and verify the older one and its neighbour are still intact.
+            if unsafe { caller.withdraw_interpreter_readonly(observed.base, &mut self.access) }
+                != Ok(paths)
+                || unsafe { caller.observe_caller_readonly(terminal.base, &mut self.access) }
+                    != Ok(expected)
+                || unsafe {
+                    primary.verify_hardware_use(caller, candidate, allocator, &mut self.access)
+                } != Ok(terminal.caller_root)
+            {
+                return Err(native_status::bad_copy);
+            }
+            Some(paths)
+        } else {
+            None
+        };
         expected[0][3] |= paging::writable;
         // SAFETY: The verified terminal leaf belongs to this fenced caller.
         // Restore only W and flush non-global translations before rechecking.
@@ -400,7 +480,17 @@ impl owned_execution_group<3> {
         {
             return Err(native_status::bad_copy);
         }
-        Ok(restored)
+        if let Some(observed) = interpreter
+            && unsafe { caller.observe_interpreter_readonly(observed.base, &mut self.access) }
+                .map_err(|_| native_status::bad_copy)?
+                != restored_interpreter.ok_or(native_status::invalid)?
+        {
+            return Err(native_status::bad_copy);
+        }
+        Ok(readonly_restoration {
+            executable: restored,
+            interpreter: restored_interpreter,
+        })
     }
 }
 
@@ -412,15 +502,17 @@ impl readonly_sample<'_> {
         self,
         access: &mut bootstrap_physical_access_group<3>,
         start: u64,
-        length: usize,
+        target: readonly_target,
     ) -> Result<u64, native_status> {
         let supplied = match &self {
             Self::capture(bytes) => bytes.len(),
-            Self::compare(bytes, _) => bytes.len(),
+            Self::compare(bytes, _) | Self::terminal(bytes, _) => bytes.len(),
         };
-        if supplied != length {
+        if supplied != target.image_bytes() {
             return Err(native_status::invalid);
         }
+        let terminal = matches!(self, Self::terminal(..));
+        let covered = target.terminal_bytes();
         let mut digest = 0xcbf29ce484222325u64;
         let mut read_page = |index: usize, page: &mut [u8]| {
             let range = physical_range::new(start + index as u64 * page_size, page_size);
@@ -428,8 +520,10 @@ impl readonly_sample<'_> {
             if !unsafe { source_memory::read(access, range, page) } {
                 return Err(native_status::bad_copy);
             }
-            for byte in page {
-                digest = (digest ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+            if index * page.len() < covered {
+                for byte in page {
+                    digest = (digest ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+                }
             }
             Ok(())
         };
@@ -442,17 +536,19 @@ impl readonly_sample<'_> {
                     }
                 }
             }
-            Self::compare(bytes, scratch) => {
-                let result = bytes
-                    .chunks_exact(4096)
-                    .enumerate()
-                    .try_for_each(|(index, page)| {
-                        read_page(index, scratch)?;
-                        if page != scratch {
-                            return Err(native_status::bad_copy);
-                        }
-                        Ok(())
-                    });
+            Self::compare(bytes, scratch) | Self::terminal(bytes, scratch) => {
+                let compared = if terminal { &bytes[..covered] } else { bytes };
+                let result =
+                    compared
+                        .chunks_exact(4096)
+                        .enumerate()
+                        .try_for_each(|(index, page)| {
+                            read_page(index, scratch)?;
+                            if page != scratch {
+                                return Err(native_status::bad_copy);
+                            }
+                            Ok(())
+                        });
                 clear(scratch);
                 result?;
             }

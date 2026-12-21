@@ -1,4 +1,4 @@
-//! The main ELF's two private pages belong to the caller's initial mapping.
+//! Both the main ELF and interpreter belong to the caller's initial mapping.
 //! Verify the live reduction and the inverse change after the caller retires.
 
 use super::*;
@@ -23,7 +23,12 @@ pub(super) struct history<'a> {
 }
 
 impl history<'_> {
-    fn verify_backing(&self, caller: u64, data: u64) -> Result<(), String> {
+    fn verify_backing(
+        &self,
+        caller: u64,
+        data: u64,
+        interpreter: Option<u64>,
+    ) -> Result<(), String> {
         let prior = words::<20>(self.write, write::event, "paths_ready_hex")?;
         let primary = required_number(self.write, write::event, "candidate_root")?;
         let source = required_number(self.zero, zero::event, "verified_source_bytes")?;
@@ -36,7 +41,7 @@ impl history<'_> {
         )?;
         // The initial root has three branches (main, interpreter, stack).
         // Main and interpreter share their first two levels.
-        verify_leases(&[
+        let mut leases = vec![
             (caller, 8 * page),
             (data, 2 * page),
             (primary, 5 * page),
@@ -57,58 +62,92 @@ impl history<'_> {
                 required_number(self.anonymous, owned_rw::event, "data_base")?,
                 2 * page,
             ),
-        ])
+        ];
+        if let Some(start) = interpreter {
+            leases.push((start, 4 * page));
+        }
+        verify_leases(&leases)
     }
 
-    fn verify_paths(&self, record: &structured_record) -> Result<(), String> {
-        let before = words::<8>(record, event, "paths_before_hex")?;
-        let after = words::<8>(record, event, "paths_after_hex")?;
-        let terminal = words::<8>(record, event, "paths_terminal_hex")?;
-        let restored = words::<8>(record, event, "paths_restored_hex")?;
-        let caller = required_number(record, event, "caller_root")?;
+    pub(super) fn verify_paths<const N: usize>(
+        &self,
+        record: &structured_record,
+        executable: Option<&structured_record>,
+    ) -> Result<(), String> {
+        // The first two branches share their PDPT and directory. Their
+        // separate leaf tables follow in sorted virtual-address order.
+        let (name, protected, table) = if executable.is_some() {
+            (interpreter_relro::event, 2, 4)
+        } else {
+            (event, 1, 3)
+        };
+        let before = words::<N>(record, name, "paths_before_hex")?;
+        let after = words::<N>(record, name, "paths_after_hex")?;
+        let terminal = words::<N>(record, name, "paths_terminal_hex")?;
+        let restored = words::<N>(record, name, "paths_restored_hex")?;
+        let caller = required_number(record, name, "caller_root")?;
         let data = physical_frame(before[3]);
-        self.verify_backing(caller, data)?;
-        // The first sorted 2 MiB span consumes the first three user tables
-        // after the root. Both leaves must have precisely this ancestry.
-        for index in 0..3 {
-            let expected = (caller + (index as u64 + 1) * page) | user_table;
+        if let Some(main) = executable {
+            let previous = words::<8>(main, event, "paths_after_hex")?;
+            let retained = words::<8>(main, event, "paths_terminal_hex")?;
+            self.verify_backing(caller, physical_frame(previous[3]), Some(data))?;
             check(
-                before[index] & !accessed == expected
-                    && before[index + 4] == before[index]
-                    && terminal[index + 4] == terminal[index],
-                "executable RELRO changed caller-owned table ancestry",
+                (0..2).all(|i| before[i] & previous[i] == previous[i])
+                    && terminal[..2] == retained[..2],
+                "interpreter RELRO detached the shared caller tables from the executable",
+            )?;
+        } else {
+            self.verify_backing(caller, data, None)?;
+            let previous = words::<24>(self.libc, relro::event, "paths_after_hex")?;
+            let retained = words::<24>(self.libc, relro::event, "paths_terminal_hex")?;
+            check(
+                before[0] & previous[0] == previous[0] && terminal[0] == retained[0],
+                "executable RELRO detached the shared caller PDPT from libc",
             )?;
         }
-        let previous = words::<24>(self.libc, relro::event, "paths_after_hex")?;
-        let retained = words::<24>(self.libc, relro::event, "paths_terminal_hex")?;
-        check(
-            before[0] & previous[0] == previous[0] && terminal[0] == retained[0],
-            "executable RELRO detached the shared caller PDPT from libc",
-        )?;
-        check(
-            before[3] & !(accessed | dirty) == data | user_data
-                && before[7] & !(accessed | dirty) == (data + page) | user_data,
-            "executable RELRO requires two contiguous private RW/NX pages",
-        )?;
+        for (index, offset) in [1, 2, table].into_iter().enumerate() {
+            check(
+                before[index] & !accessed == (caller + offset * page) | user_table,
+                "RELRO changed caller-owned table ancestry",
+            )?;
+        }
         let mut reduced = before;
-        reduced[3] &= !writable;
+        let mut expected = terminal;
+        for index in 0..N / 4 {
+            let start = index * 4;
+            let leaf = start + 3;
+            check(
+                before[start..leaf] == before[..3]
+                    && terminal[start..leaf] == terminal[..3]
+                    && before[leaf] & !(accessed | dirty)
+                        == (data + index as u64 * page) | user_data,
+                "caller RELRO requires contiguous private RW/NX pages with shared ancestry",
+            )?;
+            if index < protected {
+                reduced[leaf] &= !writable;
+                expected[leaf] |= writable;
+            }
+        }
         check(
             after == reduced,
-            "executable RELRO must only clear the first leaf's writable bit",
+            "caller RELRO must only clear the admitted leaves' writable bits",
         )?;
-        for index in 0..8 {
-            let allowed = accessed | if index == 7 { dirty } else { 0 };
+        for index in 0..N {
+            let allowed = accessed
+                | if index % 4 == 3 && index / 4 >= protected {
+                    dirty
+                } else {
+                    0
+                };
             check(
                 terminal[index] & !allowed == after[index] & !allowed
                     && terminal[index] & after[index] == after[index],
-                "executable RELRO changed beyond hardware use before retirement",
+                "caller RELRO changed beyond hardware use before retirement",
             )?;
         }
-        let mut expected = terminal;
-        expected[3] |= writable;
         check(
             restored == expected,
-            "retirement did not restore exactly the executable's first writable bit",
+            "retirement did not restore exactly the caller's admitted writable bits",
         )
     }
 
@@ -135,16 +174,21 @@ impl history<'_> {
                 == words::<4>(self.libc, relro::event, "next_correlation_hex")?,
             "executable RELRO is detached from the observed libc successor",
         )?;
-        self.verify_paths(record)?;
+        self.verify_paths::<8>(record, None)?;
         let successor = &flow.boundaries[next_sequence as usize - 1];
-        require_bool(successor, events[9], "returned_to_caller", false)?;
+        require_bool(
+            successor,
+            events[9],
+            "returned_to_caller",
+            flow.raw_calls() > next_sequence,
+        )?;
         require_number(successor, events[9], "fs_base", tls::fs_base)?;
         let pending = boundary_invocation(successor)?;
         check(
             pending.sequence() == next_sequence
                 && pending.number() == 10
                 && pending.arguments() == [0x6003_6000, 0x2000, 1, 0x6003_8ab0, 0x6003_8ab0, 0],
-            "pending invocation after executable RELRO differs from the observed loader registers",
+            "invocation after executable RELRO differs from the observed loader registers",
         )
     }
 }

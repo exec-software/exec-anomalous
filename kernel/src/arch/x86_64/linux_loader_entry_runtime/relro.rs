@@ -1,30 +1,33 @@
-//! Two one-use permission reductions on the suspended caller’s retained images.
+//! One-use permission reductions on the suspended caller’s retained images.
 //! The Linux veil selects the request. The kernel owns the physical effect.
 use super::close_reply::{closed_report_valid, follows};
 use super::mapping_zero::preserved_path;
 use super::*;
 pub(super) use crate::arch::x86_64::owned_execution::loader_mapping_lifetime::readonly_target as target;
 use crate::arch::x86_64::owned_execution::loader_mapping_lifetime::{
-    lifetime_context, loader_readonly_observation as witness, readonly_sample,
+    lifetime_context, loader_readonly_observation as witness, readonly_restoration, readonly_sample,
 };
 use anomalous_veil_protocol::readonly_stage::readonly_stage_call;
 
 pub(super) const sequence: u64 = target::private.sequence();
 pub(super) const executable_sequence: u64 = target::executable.sequence();
+pub(super) const interpreter_sequence: u64 = target::interpreter.sequence();
 
 pub(super) fn target_for(scenario: u64, held: u64) -> Option<target> {
     match held {
         sequence if scenario >= 18 => Some(target::private),
         executable_sequence if scenario >= 19 => Some(target::executable),
+        interpreter_sequence if scenario >= 20 => Some(target::interpreter),
         _ => None,
     }
 }
 
-// Both snapshots live in BSS. They overlap in lifetime from the second
+// All image snapshots live in BSS. They overlap in lifetime from the second
 // proposal through the final held call and must never share a buffer.
 pub(super) struct images {
     private: [u8; target::private.image_bytes()],
     executable: [u8; target::executable.image_bytes()],
+    interpreter: [u8; target::interpreter.image_bytes()],
 }
 
 impl images {
@@ -32,6 +35,7 @@ impl images {
         match region {
             target::private => &mut self.private,
             target::executable => &mut self.executable,
+            target::interpreter => &mut self.interpreter,
         }
     }
 }
@@ -39,16 +43,20 @@ impl images {
 pub(super) struct observations {
     pub(super) private: observation,
     pub(super) executable: observation,
+    pub(super) interpreter: observation,
     executable_base: u64,
-    restored: Option<[[u64; 4]; 2]>,
+    interpreter_base: u64,
+    restored: Option<readonly_restoration>,
 }
 
 impl observations {
-    pub(super) fn new(executable_base: u64) -> Self {
+    pub(super) fn new(executable_base: u64, interpreter_base: u64) -> Self {
         Self {
             private: observation::default(),
             executable: observation::default(),
+            interpreter: observation::default(),
             executable_base,
+            interpreter_base,
             restored: None,
         }
     }
@@ -57,6 +65,7 @@ impl observations {
         match region {
             target::private => &self.private,
             target::executable => &self.executable,
+            target::interpreter => &self.interpreter,
         }
     }
 
@@ -64,11 +73,14 @@ impl observations {
         match region {
             target::private => &mut self.private,
             target::executable => &mut self.executable,
+            target::interpreter => &mut self.interpreter,
         }
     }
 
     pub(super) fn needs_token(&self) -> bool {
-        self.private.needs_token() || self.executable.needs_token()
+        self.private.needs_token()
+            || self.executable.needs_token()
+            || self.interpreter.needs_token()
     }
 }
 
@@ -113,6 +125,7 @@ impl runtime {
             && match region {
                 target::private => self.unavailable_successor(),
                 target::executable => self.readonly_successor(target::private),
+                target::interpreter => self.readonly_successor(target::executable),
             }
             && self.raw_calls == region.sequence()
             && self.waiting.is_none()
@@ -194,6 +207,10 @@ impl runtime {
             target::executable => (
                 readonly_stage_call::decode_executable(held, arguments)?.address(),
                 self.relro.executable_base,
+            ),
+            target::interpreter => (
+                readonly_stage_call::decode_interpreter(held, arguments)?.address(),
+                self.relro.interpreter_base,
             ),
         };
         let mut report = [0; 80];
@@ -290,7 +307,7 @@ impl runtime {
                 &self.circles,
                 region,
                 address,
-                readonly_sample::compare(bytes, &mut self.copy_scratch),
+                readonly_sample::terminal(bytes, &mut self.copy_scratch),
             )
         })
         .unwrap_or_else(|error| fail(error.reason()));
@@ -313,16 +330,18 @@ impl runtime {
         };
         qualified(&self.relro.private, self.scenario >= 18)
             && qualified(&self.relro.executable, self.scenario >= 19)
+            && qualified(&self.relro.interpreter, self.scenario >= 20)
             && self
                 .readonly_images
                 .private
                 .iter()
                 .chain(&self.readonly_images.executable)
+                .chain(&self.readonly_images.interpreter)
                 .all(|&byte| byte == 0)
     }
 
     #[inline(never)]
-    pub(super) fn withdraw_executable_readonly(&mut self, allocator: &frame_allocator<'_>) {
+    pub(super) fn withdraw_launch_readonly(&mut self, allocator: &frame_allocator<'_>) {
         if self.scenario < 19 {
             return;
         }
@@ -348,8 +367,11 @@ impl runtime {
         // The anonymous edge is gone. No selection precedes primary teardown.
         self.relro.restored = Some(
             unsafe {
-                self.execution
-                    .withdraw_loader_executable_readonly(allocator, terminal)
+                self.execution.withdraw_loader_launch_readonly(
+                    allocator,
+                    terminal,
+                    self.relro.interpreter.terminal.as_ref(),
+                )
             }
             .unwrap_or_else(|_| fail("loader_executable_withdraw")),
         );
@@ -383,6 +405,9 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         emit_region(state, serial, target::private);
         if state.scenario >= 19 {
             emit_region(state, serial, target::executable);
+        }
+        if state.scenario >= 20 {
+            emit_region(state, serial, target::interpreter);
         }
     }
 }
@@ -461,6 +486,19 @@ fn emit_region(state: &runtime, serial: &mut serial_port, region: target) {
             }
             "executable_relro"
         }
+        target::interpreter => {
+            if before.base != state.relro.interpreter_base
+                || before.candidate_root.is_some()
+                || state
+                    .relro
+                    .restored
+                    .as_ref()
+                    .is_none_or(|restored| restored.interpreter.is_none())
+            {
+                fail("loader_readonly_interpreter_evidence");
+            }
+            "interpreter_relro"
+        }
     };
     let _ = write!(
         serial,
@@ -486,6 +524,13 @@ fn emit_region(state: &runtime, serial: &mut serial_port, region: target) {
         after.digest,
         terminal.digest
     );
+    if region == target::interpreter {
+        let _ = write!(
+            serial,
+            r#","terminal_verified_bytes":{}"#,
+            region.terminal_bytes()
+        );
+    }
     for (key, words) in [
         ("previous_correlation_hex", &previous[..]),
         ("correlation_hex", &before.correlation[..]),
@@ -496,12 +541,14 @@ fn emit_region(state: &runtime, serial: &mut serial_port, region: target) {
     ] {
         emit_words(serial, key, words);
     }
-    if region == target::executable {
-        emit_words(
-            serial,
-            "paths_restored_hex",
-            state.relro.restored.as_ref().unwrap().as_flattened(),
-        );
+    if region != target::private {
+        let restored = state.relro.restored.as_ref().unwrap();
+        let paths = match region {
+            target::executable => restored.executable.as_flattened(),
+            target::interpreter => restored.interpreter.as_ref().unwrap().as_flattened(),
+            target::private => unreachable!(),
+        };
+        emit_words(serial, "paths_restored_hex", paths);
         let _ = write!(serial, r#","restored":true"#);
     }
     registration::emit_field(serial, "request_hex", &staged.request);

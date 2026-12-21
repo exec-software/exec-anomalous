@@ -9,6 +9,7 @@ use anomalous_veil_protocol::source_mapping_zero::source_mapping_zero_request;
 mod readonly_tests;
 
 const caller_pair: u64 = 0x4000_5000;
+const interpreter: u64 = 0x6003_6000;
 const original_pages: u64 = 520;
 const virtual_pages: u64 = 531;
 const first_write: u64 = 512;
@@ -185,11 +186,19 @@ fn exercise_zero(
                         ..read_only
                     },
                 },
+                mapping_request {
+                    virtual_address: interpreter,
+                    page_count: 4,
+                    permissions: page_permissions {
+                        writable: true,
+                        ..read_only
+                    },
+                },
             ],
             &[],
             mapping_budget {
-                data_pages: 3,
-                table_frames: 6,
+                data_pages: 7,
+                table_frames: 7,
             },
         )
         .unwrap(),
