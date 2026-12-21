@@ -41,7 +41,7 @@ static mut anomalous_linux_veil_file_source_report: [u8; source_read::report_siz
 static mut anomalous_linux_veil_file_source_buffer: [u8; source_read::source_chunk_limit] =
     [0; source_read::source_chunk_limit];
 
-const last_scenario: u64 = 19;
+const last_scenario: u64 = 20;
 const source_boundary_witness: u64 = 0x801ff8;
 
 #[repr(C)]
