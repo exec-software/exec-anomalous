@@ -129,11 +129,12 @@ def exact(stream, length):
 
 
 class session:
-    def __init__(self, bridge, monitor, work):
+    def __init__(self, bridge, monitor, work, evidence=None):
         self.bridge = bridge
         self.monitor = monitor
         self.work = work
         self.request_id = 0
+        self.evidence = evidence
 
     def command(self, action, **arguments):
         self.monitor.write(json.dumps({"execute": action, "arguments": arguments}).encode() + b"\n")
@@ -147,6 +148,7 @@ class session:
     def exchange(self, method, body=b""):
         self.request_id += 1
         request = struct.pack("<8sHHIQ", b"ANMRQ001", 5, 24 + len(body), method, self.request_id)
+        started = time.monotonic_ns()
         self.bridge.sendall(request)
         # Leave time for the polled UART to drain during longer proposals.
         for start in range(0, len(body), 64):
@@ -159,7 +161,15 @@ class session:
                 (b"ANMRS001", 5, length + 24, expected, self.request_id)
                 and (length == 0 if expected else 0 < length <= 16_384),
                 f"Invalid or refused v5 reply to method {method} (status {status}).")
-        return exact(self.bridge, length)
+        reply = exact(self.bridge, length)
+        if self.evidence is not None and method in (load, save):
+            self.evidence["exchanges"].append({
+                "method": "conversations:load" if method == load else "conversations:save",
+                "request_bytes": len(body), "request_sha256": sha256(body).hexdigest(),
+                "reply_bytes": length, "reply_sha256": sha256(reply).hexdigest(),
+            })
+            self.evidence["elapsed_ns"].append(time.monotonic_ns() - started)
+        return reply
 
     def open(self, pristine):
         require(json.loads(self.monitor.readline(4096)).get("QMP"), "Missing QMP greeting.")
@@ -201,6 +211,8 @@ class session:
 
     def navigate(self):
         first = self.frame()
+        if self.evidence is not None:
+            self.evidence["frames"]["initial"] = first[0].hex()
         for key, restore in [("down", False), ("up", True), ("pgdn", False), ("pgup", True)]:
             self.command("send-key", keys=[{"type": "qcode", "data": key}], **{"hold-time": 50})
             deadline = time.monotonic() + 8
@@ -211,6 +223,8 @@ class session:
                 selection_changed = current[1] != first[1]
                 if (previous == current and (current == first) == restore
                         and selection_changed == (key == "down")):
+                    if self.evidence is not None:
+                        self.evidence["frames"][key] = current[0].hex()
                     break
                 previous = current
             else:
@@ -233,6 +247,10 @@ def verify_shutdown(log, seeded):
     require(len(candidates) == int(seeded) and all(
         row["verified"] and row["resources_restored"] and row["authority_revoked"]
         for row in candidates), "Expected verified guest candidate readback.")
+    return {key: end[key] for key in (
+        "program_tasks", "commits", "sector_writes", "sector_flushes",
+        "authority_revoked", "resources_restored", "termination",
+    )}
 
 
 def stop(process):
@@ -241,7 +259,7 @@ def stop(process):
         process.wait()
 
 
-def run(args, work, volume, pristine):
+def run(args, work, volume, pristine, evidence=None):
     with ExitStack() as stack:
         bridge, com2 = socket.socketpair()
         control, qmp = socket.socketpair()
@@ -270,7 +288,7 @@ def run(args, work, volume, pristine):
         stack.callback(stop, process)
         com2.close()
         qmp.close()
-        guest = session(bridge, stack.enter_context(control.makefile("rwb")), work)
+        guest = session(bridge, stack.enter_context(control.makefile("rwb")), work, evidence)
         reply = guest.open(pristine)
         if not args.self_test:
             print("Up/Down select a chat. Page Up/Page Down scroll. Close QEMU to exit.", flush=True)
@@ -279,8 +297,31 @@ def run(args, work, volume, pristine):
         frame = guest.navigate() if pristine else guest.frame()
         guest.exchange(close_session)
         require(process.wait(timeout=20) == 33 and not bridge.recv(1), "Guest did not close cleanly.")
-        verify_shutdown(work / "boot.log", pristine)
+        terminal = verify_shutdown(work / "boot.log", pristine)
+        if evidence is not None:
+            evidence["boots"].append(terminal)
+            if not pristine:
+                evidence["frames"]["reopen"] = frame[0].hex()
         return reply, frame
+
+
+def write_receipt(path, work, kvm, evidence, disk):
+    # Only called after two verified boots on a disposable synthetic profile.
+    # Keep application results separate from native proof and timing details.
+    receipt = {
+        "schema": "anomalous.antimatter.conversations.v1",
+        "target": "native",
+        "accelerator": "kvm" if kvm else "tcg",
+        "boot_sha256": sha256((work / "boot.img").read_bytes()).hexdigest(),
+        "packages": {name: digest for name, (_, _, digest) in packages.items()},
+        "exchanges": evidence["exchanges"],
+        "frames_rgb24_sha256": evidence["frames"],
+        "native": {"boots": evidence["boots"], "logical_disk_sha256": sha256(disk).hexdigest()},
+        "round_trip_ns": evidence["elapsed_ns"],
+    }
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(receipt, stream, indent=2, sort_keys=True)
+        stream.write("\n")
 
 
 def main():
@@ -295,7 +336,13 @@ def main():
     mode.add_argument("--self-test", action="store_true", help="test headless with a disposable disk")
     mode.add_argument("--profile", type=Path, metavar="DIR",
                       help="persist an encrypted disk in a private directory using Secret Service")
+    parser.add_argument("--receipt", type=Path, metavar="FILE",
+                        help="write a new JSON comparison record for --self-test only")
     args = parser.parse_args()
+    if args.receipt and not args.self_test:
+        parser.error("--receipt requires --self-test")
+    evidence = ({"exchanges": [], "frames": {}, "boots": [], "elapsed_ns": []}
+                if args.receipt else None)
     if not args.fixtures:
         parser.error("supply --fixtures DIR or set ANOMALOUS_NATIVE_RENDERER_BASELINE_FIXTURES")
     os.umask(0o077)
@@ -310,15 +357,17 @@ def main():
               "Preparing a temporary encrypted disk.", flush=True)
         with encrypted_volume(profile / "conversations.luks", persistent=bool(args.profile)) as volume:
             before = volume.initial
-            first = run(args, work, volume, before == volume.seed)
+            first = run(args, work, volume, before == volume.seed, evidence)
             after = volume.read()
             if before != volume.seed:
                 require(before == after, "Browsing changed the saved disk.")
             else:
                 require(after != before, "Guest did not publish the sample.")
             if args.self_test:
-                require(run(args, work, volume, False) == first and volume.read() == after,
+                require(run(args, work, volume, False, evidence) == first and volume.read() == after,
                         "Cold reopening changed the reply, the first frame or the disk.")
+                if args.receipt:
+                    write_receipt(args.receipt, work, args.kvm, evidence, after)
                 print("Passed guest save, keyboard selection, scrolling and cold reopen.")
 
 
