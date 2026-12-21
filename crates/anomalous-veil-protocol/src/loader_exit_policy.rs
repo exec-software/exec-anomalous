@@ -1,0 +1,66 @@
+//! Final userspace boundary for the pinned, single-task x86-64 image.
+
+use crate::{completion, completion_action, invocation};
+
+/// Accept only the observed successful exit after the stack-limit copyout.
+/// The other five argument registers have no meaning for exit_group.
+pub fn exit_group(request: invocation, acknowledged: u64) -> Option<completion> {
+    (request.sequence() == 26
+        && acknowledged == 25
+        && request.number() == 231
+        && request.arguments()[0] == 0)
+        .then_some(completion {
+            result_bits: 0,
+            action: completion_action::retire_caller,
+            stage_token: 0,
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn successful_exit_retires_without_a_return_or_staged_effect() {
+        let pinned = [
+            0,
+            (-120i64) as u64,
+            231,
+            0x7fff_0000_fc4f,
+            0x7fff_0000_fcb8,
+            0,
+        ];
+        for args in [pinned, [0, 1, 2, 3, 4, u64::MAX]] {
+            let request = invocation::new(26, 231, args).unwrap();
+            assert_eq!(
+                exit_group(request, 25),
+                Some(completion {
+                    result_bits: 0,
+                    action: completion_action::retire_caller,
+                    stage_token: 0,
+                })
+            );
+            assert_eq!(request.arguments(), args);
+        }
+    }
+
+    #[test]
+    fn refuses_other_exits_nonzero_status_and_incomplete_history() {
+        for (sequence, number, status, acknowledged) in [
+            (25, 231, 0, 24),
+            (27, 231, 0, 26),
+            ((1 << 32) | 26, 231, 0, 25),
+            (26, 60, 0, 25),
+            (26, (1 << 32) | 231, 0, 25),
+            (26, 231, 1, 25),
+            (26, 231, 256, 25),
+            (26, 231, 1 << 32, 25),
+            (26, 231, 0, 24),
+            (26, 231, 0, 26),
+            (26, 231, 0, (1 << 32) | 25),
+        ] {
+            let request = invocation::new(sequence, number, [status, 0, 0, 0, 0, 0]).unwrap();
+            assert_eq!(exit_group(request, acknowledged), None);
+        }
+    }
+}

@@ -31,6 +31,9 @@ pub mod loader_relro_policy;
 #[cfg(feature = "linux-loader-policy")]
 pub mod loader_prlimit_policy;
 
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_exit_policy;
+
 #[cfg(feature = "read-only-files")]
 pub mod file_service;
 
