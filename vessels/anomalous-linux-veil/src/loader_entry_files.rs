@@ -20,7 +20,8 @@ use anomalous_veil_protocol::robust_list_stage::caller_robust_list_stage_operati
 use anomalous_veil_protocol::{caller_fs_stage_operation, stage_operation};
 #[cfg(feature = "loader-echo")]
 use anomalous_veil_protocol::{
-    caller_monotonic_operation, loader_clock_policy, loader_getrandom_policy,
+    caller_monotonic_operation, loader_clock_policy,
+    loader_exit_policy::echo_exit_group as exit_group, loader_getrandom_policy,
     loader_prlimit_policy::echo_stack_limit as stack_limit,
     loader_relro_policy::protect_echo_executable as protect_executable, loader_stdout_policy,
 };
@@ -32,7 +33,8 @@ use anomalous_veil_protocol::{
 };
 #[cfg(not(feature = "loader-echo"))]
 use anomalous_veil_protocol::{
-    loader_exit_policy, loader_prlimit_policy::stack_limit, loader_relro_policy::protect_executable,
+    loader_exit_policy::exit_group, loader_prlimit_policy::stack_limit,
+    loader_relro_policy::protect_executable,
 };
 
 const context_operation: u64 = 24;
@@ -77,26 +79,22 @@ struct caller_context {
 
 impl caller_context {
     fn query(sequence: u64) -> Self {
-        let mut bytes = [0; context_size];
-        let reply = call(
+        // The native packet is exactly ten little-endian words. Receive it
+        // in the final storage so no second 80-byte buffer is needed.
+        let mut words = [0u64; context_size / 8];
+        expect_native_reply(
             context_operation,
             [
                 sequence,
-                bytes.as_mut_ptr() as u64,
+                words.as_mut_ptr() as u64,
                 context_size as u64,
                 0,
                 0,
                 0,
             ],
+            (0, sequence, context_size as u64),
         );
-        assert_eq!(
-            (reply.status, reply.value, reply.auxiliary),
-            (0, sequence, context_size as u64)
-        );
-        let mut words = [0; 10];
-        for (word, bytes) in words.iter_mut().zip(bytes.chunks_exact(8)) {
-            *word = u64::from_le_bytes(bytes.try_into().unwrap());
-        }
+        let words = words.map(u64::from_le);
         assert_eq!(words[0].to_le_bytes(), *b"ANFCTX01");
         assert_eq!(words[1], sequence);
         assert!(words[2..9].iter().all(|word| *word != 0));
@@ -446,7 +444,7 @@ fn mapping_preparation_probes(request: source_mapping::source_mapping_request) {
 }
 
 #[inline(never)]
-fn expect_native_reply(operation: u64, arguments: [u64; 6], expected: (u64, u64, u64)) {
+pub(super) fn expect_native_reply(operation: u64, arguments: [u64; 6], expected: (u64, u64, u64)) {
     let reply = call(operation, arguments);
     assert_eq!((reply.status, reply.value, reply.auxiliary), expected);
 }
@@ -698,37 +696,26 @@ fn stage_mapping(mapping: &staged_mapping, sequence: u64) {
     let length = source_mapping_write::write_byte_count as u64;
     let arguments = [sequence, address, length, 0, 0, 0];
     let words = &mapping.words;
+    // Each probe changes one gate word, except the zero mapping's
+    // reserved packet word. Start each from the exact admitted arguments.
     let mut malformed = *words;
-    let mut malformed_arguments = arguments;
-    if mapping.operation == source_mapping_zero::source_mapping_zero_operation {
-        malformed[9] = 1;
-    } else {
-        malformed_arguments[3] = 1;
-    }
-    for (packet, arguments, status) in [
-        (
-            words,
-            [sequence - 1, address, length, 0, 0, 0],
-            native_status::invalid,
-        ),
-        (
-            words,
-            [sequence, address, length - 1, 0, 0, 0],
-            native_status::invalid,
-        ),
-        (&malformed, malformed_arguments, native_status::invalid),
-        (
-            words,
-            [sequence, 0x802000, length, 0, 0, 0],
-            native_status::bad_copy,
-        ),
-        (
-            words,
-            [sequence, source_boundary_witness, length, 0, 0, 0],
-            native_status::bad_copy,
-        ),
+    let (packet, reserved) =
+        if mapping.operation == source_mapping_zero::source_mapping_zero_operation {
+            malformed[9] = 1;
+            (&malformed, 0)
+        } else {
+            (words, 1)
+        };
+    for (packet, field, value, status) in [
+        (words, 0, sequence - 1, native_status::invalid),
+        (words, 2, length - 1, native_status::invalid),
+        (packet, 3, reserved, native_status::invalid),
+        (words, 1, 0x802000, native_status::bad_copy),
+        (words, 1, source_boundary_witness, native_status::bad_copy),
     ] {
-        let reply = mapping_call(mapping.operation, packet, arguments);
+        let mut probe = arguments;
+        probe[field] = value;
+        let reply = mapping_call(mapping.operation, packet, probe);
         assert_eq!(
             (reply.status, reply.value, reply.auxiliary),
             (status as u64, 0, 0)
@@ -990,6 +977,11 @@ fn complete_after_close(
             }
             return acknowledge_closed_reply(sequence, count, 0, 0, context);
         }
+        #[cfg(feature = "loader-echo")]
+        34 | 35 => {
+            assert!(loader_stdout_policy::close_stream(current, acknowledged));
+            return acknowledge_closed_reply(sequence, 0, 0, 0, context);
+        }
         _ => unreachable!(),
     };
     complete_address_stage(operation, sequence, address, result, context)
@@ -1072,12 +1064,9 @@ fn close_mapping_file(
         (next, context) = complete_after_close(next, &context, policy);
         publish_closed_report(service, owner, mode, next.sequence(), acknowledged);
     }
-    // Only true has a qualified terminal status. Each echo scenario stops
-    // with the next invocation still pending.
-    #[cfg(not(feature = "loader-echo"))]
-    if mode == stack_limit_scenario {
-        let exit =
-            loader_exit_policy::exit_group(next, context.words[9]).expect("unexpected loader exit");
+    // Earlier scenarios retire with the successor still pending.
+    if mode == last_scenario {
+        let exit = exit_group(next, context.words[9]).expect("unexpected loader exit");
         retire_with(next.sequence(), exit);
     }
     retire(next.sequence());
