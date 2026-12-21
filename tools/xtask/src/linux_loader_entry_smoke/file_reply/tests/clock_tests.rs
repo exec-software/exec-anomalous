@@ -1,5 +1,5 @@
 use super::*;
-use echo_tests::{clock_fixture, extend_echo};
+use echo_tests::{clock_fixture, extend_echo, resume_held, verify_prefix};
 use execute_tests::word_hex;
 use owned_rw_tests::position;
 
@@ -17,23 +17,14 @@ fn append_clock(rows: &mut Vec<structured_record>, scenario: u64) {
     let mut lane = extend_echo(rows, scenario, seq + 1, 22, 45 + 2 * (scenario - 23));
     let at = position(&lane, scenario, events[9], Some(seq));
     let correlation = |n| word_hex(&[scenario - 20, 0, n * 2 - 1, n * 2]);
-    let mut end = Vec::new();
-    operation(&mut end, scenario, seq, 228, [0; 6], 0, true, None);
-    end[0] = lane[at].clone();
-    number(&mut end[0], "result_bits", 0);
-    flag(&mut end[0], "returned_to_caller", true);
-    let mut frame = reply_frame(&lane[at + 1], "frame_before_hex").unwrap();
-    string(&mut end[1], "frame_before_hex", &frame_hex(&frame));
-    frame[0] = 0;
-    string(&mut end[1], "frame_after_hex", &frame_hex(&frame));
-    string(&mut end[1], "correlation_hex", &correlation(seq));
+    let mut end = resume_held(&lane, at, 0);
     if scenario == 23 {
         for row in &lane[at..at + 2] {
             let mut held = row.clone();
             number(&mut held, "sequence", seq + 1);
             end.push(held);
         }
-        frame[0] = 228;
+        let mut frame = reply_frame(&end[3], "frame_before_hex").unwrap();
         frame[11] = 0x1234_0000_0000;
         for key in ["frame_before_hex", "frame_after_hex"] {
             string(&mut end[3], key, &frame_hex(&frame));
@@ -153,13 +144,23 @@ fn echo_clock_requires_exact_pit_conversion_and_staged_timespec() {
     assert!(verify(&rows).err().unwrap().contains("timespec"));
 }
 
-#[test]
-fn echo_requires_two_fresh_clock_replies_and_a_held_break_query() {
+pub(super) fn break_fixture() -> (
+    Vec<structured_record>,
+    [u64; plan_word_count],
+    Vec<u8>,
+    Vec<u8>,
+) {
     let (mut rows, plan, source, file) = clock_fixture();
     append_clock(&mut rows, 23);
     append_clock(&mut rows, 24);
+    (rows, plan, source, file)
+}
+
+#[test]
+fn echo_requires_two_fresh_clock_replies_and_a_held_break_query() {
+    let (mut rows, plan, source, file) = break_fixture();
     let verify =
-        |rows: &[structured_record]| verify_echo(&transcript(rows), &plan, &source, &file, faults);
+        |rows: &[structured_record]| verify_prefix(24, &transcript(rows), &plan, &source, &file);
     assert_eq!(rows.len(), 327);
     verify(&rows).unwrap(); // Equal samples are valid on a coarse clock.
     assert!(verify(&rows[..243]).is_err());

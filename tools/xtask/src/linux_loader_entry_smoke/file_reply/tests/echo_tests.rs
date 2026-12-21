@@ -6,7 +6,7 @@ use zero::words;
 const scenario: u64 = 21;
 const output: u64 = 0x7fff_0000_fa90;
 
-fn verify_prefix(
+pub(super) fn verify_prefix(
     last: u64,
     transcript: &str,
     plan: &[u64; plan_word_count],
@@ -232,6 +232,41 @@ pub(super) fn extend_echo(
     lane
 }
 
+// Resume the preceding lifetime's held invocation with a fresh correlation.
+// Keep all caller words other than the returned RAX unchanged.
+pub(super) fn resume_held(
+    lane: &[structured_record],
+    at: usize,
+    result: u64,
+) -> Vec<structured_record> {
+    let mut boundary = lane[at].clone();
+    let lifetime = required_number(&boundary, events[9], "scenario").unwrap();
+    let seq = required_number(&boundary, events[9], "sequence").unwrap();
+    number(&mut boundary, "result_bits", result);
+    flag(&mut boundary, "returned_to_caller", true);
+    let mut reply = lane[at + 1].clone();
+    for key in [
+        "copy_attempts",
+        "copy_successes",
+        "copy_rejections",
+        "pending_preserved",
+    ] {
+        reply.remove(key).unwrap();
+    }
+    string(&mut reply, "event", events[10]);
+    number(&mut reply, "result_bits", result);
+    flag(&mut reply, "committed", true);
+    let mut after = reply_frame(&reply, "frame_before_hex").unwrap();
+    after[0] = result;
+    string(&mut reply, "frame_after_hex", &frame_hex(&after));
+    string(
+        &mut reply,
+        "correlation_hex",
+        &word_hex(&[lifetime - 20, 0, 2 * seq - 1, 2 * seq]),
+    );
+    vec![boundary, reply]
+}
+
 pub(super) fn clock_fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
@@ -241,15 +276,8 @@ pub(super) fn clock_fixture() -> (
     let (mut rows, plan, source, file) = fixture();
     let mut second = extend_echo(&rows, 22, 27, 4, 43);
     let at = position(&second, 22, events[9], Some(26));
-    let mut end = Vec::new();
-    operation(&mut end, 22, 26, 318, [0; 6], (-38i64) as u64, true, None);
-    end[0] = second[at].clone();
-    flag(&mut end[0], "returned_to_caller", true);
-    let mut frame = reply_frame(&second[at + 1], "frame_before_hex").unwrap();
-    string(&mut end[1], "frame_before_hex", &frame_hex(&frame));
-    frame[0] = (-38i64) as u64;
-    string(&mut end[1], "frame_after_hex", &frame_hex(&frame));
-    string(&mut end[1], "correlation_hex", &word_hex(&[2, 0, 51, 52]));
+    let mut end = resume_held(&second, at, (-38i64) as u64);
+    let mut frame = reply_frame(&end[1], "frame_before_hex").unwrap();
     operation(
         &mut end,
         22,

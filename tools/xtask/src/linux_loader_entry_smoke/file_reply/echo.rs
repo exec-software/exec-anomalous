@@ -1,6 +1,7 @@
 //! Echo first leaves the nonblocking entropy probe suspended. Its next
 //! lifetime returns an unavailable result and reaches CLOCK_MONOTONIC.
 //! Later lifetimes commit one and then two samples on the caller stack.
+//! The second brk(0) must return the same break as the interpreter received.
 
 use super::*;
 use anomalous_veil_protocol::{
@@ -11,7 +12,8 @@ use zero::words;
 const getrandom: u64 = stack_limit::next_sequence;
 const clock: u64 = getrandom + 1;
 const second_clock: u64 = clock + 1;
-pub(super) const last_call: u64 = second_clock + 1;
+const break_query: u64 = second_clock + 1;
+pub(super) const last_call: u64 = break_query + 1;
 pub(super) const clock_event: &str = "kernel.linux_loader_entry_test.monotonic_clock";
 const clock_output: u64 = 0x7fff_0000_fba0;
 
@@ -20,6 +22,7 @@ pub(super) fn verify_invocation(
     frame: &[u64; 22],
     sequence: u64,
     returned: bool,
+    initial_break: u64,
 ) -> Result<(), String> {
     // These are the actual full-width arguments, including registers whose
     // values do not participate in the corresponding Linux service policy.
@@ -38,26 +41,34 @@ pub(super) fn verify_invocation(
             0x7fff_0000_fb98,
             0x7fff_0000_fba0,
         ),
-        last_call => (
-            12,
-            [0, 0x1_0020_4b20, 0x1_0020_4b20, 1, 0x2_1000, 0],
-            0x1_0011_da49,
-            0x7fff_0000_fad8,
-            0x2_1000,
-        ),
-        _ => return Err("echo resumed past the observed brk query".into()),
+        break_query | last_call => {
+            // The same libc wrapper first queries the break and then asks
+            // for 33 more pages. The requested end is not a granted mapping.
+            let extent = 0x2_1000;
+            let (address, arg2, saved) = if sequence == break_query {
+                (0, 0x1_0020_4b20, extent)
+            } else {
+                check(!returned, "echo returned after the held growth request")?;
+                let end = initial_break
+                    .checked_add(extent)
+                    .ok_or("echo break overflow")?;
+                (end, 0x1_0020_bd70, end)
+            };
+            (
+                12,
+                [address, 0x1_0020_4b20, arg2, 1, extent, 0],
+                0x1_0011_da49,
+                0x7fff_0000_fad8,
+                saved,
+            )
+        }
+        _ => return Err("echo resumed past the observed growth request".into()),
     };
     let request = boundary_invocation(boundary)?;
     check(
         request.sequence() == sequence && request.number() == number && request.arguments() == args,
         "echo differs from the observed libc invocation",
     )?;
-    if sequence == last_call {
-        check(
-            !returned,
-            "echo returned to the caller after the held brk query",
-        )?;
-    }
     if returned && sequence == getrandom {
         let error = required_number(boundary, events[9], "result_bits")?;
         check(
@@ -73,15 +84,22 @@ pub(super) fn verify_invocation(
     // and binds both RIP and RCX to the instruction immediately after it.
     require_number(boundary, events[9], "syscall_instruction", instruction)?;
     require_number(boundary, events[9], "stack_pointer", rsp)?;
-    require_number(boundary, events[9], "r11", 0x246)?;
-    if sequence == last_call {
+    let flags = if sequence == last_call { 0x206 } else { 0x246 };
+    require_number(boundary, events[9], "r11", flags)?;
+    if matches!(sequence, break_query | last_call) {
+        // On the second call libc still holds the returned break in R12.
+        let r12 = if sequence == last_call {
+            initial_break
+        } else {
+            0
+        };
         return check(
             [
                 frame[1], frame[4], frame[11], frame[12], frame[13], frame[14],
             ] == [
                 rbx,
                 0x7fff_0000_fb00,
-                0,
+                r12,
                 0x1_0020_bd70,
                 0x1_0020_4b20,
                 0x1_0020_4ac0,
@@ -116,6 +134,16 @@ pub(super) fn verify_chain(
         flow.raw_calls() == pending && flow.replies.len() as u64 == pending - 1,
         "echo lacks an exact committed prefix and one held successor",
     )?;
+    if pending > break_query {
+        // The startup verifier independently binds reply 1 to the launch plan.
+        // Neither brk(0) permits the break to move or allocates any pages.
+        let initial = required_number(&flow.replies[0], events[10], "result_bits")?;
+        let current = &flow.replies[break_query as usize - 1];
+        check(
+            required_number(current, events[10], "result_bits")? == initial,
+            "echo break reply differs from the interpreter's initial break",
+        )?;
+    }
     // Each fresh scheduler allocates one pair per invocation. No earlier
     // scenario may supply a plausible reply or successor.
     let correlation = |sequence: u64| [generation, 0, sequence * 2 - 1, sequence * 2];
