@@ -72,9 +72,12 @@ returns `-ENOSYS` for `rseq` at sequence 21.
 makes four relocated libc pages read-only at sequence 22.
 [ADR 0205](adr/0205-protect-the-launched-linux-images.md)
 protects one executable page at sequence 23 and two interpreter pages at
-sequence 24. Libc then asks for the stack limit. Answering that query,
-entering `true`, Linux exit and running the Antimatter Next Linux bundle
-remain open.
+sequence 24. [ADR 0206](adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md)
+answers libc's stack-limit query at sequence 25. The unchanged `true`
+executable reaches its entry point and `main`. The supervisor accepts
+`exit_group(0)` at sequence 26. The
+[guest log](../notebook/Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
+records the execution trace and how to reproduce it.
 Foreign syscall and ELF policy remain in userspace.
 Windows and macOS follow the Linux baseline.
 
@@ -345,10 +348,11 @@ boundaries and the source evidence. The next gates are:
 3. Qualify the native NIL interpreter and connect Antimatter Next's runtime
    and desktop provider to the native services. Compare window, input and
    open/edit/save/relaunch behavior with its Linux host build.
-4. Answer the read-only `prlimit64` query for `RLIMIT_STACK` at request 25.
-   Follow the unchanged loader and libc through startup to a small-program
-   exit. Qualify the services needed by the Antimatter Next Linux bundle,
-   then compare its behavior in the guest with the native application.
+4. Preserve the pinned Linux `true` run as a startup and exit regression.
+   Run a second unchanged command and verify its exact standard output
+   and exit status. Qualify the services needed by the Antimatter Next
+   Linux bundle, then compare its behavior in the guest with the native
+   application.
    Windows and macOS, Reliquary framing, inference and HAG acceleration
    follow separately.
 

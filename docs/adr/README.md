@@ -209,3 +209,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0203 — Return an unavailable result for the loader's rseq probe](0203-return-unavailable-for-the-loader-rseq-probe.md) — Deliver a scalar error and capture the interpreter's next read-only protection request.
 - [0204 — Protect the relocated libc pages](0204-protect-the-relocated-libc-pages.md) — Remove write access from four private pages, preserve all six pages of live data and verify the executable's next protection request.
 - [0205 — Protect the launched Linux images](0205-protect-the-launched-linux-images.md) — Protect one executable page and two interpreter pages in place, then restore them in reverse order after retirement.
+- [0206 — Return the stack limit and retire the Linux caller](0206-return-the-stack-limit-and-retire-the-linux-caller.md) — Deliver both fixed limits on the caller stack and accept the pinned program's zero exit without returning to it.
