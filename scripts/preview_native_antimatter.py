@@ -8,6 +8,7 @@ profile, not authenticated. No network adapter or host renderer is used.
 With --edit, press F2 to edit the selected draft. Enter saves, Esc cancels.
 With --chat, Ctrl+Enter also posts a user message locally. No model is connected.
 With --inference, Ctrl+Enter posts and asks the pinned Qwen3 model on this Linux host.
+With --stream, see the reply as it arrives and press Esc to stop it.
 """
 
 import argparse
@@ -38,7 +39,9 @@ packages = {
 }
 open_session, close_session = 0xfffffffe, 0xffffffff
 load, save, edit_draft, compose_message, compose_turn, assistant_reply = 5, 6, 7, 8, 9, 10
-keyboard_methods = (edit_draft, compose_message, compose_turn)
+compose_stream, assistant_stream = 11, 12
+model_methods = {compose_turn: assistant_reply, compose_stream: assistant_stream}
+keyboard_methods = (edit_draft, compose_message, *model_methods)
 frame_limit = 8  # All frames after open, including the final close.
 empty = {"activeThreadId": None, "drafts": {}, "pinned": [], "revision": 0,
          "threads": [], "version": 1}
@@ -86,7 +89,7 @@ def checked_file(path, size):
     return data
 
 
-def check_boot(image, editing=False, chat=False, inference=False):
+def check_boot(image, editing=False, chat=False, inference=False, stream=False):
     # Use the same manifest offsets and FNV-1a checks as Threshold. A fresh
     # build can relink the kernel without changing the pinned Matrix editions.
     def check_sum(data, expected):
@@ -113,6 +116,8 @@ def check_boot(image, editing=False, chat=False, inference=False):
     )), "Expected the opt-in image from 'cargo xtask build-native-renderer-baseline'.")
     if editing:
         require(b"F2  Edit draft" in kernel, "Rebuild the baseline image to enable --edit.")
+    if stream:
+        require(b"Esc  Stop reply" in kernel, "Rebuild the baseline image to enable --stream.")
     if inference:
         require(b"Ctrl+Enter  Ask Qwen3" in kernel, "Rebuild the baseline image to enable --inference.")
     if chat:
@@ -128,7 +133,7 @@ def prepare(args, work):
         (work / name).write_bytes(data)
     image = checked_file(args.image, 16 * 1024 * 1024)
     check_boot(image, getattr(args, "edit", False), getattr(args, "chat", False),
-               getattr(args, "inference", False))
+               getattr(args, "inference", False), getattr(args, "stream", False))
     (work / "boot.img").write_bytes(image)
     print(f"Boot image SHA-256 {sha256(image).hexdigest()}", flush=True)
 
@@ -192,6 +197,80 @@ def exact(stream, length):
     return bytes(data)
 
 
+class reply_stream:
+    """The guest acknowledges each preview before the next record is sent."""
+
+    def __init__(self, bridge, request_id):
+        self.bridge = bridge
+        self.request_id = request_id
+        self.sequence = 0
+        self.sent = 0
+        self.text = ""
+        self.updated = 0.0
+        self.updates = 0
+        self.status = self.ack(0, 0)
+
+    def ack(self, opcode, length):
+        raw = exact(self.bridge, 24)
+        magic, number, seq, used, code, reserved = struct.unpack("<8sQHHHH", raw)
+        require((magic, number, seq, reserved) == (b"ANMSA001", self.request_id, self.sequence, 0)
+                and (code in (1, 2) or (opcode, code) in ((0, 0), (1, 3)))
+                and used == self.sent + (length if code == 0 else 0),
+                "Invalid stream acknowledgement.")
+        return code
+
+    def record(self, opcode, chunk=b""):
+        require(self.status == 0 and self.sequence < 1024 and len(chunk) <= 128,
+                "Unexpected stream record.")
+        self.sequence += 1
+        data = struct.pack("<8sQHHHH128s", b"ANMST001", self.request_id, self.sequence,
+                           self.sent, opcode, len(chunk), chunk)
+        for start in range(0, len(data), 64):
+            self.bridge.sendall(data[start:start + 64])
+            time.sleep(.0005)
+        self.status = self.ack(opcode, len(chunk))
+        if self.status == 0:
+            self.sent += len(chunk)
+            self.updates += bool(chunk)
+            self.updated = time.monotonic()
+        return self.status == 0
+
+    def progress(self, prefix, flush=False):
+        if self.status:
+            return False
+        if not prefix.startswith(self.text) or len(prefix.encode()) > 2048:
+            raise RuntimeError("Model changed or exceeded the preview.")
+        self.text = prefix
+        pending = prefix.encode()[self.sent:]
+        # Coalesce bursts, show the first text promptly, and poll Esc even
+        # during model startup. Never split a UTF-8 scalar across records.
+        if not flush and (self.sent or not pending) and time.monotonic() - self.updated < .05:
+            return True
+        if not pending:
+            return flush or self.record(0)
+        while pending:
+            end = min(len(pending), 128)
+            while end < len(pending) and pending[end] & 0xc0 == 0x80:
+                end -= 1
+            if not self.record(0, pending[:end]):
+                return False
+            pending = pending[end:]
+        return True
+
+    def generate(self, provider, messages):
+        if self.status == 0:
+            try:
+                answer = provider.stream(messages, self.progress)
+                if not answer or answer != self.text:
+                    raise RuntimeError("Incomplete model stream.")
+                if self.progress(answer, flush=True):
+                    self.record(1)
+            except RuntimeError:
+                if self.status == 0:
+                    self.record(2)
+        return self.text if self.status == 3 else ""
+
+
 class session:
     def __init__(self, bridge, monitor, work, evidence=None):
         self.bridge = bridge
@@ -200,6 +279,7 @@ class session:
         self.request_id = 0
         self.keyboard_method = edit_draft
         self.provider = None
+        self.preview_updates = 0
         self.evidence = evidence
 
     def command(self, action, **arguments):
@@ -228,7 +308,7 @@ class session:
         header = exact(self.bridge, 24)
         magic, version, size, status, length, number = struct.unpack("<8sHHHHQ", header)
         expected = {open_session: 4, close_session: 5}.get(method, 0)
-        if (method in keyboard_methods and status in (1, 3)) or (method == assistant_reply and status == 3):
+        if (method in keyboard_methods and status in (1, 3)) or (method in model_methods.values() and status == 3):
             expected = status  # Unavailable input and rejected edits are bodyless.
         require((magic, version, size, status, number) ==
                 (b"ANMRS001", 5, length + 24, expected, self.request_id)
@@ -267,7 +347,7 @@ class session:
             return reply
         require(state == empty, "Expected an empty guest volume.")
         proposal = sample()
-        if self.keyboard_method == compose_turn:
+        if self.keyboard_method in model_methods:
             proposal["threads"][0].update(title="New Conversation", messages=[])
         elif self.keyboard_method == compose_message:
             proposal["threads"][0]["messages"][-1]["content"] = (
@@ -329,11 +409,27 @@ class session:
         """Dispatch once after publication. Never replay on failure or cold open."""
         posted = json.loads(reply)["result"]
         messages = model_context(previous, posted, self.provider)
-        try:
-            text = self.provider.complete(messages)
-        except RuntimeError:
-            text = ""  # Cancel the pending request without fabricating a response.
-        saved = self.exchange(assistant_reply, text.encode())
+        if self.keyboard_method == compose_stream:
+            self.send(assistant_stream)
+            timeout = self.bridge.gettimeout()
+            try:
+                self.bridge.settimeout(5)
+                turn = reply_stream(self.bridge, self.request_id)
+                text = turn.generate(self.provider, messages)
+            finally:
+                self.bridge.settimeout(timeout)
+            saved = self.receive(assistant_stream)
+            self.preview_updates = turn.updates
+            if turn.status == 1:
+                require(not saved, "The guest published a cancelled reply.")
+                print("Reply cancelled. Your message is saved.", flush=True)
+                return reply
+        else:
+            try:
+                text = self.provider.complete(messages)
+            except RuntimeError:
+                text = ""  # Cancel the pending request without fabricating a response.
+            saved = self.exchange(assistant_reply, text.encode())
         if not saved:
             print("No model reply saved. Your message is saved. No automatic retry.", flush=True)
             return reply
@@ -348,9 +444,11 @@ class session:
               "Wait for Saved before closing QEMU.", flush=True)
         if self.keyboard_method == compose_message:
             print("Ctrl+Enter posts to the local conversation. No model is connected.", flush=True)
-        inference = self.keyboard_method == compose_turn
+        inference = self.keyboard_method in model_methods
         if inference:
             print("Ctrl+Enter asks Qwen3 on this Linux host using recent messages in this chat.", flush=True)
+        if self.keyboard_method == compose_stream:
+            print("Esc stops a streaming reply. Your posted message remains saved.", flush=True)
         # Reserve a correction, its possible completion and the final close.
         last_edit = frame_limit - int(inference)
         correcting = False
@@ -394,7 +492,7 @@ class session:
         print("Reopening QEMU on the same encrypted disk for a new editing session.", flush=True)
         return current
 
-    def edit_test(self, reply):
+    def edit_test(self, reply, *, cancel_stream=False):
         # Keyboard methods carry no body. Only guest keystrokes choose
         # whether to save a draft or append a local user message.
         def key(chord):
@@ -449,13 +547,40 @@ class session:
         require(press("esc", press("x", editing)) == first, "Esc did not discard local changes.")
         require(press("ret", press("f2", first)) == first, "Unchanged Enter did not cancel.")
         require(not select.select([self.bridge], [], [], 0)[0], "Cancellation completed the request.")
-        if self.keyboard_method == compose_turn:
+        if cancel_stream:
+            # Use the same worker after cold reopen. Stop on a guest-visible
+            # prefix, even if further deltas have already reached the host.
+            posted = commit(first, "f2 m o r e", "welcome", "more", post=True)
+            messages = model_context(json.loads(reply)["result"], expected["result"], self.provider)
+            self.send(assistant_stream)
+            turn = reply_stream(self.bridge, self.request_id)
+
+            def interrupt(prefix):
+                if not turn.progress(prefix):
+                    return False
+                if turn.updates:
+                    key("esc")
+                    time.sleep(.15)
+                    return turn.record(0)
+                return True
+
+            try:
+                self.provider.stream(messages, interrupt)
+            except RuntimeError:
+                pass  # The terminal acknowledgement must still prove guest cancellation.
+            require(turn.updates == 1 and turn.status == 1 and self.receive(assistant_stream) == b"",
+                    "Esc did not stop the model after the first preview.")
+            require(self.exchange(load) == posted, "A cancelled reply changed the post.")
+            return posted, requests
+        if self.keyboard_method in model_methods:
             question = "name the capital of france"
             keys = " ".join("spc" if c == " " else c for c in question)
             draft = commit(first, "f2 " + keys, "welcome", question)
             posted = commit(arm(), "f2", "welcome", question, post=True)
             saved = self.complete_turn(json.loads(draft)["result"], posted)
             requests.append(self.request_id)
+            if self.keyboard_method == compose_stream:
+                require(self.preview_updates >= 2, "Expected separate streaming updates.")
             require(saved != posted and "paris" in
                     json.loads(saved)["result"]["threads"][0]["messages"][-1]["content"].lower(),
                     "The pinned local model did not answer the guest question.")
@@ -481,8 +606,15 @@ def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft):
     end = rows[-1] if rows else {}
     loads = 1 + seeded + bool(edits)
     saves = int(seeded) + len(edits)
+    cancelled = keyboard_method == compose_stream and bool(edits) and not seeded
+    if cancelled:
+        refusals = [r for r in rows if r["event"].endswith(".passed") and r["reply_status"] != 0]
+        require(len(refusals) == 1 and refusals[0]["request_id"] == edits[-1] + 1
+                and refusals[0]["method"] == assistant_stream and refusals[0]["reply_status"] == 3
+                and refusals[0]["program_tasks"] == refusals[0]["reply_publications"] == 0,
+                "Cancellation launched a task or published a reply.")
     require(end.get("event") == "kernel.native_setup_bridge_test.session_end"
-            and end["conversation_requests"] == loads and end["save_requests"] == saves
+            and end["conversation_requests"] == loads and end["save_requests"] == saves + int(cancelled)
             and end["program_tasks"] == 2 * loads + 4 * saves
             and end["termination"] == "closed" and end["resources_restored"]
             and end["authority_revoked"] and end["commits"] == saves
@@ -494,17 +626,18 @@ def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft):
         for row in candidates), "Expected verified guest candidate readback.")
     if edits:
         accepted = [row for row in rows if row["event"].endswith(".passed")
-                    and row["method"] == (assistant_reply if keyboard_method == compose_turn
-                                          and row["request_id"] == edits[-1] else keyboard_method)
+                    and row["method"] == (model_methods.get(keyboard_method, keyboard_method)
+                                          if not cancelled and row["request_id"] == edits[-1] else keyboard_method)
                     and row["reply_status"] == 0
                     and row["program_tasks"] == 4 and row["reply_publications"] == 1
                     and row["resources_restored"] and row["authority_revoked"]]
         committed = [row for row in rows if row["event"].endswith(".conversation_commit")
                      and row["changed"] and row["verified"]]
         candidate_ids = [row["request_id"] for row in candidates if row["program_tasks"] == 2]
-        require(end["frames"] == loads + saves + 1
+        expected_ids = [3, *edits] if seeded else edits
+        require(end["frames"] == loads + saves + 1 + int(cancelled)
                 and [row["request_id"] for row in accepted] == edits
-                and candidate_ids == [row["request_id"] for row in committed] == [3, *edits],
+                and candidate_ids == [row["request_id"] for row in committed] == expected_ids,
                 "Guest edit requests, candidate reads or commits differed.")
     return {key: end[key] for key in (
         "program_tasks", "commits", "sector_writes", "sector_flushes",
@@ -539,7 +672,7 @@ def report_storage_failure(log):
         raise
 
 
-def run(args, work, volume, pristine, evidence=None, previous=None):
+def run(args, work, volume, pristine, evidence=None, previous=None, *, cancel_stream=False):
     with report_storage_failure(work / "boot.log"), ExitStack() as stack:
         bridge, com2 = socket.socketpair()
         control, qmp = socket.socketpair()
@@ -571,8 +704,8 @@ def run(args, work, volume, pristine, evidence=None, previous=None):
         guest = session(bridge, stack.enter_context(control.makefile("rwb")), work, evidence)
         if getattr(args, "chat", False):
             guest.keyboard_method = compose_message
-        if getattr(args, "inference", False):
-            guest.keyboard_method = compose_turn
+        if getattr(args, "inference", False) or getattr(args, "stream", False):
+            guest.keyboard_method = compose_stream if getattr(args, "stream", False) else compose_turn
             guest.provider = args.provider
         editing = getattr(args, "edit", False) or guest.keyboard_method != edit_draft
         reply = guest.open(pristine, editing)
@@ -587,9 +720,12 @@ def run(args, work, volume, pristine, evidence=None, previous=None):
             require(process.wait() == 0, "The preview exited unexpectedly.")
             return
         edits = ()
-        if editing and pristine:
+        if cancel_stream:
+            require(not pristine and guest.keyboard_method == compose_stream, "Expected a saved model turn.")
+            reply, edits = guest.edit_test(reply, cancel_stream=True)
+        elif editing and pristine:
             reply, edits = guest.edit_test(reply)
-        frame = guest.navigate() if pristine and guest.keyboard_method != compose_turn else guest.frame()
+        frame = guest.navigate() if pristine and guest.keyboard_method not in model_methods else guest.frame()
         guest.close(process)
         terminal = verify_shutdown(work / "boot.log", pristine, edits, guest.keyboard_method)
         if evidence is not None:
@@ -636,14 +772,17 @@ def main():
                           help="also post a local user message with Ctrl+Enter, without model dispatch")
     keyboard.add_argument("--inference", action="store_true",
                           help="ask the pinned Qwen3 model on this host with Ctrl+Enter")
+    keyboard.add_argument("--stream", action="store_true",
+                          help="preview the local reply while generating and press Esc to cancel")
     parser.add_argument("--runtime", type=Path, metavar="DIR", help="pinned llama-server runtime")
     parser.add_argument("--model", type=Path, metavar="FILE", help="pinned Qwen3-0.6B Q8_0 GGUF")
     parser.add_argument("--receipt", type=Path, metavar="FILE",
                         help="write a new JSON comparison record for --self-test only")
     args = parser.parse_args()
-    if args.inference != bool(args.runtime) or args.inference != bool(args.model):
-        parser.error("--inference, --runtime and --model must be supplied together")
-    if args.receipt and (args.edit or args.chat or args.inference):
+    inference = args.inference or args.stream
+    if inference != bool(args.runtime) or inference != bool(args.model):
+        parser.error("supply --runtime and --model together with --inference or --stream")
+    if args.receipt and (args.edit or args.chat or inference):
         parser.error("--receipt is for the read-only comparison only")
     if args.receipt and not args.self_test:
         parser.error("--receipt requires --self-test")
@@ -657,7 +796,7 @@ def main():
     with TemporaryDirectory(prefix="anomalous-preview-") as directory, ExitStack() as resources:
         work = Path(directory)
         prepare(args, work)
-        if args.inference:
+        if inference:
             from antimatter_local_model import local_model
             args.provider = resources.enter_context(local_model(args.runtime, args.model))
         profile = args.profile or work
@@ -667,7 +806,7 @@ def main():
         with encrypted_volume(profile / "conversations.luks", persistent=bool(args.profile)) as volume:
             before = volume.initial
             first = run(args, work, volume, before == volume.seed, evidence)
-            if (args.edit or args.chat or args.inference) and not args.self_test:
+            if (args.edit or args.chat or inference) and not args.self_test:
                 while first is not None:
                     volume.read()  # Validate all guards before reattaching the same volume.
                     first = run(args, work, volume, False, previous=first)
@@ -683,7 +822,13 @@ def main():
                         "Cold reopening changed the reply, the first frame or the disk.")
                 if args.receipt:
                     write_receipt(args.receipt, work, args.kvm, evidence, after)
-                if args.inference:
+                if args.stream:
+                    cancelled = run(args, work, volume, False, previous=first[0], cancel_stream=True)
+                    posted = volume.read()
+                    require(posted != after and run(args, work, volume, False) == cancelled
+                            and volume.read() == posted, "Cancellation did not survive cold reopen.")
+                    print("Passed guest streaming, exact reply save, Esc cancellation and encrypted cold reopens.")
+                elif args.inference:
                     print("Passed guest post, local Qwen3 completion, exact reply save and encrypted cold reopen.")
                 elif args.chat:
                     print("Passed guest draft save, local posts in both chats and encrypted cold reopen.")

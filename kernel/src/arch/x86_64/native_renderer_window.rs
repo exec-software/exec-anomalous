@@ -117,12 +117,16 @@ impl presenter {
             return None;
         }
         let chat = method != renderer_bridge::edit_draft;
-        let inference = method == renderer_bridge::compose_turn;
+        let streaming = method == renderer_bridge::compose_stream;
+        let inference = streaming || method == renderer_bridge::compose_turn;
         if inference && self.editor.mode == mode::reader {
             // A bounded session can reopen immediately after a long answer.
             self.scroll = self.end;
         }
-        let switched = self.editor.chat != chat || self.editor.inference != inference;
+        let switched = self.editor.chat != chat
+            || self.editor.inference != inference
+            || self.editor.streaming != streaming;
+        self.editor.streaming = streaming;
         self.editor.inference = inference;
         self.editor.chat = chat;
         if !matches!(
@@ -132,6 +136,7 @@ impl presenter {
                 | mode::retry
                 | mode::interrupted
                 | mode::answered
+                | mode::cancelled
                 | mode::no_reply
         ) {
             self.editor.reset(mode::ready);
@@ -158,6 +163,10 @@ impl presenter {
 impl window<'_> {
     fn after_input_loss(&mut self, rearmed: bool) {
         self.input_lost = !rearmed;
+        if self.editor.streaming && self.waiting() {
+            self.editor.reset(mode::stopping);
+            return;
+        }
         // An incomplete keystroke must never become a successful save.
         // Preserve the visible text, caret and any stricter overflow guard.
         if matches!(self.editor.mode, mode::editing | mode::retry) {
@@ -173,11 +182,16 @@ impl window<'_> {
         }
         let extended = edge.key().is_extended();
         let code = edge.key().make_code();
+        if self.editor.mode == mode::waiting && self.editor.streaming && !extended && code == 0x01 {
+            // The polled UART may already be receiving the next record.
+            // Scrub here and repaint only after the controller drains it.
+            self.editor.reset(mode::stopping);
+        }
         // Never change the local target while an unacknowledged edit is
         // on screen, even between the previous reply and the next request.
         if matches!(
             self.editor.mode,
-            mode::exhausted | mode::waiting | mode::replying
+            mode::exhausted | mode::waiting | mode::stopping | mode::replying
         ) || (!armed && self.editor.mode.typing())
         {
             return false;
@@ -276,7 +290,31 @@ impl window<'_> {
     }
 
     pub(super) fn waiting(&self) -> bool {
-        self.editor.mode == mode::waiting
+        matches!(self.editor.mode, mode::waiting | mode::stopping)
+    }
+
+    pub(super) fn stream_cancelled(&self) -> bool {
+        self.editor.mode == mode::stopping
+    }
+
+    pub(super) fn preview_chunk(&mut self, chunk: &str) -> bool {
+        if !self.editor.append_preview(chunk) {
+            return false;
+        }
+        self.scroll = self.transcript_tail();
+        self.paint(false);
+        true
+    }
+
+    pub(super) fn finish_stream(&mut self, output: &mut [u8]) -> Option<usize> {
+        // Promote only the exact prefix already shown. The reader still has
+        // to verify this complete append before the controller can publish.
+        let length = self
+            .view
+            .assistant_patch(self.editor.preview()?, output)
+            .ok()?;
+        self.editor.mode = mode::replying;
+        Some(length)
     }
 
     pub(super) fn assistant_proposal(&mut self, length: usize, output: &mut [u8]) -> Option<usize> {
@@ -287,8 +325,13 @@ impl window<'_> {
     }
 
     pub(super) fn reply_failed(&mut self) {
-        if matches!(self.editor.mode, mode::waiting | mode::replying) {
-            self.editor.reset(mode::no_reply);
+        if self.waiting() || self.editor.mode == mode::replying {
+            self.editor.reset(if self.stream_cancelled() {
+                mode::cancelled
+            } else {
+                mode::no_reply
+            });
+            self.scroll = self.transcript_tail();
             self.paint(false);
         }
     }
@@ -317,16 +360,22 @@ impl window<'_> {
             return false;
         }
         self.scroll = if matches!(self.editor.mode, mode::posting | mode::replying) {
-            transcript_end(
-                self.view
-                    .messages()
-                    .map(|(_, content)| 2 + wrap(content, columns).count())
-                    .sum(),
-            )
+            self.transcript_tail()
         } else {
             0
         };
         true
+    }
+
+    fn transcript_tail(&self) -> usize {
+        transcript_end(
+            self.view
+                .messages()
+                .map(|(_, content)| content)
+                .chain(self.editor.preview())
+                .map(|content| 2 + wrap(content, columns).count())
+                .sum(),
+        )
     }
 
     pub(super) fn present(&mut self) {
@@ -425,7 +474,7 @@ impl window<'_> {
             } else {
                 let mut frame = canvas(pixels, width);
                 frame.shell(&self.view, self.input_lost, &self.editor);
-                self.end = frame.transcript(&self.view, self.scroll);
+                self.end = frame.transcript(&self.view, self.scroll, self.editor.preview());
             }
             // Check the entire RGB8 frame before the first aperture write.
             // Readback verifies the packed-pixel conversion, not scanout.
@@ -606,7 +655,9 @@ impl canvas<'_> {
         let (badge, color) = match edit.mode {
             mode::reader => ("Read only", secondary),
             mode::ready | mode::unavailable if edit.inference => ("Qwen3", teal),
+            mode::waiting if edit.preview().is_some() => ("Streaming", accent),
             mode::waiting | mode::replying => ("Thinking", accent),
+            mode::stopping | mode::cancelled => ("Cancelled", accent),
             mode::answered => ("Answered", teal),
             mode::no_reply => ("No reply", accent),
             mode::ready | mode::unavailable if edit.chat => ("Local", teal),
@@ -645,9 +696,11 @@ impl canvas<'_> {
                 },
                 secondary,
             );
-            let hint = if matches!(edit.mode, mode::waiting | mode::replying) {
+            let hint = if edit.preview().is_some() {
+                "Message saved. The reply is still a preview."
+            } else if matches!(edit.mode, mode::waiting | mode::replying) {
                 "Message saved. Waiting for a reply..."
-            } else if edit.mode == mode::no_reply {
+            } else if matches!(edit.mode, mode::no_reply | mode::stopping | mode::cancelled) {
                 "Your message is saved. Press F2 to compose."
             } else if compose {
                 "Press F2 to compose."
@@ -680,7 +733,9 @@ impl canvas<'_> {
                 mode::editing if edit.inference && !edit.draft_only => {
                     "Ctrl+Enter  Ask Qwen3    Enter  Save    Esc  Back"
                 }
+                mode::waiting if edit.streaming => "Esc  Stop reply and discard partial text",
                 mode::waiting | mode::replying => "Waiting for the local model...",
+                mode::stopping | mode::cancelled => "Reply cancelled. No partial answer saved.",
                 mode::no_reply => "No reply saved. No automatic retry.",
                 mode::answered => "Reply saved    F2  Compose    PgUp/PgDn  Read",
                 mode::editing if edit.chat && !edit.draft_only => {
@@ -706,14 +761,22 @@ impl canvas<'_> {
         self.text(36, 663, 18, view.revision(), ink);
     }
 
-    fn transcript(&mut self, view: &view::reader<'_>, scroll: usize) -> usize {
+    fn transcript(
+        &mut self,
+        view: &view::reader<'_>,
+        scroll: usize,
+        preview: Option<&str>,
+    ) -> usize {
         let mut row = 0usize;
         let y = |index: usize| {
             (scroll..scroll + visible_lines)
                 .contains(&index)
                 .then(|| 99 + (index - scroll) * 23)
         };
-        for (role, content) in view.messages() {
+        for (role, content) in view
+            .messages()
+            .chain(preview.map(|text| ("Assistant  (preview)", text)))
+        {
             if let Some(top) = y(row) {
                 let color = if role == "You" { teal } else { accent };
                 self.text(306, top, columns, role, color);
@@ -951,6 +1014,74 @@ mod tests {
         assert_eq!(window.view.messages().last(), Some(("Assistant", "ok")));
         assert_eq!(window.scroll, window.end);
         assert!(window.assistant_proposal(2, &mut frame).is_none());
+        exercise_stream(window, &posted, &answered);
+    }
+
+    fn exercise_stream(window: &mut window<'_>, posted: &str, answered: &str) {
+        use crate::input::renderer_test_edge as edge;
+        let mut frame = [0; 4096];
+        window.editor.streaming = true;
+        assert!(window.prepare(posted.as_bytes()));
+        window.editor.reset(mode::posting);
+        window.scroll = window.transcript_tail();
+        window.present();
+        let original = window.pixels.to_vec();
+        let transcript = 90 * width..580 * width;
+        let end = window.end;
+        assert!(window.finish_stream(&mut frame).is_none());
+        assert!(!window.preview_chunk(""));
+        assert!(window.preview_chunk("a\n"));
+        assert!(window.preview_chunk(&"é\n".repeat(40)));
+        assert!(window.end > end);
+        assert_eq!(window.scroll, window.end);
+        assert_ne!(
+            window.pixels[transcript.clone()],
+            original[transcript.clone()]
+        );
+        assert_eq!(window.view.revision(), "2");
+        assert_eq!(window.view.messages().count(), 2);
+        let preview = window.pixels.to_vec();
+        for code in [0x3c, 0x1c, 0x01, 0x81, 0x48] {
+            assert!(!window.key(edge(code), false));
+        }
+        assert!(window.pixels == preview); // no UART idle repaint
+        assert!(window.waiting() && window.stream_cancelled());
+        assert!(window.editor.text().is_empty());
+        assert!(!window.preview_chunk("late"));
+        assert!(window.finish_stream(&mut frame).is_none());
+        window.reply_failed();
+        assert!(window.editor.mode == mode::cancelled);
+        assert!(window.pixels[transcript.clone()] == original[transcript]);
+        assert_eq!(window.scroll, end);
+        assert_eq!(window.view.selected_id(), Some("y"));
+
+        // Loss before the first chunk cancels just like Esc. A subsequent
+        // fresh turn can still present an independently verified append.
+        window.editor.reset(mode::waiting);
+        window.after_input_loss(true);
+        assert!(window.stream_cancelled());
+        window.reply_failed();
+        window.editor.reset(mode::waiting);
+        assert!(!window.stream_cancelled());
+        assert!(window.preview_chunk("o"));
+        assert!(window.preview_chunk("k"));
+        assert!(window.assistant_proposal(2, &mut frame).is_none());
+        assert!(window.finish_stream(&mut frame).is_some());
+        assert_eq!(window.editor.text(), "ok");
+        assert!(window.finish_stream(&mut frame).is_none());
+        assert!(
+            !window.prepare(
+                answered
+                    .replace(r#""content":"ok""#, r#""content":"altered""#)
+                    .as_bytes()
+            )
+        );
+        assert!(window.prepare(answered.as_bytes()));
+        window.present();
+        assert!(window.editor.mode == mode::answered);
+        assert!(window.editor.text().is_empty());
+        assert_eq!(window.view.messages().count(), 3);
+        assert_eq!(window.view.messages().last(), Some(("Assistant", "ok")));
     }
 
     #[test]
