@@ -84,6 +84,53 @@ class replay_test(unittest.TestCase):
         with self.assertRaises(ValueError):
             receipts.compare(self.reference, dict(self.other, schema=receipts.schema), True)
 
+    def linux_host(self):
+        candidate = self.other
+        candidate["target"] = "linux-host-bridge"
+        candidate["bridge"] = {
+            "server_sha256": "8970f2dfe1cf907dbce108fb310f79a3fe361c807867d1fbe6b7735045d7eb95",
+            "interpreter_sha256": "ca3174e628b80e06df23e44a32872ae3e3aa37750b0ef2b8f8903414c4c09c05",
+            "server_starts": 6, "http_status": [200] * 24 + [400, 422, 200],
+            "publications": ["none"] * 27,
+        }
+        for i in (2, 8, 12):
+            candidate["bridge"]["publications"][i - 1] = "created"
+        for i in (4, 5, 6, 9, 10, 13, 14):
+            candidate["bridge"]["publications"][i - 1] = "replaced"
+        errors = candidate["application"]["exchanges"][24:26]
+        errors[0].update(reply_bytes=46, reply_sha256="125e51edbadfcf5215fdc67b798b7497688cbe9c6e0474740ab8f3ca033b3e86")
+        errors[1].update(reply_bytes=72, reply_sha256="7833bbf59fe4c511681557a7faa61113fe937f1378fc3f8e953e38e298dc1f0a")
+        return candidate
+
+    def test_host_service_checks_never_replace_exact_application_comparison(self):
+        host = self.linux_host()
+        before = deepcopy(self.reference)
+        receipts.compare_linux_bridge(self.reference, host)
+        self.assertEqual(before, self.reference)
+        with self.assertRaisesRegex(ValueError, "exchange 25"):
+            receipts.compare(self.reference, host, True)
+        with self.assertRaises(ValueError):
+            receipts.compare_linux_bridge(self.reference, dict(host, target="linux-elf"))
+        for i in range(27):
+            changed = deepcopy(host)
+            changed["application"]["exchanges"][i]["reply_sha256"] = "0" * 64
+            with self.subTest(i=i), self.assertRaisesRegex(ValueError, f"exchange {i + 1} "):
+                receipts.compare_linux_bridge(self.reference, changed)
+
+    def test_host_service_requires_exact_status_and_publication_evidence(self):
+        host = self.linux_host()
+        for key in host["bridge"]:
+            changed = deepcopy(host)
+            del changed["bridge"][key]
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                receipts.compare_linux_bridge(self.reference, changed)
+        for field, i, value in [("http_status", 24, 422), ("http_status", 25, 400),
+                                ("publications", 1, "none"), ("publications", 24, "replaced")]:
+            changed = deepcopy(host)
+            changed["bridge"][field][i] = value
+            with self.subTest(field=field, i=i), self.assertRaises(ValueError):
+                receipts.compare_linux_bridge(self.reference, changed)
+
     def test_shared_drift_and_missing_native_evidence_fail(self):
         for fields, value in [
             (("application", "exchanges", 25, "outcome"), "ok"),
