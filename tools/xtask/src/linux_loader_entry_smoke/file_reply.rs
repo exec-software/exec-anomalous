@@ -27,7 +27,7 @@ mod zero;
 
 const boundary_limit: usize = 32;
 const stack_scenario: u64 = 21;
-const last_scenario: u64 = 24;
+const last_scenario: u64 = 25;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -376,7 +376,7 @@ fn verify_for(
 ) -> Result<run_evidence, String> {
     let (bytes, count) = match profile {
         program_profile::true_program => (transcript_byte_limit, 1040),
-        program_profile::echo => (384 * 1024, 327),
+        program_profile::echo => (480 * 1024, 413),
     };
     check(
         transcript.len() <= bytes,
@@ -820,7 +820,7 @@ fn verify_program_flow(
             {
                 require_number(&boundary, events[9], "result_bits", 0)?;
             } else if profile == program_profile::echo && sequence > stack_limit::sequence {
-                echo::verify_invocation(&boundary, &before, sequence, true)?;
+                echo::verify_invocation(&boundary, &before, sequence, true, plan[15])?;
             } else if path_shape(&boundary)? {
                 check(
                     !copied.is_empty(),
@@ -882,7 +882,7 @@ fn verify_program_flow(
                 "terminal operation changed its suspended caller frame",
             )?;
             if profile == program_profile::echo {
-                echo::verify_invocation(&boundary, &before, sequence, false)?;
+                echo::verify_invocation(&boundary, &before, sequence, false, plan[15])?;
             }
             if scenario >= 12 {
                 require_number(&terminal, events[16], "copy_bytes", 0)?;
@@ -1490,6 +1490,7 @@ fn verify_passed(
         .iter()
         .filter(|delivery| !delivery.metadata)
         .count() as u64;
+    let clock_reads = u64::from(scenario >= 23) + u64::from(scenario >= 24);
     let queries = raw - 3 - u64::from(unknown_scenario(scenario))
         + source_reads
         + 3 * u64::from(mapping_scenario(scenario))
@@ -1506,7 +1507,8 @@ fn verify_passed(
         + u64::from(scenario >= 20)
         + u64::from(scenario >= stack_scenario)
         + u64::from(scenario >= 22)
-        + scenario.saturating_sub(22);
+        + clock_reads
+        + u64::from(scenario >= 25);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1543,7 +1545,8 @@ fn verify_passed(
     // nine-stage/four-refusal journal without another file delivery or read.
     // The scalar error adds only its recheck and ordinary request, completion
     // and context gates. Each clock read adds four sample calls and a
-    // 14-call output journal, again without another file delivery.
+    // 14-call output journal, again without another file delivery. The
+    // later break query is scalar and needs just one extra context recheck.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
@@ -1573,7 +1576,7 @@ fn verify_passed(
         + 5 * u64::from(scenario >= 19)
         + 5 * u64::from(scenario >= 20)
         + 14 * u64::from(scenario >= stack_scenario)
-        + 18 * scenario.saturating_sub(22);
+        + 18 * clock_reads;
     let numbers = [
         ("raw_calls", raw),
         ("caller_returns", raw - 1),
@@ -3332,6 +3335,7 @@ mod tests {
         assert!(verify_fixture(&changed, &changed_plan, &corrupt).is_err());
     }
 
+    mod break_tests;
     mod clock_tests;
     mod close_tests;
     mod echo_tests;

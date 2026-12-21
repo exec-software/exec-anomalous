@@ -170,7 +170,7 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
             "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
         ),
         program_profile::echo => println!(
-            "Verified echo startup at 96/320 MiB through two monotonic clock replies. Call 29, brk(0), is pending. No stdout or exit was observed."
+            "Verified echo startup at 96/320 MiB. Call 29 returned the initial break. Call 30, brk(0x4002b000), is pending. No heap growth, stdout or exit was observed."
         ),
     }
     Ok(())
