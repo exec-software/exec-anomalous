@@ -949,6 +949,7 @@ impl controller {
             | renderer_bridge::compose_stream
             | renderer_bridge::manage_chat
             | renderer_bridge::history_chat
+            | renderer_bridge::thread_chat
             | renderer_bridge::assistant_stream
             | renderer_bridge::assistant_reply => route::save,
             _ => route::setup,
@@ -993,7 +994,9 @@ impl controller {
             && route == route::save
             && !matches!(
                 method,
-                renderer_bridge::history_chat | renderer_bridge::assistant_stream
+                renderer_bridge::history_chat
+                    | renderer_bridge::thread_chat
+                    | renderer_bridge::assistant_stream
             ) {
             wire_status::unsupported
         } else {
@@ -1031,6 +1034,7 @@ impl controller {
                 | renderer_bridge::compose_stream
                 | renderer_bridge::manage_chat
                 | renderer_bridge::history_chat
+                | renderer_bridge::thread_chat
         );
         #[cfg(feature = "native_renderer_baseline_test")]
         let updated = can_run
@@ -1040,18 +1044,24 @@ impl controller {
                         .proposal
                         .receive_stream(bridge, &mut self.window, id)
                 }
-                _ if keyboard || method == renderer_bridge::assistant_reply => {
-                    self.context.proposal.local_update(&mut self.window, method)
-                }
+                _ if keyboard || method == renderer_bridge::assistant_reply => self
+                    .context
+                    .proposal
+                    .local_update(&mut self.window, method, self.context.device.as_mut()),
                 _ => true,
             };
         #[cfg(feature = "native_renderer_baseline_test")]
-        let switch = (can_run && method == renderer_bridge::history_chat)
-            .then(|| self.window.page_request())
-            .flatten();
+        let continuing =
+            can_run && method == renderer_bridge::thread_chat && self.window.continuing();
+        #[cfg(feature = "native_renderer_baseline_test")]
+        let switch = if can_run && !continuing {
+            self.window.page_request()
+        } else {
+            None
+        };
         #[cfg(feature = "native_renderer_baseline_test")]
         let (route, can_run) = {
-            self.context.history_page = switch.unwrap_or(self.window.page());
+            self.context.history_page = self.window.page_request().unwrap_or(self.window.page());
             if switch.is_some() {
                 (route::conversation, true)
             } else {
@@ -1146,7 +1156,11 @@ impl controller {
         #[cfg(feature = "native_renderer_baseline_test")]
         let (status, body) = if status == wire_status::ok
             && route.reads_conversation()
-            && !self.window.prepare(body)
+            && ((continuing
+                && !records
+                    .as_ref()
+                    .is_some_and(|pair| pair[1].completion.conversation.absent()))
+                || !self.window.prepare(body))
         {
             (wire_status::service_failure, &body[..0])
         } else {
@@ -1181,10 +1195,19 @@ impl controller {
             }
         }
         #[cfg(feature = "native_renderer_baseline_test")]
-        let status = if let Some(page) = switch {
+        let status = if continuing && status == wire_status::ok {
+            let source = self.window.page();
+            let page = self.context.history_page;
+            self.window.finish_page(true, true);
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"{event_prefix}.thread_continued","level":"info","request_id":{id},"source":{source},"page":{page},"verified":true}}"#
+            );
+            wire_status::thread_continued
+        } else if let Some(page) = switch {
             let verified = status == wire_status::ok;
             let previous = self.window.page();
-            self.window.finish_page(verified);
+            self.window.finish_page(verified, false);
             let _ = writeln!(
                 serial,
                 r#"{{"schema":1,"event":"{event_prefix}.history_page","level":"info","request_id":{id},"page":{page},"verified":{verified}}}"#
@@ -1576,13 +1599,15 @@ fn run_session(
             session_action::compose_turn { id }
             | session_action::compose_stream { id }
             | session_action::manage_chat { id }
-            | session_action::history_chat { id } => {
+            | session_action::history_chat { id }
+            | session_action::thread_chat { id } => {
                 save_requests += 1;
                 exchange {
                     method: match action {
                         session_action::compose_stream { .. } => renderer_bridge::compose_stream,
                         session_action::manage_chat { .. } => renderer_bridge::manage_chat,
                         session_action::history_chat { .. } => renderer_bridge::history_chat,
+                        session_action::thread_chat { .. } => renderer_bridge::thread_chat,
                         _ => renderer_bridge::compose_turn,
                     },
                     id,
@@ -1667,6 +1692,7 @@ fn run_session(
                 | renderer_bridge::compose_stream
                 | renderer_bridge::manage_chat
                 | renderer_bridge::history_chat
+                | renderer_bridge::thread_chat
         );
         #[cfg(feature = "native_renderer_baseline_test")]
         let streaming = matches!(
@@ -1674,6 +1700,7 @@ fn run_session(
             renderer_bridge::compose_stream
                 | renderer_bridge::manage_chat
                 | renderer_bridge::history_chat
+                | renderer_bridge::thread_chat
         );
         #[cfg(feature = "native_renderer_baseline_test")]
         let inference = streaming || request.method == renderer_bridge::compose_turn;

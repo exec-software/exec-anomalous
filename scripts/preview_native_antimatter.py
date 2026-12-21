@@ -11,6 +11,7 @@ With --inference, Ctrl+Enter posts and asks the pinned Qwen3 model on this Linux
 With --stream, see the reply as it arrives and press Esc to stop it.
 With --session, also use Ctrl+N to create a chat and F3 to rename one.
 With --history, use F7 and F8 to move between 25 independent pages.
+With --threads, use F9 to continue a local chat on a fresh page.
 """
 
 import argparse
@@ -42,12 +43,14 @@ packages = {
 open_session, close_session = 0xfffffffe, 0xffffffff
 load, save, edit_draft, compose_message, compose_turn, assistant_reply = 5, 6, 7, 8, 9, 10
 compose_stream, assistant_stream = 11, 12
-renew_session, manage_chat, history_chat = 13, 14, 15
+renew_session, manage_chat, history_chat, thread_chat = 13, 14, 15, 16
+thread_continued = 9
+page_methods = (history_chat, thread_chat)
 history_pages = 25
 page_steps = {7: -1, 8: 1}
-management_methods = (manage_chat, history_chat)
+management_methods = (manage_chat, *page_methods)
 model_methods = {compose_turn: assistant_reply, compose_stream: assistant_stream,
-                 manage_chat: assistant_stream, history_chat: assistant_stream}
+                 manage_chat: assistant_stream, history_chat: assistant_stream, thread_chat: assistant_stream}
 keyboard_methods = (edit_draft, compose_message, *model_methods)
 frame_limit = 8  # Per allowance, including renewal or close.
 maximum_renewals = 65_535
@@ -97,7 +100,8 @@ def checked_file(path, size):
     return data
 
 
-def check_boot(image, editing=False, chat=False, inference=False, stream=False, managing=False, history=False):
+def check_boot(image, editing=False, chat=False, inference=False, stream=False, managing=False,
+               history=False, threads=False):
     # Use the same manifest offsets and FNV-1a checks as Threshold. A fresh
     # build can relink the kernel without changing the pinned Matrix editions.
     def check_sum(data, expected):
@@ -124,6 +128,10 @@ def check_boot(image, editing=False, chat=False, inference=False, stream=False, 
     )), "Expected the opt-in image from 'cargo xtask build-native-renderer-baseline'.")
     if editing:
         require(b"F2  Edit draft" in kernel, "Rebuild the baseline image to enable --edit.")
+    if threads:
+        require(b"F9  Continue" in kernel and b".thread_continued" in kernel,
+                "Rebuild the baseline image to enable --threads.")
+        history = True
     if history:
         require(b"F7 Prev   F8 Next" in kernel and b"ANMCHS01" in kernel,
                 "Rebuild the baseline image to enable --history.")
@@ -148,7 +156,7 @@ def prepare(args, work):
     image = checked_file(args.image, 16 * 1024 * 1024)
     check_boot(image, getattr(args, "edit", False), getattr(args, "chat", False),
                getattr(args, "inference", False), getattr(args, "stream", False),
-               getattr(args, "session", False), getattr(args, "history", False))
+               getattr(args, "session", False), getattr(args, "history", False), getattr(args, "threads", False))
     if not getattr(args, "self_test", False) and any(
             getattr(args, mode, False) for mode in ("edit", "chat", "inference", "stream")):
         require(b".session_renewed" in image, "Rebuild the baseline image for continuous editing.")
@@ -241,7 +249,84 @@ def keyboard_change(previous, reply, method):
     return "post"
 
 
-def model_context(previous, posted, provider):
+def linked_prefix(row, page):
+    """Only the numbered prefix on its recorded destination can be context."""
+    link = row.get("anomalousContinuation")
+    if (page is None or row["id"] != "anomalous-chat-1" or not isinstance(link, dict)
+            or link.keys() != {"page", "threadId", "revision", "destination"}
+            or any(type(link[key]) is not int for key in ("page", "destination", "revision"))
+            or not (1 <= link["page"] < link["destination"] == page + 1 <= history_pages)
+            or not 0 < link["revision"] <= 9_007_199_254_740_990
+            or not isinstance(link["threadId"], str)
+            or not 1 <= len(link["threadId"].encode()) <= 256
+            or any(ord(c) < 32 for c in link["threadId"])):
+        return 0
+    count = 0
+    for message in row["messages"][:15]:
+        if not isinstance(message, dict) or message.get("id") != f"anomalous-context-{count + 1}":
+            break
+        count += 1
+    return count
+
+
+def recent_messages(row, revision, page, count, remaining):
+    """Stop at the first gap, foreign record, or exhausted budget."""
+    prefix = linked_prefix(row, page)
+    context = []
+    messages = row["messages"]
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if (len(context) >= count or not isinstance(message, dict)
+                or message.keys() != {"role", "content", "id"}):
+            break
+        identifier, content = message["id"], message["content"]
+        if index >= prefix:
+            if not isinstance(identifier, str) or not identifier.startswith("anomalous-local-"):
+                break
+            suffix = identifier[len("anomalous-local-"):]
+            if (not suffix.isascii() or not suffix.isdecimal() or len(suffix) > 16
+                    or not 0 < int(suffix) <= revision or (page is not None and suffix[0] == "0")):
+                break
+            revision = int(suffix) - 1
+        if message["role"] not in ("user", "assistant") or not isinstance(content, str):
+            break
+        if page is not None and (not content.strip() or any(
+                (ord(c) < 32 and c not in "\n\t") or 127 <= ord(c) <= 159 for c in content)):
+            break
+        remaining -= len(content.encode())
+        if remaining < 0:
+            break
+        context.append({"role": message["role"], "content": content})
+    return context[::-1]
+
+
+def continued(previous, thread, source, target):
+    """Predict a complete fresh document using only the selected chat."""
+    require(type(target) is int and 0 <= source < target < history_pages
+            and type(previous["revision"]) is int and 0 < previous["revision"] <= 9_007_199_254_740_990,
+            "Invalid continuation range.")
+    row = next((r for r in previous["threads"] if r["id"] == thread), None)
+    require(row and "workspaceBinding" not in row and "directory" not in row,
+            "Ineligible continuation source.")
+    draft = previous["drafts"].get(thread, {"text": ""})
+    require(isinstance(draft, dict) and draft.keys() <= {"text", "attachments"}
+            and isinstance(draft.get("text"), str) and draft.get("attachments", []) == [],
+            "Cannot continue a rich draft.")
+    messages = recent_messages(row, previous["revision"], source, 15, 3072)
+    require(messages, "Missing local context.")
+    result = created(empty)
+    child = result["threads"][0]
+    child.update(title=row["title"], anomalousContinuation={
+        "threadId": thread, "page": source + 1, "revision": previous["revision"],
+        "destination": target + 1,
+    }, messages=[dict(message, id=f"anomalous-context-{i}")
+                 for i, message in enumerate(messages, 1)])
+    if draft["text"]:
+        result["drafts"][child["id"]] = {"text": draft["text"], "attachments": []}
+    return result
+
+
+def model_context(previous, posted, provider, *, page=None):
     """Take a contiguous tail of plain local messages from the posted thread."""
     thread = posted["activeThreadId"]
     row = next((r for r in posted["threads"] if r["id"] == thread), None)
@@ -250,28 +335,9 @@ def model_context(previous, posted, provider):
     require(isinstance(text, str) and 0 < len(text) <= 1024 and text == text.strip()
             and text.isascii() and text.isprintable()
             and posted == appended(previous, thread, "user", text), "Unverified user turn.")
-    context = []
-    remaining = provider.max_prompt_bytes
-    upper = posted["revision"] + 1
-    for message in reversed(row["messages"]):
-        if (len(context) >= provider.max_messages or not isinstance(message, dict)
-                or message.keys() != {"role", "content", "id"}):
-            break
-        identifier, content = message["id"], message["content"]
-        if not isinstance(identifier, str) or not identifier.startswith("anomalous-local-"):
-            break
-        suffix = identifier[len("anomalous-local-"):]
-        if (not suffix.isascii() or not suffix.isdecimal() or len(suffix) > 16
-                or not 0 < int(suffix) < upper or message["role"] not in ("user", "assistant")
-                or not isinstance(content, str)):
-            break
-        remaining -= len(content.encode())
-        if remaining < 0:
-            break
-        upper = int(suffix)
-        context.append({"role": message["role"], "content": content})
+    context = recent_messages(row, posted["revision"], page, provider.max_messages, provider.max_prompt_bytes)
     require(context, "The new message did not fit the local model.")
-    return context[::-1]
+    return context
 
 
 def exact(stream, length):
@@ -368,7 +434,11 @@ class session:
         self.keyboard_method = edit_draft
         self.page = 0
         self.page_digests = {}
+        self.empty_pages = set()
+        self.current_reply = None
+        self.continued = False
         self.test_moves = []
+        self.test_continuations = []
         self.provider = None
         self.preview_updates = 0
         self.evidence = evidence
@@ -402,20 +472,40 @@ class session:
         header = exact(self.bridge, 24)
         magic, version, size, status, length, number = struct.unpack("<8sHHHHQ", header)
         expected = {open_session: 4, renew_session: 4, close_session: 5}.get(method, 0)
-        moving = method == self.keyboard_method == history_chat and status in page_steps
-        if moving:
+        moving = method == self.keyboard_method and method in page_methods and status in page_steps
+        continuing = method == self.keyboard_method == thread_chat and status == thread_continued
+        if moving or continuing:
             expected = status
         if (method in keyboard_methods and status in (1, 3)) or (method in model_methods.values() and status == 3):
             expected = status  # Unavailable input and rejected edits are bodyless.
         require((magic, version, size, status, number) ==
                 (b"ANMRS001", 5, length + 24, expected, self.request_id)
-                and (0 < length <= 16_384 if moving or expected == 0 else length == 0),
+                and (0 < length <= 16_384 if moving or continuing or expected == 0 else length == 0),
                 f"Invalid or refused v5 reply to method {method} (status {status}).")
         if method in keyboard_methods and status == 1:
+            self.continued = False
             return None
         reply = exact(self.bridge, length)
-        if reply and self.keyboard_method == history_chat:
+        if reply and self.keyboard_method in page_methods:
             target = self.page + (page_steps[status] if moving else 0)
+            if continuing:
+                # F9 can create a segment, never post or invoke the model.
+                require(self.current_reply, "Missing continuation source.")
+                previous = json.loads(self.current_reply)["result"]
+                result = json.loads(reply)
+                state = result.get("result") if isinstance(result, dict) else None
+                rows = state.get("threads") if isinstance(state, dict) else None
+                require(isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict),
+                        "Invalid continuation document.")
+                link = rows[0].get("anomalousContinuation")
+                require(isinstance(link, dict) and type(link.get("destination")) is int
+                        and isinstance(link.get("threadId"), str), "Invalid continuation destination.")
+                target = link["destination"] - 1
+                predicted = continued(previous, link["threadId"], self.page, target)
+                require((target not in self.page_digests or target in self.empty_pages)
+                        and json.dumps(result, sort_keys=True) ==
+                        json.dumps({"ok": True, "result": predicted}, sort_keys=True),
+                        "Unexpected continuation publication.")
             require(0 <= target < history_pages, "History page out of range.")
             digest = sha256(reply).digest()
             if moving or method == load:
@@ -430,8 +520,15 @@ class session:
                         "Unexpected history page or changed conversation data.")
             # Only fingerprints of other pages survive a switch. Page-local
             # revisions and thread identifiers can legitimately overlap.
+            if self.keyboard_method == thread_chat:
+                self.current_reply = reply
+                if (moving or method == load) and state == empty:
+                    self.empty_pages.add(target)
+                else:
+                    self.empty_pages.discard(target)
             self.page_digests[target] = digest
             self.page = target
+        self.continued = continuing
         return reply
 
     def exchange(self, method, body=b""):
@@ -473,7 +570,7 @@ class session:
                     "There are no chats with editable drafts.")
             # A history profile may have populated secondary pages while
             # its primary document is still absent. Never seed such a disk.
-            require(state["revision"] > 0 or (self.keyboard_method == history_chat and state == empty),
+            require(state["revision"] > 0 or (self.keyboard_method in page_methods and state == empty),
                     "Refusing to seed a nonblank disk.")
             return reply
         require(state == empty, "Expected an empty guest volume.")
@@ -539,7 +636,8 @@ class session:
     def complete_turn(self, previous, reply):
         """Dispatch once after publication. Never replay on failure or cold open."""
         posted = json.loads(reply)["result"]
-        messages = model_context(previous, posted, self.provider)
+        messages = model_context(previous, posted, self.provider,
+                                 page=self.page if self.keyboard_method == thread_chat else None)
         if self.keyboard_method in (compose_stream, *management_methods):
             self.send(assistant_stream)
             timeout = self.bridge.gettimeout()
@@ -596,9 +694,11 @@ class session:
             print("Esc stops a streaming reply. Your posted message remains saved.", flush=True)
         if self.keyboard_method in management_methods:
             print("Ctrl+N creates a chat. F3 renames it. Ctrl+A selects all text.", flush=True)
-        if self.keyboard_method == history_chat:
+        if self.keyboard_method in page_methods:
             print("F7/F8 switch history pages. Each opens independently. Every boot starts on page 1.",
                   flush=True)
+        if self.keyboard_method == thread_chat:
+            print("F9 continues the selected chat on the next unused page. The original stays saved.", flush=True)
         while self.reserve_input():
             if self.remaining == frame_limit:
                 # The guest is idle after a successful renewal. Keep only
@@ -611,6 +711,8 @@ class session:
             reply = self.receive(self.keyboard_method)
             if self.page != page:
                 current = reply
+                if self.continued:
+                    print(f"Continued chat from page {page + 1}.", flush=True)
                 print(f"History page {self.page + 1} of {history_pages}.", flush=True)
                 continue
             if reply is None:
@@ -618,7 +720,7 @@ class session:
                 require(process.wait() == 0, "The editor exited unexpectedly.")
                 return None
             if not reply:
-                if self.keyboard_method == history_chat:
+                if self.keyboard_method in page_methods:
                     print("The guest kept the previous save. See the window for details.", flush=True)
                     continue
                 print("Update refused. Edit and retry, or press Esc to discard." if
@@ -693,7 +795,7 @@ class session:
             nonlocal expected
             arm()
             key(chord)
-            page = self.receive(history_chat)
+            page = self.receive(self.keyboard_method)
             require(page and self.page == target, "History navigation failed.")
             expected = json.loads(page)
             self.test_moves.append((requests.pop()[0], target))
@@ -732,6 +834,45 @@ class session:
                         == ("create" if title is None else "rename"), "Unexpected management action.")
                 expected["result"] = after
                 require(json.loads(saved) == expected, "Conversation management changed unrelated state.")
+
+            if self.keyboard_method == thread_chat:
+                def keys_for(text):
+                    return "f2 " + " ".join("spc" if c == " " else c for c in text)
+
+                def ask(frame, keys, text):
+                    nonlocal expected
+                    previous = expected["result"]
+                    posted = commit(frame, keys, previous["activeThreadId"], text, post=True)
+                    saved = self.complete_turn(previous, posted)
+                    requests.append((self.request_id, assistant_stream))
+                    expected = json.loads(saved)
+                    last = expected["result"]["threads"][0]["messages"][-1]
+                    require(self.preview_updates and last["role"] == "assistant"
+                            and "paris" in last["content"].lower(), "Unexpected model answer.")
+                    return saved
+
+                question = "name the capital of france"
+                ask(first, keys_for(question), question)
+                follow_up = "what city did you just name"
+                home = commit(arm(), keys_for(follow_up), "welcome", follow_up)
+                move("f8", 1)
+                manage(arm())
+                other = commit(arm(), "f2 w o r k", "anomalous-chat-1", "work")
+                require(move("f7", 0) == home, "Source changed before continuation.")
+                arm()
+                key("f9")
+                saved = self.receive(thread_chat)
+                require(self.continued and self.page == 2 and saved
+                        and json.loads(saved) == {"ok": True, "result": continued(
+                            expected["result"], "welcome", 0, 2)}, "Unexpected continuation.")
+                self.test_continuations.append((self.request_id, 0, 2))
+                expected = json.loads(saved)
+                answer = ask(arm(), "f2", follow_up)
+                require(move("f7", 1) == other and move("f8", 2) == answer
+                        and move("f7", 1) == other and move("f7", 0) == home
+                        and self.exchange(load) == home, "A continuation changed another page.")
+                history.update(self.page_digests)
+                return home, requests
 
             if history is not None:
                 home = commit(first, "f2 k e e p", "welcome", "keep")
@@ -837,25 +978,33 @@ class session:
         return saved, requests
 
 
-def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft, renewals=0, moves=()):
+def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft, renewals=0, moves=(),
+                    continuations=()):
     rows = [json.loads(line) for line in log.read_bytes().splitlines()
             if line.startswith(b'{"schema":1,"event":"kernel.native_setup_bridge_test.')]
     end = rows[-1] if rows else {}
     loads = 1 + seeded + bool(edits or moves) + len(moves)
     saves = int(seeded) + len(edits)
+    continued_ids = {number for number, _, _ in continuations}
+    events = [(r["request_id"], r["source"], r["page"]) for r in rows
+              if r["event"].endswith(".thread_continued") and r["verified"]]
+    require(events == list(continuations), "Continuation targets differed.")
     secondary = 0
-    if moves:
+    if moves or continuations:
         selected = [(r["request_id"], r["page"]) for r in rows
                     if r["event"].endswith(".history_page") and r["verified"]]
         steps = [(r["request_id"], r["reply_status"]) for r in rows
-                 if r["event"].endswith(".passed") and r["method"] == history_chat
+                 if r["event"].endswith(".passed") and r["method"] == keyboard_method
                  and r["program_tasks"] == 2 and r["reply_publications"] == 1]
-        pages = [0] + [page for _, page in moves]
-        require(selected == moves and steps == [(number, 7 if target < pages[i] else 8)
-                                                 for i, (number, target) in enumerate(moves)],
-                "History page read or publication differed.")
-        secondary = sum(next((page for move, page in reversed(moves) if move < number), 0) != 0
-                        for number, _ in edits)
+        timeline = sorted([*moves, *((number, page) for number, _, page in continuations)])
+
+        def page_at(number):
+            return next((page for move, page in reversed(timeline) if move <= number), 0)
+
+        require(selected == list(moves) and steps == [
+            (number, 7 if target < page_at(number - 1) else 8) for number, target in moves
+        ], "History page read or publication differed.")
+        secondary = sum(page_at(number) != 0 for number, _ in edits)
     cancelled = keyboard_method == compose_stream and bool(edits) and not seeded
     if cancelled:
         refusals = [r for r in rows if r["event"].endswith(".passed") and r["reply_status"] != 0]
@@ -877,7 +1026,7 @@ def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft, renewals=
     if edits or moves:
         accepted = [row for row in rows if row["event"].endswith(".passed")
                     and row["method"] in (*keyboard_methods, *model_methods.values())
-                    and row["reply_status"] == 0
+                    and row["reply_status"] == (thread_continued if row["request_id"] in continued_ids else 0)
                     and row["program_tasks"] == 4 and row["reply_publications"] == 1
                     and row["resources_restored"] and row["authority_revoked"]]
         committed = [row for row in rows if row["event"].endswith(".conversation_commit")
@@ -960,7 +1109,10 @@ def run(args, work, volume, pristine, evidence=None, previous=None, *, cancel_st
         guest = session(bridge, stack.enter_context(control.makefile("rwb")), work, evidence)
         if getattr(args, "chat", False):
             guest.keyboard_method = compose_message
-        if getattr(args, "session", False) or getattr(args, "history", False):
+        if getattr(args, "threads", False):
+            guest.keyboard_method = thread_chat
+            guest.provider = args.provider
+        elif getattr(args, "session", False) or getattr(args, "history", False):
             guest.keyboard_method = history_chat if getattr(args, "history", False) else manage_chat
             guest.provider = args.provider
         elif getattr(args, "inference", False) or getattr(args, "stream", False):
@@ -987,7 +1139,7 @@ def run(args, work, volume, pristine, evidence=None, previous=None, *, cancel_st
         frame = guest.navigate() if pristine and guest.keyboard_method not in model_methods else guest.frame()
         guest.close(process)
         terminal = verify_shutdown(work / "boot.log", pristine, edits, guest.keyboard_method,
-                                   guest.renewals, guest.test_moves)
+                                   guest.renewals, guest.test_moves, guest.test_continuations)
         if evidence is not None:
             evidence["boots"].append(terminal)
             if not pristine:
@@ -1038,14 +1190,16 @@ def main():
                           help="stream replies, create chats with Ctrl+N and rename them with F3")
     keyboard.add_argument("--history", action="store_true",
                           help="include session controls and switch independent history pages with F7 and F8")
+    keyboard.add_argument("--threads", action="store_true",
+                          help="include history controls and continue a chat on a fresh page with F9")
     parser.add_argument("--runtime", type=Path, metavar="DIR", help="pinned llama-server runtime")
     parser.add_argument("--model", type=Path, metavar="FILE", help="pinned Qwen3-0.6B Q8_0 GGUF")
     parser.add_argument("--receipt", type=Path, metavar="FILE",
                         help="write a new JSON comparison record for --self-test only")
     args = parser.parse_args()
-    inference = args.inference or args.stream or args.session or args.history
+    inference = args.inference or args.stream or args.session or args.history or args.threads
     if inference != bool(args.runtime) or inference != bool(args.model):
-        parser.error("supply --runtime and --model together with --inference, --stream, --session or --history")
+        parser.error("supply --runtime and --model together with --inference, --stream, --session, --history or --threads")
     if args.receipt and (args.edit or args.chat or inference):
         parser.error("--receipt is for the read-only comparison only")
     if args.receipt and not args.self_test:
@@ -1068,9 +1222,9 @@ def main():
         print("Opening an encrypted profile using Secret Service." if args.profile else
               "Preparing a temporary encrypted disk.", flush=True)
         with encrypted_volume(profile / "conversations.luks", persistent=bool(args.profile),
-                              history=args.history) as volume:
+                              history=args.history or args.threads) as volume:
             before = volume.initial
-            history = {} if args.history and args.self_test else None
+            history = {} if (args.history or args.threads) and args.self_test else None
             first = run(args, work, volume, before == volume.seed, evidence, history=history)
             if (args.edit or args.chat or inference) and not args.self_test:
                 volume.read()  # Validate all guards after the interactive guest closes.
@@ -1085,7 +1239,10 @@ def main():
                         "Cold reopening changed the reply, the first frame or the disk.")
                 if args.receipt:
                     write_receipt(args.receipt, work, args.kvm, evidence, after)
-                if args.history:
+                if args.threads:
+                    print("Passed continuation across an occupied page, draft and context recovery, "
+                          "a related model turn and exact encrypted cold reopen.")
+                elif args.history:
                     print("Passed independent history pages, overlapping chat IDs, draft isolation, "
                           "streaming and exact encrypted cold reopen.")
                 elif args.session:

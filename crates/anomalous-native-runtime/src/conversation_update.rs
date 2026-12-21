@@ -632,6 +632,9 @@ struct writer<'a> {
 }
 
 impl writer<'_> {
+    // The baseline guest shares this bounds check across many short JSON
+    // literals so the kernel and embedded vessel fit Threshold's staging area.
+    #[cfg_attr(feature = "native_renderer_baseline", inline(never))]
     fn append(&mut self, bytes: &[u8]) -> result<()> {
         let end = self.used + bytes.len();
         self.output

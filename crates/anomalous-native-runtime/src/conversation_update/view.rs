@@ -9,6 +9,7 @@ use super::{
 use core::str;
 
 mod change;
+mod continuation;
 mod message;
 
 pub const maximum_title_bytes: usize = 64;

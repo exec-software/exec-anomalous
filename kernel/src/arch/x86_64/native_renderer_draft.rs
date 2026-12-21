@@ -33,6 +33,8 @@ pub(super) enum mode {
     exhausted,
     refused,
     page_failed,
+    continuing,
+    continuation_failed,
 }
 
 impl mode {
@@ -47,6 +49,7 @@ impl mode {
                 | Self::no_reply
                 | Self::refused
                 | Self::page_failed
+                | Self::continuation_failed
         )
     }
 
