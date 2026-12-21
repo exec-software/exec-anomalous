@@ -51,6 +51,13 @@ pub const compose_turn: u32 = 9;
 /// Plain UTF-8 completion, or an empty body to report a failed model call.
 pub const assistant_reply: u32 = 10;
 pub const maximum_assistant_bytes: usize = 2048;
+/// Arm a keyboard post that authorizes only the streaming reply route.
+pub const compose_stream: u32 = 11;
+/// Bodyless request for one bounded, acknowledged sequence of preview records.
+pub const assistant_stream: u32 = 12;
+
+#[cfg(feature = "native_renderer_baseline")]
+pub mod stream;
 /// Negotiate repeated requests as the first frame on the bridge.
 pub const open_session: u32 = 0xffff_fffe;
 /// End a negotiated session after acknowledging this request.
@@ -310,6 +317,14 @@ pub enum session_action {
     assistant_reply {
         id: u64,
     },
+    #[cfg(feature = "native_renderer_baseline")]
+    compose_stream {
+        id: u64,
+    },
+    #[cfg(feature = "native_renderer_baseline")]
+    assistant_stream {
+        id: u64,
+    },
     reply {
         id: u64,
         status: status,
@@ -471,6 +486,10 @@ impl session {
             compose_turn if self.is_v5() => session_action::compose_turn { id },
             #[cfg(feature = "native_renderer_baseline")]
             assistant_reply if self.is_v5() => session_action::assistant_reply { id },
+            #[cfg(feature = "native_renderer_baseline")]
+            compose_stream if self.is_v5() => session_action::compose_stream { id },
+            #[cfg(feature = "native_renderer_baseline")]
+            assistant_stream if self.is_v5() => session_action::assistant_stream { id },
             close_session => {
                 self.remaining = 0;
                 session_action::reply {
@@ -673,7 +692,7 @@ mod tests {
     #[test]
     fn only_a_fresh_bodyless_v5_request_can_wait_for_the_keyboard() {
         let opening = request::try_new(1, open_session).unwrap();
-        for method in [edit_draft, compose_message, compose_turn] {
+        for method in [edit_draft, compose_message, compose_turn, compose_stream] {
             let edit = request::try_new(2, method).unwrap();
             let mut baseline = session::open_baseline(opening).unwrap();
             let mut legacy = session::open_persistence(opening).unwrap();
@@ -706,8 +725,10 @@ mod tests {
                     session_action::edit_draft { id: 2 }
                 } else if method == compose_message {
                     session_action::compose_message { id: 2 }
-                } else {
+                } else if method == compose_turn {
                     session_action::compose_turn { id: 2 }
+                } else {
+                    session_action::compose_stream { id: 2 }
                 })
             );
             assert_eq!(

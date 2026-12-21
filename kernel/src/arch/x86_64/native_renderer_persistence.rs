@@ -101,6 +101,57 @@ impl proposal {
         }
     }
 
+    /// Keep the existing eight-frame session budget. One bodyless method
+    /// owns this bounded subexchange, with no live task or storage grant.
+    #[cfg(feature = "native_renderer_baseline_test")]
+    pub(super) fn receive_stream(
+        &mut self,
+        bridge: &mut serial_port,
+        window: &mut window::presenter,
+        id: u64,
+    ) -> bool {
+        use renderer_bridge::stream::{action, outcome, receiver, record_bytes};
+        let mut turn = receiver::new(id);
+        let mut record = [0; record_bytes];
+        let mut status = if window.stream_cancelled() {
+            outcome::cancelled
+        } else {
+            outcome::continuing
+        };
+        loop {
+            bridge
+                .send_raw(&turn.acknowledgement(status))
+                .unwrap_or_else(|error| fail(error));
+            if status != outcome::continuing {
+                return status == outcome::finished;
+            }
+            bridge
+                .receive_progress(&mut record, || window.poll())
+                .unwrap_or_else(|error| fail(error));
+            // Also service Esc when the peer sends records back to back.
+            window.poll();
+            let cancelled = window.stream_cancelled();
+            status = match turn.accept(&record, cancelled) {
+                action::progress(chunk) if chunk.is_empty() || window.preview_chunk(chunk) => {
+                    outcome::continuing
+                }
+                action::finish => {
+                    let output = &mut self.frame[request_bytes..];
+                    if let Some(length) = window.finish_stream(output) {
+                        self.length = request_bytes + length;
+                        outcome::finished
+                    } else {
+                        scrub(output);
+                        outcome::refused
+                    }
+                }
+                _ if cancelled => outcome::cancelled,
+                _ => outcome::refused,
+            };
+            scrub(&mut record);
+        }
+    }
+
     pub(super) fn bytes(&self) -> &[u8] {
         &self.frame[request_bytes..self.length]
     }

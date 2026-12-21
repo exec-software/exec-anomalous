@@ -929,6 +929,8 @@ impl controller {
             renderer_bridge::edit_draft
             | renderer_bridge::compose_message
             | renderer_bridge::compose_turn
+            | renderer_bridge::compose_stream
+            | renderer_bridge::assistant_stream
             | renderer_bridge::assistant_reply => route::save,
             _ => route::setup,
         };
@@ -993,11 +995,21 @@ impl controller {
             renderer_bridge::edit_draft
                 | renderer_bridge::compose_message
                 | renderer_bridge::compose_turn
+                | renderer_bridge::compose_stream
         );
         #[cfg(feature = "native_renderer_baseline_test")]
         let can_run = can_run
-            && ((!keyboard && method != renderer_bridge::assistant_reply)
-                || self.context.proposal.local_update(&mut self.window, method));
+            && match method {
+                renderer_bridge::assistant_stream => {
+                    self.context
+                        .proposal
+                        .receive_stream(bridge, &mut self.window, id)
+                }
+                _ if keyboard || method == renderer_bridge::assistant_reply => {
+                    self.context.proposal.local_update(&mut self.window, method)
+                }
+                _ => true,
+            };
         // A terminal keyboard failure cannot be fixed by another request.
         // Distinguish it from an editable refusal without returning text.
         #[cfg(feature = "native_renderer_baseline_test")]
@@ -1382,8 +1394,11 @@ fn run_session(
         #[cfg(feature = "native_renderer_baseline_test")]
         let completing = {
             let expected = expected_reply.take();
-            let matches =
-                matches!(action, session_action::assistant_reply { id } if Some(id) == expected);
+            let matches = match action {
+                session_action::assistant_reply { id } => expected == Some((id, false)),
+                session_action::assistant_stream { id } => expected == Some((id, true)),
+                _ => false,
+            };
             if expected.is_some() && !matches {
                 controller.window.reply_failed();
             }
@@ -1465,10 +1480,14 @@ fn run_session(
                 }
             }
             #[cfg(feature = "native_renderer_baseline_test")]
-            session_action::compose_turn { id } => {
+            session_action::compose_turn { id } | session_action::compose_stream { id } => {
                 save_requests += 1;
                 exchange {
-                    method: renderer_bridge::compose_turn,
+                    method: if matches!(action, session_action::compose_stream { .. }) {
+                        renderer_bridge::compose_stream
+                    } else {
+                        renderer_bridge::compose_turn
+                    },
                     id,
                     // Keep room for a reply and orderly close before arming.
                     status: if session.remaining() >= 2 && id <= u64::MAX - 2 {
@@ -1479,10 +1498,14 @@ fn run_session(
                 }
             }
             #[cfg(feature = "native_renderer_baseline_test")]
-            session_action::assistant_reply { id } => {
+            session_action::assistant_reply { id } | session_action::assistant_stream { id } => {
                 save_requests += 1;
                 exchange {
-                    method: renderer_bridge::assistant_reply,
+                    method: if matches!(action, session_action::assistant_stream { .. }) {
+                        renderer_bridge::assistant_stream
+                    } else {
+                        renderer_bridge::assistant_reply
+                    },
                     id,
                     status: if completing {
                         wire_status::ok
@@ -1529,9 +1552,12 @@ fn run_session(
             renderer_bridge::edit_draft
                 | renderer_bridge::compose_message
                 | renderer_bridge::compose_turn
+                | renderer_bridge::compose_stream
         );
         #[cfg(feature = "native_renderer_baseline_test")]
-        let inference = request.method == renderer_bridge::compose_turn;
+        let streaming = request.method == renderer_bridge::compose_stream;
+        #[cfg(feature = "native_renderer_baseline_test")]
+        let inference = streaming || request.method == renderer_bridge::compose_turn;
         let status = controller.exchange(bridge, serial, request, true);
         #[cfg(feature = "native_renderer_baseline_test")]
         if draft && status == wire_status::service_failure {
@@ -1539,7 +1565,7 @@ fn run_session(
                 .window
                 .edit_refused(session.remaining() > 1 + usize::from(inference));
         } else if inference && status == wire_status::ok && controller.window.waiting() {
-            expected_reply = id.checked_add(1);
+            expected_reply = id.checked_add(1).map(|next| (next, streaming));
         } else if completing && status != wire_status::ok {
             controller.window.reply_failed();
         }

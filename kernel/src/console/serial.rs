@@ -36,6 +36,17 @@ impl serial_port {
         self.receive_frame(destination, true, idle)
     }
 
+    /// Model progress has a finite transfer budget even before byte zero.
+    /// Poll the keyboard while waiting for the next fixed-width record.
+    #[cfg(all(feature = "native_renderer_baseline_test", not(test)))]
+    pub(crate) fn receive_progress(
+        &mut self,
+        destination: &mut [u8],
+        poll: impl FnMut(),
+    ) -> Result<(), &'static str> {
+        self.receive_frame(destination, false, poll)
+    }
+
     #[cfg(feature = "native_setup_bridge_test")]
     fn receive_frame(
         &mut self,
@@ -58,9 +69,11 @@ impl serial_port {
                     *byte = self.read_register(0);
                     break;
                 }
-                if interactive && index == 0 && budget.is_multiple_of(256) {
+                if index == 0 && budget.is_multiple_of(256) {
                     idle();
-                    budget = 25_000_000;
+                    if interactive {
+                        budget = 25_000_000;
+                    }
                 }
                 core::hint::spin_loop();
             }

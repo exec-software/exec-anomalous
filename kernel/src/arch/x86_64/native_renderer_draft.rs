@@ -1,4 +1,5 @@
-//! One private single-line draft. The bootstrap keyboard and bitmap font can
+//! Reuse the scrubbed draft buffer for a pending UTF-8 assistant reply.
+//! The bootstrap keyboard and bitmap font can
 //! represent printable US ASCII. Leave all other saved text intact and refuse
 //! to edit it instead of replacing characters with the display fallback.
 use crate::input::key_event;
@@ -19,6 +20,8 @@ pub(super) enum mode {
     posting,
     posted,
     waiting,
+    stopping,
+    cancelled,
     replying,
     answered,
     no_reply,
@@ -52,6 +55,7 @@ pub(super) struct editor {
     pub(super) selected: bool,
     pub(super) chat: bool,
     pub(super) inference: bool,
+    pub(super) streaming: bool,
     pub(super) draft_only: bool,
 }
 
@@ -65,6 +69,7 @@ impl editor {
             selected: false,
             chat: false,
             inference: false,
+            streaming: false,
             draft_only: false,
         }
     }
@@ -96,6 +101,7 @@ impl editor {
     // exposed to the ASCII cursor or draft-editing operations.
     pub(super) fn stage_reply(&mut self, bytes: &[u8]) -> bool {
         if self.mode != mode::waiting
+            || self.streaming
             || bytes.is_empty()
             || bytes.len() > self.bytes.len()
             || core::str::from_utf8(bytes).is_err()
@@ -106,6 +112,24 @@ impl editor {
         self.used = bytes.len();
         self.mode = mode::replying;
         true
+    }
+
+    pub(super) fn append_preview(&mut self, chunk: &str) -> bool {
+        if self.mode != mode::waiting
+            || !self.streaming
+            || chunk.is_empty()
+            || chunk.len() > self.bytes.len() - self.used
+        {
+            return false;
+        }
+        let end = self.used + chunk.len();
+        self.bytes[self.used..end].copy_from_slice(chunk.as_bytes());
+        self.used = end;
+        true
+    }
+
+    pub(super) fn preview(&self) -> Option<&str> {
+        (self.mode == mode::waiting && self.streaming && self.used > 0).then(|| self.text())
     }
 
     pub(super) fn text(&self) -> &str {
@@ -222,6 +246,27 @@ mod tests {
             edit.press(false, 0, false, Some(key_event::enter)),
             action::ignore
         ));
+    }
+
+    #[test]
+    fn preview_is_separate_from_both_keyboard_and_complete_reply_paths() {
+        let mut edit = editor::new();
+        edit.reset(mode::waiting);
+        assert!(!edit.append_preview("x"));
+        edit.streaming = true;
+        for _ in 0..(maximum_assistant_bytes / 2) {
+            assert!(edit.append_preview("é"));
+        }
+        assert!(!edit.append_preview("x"));
+        assert!(!edit.stage_reply(b"replacement"));
+        assert_eq!(edit.preview().unwrap().len(), maximum_assistant_bytes);
+        assert!(matches!(
+            edit.press(false, 0, false, Some(key_event::backspace)),
+            action::ignore
+        ));
+        edit.reset(mode::stopping);
+        assert!(edit.preview().is_none());
+        assert!(edit.bytes.iter().all(|&b| b == 0));
     }
 
     #[test]
