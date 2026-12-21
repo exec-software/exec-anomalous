@@ -124,8 +124,12 @@ pub const maximum_preference_state_bytes: usize = 4096;
 #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
 pub const maximum_preference_output_bytes: usize = 512;
 /// Per-execution instruction ceiling for the read-only conversation query.
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
 pub const maximum_conversation_steps: usize = 4096;
+/// Maximum complete reply from a conversation query.
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+pub const maximum_conversation_output_bytes: usize =
+    anomalous_native_runtime::renderer_bridge::maximum_extended_body_bytes;
 
 #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
 pub struct preference_state_request {
@@ -697,9 +701,9 @@ impl<'a> execution_workspace<'a> {
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         let sidebar = granted & authority::sidebar_state_read != 0;
         // Enforce profile bounds even when the caller chooses a generic entry.
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
         let conversation = granted & authority::conversation_state_read != 0;
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
         if conversation {
             if granted != (authority::console_write | authority::conversation_state_read) {
                 return Err(error::authority);
@@ -1172,7 +1176,10 @@ impl<'a> execution_workspace<'a> {
                                 feature = "native_sidebar_preferences"
                             ))]
                             sidebar,
-                            #[cfg(not(target_os = "none"))]
+                            #[cfg(any(
+                                not(target_os = "none"),
+                                feature = "native_conversation_preferences"
+                            ))]
                             conversation,
                         };
                         let handle = self.nildata.request(
@@ -2029,9 +2036,13 @@ pub fn execute_with_setup_completion<'a>(
     )
 }
 
-/// Execute an extended desktop or sidebar query, or a host conversation
-/// load. Conversation reads retain the ordinary array capacity.
-#[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+/// Execute an extended desktop, sidebar or conversation query.
+/// Conversation reads retain the ordinary array capacity.
+#[cfg(any(
+    not(target_os = "none"),
+    feature = "native_sidebar_preferences",
+    feature = "native_conversation_preferences"
+))]
 pub fn execute_with_extended_preference_state<'a>(
     admitted: &admitted_program<'a, '_>,
     budget: limits,
@@ -2040,9 +2051,10 @@ pub fn execute_with_extended_preference_state<'a>(
     provider: &mut impl preference_state_provider,
 ) -> execution {
     let extended_preference_arrays = match admitted.profile() {
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         preference_response::desktop::derivation_profile
         | preference_response::sidebar::derivation_profile => true,
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
         preference_response::conversation::derivation_profile => false,
         _ => {
             return execution {
@@ -2195,7 +2207,7 @@ fn read_preference_state(
     request: preference_state_request,
     text: &mut text_arena,
 ) -> Result<Option<text_span>, error> {
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
     let conversation = request.preference() == preference_kind::conversation;
     let mut bytes = [0; maximum_preference_state_bytes];
     let length = provider
@@ -2204,7 +2216,7 @@ fn read_preference_state(
     length
         .map(|length| {
             let raw = bytes.get(..length).ok_or(error::service)?;
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
             if conversation && core::str::from_utf8(raw).is_err() {
                 return Err(error::service);
             }

@@ -331,7 +331,7 @@ impl edition_syntax {
 
     const fn conversation_preference(self) -> bool {
         match self {
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
             Self::text_preference_response(_, preference_kind::conversation) => true,
             _ => false,
         }
@@ -2745,7 +2745,7 @@ impl<'a> validation_workspace<'a> {
             }
             self.preference_default_constant(operation::initialize_sidebar_default)?;
         }
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
         if syntax.conversation_preference()
             && self.plan.intent != preference_response::conversation::intent
         {
@@ -3302,7 +3302,7 @@ impl<'a> validation_workspace<'a> {
                     preference: preference_kind::sidebar,
                 }
             }
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
             [
                 "INTEROP_CALL",
                 "intrinsic",
@@ -5415,7 +5415,7 @@ const fn allowed_authority(profile: u32) -> u64 {
         preference_response::sidebar::derivation_profile => {
             authority::known | authority::sidebar_state_read
         }
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
         preference_response::conversation::derivation_profile => {
             authority::known | authority::conversation_state_read
         }

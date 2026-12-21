@@ -23,6 +23,10 @@ native_sidebar_preferences = [
     "native_desktop_preferences",
     "anomalous-program-manifest/native_sidebar_preferences",
 ]
+native_conversation_preferences = [
+    "native_desktop_preferences",
+    "anomalous-program-manifest/native_conversation_preferences",
+]
 
 [dependencies]
 anomalous-program-manifest.workspace = true

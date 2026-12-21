@@ -3,7 +3,7 @@
 use super::*;
 use anomalous_program_flow::{
     authority,
-    preference_response::{desktop, sidebar},
+    preference_response::{conversation, desktop, sidebar},
 };
 
 const binary: &str = "desktop-preferences-probe";
@@ -13,31 +13,107 @@ const arena_bytes: u64 = 320 * page;
 const stack_bytes: u64 = 256 * page;
 const header_bytes: usize = 40;
 
+// The shared build reserves the desktop package slot. Only the selected
+// profile determines which packages, instructions and replies are valid.
+#[derive(Clone, Copy, Debug)]
+enum variant {
+    desktop,
+    sidebar,
+    conversation,
+    shared_conversation,
+}
+
+impl variant {
+    fn kind(self) -> preference_kind {
+        match self {
+            Self::desktop => preference_kind::desktop,
+            Self::sidebar => preference_kind::sidebar,
+            Self::conversation | Self::shared_conversation => preference_kind::conversation,
+        }
+    }
+
+    fn maximum_image(self) -> usize {
+        match self {
+            Self::desktop => desktop::maximum_image_bytes,
+            Self::sidebar => sidebar::maximum_image_bytes,
+            Self::conversation | Self::shared_conversation => conversation::maximum_image_bytes,
+        }
+    }
+
+    fn reserved_image(self) -> usize {
+        match self {
+            Self::shared_conversation => desktop::maximum_image_bytes,
+            _ => self.maximum_image(),
+        }
+    }
+
+    fn budget(self) -> limits {
+        if self.kind() == preference_kind::conversation {
+            limits {
+                instructions: flow::maximum_conversation_steps,
+                output_bytes: flow::maximum_conversation_output_bytes,
+                ..limits::default()
+            }
+        } else {
+            limits {
+                output_bytes: flow::maximum_preference_output_bytes,
+                ..limits::default()
+            }
+        }
+    }
+
+    fn application_error(self, code: i64) -> bool {
+        matches!(
+            (self.kind(), code),
+            (preference_kind::sidebar, 42..=44) | (preference_kind::conversation, 42..=43)
+        )
+    }
+}
+
 pub(crate) struct probe {
     path: PathBuf,
-    kind: preference_kind,
+    build: variant,
 }
 
 impl probe {
     pub(crate) fn build(kind: preference_kind) -> Result<Self, String> {
-        let feature = match kind {
-            preference_kind::desktop => "probe",
-            preference_kind::sidebar => "sidebar-probe",
+        Self::build_variant(match kind {
+            preference_kind::desktop => variant::desktop,
+            preference_kind::sidebar => variant::sidebar,
+            preference_kind::conversation => variant::conversation,
             _ => return Err("no standalone probe for this preference".into()),
+        })
+    }
+
+    pub(crate) fn build_shared_conversation() -> Result<Self, String> {
+        Self::build_variant(variant::shared_conversation)
+    }
+
+    fn build_variant(build: variant) -> Result<Self, String> {
+        let feature = match build {
+            variant::desktop => "probe",
+            variant::sidebar => "sidebar-probe",
+            variant::conversation => "conversation-probe",
+            variant::shared_conversation => "conversation-shared-probe",
         };
         if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
             return Err("the freestanding probe transport needs an x86-64 Linux host".into());
         }
         let root = repository_root()?;
         elf_application_artifact::build_vessel(&root, binary, Some(feature), None)?;
-        let path = root.join("target/x86_64-unknown-none/release").join(binary);
+        // Cargo uses the same output name for every feature set. Retain the
+        // executable before another build can replace the one we inspected.
+        let output = root.join("build/preference-probes");
+        fs::create_dir_all(&output)
+            .map_err(|e| format!("create preference probe directory: {e}"))?;
+        let path = elf_application_artifact::retain_vessel(&root, &output, binary, feature)?;
         let bytes = fs::read(&path).map_err(|e| format!("read preference probe: {e}"))?;
         let rx = inspect(&parse_elf64(&bytes)?)?;
         println!(
-            "freestanding {kind:?} probe uses {rx} RX bytes ({} pages)",
+            "freestanding {build:?} probe uses {rx} RX bytes ({} pages)",
             rx.div_ceil(page)
         );
-        Ok(Self { path, kind })
+        Ok(Self { path, build })
     }
 }
 
@@ -83,7 +159,7 @@ struct receipt {
     workspaces: [u32; 3],
 }
 
-fn decode(kind: preference_kind, bytes: &[u8]) -> Result<receipt, String> {
+fn decode(build: variant, bytes: &[u8]) -> Result<receipt, String> {
     let (header, body) = bytes
         .split_at_checked(header_bytes)
         .ok_or("short preference probe report")?;
@@ -101,31 +177,27 @@ fn decode(kind: preference_kind, bytes: &[u8]) -> Result<receipt, String> {
         used,
         touched,
     ] = fields;
-    let maximum_image = match kind {
-        preference_kind::desktop => desktop::maximum_image_bytes,
-        preference_kind::sidebar => sidebar::maximum_image_bytes,
-        _ => return Err("unexpected preference probe kind".into()),
-    };
-    let reserved = (maximum_image as u64) + 2 * page + u64::from(validation) + u64::from(execution);
+    let budget = build.budget();
+    let reserved =
+        build.reserved_image() as u64 + 2 * page + u64::from(validation) + u64::from(execution);
     ensure(
         used as u64 == reserved
             && reserved <= arena_bytes
             && reads <= 1
-            && instructions <= flow::maximum_steps as u32
+            && instructions <= budget.instructions as u32
             && validation > 0
             && execution > 0
             && touched > 0
             && u64::from(touched) < stack_bytes
             && touched.is_multiple_of(8)
             && body.len() == length as usize
-            && body.len() <= flow::maximum_preference_output_bytes
+            && body.len() <= budget.output_bytes
             && match status {
                 0 => instructions != 0 && reads == 1 && writes == 1 && length != 0,
-                1 | 3 => instructions != 0 && reads == 1 && writes == 0 && length == 0,
                 // Fuel may expire after the complete body has been staged.
                 2 => reads <= instructions && writes <= reads && length == 0,
                 4..=6 => [instructions, line, reads, writes, length] == [0; 5],
-                42..=44 if kind == preference_kind::sidebar => {
+                code if matches!(code, 1 | 3) || build.application_error(i64::from(code)) => {
                     instructions != 0 && reads == 1 && writes == 0 && length == 0
                 }
                 _ => false,
@@ -171,7 +243,7 @@ impl probe {
         };
         let request = packet(image, length, state, budget, ceiling);
         let output = self.exchange(request, false)?;
-        decode(self.kind, &output)
+        decode(self.build, &output)
     }
 
     fn exchange(&self, request: Vec<u8>, malformed: bool) -> Result<Vec<u8>, String> {
@@ -209,7 +281,7 @@ impl probe {
             .stdout
             .take()
             .unwrap()
-            .take((header_bytes + flow::maximum_preference_output_bytes + 1) as u64)
+            .take((header_bytes + self.build.budget().output_bytes + 1) as u64)
             .read_to_end(&mut output)
             .map_err(|e| format!("read preference probe: {e}"))?;
         if malformed {
@@ -234,15 +306,11 @@ impl probe {
     }
 
     fn required(&self) -> u64 {
-        authority::console_write | self.kind.required_service()
+        authority::console_write | self.build.kind().required_service()
     }
 
     fn check_refusal(&self, image: &[u8], ceiling: u64, status: u32) -> Result<(), String> {
-        let budget = limits {
-            output_bytes: flow::maximum_preference_output_bytes,
-            ..limits::default()
-        };
-        let report = self.run(image, Ok(None), budget, ceiling)?;
+        let report = self.run(image, Ok(None), self.build.budget(), ceiling)?;
         ensure(
             report.effects == [status, 0, 0, 0, 0, 0],
             format!(
@@ -258,6 +326,23 @@ impl probe {
 
     pub(crate) fn invalid_image(&self, image: &[u8]) -> Result<(), String> {
         self.check_refusal(image, self.required(), 6)
+    }
+
+    pub(crate) fn check_framing(&self, image: &[u8]) -> Result<(), String> {
+        let absent =
+            |image: &[u8]| packet(image, u32::MAX, &[], self.build.budget(), self.required());
+        let mut trailing = absent(image);
+        trailing.push(0);
+        self.exchange(trailing, true)?;
+        let mut truncated = absent(image);
+        truncated.pop();
+        self.exchange(truncated, true)?;
+        self.exchange(absent(&[]), true)?;
+        // Supply the entire oversized payload so a short read cannot explain
+        // the refusal, even in a build with a larger physical reservation.
+        let oversized = vec![0; self.build.maximum_image() + 1];
+        self.exchange(absent(&oversized), true)?;
+        Ok(())
     }
 
     pub(crate) fn compare(
@@ -285,14 +370,14 @@ impl probe {
             self.exchange(request, true)?;
             println!(
                 "freestanding {:?} rejected the oversized snapshot at input",
-                self.kind
+                self.build
             );
             return Ok(());
         }
         let report = self.run(image, test.contents, test.budget, self.required())?;
         let status = match reference.outcome {
             Ok(0) => 0,
-            Ok(code @ 42..=44) if self.kind == preference_kind::sidebar => code as u32,
+            Ok(code) if self.build.application_error(code) => code as u32,
             Err(execution_error::output_limit) => 1,
             Err(execution_error::instruction_limit) => 2,
             Err(execution_error::service) => 3,
@@ -311,7 +396,7 @@ impl probe {
             report.effects == expected && report.body == test.expected.bytes(),
             format!(
                 "freestanding {:?} {} disagreed with host or Linux, expected {:?}, received {:?}",
-                self.kind, test.name, expected, report.effects
+                self.build, test.name, expected, report.effects
             ),
         )?;
         if test.name == "absent" {
@@ -322,7 +407,7 @@ impl probe {
         }
         println!(
             "freestanding {:?} {} matched, stack touched {} bytes",
-            self.kind, test.name, report.stack_touched
+            self.build, test.name, report.stack_touched
         );
         Ok(())
     }
@@ -334,7 +419,7 @@ mod tests {
 
     #[test]
     fn reports_reject_partial_output_and_inconsistent_resource_counts() {
-        let decode = |bytes: &[u8]| decode(preference_kind::desktop, bytes);
+        let decode = |bytes: &[u8]| decode(variant::desktop, bytes);
         let mut report = [0_u32, 844, 12, 1, 1, 1, 748048, 330736, 1284256, 864992]
             .into_iter()
             .flat_map(u32::to_le_bytes)
@@ -378,15 +463,12 @@ mod tests {
         for code in 42..=44 {
             let effects = [code, 251, 14, 1, 0, 0];
             let bytes = sidebar_report(effects);
-            assert_eq!(
-                decode(preference_kind::sidebar, &bytes).unwrap().effects,
-                effects
-            );
-            assert!(decode(preference_kind::desktop, &report(effects, 1284256)).is_err());
+            assert_eq!(decode(variant::sidebar, &bytes).unwrap().effects, effects);
+            assert!(decode(variant::desktop, &report(effects, 1284256)).is_err());
         }
         let late = [2, 21536, 12, 1, 1, 0];
         assert_eq!(
-            decode(preference_kind::sidebar, &sidebar_report(late))
+            decode(variant::sidebar, &sidebar_report(late))
                 .unwrap()
                 .effects,
             late
@@ -398,12 +480,79 @@ mod tests {
             [2, 21536, 12, 0, 1, 0],
             [5, 0, 0, 1, 0, 0],
         ] {
-            assert!(decode(preference_kind::sidebar, &sidebar_report(effects)).is_err());
+            assert!(decode(variant::sidebar, &sidebar_report(effects)).is_err());
         }
         let mut leaked = sidebar_report([2, 21536, 12, 1, 1, 1]);
         leaked.push(b'a');
-        assert!(decode(preference_kind::sidebar, &leaked).is_err());
-        assert!(decode(preference_kind::sidebar, &report(late, 1284256)).is_err());
+        assert!(decode(variant::sidebar, &leaked).is_err());
+        assert!(decode(variant::sidebar, &report(late, 1284256)).is_err());
+    }
+
+    #[test]
+    fn both_conversation_layouts_enforce_the_same_language_and_reply_limits() {
+        let report = |effects: [u32; 6], used: u32| {
+            let mut bytes = effects
+                .into_iter()
+                .chain([748048, 330736, used, 865008])
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>();
+            bytes.resize(header_bytes + effects[5] as usize, b'x');
+            bytes
+        };
+        for (build, used, other) in [
+            (variant::conversation, 1153184, 1284256),
+            (variant::shared_conversation, 1284256, 1153184),
+        ] {
+            assert_eq!(build.maximum_image(), conversation::maximum_image_bytes);
+            assert_eq!(
+                build.kind().required_service(),
+                authority::conversation_state_read
+            );
+            let success = [0, 4096, 12, 1, 1, 2048];
+            let mut bytes = report(success, used);
+            assert_eq!(decode(build, &bytes).unwrap().body.len(), 2048);
+            assert!(decode(build, &report(success, other)).is_err());
+            for n in 0..bytes.len() {
+                assert!(decode(build, &bytes[..n]).is_err(), "prefix {n}");
+            }
+            bytes.push(0);
+            assert!(decode(build, &bytes).is_err());
+            for effects in [
+                [42, 231, 14, 1, 0, 0],
+                [43, 818, 15, 1, 0, 0],
+                [2, 2655, 12, 1, 1, 0],
+                [2, 0, 0, 0, 0, 0],
+                [4, 0, 0, 0, 0, 0],
+            ] {
+                assert_eq!(
+                    decode(build, &report(effects, used)).unwrap().effects,
+                    effects
+                );
+            }
+            for effects in [
+                [0, 4097, 12, 1, 1, 1],
+                [0, 2656, 12, 1, 1, 2049],
+                [0, 2656, 12, 2, 1, 34],
+                [0, 2656, 12, 1, 0, 34],
+                [2, 2655, 12, 1, 1, 2048],
+                [42, 231, 14, 1, 1, 0],
+                [43, 818, 15, 1, 0, 1],
+                [44, 818, 15, 1, 0, 0],
+                [5, 0, 0, 1, 0, 0],
+            ] {
+                assert!(
+                    decode(build, &report(effects, used)).is_err(),
+                    "{effects:?}"
+                );
+            }
+        }
+        // The shared layout matches desktop storage, but its larger replies
+        // and conversation errors remain invalid for desktop requests.
+        for effects in [[0, 2656, 12, 1, 1, 513], [42, 231, 14, 1, 0, 0]] {
+            let bytes = report(effects, 1284256);
+            assert!(decode(variant::desktop, &bytes).is_err());
+            assert!(decode(variant::shared_conversation, &bytes).is_ok());
+        }
     }
 
     #[test]

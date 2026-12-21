@@ -115,10 +115,17 @@ NIL runtime under profile 60. The guest supplied setup, appearance,
 desktop and sidebar replies in the same window. The conversation
 reader has one scoped read and no save authority. Linux still hosts
 the window and saves to a temporary profile in the offline preview.
-Next, qualify the reader against the freestanding memory limits before
-adding it to the guest bridge.
 [ADR 0187](../../docs/adr/0187-qualify-host-antimatter-conversation-loading.md) ·
 [Qualification log](../Development/2026-12-20%20Antimatter%20Conversation%20Loading%20Log.md)
+
+The freestanding conversation reader now fits the native arena with
+26,464 bytes free even when reserving the largest desktop package.
+The stock WebView switched between two pinned chats and restored a
+saved draft. Linux runs the standalone reader and the window. The
+next guest step is to fit the fifth method in the linked vessel and
+bind one read-only snapshot to each admitted task.
+[ADR 0188](../../docs/adr/0188-qualify-freestanding-antimatter-conversation-loading.md) ·
+[Qualification log](../Development/2026-12-20%20Freestanding%20Antimatter%20Conversation%20Loading%20Log.md)
 
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both

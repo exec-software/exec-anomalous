@@ -2602,7 +2602,11 @@ fn run() -> Result<(), String> {
         }
         Some("conversation-preferences-proof") => {
             reject_extra_arguments(arguments)?;
-            conversation_preferences_proof::run()
+            conversation_preferences_proof::run(false)
+        }
+        Some("conversation-preferences-freestanding-proof") => {
+            reject_extra_arguments(arguments)?;
+            conversation_preferences_proof::run(true)
         }
         Some("sidebar-preferences-proof") => {
             reject_extra_arguments(arguments)?;
@@ -16725,6 +16729,7 @@ Usage:\n\
   cargo xtask build-native-setup-bridge build the opt-in renderer setup bridge\n\
   cargo xtask smoke-native-setup-bridge verify an external setup request and its correlated reply\n\
   cargo xtask conversation-preferences-proof compare the host conversation query with Linux captures\n\
+  cargo xtask conversation-preferences-freestanding-proof compare both no-OS conversation builds on Linux x86-64\n\
   cargo xtask sidebar-preferences-freestanding-proof run the no-OS sidebar query on Linux x86-64\n\
   cargo xtask sidebar-preferences-proof compare the host sidebar query with Linux captures\n\
   cargo xtask desktop-preferences-proof compare the host desktop query with Linux captures\n\

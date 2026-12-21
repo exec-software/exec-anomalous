@@ -1,7 +1,6 @@
-//! Host qualification of the scoped conversations:load query. Only this
-//! verifier has access to the independent Linux responses.
+//! Compare the host and standalone conversations:load query. The parent
+//! alone reads the independent Linux responses.
 use super::*;
-use anomalous_native_runtime::renderer_bridge::maximum_extended_body_bytes;
 use anomalous_program_executor::{
     error as execution_error,
     flow::{self, execution_workspace, limits},
@@ -13,7 +12,7 @@ use anomalous_program_flow::{
     validation_workspace,
 };
 use native_setup_state_smoke::pinned_input;
-use preference_proof::{case, check_console_only, ensure, expected, run_proof};
+use preference_proof::{case, check_console_only, ensure, expected, probe, run_proof};
 
 mod fixtures;
 use fixtures::{cases, edition, outcome, package};
@@ -21,9 +20,10 @@ use fixtures::{cases, edition, outcome, package};
 const fixture_variable: &str = "ANOMALOUS_CONVERSATION_PREFERENCES_FIXTURES";
 const required: u64 = authority::console_write | authority::conversation_state_read;
 
-fn check_admission(image: &[u8]) -> Result<(), String> {
+fn check_admission(image: &[u8], probes: &[probe]) -> Result<(), String> {
     let mut validation = validation_workspace::new();
     for ceiling in [
+        0,
         authority::console_write,
         authority::conversation_state_read,
         authority::console_write | authority::sidebar_state_read,
@@ -39,6 +39,9 @@ fn check_admission(image: &[u8]) -> Result<(), String> {
                 == Some(admission_error::ceiling),
             format!("conversation admission did not reject ceiling {ceiling:#x}"),
         )?;
+        for probe in probes {
+            probe.denied(image, ceiling)?;
+        }
     }
     ensure(
         sidebar::admit(
@@ -67,7 +70,12 @@ fn check_admission(image: &[u8]) -> Result<(), String> {
         conversation::admit(&altered, required, &mut validation).err()
             == Some(admission_error::identity),
         "conversation admission did not check the edition digest",
-    )
+    )?;
+    for probe in probes {
+        probe.invalid_image(&altered)?;
+        probe.check_framing(image)?;
+    }
+    Ok(())
 }
 
 fn check_limits<'a>(
@@ -75,6 +83,8 @@ fn check_limits<'a>(
     workspace: &mut execution_workspace<'a>,
     full: &case<'_>,
     steps: usize,
+    image: &[u8],
+    probes: &[probe],
 ) -> Result<(), String> {
     let budget = full.budget;
     let ordinary = limits {
@@ -102,8 +112,19 @@ fn check_limits<'a>(
         }
         .verify_extended(other, admitted, workspace)?;
     }
+    // Whitespace extends the input to a full page without changing the reply.
+    let Ok(Some(snapshot)) = full.contents else {
+        return Err("missing conversation boundary snapshot".into());
+    };
+    let mut padded = [b' '; flow::maximum_preference_state_bytes];
+    padded[..snapshot.len()].copy_from_slice(snapshot);
     let oversized = [b' '; flow::maximum_preference_state_bytes + 1];
     for test in [
+        case {
+            name: "full input and reply",
+            contents: Ok(Some(&padded)),
+            ..*full
+        },
         case {
             name: "oversized input",
             contents: Ok(Some(&oversized)),
@@ -162,6 +183,15 @@ fn check_limits<'a>(
             ..*full
         },
         case {
+            name: "fuel after read",
+            budget: limits {
+                instructions: 256,
+                ..budget
+            },
+            expected: expected::stopped(execution_error::instruction_limit),
+            ..*full
+        },
+        case {
             name: "fuel after staged write",
             budget: limits {
                 instructions: steps - 1,
@@ -171,16 +201,23 @@ fn check_limits<'a>(
             ..*full
         },
         case {
-            name: "full response after refusal",
+            name: "full response with exact fuel after refusal",
+            budget: limits {
+                instructions: steps,
+                ..budget
+            },
             ..*full
         },
     ] {
-        test.verify_extended(preference_kind::conversation, admitted, workspace)?;
+        let reference = test.verify_extended(preference_kind::conversation, admitted, workspace)?;
+        for probe in probes {
+            probe.compare(image, &test, reference)?;
+        }
     }
     Ok(())
 }
 
-fn prove(directory: &Path) -> Result<(), String> {
+fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
     let source = edition.read(directory)?;
     let mut validation = validation_workspace::new();
     let mut image = vec![0; conversation::maximum_image_bytes];
@@ -188,7 +225,15 @@ fn prove(directory: &Path) -> Result<(), String> {
         .map_err(|error| format!("derive conversation package: {error:?}"))?;
     image.truncate(size);
     package.verify(&image)?;
-    check_admission(&image)?;
+    let probes = if standalone {
+        vec![
+            probe::build(preference_kind::conversation)?,
+            probe::build_shared_conversation()?,
+        ]
+    } else {
+        Vec::new()
+    };
+    check_admission(&image, &probes)?;
     let admitted = conversation::admit(&image, required, &mut validation)
         .map_err(|error| format!("admit conversation package: {error:?}"))?;
     ensure(
@@ -202,7 +247,7 @@ fn prove(directory: &Path) -> Result<(), String> {
     let mut workspace = execution_workspace::new();
     let budget = limits {
         instructions: flow::maximum_conversation_steps,
-        output_bytes: maximum_extended_body_bytes,
+        output_bytes: flow::maximum_conversation_output_bytes,
         ..limits::default()
     };
 
@@ -241,8 +286,18 @@ fn prove(directory: &Path) -> Result<(), String> {
             result.statistics.instructions == capture.steps && result.line == line,
             format!("conversation {} terminal position changed", capture.name),
         )?;
+        for probe in &probes {
+            probe.compare(&image, &test, result)?;
+        }
         if expected.bytes().len() == budget.output_bytes {
-            check_limits(&admitted, &mut workspace, &test, capture.steps)?;
+            check_limits(
+                &admitted,
+                &mut workspace,
+                &test,
+                capture.steps,
+                &image,
+                &probes,
+            )?;
         }
     }
     println!(
@@ -253,8 +308,10 @@ fn prove(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn run() -> Result<(), String> {
-    run_proof("conversation", fixture_variable, prove)
+pub(super) fn run(standalone: bool) -> Result<(), String> {
+    run_proof("conversation", fixture_variable, move |directory| {
+        prove(directory, standalone)
+    })
 }
 
 #[cfg(test)]
@@ -277,7 +334,7 @@ mod tests {
             }
             assert!((1..=flow::maximum_conversation_steps).contains(&entry.steps));
             assert_eq!(
-                entry.response.bytes > maximum_extended_body_bytes,
+                entry.response.bytes > flow::maximum_conversation_output_bytes,
                 entry.outcome == outcome::oversized
             );
             outcomes[match entry.outcome {

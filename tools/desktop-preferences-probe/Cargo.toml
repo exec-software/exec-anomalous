@@ -16,6 +16,11 @@ required-features = ["probe"]
 [features]
 probe = ["anomalous-program-executor/native_desktop_preferences"]
 sidebar-probe = ["probe", "anomalous-program-executor/native_sidebar_preferences"]
+conversation-probe = ["probe", "anomalous-program-executor/native_conversation_preferences"]
+conversation-shared-probe = [
+    "conversation-probe",
+    "anomalous-program-executor/native_sidebar_preferences",
+]
 
 [dependencies]
 anomalous-program-executor = { path = "../../crates/anomalous-program-executor", optional = true }
