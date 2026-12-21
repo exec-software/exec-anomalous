@@ -323,6 +323,23 @@ impl anonymous_graft {
             .ok_or(graft_error::mapping(mapping_error::read_failed))
     }
 
+    /// Return only an offset. A single observed leaf must cover all bytes,
+    /// even when the adjacent leaf also belongs to the same DATA lease.
+    /// The caller must still verify the live owners and page-table paths.
+    pub(in crate::arch::x86_64) fn single_page_offset(
+        &self,
+        address: u64,
+        length: u64,
+        alignment: u64,
+    ) -> Option<u64> {
+        if length == 0 || !alignment.is_power_of_two() || !address.is_multiple_of(alignment) {
+            return None;
+        }
+        let offset = address.checked_sub(self.window.start)?;
+        let end = address.checked_add(length)?;
+        (end <= self.window.end && address / page_size == (end - 1) / page_size).then_some(offset)
+    }
+
     /// # Safety
     /// All inputs satisfy selection verification. The supplied pages belong to
     /// the prepared anonymous extent and have no other backing owner.

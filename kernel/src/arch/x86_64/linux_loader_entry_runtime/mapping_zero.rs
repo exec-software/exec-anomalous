@@ -38,7 +38,7 @@ impl zero_observation {
     }
 
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if matches!(scenario, 11..=15) {
+        if matches!(scenario, 11..=last_scenario) {
             self.committed
                 && self.request.is_some_and(|request| request.sequence() == 15)
                 && self.ready.sequence == 15
@@ -71,7 +71,7 @@ impl runtime {
         };
         let ready = &self.mapping_write.ready;
         let correlation = pending.correlation_words();
-        matches!(self.scenario, 11..=15)
+        matches!(self.scenario, 11..=last_scenario)
             && self.sequence == 15
             && self.raw_calls == 15
             && self.last_committed == 14
@@ -229,7 +229,7 @@ fn emit_words(serial: &mut serial_port, words: &[u64]) {
 
 #[inline(never)]
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.scenario, 11..=15) || state.fault_vector != 0 {
+    if !matches!(state.scenario, 11..=last_scenario) || state.fault_vector != 0 {
         return;
     }
     let zero = &state.mapping_zero;

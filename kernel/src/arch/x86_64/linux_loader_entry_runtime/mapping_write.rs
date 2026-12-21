@@ -37,7 +37,7 @@ impl write_observation {
     }
 
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if matches!(scenario, 10..=15) {
+        if matches!(scenario, 10..=last_scenario) {
             self.committed
                 && self.request.is_some_and(|request| request.sequence() == 14)
                 && self.ready.creation_sequence == 11
@@ -80,7 +80,7 @@ impl runtime {
         };
         let readonly = &self.retained_reply.owner;
         let correlation = pending.correlation_words();
-        matches!(self.scenario, 10..=15)
+        matches!(self.scenario, 10..=last_scenario)
             && self.sequence == 14
             && self.raw_calls == 14
             && self.last_committed == 13
@@ -232,7 +232,7 @@ fn emit_words(serial: &mut serial_port, words: &[u64]) {
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.scenario, 10..=15) || state.fault_vector != 0 {
+    if !matches!(state.scenario, 10..=last_scenario) || state.fault_vector != 0 {
         return;
     }
     let value = &state.mapping_write;

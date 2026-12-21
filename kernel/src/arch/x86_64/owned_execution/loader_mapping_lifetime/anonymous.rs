@@ -16,9 +16,11 @@ pub(in crate::arch::x86_64) const loader_anonymous_base: u64 = 5 << 30;
 const anonymous_bytes: u64 = 2 * page_size;
 const anonymous_sequence: u64 = 17;
 const fs_window_bytes: u64 = 24;
-const registration_sequence: u64 = anonymous_sequence + 2;
-const retirement_sequence: u64 = registration_sequence + 1;
+const word_sequence: u64 = anonymous_sequence + 2;
+const head_sequence: u64 = word_sequence + 1;
+const retirement_sequence: u64 = head_sequence + 1;
 const retirement_word_bytes: usize = 4;
+const retirement_head_bytes: usize = 24;
 const anonymous_budget: runtime_budget = runtime_budget {
     virtual_pages: 2,
     data_pages: 2,
@@ -78,11 +80,16 @@ pub(in crate::arch::x86_64) struct loader_address_observation {
 pub(in crate::arch::x86_64) type loader_fs_observation = loader_address_observation;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::arch::x86_64) struct loader_word_observation {
+pub(in crate::arch::x86_64) struct loader_registration_observation<const byte_count: usize> {
     pub owner: loader_address_observation,
-    pub bytes: [u8; retirement_word_bytes],
+    pub bytes: [u8; byte_count],
     pub correlation: [u64; 4],
 }
+
+pub(in crate::arch::x86_64) type loader_word_observation =
+    loader_registration_observation<retirement_word_bytes>;
+pub(in crate::arch::x86_64) type loader_head_observation =
+    loader_registration_observation<retirement_head_bytes>;
 
 pub(super) struct loader_anonymous_state {
     owner: runtime_mapping<()>,
@@ -193,7 +200,7 @@ impl owned_execution_group<3> {
         if context.sequence != anonymous_sequence + 1 {
             return Err(native_status::invalid);
         }
-        self.inspect_anonymous_window(allocator, &context, circles, base, fs_window_bytes)
+        self.inspect_anonymous_window(allocator, &context, circles, base, fs_window_bytes, 1)
     }
 
     /// Capture the exact writable word under registration or its subsequent
@@ -206,28 +213,57 @@ impl owned_execution_group<3> {
         circles: &circle_table,
         address: u64,
     ) -> Result<loader_word_observation, native_status> {
-        if !matches!(
-            context.sequence,
-            registration_sequence | retirement_sequence
-        ) || !address.is_multiple_of(retirement_word_bytes as u64)
-        {
+        if !(word_sequence..=retirement_sequence).contains(&context.sequence) {
             return Err(native_status::invalid);
         }
+        self.inspect_registration(
+            allocator,
+            context,
+            circles,
+            address,
+            retirement_word_bytes as u64,
+        )
+    }
+
+    /// Sample only the fixed head. Its contents never authorize a second read.
+    #[inline(never)]
+    pub(in crate::arch::x86_64) fn inspect_loader_retirement_head(
+        &mut self,
+        allocator: &frame_allocator<'_>,
+        context: lifetime_context<'_>,
+        circles: &circle_table,
+        address: u64,
+    ) -> Result<loader_head_observation, native_status> {
+        if !matches!(context.sequence, head_sequence | retirement_sequence) {
+            return Err(native_status::invalid);
+        }
+        self.inspect_registration(allocator, context, circles, address, 8)
+    }
+
+    fn inspect_registration<const byte_count: usize>(
+        &mut self,
+        allocator: &frame_allocator<'_>,
+        context: lifetime_context<'_>,
+        circles: &circle_table,
+        address: u64,
+        alignment: u64,
+    ) -> Result<loader_registration_observation<byte_count>, native_status> {
         let owner = self.inspect_anonymous_window(
             allocator,
             &context,
             circles,
             address,
-            retirement_word_bytes as u64,
+            byte_count as u64,
+            alignment,
         )?;
-        let mut bytes = [0; retirement_word_bytes];
-        let range = physical_range::new(owner.physical_address, retirement_word_bytes as u64);
-        // SAFETY: The held caller and bound DATA lease were just checked for
-        // this complete word. No scheduler, root or mapping operation intervenes.
+        let mut bytes = [0; byte_count];
+        let range = physical_range::new(owner.physical_address, byte_count as u64);
+        // SAFETY: The suspended caller and bound DATA lease cover the entire
+        // single-page window. No scheduler, root or mapping operation intervenes.
         if !unsafe { source_memory::read(&mut self.access, range, &mut bytes) } {
             return Err(native_status::bad_copy);
         }
-        Ok(loader_word_observation {
+        Ok(loader_registration_observation {
             owner,
             bytes,
             correlation: context.authorization.correlation_words(),
@@ -242,15 +278,13 @@ impl owned_execution_group<3> {
         circles: &circle_table,
         base: u64,
         length: u64,
+        alignment: u64,
     ) -> Result<loader_address_observation, native_status> {
         let steps = context
             .sequence
             .checked_sub(anonymous_sequence)
             .filter(|steps| (1..=retirement_sequence - anonymous_sequence).contains(steps))
             .ok_or(native_status::invalid)?;
-        if length == 0 {
-            return Err(native_status::invalid);
-        }
         if !execute_controls_valid() || !self.access.is_current() || !self.current_stack_is_owned()
         {
             return Err(native_status::denied);
@@ -282,17 +316,10 @@ impl owned_execution_group<3> {
         {
             return Err(native_status::denied);
         }
-        let geometry = state.owner.geometry();
-        let offset = base
-            .checked_sub(geometry.start())
+        let graft = state.graft.as_ref().ok_or(native_status::denied)?;
+        let offset = graft
+            .single_page_offset(base, length, alignment)
             .ok_or(native_status::invalid)?;
-        let end = offset
-            .checked_add(length)
-            .filter(|end| *end <= anonymous_bytes)
-            .ok_or(native_status::invalid)?;
-        if offset / page_size != (end - 1) / page_size {
-            return Err(native_status::invalid);
-        }
         let candidate = state.owner.mapping();
         let data = candidate.data_range(0).ok_or(native_status::denied)?;
         let candidate_root = candidate.root_address().ok_or(native_status::denied)?;
@@ -312,14 +339,8 @@ impl owned_execution_group<3> {
             .map_err(|_| native_status::denied)?;
         // SAFETY: The authenticated independent veil root owns this named
         // interval, with the caller and both private candidate roots inactive.
-        let paths = unsafe {
-            state
-                .graft
-                .as_ref()
-                .unwrap()
-                .observe_two_pages(view, &mut self.access)
-        }
-        .map_err(|_| native_status::bad_copy)?;
+        let paths = unsafe { graft.observe_two_pages(view, &mut self.access) }
+            .map_err(|_| native_status::bad_copy)?;
         let path = paths[(offset / page_size) as usize];
         let physical_address = data.base.checked_add(offset).ok_or(native_status::denied)?;
         let permissions = paging::effective_permissions_from_path(&path);

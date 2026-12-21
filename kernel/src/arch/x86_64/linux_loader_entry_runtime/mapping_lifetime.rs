@@ -25,7 +25,7 @@ pub(super) struct lifetime_observation {
 
 impl lifetime_observation {
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if matches!(scenario, 0 | 7..=15) {
+        if matches!(scenario, 0 | 7..=last_scenario) {
             self.sequence == 11
                 && self.generation == 1
                 && self.retentions == 1

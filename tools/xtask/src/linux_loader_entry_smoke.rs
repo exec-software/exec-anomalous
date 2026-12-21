@@ -26,11 +26,11 @@ const events: [&str; 19] = [
     "kernel.linux_loader_entry_test.file_source",
     "kernel.linux_loader_entry_test.passed",
 ];
-// The fifteen-lifetime KVM baseline took up to 1,185 seconds while repository
-// checks ran. The sixteenth repeats those checks and adds a TID registration.
+// Allow time for all seventeen lifetimes under concurrent qualification.
+// The earlier fifteen-lifetime KVM proof took up to 1,185 seconds.
 const timeout: Duration = Duration::from_secs(1800);
-// Local proof budget for sixteen lifetimes and their caller/stage witnesses.
-pub(super) const transcript_byte_limit: usize = 704 * 1024;
+// Local proof budget for seventeen lifetimes and their caller/stage witnesses.
+pub(super) const transcript_byte_limit: usize = 768 * 1024;
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
@@ -146,7 +146,7 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Verified interpreter file, mapping, FS and TID replies through sequence19 at 96/320 MiB. The actual sequence20 is captured pending retirement"
+        "Verified interpreter file, mapping, FS, TID and robust-list replies through sequence 20 at 96/320 MiB. Sequence 21 remains pending at retirement"
     );
     Ok(())
 }

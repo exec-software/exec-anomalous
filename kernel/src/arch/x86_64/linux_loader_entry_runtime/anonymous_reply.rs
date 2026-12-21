@@ -61,7 +61,7 @@ impl anonymous_observation {
     }
 
     pub(super) fn qualified(&self, state: &runtime) -> bool {
-        if matches!(state.scenario, 13..=15) {
+        if matches!(state.scenario, 13..=last_scenario) {
             self.terminal_allowed(next_sequence)
                 && self.seam.is_some()
                 && self.ready.sequence == sequence
@@ -93,7 +93,7 @@ impl anonymous_observation {
 
 impl runtime {
     fn anonymous_request_ready(&self) -> bool {
-        matches!(self.scenario, 13..=15)
+        matches!(self.scenario, 13..=last_scenario)
             && self.authenticated_request(sequence)
             && self.raw_calls == sequence
             && self.last_committed == close_sequence
@@ -331,7 +331,7 @@ pub(super) fn commit(
 
 #[inline(never)]
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.scenario, 13..=15) || state.fault_vector != 0 {
+    if !matches!(state.scenario, 13..=last_scenario) || state.fault_vector != 0 {
         return;
     }
     let observed = &state.anonymous;

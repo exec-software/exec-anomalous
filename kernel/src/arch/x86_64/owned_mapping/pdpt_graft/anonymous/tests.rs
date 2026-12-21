@@ -97,6 +97,35 @@ fn composed<'a>(
     }
 }
 
+fn check_single_page_windows(graft: &anonymous_graft) {
+    // Exhaust both pages, including their last valid aligned start and all
+    // addresses where the first word fits but the complete head does not.
+    for offset in 0..=2 * page_size {
+        let expected = (offset < 2 * page_size
+            && offset.is_multiple_of(8)
+            && offset % page_size <= page_size - 24)
+            .then_some(offset);
+        assert_eq!(
+            graft.single_page_offset(anonymous_base + offset, 24, 8),
+            expected
+        );
+    }
+    assert_eq!(
+        graft.single_page_offset(anonymous_base + page_size - 4, 4, 4),
+        Some(page_size - 4)
+    );
+    for (address, length, alignment) in [
+        (anonymous_base - 8, 24, 8),
+        (anonymous_base, 0, 8),
+        (anonymous_base, 24, 0),
+        (anonymous_base, 24, 3),
+        (anonymous_base, u64::MAX, 8),
+        (u64::MAX - 7, 24, 8),
+    ] {
+        assert_eq!(graft.single_page_offset(address, length, alignment), None);
+    }
+}
+
 #[test]
 fn anonymous_sibling_composes_and_releases_without_disturbing_primary() {
     let mut ledger = vec![0; frames];
@@ -182,7 +211,15 @@ fn anonymous_sibling_composes_and_releases_without_disturbing_primary() {
                 .is_err()
         );
 
+        check_single_page_windows(&second);
         let data = anon.mapping().data_range(0).unwrap();
+        let paths = second.observe_two_pages(view, &mut memory).unwrap();
+        for (i, path) in paths.iter().enumerate() {
+            assert_eq!(
+                paging::entry_address(path[3]),
+                data.base + i as u64 * page_size
+            );
+        }
         let leaf_node =
             table_index(anon.mapping(), table_level::leaf, anonymous_base >> 21).unwrap();
         let leaf_table = anon.mapping().table_address(leaf_node).unwrap();
@@ -292,9 +329,14 @@ fn anonymous_sibling_composes_and_releases_without_disturbing_primary() {
             (candidate_parent, anonymous_slot, accessed),
             (leaf_table, 2, accessed),
             (leaf_table, 0, paging::no_execute),
+            (leaf_table, 1, writable),
+            (leaf_table, 1, user_accessible),
+            (leaf_table, 1, paging::no_execute),
+            (leaf_table, 1, page_size),
         ] {
             let old = memory.get(table, slot);
             memory.set(table, slot, old ^ delta);
+            assert!(second.observe_two_pages(view, &mut memory).is_err());
             assert_eq!(
                 second
                     .preflight_user_copy(
