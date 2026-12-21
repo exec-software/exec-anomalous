@@ -22,7 +22,7 @@ use anomalous_veil_protocol::{caller_fs_stage_operation, stage_operation};
 use anomalous_veil_protocol::{
     caller_monotonic_operation, loader_clock_policy, loader_getrandom_policy,
     loader_prlimit_policy::echo_stack_limit as stack_limit,
-    loader_relro_policy::protect_echo_executable as protect_executable,
+    loader_relro_policy::protect_echo_executable as protect_executable, loader_stdout_policy,
 };
 use anomalous_veil_protocol::{
     linux_tls_policy, loader_anonymous_policy, loader_execute_policy, loader_mapping_policy,
@@ -271,7 +271,7 @@ fn capture_path(
 
 // Change exactly one field per refusal and keep the valid call intact.
 #[inline(never)]
-fn copyout_refusals(operation: u64, valid: [u64; 6], probes: &[(usize, u64, native_status)]) {
+fn gate_refusals(operation: u64, valid: [u64; 6], probes: &[(usize, u64, native_status)]) {
     for &(field, value, status) in probes {
         let mut arguments = valid;
         arguments[field] = value;
@@ -280,7 +280,7 @@ fn copyout_refusals(operation: u64, valid: [u64; 6], probes: &[(usize, u64, nati
 }
 
 fn stage_probes(arguments: [u64; 6]) {
-    copyout_refusals(
+    gate_refusals(
         stage_operation,
         arguments,
         &[
@@ -297,7 +297,7 @@ fn stage_probes(arguments: [u64; 6]) {
 }
 
 fn completion_probes(sequence: u64, result: u64) {
-    copyout_refusals(
+    gate_refusals(
         complete_operation,
         [sequence, result, 0, sequence, 0, 0],
         &[
@@ -390,17 +390,13 @@ fn encode_stat(metadata: file_metadata, bytes: &mut [u8]) -> bool {
     // timestamps, padding and reserved words. This is userspace proof policy,
     // not host metadata, a credential mapping or physical storage accounting.
     bytes.fill(0);
-    for (offset, value) in [
-        (0, 1u64),                                  // logical library volume
-        (8, metadata.object()),                     // retained immutable file identity
-        (16, 1),                                    // exactly one configured name
-        (48, metadata.byte_length()),               // representable signed Linux size
-        (56, 4096),                                 // preferred I/O size policy
-        (64, metadata.byte_length().div_ceil(512)), // nonsparse logical blocks
-    ] {
-        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    bytes[0..8].copy_from_slice(&1u64.to_le_bytes()); // logical library volume
+    bytes[8..16].copy_from_slice(&metadata.object().to_le_bytes());
+    bytes[16..24].copy_from_slice(&1u64.to_le_bytes()); // one configured name
     bytes[24..28].copy_from_slice(&0o100444u32.to_le_bytes());
+    bytes[48..56].copy_from_slice(&metadata.byte_length().to_le_bytes());
+    bytes[56..64].copy_from_slice(&4096u64.to_le_bytes()); // preferred I/O size
+    bytes[64..72].copy_from_slice(&metadata.byte_length().div_ceil(512).to_le_bytes());
     // uid/gid/rdev are the namespace's synthetic zero values. Linux stat has
     // no version field; the service still retains and publishes that identity.
     true
@@ -408,32 +404,28 @@ fn encode_stat(metadata: file_metadata, bytes: &mut [u8]) -> bool {
 
 fn mapping_preparation_probes(request: source_mapping::source_mapping_request) {
     let arguments = request.arguments();
-    for (index, value, status) in [
-        (0, request.sequence() - 1, native_status::invalid),
-        (1, request.grant() ^ 1, native_status::denied),
-        (5, request.permissions() | 2, native_status::invalid),
-        (2, request.base() + 1, native_status::invalid),
-        (3, u64::MAX, native_status::invalid),
-        (
-            3,
-            source_mapping::page_limit * source_mapping::page_size + 1,
-            native_status::invalid,
-        ),
-        (
-            4,
-            request.populated_byte_length() ^ 1,
-            native_status::invalid,
-        ),
-        (2, 0x6000_0000, native_status::invalid),
-    ] {
-        let mut invalid = arguments;
-        invalid[index] = value;
-        expect_native_reply(
-            source_mapping::source_mapping_operation,
-            invalid,
-            (status as u64, 0, 0),
-        );
-    }
+    gate_refusals(
+        source_mapping::source_mapping_operation,
+        arguments,
+        &[
+            (0, request.sequence() - 1, native_status::invalid),
+            (1, request.grant() ^ 1, native_status::denied),
+            (5, request.permissions() | 2, native_status::invalid),
+            (2, request.base() + 1, native_status::invalid),
+            (3, u64::MAX, native_status::invalid),
+            (
+                3,
+                source_mapping::page_limit * source_mapping::page_size + 1,
+                native_status::invalid,
+            ),
+            (
+                4,
+                request.populated_byte_length() ^ 1,
+                native_status::invalid,
+            ),
+            (2, 0x6000_0000, native_status::invalid),
+        ],
+    );
     expect_native_reply(
         source_mapping::source_mapping_operation,
         arguments,
@@ -592,16 +584,14 @@ fn readonly_completion_probes(sequence: u64, creation: u64, execute: u64, result
     // keeps the ordinary completion's reserved words clear.
     mapping_completion_refusal(creation, result);
     mapping_completion_refusal(execute, result);
-    for arguments in [
-        [sequence, result, 0, sequence, 0, 0],
-        [sequence, result, 0, 0, 1, 0],
-    ] {
-        expect_native_reply(
-            complete_operation,
-            arguments,
-            (native_status::invalid as u64, 0, 0),
-        );
-    }
+    gate_refusals(
+        complete_operation,
+        [sequence, result, 0, 0, 0, 0],
+        &[
+            (3, sequence, native_status::invalid),
+            (4, 1, native_status::invalid),
+        ],
+    );
 }
 
 fn mapping_call(
@@ -889,6 +879,18 @@ fn read_monotonic(sequence: u64) -> [u8; 16] {
 }
 
 #[inline(never)]
+fn complete_stack_output(
+    sequence: u64,
+    context: &caller_context,
+    destination: u64,
+    bytes: &[u8],
+) -> (invocation, caller_context) {
+    mapping_completion_refusal(sequence, 0);
+    assert!(stage_copyout(sequence, destination, bytes, 0));
+    acknowledge_closed_reply(sequence, 0, sequence, bytes.len() as u64, context)
+}
+
+#[inline(never)]
 fn complete_after_close(
     current: invocation,
     context: &caller_context,
@@ -935,9 +937,7 @@ fn complete_after_close(
         ),
         25 => {
             let (destination, bytes) = stack_limit(current, acknowledged).unwrap();
-            mapping_completion_refusal(sequence, 0);
-            assert!(stage_copyout(sequence, destination, bytes, 0));
-            return acknowledge_closed_reply(sequence, 0, sequence, bytes.len() as u64, context);
+            return complete_stack_output(sequence, context, destination, bytes);
         }
         #[cfg(feature = "loader-echo")]
         26 => {
@@ -950,9 +950,7 @@ fn complete_after_close(
             let destination =
                 loader_clock_policy::monotonic_destination(current, acknowledged).unwrap();
             let bytes = read_monotonic(sequence);
-            mapping_completion_refusal(sequence, 0);
-            assert!(stage_copyout(sequence, destination, &bytes, 0));
-            return acknowledge_closed_reply(sequence, 0, sequence, bytes.len() as u64, context);
+            return complete_stack_output(sequence, context, destination, &bytes);
         }
         #[cfg(feature = "loader-echo")]
         29 | 30 => {
@@ -967,6 +965,12 @@ fn complete_after_close(
         31 => {
             let base = loader_anonymous_policy::echo_heap_mapping(current, acknowledged).unwrap();
             return acknowledge_closed_reply(sequence, base, 0, 0, context);
+        }
+        #[cfg(feature = "loader-echo")]
+        32 => {
+            let (destination, bytes) =
+                loader_stdout_policy::stdout_stat(current, acknowledged).unwrap();
+            return complete_stack_output(sequence, context, destination, bytes);
         }
         _ => unreachable!(),
     };
@@ -1080,7 +1084,7 @@ pub(super) fn run(
     let entries = [namespace_entry::new(library_name, snapshot).expect("invalid library entry")];
     let namespace =
         namespace::new(library_prefix, &entries).expect("invalid complete library scope");
-    // This proof explicitly reserves integer0..2; it supplies no stdio service.
+    // The library service reserves 0..=2. Echo handles stdout separately.
     let mut service = file_service::<2, native_source>::new(owner, initial.words[8], 3)
         .expect("invalid service identity");
     let mut handle = None;
