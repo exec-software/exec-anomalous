@@ -157,6 +157,15 @@ workspace. Keep the full guest application milestone open.
 [ADR 0191](../../docs/adr/0191-qualify-the-native-antimatter-elf-baseline.md) ·
 [Reproduction and observations](../Development/2026-12-20%20Native%20Antimatter%20ELF%20Baseline%20Log.md)
 
+The optional version-5 draft editor now accepts keyboard input inside
+Anomalous. Use F2 to edit a selected chat, Enter to save and Esc to
+discard. The guest checks the resulting text through a separate NIL
+reader and recovers the saved revision on cold boot. The reader
+comparison still matches ADR 0191. The guest editor accepts a single
+line of printable US ASCII and cannot send messages.
+[ADR 0192](../../docs/adr/0192-edit-antimatter-drafts-from-the-guest-keyboard.md) ·
+[Editing log](../Development/2026-12-20%20Native%20Antimatter%20Draft%20Editing%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and

@@ -16,6 +16,23 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Native Antimatter draft editing (2026-12-20)
+
+The version-5 guest can edit a chat draft with its own keyboard and
+framebuffer. A bodyless method 7 waits for local edits. The guest
+reconciles a drafts-only proposal through Matrix and checks the thread
+and text with the independent reader before durable publication.
+A recoverable refusal keeps the text and cursor available for correction.
+
+The optional `--edit` workload exercises cancellation, replacement,
+editing a second chat and encrypted cold reopen on TCG and KVM. It
+accepts a single line of up to 1,024 printable US ASCII bytes within
+the shared document budget. The default reader comparison stays
+unchanged. Sending messages and running the full application remain
+separate milestones.
+[ADR 0192](../adr/0192-edit-antimatter-drafts-from-the-guest-keyboard.md) ·
+[Reproduction and observations](../../notebook/Development/2026-12-20%20Native%20Antimatter%20Draft%20Editing%20Log.md)
+
 ## Native Antimatter ELF comparison baseline (2026-12-20)
 
 The version-5 guest executes the pinned Matrix conversation reconciler.
