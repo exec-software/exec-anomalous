@@ -82,6 +82,23 @@ impl caller_read {
     }
 }
 
+/// The fixed output follows the live return address on the original stack.
+/// The caller-copy path independently verifies every translation and lease.
+pub(super) fn stack_output_address(
+    base: u64,
+    bytes: u64,
+    rsp: u64,
+    address: u64,
+    width: u64,
+) -> bool {
+    width != 0
+        && rsp >= base
+        && rsp.checked_add(8) == Some(address)
+        && base
+            .checked_add(bytes)
+            .is_some_and(|end| address.checked_add(width).is_some_and(|limit| limit <= end))
+}
+
 /// Explicit normalized assembly-frame order; no pointer cast or padding read.
 pub(super) fn frame_words(value: scheduler_frame) -> [u64; 22] {
     [
@@ -119,6 +136,21 @@ pub(super) fn returned_frame(mut before: scheduler_frame, result: u64) -> schedu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stack_output_must_follow_the_return_address_and_fit_the_same_stack() {
+        let base = 0x7fff_0000_0000;
+        let bytes = 65536;
+        let end = base + bytes;
+        assert!(stack_output_address(base, bytes, end - 24, end - 16, 16));
+        assert!(!stack_output_address(base, bytes, end - 23, end - 15, 16));
+        assert!(!stack_output_address(base, bytes, base - 8, base, 16));
+        assert!(!stack_output_address(base, bytes, base, base + 16, 16));
+        assert!(!stack_output_address(base, bytes, base, base + 8, 0));
+        assert!(!stack_output_address(base, bytes, base, base + 8, u64::MAX));
+        assert!(!stack_output_address(base, u64::MAX, base, base + 8, 16));
+        assert!(!stack_output_address(base, bytes, u64::MAX - 7, 0, 16));
+    }
 
     #[test]
     fn entry_budget_allows_more_than_the_old_total_with_synchronous_progress() {

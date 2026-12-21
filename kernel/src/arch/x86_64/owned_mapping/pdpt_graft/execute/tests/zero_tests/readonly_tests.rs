@@ -744,3 +744,82 @@ fn interpreter_readonly_store_failures_fence_every_owner_until_terminal_recovery
         }
     }
 }
+
+#[test]
+fn suspended_stack_output_uses_the_original_high_branch_with_all_reductions_live() {
+    const output: u64 = 0x7fff_0000_faa0;
+    with_overlay(
+        retirement::protected_interpreter,
+        |caller, candidate, allocator, memory, primary, overlay, anon| {
+            // SAFETY: The caller cannot run. Every alias in this fixture is an
+            // index into exclusive simulated RAM, retained through retirement.
+            unsafe {
+                primary
+                    .protect_readonly(caller, candidate, overlay, anon, allocator, memory, base)
+                    .unwrap();
+                caller.protect_caller_readonly(caller_pair, memory).unwrap();
+                let protected = caller
+                    .protect_interpreter_readonly(interpreter, memory)
+                    .unwrap();
+                let held = view(caller, primary, candidate, anon);
+                let stack = caller.data_range(3).unwrap();
+                assert_eq!(stack.length, 16 * page_size);
+                let expected = physical_range::new(stack.base + (output - stack_start), 16);
+                let table = caller
+                    .table_address(table_index(caller, table_level::leaf, output >> 21).unwrap())
+                    .unwrap();
+                let slot = paging::indexes(output).table;
+                let original = memory.get(table, slot) | accessed | dirty;
+                memory.set(table, slot, original);
+                let check = |memory: &mut memory, address, direction| {
+                    overlay.preflight_user_copy(
+                        held,
+                        memory,
+                        copy_origin::suspended_under(independent_root),
+                        direction,
+                        address,
+                        16,
+                    )
+                };
+                for invalid in [
+                    output + 8192,
+                    stack_start - 8,
+                    stack_start + stack.length - 8,
+                ] {
+                    assert!(check(memory, invalid, copy_direction::to_user).is_err());
+                }
+                memory.active = caller.root_address().unwrap();
+                assert!(check(memory, output, copy_direction::to_user).is_err());
+                memory.active = independent_root;
+                // A writable alias to a protected frame is still the wrong
+                // stack lease. Reject it before exposing even the first byte.
+                for forged in [original & !writable, protected[0][3] | writable] {
+                    memory.set(table, slot, forged);
+                    assert!(check(memory, output, copy_direction::to_user).is_err());
+                }
+                memory.set(table, slot, original);
+                let guard = physical_range::new(expected.base - 8, 32);
+                memory.physical_bytes(guard).unwrap().fill(0xa5);
+                let spans = check(memory, output, copy_direction::to_user).unwrap();
+                assert_eq!(spans.ranges(), &[expected]);
+                let mut limits = [0; 16];
+                for word in limits.chunks_exact_mut(8) {
+                    word.copy_from_slice(&stack.length.to_le_bytes());
+                }
+                assert!(source_memory::write(memory, spans.ranges()[0], &limits));
+                let spans = check(memory, output, copy_direction::from_user).unwrap();
+                let mut observed = [0; 16];
+                assert!(source_memory::read(
+                    memory,
+                    spans.ranges()[0],
+                    &mut observed
+                ));
+                assert_eq!(observed, limits);
+                let bytes = memory.physical_bytes(guard).unwrap();
+                assert_eq!(bytes[..8], [0xa5; 8]);
+                assert_eq!(bytes[24..], [0xa5; 8]);
+                overlay.verify_selection(held, memory).unwrap();
+            }
+        },
+    );
+}

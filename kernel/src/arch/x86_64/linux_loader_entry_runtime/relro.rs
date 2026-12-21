@@ -307,7 +307,10 @@ impl runtime {
                 &self.circles,
                 region,
                 address,
-                readonly_sample::terminal(bytes, &mut self.copy_scratch),
+                readonly_sample::terminal(
+                    &bytes[..region.terminal_bytes(self.sequence)],
+                    &mut self.copy_scratch,
+                ),
             )
         })
         .unwrap_or_else(|error| fail(error.reason()));
@@ -438,6 +441,14 @@ fn emit_region(state: &runtime, serial: &mut serial_port, region: target) {
     let protected = region.protected_pages();
     let length = protected * paging::page_size;
     let verified = region.image_bytes();
+    let terminal_bytes = region.terminal_bytes(state.raw_calls);
+    let digest = |sample: &witness| {
+        if terminal_bytes == verified {
+            sample.digest
+        } else {
+            sample.protected_digest
+        }
+    };
     if !state.readonly_qualified()
         || state.execution.has_loader_mapping()
         || before.caller_root != write.caller_root
@@ -452,7 +463,8 @@ fn emit_region(state: &runtime, serial: &mut serial_port, region: target) {
         || !follows(after.correlation, next)
         || terminal.correlation != state.reply_correlations[last]
         || before.digest != after.digest
-        || after.digest != terminal.digest
+        || digest(before) != digest(after)
+        || digest(after) != terminal.digest
         || !after
             .paths()
             .iter()
@@ -520,16 +532,12 @@ fn emit_region(state: &runtime, serial: &mut serial_port, region: target) {
         observed.attempts,
         observed.rejections,
         observed.completion_rejections,
-        before.digest,
-        after.digest,
+        digest(before),
+        digest(after),
         terminal.digest
     );
-    if region == target::interpreter {
-        let _ = write!(
-            serial,
-            r#","terminal_verified_bytes":{}"#,
-            region.terminal_bytes()
-        );
+    if terminal_bytes != verified {
+        let _ = write!(serial, r#","terminal_verified_bytes":{}"#, terminal_bytes);
     }
     for (key, words) in [
         ("previous_correlation_hex", &previous[..]),
@@ -559,7 +567,7 @@ fn emit_region(state: &runtime, serial: &mut serial_port, region: target) {
     );
 }
 
-fn emit_words(serial: &mut serial_port, key: &str, words: &[u64]) {
+pub(super) fn emit_words(serial: &mut serial_port, key: &str, words: &[u64]) {
     let _ = write!(serial, r#","{key}":""#);
     for word in words {
         emit_hex(serial, &word.to_le_bytes());

@@ -31,7 +31,8 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
 const boundary_capacity: usize = 32;
-const last_scenario: u64 = 20;
+const last_scenario: u64 = 21;
+const file_deliveries: usize = 4;
 const service_report_address: u64 = 0x8010d0;
 static next_service_incarnation: AtomicU64 = AtomicU64::new(1);
 const completion_status: u64 = 0x4c45;
@@ -197,10 +198,14 @@ use anonymous_reply::anonymous_observation;
 #[path = "linux_loader_entry_runtime/fs_reply.rs"]
 mod fs_reply;
 use fs_reply::fs_observation;
+#[path = "linux_loader_entry_runtime/process_exit.rs"]
+mod process_exit;
 #[path = "linux_loader_entry_runtime/registration.rs"]
 mod registration;
 #[path = "linux_loader_entry_runtime/relro.rs"]
 mod relro;
+#[path = "linux_loader_entry_runtime/stack_output.rs"]
+mod stack_output;
 use registration::{head_observation, target, tid_observation};
 
 struct runtime {
@@ -242,8 +247,10 @@ struct runtime {
     mapping_sequence: u64,
     mapping_observation: loader_mapping_observation,
     mapping_readback: [u8; 4096],
-    // Four bounded copyouts per proof lifetime; never moved through the stack.
-    deliveries: [delivery_observation; 4],
+    // The final journal is reserved for a service output after descriptor close.
+    deliveries: [delivery_observation; file_deliveries + 1],
+    stack_output: stack_output::observation,
+    process_exit: Option<process_exit::receipt>,
     delivery_index: usize,
     stage_bytes: [u8; caller_read_capacity],
     service_report: [u8; 80],
@@ -485,6 +492,9 @@ impl runtime {
             let Some(candidate) = self.delivery_candidate() else {
                 return (4, 0, 0);
             };
+            if candidate >= file_deliveries {
+                return (4, 0, 0);
+            }
             delivery_index = candidate;
             if self.deliveries[delivery_index].source_reads != 0
                 || self.deliveries[delivery_index].probe_length != 0
@@ -1049,6 +1059,13 @@ impl runtime {
         let Some(candidate) = self.delivery_candidate() else {
             return (4, 0, 0);
         };
+        if candidate == file_deliveries
+            && (!self.stack_output_pending()
+                || (self.deliveries[candidate].probe_length == 0
+                    && !self.stack_output.matches_probe(&value)))
+        {
+            return (4, 0, 0);
+        }
         if self.deliveries[candidate].probe_length == 0 {
             // Diagnostic admission uses only the actual sealed current caller,
             // never the intentionally invalid sequence supplied by the probe.
@@ -1241,7 +1258,11 @@ impl runtime {
         let zero_replay = matches!(self.scenario, 12..=last_scenario)
             && self.sequence == 16
             && requested_sequence == 15;
-        if self.scenario >= 20 && self.sequence >= relro::interpreter_sequence {
+        if self.scenario >= 21 && self.sequence == stack_output::sequence {
+            if self.delivery_index < file_deliveries {
+                self.stack_output.early_rejections += 1;
+            }
+        } else if self.scenario >= 20 && self.sequence >= relro::interpreter_sequence {
             self.relro.interpreter.completion_rejections += 1;
         } else if self.scenario >= 19 && self.sequence >= relro::executable_sequence {
             self.relro.executable.completion_rejections += 1;
@@ -1371,6 +1392,8 @@ impl runtime {
         let unavailable_reply = value.data == 0
             && self.scenario >= 17
             && self.sequence == registration::unavailable_sequence;
+        let stack_reply =
+            value.data == 0 && self.scenario >= 21 && self.sequence == stack_output::sequence;
         let readonly_target = relro::target_for(self.scenario, self.sequence);
         let readonly_reply = value.data == 0 && readonly_target.is_some();
         if matches!(self.scenario, 12..=last_scenario)
@@ -1385,6 +1408,8 @@ impl runtime {
                 value.source_index == 0
                     || u32::try_from(value.source_index).is_err()
                     || !tid_observation::inspect(self)
+            } else if stack_reply {
+                !self.inspect_stack_output(value.source_index)
             } else if readonly_reply {
                 !self.inspect_readonly_reply(readonly_target.unwrap(), value.source_index)
             } else if unavailable_reply {
@@ -1393,7 +1418,12 @@ impl runtime {
                 value.source_index != 0 || !head_observation::inspect(self)
             } else {
                 value.data != 2
-                    || value.source_index != (-38i64) as u64
+                    || value.source_index
+                        != if self.scenario >= 21 {
+                            0
+                        } else {
+                            (-38i64) as u64
+                        }
                     || if self.scenario >= 15 {
                         !self.registration_terminal_allowed()
                     } else if self.scenario == 14 {
@@ -1458,6 +1488,7 @@ impl runtime {
             && !head_reply
             && !unavailable_reply
             && !readonly_reply
+            && !stack_reply
             && (self.mapping_preparations != 0 || self.execution.has_loader_mapping())
         {
             let context = super::owned_execution::loader_mapping_lifetime::lifetime_context {
@@ -1511,6 +1542,11 @@ impl runtime {
             {
                 return self.completion_rejected(frame);
             }
+            None
+        };
+        let exit = if value.data == 2 && self.scenario == 21 {
+            Some(process_exit::receipt::capture(self, value))
+        } else {
             None
         };
         if value.data == 2 {
@@ -1571,6 +1607,10 @@ impl runtime {
             || (fs_reply && !self.fs.prepared_matches(prepared.authorization()))
             || (tid_reply && !self.tid.prepared_matches(prepared.authorization()))
             || (head_reply && !self.head.prepared_matches(prepared.authorization()))
+            || (stack_reply && !self.stack_output.prepared_matches(prepared.authorization()))
+            || exit
+                .as_ref()
+                .is_some_and(|receipt| !receipt.matches(prepared.authorization()))
             || (readonly_reply
                 && !self
                     .relro
@@ -1593,6 +1633,9 @@ impl runtime {
                     &mut self.deliveries[self.delivery_index].after[..length],
                 )
                 .unwrap_or_else(|_| fail("loader_copyout_commit"));
+            if self.deliveries[self.delivery_index].after[..length] != self.stage_bytes[..length] {
+                fail("loader_copyout_readback");
+            }
         }
         // The complete destination readback uses the same admission. No new
         // fallible authority operation follows its first write.
@@ -1782,6 +1825,9 @@ impl runtime {
         if next.dispatch().task() != self.identities[1] {
             fail("loader_retire_peer");
         }
+        // Publish the terminal receipt only after both participants retired
+        // and the independent peer was selected. No frame returns to the caller.
+        self.process_exit = exit;
         self.select(1)
     }
     fn finish(&mut self) -> u64 {
@@ -1919,6 +1965,8 @@ fn initialize(
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).mapping_readback), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).deliveries), 0, 1);
         ptr::addr_of_mut!((*pointer).delivery_index).write(0);
+        ptr::addr_of_mut!((*pointer).process_exit).write(None);
+        ptr::addr_of_mut!((*pointer).stack_output).write(stack_output::observation::new(plan));
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).stage_bytes), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).service_report), 0, 1);
         ptr::addr_of_mut!((*pointer).fault_vector).write(0);
@@ -2205,6 +2253,8 @@ fn enter_lifetime() -> bool {
         || !state.fs.qualified(state)
         || !state.registrations_qualified()
         || !state.readonly_qualified()
+        || !state.stack_output_qualified()
+        || state.process_exit.is_some() != (scenario == 21)
         || state.execute_bytes != [0; 96]
         || state.execution.has_loader_mapping() != mapping_scenario
         || state.execution.loader_mapping_resumed() != mapping_scenario
@@ -2215,8 +2265,10 @@ fn enter_lifetime() -> bool {
                 1
             } else if matches!(scenario, 5 | 6) {
                 2
+            } else if scenario >= 21 {
+                file_deliveries
             } else {
-                3
+                file_deliveries - 1
             }
         || state.stage_bytes.iter().any(|byte| *byte != 0)
         || state.deliveries[..=state.delivery_index]
@@ -2499,6 +2551,10 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
+        } else if state.scenario >= 21 && state.last_committed == stack_output::sequence {
+            if !state.stack_output_successor() {
+                fail("loader_stack_output_next");
+            }
         } else if let Some(target) = relro::target_for(state.scenario, state.last_committed) {
             if !state.readonly_successor(target) {
                 fail("loader_readonly_next");
@@ -2854,9 +2910,9 @@ pub(super) fn fault(
                         && state.execution.has_loader_mapping()
                         && state.execution.loader_mapping_resumed()
                         && state.mapping_lifetime.qualified(7)
-                        && state.delivery_index == 3
-                        && state
-                            .deliveries
+                        && state.delivery_index == file_deliveries - 1
+                        && state.deliveries[file_deliveries].is_pristine()
+                        && state.deliveries[..file_deliveries]
                             .iter()
                             .all(|delivery| delivery.committed && !delivery.staged)
                         && report(2) == 12
@@ -3083,7 +3139,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         let boundary = &state.boundaries[index];
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.boundary","level":"info","scenario":{},"sequence":{},"number":{},"arg0":{},"arg1":{},"arg2":{},"arg3":{},"arg4":{},"arg5":{},"instruction_pointer":{},"syscall_instruction":{},"stack_pointer":{},"rcx":{},"r11":{},"fs_base":{},"result_bits":{},"returned_to_caller":{},"linux_exit_observed":false,"syscall_bytes_verified":true}}"#,
+            r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.boundary","level":"info","scenario":{},"sequence":{},"number":{},"arg0":{},"arg1":{},"arg2":{},"arg3":{},"arg4":{},"arg5":{},"instruction_pointer":{},"syscall_instruction":{},"stack_pointer":{},"rcx":{},"r11":{},"fs_base":{},"result_bits":{},"returned_to_caller":{},"linux_exit_observed":{},"syscall_bytes_verified":true}}"#,
             scenario,
             boundary.sequence,
             boundary.number,
@@ -3100,7 +3156,11 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
             boundary.r11,
             boundary.fs_base,
             boundary.result_bits,
-            index < state.caller_returns as usize
+            index < state.caller_returns as usize,
+            state
+                .process_exit
+                .as_ref()
+                .is_some_and(|receipt| receipt.sequence == boundary.sequence)
         );
         if index < state.caller_returns as usize {
             let copy = &state.path_copies[index];
@@ -3125,6 +3185,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
                 || (scenario >= 16 && boundary.sequence == head_observation::sequence)
                 || (scenario >= 17 && boundary.sequence == registration::unavailable_sequence)
                 || relro::target_for(scenario, boundary.sequence).is_some()
+                || (scenario >= 21 && boundary.sequence == stack_output::sequence)
             {
                 let _ = write!(serial, r#"","correlation_hex":""#);
                 for word in &state.reply_correlations[index] {
@@ -3184,7 +3245,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         word(16),
         word(24)
     );
-    for delivery in &state.deliveries[..=state.delivery_index] {
+    for delivery in &state.deliveries[..=state.delivery_index.min(file_deliveries - 1)] {
         let length = delivery.length;
         let _ = write!(
             serial,
@@ -3266,6 +3327,8 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
     fs_reply::emit(state, &mut serial);
     registration::emit(state, &mut serial);
     relro::emit(state, &mut serial);
+    stack_output::emit(state, &mut serial);
+    process_exit::emit(state, &mut serial);
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.containment","level":"info","scenario":{},"fault_vector":{},"fault_instruction_pointer":{},"pending_sequence":{},"last_committed_sequence":{},"expected_fault":{},"peer_survived":true}}"#,

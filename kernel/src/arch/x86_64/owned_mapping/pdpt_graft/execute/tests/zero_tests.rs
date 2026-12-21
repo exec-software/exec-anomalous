@@ -10,6 +10,7 @@ mod readonly_tests;
 
 const caller_pair: u64 = 0x4000_5000;
 const interpreter: u64 = 0x6003_6000;
+const stack_start: u64 = 0x7fff_0000_0000;
 const original_pages: u64 = 520;
 const virtual_pages: u64 = 531;
 const first_write: u64 = 512;
@@ -194,11 +195,19 @@ fn exercise_zero(
                         ..read_only
                     },
                 },
+                mapping_request {
+                    virtual_address: stack_start,
+                    page_count: 16,
+                    permissions: page_permissions {
+                        writable: true,
+                        ..read_only
+                    },
+                },
             ],
             &[],
             mapping_budget {
-                data_pages: 7,
-                table_frames: 7,
+                data_pages: 23,
+                table_frames: 10,
             },
         )
         .unwrap(),

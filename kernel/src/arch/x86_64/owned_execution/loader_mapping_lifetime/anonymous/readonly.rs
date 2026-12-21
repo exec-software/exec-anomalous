@@ -28,13 +28,14 @@ impl readonly_target {
         }
     }
 
-    // The interpreter updates its writable tail before the next syscall.
-    // Compare all four pages while suspended. Only the sealed prefix is
-    // immutable once execution resumes, so bind all three digests to it.
-    pub(in crate::arch::x86_64) const fn terminal_bytes(self) -> usize {
-        match self {
-            Self::interpreter => self.protected_pages() as usize * page_size as usize,
-            Self::private | Self::executable => self.image_bytes(),
+    // Earlier stops retain their full-image check where the writable tail
+    // is still untouched. Past the stack reply, application startup can
+    // legitimately mutate writable pages in any of the three images.
+    pub(in crate::arch::x86_64) const fn terminal_bytes(self, pending: u64) -> usize {
+        if matches!(self, Self::interpreter) || pending > stack_output_sequence {
+            self.protected_pages() as usize * page_size as usize
+        } else {
+            self.image_bytes()
         }
     }
 
@@ -67,6 +68,7 @@ pub(in crate::arch::x86_64) struct loader_readonly_observation {
     pub candidate_root: Option<u64>,
     paths: image_paths,
     pub digest: u64,
+    pub protected_digest: u64,
     pub correlation: [u64; 4],
 }
 
@@ -107,6 +109,11 @@ impl owned_execution_group<3> {
         if !(target.sequence()..=retirement_sequence).contains(&context.sequence)
             || matches!(sample, readonly_sample::terminal(..))
                 != (context.sequence > target.sequence())
+        {
+            return Err(native_status::invalid);
+        }
+        if let readonly_sample::terminal(bytes, _) = &sample
+            && bytes.len() != target.terminal_bytes(context.sequence)
         {
             return Err(native_status::invalid);
         }
@@ -212,6 +219,7 @@ impl owned_execution_group<3> {
             candidate_root,
             paths,
             digest: 0,
+            protected_digest: 0,
             correlation,
         };
         for (index, path) in observed.paths().iter().enumerate() {
@@ -227,7 +235,8 @@ impl owned_execution_group<3> {
         }
         // SAFETY: The complete contiguous span belongs to the verified DATA
         // lease. Only independent BSS buffers are used as destinations.
-        observed.digest = unsafe { sample.read(&mut self.access, start, target) }?;
+        (observed.digest, observed.protected_digest) =
+            unsafe { sample.read(&mut self.access, start, target) }?;
         Ok(observed)
     }
 
@@ -503,16 +512,18 @@ impl readonly_sample<'_> {
         access: &mut bootstrap_physical_access_group<3>,
         start: u64,
         target: readonly_target,
-    ) -> Result<u64, native_status> {
+    ) -> Result<(u64, u64), native_status> {
         let supplied = match &self {
             Self::capture(bytes) => bytes.len(),
             Self::compare(bytes, _) | Self::terminal(bytes, _) => bytes.len(),
         };
-        if supplied != target.image_bytes() {
+        let protected = target.protected_pages() as usize * page_size as usize;
+        if supplied != target.image_bytes()
+            && !(matches!(self, Self::terminal(..)) && supplied == protected)
+        {
             return Err(native_status::invalid);
         }
-        let terminal = matches!(self, Self::terminal(..));
-        let covered = target.terminal_bytes();
+        let mut protected_digest = 0;
         let mut digest = 0xcbf29ce484222325u64;
         let mut read_page = |index: usize, page: &mut [u8]| {
             let range = physical_range::new(start + index as u64 * page_size, page_size);
@@ -520,10 +531,11 @@ impl readonly_sample<'_> {
             if !unsafe { source_memory::read(access, range, page) } {
                 return Err(native_status::bad_copy);
             }
-            if index * page.len() < covered {
-                for byte in page {
-                    digest = (digest ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
-                }
+            for byte in page.iter() {
+                digest = (digest ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+            }
+            if (index + 1) * page.len() == protected {
+                protected_digest = digest;
             }
             Ok(())
         };
@@ -537,22 +549,20 @@ impl readonly_sample<'_> {
                 }
             }
             Self::compare(bytes, scratch) | Self::terminal(bytes, scratch) => {
-                let compared = if terminal { &bytes[..covered] } else { bytes };
-                let result =
-                    compared
-                        .chunks_exact(4096)
-                        .enumerate()
-                        .try_for_each(|(index, page)| {
-                            read_page(index, scratch)?;
-                            if page != scratch {
-                                return Err(native_status::bad_copy);
-                            }
-                            Ok(())
-                        });
+                let result = bytes
+                    .chunks_exact(4096)
+                    .enumerate()
+                    .try_for_each(|(index, page)| {
+                        read_page(index, scratch)?;
+                        if page != scratch {
+                            return Err(native_status::bad_copy);
+                        }
+                        Ok(())
+                    });
                 clear(scratch);
                 result?;
             }
         }
-        Ok(digest)
+        Ok((digest, protected_digest))
     }
 }

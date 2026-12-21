@@ -26,11 +26,11 @@ const events: [&str; 19] = [
     "kernel.linux_loader_entry_test.file_source",
     "kernel.linux_loader_entry_test.passed",
 ];
-// Allow time for all twenty-one lifetimes under concurrent qualification.
+// Allow time for all twenty-two lifetimes under concurrent qualification.
 // The earlier fifteen-lifetime KVM proof took up to 1,185 seconds.
 const timeout: Duration = Duration::from_secs(1800);
-// Local proof budget for twenty-one lifetimes and their caller/stage witnesses.
-pub(super) const transcript_byte_limit: usize = 1040 * 1024;
+// Local proof budget for twenty-two lifetimes and their caller/stage witnesses.
+pub(super) const transcript_byte_limit: usize = 1128 * 1024;
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
@@ -146,7 +146,7 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Verified loader replies through sequence 24 at 96/320 MiB. Seven relocated pages became read-only across libc, the executable and the interpreter. A libc prlimit64 request remains pending at sequence 25"
+        "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
     );
     Ok(())
 }

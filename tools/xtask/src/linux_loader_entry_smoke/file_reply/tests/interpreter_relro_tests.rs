@@ -14,7 +14,7 @@ const path_fields: [&str; 4] = [
     "paths_restored_hex",
 ];
 
-fn fixture() -> (
+pub(super) fn fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
@@ -135,7 +135,7 @@ fn interpreter_relro_preserves_both_prior_stops_and_the_main_reduction() {
     let (mut rows, plan, source, file) = fixture();
     assert_eq!(rows.len(), 958);
     let verify = |rows: &[structured_record]| {
-        super::verify(&transcript(rows), &plan, &source, &file, faults)
+        verify_lifetimes(&transcript(rows), &plan, &source, &file, faults, 21)
     };
     verify(&rows).unwrap();
     assert!(verify(&rows[..885]).is_err());
