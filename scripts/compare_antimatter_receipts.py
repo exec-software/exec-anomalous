@@ -5,6 +5,8 @@ By default require the same native task, storage and display observations.
 With one file, verify the native reference against its pinned workload.
 Use --application-only to compare another execution path's application
 observations without requiring native storage, task or display evidence.
+Use --linux-bridge only for the pinned stock Linux host service. It reports
+its two distinct HTTP refusals separately from native application parity.
 """
 
 import argparse
@@ -144,6 +146,45 @@ def compare_replay(reference, candidate, application_only):
                 "Replay differs in native frames, disk or shutdown evidence.")
 
 
+def compare_linux_bridge(reference, candidate):
+    """Check the observed host transport contract without relaxing ELF equality."""
+    check_reference(reference)
+    check_header(candidate)
+    require(reference["schema"] == candidate["schema"] == replay_schema
+            and candidate["target"] == "linux-host-bridge", "Expected the Linux host bridge replay.")
+    # The malformed request never reaches the save handler. The other error
+    # is returned by the handler. Pin the actual responses, including bodies.
+    refused = {
+        25: (400, 46, "125e51edbadfcf5215fdc67b798b7497688cbe9c6e0474740ab8f3ca033b3e86"),
+        26: (422, 72, "7833bbf59fe4c511681557a7faa61113fe937f1378fc3f8e953e38e298dc1f0a"),
+    }
+    statuses = []
+    publications = []
+    expected = reference["application"]["exchanges"].copy()
+    for step, item in enumerate(expected, 1):
+        if step in refused:
+            status, size, digest = refused[step]
+            expected[step - 1] = dict(item, reply_bytes=size, reply_sha256=digest)
+        else:
+            status = 200
+        statuses.append(status)
+        if item["action"] in ("seed", "create", "continue"):
+            publications.append("created")
+        elif item["action"] in ("post", "answer", "draft", "rename"):
+            publications.append("replaced")
+        else:
+            publications.append("none")
+    evidence = {
+        "server_sha256": "8970f2dfe1cf907dbce108fb310f79a3fe361c807867d1fbe6b7735045d7eb95",
+        "interpreter_sha256": "ca3174e628b80e06df23e44a32872ae3e3aa37750b0ef2b8f8903414c4c09c05",
+        "server_starts": 6, "http_status": statuses, "publications": publications,
+    }
+    require(fingerprint(candidate.get("bridge")) == fingerprint(evidence),
+            "Linux service identity, HTTP status or file publication differed.")
+    compare_replay({"application": dict(reference["application"], exchanges=expected)},
+                   candidate, application_only=True)
+
+
 def compare(reference, candidate, application_only):
     check_reference(reference)
     check_header(candidate)
@@ -162,17 +203,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path, nargs="?")
-    parser.add_argument("--application-only", action="store_true",
-                        help="check the full native reference and only the candidate application exchanges")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--application-only", action="store_true",
+                      help="check the native reference and only the exact candidate application exchanges")
+    mode.add_argument("--linux-bridge", action="store_true",
+                      help="check the Linux host service with its distinct HTTP 400 and 422 refusals")
     args = parser.parse_args()
-    if args.application_only and not args.candidate:
-        parser.error("--application-only requires a candidate")
+    if (args.application_only or args.linux_bridge) and not args.candidate:
+        parser.error("this comparison requires a candidate")
     reference = read(args.reference)
     if not args.candidate:
         check_reference(reference)
         print(f"Verified native reference {reference['schema']}.")
         return
-    compare(reference, read(args.candidate), args.application_only)
+    candidate = read(args.candidate)
+    if args.linux_bridge:
+        compare_linux_bridge(reference, candidate)
+        print("Linux host matched 25 successes and ten publications. "
+              "Verified separate HTTP 400 (bridge) and 422 (save) refusals.")
+        return
+    compare(reference, candidate, args.application_only)
     if reference["schema"] == replay_schema:
         print("Matched 27 application exchanges and two fixed turns." if args.application_only else
               "Matched 27 exchanges, two fixed turns, three pages, frames, disk and shutdown accounting.")
