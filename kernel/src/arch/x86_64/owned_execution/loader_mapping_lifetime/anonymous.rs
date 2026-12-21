@@ -25,7 +25,7 @@ const stack_output_sequence: u64 = interpreter_sequence + 1;
 // Keep each build's retained mapping window bounded by its final held call.
 const retirement_sequence: u64 = stack_output_sequence
     + if cfg!(feature = "linux_loader_echo_test") {
-        5
+        6
     } else {
         1
     };

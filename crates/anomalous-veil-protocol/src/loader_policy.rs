@@ -73,11 +73,32 @@ pub fn echo_break_query(
     request: invocation,
     acknowledged: u64,
 ) -> Option<u64> {
+    unchanged_echo_break(policy, request, acknowledged, 29, 0)
+}
+
+/// The 33 requested pages have no backing. A refused raw Linux brk
+/// returns the current break. Libc handles the comparison and errno.
+/// https://man7.org/linux/man-pages/man2/brk.2.html
+pub fn refuse_echo_break_growth(
+    policy: startup_policy,
+    request: invocation,
+    acknowledged: u64,
+) -> Option<u64> {
+    unchanged_echo_break(policy, request, acknowledged, 30, 0x4002_b000)
+}
+
+fn unchanged_echo_break(
+    policy: startup_policy,
+    request: invocation,
+    acknowledged: u64,
+    sequence: u64,
+    address: u64,
+) -> Option<u64> {
     (policy.initial_break() == 0x4000_a000
-        && request.sequence() == 29
-        && acknowledged == 28
+        && request.sequence() == sequence
+        && acknowledged == sequence - 1
         && request.number() == 12
-        && request.arguments()[0] == 0)
+        && request.arguments()[0] == address)
         .then_some(policy.initial_break())
 }
 
@@ -283,6 +304,48 @@ mod tests {
         ] {
             let query = invocation::new(seq, number, [address, 0, 0, 0, 0, 0]).unwrap();
             assert_eq!(echo_break_query(launch, query, acknowledged), None);
+        }
+    }
+
+    #[test]
+    fn refused_echo_growth_preserves_the_query_result_and_ignores_unused_words() {
+        let launch = startup_policy::decode(&record(2, 0x4000_a000), 2).unwrap();
+        let query = invocation::new(29, 12, [0; 6]).unwrap();
+        let previous = echo_break_query(launch, query, 28).unwrap();
+        let requested = previous + 33 * 4096;
+        for arguments in [
+            [requested, 0x1_0020_4b20, 0x1_0020_bd70, 1, 0x2_1000, 0],
+            [requested, u64::MAX, 0, 0, 0, u64::MAX],
+        ] {
+            let growth = invocation::new(30, 12, arguments).unwrap();
+            assert_eq!(refuse_echo_break_growth(launch, growth, 29), Some(previous));
+            assert_eq!(refuse_echo_break_growth(policy(), growth, 29), None);
+            assert_eq!(echo_break_query(launch, growth, 29), None);
+        }
+    }
+
+    #[test]
+    fn growth_refusal_requires_the_exact_echo_target_and_predecessor() {
+        let launch = startup_policy::decode(&record(2, 0x4000_a000), 2).unwrap();
+        let target = 0x4002_b000;
+        for (seq, number, address, acknowledged) in [
+            (29, 12, target, 28),
+            (31, 12, target, 30),
+            ((1 << 32) | 30, 12, target, 29),
+            (30, 12, target, 28),
+            (30, 12, target, 30),
+            (30, 12, target, (1 << 32) | 29),
+            (30, 9, target, 29),
+            (30, (1 << 32) | 12, target, 29),
+            (30, 12, 0, 29),
+            (30, 12, launch.initial_break() - 4096, 29),
+            (30, 12, launch.initial_break(), 29),
+            (30, 12, target - 1, 29),
+            (30, 12, target + 1, 29),
+            (30, 12, (1 << 32) | target, 29),
+        ] {
+            let growth = invocation::new(seq, number, [address, 0, 0, 0, 0, 0]).unwrap();
+            assert_eq!(refuse_echo_break_growth(launch, growth, acknowledged), None);
         }
     }
 

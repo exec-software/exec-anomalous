@@ -34,7 +34,7 @@ const boundary_capacity: usize = 32;
 const echo_profile: bool = cfg!(feature = "linux_loader_echo_test");
 const stack_scenario: u64 = 21;
 const first_scenario: u64 = if echo_profile { stack_scenario } else { 0 };
-const last_scenario: u64 = if echo_profile { 25 } else { stack_scenario };
+const last_scenario: u64 = if echo_profile { 26 } else { stack_scenario };
 
 // Each image has its own terminal disposition. A supervised stop never
 // establishes a successful process exit, even with an identical call count.
@@ -2287,10 +2287,8 @@ fn enter_lifetime() -> bool {
                 1
             } else if matches!(scenario, 5 | 6) {
                 2
-            } else if scenario >= stack_scenario {
-                stack_output::target::last_delivery(scenario)
             } else {
-                file_deliveries - 1
+                stack_output::target::last_delivery(scenario)
             }
         || state.stage_bytes.iter().any(|byte| *byte != 0)
         || state.deliveries[..=state.delivery_index]

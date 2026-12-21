@@ -27,7 +27,7 @@ mod zero;
 
 const boundary_limit: usize = 32;
 const stack_scenario: u64 = 21;
-const last_scenario: u64 = 25;
+const last_scenario: u64 = 26;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -376,7 +376,7 @@ fn verify_for(
 ) -> Result<run_evidence, String> {
     let (bytes, count) = match profile {
         program_profile::true_program => (transcript_byte_limit, 1040),
-        program_profile::echo => (480 * 1024, 413),
+        program_profile::echo => (576 * 1024, 501),
     };
     check(
         transcript.len() <= bytes,
@@ -1508,7 +1508,8 @@ fn verify_passed(
         + u64::from(scenario >= stack_scenario)
         + u64::from(scenario >= 22)
         + clock_reads
-        + u64::from(scenario >= 25);
+        + u64::from(scenario >= 25)
+        + u64::from(scenario >= 26);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1546,7 +1547,7 @@ fn verify_passed(
     // The scalar error adds only its recheck and ordinary request, completion
     // and context gates. Each clock read adds four sample calls and a
     // 14-call output journal, again without another file delivery. The
-    // later break query is scalar and needs just one extra context recheck.
+    // later break query and growth refusal each add one context recheck.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()

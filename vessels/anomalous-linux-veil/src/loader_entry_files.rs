@@ -955,9 +955,13 @@ fn complete_after_close(
             return acknowledge_closed_reply(sequence, 0, sequence, bytes.len() as u64, context);
         }
         #[cfg(feature = "loader-echo")]
-        29 => {
-            let result = loader_policy::echo_break_query(_policy, current, acknowledged).unwrap();
-            return acknowledge_closed_reply(sequence, result, 0, 0, context);
+        29 | 30 => {
+            let result = if sequence == 29 {
+                loader_policy::echo_break_query(_policy, current, acknowledged)
+            } else {
+                loader_policy::refuse_echo_break_growth(_policy, current, acknowledged)
+            };
+            return acknowledge_closed_reply(sequence, result.unwrap(), 0, 0, context);
         }
         _ => unreachable!(),
     };
