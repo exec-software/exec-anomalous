@@ -205,3 +205,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0199 — Stream the Threshold kernel through a fixed BIOS buffer](0199-stream-threshold-kernel.md) — Check destination RAM, reuse one 32 KiB buffer and verify the assembled image before handoff.
 - [0200 — Expand native kernel residency up to the first user page](0200-expand-native-kernel-residency.md) — Use a second supervisor page table on demand and verify exact ownership against the linked image.
 - [0201 — Freeze the Antimatter conversation comparisons](0201-freeze-antimatter-conversation-comparisons.md) — Retain the reader and add a two-turn replay with distinct native, exact application and Linux service checks.
+- [0202 — Register the pinned Linux loader's robust list](0202-register-the-pinned-linux-loader-robust-list.md) — Return zero at sequence 20 and retain both caller registrations until the next held syscall.

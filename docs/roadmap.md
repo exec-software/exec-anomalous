@@ -4,20 +4,22 @@ Anomalous advances when a capability has evidence, not when a date arrives.
 Each milestone must preserve boot diagnostics, document its invariants and
 failure modes, and expose equivalent truth to human and machine clients.
 
-## Current selected sequence — native Antimatter Next, then Linux ELF
+## Current work — Linux ELF against the native Antimatter baseline
 
 **Product Milestone 1 is Antimatter Next running, rendering and receiving
 input inside Anomalous through the native ABI and NIL.**
 [ADR 0131](adr/0131-prioritize-native-antimatter-next.md) defines the native
-milestone and subsequent comparison with its Linux ELF build. Qualify the
-native interpreter, connect the actual application and renderer, and test a
-workspace edit and save through native services.
+milestone and subsequent comparison with its Linux ELF build.
+[ADR 0201](adr/0201-freeze-antimatter-conversation-comparisons.md) freezes
+the native reader and editable conversation replay. Use those workloads
+for comparisons as Linux support grows. Full workspace integration remains
+open.
 
-### Paused Linux ELF work
+### Linux ELF loader
 
-The [pause checkpoint](../notebook/Overview/Current%20State.md#paused-linux-elf-checkpoint--task-id-registration)
-records the branch, commit and first pending request. The numbered milestones
-farther below retain historical names.
+The [earlier checkpoint](../notebook/Overview/Current%20State.md#paused-linux-elf-checkpoint--task-id-registration)
+preserves the loader state before the native work. The current proof starts
+from the public tree that includes the conversation baseline.
 
 [ADR 0074](adr/0074-plan-linux-images-and-initial-stacks.md) established host
 image and startup planning; accepted
@@ -61,9 +63,11 @@ interpreter writes to the new allocation and reaches the thread-pointer
 request. [ADR 0129](adr/0129-return-the-pinned-linux-loader-set-fs.md)
 commits the sequence-18 FS update and observes `set_tid_address` under
 that new base. [ADR 0130](adr/0130-return-the-pinned-linux-loader-tid.md)
-returns the namespace TID at sequence 19 and captures the pending
-`set_robust_list` invocation. Further syscall handling, dynamic linking,
-main `true` entry, Linux exit, and Electron/Antimatter execution remain open.
+returns the namespace TID at sequence 19.
+[ADR 0202](adr/0202-register-the-pinned-linux-loader-robust-list.md)
+returns zero for `set_robust_list` at sequence 20. The interpreter now
+stops at `rseq`. Dynamic linking, entry into `true`, Linux exit and
+running the Antimatter Next Linux bundle remain open.
 Foreign syscall and ELF policy remain in userspace.
 Windows and macOS follow the Linux baseline.
 
@@ -334,7 +338,7 @@ boundaries and the source evidence. The next gates are:
 3. Qualify the native NIL interpreter and connect Antimatter Next's runtime
    and desktop provider to the native services. Compare window, input and
    open/edit/save/relaunch behavior with its Linux host build.
-4. Resume the pinned Linux loader at request 20. Follow the unchanged
+4. Continue the pinned Linux loader at request 21 (`rseq`). Follow the unchanged
    interpreter through the remaining startup services to a small-program
    exit. Qualify the services needed by the Antimatter Next Linux bundle,
    then compare its behavior in the guest with the native application.
