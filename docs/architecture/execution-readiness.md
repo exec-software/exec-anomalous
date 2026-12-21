@@ -16,9 +16,20 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded Antimatter renderer replies (2026-12-20)
+
+The four-method test image can negotiate version 3. Desktop and sidebar
+queries return up to 2,048 bytes in a single unpadded frame. The stock
+Linux WebView received full-size replies under TCG and KVM. A 2,049-byte
+result yielded an empty failure and the session stayed usable. Setup
+and appearance retain their previous bounds. Versions 1 and 2 retain
+their fixed frame sizes. Conversation loading remains a Linux route.
+[ADR 0186](../adr/0186-qualify-bounded-antimatter-renderer-replies.md) ·
+[Qualification log](../../notebook/Development/2026-12-20%20Antimatter%20Renderer%20Replies%20Log.md)
+
 ## Native Antimatter sidebar loading (2026-12-16)
 
-The four-method proof image serves `sidebar:load`, `desktop:get`,
+The version-2 session serves `sidebar:load`, `desktop:get`,
 `appearance:get` and `setup:get` in one guest session. The sidebar
 task validates an immutable project tree and returns up to 512 bytes.
 Document errors and oversized replies leave the body empty. The next

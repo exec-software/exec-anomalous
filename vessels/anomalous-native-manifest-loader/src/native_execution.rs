@@ -58,6 +58,8 @@ pub(super) struct policy {
     fuel: usize,
     #[cfg(feature = "native_renderer_preferences")]
     route: route,
+    #[cfg(feature = "native_renderer_sidebar")]
+    extended_reply: bool,
 }
 
 impl policy {
@@ -87,7 +89,14 @@ impl policy {
             ),
         };
         assert_eq!(startup.granted_services(), service::file_read);
-        assert_eq!(startup.arguments(), argument);
+        #[cfg(feature = "native_renderer_sidebar")]
+        let extended_reply = matches!(route, route::desktop | route::sidebar)
+            && startup.arguments() == anomalous_native_runtime::renderer_bridge::extended_arguments;
+        #[cfg(not(feature = "native_renderer_sidebar"))]
+        let extended_reply = false;
+        if !extended_reply {
+            assert_eq!(startup.arguments(), argument);
+        }
         let mut ceiling = 0;
         if grants & read_grant != 0 {
             ceiling |= read_authority;
@@ -99,6 +108,8 @@ impl policy {
             ceiling,
             fuel: fuel as usize,
             route,
+            #[cfg(feature = "native_renderer_sidebar")]
+            extended_reply,
         }
     }
     pub(super) fn from_startup(
@@ -187,6 +198,8 @@ impl policy {
             fuel,
             #[cfg(feature = "native_renderer_preferences")]
             route: route::setup,
+            #[cfg(feature = "native_renderer_sidebar")]
+            extended_reply: false,
         }
     }
 }
@@ -284,9 +297,7 @@ pub(super) fn run(
         &witness,
         #[cfg(not(feature = "native_setup_bridge"))]
         startup,
-        policy.fuel,
-        #[cfg(feature = "native_renderer_preferences")]
-        policy.route,
+        policy,
         report,
         scratch,
         #[cfg(feature = "native_setup")]
@@ -303,8 +314,7 @@ fn execute_admitted<'a>(
     #[cfg(not(feature = "native_setup"))] witness: &admitted_edition<'a>,
     #[cfg(feature = "native_setup")] witness: &admitted_program<'a, '_>,
     #[cfg(not(feature = "native_setup_bridge"))] startup: &program_descriptor,
-    fuel: usize,
-    #[cfg(feature = "native_renderer_preferences")] route: route,
+    policy: policy,
     report: &mut [u8],
     scratch: &mut [u8],
     #[cfg(feature = "native_setup")] workspace: &mut execution_workspace<'a>,
@@ -320,12 +330,16 @@ fn execute_admitted<'a>(
     ))]
     state: super::native_setup_state::transport<'_>,
 ) {
+    #[cfg(feature = "native_renderer_preferences")]
+    let route = policy.route;
     #[cfg(not(feature = "native_renderer_preferences"))]
     let output_bytes = wire::output_budget as usize;
     #[cfg(feature = "native_renderer_preferences")]
     let output_bytes = match route {
         route::setup => wire::output_budget,
         route::appearance => wire::appearance_output_budget,
+        #[cfg(feature = "native_renderer_sidebar")]
+        route::desktop | route::sidebar if policy.extended_reply => wire::extended_output_budget,
         #[cfg(feature = "native_renderer_desktop")]
         route::desktop => wire::desktop_output_budget,
         #[cfg(feature = "native_renderer_sidebar")]
@@ -353,7 +367,7 @@ fn execute_admitted<'a>(
         bytes: 0,
     };
     let limits = limits {
-        instructions: fuel,
+        instructions: policy.fuel,
         #[cfg(feature = "native_setup")]
         frames: anomalous_program_executor::flow::maximum_frames,
         output_bytes,
@@ -384,6 +398,21 @@ fn execute_admitted<'a>(
             &mut sink,
             &mut state.bind_appearance(witness.identity()),
         ),
+        #[cfg(feature = "native_renderer_sidebar")]
+        route::desktop | route::sidebar if policy.extended_reply => {
+            let mut reader = if route == route::desktop {
+                state.bind_desktop(witness.identity())
+            } else {
+                state.bind_sidebar(witness.identity())
+            };
+            anomalous_program_executor::flow::execute_with_extended_preference_state(
+                witness,
+                limits,
+                workspace,
+                &mut sink,
+                &mut reader,
+            )
+        }
         #[cfg(feature = "native_renderer_desktop")]
         route::desktop => anomalous_program_executor::flow::execute_with_preference_state(
             witness,

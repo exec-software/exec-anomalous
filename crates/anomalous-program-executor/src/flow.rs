@@ -226,6 +226,8 @@ pub(crate) struct services<'a, S> {
     preference_state: Option<&'a mut dyn preference_state_provider>,
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     extended_preference_arrays: bool,
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    preference_output_limit: usize,
 }
 
 impl<'a, S> services<'a, S> {
@@ -248,6 +250,8 @@ impl<'a, S> services<'a, S> {
             preference_state: None,
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             extended_preference_arrays: false,
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+            preference_output_limit: maximum_preference_output_bytes,
         }
     }
 
@@ -695,7 +699,7 @@ impl<'a> execution_workspace<'a> {
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         let bounded_preference_output = bounded_preference_output || sidebar;
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
-        if bounded_preference_output && budget.output_bytes > maximum_preference_output_bytes {
+        if bounded_preference_output && budget.output_bytes > services.preference_output_limit {
             return Err(error::invalid_limits);
         }
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
@@ -1997,6 +2001,44 @@ pub fn execute_with_setup_completion<'a>(
         workspace,
         services {
             setup_completion: Some(provider),
+            ..services::console(sink)
+        },
+    )
+}
+
+/// The four-method renderer may explicitly select a larger reply for the
+/// desktop and sidebar profiles only. Generic execution retains the old bound.
+#[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+pub fn execute_with_extended_preference_state<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    provider: &mut impl preference_state_provider,
+) -> execution {
+    if !matches!(
+        admitted.profile(),
+        preference_response::desktop::derivation_profile
+            | preference_response::sidebar::derivation_profile
+    ) {
+        return execution {
+            outcome: Err(error::authority),
+            statistics: statistics::default(),
+            edition_identity: admitted.identity(),
+            line: 0,
+        };
+    }
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            preference_state: Some(provider),
+            extended_preference_arrays: true,
+            preference_output_limit:
+                anomalous_native_runtime::renderer_bridge::maximum_extended_body_bytes,
             ..services::console(sink)
         },
     )

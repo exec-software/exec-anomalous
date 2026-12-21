@@ -31,8 +31,17 @@ mod snapshot;
 
 #[cfg(not(feature = "native_renderer_preferences_test"))]
 const reply_capacity: usize = maximum_body_bytes;
-#[cfg(feature = "native_renderer_preferences_test")]
+#[cfg(all(
+    feature = "native_renderer_preferences_test",
+    not(feature = "native_renderer_sidebar_test")
+))]
 const reply_capacity: usize = renderer_bridge::maximum_wide_body_bytes;
+#[cfg(feature = "native_renderer_sidebar_test")]
+const reply_capacity: usize = renderer_bridge::maximum_extended_body_bytes;
+const _: () = assert!(
+    console_scratch_offset + reply_capacity <= paging::page_size as usize
+        && reply_capacity <= maximum_write_bytes
+);
 
 pub(super) const arena_bytes: u64 = 1_310_720;
 pub(super) const stack_bytes: u64 = 1_048_576;
@@ -80,7 +89,33 @@ enum route {
     sidebar,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum reply_format {
+    original,
+    wide,
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    extended,
+}
+
+impl reply_format {
+    fn body_limit(self, route: route) -> usize {
+        match (route, self) {
+            (route::setup, _) => maximum_body_bytes,
+            #[cfg(feature = "native_renderer_preferences_test")]
+            (_, Self::original) => maximum_body_bytes,
+            #[cfg(feature = "native_renderer_sidebar_test")]
+            (route::desktop | route::sidebar, Self::extended) => {
+                renderer_bridge::maximum_extended_body_bytes
+            }
+            #[cfg(feature = "native_renderer_preferences_test")]
+            _ => renderer_bridge::maximum_wide_body_bytes,
+        }
+    }
+}
+
 pub(super) struct boot_context {
+    format: reply_format,
+    body: [u8; reply_capacity],
     device: Option<device>,
     first_launch: usize,
     route: route,
@@ -88,7 +123,17 @@ pub(super) struct boot_context {
 
 impl boot_context {
     pub(super) fn scenario(&self, index: usize) -> scenario_profile {
-        launch_scenario(index, self.first_launch, self.route)
+        let selected = launch_scenario(index, self.first_launch, self.route);
+        #[cfg(feature = "native_renderer_sidebar_test")]
+        if self.format == reply_format::extended
+            && matches!(self.route, route::desktop | route::sidebar)
+        {
+            return scenario_profile {
+                arguments: renderer_bridge::extended_arguments,
+                ..selected
+            };
+        }
+        selected
     }
 }
 
@@ -114,7 +159,7 @@ fn launch_scenario(index: usize, first_launch: usize, route: route) -> scenario_
     selected
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct observation {
     sector_attempts: u64,
     sector_read_mask: u64,
@@ -123,34 +168,12 @@ pub(super) struct observation {
     reply_attempts: u64,
     rejected: u64,
     body_length: usize,
-    body: [u8; reply_capacity],
     #[cfg(feature = "native_renderer_preferences_test")]
     appearance: appearance::observation,
     #[cfg(feature = "native_renderer_desktop_test")]
     desktop: snapshot::observation,
     #[cfg(feature = "native_renderer_sidebar_test")]
     sidebar: snapshot::observation,
-}
-
-impl Default for observation {
-    fn default() -> Self {
-        Self {
-            sector_attempts: 0,
-            sector_read_mask: 0,
-            sector_reads: 0,
-            sector_trace: 0,
-            reply_attempts: 0,
-            rejected: 0,
-            body_length: 0,
-            body: [0; reply_capacity],
-            #[cfg(feature = "native_renderer_preferences_test")]
-            appearance: appearance::observation::default(),
-            #[cfg(feature = "native_renderer_desktop_test")]
-            desktop: snapshot::observation::default(),
-            #[cfg(feature = "native_renderer_sidebar_test")]
-            sidebar: snapshot::observation::default(),
-        }
-    }
 }
 
 impl observation {
@@ -173,8 +196,9 @@ pub(super) struct binding {
     sector_page: u64,
     reply_address: u64,
     device: *mut device,
-    #[cfg(feature = "native_renderer_preferences_test")]
     route: route,
+    format: reply_format,
+    body: [u8; reply_capacity],
     #[cfg(feature = "native_renderer_preferences_test")]
     appearance: Option<appearance::snapshot>,
     seen: observation,
@@ -200,8 +224,9 @@ impl binding {
             } else {
                 ptr::null_mut()
             },
-            #[cfg(feature = "native_renderer_preferences_test")]
             route: context.route,
+            format: context.format,
+            body: [0; reply_capacity],
             #[cfg(feature = "native_renderer_preferences_test")]
             appearance: (selected.granted_services & service::appearance_state_read != 0)
                 .then(appearance::snapshot::capture),
@@ -222,7 +247,18 @@ impl binding {
         }
     }
 
-    pub(super) fn observation(&mut self) -> observation {
+    // The caller has validated the report and retired the task. Keep one
+    // response in the controller, never a full copy in each launch record.
+    pub(super) fn retire_reply(&mut self, context: &mut boot_context) -> observation {
+        if self.route != context.route
+            || self.format != context.format
+            || context.body.iter().any(|&byte| byte != 0)
+        {
+            fail("setup_bridge_reply_owner");
+        }
+        let length = self.seen.body_length;
+        context.body[..length].copy_from_slice(&self.body[..length]);
+        scrub(&mut self.body);
         core::mem::take(&mut self.seen)
     }
 }
@@ -356,16 +392,15 @@ fn read_state_sector(state: &mut program, frame: scheduler_frame) -> Result<(u64
 fn stage_reply(state: &mut program, frame: scheduler_frame) -> Result<(u64, u64), u64> {
     authorize(state, frame, service::renderer_reply_write)?;
     let scope = &mut state.completion;
-    #[cfg(not(feature = "native_renderer_preferences_test"))]
-    let (capacity, read_complete) = (maximum_body_bytes, scope.seen.read_complete());
-    #[cfg(feature = "native_renderer_preferences_test")]
-    let (capacity, read_complete) = match scope.route {
-        route::setup => (maximum_body_bytes, scope.seen.read_complete()),
-        route::appearance => (reply_capacity, scope.seen.appearance.complete()),
+    let capacity = scope.format.body_limit(scope.route);
+    let read_complete = match scope.route {
+        route::setup => scope.seen.read_complete(),
+        #[cfg(feature = "native_renderer_preferences_test")]
+        route::appearance => scope.seen.appearance.complete(),
         #[cfg(feature = "native_renderer_desktop_test")]
-        route::desktop => (reply_capacity, scope.seen.desktop.complete()),
+        route::desktop => scope.seen.desktop.complete(),
         #[cfg(feature = "native_renderer_sidebar_test")]
-        route::sidebar => (reply_capacity, scope.seen.sidebar.complete()),
+        route::sidebar => scope.seen.sidebar.complete(),
     };
     if frame.counter != 1
         || !(1..=capacity as u64).contains(&frame.data)
@@ -378,7 +413,7 @@ fn stage_reply(state: &mut program, frame: scheduler_frame) -> Result<(u64, u64)
         return Err(program_status::bad_address);
     }
     let length = frame.data as usize;
-    let bytes = &mut scope.seen.body[..length];
+    let bytes = &mut scope.body[..length];
     state
         .execution
         .copy_from_user(
@@ -407,15 +442,19 @@ fn scrub(bytes: &mut [u8]) {
     }
 }
 
-fn decode_report(bytes: &[u8; report_bytes], route: route) -> report<'_> {
-    match route {
-        route::setup => report::decode_setup_state(bytes),
+fn decode_report(bytes: &[u8; report_bytes], route: route, format: reply_format) -> report<'_> {
+    match (route, format) {
+        (route::setup, _) => report::decode_setup_state(bytes),
         #[cfg(feature = "native_renderer_preferences_test")]
-        route::appearance => report::decode_appearance(bytes),
-        #[cfg(feature = "native_renderer_desktop_test")]
-        route::desktop => report::decode_desktop(bytes),
+        (route::appearance, _) => report::decode_appearance(bytes),
         #[cfg(feature = "native_renderer_sidebar_test")]
-        route::sidebar => report::decode_sidebar(bytes),
+        (route::desktop, reply_format::extended) => report::decode_desktop_extended(bytes),
+        #[cfg(feature = "native_renderer_sidebar_test")]
+        (route::sidebar, reply_format::extended) => report::decode_sidebar_extended(bytes),
+        #[cfg(feature = "native_renderer_desktop_test")]
+        (route::desktop, _) => report::decode_desktop(bytes),
+        #[cfg(feature = "native_renderer_sidebar_test")]
+        (route::sidebar, _) => report::decode_sidebar(bytes),
     }
     .unwrap_or_else(|_| fail("setup_bridge_report_encoding"))
 }
@@ -432,11 +471,8 @@ pub(super) fn validate_report(state: &mut program) -> ([u8; report_bytes], u64) 
         );
     }
     let scope = &state.completion;
-    #[cfg(not(feature = "native_renderer_preferences_test"))]
-    let route = route::setup;
-    #[cfg(feature = "native_renderer_preferences_test")]
     let route = scope.route;
-    let value = decode_report(&bytes, route);
+    let value = decode_report(&bytes, route, scope.format);
     let selected = launch_scenario(state.scenario, 0, route);
     let edition_length = selected.edition_length;
     let edition_reads = edition_length.div_ceil(paging::page_size);
@@ -556,7 +592,7 @@ pub(super) fn validate_report(state: &mut program) -> ([u8; report_bytes], u64) 
         || state.invalid != 0
         || value.console_calls() != seen.staged()
         || value.console_bytes() != seen.body_length as u64
-        || seen.body[seen.body_length..].iter().any(|byte| *byte != 0)
+        || scope.body[seen.body_length..].iter().any(|byte| *byte != 0)
         || state.console_attempts != 0
         || state.console_rejected != 0
         || state.console.written() != 0
@@ -607,7 +643,6 @@ struct controller {
     initial: frame_accounting,
     context: boot_context,
     launches: usize,
-    wide: bool,
 }
 
 struct exchange {
@@ -664,13 +699,13 @@ impl controller {
                 route::sidebar => true,
             };
         emit_ready(serial, self.initial, method, id, status, can_run);
-        let mut records = can_run.then(|| self.run_query(route));
+        let records = can_run.then(|| self.run_query(route));
         if !in_session {
             mask_final_interrupts();
         }
         if let Some(records) = &records {
             for (index, record) in records.iter().enumerate() {
-                emit_scenario(serial, method, id, index, record, route);
+                emit_scenario(serial, method, id, index, record, &self.context);
                 #[cfg(feature = "native_renderer_preferences_test")]
                 if route == route::appearance {
                     appearance::emit(serial, id, index, record.completion.appearance);
@@ -688,8 +723,10 @@ impl controller {
                 emit_session_grants(serial, id, first_launch, route);
             }
         }
-        let accepted = records.as_ref().map(|records| &records[1].completion);
-        let body = accepted.map_or(&[][..], |seen| &seen.body[..seen.body_length]);
+        let length = records
+            .as_ref()
+            .map_or(0, |records| records[1].completion.body_length);
+        let body = &self.context.body[..length];
         let status = if status == wire_status::ok && body.is_empty() {
             wire_status::service_failure
         } else {
@@ -697,11 +734,9 @@ impl controller {
         };
         // run_program has verified the terminal report, withdrawn mappings,
         // restored bootstrap ownership and revoked all task authority.
-        send_reply(bridge, id, status, body, self.wide);
+        send_reply(bridge, id, status, body, self.context.format);
+        scrub(&mut self.context.body[..length]);
         emit_passed(serial, method, id, status, records.as_ref());
-        if let Some(records) = &mut records {
-            scrub(&mut records[1].completion.body);
-        }
         status
     }
 
@@ -775,16 +810,14 @@ pub(super) fn run(
             device: None,
             first_launch: 0,
             route: route::setup,
+            format: reply_format::original,
+            body: [0; reply_capacity],
         },
         launches: 0,
-        wide: false,
     };
     let first_frame = receive_request(&mut bridge);
     #[cfg(feature = "native_renderer_preferences_test")]
-    if let Ok(request) = renderer_bridge::request::decode_v2(&first_frame)
-        && let Some(session) = open_wide_session(request)
-    {
-        controller.wide = true;
+    if let Some((request, session)) = open_preferences_session(&first_frame) {
         run_session(
             &mut controller,
             &mut bridge,
@@ -828,16 +861,22 @@ pub(super) fn run(
 }
 
 #[cfg(feature = "native_renderer_preferences_test")]
-fn open_wide_session(request: renderer_bridge::request) -> Option<session> {
+fn open_preferences_session(frame: &[u8]) -> Option<(renderer_bridge::request, session)> {
     #[cfg(feature = "native_renderer_sidebar_test")]
-    return session::open_sidebar(request);
+    if let Ok(request) = renderer_bridge::request::decode_v3(frame) {
+        return Some((request, session::open_v3(request)?));
+    }
+    let request = renderer_bridge::request::decode_v2(frame).ok()?;
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    let session = session::open_sidebar(request)?;
     #[cfg(all(
         feature = "native_renderer_desktop_test",
         not(feature = "native_renderer_sidebar_test")
     ))]
-    return session::open_desktop(request);
+    let session = session::open_desktop(request)?;
     #[cfg(not(feature = "native_renderer_desktop_test"))]
-    session::open_v2(request)
+    let session = session::open_v2(request)?;
+    Some((request, session))
 }
 
 fn finish_boot() -> ! {
@@ -852,18 +891,24 @@ fn run_session(
     open_id: u64,
     mut session: session,
 ) {
+    let format = if session.is_v2() {
+        reply_format::wide
+    } else {
+        reply_format::original
+    };
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    let format = if session.is_v3() {
+        reply_format::extended
+    } else {
+        format
+    };
+    controller.context.format = format;
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"{event_prefix}.session_opened","level":"info","request_id":{open_id},"reply_status":{},"frame_limit":{session_frame_limit}}}"#,
         wire_status::session_opened as u16,
     );
-    send_reply(
-        bridge,
-        open_id,
-        wire_status::session_opened,
-        &[],
-        controller.wide,
-    );
+    send_reply(bridge, open_id, wire_status::session_opened, &[], format);
     let mut frames = 0;
     let mut setup_requests = 0;
     #[cfg(feature = "native_renderer_preferences_test")]
@@ -927,20 +972,15 @@ fn run_session(
                 id,
                 status: wire_status::session_closed,
             } => {
-                send_reply(
-                    bridge,
-                    id,
-                    wire_status::session_closed,
-                    &[],
-                    controller.wide,
-                );
+                send_reply(bridge, id, wire_status::session_closed, &[], format);
                 break (id, "closed");
             }
             session_action::reply { id, status } => {
-                let decoded = if controller.wide {
-                    renderer_bridge::request::decode_v2(&frame)
-                } else {
-                    renderer_bridge::request::decode(&frame)
+                let decoded = match format {
+                    reply_format::original => renderer_bridge::request::decode(&frame),
+                    reply_format::wide => renderer_bridge::request::decode_v2(&frame),
+                    #[cfg(feature = "native_renderer_sidebar_test")]
+                    reply_format::extended => renderer_bridge::request::decode_v3(&frame),
                 };
                 let method = decoded.map_or(0, renderer_bridge::request::method);
                 exchange { method, id, status }
@@ -966,7 +1006,7 @@ fn run_session(
         controller.launches, counters.sectors_read, counters.sectors_written, counters.flushes,
     );
     #[cfg(feature = "native_renderer_preferences_test")]
-    if controller.wide {
+    if format != reply_format::original {
         let _ = write!(serial, r#","appearance_requests":{appearance_requests}"#);
         #[cfg(feature = "native_renderer_desktop_test")]
         let _ = write!(serial, r#","desktop_requests":{desktop_requests}"#);
@@ -998,8 +1038,30 @@ fn receive_request(bridge: &mut serial_port) -> [u8; renderer_bridge::request_by
     frame
 }
 
-fn send_reply(bridge: &mut serial_port, id: u64, status: wire_status, body: &[u8], wide: bool) {
-    if wide {
+fn send_reply(
+    bridge: &mut serial_port,
+    id: u64,
+    status: wire_status,
+    body: &[u8],
+    format: reply_format,
+) {
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    if format == reply_format::extended {
+        // Validate the whole frame before exposing its length. The borrowed
+        // body is already private and stable for both serial sends.
+        let reply = renderer_bridge::extended_reply::try_new(id, status, body)
+            .unwrap_or_else(|_| fail("renderer_extended_reply_encoding"));
+        bridge
+            .send_raw(&reply.encode_header())
+            .unwrap_or_else(|error| fail(error));
+        if !reply.body().is_empty() {
+            bridge
+                .send_raw(reply.body())
+                .unwrap_or_else(|error| fail(error));
+        }
+        return;
+    }
+    if format == reply_format::wide {
         let mut reply = renderer_bridge::wide_reply::try_new(id, status, body)
             .unwrap_or_else(|_| fail("appearance_bridge_reply_encoding"))
             .encode();
@@ -1089,13 +1151,14 @@ fn emit_scenario(
     id: u64,
     index: usize,
     record: &program_record,
-    route: route,
+    context: &boot_context,
 ) {
-    let selected = launch_scenario(index, 0, route);
+    let route = context.route;
+    let selected = context.scenario(index);
     if record.granted != record.stated || record.granted[2] != selected.granted_services {
         fail("setup_bridge_grants_evidence");
     }
-    let value = decode_report(&record.report, route);
+    let value = decode_report(&record.report, route, context.format);
     let (status, reason) = match value.status() {
         status::admission_refused => ("admission_refused", "manifest_ceiling"),
         status::returned => ("returned", "none"),

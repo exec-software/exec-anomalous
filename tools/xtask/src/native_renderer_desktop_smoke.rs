@@ -23,12 +23,12 @@ pub(super) const profile: task_profile = task_profile {
     ceiling: [1, 1025],
 };
 
-const output_snapshot: pinned_input = pinned_input {
+pub(super) const output_snapshot: pinned_input = pinned_input {
     file: "output-limit.snapshot.json",
     bytes: 235,
     sha256: "f4c596a1b4b2c40519395a21b8dc4f2e67e84d3fbf41ff7f77126f5149352215",
 };
-const fuel_snapshot: pinned_input = pinned_input {
+pub(super) const fuel_snapshot: pinned_input = pinned_input {
     file: "fuel-limit.snapshot.json",
     bytes: 4072,
     sha256: "f8fd12b1ea56e81f904eac870318ec0d8502650b703eff7958b016c5b439b421",

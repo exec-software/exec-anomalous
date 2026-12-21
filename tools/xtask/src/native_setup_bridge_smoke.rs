@@ -520,16 +520,15 @@ impl bridge_boot<'_> {
                     ready == wire::ready && ready == *b"ANMRDY01",
                     "unexpected COM2 setup readiness marker",
                 )?;
-                let wide = exchanges
-                    .first()
-                    .is_some_and(|frame| request::decode_v2(&frame.outgoing).is_ok());
+                let protocol =
+                    reply_format::negotiated(exchanges.first().ok_or("missing bridge request")?);
                 for (index, &expected) in exchanges.iter().enumerate() {
                     let exchange_stem = if exchanges.len() == 1 {
                         stem.clone()
                     } else {
                         format!("{stem}-{index:02}-{}", expected.label)
                     };
-                    self.transfer(&mut bridge, &exchange_stem, expected, wide)?;
+                    self.transfer(&mut bridge, &exchange_stem, expected, protocol)?;
                 }
                 if let Some(request) = rejected {
                     let bytes = request.encode_v2();
@@ -581,7 +580,7 @@ impl bridge_boot<'_> {
         bridge: &mut bridge_socket,
         stem: &str,
         expected: exchange<'_>,
-        wide: bool,
+        protocol: reply_format,
     ) -> Result<(), String> {
         write_artifact(
             &self.evidence.join(format!("{stem}.request.bin")),
@@ -590,19 +589,11 @@ impl bridge_boot<'_> {
         bridge
             .write_all(&expected.outgoing)
             .map_err(|error| format!("send COM2 setup request: {error}"))?;
-        let mut raw = vec![
-            0;
-            if wide {
-                wire::wide_reply_bytes
-            } else {
-                wire::reply_bytes
-            }
-        ];
-        bridge
-            .read_exact(&mut raw)
-            .map_err(|error| format!("read COM2 setup reply: {error}"))?;
+        let raw = protocol.read_reply(bridge)?;
         write_artifact(&self.evidence.join(format!("{stem}.reply.bin")), &raw)?;
-        verify_reply(&raw, expected).map_err(|error| format!("{stem}: {error}"))
+        protocol
+            .verify_reply(&raw, expected)
+            .map_err(|error| format!("{stem}: {error}"))
     }
 }
 
@@ -691,32 +682,91 @@ fn control(
     })
 }
 
-fn verify_reply(raw: &[u8], expected: exchange<'_>) -> Result<(), String> {
-    let (id, outcome, body, version, length) = if raw.len() == wire::wide_reply_bytes {
-        let decoded = wire::wide_reply::decode(raw)
-            .map_err(|error| format!("decode COM2 v2 reply: {error:?}"))?;
-        (decoded.id(), decoded.status(), decoded.body(), 2u16, 536u16)
-    } else {
-        let decoded =
-            reply::decode(raw).map_err(|error| format!("decode COM2 reply: {error:?}"))?;
-        (decoded.id(), decoded.status(), decoded.body(), 1u16, 280u16)
-    };
-    ensure(
-        id == expected.id && outcome == expected.status && body == expected.body,
-        "COM2 reply differs from the independently pinned request, status, or Linux bytes",
-    )?;
-    let mut independent = vec![0; usize::from(length)];
-    independent[..8].copy_from_slice(b"ANMRS001");
-    independent[8..10].copy_from_slice(&version.to_le_bytes());
-    independent[10..12].copy_from_slice(&length.to_le_bytes());
-    independent[12..14].copy_from_slice(&(expected.status as u16).to_le_bytes());
-    independent[14..16].copy_from_slice(&(expected.body.len() as u16).to_le_bytes());
-    independent[16..24].copy_from_slice(&expected.id.to_le_bytes());
-    independent[24..24 + expected.body.len()].copy_from_slice(expected.body);
-    ensure(
-        raw == independent,
-        "COM2 reply header or reserved padding differs from the independent wire",
-    )
+// Bind the response format to the opening request. A v3 frame may have
+// exactly the same length as a legacy frame, and malformed requests do
+// not change the format of an already negotiated session.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum reply_format {
+    legacy,
+    wide,
+    extended,
+}
+
+impl reply_format {
+    fn negotiated(first: &exchange<'_>) -> Self {
+        if request::decode_v3(&first.outgoing).is_ok_and(|rq| rq.method() == wire::open_session) {
+            Self::extended
+        } else if request::decode_v2(&first.outgoing)
+            .is_ok_and(|rq| rq.method() == wire::open_session)
+        {
+            Self::wide
+        } else {
+            Self::legacy
+        }
+    }
+
+    fn read_reply(self, input: &mut impl Read) -> Result<Vec<u8>, String> {
+        let initial = match self {
+            Self::legacy => wire::reply_bytes,
+            Self::wide => wire::wide_reply_bytes,
+            Self::extended => wire::extended_reply_header_bytes,
+        };
+        let mut raw = vec![0; initial];
+        input
+            .read_exact(&mut raw)
+            .map_err(|error| format!("read COM2 reply: {error}"))?;
+        if self == Self::extended {
+            let length = wire::extended_reply::frame_length(&raw)
+                .map_err(|error| format!("decode COM2 v3 header: {error:?}"))?;
+            raw.resize(length, 0);
+            input
+                .read_exact(&mut raw[initial..])
+                .map_err(|error| format!("read COM2 v3 body: {error}"))?;
+        }
+        Ok(raw)
+    }
+
+    fn verify_reply(self, raw: &[u8], expected: exchange<'_>) -> Result<(), String> {
+        let (id, outcome, body, version, length) = match self {
+            Self::legacy => {
+                let decoded =
+                    reply::decode(raw).map_err(|error| format!("decode COM2 reply: {error:?}"))?;
+                (decoded.id(), decoded.status(), decoded.body(), 1u16, 280u16)
+            }
+            Self::wide => {
+                let decoded = wire::wide_reply::decode(raw)
+                    .map_err(|error| format!("decode COM2 v2 reply: {error:?}"))?;
+                (decoded.id(), decoded.status(), decoded.body(), 2, 536)
+            }
+            Self::extended => {
+                let decoded = wire::extended_reply::decode(raw)
+                    .map_err(|error| format!("decode COM2 v3 reply: {error:?}"))?;
+                (
+                    decoded.id(),
+                    decoded.status(),
+                    decoded.body(),
+                    3,
+                    24 + expected.body.len() as u16,
+                )
+            }
+        };
+        ensure(
+            id == expected.id && outcome == expected.status && body == expected.body,
+            "COM2 reply differs from the independently pinned request, status, or Linux bytes",
+        )?;
+        let mut independent = vec![0; usize::from(length)];
+        independent[..8].copy_from_slice(b"ANMRS001");
+        independent[8..10].copy_from_slice(&version.to_le_bytes());
+        independent[10..12].copy_from_slice(&length.to_le_bytes());
+        independent[12..14].copy_from_slice(&(expected.status as u16).to_le_bytes());
+        independent[14..16].copy_from_slice(&(expected.body.len() as u16).to_le_bytes());
+        independent[16..24].copy_from_slice(&expected.id.to_le_bytes());
+        independent[24..24 + expected.body.len()].copy_from_slice(expected.body);
+        ensure(
+            raw == independent,
+            "COM2 reply header or reserved padding differs from the independent wire",
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -759,6 +809,14 @@ fn parse_transcript(transcript: &str) -> Result<(Vec<structured_record>, boot_me
 }
 
 fn verify_transcript(transcript: &str, expected: exchange<'_>) -> Result<boot_memory, String> {
+    verify_transcript_for(transcript, expected, 37)
+}
+
+fn verify_transcript_for(
+    transcript: &str,
+    expected: exchange<'_>,
+    pages: u64,
+) -> Result<boot_memory, String> {
     let (records, memory) = parse_transcript(transcript)?;
     let scenarios = if expected.status == status::ok { 2 } else { 0 };
     ensure(
@@ -770,7 +828,7 @@ fn verify_transcript(transcript: &str, expected: exchange<'_>) -> Result<boot_me
         &records[9..9 + scenarios],
         &records[9 + scenarios],
         memory,
-        37,
+        pages,
         expected,
     )?;
     Ok(memory)
@@ -959,7 +1017,7 @@ fn verify_session(
         &[],
     )?;
 
-    let wide = request::decode_v2(&open.outgoing).is_ok();
+    let wide = reply_format::negotiated(open) != reply_format::legacy;
     let pages = match image {
         session_image::setup => 37,
         session_image::preferences => preferences::code_pages,
@@ -1318,11 +1376,15 @@ mod tests {
         let good = reply::try_new(expected.id, expected.status, expected.body)
             .unwrap()
             .encode();
-        verify_reply(&good, expected).unwrap();
+        reply_format::legacy.verify_reply(&good, expected).unwrap();
         for index in [0, 8, 10, 12, 14, 16, 24, 279] {
             let mut changed = good;
             changed[index] ^= 1;
-            assert!(verify_reply(&changed, expected).is_err());
+            assert!(
+                reply_format::legacy
+                    .verify_reply(&changed, expected)
+                    .is_err()
+            );
         }
         let denied = exchange {
             status: status::unsupported,
@@ -1332,7 +1394,13 @@ mod tests {
         let denied_wire = reply::try_new(17, status::unsupported, b"")
             .unwrap()
             .encode();
-        verify_reply(&denied_wire, denied).unwrap();
-        assert!(verify_reply(&denied_wire, expected).is_err());
+        reply_format::legacy
+            .verify_reply(&denied_wire, denied)
+            .unwrap();
+        assert!(
+            reply_format::legacy
+                .verify_reply(&denied_wire, expected)
+                .is_err()
+        );
     }
 }

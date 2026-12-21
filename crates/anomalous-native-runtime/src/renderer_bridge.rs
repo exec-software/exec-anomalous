@@ -11,6 +11,11 @@ pub const reply_bytes: usize = reply_header + maximum_body_bytes;
 /// A version-2 session uses one fixed reply width for every method and status.
 pub const maximum_wide_body_bytes: usize = 512;
 pub const wide_reply_bytes: usize = reply_header + maximum_wide_body_bytes;
+/// Version 3 transmits a checked header and exactly the declared body.
+pub const extended_reply_header_bytes: usize = reply_header;
+pub const maximum_extended_body_bytes: usize = 2048;
+/// Only the controller supplies this exact argument block to a selected task.
+pub const extended_arguments: &[u8] = b"fuel=65536\0reply=2048";
 pub const setup_get: u32 = 1;
 pub const appearance_get: u32 = 2;
 pub const desktop_get: u32 = 3;
@@ -26,6 +31,7 @@ const request_magic: &[u8; 8] = b"ANMRQ001";
 const reply_magic: &[u8; 8] = b"ANMRS001";
 const version: u16 = 1;
 const wide_version: u16 = 2;
+const extended_version: u16 = 3;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum error {
@@ -61,6 +67,10 @@ impl request {
         Self::decode_for(bytes, wide_version)
     }
 
+    pub fn decode_v3(bytes: &[u8]) -> Result<Self, error> {
+        Self::decode_for(bytes, extended_version)
+    }
+
     fn decode_for(bytes: &[u8], expected_version: u16) -> Result<Self, error> {
         if !valid_header(bytes, request_magic, request_bytes, expected_version) {
             return Err(error::encoding);
@@ -76,6 +86,10 @@ impl request {
 
     pub fn encode_v2(self) -> [u8; request_bytes] {
         self.encode_for(wide_version)
+    }
+
+    pub fn encode_v3(self) -> [u8; request_bytes] {
+        self.encode_for(extended_version)
     }
 
     fn encode_for(self, selected_version: u16) -> [u8; request_bytes] {
@@ -190,6 +204,15 @@ impl session {
         Some(session)
     }
 
+    /// Only a four-method controller can opt into length-delimited replies.
+    #[cfg(feature = "native_renderer_sidebar")]
+    pub fn open_v3(request: request) -> Option<Self> {
+        let mut session = Self::open_for(request, extended_version)?;
+        session.desktop = true;
+        session.sidebar = true;
+        Some(session)
+    }
+
     fn open_for(request: request, protocol: u16) -> Option<Self> {
         (request.method() == open_session).then_some(Self {
             protocol,
@@ -204,6 +227,10 @@ impl session {
 
     pub const fn is_v2(&self) -> bool {
         self.protocol == wide_version
+    }
+
+    pub const fn is_v3(&self) -> bool {
+        self.protocol == extended_version
     }
 
     pub const fn is_closed(&self) -> bool {
@@ -234,7 +261,7 @@ impl session {
         self.last_id = id;
         Some(match request.method() {
             setup_get => session_action::setup_get { id },
-            appearance_get if self.is_v2() => session_action::appearance_get { id },
+            appearance_get if self.is_v2() || self.is_v3() => session_action::appearance_get { id },
             #[cfg(feature = "native_renderer_desktop")]
             desktop_get if self.desktop => session_action::desktop_get { id },
             #[cfg(feature = "native_renderer_sidebar")]
@@ -254,7 +281,7 @@ impl session {
     }
 }
 
-/// The two reply types keep the maximum body and the encoded width paired.
+/// The fixed-width reply types pair a body bound with its padded wire size.
 pub type reply<'a> = reply_frame<'a, reply_bytes>;
 pub type wide_reply<'a> = reply_frame<'a, wide_reply_bytes>;
 
@@ -276,12 +303,7 @@ impl<'a, const width: usize> reply_frame<'a, width> {
 
     pub fn try_new(id: u64, status: status, body: &'a [u8]) -> Result<Self, error> {
         Self::protocol()?;
-        if (status == status::bad_request) != (id == 0) {
-            return Err(error::identity);
-        }
-        if body.len() > width - reply_header || (status == status::ok) == body.is_empty() {
-            return Err(error::body);
-        }
+        validate_reply(id, status, body.len(), width - reply_header)?;
         Ok(Self { id, status, body })
     }
 
@@ -310,6 +332,92 @@ impl<'a, const width: usize> reply_frame<'a, width> {
         bytes[16..24].copy_from_slice(&self.id.to_le_bytes());
         bytes[reply_header..reply_header + self.body.len()].copy_from_slice(self.body);
         bytes
+    }
+
+    pub const fn id(self) -> u64 {
+        self.id
+    }
+
+    pub const fn status(self) -> status {
+        self.status
+    }
+
+    pub const fn body(self) -> &'a [u8] {
+        self.body
+    }
+}
+
+fn validate_reply(id: u64, status: status, length: usize, limit: usize) -> Result<(), error> {
+    if (status == status::bad_request) != (id == 0) {
+        return Err(error::identity);
+    }
+    if length > limit || (status == status::ok) == (length == 0) {
+        return Err(error::body);
+    }
+    Ok(())
+}
+
+/// A v3 frame borrows its complete, unpadded body. A transport can send the
+/// header and body without constructing a second maximum-sized buffer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct extended_reply<'a> {
+    id: u64,
+    status: status,
+    body: &'a [u8],
+}
+
+impl<'a> extended_reply<'a> {
+    pub fn try_new(id: u64, status: status, body: &'a [u8]) -> Result<Self, error> {
+        validate_reply(id, status, body.len(), maximum_extended_body_bytes)?;
+        Ok(Self { id, status, body })
+    }
+
+    pub fn encode_header(self) -> [u8; extended_reply_header_bytes] {
+        let mut bytes = [0; reply_header];
+        let length = self.body.len() as u16;
+        bytes[..8].copy_from_slice(reply_magic);
+        bytes[8..10].copy_from_slice(&extended_version.to_le_bytes());
+        bytes[10..12].copy_from_slice(&(reply_header as u16 + length).to_le_bytes());
+        bytes[12..14].copy_from_slice(&(self.status as u16).to_le_bytes());
+        bytes[14..16].copy_from_slice(&length.to_le_bytes());
+        bytes[16..24].copy_from_slice(&self.id.to_le_bytes());
+        bytes
+    }
+
+    fn parse_header(header: &[u8]) -> Result<(usize, status, u64), error> {
+        if header.len() != reply_header
+            || &header[..8] != reply_magic
+            || header[8..10] != extended_version.to_le_bytes()
+        {
+            return Err(error::encoding);
+        }
+        let width = usize::from(u16::from_le_bytes(header[10..12].try_into().unwrap()));
+        let status = status::decode(u16::from_le_bytes(header[12..14].try_into().unwrap()))?;
+        let length = usize::from(u16::from_le_bytes(header[14..16].try_into().unwrap()));
+        let id = u64::from_le_bytes(header[16..24].try_into().unwrap());
+        if width != reply_header + length {
+            return Err(error::encoding);
+        }
+        validate_reply(id, status, length, maximum_extended_body_bytes)?;
+        Ok((width, status, id))
+    }
+
+    /// Validate the entire header before reserving space or reading a body.
+    pub fn frame_length(header: &[u8]) -> Result<usize, error> {
+        Self::parse_header(header).map(|(width, _, _)| width)
+    }
+
+    pub fn decode(bytes: &'a [u8]) -> Result<Self, error> {
+        let header = bytes.get(..reply_header).ok_or(error::encoding)?;
+        let (width, status, id) = Self::parse_header(header)?;
+        if bytes.len() != width {
+            return Err(error::encoding);
+        }
+        Ok(Self {
+            id,
+            status,
+            body: &bytes[reply_header..],
+        })
     }
 
     pub const fn id(self) -> u64 {
@@ -498,6 +606,147 @@ mod tests {
         }
         assert!(session.is_closed());
         assert_eq!(session.accept(&query.encode_v2()), None);
+    }
+
+    #[cfg(feature = "native_renderer_sidebar")]
+    #[test]
+    fn extended_sessions_require_an_open_and_keep_one_order_and_budget() {
+        let first = request::try_new(10, open_session).unwrap().encode_v3();
+        assert_eq!(&first[..12], b"ANMRQ001\x03\x00\x18\x00");
+        assert!(request::decode_v2(&first).is_err());
+        assert!(request::decode(&first).is_err());
+        assert!(session::open_v3(request::try_new(10, sidebar_load).unwrap()).is_none());
+        let mut session = session::open_v3(request::decode_v3(&first).unwrap()).unwrap();
+        assert!(session.is_v3() && !session.is_v2());
+        let stale = request::try_new(12, sidebar_load).unwrap();
+        for wrong in [stale.encode(), stale.encode_v2()] {
+            assert_eq!(
+                session.accept(&wrong),
+                Some(session_action::reply {
+                    id: 0,
+                    status: status::bad_request
+                })
+            );
+        }
+        for (id, method, action) in [
+            (11, desktop_get, session_action::desktop_get { id: 11 }),
+            (12, sidebar_load, session_action::sidebar_load { id: 12 }),
+            (
+                13,
+                appearance_get,
+                session_action::appearance_get { id: 13 },
+            ),
+            (14, setup_get, session_action::setup_get { id: 14 }),
+        ] {
+            let frame = request::try_new(id, method).unwrap().encode_v3();
+            assert_eq!(session.accept(&frame), Some(action));
+        }
+        assert_eq!(
+            session.accept(&stale.encode_v3()),
+            Some(session_action::reply {
+                id: 12,
+                status: status::stale_request
+            })
+        );
+        assert_eq!(session.remaining(), 1);
+        let last = request::try_new(15, desktop_get).unwrap().encode_v3();
+        assert_eq!(
+            session.accept(&last),
+            Some(session_action::desktop_get { id: 15 })
+        );
+        assert!(session.is_closed());
+        assert_eq!(session.accept(&last), None);
+    }
+
+    #[test]
+    fn extended_replies_have_exact_width_and_no_padding() {
+        let mut bytes = [0; reply_header + maximum_extended_body_bytes + 1];
+        let body = [b'x'; maximum_extended_body_bytes + 1];
+        for n in [1, 256, 512, 513, maximum_extended_body_bytes] {
+            let response = extended_reply::try_new(19, status::ok, &body[..n]).unwrap();
+            let header = response.encode_header();
+            assert_eq!(&header[..10], b"ANMRS001\x03\x00");
+            assert_eq!(&header[10..12], &((reply_header + n) as u16).to_le_bytes());
+            assert_eq!(&header[14..16], &(n as u16).to_le_bytes());
+            assert_eq!(&header[16..], &19_u64.to_le_bytes());
+            let size = extended_reply::frame_length(&header).unwrap();
+            let (prefix, payload) = bytes.split_at_mut(reply_header);
+            prefix.copy_from_slice(&header);
+            payload[..n].copy_from_slice(response.body());
+            assert_eq!(extended_reply::decode(&bytes[..size]), Ok(response));
+            assert_eq!(
+                extended_reply::decode(&bytes[..size - 1]),
+                Err(error::encoding)
+            );
+            assert_eq!(
+                extended_reply::decode(&bytes[..size + 1]),
+                Err(error::encoding)
+            );
+            assert!(reply::decode(&bytes[..size]).is_err());
+            assert!(wide_reply::decode(&bytes[..size]).is_err());
+        }
+        assert_eq!(
+            extended_reply::try_new(19, status::ok, &body),
+            Err(error::body)
+        );
+        for outcome in [
+            status::unsupported,
+            status::bad_request,
+            status::service_failure,
+            status::session_opened,
+            status::session_closed,
+            status::stale_request,
+        ] {
+            let id = if outcome == status::bad_request {
+                0
+            } else {
+                12
+            };
+            let response = extended_reply::try_new(id, outcome, &[]).unwrap();
+            assert_eq!(
+                extended_reply::decode(&response.encode_header()),
+                Ok(response)
+            );
+            assert_eq!(extended_reply::try_new(id, outcome, b"x"), Err(error::body));
+        }
+    }
+
+    #[test]
+    fn extended_headers_are_checked_before_reading_the_body() {
+        let header = extended_reply::try_new(1, status::ok, b"x")
+            .unwrap()
+            .encode_header();
+        for n in 0..reply_header {
+            assert_eq!(
+                extended_reply::frame_length(&header[..n]),
+                Err(error::encoding)
+            );
+            assert_eq!(extended_reply::decode(&header[..n]), Err(error::encoding));
+        }
+        for (offset, value, reason) in [
+            (0, 0, error::encoding),
+            (8, 2, error::encoding),
+            (10, 24, error::encoding),
+            (12, 255, error::status),
+            (12, status::service_failure as u8, error::body),
+            (14, 0, error::encoding),
+            (16, 0, error::identity),
+        ] {
+            let mut invalid = header;
+            invalid[offset] = value;
+            assert_eq!(extended_reply::frame_length(&invalid), Err(reason));
+        }
+        for n in [0, 2049, 65000] {
+            let mut invalid = header;
+            invalid[10..12].copy_from_slice(&(reply_header as u16 + n).to_le_bytes());
+            invalid[14..16].copy_from_slice(&n.to_le_bytes());
+            assert_eq!(extended_reply::frame_length(&invalid), Err(error::body));
+        }
+        let mut failure = extended_reply::try_new(0, status::bad_request, &[])
+            .unwrap()
+            .encode_header();
+        failure[16] = 1;
+        assert_eq!(extended_reply::frame_length(&failure), Err(error::identity));
     }
 
     #[test]

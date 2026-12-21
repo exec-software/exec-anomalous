@@ -689,7 +689,7 @@ fn read_sidebar_snapshot(
     const name: &[u8] = b"opt/anomalous-sidebar-state";
     // Distinct documents can share a length, including the two 512-byte
     // response examples and the saved and unsupported-version inputs.
-    const snapshots: [(usize, u64); 10] = [
+    const snapshots: [(usize, u64); 13] = [
         (454, 0x9c6298855bad96cc),
         (454, 0xbcc8bf019e24085d),
         (492, 0xf2b61be42f8b945c),
@@ -699,6 +699,9 @@ fn read_sidebar_snapshot(
         (369, 0x9d7ab7dd83e2ea40),
         (455, 0x195c7d2edcaa26f4),
         (493, 0x0f2f830bd12017e4),
+        (694, 0x0663129cec023eef),
+        (2028, 0x47be21aba8536098),
+        (2029, 0x32238672c5e5628c),
         (0, fnv_offset),
     ];
     read_pinned_snapshot(ports, output, name, &snapshots)
@@ -921,13 +924,16 @@ mod tests {
         );
         assert_eq!(output[0], b'{');
 
-        let mut tampered = ports::new(&[entry(sidebar, 0x31, 454)], &[1; 454]);
-        assert_eq!(
-            read_sidebar_snapshot(&mut tampered, &mut output),
-            Err(source_load_error::hash)
-        );
-        assert!(output.iter().all(|byte| *byte == 0));
-        for length in [2, 4097] {
+        for length in [454, 694, 2028, 2029] {
+            let mut tampered =
+                ports::new(&[entry(sidebar, 0x31, length)], &vec![1; length as usize]);
+            assert_eq!(
+                read_sidebar_snapshot(&mut tampered, &mut output),
+                Err(source_load_error::hash)
+            );
+            assert!(output.iter().all(|byte| *byte == 0));
+        }
+        for length in [2, 2027, 2030, 4097] {
             let mut wrong_extent = ports::new(&[entry(sidebar, 0x31, length)], b"");
             assert_eq!(
                 read_sidebar_snapshot(&mut wrong_extent, &mut output),

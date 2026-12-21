@@ -2629,6 +2629,10 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             native_setup_bridge_smoke::sidebar::build().map(|_| ())
         }
+        Some("smoke-native-renderer-replies") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::sidebar::smoke_replies()
+        }
         Some("smoke-native-renderer-sidebar") => {
             reject_extra_arguments(arguments)?;
             native_setup_bridge_smoke::sidebar::smoke()
@@ -16704,6 +16708,7 @@ Usage:\n\
   cargo xtask smoke-native-setup-completion verify exact completion and cold reopen\n\
   cargo xtask native-renderer-sidebar-inspect inspect the four-method renderer vessel\n\
   cargo xtask build-native-renderer-sidebar build the opt-in renderer sidebar image\n\
+  cargo xtask smoke-native-renderer-replies verify bounded variable-width renderer replies\n\
   cargo xtask smoke-native-renderer-sidebar verify sidebar loading alongside desktop, appearance and setup\n\
   cargo xtask native-renderer-desktop-inspect inspect the setup, appearance and desktop vessel\n\
   cargo xtask build-native-renderer-desktop build the opt-in renderer desktop image\n\

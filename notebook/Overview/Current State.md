@@ -92,7 +92,7 @@ This qualification used a separate Linux process for sidebar execution.
 [ADR 0184](../../docs/adr/0184-qualify-freestanding-antimatter-sidebar-loading.md) ·
 [Qualification log](../Development/2026-12-16%20Freestanding%20Antimatter%20Sidebar%20Log.md)
 
-The four-method guest now handles `sidebar:load` with its own read-only
+The version-2 guest handles `sidebar:load` with its own read-only
 snapshot. The unmodified WebView received all four methods on TCG and
 KVM with both default and saved state. The guest returns no body for
 malformed documents, invalid trees or replies above 512 bytes. Linux
@@ -101,6 +101,17 @@ WebView smoke exits after setup, so use a normal window to check sidebar
 delivery.
 [ADR 0185](../../docs/adr/0185-qualify-native-antimatter-sidebar-loading.md) ·
 [Qualification log](../Development/2026-12-16%20Native%20Antimatter%20Sidebar%20Log.md)
+
+The same four-method guest now accepts an explicit version-3 open.
+Desktop and sidebar replies can reach 2,048 bytes. The stock Linux
+WebView received the full payload on both emulators and displayed a
+five-project tree in a separate selection test. The guest rejected
+oversized responses without losing the session. Work on
+`conversations:load` has reached a host experiment. It still needs
+a distinct NIL profile and a scoped snapshot reader. Linux hosts the
+window, conversation storage and the remaining application routes.
+[ADR 0186](../../docs/adr/0186-qualify-bounded-antimatter-renderer-replies.md) ·
+[Qualification log](../Development/2026-12-20%20Antimatter%20Renderer%20Replies%20Log.md)
 
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
