@@ -146,6 +146,17 @@ the full Matrix save handler remain outside the native proof.
 [ADR 0190](../../docs/adr/0190-qualify-native-antimatter-conversation-persistence.md) ·
 [Qualification log](../Development/2026-12-20%20Native%20Antimatter%20Conversation%20Persistence%20Log.md)
 
+Use version 5 as the conversation baseline for ELF. The guest executes
+Matrix reconciliation, validates the exact candidate with the NIL reader
+and presents a keyboard-navigable, read-only view. The preview encrypts
+the disk and leaves version-4 media alone. KVM and TCG matched on the
+four application exchanges, navigation frames and cold-reopened logical
+disk. The separate interactive test saved and reopened a local model
+reply. Linux still hosts the editable WebView, model and disposable
+workspace. Keep the full guest application milestone open.
+[ADR 0191](../../docs/adr/0191-qualify-the-native-antimatter-elf-baseline.md) ·
+[Reproduction and observations](../Development/2026-12-20%20Native%20Antimatter%20ELF%20Baseline%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and

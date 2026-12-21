@@ -16,6 +16,30 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Native Antimatter ELF comparison baseline (2026-12-20)
+
+The version-5 guest executes the pinned Matrix conversation reconciler.
+It retires the writer, checks the candidate through a separate NIL
+reader and verifies the display projection before committing. The
+canonical document can reach 16,363 bytes within the structural limits.
+A standalone guest view displays the saved chats and handles keyboard
+selection and scrolling without a WebView.
+
+The reference self-test records an empty load, a save, an immediate
+reload and a cold reopen, together with six frames and the logical
+disk digest. KVM and TCG produced identical deterministic results.
+Use an encrypted disposable volume for this comparison. The persistent
+preview uses a separate Secret Service key for each volume.
+
+In the interactive integration test, a Linux-hosted WebView sent a
+message and the guest recovered the complete turn on a cold boot.
+Local inference and the two-file example workspace run on Linux.
+The full service, editable renderer and workspace still need guest
+hosting to meet the application criterion in ADR 0131. ELF remains
+paused at the registered task ID.
+[ADR 0191](../adr/0191-qualify-the-native-antimatter-elf-baseline.md) ·
+[Reproduction and observations](../../notebook/Development/2026-12-20%20Native%20Antimatter%20ELF%20Baseline%20Log.md)
+
 ## Native Antimatter conversation persistence (2026-12-20)
 
 The opt-in version-4 guest now serves five startup reads and saves

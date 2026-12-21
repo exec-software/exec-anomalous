@@ -194,3 +194,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0188 — Qualify freestanding Antimatter conversation loading](0188-qualify-freestanding-antimatter-conversation-loading.md) — Accepted compact and shared profile 60 probes with one read and a 2,048-byte reply limit.
 - [0189 — Qualify native Antimatter conversation loading](0189-qualify-native-antimatter-conversation-loading.md) — Accepted a fifth version-3 renderer method with a separate task-bound read grant.
 - [0190 — Qualify native Antimatter conversation persistence](0190-qualify-native-antimatter-conversation-persistence.md) — Accepted an opt-in version-4 save scope, reader validation and recovery of a bounded conversation object.
+- [0191 — Qualify the native Antimatter ELF baseline](0191-qualify-the-native-antimatter-elf-baseline.md) — Accept a pinned Matrix save, independent reader, encrypted preview and guest display as a bounded comparison workload.
