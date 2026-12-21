@@ -123,6 +123,9 @@ pub trait setup_completion_provider: setup_state_provider {
 pub const maximum_preference_state_bytes: usize = 4096;
 #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
 pub const maximum_preference_output_bytes: usize = 512;
+/// Per-execution instruction ceiling for the read-only conversation query.
+#[cfg(not(target_os = "none"))]
+pub const maximum_conversation_steps: usize = 4096;
 
 #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
 pub struct preference_state_request {
@@ -693,7 +696,25 @@ impl<'a> execution_workspace<'a> {
         }
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         let sidebar = granted & authority::sidebar_state_read != 0;
-        // Bound desktop and sidebar replies at the generic entry point too.
+        // Enforce profile bounds even when the caller chooses a generic entry.
+        #[cfg(not(target_os = "none"))]
+        let conversation = granted & authority::conversation_state_read != 0;
+        #[cfg(not(target_os = "none"))]
+        if conversation {
+            if granted != (authority::console_write | authority::conversation_state_read) {
+                return Err(error::authority);
+            }
+            if budget.instructions > maximum_conversation_steps
+                || budget.output_bytes > services.preference_output_limit
+            {
+                return Err(error::invalid_limits);
+            }
+            // No generic entry may emit anything before encountering the
+            // first scoped read or supply an unrelated provider in its place.
+            if services.preference_state.is_none() {
+                return Err(error::service);
+            }
+        }
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
         let bounded_preference_output = granted & authority::desktop_state_read != 0;
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
@@ -1151,6 +1172,8 @@ impl<'a> execution_workspace<'a> {
                                 feature = "native_sidebar_preferences"
                             ))]
                             sidebar,
+                            #[cfg(not(target_os = "none"))]
+                            conversation,
                         };
                         let handle = self.nildata.request(
                             arguments,
@@ -2006,8 +2029,8 @@ pub fn execute_with_setup_completion<'a>(
     )
 }
 
-/// The four-method renderer may explicitly select a larger reply for the
-/// desktop and sidebar profiles only. Generic execution retains the old bound.
+/// Execute an extended desktop or sidebar query, or a host conversation
+/// load. Conversation reads retain the ordinary array capacity.
 #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
 pub fn execute_with_extended_preference_state<'a>(
     admitted: &admitted_program<'a, '_>,
@@ -2016,18 +2039,20 @@ pub fn execute_with_extended_preference_state<'a>(
     sink: &mut impl console_sink,
     provider: &mut impl preference_state_provider,
 ) -> execution {
-    if !matches!(
-        admitted.profile(),
+    let extended_preference_arrays = match admitted.profile() {
         preference_response::desktop::derivation_profile
-            | preference_response::sidebar::derivation_profile
-    ) {
-        return execution {
-            outcome: Err(error::authority),
-            statistics: statistics::default(),
-            edition_identity: admitted.identity(),
-            line: 0,
-        };
-    }
+        | preference_response::sidebar::derivation_profile => true,
+        #[cfg(not(target_os = "none"))]
+        preference_response::conversation::derivation_profile => false,
+        _ => {
+            return execution {
+                outcome: Err(error::authority),
+                statistics: statistics::default(),
+                edition_identity: admitted.identity(),
+                line: 0,
+            };
+        }
+    };
     execute_checked(
         admitted.program(),
         admitted.identity(),
@@ -2036,7 +2061,7 @@ pub fn execute_with_extended_preference_state<'a>(
         workspace,
         services {
             preference_state: Some(provider),
-            extended_preference_arrays: true,
+            extended_preference_arrays,
             preference_output_limit:
                 anomalous_native_runtime::renderer_bridge::maximum_extended_body_bytes,
             ..services::console(sink)
@@ -2170,6 +2195,8 @@ fn read_preference_state(
     request: preference_state_request,
     text: &mut text_arena,
 ) -> Result<Option<text_span>, error> {
+    #[cfg(not(target_os = "none"))]
+    let conversation = request.preference() == preference_kind::conversation;
     let mut bytes = [0; maximum_preference_state_bytes];
     let length = provider
         .read(request, &mut bytes)
@@ -2177,6 +2204,10 @@ fn read_preference_state(
     length
         .map(|length| {
             let raw = bytes.get(..length).ok_or(error::service)?;
+            #[cfg(not(target_os = "none"))]
+            if conversation && core::str::from_utf8(raw).is_err() {
+                return Err(error::service);
+            }
             text.copy_bytes(raw)
         })
         .transpose()

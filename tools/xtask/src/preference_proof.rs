@@ -58,6 +58,7 @@ struct reply<'a> {
     identity: [u8; 32],
     reads: &'a Cell<usize>,
     writes: usize,
+    capacity: usize,
     bytes: Vec<u8>,
 }
 
@@ -69,7 +70,7 @@ impl console_sink for reply<'_> {
             || request.sequence() != 1
             || request.edition_identity() != self.identity
             || request.bytes().is_empty()
-            || request.bytes().len() > flow::maximum_preference_output_bytes
+            || request.bytes().len() > self.capacity
         {
             return Err(service_error::refused);
         }
@@ -120,6 +121,25 @@ impl case<'_> {
         admitted: &admitted_program<'a, '_>,
         workspace: &mut execution_workspace<'a>,
     ) -> Result<anomalous_program_executor::execution, String> {
+        self.verify_entry(preference, admitted, workspace, false)
+    }
+
+    pub(super) fn verify_extended<'a>(
+        &self,
+        preference: preference_kind,
+        admitted: &admitted_program<'a, '_>,
+        workspace: &mut execution_workspace<'a>,
+    ) -> Result<anomalous_program_executor::execution, String> {
+        self.verify_entry(preference, admitted, workspace, true)
+    }
+
+    fn verify_entry<'a>(
+        &self,
+        preference: preference_kind,
+        admitted: &admitted_program<'a, '_>,
+        workspace: &mut execution_workspace<'a>,
+        extended: bool,
+    ) -> Result<anomalous_program_executor::execution, String> {
         let identity = admitted.identity();
         let reads = Cell::new(0);
         let mut provider = snapshot {
@@ -132,22 +152,28 @@ impl case<'_> {
             identity,
             reads: &reads,
             writes: 0,
+            capacity: if extended {
+                anomalous_native_runtime::renderer_bridge::maximum_extended_body_bytes
+            } else {
+                flow::maximum_preference_output_bytes
+            },
             bytes: Vec::new(),
         };
-        let result = flow::execute_with_preference_state(
-            admitted,
-            self.budget,
-            workspace,
-            &mut sink,
-            &mut provider,
-        );
+        let execute = if extended {
+            flow::execute_with_extended_preference_state
+        } else {
+            flow::execute_with_preference_state
+        };
+        let result = execute(admitted, self.budget, workspace, &mut sink, &mut provider);
         let (writes, staged): (usize, &[u8]) = match self.expected {
             expected::response(bytes) | expected::exhausted_after_write(bytes) => (1, bytes),
             _ => (0, &[]),
         };
         let steps = result.statistics.instructions;
         let accounted = match self.expected {
-            expected::stopped(execution_error::invalid_limits) => steps == 0,
+            expected::stopped(execution_error::invalid_limits | execution_error::authority) => {
+                steps == 0
+            }
             expected::stopped(execution_error::instruction_limit)
             | expected::exhausted_after_write(_) => steps == self.budget.instructions,
             _ => steps != 0 && steps <= self.budget.instructions,
@@ -196,6 +222,7 @@ pub(super) fn check_console_only<'a>(
         identity: admitted.identity(),
         reads: &reads,
         writes: 0,
+        capacity: flow::maximum_preference_output_bytes,
         bytes: Vec::new(),
     };
     let generic = flow::execute(admitted, limits::default(), workspace, &mut sink);

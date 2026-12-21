@@ -16,6 +16,18 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Antimatter conversation loading on the host (2026-12-20)
+
+Profile 60 runs the release-derived `conversations:load` program with
+one read-only snapshot. The stock Linux WebView received its replies
+alongside the four guest methods on TCG and KVM. The host runtime
+accepts up to 4,096 bytes of state and stages up to 2,048 bytes of
+output. Linux still hosts the window and handles saves. Moving this
+reader into the guest requires freestanding qualification and a new
+method with a separate snapshot grant.
+[ADR 0187](../adr/0187-qualify-host-antimatter-conversation-loading.md) ·
+[Qualification log](../../notebook/Development/2026-12-20%20Antimatter%20Conversation%20Loading%20Log.md)
+
 ## Bounded Antimatter renderer replies (2026-12-20)
 
 The four-method test image can negotiate version 3. Desktop and sidebar
@@ -23,7 +35,7 @@ queries return up to 2,048 bytes in a single unpadded frame. The stock
 Linux WebView received full-size replies under TCG and KVM. A 2,049-byte
 result yielded an empty failure and the session stayed usable. Setup
 and appearance retain their previous bounds. Versions 1 and 2 retain
-their fixed frame sizes. Conversation loading remains a Linux route.
+their fixed frame sizes. The guest exposes four methods.
 [ADR 0186](../adr/0186-qualify-bounded-antimatter-renderer-replies.md) ·
 [Qualification log](../../notebook/Development/2026-12-20%20Antimatter%20Renderer%20Replies%20Log.md)
 

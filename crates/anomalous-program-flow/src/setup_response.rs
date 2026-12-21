@@ -169,7 +169,16 @@ impl mode {
         matches!(self, Self::preference(super::preference_kind::sidebar))
     }
 
+    #[cfg(not(target_os = "none"))]
+    const fn conversation(self) -> bool {
+        matches!(self, Self::preference(super::preference_kind::conversation))
+    }
+
     const fn aliases(self) -> usize {
+        #[cfg(not(target_os = "none"))]
+        if self.conversation() {
+            return super::preference_response::conversation::aliases;
+        }
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         if self.sidebar() {
             return alias_slots;
@@ -180,6 +189,10 @@ impl mode {
     const fn wrappers(self) -> usize {
         match self {
             Self::response => 2,
+            #[cfg(not(target_os = "none"))]
+            Self::preference(super::preference_kind::conversation) => {
+                super::preference_response::conversation::wrapper_slots
+            }
             #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
             Self::state => 3,
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
@@ -237,7 +250,7 @@ impl metadata {
                 continue;
             }
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
-            if wrappers == 4 && line == clock_annotation {
+            if matches!(mode, mode::completion) && line == clock_annotation {
                 if inert_clock.replace(mark(index)).is_some() {
                     return Err(error::syntax);
                 }
@@ -272,7 +285,25 @@ impl metadata {
                     )
                 }
                 #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
-                write_annotation if wrappers == 4 => (3, write_header, write_body),
+                write_annotation if matches!(mode, mode::completion) => {
+                    (3, write_header, write_body)
+                }
+                #[cfg(not(target_os = "none"))]
+                super::preference_response::conversation::state_annotation
+                    if mode.conversation() =>
+                {
+                    (
+                        2,
+                        super::preference_response::conversation::state_header,
+                        super::preference_response::conversation::state_body,
+                    )
+                }
+                #[cfg(not(target_os = "none"))]
+                _ if mode.conversation() => {
+                    let header = lines.clone().nth(1).ok_or(error::syntax)?.1.trim();
+                    super::preference_response::conversation::wrapper(line, header)
+                        .ok_or(error::unsupported)?
+                }
                 #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
                 _ if mode.desktop() => {
                     let header = lines.clone().nth(1).ok_or(error::syntax)?.1.trim();
@@ -324,11 +355,15 @@ impl metadata {
             }
         }
 
+        #[cfg(not(target_os = "none"))]
+        if mode.conversation() && aliases[..mode.aliases()].iter().any(Option::is_none) {
+            return Err(error::syntax);
+        }
         if intrinsics[..wrappers].iter().any(Option::is_none) {
             return Err(error::unsupported);
         }
         #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
-        if wrappers == 4 && inert_clock.is_none() {
+        if matches!(mode, mode::completion) && inert_clock.is_none() {
             return Err(error::unsupported);
         }
         Ok(Self {
@@ -380,12 +415,14 @@ impl metadata {
 
     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
     pub(super) fn completion(self) -> bool {
-        self.intrinsics[3].is_some()
+        // Other profiles can occupy slot 3 with the conversion wrapper.
+        // Only the completion mode verifies and records the inert clock.
+        self.inert_clock.is_some()
     }
 
     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
     pub(super) fn write_at(self, line: usize) -> bool {
-        self.intrinsics[3] == Some(mark(line))
+        self.completion() && self.intrinsics[3] == Some(mark(line))
     }
 }
 
@@ -1056,6 +1093,168 @@ mod tests {
                 assert_eq!(
                     sidebar::encode(changed.as_bytes(), &mut image, &mut workspace),
                     Err(*expected)
+                );
+            }
+            assert!(image.iter().all(|byte| *byte == 0));
+        });
+    }
+
+    fn conversation_edition() -> String {
+        use crate::preference_response::{conversation, desktop};
+        use std::fmt::Write;
+
+        let alias = format!("{option_alias}\nSome: nil::std::nildata::Value\nNone\nend enum\n");
+        let mut source = edition("")
+            .replacen(
+                "module root\n",
+                concat!(
+                    "module root\n# Struct definitions\n",
+                    "struct nil::std::nildata::Value\nencoded: String\nend struct\n",
+                    "# Enum definitions\n",
+                    "enum nil::std::core::Option<text>\nSome: text\nNone\nend enum\n",
+                    "enum nil::std::core::Result<i64,text>\nOk: i64\nError: text\nend enum\n",
+                ),
+                1,
+            )
+            .replace("Verify the setup profile boundaries", conversation::intent)
+            .replacen(
+                console_annotation,
+                &format!("{alias}{alias}{console_annotation}"),
+                1,
+            );
+        let port = (
+            conversation::state_annotation,
+            conversation::state_header,
+            conversation::state_body,
+        );
+        let convert = desktop::test_wrappers()
+            .find(|(annotation, _, _)| *annotation == "@intrinsic(\"convert.try_to_i64\")")
+            .unwrap();
+        for (annotation, header, body) in [port, convert] {
+            writeln!(
+                source,
+                "{annotation}\n# declaration_line 1\n{header}\n{}\nend function",
+                body.join("\n"),
+            )
+            .unwrap();
+        }
+        source
+    }
+
+    #[test]
+    fn conversation_admission_is_bound_to_one_read_scope() {
+        use crate::{
+            operation, preference_kind,
+            preference_response::{appearance, conversation, desktop, sidebar},
+        };
+        super::super::tests::checked(|| {
+            let source = conversation_edition();
+            let mut workspace = validation_workspace::new();
+            let mut image = vec![0; conversation::maximum_image_bytes];
+            let length =
+                conversation::encode(source.as_bytes(), &mut image, &mut workspace).unwrap();
+            let image = &image[..length];
+            let rights = authority::console_write | authority::conversation_state_read;
+            let admitted = conversation::admit(image, rights, &mut workspace).unwrap();
+            assert_eq!(admitted.profile(), 60);
+            assert_eq!(admitted.required_services(), 4097);
+            assert_eq!(admitted.granted_services(), rights);
+            assert!(admitted.program().instructions().iter().any(|row| matches!(
+                row.operation,
+                operation::preference_read {
+                    preference: preference_kind::conversation,
+                    ..
+                }
+            )));
+            assert!(admitted.program().instructions().iter().any(|row| matches!(
+                row.operation,
+                operation::nildata_request {
+                    boolean: false,
+                    desktop: false,
+                    completion: false
+                }
+            )));
+            for ceiling in [
+                authority::console_write,
+                authority::conversation_state_read,
+                rights | authority::setup_state_read,
+                rights | authority::setup_state_write,
+                rights | authority::wall_clock_read,
+                rights | authority::appearance_state_read,
+                rights | authority::desktop_state_read,
+                rights | authority::sidebar_state_read,
+            ] {
+                assert_eq!(
+                    conversation::admit(image, ceiling, &mut workspace).err(),
+                    Some(error::ceiling)
+                );
+            }
+            for result in [
+                appearance::admit(image, rights, &mut workspace).err(),
+                desktop::admit(image, rights, &mut workspace).err(),
+                sidebar::admit(image, rights, &mut workspace).err(),
+                completion::admit(image, rights, &mut workspace).err(),
+            ] {
+                assert_eq!(result, Some(error::ceiling));
+            }
+            assert_eq!(
+                sidebar::admit(image, authority::console_write, &mut workspace).err(),
+                Some(error::profile)
+            );
+        });
+    }
+
+    #[test]
+    fn conversation_wrappers_do_not_enable_setup_completion_or_other_imports() {
+        use crate::{preference_kind, preference_response::conversation};
+
+        super::super::tests::checked(|| {
+            let source = conversation_edition();
+            let metadata = metadata::scan(
+                source.as_bytes(),
+                mode::preference(preference_kind::conversation),
+            )
+            .unwrap();
+            let convert = position(metadata.intrinsics[3].unwrap());
+            assert!(!metadata.completion());
+            assert!(!metadata.write_at(convert));
+            let alias = format!("{option_alias}\nSome: nil::std::nildata::Value\nNone\nend enum\n");
+            let mut image = vec![0; conversation::maximum_image_bytes];
+            for changed in [
+                source.replace(conversation::intent, "Other intent"),
+                source.replacen(&alias, "", 1),
+                source.replacen(&alias, &alias.repeat(2), 1),
+                source.replacen("Some: nil::std::nildata::Value", "Some: text", 1),
+                source.replace("conversation_state.read 0", "conversation_state.read 1"),
+                source.replace("conversation_state", "setup_state"),
+                source.replace("conversation_state", "sidebar_state"),
+                source.replace("convert.try_to_i64 1", "convert.try_to_i64 0"),
+                source.replace("LOAD_LOCAL value", "LOAD_LOCAL other"),
+                format!("{source}{clock_annotation}\n{}\n", clock_wrapper.join("\n")),
+                format!(
+                    "{source}{write_annotation}\n# declaration_line 1\n{write_header}\n{}\nend function\n",
+                    write_body.join("\n")
+                ),
+            ] {
+                let mut workspace = validation_workspace::new();
+                assert_ne!(source, changed);
+                assert!(
+                    conversation::encode(changed.as_bytes(), &mut image, &mut workspace).is_err()
+                );
+            }
+            for detached in [
+                "TIME_NOW",
+                conversation::state_body[0],
+                "INTEROP_CALL intrinsic convert.try_to_i64 1 nil::std::core::Result<i64,text>",
+                "INTEROP_CALL intrinsic text.byte_at 2 i64",
+            ] {
+                let changed = format!(
+                    "{source}# declaration_line 1\nfunction unused -> void:\nRET\n{detached}\nend function\n"
+                );
+                let mut workspace = validation_workspace::new();
+                assert_eq!(
+                    conversation::encode(changed.as_bytes(), &mut image, &mut workspace),
+                    Err(error::unsupported)
                 );
             }
             assert!(image.iter().all(|byte| *byte == 0));

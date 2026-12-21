@@ -50,6 +50,10 @@ pub mod authority {
     #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     pub const sidebar_state_read: u64 = 1 << 11;
 
+    /// Read the scoped conversation snapshot attached to a host profile-60 execution.
+    #[cfg(not(target_os = "none"))]
+    pub const conversation_state_read: u64 = 1 << 12;
+
     /// Workload services understood by manifest derivation profile 1.
     pub const known: u64 = console_write;
 }

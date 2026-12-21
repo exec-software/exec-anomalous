@@ -101,6 +101,112 @@ fn run_inner(edition: &[u8], budget: limits, sink: &mut recorder) -> execution {
 
 #[cfg(not(target_os = "none"))]
 #[test]
+fn conversation_limits_and_provider_are_checked_before_the_first_instruction() {
+    on_stack(|| {
+        // Exercise the internal run gate with a plan that would publish
+        // immediately. Production entry points still require admission.
+        let edition = source("PUSH_CONST 7\nCONSOLE_WRITE\nPUSH_CONST 0\nRET", "");
+        let mut image = vec![0; maximum_image_bytes];
+        let mut validation = Box::new(validation_workspace::new());
+        let size = encode(edition.as_bytes(), &mut image, &mut validation).unwrap();
+        let admitted = admit(&image[..size], authority::console_write, &mut validation).unwrap();
+        let mut workspace = Box::new(execution_workspace::new());
+        let mut sink = recorder::default();
+        let rights = authority::console_write | authority::conversation_state_read;
+        for (granted, instructions, output_bytes, expected) in [
+            (rights, 4097, 512, error::invalid_limits),
+            (rights, 4096, 513, error::invalid_limits),
+            (rights, 4096, 512, error::service),
+            (
+                rights | authority::sidebar_state_read,
+                4096,
+                512,
+                error::authority,
+            ),
+            (
+                authority::conversation_state_read,
+                4096,
+                512,
+                error::authority,
+            ),
+        ] {
+            let result = execute_checked(
+                admitted.program(),
+                admitted.identity(),
+                granted,
+                limits {
+                    instructions,
+                    output_bytes,
+                    ..limits::default()
+                },
+                &mut workspace,
+                services::console(&mut sink),
+            );
+            assert_eq!(result.outcome, Err(expected));
+            assert_eq!(result.statistics, statistics::default());
+            assert_eq!(sink.requests, 0);
+            cleared(&workspace);
+        }
+    });
+}
+
+#[cfg(not(target_os = "none"))]
+#[test]
+fn conversation_snapshot_distinguishes_absence_empty_and_invalid_provider_data() {
+    struct snapshot<'a>(Option<&'a [u8]>);
+    impl preference_state_provider for snapshot<'_> {
+        fn read(
+            &mut self,
+            request: preference_state_request,
+            destination: &mut [u8],
+        ) -> Result<Option<usize>, service_error> {
+            assert_eq!(request.preference(), preference_kind::conversation);
+            assert_eq!(request.sequence(), 1);
+            assert_eq!(request.edition_identity(), [37; 32]);
+            assert_eq!(destination.len(), maximum_preference_state_bytes);
+            Ok(self.0.map(|bytes| {
+                if let Some(out) = destination.get_mut(..bytes.len()) {
+                    out.copy_from_slice(bytes);
+                }
+                bytes.len()
+            }))
+        }
+    }
+
+    let mut text = text_arena::new();
+    let request = || preference_state_request {
+        edition_identity: [37; 32],
+        preference: preference_kind::conversation,
+    };
+    assert!(
+        read_preference_state(&mut snapshot(None), request(), &mut text)
+            .unwrap()
+            .is_none()
+    );
+    for malformed in [
+        b"\xff".as_slice(),
+        &[b'x'; maximum_preference_state_bytes + 1],
+    ] {
+        assert!(matches!(
+            read_preference_state(&mut snapshot(Some(malformed)), request(), &mut text),
+            Err(error::service)
+        ));
+        assert_eq!(text.used, 0);
+    }
+    for bytes in [
+        b"".as_slice(),
+        "編集".as_bytes(),
+        &[b'x'; maximum_preference_state_bytes],
+    ] {
+        let value = read_preference_state(&mut snapshot(Some(bytes)), request(), &mut text)
+            .unwrap()
+            .unwrap();
+        assert_eq!(text.bytes(value).unwrap(), bytes);
+    }
+}
+
+#[cfg(not(target_os = "none"))]
+#[test]
 fn clock_checks_authority_first_and_resets_ordering_on_workspace_reuse() {
     use anomalous_program_flow::binary_v3::monotonic_clock as clock_profile;
     use anomalous_program_manifest::error as admission_error;

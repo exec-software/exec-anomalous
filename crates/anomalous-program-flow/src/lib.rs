@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Bounded profile-2 and explicitly selected profile-3 through profile-59 admission.
+//! Bounded profile-2 and explicitly selected profile-3 through profile-60 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -329,6 +329,14 @@ impl edition_syntax {
         }
     }
 
+    const fn conversation_preference(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_preference_response(_, preference_kind::conversation) => true,
+            _ => false,
+        }
+    }
+
     const fn sidebar_preference(self) -> bool {
         match self {
             #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
@@ -339,7 +347,10 @@ impl edition_syntax {
 
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     fn preference_wrapper_at(self, slot: usize, line: usize) -> bool {
-        if self.desktop_preference() {
+        if self.desktop_preference()
+            || (self.conversation_preference()
+                && slot == preference_response::desktop::convert_slot)
+        {
             return self
                 .setup_metadata()
                 .is_some_and(|metadata| metadata.wrapper_at(slot, line));
@@ -2734,6 +2745,12 @@ impl<'a> validation_workspace<'a> {
             }
             self.preference_default_constant(operation::initialize_sidebar_default)?;
         }
+        #[cfg(not(target_os = "none"))]
+        if syntax.conversation_preference()
+            && self.plan.intent != preference_response::conversation::intent
+        {
+            return Err(error::intent);
+        }
         if profile.class_dispatch_forms() {
             #[cfg(not(target_os = "none"))]
             if syntax.context_interop()
@@ -3210,7 +3227,7 @@ impl<'a> validation_workspace<'a> {
                 .is_some_and(|metadata| metadata.nildata_at(physical_line - 1)) =>
             {
                 operation::nildata_request {
-                    boolean: !syntax.sidebar_preference(),
+                    boolean: !syntax.sidebar_preference() && !syntax.conversation_preference(),
                     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
                     desktop: syntax.desktop_preference(),
                     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
@@ -3224,9 +3241,8 @@ impl<'a> validation_workspace<'a> {
                 "antimatter.setup_state.read",
                 "0",
                 result @ "nil::std::core::Option<text>",
-            ] if syntax
-                .setup_metadata()
-                .is_some_and(|metadata| metadata.state_at(physical_line - 1)) =>
+            ] if matches!(syntax, edition_syntax::text_setup_response(metadata)
+                    if metadata.state_at(physical_line - 1)) =>
             {
                 operation::setup_state_read {
                     layout: self.enum_reference(result, profile, syntax)?,
@@ -3284,6 +3300,24 @@ impl<'a> validation_workspace<'a> {
                 operation::preference_read {
                     layout: self.enum_reference(result, profile, syntax)?,
                     preference: preference_kind::sidebar,
+                }
+            }
+            #[cfg(not(target_os = "none"))]
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "antimatter.conversation_state.read",
+                "0",
+                result @ "nil::std::core::Option<text>",
+            ] if matches!(
+                syntax,
+                edition_syntax::text_preference_response(metadata, preference_kind::conversation)
+                    if metadata.state_at(physical_line - 1)
+            ) =>
+            {
+                operation::preference_read {
+                    layout: self.enum_reference(result, profile, syntax)?,
+                    preference: preference_kind::conversation,
                 }
             }
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
@@ -5381,6 +5415,10 @@ const fn allowed_authority(profile: u32) -> u64 {
         preference_response::sidebar::derivation_profile => {
             authority::known | authority::sidebar_state_read
         }
+        #[cfg(not(target_os = "none"))]
+        preference_response::conversation::derivation_profile => {
+            authority::known | authority::conversation_state_read
+        }
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
         preference_response::desktop::derivation_profile => {
             authority::known | authority::desktop_state_read
@@ -5779,7 +5817,8 @@ fn instruction_fields(
                 choice_records::i64_result_schema,
             ] if syntax.chat_json_decoder()
                 || syntax.desktop_preference()
-                || syntax.sidebar_preference() =>
+                || syntax.sidebar_preference()
+                || syntax.conversation_preference() =>
             {
                 Some(4)
             }

@@ -106,12 +106,19 @@ The same four-method guest now accepts an explicit version-3 open.
 Desktop and sidebar replies can reach 2,048 bytes. The stock Linux
 WebView received the full payload on both emulators and displayed a
 five-project tree in a separate selection test. The guest rejected
-oversized responses without losing the session. Work on
-`conversations:load` has reached a host experiment. It still needs
-a distinct NIL profile and a scoped snapshot reader. Linux hosts the
-window, conversation storage and the remaining application routes.
+oversized responses without losing the session.
 [ADR 0186](../../docs/adr/0186-qualify-bounded-antimatter-renderer-replies.md) ·
 [Qualification log](../Development/2026-12-20%20Antimatter%20Renderer%20Replies%20Log.md)
+
+The stock WebView displayed a sample conversation loaded by the host
+NIL runtime under profile 60. The guest supplied setup, appearance,
+desktop and sidebar replies in the same window. The conversation
+reader has one scoped read and no save authority. Linux still hosts
+the window and saves to a temporary profile in the offline preview.
+Next, qualify the reader against the freestanding memory limits before
+adding it to the guest bridge.
+[ADR 0187](../../docs/adr/0187-qualify-host-antimatter-conversation-loading.md) ·
+[Qualification log](../Development/2026-12-20%20Antimatter%20Conversation%20Loading%20Log.md)
 
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both

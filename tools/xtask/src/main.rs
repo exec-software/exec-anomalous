@@ -15,6 +15,7 @@ use anomalous_desktop_transport::{
 };
 
 mod application_profile_smoke;
+mod conversation_preferences_proof;
 mod desktop_dev;
 mod desktop_preferences_proof;
 mod dispatcher_smoke;
@@ -2598,6 +2599,10 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             native_setup_smoke::verify_transcript(&transcript)
+        }
+        Some("conversation-preferences-proof") => {
+            reject_extra_arguments(arguments)?;
+            conversation_preferences_proof::run()
         }
         Some("sidebar-preferences-proof") => {
             reject_extra_arguments(arguments)?;
@@ -16719,6 +16724,7 @@ Usage:\n\
   cargo xtask native-setup-bridge-inspect inspect the measured renderer setup vessel\n\
   cargo xtask build-native-setup-bridge build the opt-in renderer setup bridge\n\
   cargo xtask smoke-native-setup-bridge verify an external setup request and its correlated reply\n\
+  cargo xtask conversation-preferences-proof compare the host conversation query with Linux captures\n\
   cargo xtask sidebar-preferences-freestanding-proof run the no-OS sidebar query on Linux x86-64\n\
   cargo xtask sidebar-preferences-proof compare the host sidebar query with Linux captures\n\
   cargo xtask desktop-preferences-proof compare the host desktop query with Linux captures\n\

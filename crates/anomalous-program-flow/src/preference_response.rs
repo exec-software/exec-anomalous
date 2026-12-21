@@ -18,6 +18,8 @@ pub enum preference_kind {
     desktop,
     #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     sidebar,
+    #[cfg(not(target_os = "none"))]
+    conversation,
 }
 
 impl preference_kind {
@@ -28,6 +30,8 @@ impl preference_kind {
             Self::desktop => authority::desktop_state_read,
             #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             Self::sidebar => authority::sidebar_state_read,
+            #[cfg(not(target_os = "none"))]
+            Self::conversation => authority::conversation_state_read,
         }
     }
 }
@@ -321,6 +325,75 @@ pub mod sidebar {
                     workspace,
                     validation_purpose::production,
                     mode::preference(preference_kind::sidebar),
+                )
+            },
+        )
+    }
+}
+
+/// Host admission for the read-only Antimatter conversation snapshot query.
+#[cfg(not(target_os = "none"))]
+pub mod conversation {
+    use super::{desktop, preference_kind};
+    use crate::{
+        admit_with_limit, admitted_program, encode_plan, error,
+        setup_response::{mode, parse_response},
+        validation_purpose, validation_workspace,
+    };
+
+    pub use crate::{maximum_edition_bytes, maximum_image_bytes};
+
+    pub const derivation_profile: u32 = 60;
+    pub(crate) const aliases: usize = 2;
+    pub(crate) const wrapper_slots: usize = 4;
+    pub(crate) const intent: &str = "Read the scoped Antimatter conversation state.";
+    pub(crate) const state_annotation: &str = "@intrinsic(\"antimatter.conversation_state.read\")";
+    pub(crate) const state_header: &str =
+        "function antimatter__state___conversation_state_read -> nil::std::core::Option<text>:";
+    pub(crate) const state_body: &[&str] = &[
+        "INTEROP_CALL intrinsic antimatter.conversation_state.read 0 nil::std::core::Option<text>",
+        "RET",
+    ];
+
+    pub(crate) fn wrapper(
+        annotation: &str,
+        header: &str,
+    ) -> Option<(usize, &'static str, &'static [&'static str])> {
+        let contract = desktop::wrapper(annotation, header)?;
+        (contract.0 == desktop::convert_slot).then_some(contract)
+    }
+
+    pub fn encode<'a>(
+        edition: &'a [u8],
+        output: &mut [u8],
+        workspace: &mut validation_workspace<'a>,
+    ) -> Result<usize, error> {
+        parse_response(
+            edition,
+            workspace,
+            validation_purpose::production,
+            mode::preference(preference_kind::conversation),
+        )?;
+        encode_plan(edition, output, &workspace.plan, derivation_profile)
+    }
+
+    pub fn admit<'a, 'w>(
+        image: &'a [u8],
+        ceiling: u64,
+        workspace: &'w mut validation_workspace<'a>,
+    ) -> Result<admitted_program<'a, 'w>, error> {
+        admit_with_limit(
+            image,
+            ceiling,
+            workspace,
+            derivation_profile,
+            maximum_edition_bytes,
+            |workspace, edition| {
+                parse_response(
+                    edition,
+                    workspace,
+                    validation_purpose::production,
+                    mode::preference(preference_kind::conversation),
                 )
             },
         )
