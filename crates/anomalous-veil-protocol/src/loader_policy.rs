@@ -1,4 +1,4 @@
-//! Private userspace policy for two explicitly declared absent namespace paths
+//! Private userspace policy for the launch break, two declared absent paths
 //! and bounded observation of a later live pathname without a namespace answer.
 //! The record is personality state, not mapping or filesystem authority. Native
 //! copied reads authenticate the suspended caller separately from this policy.
@@ -63,6 +63,22 @@ impl startup_policy {
     pub const fn initial_break(self) -> u64 {
         self.initial_break
     }
+}
+
+/// Echo's second brk(0) follows two acknowledged monotonic reads. No
+/// break change is admitted between launch and this query. Only the first
+/// argument belongs to brk, and a nonzero address requests a mutation.
+pub fn echo_break_query(
+    policy: startup_policy,
+    request: invocation,
+    acknowledged: u64,
+) -> Option<u64> {
+    (policy.initial_break() == 0x4000_a000
+        && request.sequence() == 29
+        && acknowledged == 28
+        && request.number() == 12
+        && request.arguments()[0] == 0)
+        .then_some(policy.initial_break())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -228,6 +244,46 @@ mod tests {
 
     fn request(address: u64, mode: u64) -> invocation {
         invocation::new(2, 21, [address, mode, 13, 17, 19, 23]).unwrap()
+    }
+
+    #[test]
+    fn echo_query_returns_the_launch_break_after_the_second_clock_reply() {
+        let launch = startup_policy::decode(&record(2, 0x4000_a000), 2).unwrap();
+        for arguments in [
+            [0, 0x1_0020_4b20, 0x1_0020_4b20, 1, 0x2_1000, 0],
+            [0, u64::MAX, 0, 0, 0, u64::MAX],
+        ] {
+            let query = invocation::new(29, 12, arguments).unwrap();
+            assert_eq!(
+                echo_break_query(launch, query, 28),
+                Some(launch.initial_break())
+            );
+            assert_eq!(echo_break_query(policy(), query, 28), None);
+        }
+    }
+
+    #[test]
+    fn echo_query_rejects_break_changes_and_wrong_full_width_requests() {
+        let launch = startup_policy::decode(&record(2, 0x4000_a000), 2).unwrap();
+        for (seq, number, address, acknowledged) in [
+            (1, 12, 0, 0),
+            (28, 12, 0, 27),
+            (30, 12, 0, 29),
+            ((1 << 32) | 29, 12, 0, 28),
+            (29, 12, 0, 27),
+            (29, 12, 0, 29),
+            (29, 12, 0, (1 << 32) | 28),
+            (29, 228, 0, 28),
+            (29, (1 << 32) | 12, 0, 28),
+            (29, 12, 1, 28),
+            (29, 12, launch.initial_break(), 28),
+            (29, 12, launch.initial_break() + 4096, 28),
+            (29, 12, 1 << 32, 28),
+            (29, 12, u64::MAX, 28),
+        ] {
+            let query = invocation::new(seq, number, [address, 0, 0, 0, 0, 0]).unwrap();
+            assert_eq!(echo_break_query(launch, query, acknowledged), None);
+        }
     }
 
     #[test]

@@ -892,6 +892,7 @@ fn read_monotonic(sequence: u64) -> [u8; 16] {
 fn complete_after_close(
     current: invocation,
     context: &caller_context,
+    _policy: startup_policy,
 ) -> (invocation, caller_context) {
     let sequence = current.sequence();
     let acknowledged = context.words[9];
@@ -953,6 +954,11 @@ fn complete_after_close(
             assert!(stage_copyout(sequence, destination, &bytes, 0));
             return acknowledge_closed_reply(sequence, 0, sequence, bytes.len() as u64, context);
         }
+        #[cfg(feature = "loader-echo")]
+        29 => {
+            let result = loader_policy::echo_break_query(_policy, current, acknowledged).unwrap();
+            return acknowledge_closed_reply(sequence, result, 0, 0, context);
+        }
         _ => unreachable!(),
     };
     complete_address_stage(operation, sequence, address, result, context)
@@ -979,6 +985,7 @@ fn close_mapping_file(
     handle: descriptor_handle,
     snapshot: file_snapshot<'_, native_source>,
     before: &mapping_boundary,
+    policy: startup_policy,
 ) -> ! {
     let sequence = before.request.sequence();
     let fd = before.request.arguments()[0] as u32;
@@ -1031,7 +1038,7 @@ fn close_mapping_file(
     // descriptor close. Preserve the closed report at every boundary.
     for _ in 13..=mode {
         let acknowledged = next.sequence();
-        (next, context) = complete_after_close(next, &context);
+        (next, context) = complete_after_close(next, &context, policy);
         publish_closed_report(service, owner, mode, next.sequence(), acknowledged);
     }
     // Only true has a qualified terminal status. Each echo scenario stops
@@ -1050,6 +1057,7 @@ pub(super) fn run(
     path: &mut [u8; loader_policy::pathname_read_budget],
     first_path_length: usize,
     mode: u64,
+    policy: startup_policy,
 ) -> ! {
     let initial = caller_context::query(current.sequence());
     assert_eq!(initial.words[9], 3);
@@ -1536,6 +1544,7 @@ pub(super) fn run(
                                             selected,
                                             snapshot,
                                             &after_zero,
+                                            policy,
                                         );
                                     }
                                     // The next actual invocation remains pending.
