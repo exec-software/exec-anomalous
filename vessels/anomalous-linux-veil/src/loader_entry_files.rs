@@ -13,7 +13,8 @@ use anomalous_veil_protocol::file_service::{
     source_error,
 };
 use anomalous_veil_protocol::readonly_stage::{
-    caller_executable_readonly_stage_operation, caller_readonly_stage_operation,
+    caller_executable_readonly_stage_operation, caller_interpreter_readonly_stage_operation,
+    caller_readonly_stage_operation,
 };
 use anomalous_veil_protocol::robust_list_stage::caller_robust_list_stage_operation;
 use anomalous_veil_protocol::{caller_fs_stage_operation, stage_operation};
@@ -884,6 +885,11 @@ fn complete_after_close(
         23 => (
             caller_executable_readonly_stage_operation,
             loader_relro_policy::protect_executable(current, acknowledged).unwrap(),
+            0,
+        ),
+        24 => (
+            caller_interpreter_readonly_stage_operation,
+            loader_relro_policy::protect_interpreter(current, acknowledged).unwrap(),
             0,
         ),
         _ => unreachable!(),

@@ -1,5 +1,5 @@
-//! The pinned x86-64 interpreter protects relocated pages in libc and
-//! the main executable. The native owner must verify the live mapping.
+//! The pinned x86-64 interpreter protects relocated pages in libc, the main
+//! executable, then itself. The native owner must verify each live mapping.
 
 use crate::invocation;
 
@@ -7,6 +7,8 @@ const base: u64 = 0x1_0020_0000;
 const length: u64 = 0x4000;
 const executable_base: u64 = 0x4000_5000;
 const executable_length: u64 = 4096;
+const interpreter_base: u64 = 0x6003_6000;
+const interpreter_length: u64 = 8192;
 const prot_read: u64 = 1;
 
 /// Only this loader's read-only request follows its acknowledged rseq probe.
@@ -22,6 +24,17 @@ pub fn protect_executable(request: invocation, acknowledged: u64) -> Option<u64>
         23,
         executable_base,
         executable_length,
+    )
+}
+
+/// The interpreter seals its own two pages after the main executable.
+pub fn protect_interpreter(request: invocation, acknowledged: u64) -> Option<u64> {
+    protect(
+        request,
+        acknowledged,
+        24,
+        interpreter_base,
+        interpreter_length,
     )
 }
 
@@ -56,6 +69,63 @@ mod tests {
         0x6003_92e0,
         0x1_0003_b9c0,
     ];
+
+    const interpreter: [u64; 6] = [0x6003_6000, 8192, 1, 0x6003_8ab0, 0x6003_8ab0, 0];
+
+    #[test]
+    fn interpreter_protection_follows_the_executable_and_ignores_unused_registers() {
+        for args in [interpreter, [0x6003_6000, 8192, 1, u64::MAX, 0, 7]] {
+            let request = invocation::new(24, 10, args).unwrap();
+            assert_eq!(protect_interpreter(request, 23), Some(0x6003_6000));
+            assert_eq!(protect_executable(request, 23), None);
+            assert_eq!(protect_readonly(request, 23), None);
+        }
+        for args in [pinned, executable] {
+            let request = invocation::new(24, 10, args).unwrap();
+            assert_eq!(protect_interpreter(request, 23), None);
+        }
+        #[cfg(feature = "source-mapping")]
+        assert_eq!(interpreter_length, 2 * crate::source_mapping::page_size);
+    }
+
+    #[test]
+    fn interpreter_protection_requires_the_exact_request_and_history() {
+        for (sequence, number, acknowledged) in [
+            (23, 10, 22),
+            (25, 10, 24),
+            ((1 << 32) | 24, 10, 23),
+            (24, 9, 23),
+            (24, (1 << 32) | 10, 23),
+            (24, 10, 22),
+            (24, 10, 24),
+            (24, 10, (1 << 32) | 23),
+        ] {
+            let request = invocation::new(sequence, number, interpreter).unwrap();
+            assert_eq!(protect_interpreter(request, acknowledged), None);
+        }
+        for (index, value) in [
+            (0, 0x6003_5000),
+            (0, 0x6003_6001),
+            (0, 0x6003_7000),
+            (0, 0x6003_8000),
+            (0, 0x1_6003_6000),
+            (1, 0),
+            (1, 4096),
+            (1, 8191),
+            (1, 8193),
+            (1, 12288),
+            (1, (1 << 32) | 8192),
+            (2, 0),
+            (2, 3),
+            (2, 5),
+            (2, (1 << 32) | 1),
+        ] {
+            let mut args = interpreter;
+            args[index] = value;
+            let request = invocation::new(24, 10, args).unwrap();
+            assert_eq!(protect_interpreter(request, 23), None);
+        }
+    }
 
     #[test]
     fn executable_protection_follows_libc_and_ignores_unused_registers() {

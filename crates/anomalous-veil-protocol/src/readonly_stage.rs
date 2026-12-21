@@ -1,4 +1,4 @@
-//! Proposals to remove write access from four caller pages or one image page.
+//! Proposals to remove write access from fixed spans of caller pages.
 //! Only the controller can establish mapping ownership and commit the change.
 
 use crate::native_status;
@@ -6,6 +6,7 @@ use crate::source_mapping::{page_size, user_address_limit};
 
 pub const caller_readonly_stage_operation: u64 = 38;
 pub const caller_executable_readonly_stage_operation: u64 = 39;
+pub const caller_interpreter_readonly_stage_operation: u64 = 40;
 pub const readonly_pages: u64 = 4;
 pub const readonly_bytes: u64 = readonly_pages * page_size;
 
@@ -25,6 +26,13 @@ impl readonly_stage_call {
         arguments: [u64; 6],
     ) -> Result<Self, native_status> {
         Self::decode_span(current_sequence, arguments, page_size)
+    }
+
+    pub fn decode_interpreter(
+        current_sequence: u64,
+        arguments: [u64; 6],
+    ) -> Result<Self, native_status> {
+        Self::decode_span(current_sequence, arguments, 2 * page_size)
     }
 
     fn decode_span(
@@ -97,6 +105,23 @@ mod tests {
     }
 
     #[test]
+    fn interpreter_proposal_covers_exactly_two_complete_user_pages() {
+        assert_eq!(caller_interpreter_readonly_stage_operation, 40);
+        let sequence = (1 << 32) | 24;
+        for address in [page_size, 0x6003_6000, user_address_limit - 2 * page_size] {
+            let arguments = readonly_stage_call::arguments_for(sequence, address);
+            let call = readonly_stage_call::decode_interpreter(sequence, arguments).unwrap();
+            assert_eq!(call.sequence(), sequence);
+            assert_eq!(call.address(), address);
+        }
+        let last = readonly_stage_call::arguments_for(sequence, user_address_limit - page_size);
+        assert_eq!(
+            readonly_stage_call::decode_interpreter(sequence, last),
+            Err(native_status::invalid)
+        );
+    }
+
+    #[test]
     fn rejects_stale_unaligned_overflowing_and_extended_requests() {
         assert_eq!(
             readonly_stage_call::decode(0, [0, page_size, 0, 0, 0, 0]),
@@ -104,6 +129,10 @@ mod tests {
         );
         assert_eq!(
             readonly_stage_call::decode_executable(0, [0, page_size, 0, 0, 0, 0]),
+            Err(native_status::invalid)
+        );
+        assert_eq!(
+            readonly_stage_call::decode_interpreter(0, [0, page_size, 0, 0, 0, 0]),
             Err(native_status::invalid)
         );
         let short = readonly_stage_call::arguments_for(22, user_address_limit - 3 * page_size);
@@ -131,6 +160,10 @@ mod tests {
             );
             assert_eq!(
                 readonly_stage_call::decode_executable(22, arguments),
+                Err(native_status::invalid)
+            );
+            assert_eq!(
+                readonly_stage_call::decode_interpreter(22, arguments),
                 Err(native_status::invalid)
             );
         }
