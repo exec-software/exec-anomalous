@@ -83,7 +83,10 @@ records the execution trace and how to reproduce it.
 adds a second unchanged executable. The
 [echo launch](../notebook/Development/2026-12-21%20Linux%20Echo%20Startup%20Log.md)
 reaches `main`, takes the unavailable entropy path and completes two
-clock reads. The next held call is the libc heap query at sequence 29.
+clock reads. [ADR 0208](adr/0208-preserve-the-linux-echo-break-on-refused-growth.md)
+answers the second heap query and refuses the observed extension.
+[The next request](../notebook/Development/2026-12-21%20Linux%20Echo%20Break%20Log.md)
+is a 1 MiB anonymous mapping at sequence 31.
 Foreign syscall and ELF policy remain in userspace.
 Windows and macOS follow the Linux baseline.
 
@@ -355,8 +358,9 @@ boundaries and the source evidence. The next gates are:
    and desktop provider to the native services. Compare window, input and
    open/edit/save/relaunch behavior with its Linux host build.
 4. Preserve the pinned Linux `true` run as a startup and exit regression.
-   Answer echo's `brk(0)` from the caller's actual break, then follow
-   its allocation requests. Verify the exact bytes of `Anomalous\n`
+   Keep echo's refused growth path. Qualify an owned allocation with
+   zeroed pages, checked access and complete teardown before resuming
+   the caller. Verify the exact bytes of `Anomalous\n`
    and an accepted zero exit. Qualify the services needed by the Antimatter Next
    Linux bundle, then compare its behavior in the guest with the native
    application.

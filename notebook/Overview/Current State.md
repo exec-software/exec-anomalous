@@ -8,7 +8,18 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux ELF checkpoint — echo reaches the heap query
+## Current Linux ELF checkpoint — echo reaches the fallback allocation
+
+The unchanged `/usr/bin/echo Anomalous` now runs six clean launches. The
+last answers 30 requests. Libc queries the break and then asks to grow
+it by 33 pages. Both replies preserve the original `0x4000a000`. At
+call 31 libc asks for a private 1 MiB anonymous mapping. That request
+remains pending. Next, qualify real backing and retirement for an
+allocation, then follow the caller through output and exit.
+[ADR 0208](../../docs/adr/0208-preserve-the-linux-echo-break-on-refused-growth.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Echo%20Break%20Log.md)
+
+## Previous Linux ELF checkpoint — echo reaches the heap query
 
 The second unchanged executable, `/usr/bin/echo Anomalous`, reaches
 `main` in four clean launches. The last receives 28 replies, including
