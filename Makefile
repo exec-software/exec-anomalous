@@ -25,6 +25,10 @@ run:
 smoke:
 	cargo xtask smoke
 
+.PHONY: threshold-stream-smoke
+threshold-stream-smoke: image
+	python3 -B scripts/test_threshold_stream.py build/anomalous.img
+
 fault-smoke:
 	cargo xtask fault-smoke
 

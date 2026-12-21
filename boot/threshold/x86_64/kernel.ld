@@ -80,8 +80,8 @@ ASSERT(kernel_bss_end % 4K == 0, "kernel bss end must be page aligned")
 ASSERT(kernel_file_end > kernel_image_start, "Anomalous kernel must not be empty")
 ASSERT(SIZEOF(.relocation_guard) == 0, "Anomalous kernel must be fully static")
 ASSERT(
-    kernel_file_end - kernel_image_start <= 384K,
-    "Anomalous kernel exceeds the milestone-0 staging window"
+    kernel_file_end - kernel_image_start <= 4M,
+    "Anomalous kernel exceeds the Threshold BIOS file limit"
 )
 ASSERT(
     kernel_memory_end - kernel_image_start <= 64M,

@@ -96,7 +96,8 @@ const manifest_sector_size: usize = sector_size as usize;
 const stage_2_load_address: u32 = 0x0001_0000;
 const maximum_stage_2_sectors: u32 = 127;
 const kernel_staging_address: u32 = 0x0003_0000;
-const kernel_staging_capacity: u32 = 0x0006_0000;
+const maximum_kernel_file_size: u32 = 4 * 1024 * 1024;
+const owned_resident_limit: u32 = 0x0020_0000;
 const kernel_load_address: u32 = 0x0010_0000;
 const maximum_kernel_memory_size: u32 = 0x0400_0000;
 const fnv_offset_basis: u32 = 0x811c_9dc5;
@@ -4239,7 +4240,7 @@ fn build_image_with_context(
             &host.protected_probes,
         )?;
     }
-    let kernel_extent = inspect_extent(&kernel, kernel_staging_capacity, "kernel")?;
+    let kernel_extent = inspect_extent(&kernel, maximum_kernel_file_size, "kernel")?;
     let kernel_entry = symbol_u32(&root, &kernel_elf, "kernel_main")?;
     let kernel_image_start = symbol_u32(&root, &kernel_elf, "kernel_image_start")?;
     let kernel_file_end = symbol_u32(&root, &kernel_elf, "kernel_file_end")?;
@@ -4257,6 +4258,14 @@ fn build_image_with_context(
         || !(kernel_image_start..kernel_file_end).contains(&kernel_entry)
     {
         return Err("linked kernel addresses violate the Threshold manifest contract".into());
+    }
+
+    // Native manifest profiles switch to an owned root with a single low
+    // supervisor leaf. The loader's larger file budget cannot enlarge it.
+    if native_manifest_selected && kernel_memory_end > owned_resident_limit {
+        return Err(format!(
+            "native kernel and BSS end at {kernel_memory_end:#x}, past the owned resident limit {owned_resident_limit:#x}"
+        ));
     }
 
     let stage_2_elf = link_stage_2(&root, &build)?;
@@ -4470,10 +4479,8 @@ fn link_kernel(
         kernel_elf.clone().into_os_string(),
         kernel_archive.into_os_string(),
     ];
-    // The shared-veil, native-runtime and native-document proofs remove archive sections
-    // unreachable from kernel_main/entry relocations within Threshold's existing
-    // 384 KiB staging bound. Other profiles retain their original link behavior;
-    // post-link inspection still requires every selected, qualified payload.
+    // Keep the selected profiles' resident footprint small. Post-link
+    // inspection still requires every selected, qualified payload.
     if discard_unreferenced_sections {
         arguments.push(OsString::from("--gc-sections"));
     }
@@ -7049,13 +7056,15 @@ fn resolve_circle_fault_addresses(
     let template_start = symbol_u64(root, elf, "x86_64_circle_generation_1_start")?;
     let denied_read = symbol_u64(root, elf, "x86_64_circle_generation_1_denied_read")?;
     let canary = symbol_u64(root, elf, "circle_kernel_canary")?;
-    circle_fault_addresses_from_symbols(template_start, denied_read, canary)
+    let kernel_file_end = symbol_u64(root, elf, "kernel_file_end")?;
+    circle_fault_addresses_from_symbols(template_start, denied_read, canary, kernel_file_end)
 }
 
 fn circle_fault_addresses_from_symbols(
     template_start: u64,
     denied_read: u64,
     canary: u64,
+    kernel_file_end: u64,
 ) -> Result<circle_fault_addresses, String> {
     let denied_offset = denied_read
         .checked_sub(template_start)
@@ -7067,8 +7076,7 @@ fn circle_fault_addresses_from_symbols(
         .checked_add(denied_offset)
         .ok_or_else(|| "circle denied-read runtime address overflowed".to_string())?;
     let kernel_start = u64::from(kernel_load_address);
-    let kernel_file_limit = kernel_start + u64::from(kernel_staging_capacity);
-    if !(kernel_start..kernel_file_limit).contains(&canary) {
+    if !(kernel_start..kernel_file_end).contains(&canary) {
         return Err(format!(
             "circle canary symbol {canary:#x} is outside the low kernel file extent"
         ));
@@ -19716,13 +19724,19 @@ mod tests {
             0x101000
         );
         assert_eq!(
-            circle_fault_addresses_from_symbols(0x102000, 0x102080, 0x101000)
+            circle_fault_addresses_from_symbols(0x102000, 0x102080, 0x101000, 0x104000)
                 .expect("bounded payload symbols"),
             test_circle_fault_addresses
         );
-        assert!(circle_fault_addresses_from_symbols(0x102000, 0x101fff, 0x101000).is_err());
-        assert!(circle_fault_addresses_from_symbols(0x102000, 0x103000, 0x101000).is_err());
-        assert!(circle_fault_addresses_from_symbols(0x102000, 0x102080, 0x200000).is_err());
+        assert!(
+            circle_fault_addresses_from_symbols(0x102000, 0x101fff, 0x101000, 0x104000).is_err()
+        );
+        assert!(
+            circle_fault_addresses_from_symbols(0x102000, 0x103000, 0x101000, 0x104000).is_err()
+        );
+        assert!(
+            circle_fault_addresses_from_symbols(0x102000, 0x102080, 0x104000, 0x104000).is_err()
+        );
 
         let wrong_expectation = circle_fault_addresses {
             generation_1_instruction_pointer: test_circle_fault_addresses
