@@ -8,7 +8,17 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux ELF checkpoint — all three RELRO requests returned
+## Current Linux ELF checkpoint — the pinned true program exits successfully
+
+Scenario 21 reaches the unchanged `/usr/bin/true` entry point and `main`.
+Libc receives two 64 KiB limits for the original stack at sequence 25.
+Its next call is `exit_group(0)`. The supervisor retires the caller with
+25 completed replies. The next comparison should include a second
+unchanged program with observable output and a checked exit status.
+[ADR 0206](../../docs/adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
+
+## Previous Linux ELF checkpoint — all three RELRO requests returned
 
 The interpreter received zero for the executable and interpreter
 protections after the earlier libc protection. Scenario 19 retains the

@@ -1,5 +1,19 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux program exit (2026-12-21)
+
+[ADR 0206](../adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md)
+adds scenario 21. Libc receives both limits for the 64 KiB stack.
+An independent QEMU execution trace shows the unchanged executable's
+entry at `0x400019f0` and its `main` at `0x40001490`. The next observed
+syscall is `exit_group(0)` in libc. The supervisor accepts that status
+and retires the caller without a 26th return. The earlier stopping
+points remain independently replayable.
+
+This establishes startup and successful termination for one silent
+program. Observable output and the Linux Antimatter bundle remain open.
+[Guest log](../../notebook/Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
+
 ## Pinned Linux launch protections (2026-12-21)
 
 [ADR 0205](../adr/0205-protect-the-launched-linux-images.md)

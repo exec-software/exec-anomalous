@@ -21,17 +21,18 @@ desktop, or a security boundary for sensitive workloads.
   vessel, not general application processes.
 - Native application, document, editor, and runtime fixtures explore bounded
   loading, service ownership, persistence, and workspace integration.
-- Linux ELF planning and interpreter proofs exercise an unchanged Linux
-  interpreter with constrained userspace policy. The loader receives its
-  executable, read-only and private writable libc mapping replies, followed by
-  thirteen anonymous zero-backed pages and a successful `close(3)`. It then
-  receives an 8 KiB mapping, sets its FS base and registers its TID word
+- The opt-in Linux ELF test runs an unchanged, dynamically linked
+  `/usr/bin/true` through program entry, `main` and a successful exit.
+  The pinned interpreter maps libc's executable, read-only and private
+  writable pages. It receives thirteen anonymous zero-backed pages and
+  closes descriptor 3. It then maps 8 KiB, sets its FS base and registers its TID word
   and [robust-list head](docs/adr/0202-register-the-pinned-linux-loader-robust-list.md).
   The loader takes its [fallback for unavailable restartable sequences](docs/adr/0203-return-unavailable-for-the-loader-rseq-probe.md)
   and [makes four relocated libc pages read-only](docs/adr/0204-protect-the-relocated-libc-pages.md).
   It then [protects one executable page and two interpreter pages](docs/adr/0205-protect-the-launched-linux-images.md).
-  After 24 replies libc asks for the stack limit. The query remains
-  pending. The executable's entry point and Linux exit remain ahead.
+  Libc [receives the fixed stack limits](docs/adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md)
+  on call 25. Call 26 is `exit_group(0)`. This covers one reviewed
+  program, interpreter and libc combination.
 - An experimental host-only NIL executor runs admitted integer/text programs
   with bounded console output. A separate profile-2 increment adds validated
   static calls, branches, loops and bounded recursion, qualified by 25 final
@@ -97,6 +98,10 @@ updates, select retained qualified copies explicitly with
 Every selected file must pass the same bounded read and hash checks; an invalid
 configured path refuses instead of falling back. These settings select host
 provisioning files and do not change guest paths or Linux compatibility policy.
+
+Run `make linux-loader-entry-smoke` to boot the 22 scenarios at 96 and
+320 MiB. The [Linux true log](notebook/Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
+also shows how to trace the executable's entry and `main` under QEMU.
 
 ## Build and boot
 
