@@ -46,6 +46,11 @@ pub const edit_draft: u32 = 7;
 /// A bodyless v5 request permits a keyboard draft save or a local user
 /// message. No prompt, identity, assistant response or dispatch grant.
 pub const compose_message: u32 = 8;
+/// A keyboard post can request one immediate completion. A draft cannot.
+pub const compose_turn: u32 = 9;
+/// Plain UTF-8 completion, or an empty body to report a failed model call.
+pub const assistant_reply: u32 = 10;
+pub const maximum_assistant_bytes: usize = 2048;
 /// Negotiate repeated requests as the first frame on the bridge.
 pub const open_session: u32 = 0xffff_fffe;
 /// End a negotiated session after acknowledging this request.
@@ -143,7 +148,14 @@ impl request {
     }
 
     fn validate_body(self, length: usize, maximum: usize) -> Result<(), error> {
-        if length > maximum || (self.method == conversation_save) != (length != 0) {
+        let valid = match self.method {
+            conversation_save => (1..=maximum).contains(&length),
+            assistant_reply if maximum == maximum_baseline_body_bytes => {
+                length <= maximum_assistant_bytes
+            }
+            _ => length == 0,
+        };
+        if !valid {
             return Err(error::body);
         }
         Ok(())
@@ -288,6 +300,14 @@ pub enum session_action {
     },
     #[cfg(feature = "native_renderer_baseline")]
     compose_message {
+        id: u64,
+    },
+    #[cfg(feature = "native_renderer_baseline")]
+    compose_turn {
+        id: u64,
+    },
+    #[cfg(feature = "native_renderer_baseline")]
+    assistant_reply {
         id: u64,
     },
     reply {
@@ -447,6 +467,10 @@ impl session {
             edit_draft if self.is_v5() => session_action::edit_draft { id },
             #[cfg(feature = "native_renderer_baseline")]
             compose_message if self.is_v5() => session_action::compose_message { id },
+            #[cfg(feature = "native_renderer_baseline")]
+            compose_turn if self.is_v5() => session_action::compose_turn { id },
+            #[cfg(feature = "native_renderer_baseline")]
+            assistant_reply if self.is_v5() => session_action::assistant_reply { id },
             close_session => {
                 self.remaining = 0;
                 session_action::reply {
@@ -649,7 +673,7 @@ mod tests {
     #[test]
     fn only_a_fresh_bodyless_v5_request_can_wait_for_the_keyboard() {
         let opening = request::try_new(1, open_session).unwrap();
-        for method in [edit_draft, compose_message] {
+        for method in [edit_draft, compose_message, compose_turn] {
             let edit = request::try_new(2, method).unwrap();
             let mut baseline = session::open_baseline(opening).unwrap();
             let mut legacy = session::open_persistence(opening).unwrap();
@@ -680,8 +704,10 @@ mod tests {
                 baseline.accept(&frame),
                 Some(if method == edit_draft {
                     session_action::edit_draft { id: 2 }
-                } else {
+                } else if method == compose_message {
                     session_action::compose_message { id: 2 }
+                } else {
+                    session_action::compose_turn { id: 2 }
                 })
             );
             assert_eq!(
@@ -692,6 +718,34 @@ mod tests {
                 })
             );
             assert_eq!(baseline.remaining(), session_frame_limit - 3);
+        }
+    }
+
+    #[cfg(feature = "native_renderer_baseline")]
+    #[test]
+    fn assistant_text_is_bounded_and_exclusive_to_v5() {
+        let request = request::try_new(2, assistant_reply).unwrap();
+        assert_eq!(request.encode_v4_header(1), Err(error::body));
+        assert_eq!(
+            request.encode_v5_header(maximum_assistant_bytes + 1),
+            Err(error::body)
+        );
+        for length in [0, 1, maximum_assistant_bytes] {
+            let mut packet = request.encode_v5_header(length).unwrap().to_vec();
+            packet.resize(request_bytes + length, b'x');
+            let mut baseline =
+                session::open_baseline(request::try_new(1, open_session).unwrap()).unwrap();
+            assert_eq!(
+                baseline.accept(&packet),
+                Some(session_action::assistant_reply { id: 2 })
+            );
+            assert_eq!(
+                baseline.accept(&packet),
+                Some(session_action::reply {
+                    id: 2,
+                    status: status::stale_request
+                })
+            );
         }
     }
 

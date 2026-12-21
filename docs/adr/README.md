@@ -197,3 +197,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0191 — Qualify the native Antimatter ELF baseline](0191-qualify-the-native-antimatter-elf-baseline.md) — Accept a pinned Matrix save, independent reader, encrypted preview and guest display as a bounded comparison workload.
 - [0192 — Edit Antimatter drafts from the guest keyboard](0192-edit-antimatter-drafts-from-the-guest-keyboard.md) — Accept an empty version-5 request for a local draft edit with independent readback, correction and durable acknowledgement.
 - [0193 — Post local Antimatter messages](0193-post-local-antimatter-messages.md) — Accept a local user turn and draft removal in one verified version-5 update.
+- [0194 — Correlate local model replies with native posts](0194-correlate-local-model-replies-with-native-posts.md) — Bind one host-model result to a verified guest post and publish the assistant response independently.

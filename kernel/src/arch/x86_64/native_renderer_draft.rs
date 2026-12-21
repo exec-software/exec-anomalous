@@ -3,6 +3,8 @@
 //! to edit it instead of replacing characters with the display fallback.
 use crate::input::key_event;
 
+use anomalous_native_runtime::renderer_bridge::maximum_assistant_bytes;
+
 const capacity: usize = 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -16,6 +18,10 @@ pub(super) enum mode {
     saved,
     posting,
     posted,
+    waiting,
+    replying,
+    answered,
+    no_reply,
     retry,
     interrupted,
     exhausted,
@@ -40,11 +46,12 @@ pub(super) enum action {
 
 pub(super) struct editor {
     pub(super) mode: mode,
-    bytes: [u8; capacity],
+    bytes: [u8; maximum_assistant_bytes],
     used: usize,
     pub(super) cursor: usize,
     pub(super) selected: bool,
     pub(super) chat: bool,
+    pub(super) inference: bool,
     pub(super) draft_only: bool,
 }
 
@@ -52,11 +59,12 @@ impl editor {
     pub(super) const fn new() -> Self {
         Self {
             mode: mode::reader,
-            bytes: [0; capacity],
+            bytes: [0; maximum_assistant_bytes],
             used: 0,
             cursor: 0,
             selected: false,
             chat: false,
+            inference: false,
             draft_only: false,
         }
     }
@@ -84,8 +92,24 @@ impl editor {
         }
     }
 
+    // Reuse the scrubbed editor buffer after posting. Model text is never
+    // exposed to the ASCII cursor or draft-editing operations.
+    pub(super) fn stage_reply(&mut self, bytes: &[u8]) -> bool {
+        if self.mode != mode::waiting
+            || bytes.is_empty()
+            || bytes.len() > self.bytes.len()
+            || core::str::from_utf8(bytes).is_err()
+        {
+            return false;
+        }
+        self.bytes[..bytes.len()].copy_from_slice(bytes);
+        self.used = bytes.len();
+        self.mode = mode::replying;
+        true
+    }
+
     pub(super) fn text(&self) -> &str {
-        core::str::from_utf8(&self.bytes[..self.used]).expect("draft ASCII")
+        core::str::from_utf8(&self.bytes[..self.used]).expect("editor UTF-8")
     }
 
     fn erase(&mut self, start: usize, end: usize) {

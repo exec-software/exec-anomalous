@@ -1,9 +1,24 @@
-//! A local post is one conditional update. No model call, fabricated reply,
-//! implicit attachment transfer or wall-clock timestamp is involved.
+//! One conditional append per durable user post or correlated assistant reply.
+//! Model selection and execution stay outside the snapshot adapter.
 use super::*;
 
 const prefix: &[u8] = b"anomalous-local-";
 const title_limit: usize = 42;
+
+#[derive(Clone, Copy)]
+enum author {
+    user,
+    assistant,
+}
+
+impl author {
+    fn role(self) -> &'static str {
+        match self {
+            Self::user => "user",
+            Self::assistant => "assistant",
+        }
+    }
+}
 
 impl reader<'_> {
     /// Consuming a draft is safe only when all of its fields are accounted for.
@@ -69,14 +84,51 @@ impl reader<'_> {
     /// Matrix treats threads and drafts as complete collections. Keep every
     /// sibling and its revision. Only Matrix can carry forward workspace grants.
     pub fn message_patch(&self, text: &str, output: &mut [u8]) -> result<usize> {
-        Self::encode_patch(output, |out| self.write_message(text, out))
+        Self::encode_patch(output, |out| self.write_message(author::user, text, out))
     }
 
-    fn write_message(&self, text: &str, out: &mut writer<'_>) -> result<()> {
-        let text = post_text(text)?;
+    /// The caller must also require a live, single-use model request. A stored
+    /// user message alone never grants permission to append a completion.
+    pub fn assistant_patch(&self, text: &str, output: &mut [u8]) -> result<usize> {
+        Self::encode_patch(output, |out| {
+            self.write_message(author::assistant, text, out)
+        })
+    }
+
+    fn append_text<'a>(&self, role: author, text: &'a str) -> result<&'a str> {
         if !self.can_post() {
             return Err(invalid);
         }
+        if matches!(role, author::user) {
+            return post_text(text);
+        }
+        let tree = &self.tree;
+        let key = self.selected_id().ok_or(invalid)?.as_bytes();
+        let tail = tree
+            .children(tree.get(self.selected, b"messages"))
+            .last()
+            .ok_or(invalid)?;
+        let id = tree.value(tree.get(tail, b"id"));
+        let prompt = self.text(tree.get(tail, b"content")).ok_or(invalid)?;
+        if tree.find_thread(self.threads, tree.get(self.root, b"activeThreadId")) != self.selected
+            || tree.get(self.drafts, key) != absent
+            || tree.children(tail).count() != 3
+            || self.text(tree.get(tail, b"role")) != Some("user")
+            || post_text(prompt)? != prompt
+            || id.strip_prefix(prefix) != Some(self.revision().as_bytes())
+            || text.len() > crate::renderer_bridge::maximum_assistant_bytes
+            || text.trim().is_empty()
+            || text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+        {
+            return Err(invalid);
+        }
+        Ok(text)
+    }
+
+    fn write_message(&self, role: author, text: &str, out: &mut writer<'_>) -> result<()> {
+        let text = self.append_text(role, text)?;
         let mut buf = [0; 32];
         let id = self.post_id(&mut buf)?;
         let tree = &self.tree;
@@ -129,7 +181,9 @@ impl reader<'_> {
                         }
                         out.append(br#"{"id":"#)?;
                         out.quote(id)?;
-                        out.append(br#","role":"user","content":"#)?;
+                        out.append(br#","role":"#)?;
+                        out.quote(role.role().as_bytes())?;
+                        out.append(br#","content":"#)?;
                         out.quote(text.as_bytes())?;
                         out.append(b"}]")?;
                     }
@@ -145,18 +199,25 @@ impl reader<'_> {
     /// matching draft removal and the two revision increments. Compare decoded
     /// fields so JSON ordering and escaping do not affect the check.
     pub fn verify_message(&self, text: &str, reply: &[u8], scratch: &mut storage) -> bool {
+        self.verify_append(author::user, text, reply, scratch)
+    }
+
+    pub fn verify_assistant(&self, text: &str, reply: &[u8], scratch: &mut storage) -> bool {
+        self.verify_append(author::assistant, text, reply, scratch)
+    }
+
+    fn verify_append(&self, role: author, text: &str, reply: &[u8], scratch: &mut storage) -> bool {
         let mut after = scratch.reader();
-        let valid = after.load(reply).is_ok() && self.matches_post(text, &after).is_ok();
+        let valid = after.load(reply).is_ok() && self.matches_post(role, text, &after).is_ok();
         after.clear();
         valid
     }
 
-    fn matches_post(&self, text: &str, after: &reader<'_>) -> result<()> {
-        let text = post_text(text)?;
+    fn matches_post(&self, role: author, text: &str, after: &reader<'_>) -> result<()> {
+        let text = self.append_text(role, text)?;
         let key = self.selected_id().ok_or(invalid)?.as_bytes();
         let (old, new) = (&self.tree, &after.tree);
-        if !self.can_post()
-            || self.selection() != after.selection()
+        if self.selection() != after.selection()
             || self.selected_id() != after.selected_id()
             || new.revision(after.root)? != old.revision(self.root)? + 1
             || new.revision(after.selected)? != old.revision(self.selected)? + 1
@@ -198,7 +259,7 @@ impl reader<'_> {
         let last = messages.next().ok_or(invalid)?;
         if messages.next().is_some()
             || new.children(last).count() != 3
-            || after.text(new.get(last, b"role")) != Some("user")
+            || after.text(new.get(last, b"role")) != Some(role.role())
             || after.text(new.get(last, b"content")) != Some(text)
             || after.text(new.get(last, b"id")).map(str::as_bytes)
                 != Some(self.post_id(&mut [0; 32])?)
@@ -331,6 +392,64 @@ mod tests {
         assert_eq!(view.message_patch("hello!", &mut out[..20]), Err(limit));
         assert_eq!(&out[..12], &[0; 12]);
         assert_eq!(out[20], 0xa5);
+    }
+
+    #[test]
+    fn assistant_requires_the_durable_user_tail_and_preserves_all_other_data() {
+        let mut source = storage::empty;
+        let mut scratch = storage::empty;
+        let mut view = source.reader();
+        let mut out = [0; 4096];
+        view.load(after.as_bytes()).unwrap();
+        let text = "First line\n\t\"café\"";
+        let n = view.assistant_patch(text, &mut out).unwrap();
+        let tail = r#"{"id":"anomalous-local-9","role":"assistant","content":"First line\u000a\u0009\"café\""}"#;
+        assert!(str::from_utf8(&out[..n]).unwrap().contains(tail));
+        let candidate = after
+            .replace(r#""revision":8"#, r#""revision":9"#)
+            .replace(r#""revision":5"#, r#""revision":6"#)
+            .replace(
+                r#""role":"user"}]"#,
+                &[r#""role":"user"},"#, tail, "]"].concat(),
+            );
+        assert!(view.verify_assistant(text, candidate.as_bytes(), &mut scratch));
+        for (from, to) in [
+            ("café", "edited"),
+            ("stay", "changed"),
+            ("hello!", "other"),
+            ("local-9", "local-8"),
+            ("Two", "title"),
+        ] {
+            assert!(!view.verify_assistant(
+                text,
+                candidate.replace(from, to).as_bytes(),
+                &mut scratch
+            ));
+        }
+        assert!(!view.verify_message(text, candidate.as_bytes(), &mut scratch));
+        for bad in [
+            "",
+            " \t\n",
+            "a\r",
+            "\0",
+            "\u{7f}",
+            "\u{85}",
+            &"é".repeat(1025),
+        ] {
+            assert!(view.assistant_patch(bad, &mut out).is_err());
+        }
+        assert!(view.assistant_patch(&"é".repeat(1024), &mut out).is_ok());
+        for altered in [
+            after.replace("local-8", "local-7"),
+            after.replace(r#""user""#, r#""assistant""#),
+            after.replace("hello!", "  "),
+            after.replace(r#""drafts":{"a""#, r#""drafts":{"b":{"text":""},"a""#),
+            after.replace(r#""activeThreadId":"b""#, r#""activeThreadId":"a""#),
+        ] {
+            view.load(altered.as_bytes()).unwrap();
+            view.select(1);
+            assert!(view.assistant_patch("ok", &mut out).is_err());
+        }
     }
 
     #[test]

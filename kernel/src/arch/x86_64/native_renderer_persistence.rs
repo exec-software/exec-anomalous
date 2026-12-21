@@ -76,12 +76,20 @@ impl proposal {
     }
 
     #[cfg(feature = "native_renderer_baseline_test")]
-    pub(super) fn local_draft(&mut self, window: &mut window::presenter, chat: bool) -> bool {
-        if self.length != request_bytes {
-            return false;
-        }
+    pub(super) fn local_update(&mut self, window: &mut window::presenter, method: u32) -> bool {
         let output = &mut self.frame[request_bytes..];
-        match window.wait_for_draft(output, chat) {
+        let length = self.length - request_bytes;
+        self.length = request_bytes;
+        let update = if method == renderer_bridge::assistant_reply {
+            // Only text crosses this boundary. The window copies it before
+            // replacing the frame with its own conditional Matrix proposal.
+            window.assistant_proposal(length, output)
+        } else if length == 0 {
+            window.wait_for_draft(output, method)
+        } else {
+            None
+        };
+        match update {
             Some(n) if (1..=output.len()).contains(&n) => {
                 self.length += n;
                 true
