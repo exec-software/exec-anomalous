@@ -20,9 +20,10 @@ use anomalous_veil_protocol::robust_list_stage::caller_robust_list_stage_operati
 use anomalous_veil_protocol::{caller_fs_stage_operation, stage_operation};
 use anomalous_veil_protocol::{
     linux_tls_policy, loader_anonymous_policy, loader_execute_policy, loader_mapping_policy,
-    loader_readonly_policy, loader_relro_policy, loader_robust_list_policy, loader_rseq_policy,
-    loader_tid_policy, loader_writable_policy, loader_zero_policy, source_mapping,
-    source_mapping_execute, source_mapping_lifetime, source_mapping_write, source_mapping_zero,
+    loader_prlimit_policy, loader_readonly_policy, loader_relro_policy, loader_robust_list_policy,
+    loader_rseq_policy, loader_tid_policy, loader_writable_policy, loader_zero_policy,
+    source_mapping, source_mapping_execute, source_mapping_lifetime, source_mapping_write,
+    source_mapping_zero,
 };
 
 const context_operation: u64 = 24;
@@ -259,33 +260,60 @@ fn capture_path(
     Err(read_error::unsupported)
 }
 
-fn stage_probes(sequence: u64, destination: u64, source: u64, length: u64) {
-    // Keep each refusal isolated to one field of a valid stage request.
-    for (field, value, status) in [
-        (0, 0, native_status::invalid),
-        (0, sequence - 1, native_status::invalid),
-        (1, 0, native_status::invalid),
-        (3, 0, native_status::invalid),
-        (3, 4097, native_status::invalid),
-        (5, 1, native_status::invalid),
-        (4, u64::MAX, native_status::bad_copy),
-        (2, u64::MAX, native_status::bad_copy),
-    ] {
-        let mut arguments = [sequence, 3, destination, length, source, 0];
+// Change exactly one field per refusal and keep the valid call intact.
+#[inline(never)]
+fn copyout_refusals(operation: u64, valid: [u64; 6], probes: &[(usize, u64, native_status)]) {
+    for &(field, value, status) in probes {
+        let mut arguments = valid;
         arguments[field] = value;
-        expect_native_reply(stage_operation, arguments, (status as u64, 0, 0));
+        expect_native_reply(operation, arguments, (status as u64, 0, 0));
     }
 }
 
+fn stage_probes(arguments: [u64; 6]) {
+    copyout_refusals(
+        stage_operation,
+        arguments,
+        &[
+            (0, 0, native_status::invalid),
+            (0, arguments[0] - 1, native_status::invalid),
+            (1, 0, native_status::invalid),
+            (3, 0, native_status::invalid),
+            (3, 4097, native_status::invalid),
+            (5, 1, native_status::invalid),
+            (4, u64::MAX, native_status::bad_copy),
+            (2, u64::MAX, native_status::bad_copy),
+        ],
+    );
+}
+
 fn completion_probes(sequence: u64, result: u64) {
-    for arguments in [
-        [sequence - 1, result, 0, sequence, 0, 0],
-        [sequence, result, 0, 0, 0, 0],
-        [sequence, result, 0, sequence, 1, 0],
-        [sequence, result, 2, sequence, 0, 0],
-    ] {
-        expect_native_reply(complete_operation, arguments, (4, 0, 0));
+    copyout_refusals(
+        complete_operation,
+        [sequence, result, 0, sequence, 0, 0],
+        &[
+            (0, sequence - 1, native_status::invalid),
+            (3, 0, native_status::invalid),
+            (4, 1, native_status::invalid),
+            (2, 2, native_status::invalid),
+        ],
+    );
+}
+
+// Every delivery has its own journal. Qualify its rejected stages and
+// completions independently, including the query after descriptor close.
+#[inline(never)]
+fn stage_copyout(sequence: u64, destination: u64, bytes: &[u8], result: u64) -> bool {
+    let source = bytes.as_ptr() as u64;
+    let length = bytes.len() as u64;
+    let arguments = [sequence, 3, destination, length, source, 0];
+    stage_probes(arguments);
+    let staged = call(stage_operation, arguments);
+    if (staged.status, staged.value, staged.auxiliary) != (0, sequence, length) {
+        return false;
     }
+    completion_probes(sequence, result);
+    true
 }
 
 fn metadata_admission_probes(sequence: u64, source: u64) {
@@ -323,30 +351,9 @@ impl file_delivery<'_> {
             }
             return reply;
         }
-        // Every delivery has its own journal, even when the syscall class
-        // repeats. Qualify its rejected stages and completions independently.
-        stage_probes(
-            self.sequence,
-            self.destination,
-            bytes.as_ptr() as u64,
-            bytes.len() as u64,
-        );
-        let staged = call(
-            stage_operation,
-            [
-                self.sequence,
-                3,
-                self.destination,
-                bytes.len() as u64,
-                bytes.as_ptr() as u64,
-                0,
-            ],
-        );
-        if (staged.status, staged.value, staged.auxiliary) != (0, self.sequence, bytes.len() as u64)
-        {
+        if !stage_copyout(self.sequence, self.destination, bytes, self.result) {
             return publication_result::unknown;
         }
-        completion_probes(self.sequence, self.result);
         if self.stage_fault {
             expected_fault(*self.before);
         }
@@ -783,14 +790,15 @@ fn complete_staged_mapping(
 }
 
 #[inline(never)]
-fn acknowledge_mapping_reply(
+fn acknowledge_closed_reply(
     sequence: u64,
     result: u64,
     token: u64,
+    length: u64,
     context: &caller_context,
 ) -> (invocation, caller_context) {
     assert!(caller_context::query(sequence) == *context);
-    commit_scalar_reply(sequence, result, token);
+    assert!(complete(sequence, result, token, length) == publication_result::committed);
     next_mapping_invocation(sequence, context)
 }
 
@@ -819,7 +827,7 @@ fn complete_anonymous_mapping(
         (native_status::invalid as u64, 0, 0),
     );
     mapping_completion_refusal(sequence, base + source_mapping::page_size);
-    acknowledge_mapping_reply(sequence, base, 0, context)
+    acknowledge_closed_reply(sequence, base, 0, 0, context)
 }
 
 #[inline(never)]
@@ -845,7 +853,7 @@ fn complete_address_stage(
     stage_address_probe(operation, sequence, address, (0, sequence, 0));
     stage_address_probe(operation, sequence, address, invalid);
     mapping_completion_refusal(sequence, result);
-    acknowledge_mapping_reply(sequence, result, sequence, context)
+    acknowledge_closed_reply(sequence, result, sequence, 0, context)
 }
 
 #[inline(never)]
@@ -875,7 +883,7 @@ fn complete_after_close(
         21 => {
             // No registration or writes. Let the loader select its fallback.
             let result = loader_rseq_policy::unsupported_rseq(current, acknowledged).unwrap();
-            return acknowledge_mapping_reply(sequence, result, 0, context);
+            return acknowledge_closed_reply(sequence, result, 0, 0, context);
         }
         22 => (
             caller_readonly_stage_operation,
@@ -892,6 +900,13 @@ fn complete_after_close(
             loader_relro_policy::protect_interpreter(current, acknowledged).unwrap(),
             0,
         ),
+        25 => {
+            let (destination, bytes) =
+                loader_prlimit_policy::stack_limit(current, acknowledged).unwrap();
+            mapping_completion_refusal(sequence, 0);
+            assert!(stage_copyout(sequence, destination, bytes, 0));
+            return acknowledge_closed_reply(sequence, 0, sequence, bytes.len() as u64, context);
+        }
         _ => unreachable!(),
     };
     complete_address_stage(operation, sequence, address, result, context)
