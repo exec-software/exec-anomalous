@@ -535,6 +535,20 @@ class session:
         print(f"Reply saved at revision {posted['revision'] + 1}.", flush=True)
         return saved
 
+    def wait_for_input(self, process):
+        # A normal window close can race the next bodyless keyboard request.
+        # If QEMU exits before draining it, the socket resets instead of
+        # delivering EOF. Neither event acknowledges a save.
+        try:
+            self.send(self.keyboard_method)
+            select.select([self.bridge], [], [])
+            if self.bridge.recv(1, socket.MSG_PEEK):
+                return True
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        require(process.wait(timeout=20) == 0, "The editor exited unexpectedly.")
+        return False
+
     def edit_interactively(self, process, current):
         print("Up/Down select a chat. F2 edits its draft. Enter saves and Esc cancels. "
               "Wait for Saved before closing QEMU.", flush=True)
@@ -552,13 +566,9 @@ class session:
                 # The guest is idle after a successful renewal. Keep only
                 # the current batch of diagnostics in the interactive log.
                 (self.work / "boot.log").write_bytes(b"")
-            self.send(self.keyboard_method)
-            # There is no deadline for human input. Once the first byte arrives,
-            # receive() still enforces the normal bounded serial read timeout.
-            select.select([self.bridge], [], [])
-            if not self.bridge.recv(1, socket.MSG_PEEK):
-                require(process.wait(timeout=20) == 0, "The editor exited unexpectedly.")
-                return None
+            if not self.wait_for_input(process):
+                return
+            # Once a reply starts, a disconnect is always a transport failure.
             reply = self.receive(self.keyboard_method)
             if reply is None:
                 print("Editing unavailable. Close QEMU to exit. The previous save is intact.", flush=True)
