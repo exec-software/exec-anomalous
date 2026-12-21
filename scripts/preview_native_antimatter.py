@@ -10,7 +10,7 @@ With --chat, Ctrl+Enter also posts a user message locally. No model is connected
 """
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import json
 import os
@@ -426,8 +426,29 @@ def stop(process):
         process.wait()
 
 
+@contextmanager
+def report_storage_failure(log):
+    """A closed bridge is not proof that an in-flight save failed to reach disk."""
+    try:
+        yield
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        # Read only the terminal kernel event after QEMU has exited. Do not
+        # echo guest-provided diagnostics, replace the disk or retry the write.
+        try:
+            with log.open("rb") as stream:
+                stream.seek(max(0, stream.seek(0, os.SEEK_END) - 1024))
+                last = json.loads(stream.read().splitlines()[-1])
+        except (OSError, ValueError, IndexError):
+            last = None
+        if (isinstance(last, dict) and last.get("event") == "kernel.native_application_test.failed"
+                and last.get("reason") == "conversation_commit"):
+            raise RuntimeError("The guest could not confirm the disk update. Keep the profile "
+                               "and check the last saved revision before repeating the action.") from error
+        raise
+
+
 def run(args, work, volume, pristine, evidence=None, previous=None):
-    with ExitStack() as stack:
+    with report_storage_failure(work / "boot.log"), ExitStack() as stack:
         bridge, com2 = socket.socketpair()
         control, qmp = socket.socketpair()
         for stream in (bridge, com2, control, qmp):
