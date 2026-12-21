@@ -57,6 +57,8 @@ unsafe extern "C" {
     fn anomalous_linux_veil_failure_instruction() -> !;
 }
 
+// Keep one gate wrapper shared by all loader calls in the eight-page RX image.
+#[inline(never)]
 fn call(operation: u64, arguments: [u64; 6]) -> call_record {
     let mut record = call_record {
         operation,
@@ -136,30 +138,17 @@ fn retire(sequence: u64) -> ! {
 fn copy_probes(sequence: u64, source: u64) {
     let mut witness = [0xa5; 24];
     let destination = witness.as_mut_ptr() as u64 + 8;
-    let cases = [
-        ([0, source, destination, 1, 0, 0], native_status::invalid),
-        (
-            [sequence - 1, source, destination, 1, 0, 0],
-            native_status::invalid,
-        ),
-        (
-            [sequence, source, destination, 0, 0, 0],
-            native_status::invalid,
-        ),
-        (
-            [sequence, source, destination, 1, 1, 0],
-            native_status::invalid,
-        ),
-        (
-            [sequence, u64::MAX, destination, 1, 0, 0],
-            native_status::bad_copy,
-        ),
-        (
-            [sequence, source, 0x400000, 1, 0, 0],
-            native_status::bad_copy,
-        ),
-    ];
-    for (arguments, status) in cases {
+    // Vary exactly one argument per rejected copy.
+    for (field, value, status) in [
+        (0, 0, native_status::invalid),
+        (0, sequence - 1, native_status::invalid),
+        (3, 0, native_status::invalid),
+        (4, 1, native_status::invalid),
+        (1, u64::MAX, native_status::bad_copy),
+        (2, 0x400000, native_status::bad_copy),
+    ] {
+        let mut arguments = [sequence, source, destination, 1, 0, 0];
+        arguments[field] = value;
         let record = call(caller_read_operation, arguments);
         assert_eq!(
             (record.status, record.value, record.auxiliary),
@@ -405,7 +394,7 @@ fn consume_file_source(sequence: u64) {
 
 #[unsafe(no_mangle)]
 extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
-    assert!(matches!(role, 1 | 2) && reserved <= 17);
+    assert!(matches!(role, 1 | 2) && reserved <= 18);
     let policy = startup(role);
     // SAFETY: This is the inspected initialized canary after the policy prefix.
     assert_eq!(

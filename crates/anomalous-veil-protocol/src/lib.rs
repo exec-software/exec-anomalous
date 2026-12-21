@@ -25,6 +25,9 @@ pub mod loader_robust_list_policy;
 #[cfg(feature = "linux-loader-policy")]
 pub mod loader_rseq_policy;
 
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_relro_policy;
+
 #[cfg(feature = "read-only-files")]
 pub mod file_service;
 
@@ -42,6 +45,9 @@ pub mod exit_word_stage;
 
 #[cfg(feature = "source-mapping")]
 pub mod robust_list_stage;
+
+#[cfg(feature = "source-mapping")]
+pub mod readonly_stage;
 
 #[cfg(feature = "source-mapping")]
 pub mod source_mapping_lifetime;
