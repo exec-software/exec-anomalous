@@ -9,6 +9,7 @@ With --edit, press F2 to edit the selected draft. Enter saves, Esc cancels.
 With --chat, Ctrl+Enter also posts a user message locally. No model is connected.
 With --inference, Ctrl+Enter posts and asks the pinned Qwen3 model on this Linux host.
 With --stream, see the reply as it arrives and press Esc to stop it.
+With --session, also use Ctrl+N to create a chat and F3 to rename one.
 """
 
 import argparse
@@ -40,9 +41,12 @@ packages = {
 open_session, close_session = 0xfffffffe, 0xffffffff
 load, save, edit_draft, compose_message, compose_turn, assistant_reply = 5, 6, 7, 8, 9, 10
 compose_stream, assistant_stream = 11, 12
-model_methods = {compose_turn: assistant_reply, compose_stream: assistant_stream}
+renew_session, manage_chat = 13, 14
+model_methods = {compose_turn: assistant_reply, compose_stream: assistant_stream,
+                 manage_chat: assistant_stream}
 keyboard_methods = (edit_draft, compose_message, *model_methods)
-frame_limit = 8  # All frames after open, including the final close.
+frame_limit = 8  # Per allowance, including renewal or close.
+maximum_renewals = 65_535
 empty = {"activeThreadId": None, "drafts": {}, "pinned": [], "revision": 0,
          "threads": [], "version": 1}
 
@@ -89,7 +93,7 @@ def checked_file(path, size):
     return data
 
 
-def check_boot(image, editing=False, chat=False, inference=False, stream=False):
+def check_boot(image, editing=False, chat=False, inference=False, stream=False, managing=False):
     # Use the same manifest offsets and FNV-1a checks as Threshold. A fresh
     # build can relink the kernel without changing the pinned Matrix editions.
     def check_sum(data, expected):
@@ -116,7 +120,10 @@ def check_boot(image, editing=False, chat=False, inference=False, stream=False):
     )), "Expected the opt-in image from 'cargo xtask build-native-renderer-baseline'.")
     if editing:
         require(b"F2  Edit draft" in kernel, "Rebuild the baseline image to enable --edit.")
-    if stream:
+    if managing:
+        require(b"Ctrl+N  New" in kernel and b".session_renewed" in kernel,
+                "Rebuild the baseline image to enable --session.")
+    if stream or managing:
         require(b"Esc  Stop reply" in kernel, "Rebuild the baseline image to enable --stream.")
     if inference:
         require(b"Ctrl+Enter  Ask Qwen3" in kernel, "Rebuild the baseline image to enable --inference.")
@@ -133,7 +140,11 @@ def prepare(args, work):
         (work / name).write_bytes(data)
     image = checked_file(args.image, 16 * 1024 * 1024)
     check_boot(image, getattr(args, "edit", False), getattr(args, "chat", False),
-               getattr(args, "inference", False), getattr(args, "stream", False))
+               getattr(args, "inference", False), getattr(args, "stream", False),
+               getattr(args, "session", False))
+    if not getattr(args, "self_test", False) and any(
+            getattr(args, mode, False) for mode in ("edit", "chat", "inference", "stream")):
+        require(b".session_renewed" in image, "Rebuild the baseline image for continuous editing.")
     (work / "boot.img").write_bytes(image)
     print(f"Boot image SHA-256 {sha256(image).hexdigest()}", flush=True)
 
@@ -153,6 +164,74 @@ def appended(state, thread_id, role, text):
     row["messages"].append({"id": f"anomalous-local-{expected['revision']}",
                             "role": role, "content": text})
     return expected
+
+
+def created(state):
+    """Independently predict the new row and all unaffected application state."""
+    expected = deepcopy(state)
+    expected["revision"] += 1
+    thread = f"anomalous-chat-{expected['revision']}"
+    rows = expected["threads"]
+    require(all(row["id"] != thread and type(row["createdAt"]) is int
+                and 0 <= row["createdAt"] < 9_007_199_254_740_990 for row in rows),
+            "Invalid new conversation identity or ordering.")
+    order = max((row["createdAt"] for row in rows), default=0) + 1
+    rows.insert(0, {"id": thread, "title": "New Conversation", "createdAt": order,
+                    "revision": 1, "messages": []})
+    expected["activeThreadId"] = thread
+    return expected
+
+
+def renamed(state, thread, title):
+    expected = deepcopy(state)
+    row = next((row for row in expected["threads"] if row["id"] == thread), None)
+    require(row and isinstance(title, str) and title.isascii() and title.isprintable()
+            and 0 < len(title) <= 64 and title.strip() == title and title != row["title"],
+            "Invalid conversation title change.")
+    row["title"] = title
+    row["revision"] += 1
+    expected["activeThreadId"] = thread
+    expected["revision"] += 1
+    return expected
+
+
+def keyboard_change(previous, reply, method):
+    """Match one complete guest publication before deciding whether to ask the model."""
+    envelope = json.loads(reply)
+    saved = envelope["result"]
+    require(envelope == {"ok": True, "result": saved}
+            and saved["revision"] == previous["revision"] + 1, "Unexpected keyboard save result.")
+    rows = saved["threads"]
+    if rows == previous["threads"]:
+        drafts = previous["drafts"]
+        changed = [key for key, draft in saved["drafts"].items() if draft != drafts.get(key)]
+        require(len(changed) == 1 and any(row["id"] == changed[0] for row in rows),
+                "Expected a single draft update.")
+        key = changed[0]
+        expected = deepcopy(previous)
+        expected["revision"] += 1
+        text = saved["drafts"][key]["text"]
+        require(isinstance(text, str) and len(text) <= 1024 and text.isascii() and text.isprintable(),
+                "Invalid keyboard draft.")
+        expected["drafts"].setdefault(key, {"attachments": []})["text"] = text
+        require(saved == expected, "Unexpected change alongside draft.")
+        return "draft"
+    if method == manage_chat and len(rows) == len(previous["threads"]) + 1:
+        require(saved == created(previous), "Unexpected new conversation.")
+        return "create"
+    thread = saved["activeThreadId"]
+    row = next((r for r in rows if r["id"] == thread), None)
+    old = next((r for r in previous["threads"] if r["id"] == thread), None)
+    require(row and old, "Missing selected chat.")
+    if method == manage_chat and row["messages"] == old["messages"]:
+        require(saved == renamed(previous, thread, row["title"]), "Unexpected rename result.")
+        return "rename"
+    text = row["messages"][-1]["content"] if row["messages"] else None
+    require(method != edit_draft and isinstance(text, str) and 0 < len(text) <= 1024
+            and text.strip() == text and text.isascii() and text.isprintable()
+            and saved == appended(previous, thread, "user", text),
+            "Unexpected message update.")
+    return "post"
 
 
 def model_context(previous, posted, provider):
@@ -277,6 +356,8 @@ class session:
         self.monitor = monitor
         self.work = work
         self.request_id = 0
+        self.remaining = frame_limit
+        self.renewals = 0
         self.keyboard_method = edit_draft
         self.provider = None
         self.preview_updates = 0
@@ -294,6 +375,9 @@ class session:
     def send(self, method, body=b""):
         require(not body or method == save or (method == assistant_reply and len(body) <= 2048),
                 "Unexpected renderer request body.")
+        if method != open_session:
+            require(self.remaining > 0, "Renderer frame limit reached.")
+            self.remaining -= 1
         self.request_id += 1
         request = struct.pack("<8sHHIQ", b"ANMRQ001", 5, 24 + len(body), method, self.request_id)
         started = time.monotonic_ns()
@@ -307,7 +391,7 @@ class session:
     def receive(self, method):
         header = exact(self.bridge, 24)
         magic, version, size, status, length, number = struct.unpack("<8sHHHHQ", header)
-        expected = {open_session: 4, close_session: 5}.get(method, 0)
+        expected = {open_session: 4, renew_session: 4, close_session: 5}.get(method, 0)
         if (method in keyboard_methods and status in (1, 3)) or (method in model_methods.values() and status == 3):
             expected = status  # Unavailable input and rejected edits are bodyless.
         require((magic, version, size, status, number) ==
@@ -330,6 +414,17 @@ class session:
             self.evidence["elapsed_ns"].append(time.monotonic_ns() - started)
         return reply
 
+    def reserve_input(self):
+        # Leave room for a correction, optional completion and close. Never
+        # interpose a renewal between a post and its one permitted completion.
+        if self.remaining < 3 + int(self.keyboard_method in model_methods):
+            if self.renewals == maximum_renewals:
+                return False
+            self.exchange(renew_session)
+            self.renewals += 1
+            self.remaining = frame_limit
+        return True
+
     def open(self, pristine, editing=False):
         require(json.loads(self.monitor.readline(4096)).get("QMP"), "Missing QMP greeting.")
         self.command("qmp_capabilities")
@@ -342,7 +437,8 @@ class session:
         require(result["ok"] is True and state["version"] == 1 and isinstance(state["threads"], list),
                 "Invalid conversation load.")
         if not pristine:
-            require(not editing or state["threads"], "There are no chats with editable drafts.")
+            require(not editing or state["threads"] or self.keyboard_method == manage_chat,
+                    "There are no chats with editable drafts.")
             require(state["revision"] > 0, "Refusing to seed a nonblank disk.")
             return reply
         require(state == empty, "Expected an empty guest volume.")
@@ -409,7 +505,7 @@ class session:
         """Dispatch once after publication. Never replay on failure or cold open."""
         posted = json.loads(reply)["result"]
         messages = model_context(previous, posted, self.provider)
-        if self.keyboard_method == compose_stream:
+        if self.keyboard_method in (compose_stream, manage_chat):
             self.send(assistant_stream)
             timeout = self.bridge.gettimeout()
             try:
@@ -447,12 +543,15 @@ class session:
         inference = self.keyboard_method in model_methods
         if inference:
             print("Ctrl+Enter asks Qwen3 on this Linux host using recent messages in this chat.", flush=True)
-        if self.keyboard_method == compose_stream:
+        if self.keyboard_method in (compose_stream, manage_chat):
             print("Esc stops a streaming reply. Your posted message remains saved.", flush=True)
-        # Reserve a correction, its possible completion and the final close.
-        last_edit = frame_limit - int(inference)
-        correcting = False
-        while self.request_id < last_edit - 1 or correcting:
+        if self.keyboard_method == manage_chat:
+            print("Ctrl+N creates a chat. F3 renames it. Ctrl+A selects all text.", flush=True)
+        while self.reserve_input():
+            if self.remaining == frame_limit:
+                # The guest is idle after a successful renewal. Keep only
+                # the current batch of diagnostics in the interactive log.
+                (self.work / "boot.log").write_bytes(b"")
             self.send(self.keyboard_method)
             # There is no deadline for human input. Once the first byte arrives,
             # receive() still enforces the normal bounded serial read timeout.
@@ -466,31 +565,20 @@ class session:
                 require(process.wait() == 0, "The editor exited unexpectedly.")
                 return None
             if not reply:
-                if self.request_id >= last_edit:
-                    print("The session is full. Close QEMU to discard the unsaved draft. "
-                          "The previous save is intact.", flush=True)
-                    require(process.wait() == 0, "The editor exited unexpectedly.")
-                    return None
                 print("Update refused. Edit and retry, or press Esc to discard." if
                       self.keyboard_method != edit_draft else
                       "Draft not saved. Shorten it and press Enter, or press Esc to discard.", flush=True)
-                correcting = True
                 continue
-            correcting = False
             previous = json.loads(current)["result"]
-            revision = previous["revision"] + 1
-            saved = json.loads(reply)
-            require(saved["ok"] is True and saved["result"]["version"] == 1
-                    and saved["result"]["revision"] == revision, "Unexpected draft save result.")
+            change = keyboard_change(previous, reply, self.keyboard_method)
+            verb = {"post": "Posted locally at", "draft": "Saved",
+                    "create": "Created chat at", "rename": "Renamed chat at"}[change]
+            print(f"{verb} revision {previous['revision'] + 1}.", flush=True)
             current = reply
-            posted = (self.keyboard_method != edit_draft and
-                      previous["threads"] != saved["result"]["threads"])
-            verb = "Posted locally at" if posted else "Saved"
-            print(f"{verb} revision {revision}.", flush=True)
-            if inference and posted:
+            if inference and change == "post":
                 current = self.complete_turn(previous, reply)
-        print("Reopening QEMU on the same encrypted disk for a new editing session.", flush=True)
-        return current
+        print("Session limit reached. Close QEMU and reopen your profile to continue.", flush=True)
+        require(process.wait() == 0, "The editor exited unexpectedly.")
 
     def edit_test(self, reply, *, cancel_stream=False):
         # Keyboard methods carry no body. Only guest keystrokes choose
@@ -519,8 +607,9 @@ class session:
 
         def arm():
             before = self.frame()
+            require(self.reserve_input(), "No remaining keyboard allowance.")
             self.send(self.keyboard_method)
-            requests.append(self.request_id)
+            requests.append((self.request_id, self.keyboard_method))
             # The first arm enables F2. Later ones keep the Saved indicator
             # and local selection until the next key, with no extra repaint.
             if len(requests) == 1:
@@ -534,6 +623,8 @@ class session:
             key("ctrl+ret" if post else "ret")
             saved = self.receive(self.keyboard_method)
             state = expected["result"]
+            require(saved and keyboard_change(state, saved, self.keyboard_method)
+                    == ("post" if post else "draft"), "Unexpected keyboard action.")
             if post:
                 expected["result"] = appended(state, thread, "user", text)
             else:
@@ -547,6 +638,52 @@ class session:
         require(press("esc", press("x", editing)) == first, "Esc did not discard local changes.")
         require(press("ret", press("f2", first)) == first, "Unchanged Enter did not cancel.")
         require(not select.select([self.bridge], [], [], 0)[0], "Cancellation completed the request.")
+        if self.keyboard_method == manage_chat:
+            def manage(frame, title=None, *, down=False):
+                state = expected["result"]
+                if title is None:
+                    key("ctrl+n")
+                    after = created(state)
+                else:
+                    if down:
+                        frame = press("down", frame)
+                    for chord in ["f3", "ctrl+a", *title]:
+                        frame = press(chord, frame)
+                    key("ret")
+                    target = "welcome" if down else state["activeThreadId"]
+                    after = renamed(state, target, title)
+                saved = self.receive(manage_chat)
+                require(saved and keyboard_change(state, saved, manage_chat)
+                        == ("create" if title is None else "rename"), "Unexpected management action.")
+                expected["result"] = after
+                require(json.loads(saved) == expected, "Conversation management changed unrelated state.")
+
+            # Two renewals, two prompts and three separate drafts in one VM.
+            cancelled = press("esc", press("x", press("ctrl+a", press("f3", first))))
+            require(cancelled == first, "Cancelling the title changed the chat.")
+            commit(first, "f2 k e e p", "welcome", "keep")
+            manage(arm())
+            thread = expected["result"]["activeThreadId"]
+            manage(arm(), "travel")
+            question = "name the capital of france"
+            keys = " ".join("spc" if c == " " else c for c in question)
+            commit(arm(), "f2 " + keys, thread, question)
+            manage(arm(), "home", down=True)
+            manage(arm())
+            manage(arm(), "work")
+            for chords, text in [("down f2", question), ("f2 m o r e", "more")]:
+                previous = deepcopy(expected["result"])
+                posted = commit(arm(), chords, thread, text, post=True)
+                saved = self.complete_turn(previous, posted)
+                requests.append((self.request_id, assistant_stream))
+                require(saved != posted and self.preview_updates, "Expected a streamed answer.")
+                expected = json.loads(saved)
+                if text == question:
+                    answer = expected["result"]["threads"][1]["messages"][-1]["content"]
+                    require("paris" in answer.lower(), "Unexpected local model answer.")
+            require(self.renewals >= 2 and self.exchange(load) == saved,
+                    "Continuous editing or conversation reload failed.")
+            return saved, requests
         if cancel_stream:
             # Use the same worker after cold reopen. Stop on a guest-visible
             # prefix, even if further deltas have already reached the host.
@@ -578,7 +715,7 @@ class session:
             draft = commit(first, "f2 " + keys, "welcome", question)
             posted = commit(arm(), "f2", "welcome", question, post=True)
             saved = self.complete_turn(json.loads(draft)["result"], posted)
-            requests.append(self.request_id)
+            requests.append((self.request_id, model_methods[self.keyboard_method]))
             if self.keyboard_method == compose_stream:
                 require(self.preview_updates >= 2, "Expected separate streaming updates.")
             require(saved != posted and "paris" in
@@ -600,7 +737,7 @@ class session:
         return saved, requests
 
 
-def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft):
+def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft, renewals=0):
     rows = [json.loads(line) for line in log.read_bytes().splitlines()
             if line.startswith(b'{"schema":1,"event":"kernel.native_setup_bridge_test.')]
     end = rows[-1] if rows else {}
@@ -609,7 +746,7 @@ def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft):
     cancelled = keyboard_method == compose_stream and bool(edits) and not seeded
     if cancelled:
         refusals = [r for r in rows if r["event"].endswith(".passed") and r["reply_status"] != 0]
-        require(len(refusals) == 1 and refusals[0]["request_id"] == edits[-1] + 1
+        require(len(refusals) == 1 and refusals[0]["request_id"] == edits[-1][0] + 1
                 and refusals[0]["method"] == assistant_stream and refusals[0]["reply_status"] == 3
                 and refusals[0]["program_tasks"] == refusals[0]["reply_publications"] == 0,
                 "Cancellation launched a task or published a reply.")
@@ -626,17 +763,23 @@ def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft):
         for row in candidates), "Expected verified guest candidate readback.")
     if edits:
         accepted = [row for row in rows if row["event"].endswith(".passed")
-                    and row["method"] == (model_methods.get(keyboard_method, keyboard_method)
-                                          if not cancelled and row["request_id"] == edits[-1] else keyboard_method)
+                    and row["method"] in (*keyboard_methods, *model_methods.values())
                     and row["reply_status"] == 0
                     and row["program_tasks"] == 4 and row["reply_publications"] == 1
                     and row["resources_restored"] and row["authority_revoked"]]
         committed = [row for row in rows if row["event"].endswith(".conversation_commit")
                      and row["changed"] and row["verified"]]
         candidate_ids = [row["request_id"] for row in candidates if row["program_tasks"] == 2]
-        expected_ids = [3, *edits] if seeded else edits
-        require(end["frames"] == loads + saves + 1 + int(cancelled)
-                and [row["request_id"] for row in accepted] == edits
+        expected_ids = ([3] if seeded else []) + [number for number, _ in edits]
+        renewed = [r for r in rows if r["event"].endswith(".session_renewed")]
+        grants = [r for r in rows if r["event"].endswith(".session_grants")]
+        handles = [value for row in grants for key, value in row.items() if key.endswith("_handle")]
+        require(len(renewed) == renewals and all(
+            r["request_id"] == r["frames"] + 1 and r["frame_limit"] == frame_limit for r in renewed)
+            and len(grants) == loads + saves and len(set(handles)) == 4 * len(grants),
+            "Renewal or grant accounting differed.")
+        require(end["frames"] == loads + saves + 1 + int(cancelled) + renewals
+                and [(row["request_id"], row["method"]) for row in accepted] == edits
                 and candidate_ids == [row["request_id"] for row in committed] == expected_ids,
                 "Guest edit requests, candidate reads or commits differed.")
     return {key: end[key] for key in (
@@ -704,7 +847,10 @@ def run(args, work, volume, pristine, evidence=None, previous=None, *, cancel_st
         guest = session(bridge, stack.enter_context(control.makefile("rwb")), work, evidence)
         if getattr(args, "chat", False):
             guest.keyboard_method = compose_message
-        if getattr(args, "inference", False) or getattr(args, "stream", False):
+        if getattr(args, "session", False):
+            guest.keyboard_method = manage_chat
+            guest.provider = args.provider
+        elif getattr(args, "inference", False) or getattr(args, "stream", False):
             guest.keyboard_method = compose_stream if getattr(args, "stream", False) else compose_turn
             guest.provider = args.provider
         editing = getattr(args, "edit", False) or guest.keyboard_method != edit_draft
@@ -712,10 +858,8 @@ def run(args, work, volume, pristine, evidence=None, previous=None, *, cancel_st
         require(previous is None or reply == previous, "The editing session reopened different data.")
         if not args.self_test:
             if editing:
-                current = guest.edit_interactively(process, reply)
-                if current is not None:
-                    guest.close(process)
-                return current
+                guest.edit_interactively(process, reply)
+                return
             print("Up/Down select a chat. Page Up/Page Down scroll. Close QEMU to exit.", flush=True)
             require(process.wait() == 0, "The preview exited unexpectedly.")
             return
@@ -727,7 +871,7 @@ def run(args, work, volume, pristine, evidence=None, previous=None, *, cancel_st
             reply, edits = guest.edit_test(reply)
         frame = guest.navigate() if pristine and guest.keyboard_method not in model_methods else guest.frame()
         guest.close(process)
-        terminal = verify_shutdown(work / "boot.log", pristine, edits, guest.keyboard_method)
+        terminal = verify_shutdown(work / "boot.log", pristine, edits, guest.keyboard_method, guest.renewals)
         if evidence is not None:
             evidence["boots"].append(terminal)
             if not pristine:
@@ -774,14 +918,16 @@ def main():
                           help="ask the pinned Qwen3 model on this host with Ctrl+Enter")
     keyboard.add_argument("--stream", action="store_true",
                           help="preview the local reply while generating and press Esc to cancel")
+    keyboard.add_argument("--session", action="store_true",
+                          help="stream replies, create chats with Ctrl+N and rename them with F3")
     parser.add_argument("--runtime", type=Path, metavar="DIR", help="pinned llama-server runtime")
     parser.add_argument("--model", type=Path, metavar="FILE", help="pinned Qwen3-0.6B Q8_0 GGUF")
     parser.add_argument("--receipt", type=Path, metavar="FILE",
                         help="write a new JSON comparison record for --self-test only")
     args = parser.parse_args()
-    inference = args.inference or args.stream
+    inference = args.inference or args.stream or args.session
     if inference != bool(args.runtime) or inference != bool(args.model):
-        parser.error("supply --runtime and --model together with --inference or --stream")
+        parser.error("supply --runtime and --model together with --inference, --stream or --session")
     if args.receipt and (args.edit or args.chat or inference):
         parser.error("--receipt is for the read-only comparison only")
     if args.receipt and not args.self_test:
@@ -807,10 +953,7 @@ def main():
             before = volume.initial
             first = run(args, work, volume, before == volume.seed, evidence)
             if (args.edit or args.chat or inference) and not args.self_test:
-                while first is not None:
-                    volume.read()  # Validate all guards before reattaching the same volume.
-                    first = run(args, work, volume, False, previous=first)
-                volume.read()
+                volume.read()  # Validate all guards after the interactive guest closes.
                 return
             after = volume.read()
             if before != volume.seed:
@@ -822,7 +965,10 @@ def main():
                         "Cold reopening changed the reply, the first frame or the disk.")
                 if args.receipt:
                     write_receipt(args.receipt, work, args.kvm, evidence, after)
-                if args.stream:
+                if args.session:
+                    print("Passed guest creation, naming, draft isolation, two streamed turns, "
+                          "in-place renewals and encrypted cold reopen.")
+                elif args.stream:
                     cancelled = run(args, work, volume, False, previous=first[0], cancel_stream=True)
                     posted = volume.read()
                     require(posted != after and run(args, work, volume, False) == cancelled

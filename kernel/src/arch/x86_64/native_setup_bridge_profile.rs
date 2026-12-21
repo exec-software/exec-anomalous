@@ -225,7 +225,13 @@ fn launch_scenario(index: usize, first_launch: usize, route: route) -> scenario_
     } else {
         1
     };
-    if first_launch >= session_frame_limit * count * pairs || !first_launch.is_multiple_of(count) {
+    let batch = session_frame_limit * count * pairs;
+    let batches = if cfg!(feature = "native_renderer_baseline_test") {
+        renderer_bridge::maximum_renewals + 1
+    } else {
+        1
+    };
+    if first_launch >= batch * batches || !first_launch.is_multiple_of(count) {
         fail("setup_bridge_launch_ordinal");
     }
     let mut selected = match route {
@@ -253,10 +259,13 @@ fn launch_scenario(index: usize, first_launch: usize, route: route) -> scenario_
             selected
         }
     };
-    selected.edition_handle += first_launch as u64;
-    selected.state_handle = selected
-        .state_handle
-        .map(|handle| handle + first_launch as u64);
+    // Edition and state ranges start at 0x41 and 0x83. Keep the first
+    // batch unchanged and move both ranges together for later launches.
+    // The ordinal never resets, even on an early renewal.
+    const _: () = assert!(session_frame_limit * count * 2 <= 0x83 - 0x41);
+    let offset = (first_launch / batch * 256 + first_launch % batch) as u64;
+    selected.edition_handle += offset;
+    selected.state_handle = selected.state_handle.map(|handle| handle + offset);
     selected
 }
 
@@ -930,6 +939,7 @@ impl controller {
             | renderer_bridge::compose_message
             | renderer_bridge::compose_turn
             | renderer_bridge::compose_stream
+            | renderer_bridge::manage_chat
             | renderer_bridge::assistant_stream
             | renderer_bridge::assistant_reply => route::save,
             _ => route::setup,
@@ -996,6 +1006,7 @@ impl controller {
                 | renderer_bridge::compose_message
                 | renderer_bridge::compose_turn
                 | renderer_bridge::compose_stream
+                | renderer_bridge::manage_chat
         );
         #[cfg(feature = "native_renderer_baseline_test")]
         let can_run = can_run
@@ -1480,13 +1491,15 @@ fn run_session(
                 }
             }
             #[cfg(feature = "native_renderer_baseline_test")]
-            session_action::compose_turn { id } | session_action::compose_stream { id } => {
+            session_action::compose_turn { id }
+            | session_action::compose_stream { id }
+            | session_action::manage_chat { id } => {
                 save_requests += 1;
                 exchange {
-                    method: if matches!(action, session_action::compose_stream { .. }) {
-                        renderer_bridge::compose_stream
-                    } else {
-                        renderer_bridge::compose_turn
+                    method: match action {
+                        session_action::compose_stream { .. } => renderer_bridge::compose_stream,
+                        session_action::manage_chat { .. } => renderer_bridge::manage_chat,
+                        _ => renderer_bridge::compose_turn,
                     },
                     id,
                     // Keep room for a reply and orderly close before arming.
@@ -1513,6 +1526,21 @@ fn run_session(
                         wire_status::service_failure
                     },
                 }
+            }
+            #[cfg(feature = "native_renderer_baseline_test")]
+            session_action::reply {
+                id,
+                status: wire_status::session_opened,
+            } => {
+                // No service runs. Keep the same device, window, request
+                // high-water mark and cumulative launch and commit counts.
+                controller.context.proposal.clear();
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"{event_prefix}.session_renewed","level":"info","request_id":{id},"frames":{frames},"frame_limit":{session_frame_limit}}}"#
+                );
+                send_reply(bridge, id, wire_status::session_opened, &[], format);
+                continue;
             }
             session_action::reply {
                 id,
@@ -1553,9 +1581,13 @@ fn run_session(
                 | renderer_bridge::compose_message
                 | renderer_bridge::compose_turn
                 | renderer_bridge::compose_stream
+                | renderer_bridge::manage_chat
         );
         #[cfg(feature = "native_renderer_baseline_test")]
-        let streaming = request.method == renderer_bridge::compose_stream;
+        let streaming = matches!(
+            request.method,
+            renderer_bridge::compose_stream | renderer_bridge::manage_chat
+        );
         #[cfg(feature = "native_renderer_baseline_test")]
         let inference = streaming || request.method == renderer_bridge::compose_turn;
         let status = controller.exchange(bridge, serial, request, true);

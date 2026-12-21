@@ -4,7 +4,9 @@
 //! to edit it instead of replacing characters with the display fallback.
 use crate::input::key_event;
 
-use anomalous_native_runtime::renderer_bridge::maximum_assistant_bytes;
+use anomalous_native_runtime::{
+    conversation_update::view::maximum_title_bytes, renderer_bridge::maximum_assistant_bytes,
+};
 
 const capacity: usize = 1024;
 
@@ -15,6 +17,7 @@ pub(super) enum mode {
     unavailable,
     editing,
     full,
+    creating,
     saving,
     saved,
     posting,
@@ -56,6 +59,8 @@ pub(super) struct editor {
     pub(super) chat: bool,
     pub(super) inference: bool,
     pub(super) streaming: bool,
+    pub(super) managing: bool,
+    pub(super) renaming: bool,
     pub(super) draft_only: bool,
 }
 
@@ -70,6 +75,8 @@ impl editor {
             chat: false,
             inference: false,
             streaming: false,
+            managing: false,
+            renaming: false,
             draft_only: false,
         }
     }
@@ -80,16 +87,32 @@ impl editor {
         self.used = 0;
         self.cursor = 0;
         self.selected = false;
+        self.renaming = false;
         self.draft_only = false;
         self.mode = next;
     }
 
-    pub(super) fn start(&mut self, value: Option<&str>) {
+    fn limit(&self) -> usize {
+        if self.renaming {
+            maximum_title_bytes
+        } else {
+            capacity
+        }
+    }
+
+    pub(super) fn start(&mut self, value: Option<&str>, renaming: bool) {
         self.reset(mode::unavailable);
-        if let Some(text) = value
-            && text.len() <= capacity
-            && text.bytes().all(printable)
-        {
+        self.renaming = renaming;
+        if let Some(text) = value {
+            // Long or Unicode titles can still be replaced explicitly. The
+            // saved title stays in the header and blank input cannot submit.
+            let text = if text.len() <= self.limit() && text.bytes().all(printable) {
+                text
+            } else if renaming {
+                ""
+            } else {
+                return;
+            };
             self.bytes[..text.len()].copy_from_slice(text.as_bytes());
             self.used = text.len();
             self.cursor = self.used;
@@ -195,7 +218,7 @@ impl editor {
                     if self.selected {
                         self.erase(0, self.used);
                     }
-                    if self.used == capacity {
+                    if self.used == self.limit() {
                         // A dropped character must never turn into an apparently
                         // successful truncated save. Require deletion or cancel.
                         self.mode = mode::full;
@@ -226,7 +249,7 @@ mod tests {
     #[test]
     fn movement_replacement_and_erasure_keep_the_unused_tail_clean() {
         let mut edit = editor::new();
-        edit.start(Some("ab"));
+        edit.start(Some("ab"), false);
         edit.press(true, 0x4b, false, None);
         edit.press(false, 0, false, Some(key_event::character(b'x')));
         assert_eq!(edit.text(), "axb");
@@ -246,6 +269,30 @@ mod tests {
             edit.press(false, 0, false, Some(key_event::enter)),
             action::ignore
         ));
+    }
+
+    #[test]
+    fn title_replacement_never_truncates_or_publishes_an_overflow() {
+        let mut edit = editor::new();
+        edit.start(Some("Long message…"), true);
+        assert!(edit.mode == mode::editing && edit.text().is_empty());
+        let full = [b'a'; maximum_title_bytes + 1];
+        edit.start(core::str::from_utf8(&full).ok(), true);
+        assert!(edit.mode == mode::editing && edit.text().is_empty());
+        edit.start(
+            core::str::from_utf8(&full[..maximum_title_bytes]).ok(),
+            true,
+        );
+        edit.press(false, 0, false, Some(key_event::character(b'b')));
+        assert!(edit.mode == mode::full);
+        assert!(matches!(
+            edit.press(false, 0, false, Some(key_event::enter)),
+            action::ignore
+        ));
+        edit.press(false, 0, false, Some(key_event::backspace));
+        assert!(edit.mode == mode::editing && edit.renaming);
+        edit.reset(mode::ready);
+        assert!(!edit.renaming && edit.bytes.iter().all(|&b| b == 0));
     }
 
     #[test]
@@ -273,13 +320,13 @@ mod tests {
     fn unrepresentable_drafts_and_dropped_input_cannot_be_submitted() {
         let mut edit = editor::new();
         for text in [None, Some("one\ntwo"), Some("café"), Some("a\tb")] {
-            edit.start(text);
+            edit.start(text, false);
             assert!(edit.mode == mode::unavailable);
         }
         let full = [b'a'; capacity + 1];
-        edit.start(core::str::from_utf8(&full).ok());
+        edit.start(core::str::from_utf8(&full).ok(), false);
         assert!(edit.mode == mode::unavailable);
-        edit.start(core::str::from_utf8(&full[..capacity]).ok());
+        edit.start(core::str::from_utf8(&full[..capacity]).ok(), false);
         edit.press(false, 0, false, Some(key_event::character(b'b')));
         assert!(edit.mode == mode::full);
         assert!(matches!(
