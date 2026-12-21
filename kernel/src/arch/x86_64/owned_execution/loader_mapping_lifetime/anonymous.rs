@@ -18,7 +18,7 @@ const anonymous_sequence: u64 = 17;
 const fs_window_bytes: u64 = 24;
 const word_sequence: u64 = anonymous_sequence + 2;
 const head_sequence: u64 = word_sequence + 1;
-const retirement_sequence: u64 = head_sequence + 1;
+const retirement_sequence: u64 = head_sequence + 2;
 const retirement_word_bytes: usize = 4;
 const retirement_head_bytes: usize = 24;
 const anonymous_budget: runtime_budget = runtime_budget {
@@ -234,7 +234,7 @@ impl owned_execution_group<3> {
         circles: &circle_table,
         address: u64,
     ) -> Result<loader_head_observation, native_status> {
-        if !matches!(context.sequence, head_sequence | retirement_sequence) {
+        if !(head_sequence..=retirement_sequence).contains(&context.sequence) {
             return Err(native_status::invalid);
         }
         self.inspect_registration(allocator, context, circles, address, 8)

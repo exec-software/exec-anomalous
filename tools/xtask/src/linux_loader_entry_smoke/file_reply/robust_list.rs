@@ -50,12 +50,12 @@ pub(super) fn verify(
             "unexpected robust-list head at staging, commit or retirement",
         )?;
     }
-    // These are the captured registers of the next rseq call, still suspended.
-    let pending = boundary_invocation(&flow.boundaries[next_sequence as usize - 1])?;
+    // The same rseq call is suspended in scenario 16 and answered in 17.
+    let successor = boundary_invocation(&flow.boundaries[next_sequence as usize - 1])?;
     check(
-        pending.sequence() == next_sequence
-            && pending.number() == 334
-            && pending.arguments() == [0x1_4000_1aa0, 32, 0, 0x5305_3053, 0, 0x6003_6440],
-        "pending rseq invocation differs from the observed loader registers",
+        successor.sequence() == next_sequence
+            && successor.number() == 334
+            && successor.arguments() == [0x1_4000_1aa0, 32, 0, 0x5305_3053, 0, 0x6003_6440],
+        "rseq invocation differs from the observed loader registers",
     )
 }
