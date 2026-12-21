@@ -6,7 +6,7 @@ use zero::words;
 const scenario: u64 = 18;
 const arguments: [u64; 6] = [0x1_0020_0000, 0x4000, 1, 0x6003_9aa0, 0x6003_9aa0, 0];
 
-fn fixture() -> (
+pub(super) fn fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
@@ -74,7 +74,7 @@ fn fixture() -> (
         ("next_sequence", 23),
         ("base", arguments[0]),
         ("byte_length", 0x4000),
-        ("caller_root", 0x1000),
+        ("caller_root", caller_root),
         ("candidate_root", 0x2000),
         ("fs_base", tls::fs_base),
         ("result_bits", 0),
@@ -133,7 +133,7 @@ fn relro_extends_the_real_reply_chain_once() {
     let (mut records, plan, source, file) = fixture();
     assert_eq!(records.len(), 815);
     let verify = |rows: &[structured_record]| {
-        super::verify(&transcript(rows), &plan, &source, &file, faults)
+        verify_lifetimes(&transcript(rows), &plan, &source, &file, faults, 19)
     };
     verify(&records).unwrap();
     let proof = position(&records, scenario, relro::event, None);

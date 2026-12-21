@@ -20,10 +20,16 @@ fn view<'a>(
     }
 }
 
+enum retirement {
+    primary_uncertain,
+    primary_only,
+    protected_caller,
+}
+
 fn with_overlay(
-    expect_usable: bool,
+    terminal: retirement,
     run: impl FnOnce(
-        &staged_mapping,
+        &mut staged_mapping,
         &staged_mapping,
         &frame_allocator<'_>,
         &mut memory,
@@ -91,12 +97,26 @@ fn with_overlay(
             overlay.confirm_invalidation(held, memory).unwrap();
             anon.cleanup(allocator, memory).unwrap();
             assert_eq!(allocator.accounting(), before);
-            if expect_usable {
+            if matches!(terminal, retirement::primary_uncertain) {
+                assert!(primary.verify_selection(caller, candidate, memory).is_err());
+                return;
+            }
+            primary
+                .verify_hardware_use(caller, candidate, allocator, memory)
+                .unwrap();
+            if matches!(terminal, retirement::protected_caller) {
+                // Mirror real retirement. Restore the caller after removing
+                // the anonymous edge and before detaching the primary.
+                let mut paths = caller.observe_caller_readonly(caller_pair, memory).unwrap();
+                assert_eq!(paths[0][3] & writable, 0);
+                paths[0][3] |= writable;
+                assert_eq!(
+                    caller.withdraw_caller_readonly(caller_pair, memory),
+                    Ok(paths)
+                );
                 primary
                     .verify_hardware_use(caller, candidate, allocator, memory)
                     .unwrap();
-            } else {
-                assert!(primary.verify_selection(caller, candidate, memory).is_err());
             }
         }
     });
@@ -105,7 +125,7 @@ fn with_overlay(
 #[test]
 fn readonly_preserves_physical_frames_history_neighbors_and_both_edges() {
     with_overlay(
-        true,
+        retirement::primary_only,
         |caller, candidate, allocator, memory, primary, overlay, anon| {
             let table = candidate
                 .table_address(primary.write.as_ref().unwrap().progress.table_index)
@@ -302,7 +322,7 @@ fn readonly_uncertain_store_forbids_use_and_limits_withdrawal_to_one_pending_wor
     });
     for (page, failure) in stores.chain([(4, store_failure::none)]) {
         with_overlay(
-            false,
+            retirement::primary_uncertain,
             |caller, candidate, allocator, memory, primary, overlay, anon| {
                 let index = memory.writes + page;
                 let mut fault = fail_store {
@@ -354,5 +374,148 @@ fn readonly_uncertain_store_forbids_use_and_limits_withdrawal_to_one_pending_wor
                 }
             },
         );
+    }
+}
+
+#[test]
+fn caller_readonly_composes_with_both_grafts_and_preserves_the_prior_reduction() {
+    with_overlay(
+        retirement::protected_caller,
+        |caller, candidate, allocator, memory, primary, overlay, anon| {
+            // SAFETY: Simulated inactive RAM, no aliases or live hardware walkers.
+            unsafe {
+                let private = primary
+                    .protect_readonly(caller, candidate, overlay, anon, allocator, memory, base)
+                    .unwrap();
+                let before = caller.observe_caller_readonly(caller_pair, memory).unwrap();
+                let table = paging::entry_address(before[0][2]);
+                let slot = paging::indexes(caller_pair).table;
+                memory.set(table, slot, before[0][3] | accessed | dirty);
+                let ready = caller.observe_caller_readonly(caller_pair, memory).unwrap();
+                let changed = caller.protect_caller_readonly(caller_pair, memory).unwrap();
+                assert_eq!(changed[0][3], ready[0][3] & !writable);
+                assert_eq!(changed[1], ready[1]);
+                let held = view(caller, primary, candidate, anon);
+                assert_eq!(
+                    overlay.observe_private_write(held, allocator, memory, base),
+                    Ok(private)
+                );
+                for (index, bits) in [(0, dirty), (0, writable), (1, writable)] {
+                    let entry = changed[index][3];
+                    memory.set(table, slot + index, entry ^ bits);
+                    assert!(overlay.verify_selection(held, memory).is_err());
+                    assert!(
+                        overlay
+                            .preflight_user_copy(
+                                held,
+                                memory,
+                                copy_origin::suspended_under(independent_root),
+                                copy_direction::from_user,
+                                sibling,
+                                1,
+                            )
+                            .is_err()
+                    );
+                    memory.set(table, slot + index, entry);
+                }
+                for current in [false, true] {
+                    memory.active = if current {
+                        caller.root_address().unwrap()
+                    } else {
+                        independent_root
+                    };
+                    let mut probe = |direction, address| {
+                        let origin = if current {
+                            copy_origin::current_caller
+                        } else {
+                            copy_origin::suspended_under(independent_root)
+                        };
+                        overlay
+                            .preflight_user_copy(held, memory, origin, direction, address, 2)
+                            .is_ok()
+                    };
+                    for (address, may_write) in [
+                        (caller_pair, false),
+                        (caller_pair + page_size - 1, false),
+                        (caller_pair + page_size, true),
+                        (base, false),
+                        (base + 4 * page_size, true),
+                        (zero_base, true),
+                        (sibling, true),
+                    ] {
+                        assert!(probe(copy_direction::from_user, address));
+                        assert_eq!(probe(copy_direction::to_user, address), may_write);
+                    }
+                }
+                memory.active = independent_root;
+                assert_eq!(
+                    caller.observe_caller_readonly(caller_pair, memory),
+                    Ok(changed)
+                );
+                assert_eq!(
+                    overlay.observe_private_write(held, allocator, memory, base),
+                    Ok(private)
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn caller_readonly_uncertain_store_blocks_even_unrelated_graft_access_until_withdrawal() {
+    for restoring in [false, true] {
+        for failure in [
+            store_failure::before,
+            store_failure::after,
+            store_failure::readback,
+        ] {
+            with_overlay(
+                retirement::primary_only,
+                |caller, candidate, allocator, memory, primary, overlay, anon| {
+                    // SAFETY: Stores are interrupted only in the private simulated RAM.
+                    unsafe {
+                        primary
+                            .protect_readonly(
+                                caller, candidate, overlay, anon, allocator, memory, base,
+                            )
+                            .unwrap();
+                        let before = caller.observe_caller_readonly(caller_pair, memory).unwrap();
+                        if restoring {
+                            caller.protect_caller_readonly(caller_pair, memory).unwrap();
+                        }
+                        memory.failure = failure;
+                        let result = if restoring {
+                            caller.withdraw_caller_readonly(caller_pair, memory)
+                        } else {
+                            caller.protect_caller_readonly(caller_pair, memory)
+                        };
+                        assert!(result.is_err());
+                        let held = view(caller, primary, candidate, anon);
+                        assert!(overlay.verify_selection(held, memory).is_err());
+                        for address in [original_base, caller_pair, base, zero_base, sibling] {
+                            assert!(
+                                overlay
+                                    .preflight_user_copy(
+                                        held,
+                                        memory,
+                                        copy_origin::suspended_under(independent_root),
+                                        copy_direction::from_user,
+                                        address,
+                                        1,
+                                    )
+                                    .is_err()
+                            );
+                        }
+                        assert_eq!(
+                            caller.withdraw_caller_readonly(caller_pair, memory),
+                            Ok(before)
+                        );
+                        overlay
+                            .verify_selection(view(caller, primary, candidate, anon), memory)
+                            .unwrap();
+                    }
+                },
+            );
+        }
     }
 }

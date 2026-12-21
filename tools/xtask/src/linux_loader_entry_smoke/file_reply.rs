@@ -1,4 +1,4 @@
-//! Independent physical oracle for nineteen bounded loader lifetimes.
+//! Independent physical oracle for twenty bounded loader lifetimes.
 //! Path classification and descriptor arithmetic are derived here from the
 //! declared fixture, not from userspace's service implementation or counters.
 
@@ -6,6 +6,7 @@ use super::*;
 use anomalous_veil_protocol::invocation;
 
 mod close;
+mod executable_relro;
 mod execute;
 mod owned_rw;
 mod registration;
@@ -19,7 +20,7 @@ mod write;
 mod zero;
 
 const boundary_limit: usize = 32;
-const last_scenario: u64 = 18;
+const last_scenario: u64 = 19;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -296,7 +297,8 @@ fn mapping_extensions(scenario: u64) -> u64 {
 impl flow {
     fn pending_after(&self, sequence: u64) -> bool {
         let raw = self.raw_calls();
-        (sequence + 1..=relro::next_sequence).contains(&raw) && self.replies.len() as u64 == raw - 1
+        (sequence + 1..=executable_relro::next_sequence).contains(&raw)
+            && self.replies.len() as u64 == raw - 1
     }
 
     fn raw_calls(&self) -> u64 {
@@ -324,12 +326,12 @@ fn verify_lifetimes(
 ) -> Result<run_evidence, String> {
     check(
         transcript.len() <= transcript_byte_limit,
-        "loader transcript exceeds 896 KiB proof budget",
+        "loader transcript exceeds 960 KiB proof budget",
     )?;
     let mut records = Vec::new();
     for line in transcript.lines().filter(|line| !line.trim().is_empty()) {
         check(
-            line.len() <= line_limit && records.len() < 832,
+            line.len() <= line_limit && records.len() < 896,
             "file-reply record budget exhausted",
         )?;
         records.push(json_parser::new(line.trim()).parse_record()?);
@@ -449,6 +451,16 @@ fn verify_mapping_extensions(
     if scenario >= 18 {
         let protected = take(relro::event)?;
         relro::verify(&protected, &writable, &owned, flow, scenario)?;
+        if scenario >= 19 {
+            let executable = take(executable_relro::event)?;
+            let history = executable_relro::history {
+                write: &writable,
+                zero: &anonymous,
+                anonymous: &owned,
+                libc: &protected,
+            };
+            history.verify(&executable, flow, plan, scenario)?;
+        }
     }
     Ok(())
 }
@@ -628,7 +640,7 @@ fn verify_flow(
                 after[0] == result && before[1..] == after[1..],
                 "file reply changed caller frame outside RAX",
             )?;
-            if scenario >= 12 && matches!(sequence, 16..=relro::sequence) {
+            if scenario >= 12 && matches!(sequence, 16..=executable_relro::sequence) {
                 require_number(&reply, events[10], "copy_bytes", 0)?;
             }
             copied = pathname(&reply, &boundary, plan, source, sequence)?;
@@ -680,7 +692,9 @@ fn verify_flow(
                 require_number(&boundary, events[9], "result_bits", 0)?;
             } else if scenario >= 17 && sequence == rseq::sequence {
                 require_number(&boundary, events[9], "result_bits", rseq::enosys)?;
-            } else if scenario >= 18 && sequence == relro::sequence {
+            } else if (scenario >= 18 && sequence == relro::sequence)
+                || (scenario >= 19 && sequence == executable_relro::sequence)
+            {
                 require_number(&boundary, events[9], "result_bits", 0)?;
             } else if path_shape(&boundary)? {
                 check(
@@ -1362,7 +1376,8 @@ fn verify_passed(
         + u64::from(scenario >= 15)
         + u64::from(scenario >= 16)
         + u64::from(scenario >= 17)
-        + u64::from(scenario >= 18);
+        + u64::from(scenario >= 18)
+        + u64::from(scenario >= 19);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1394,7 +1409,7 @@ fn verify_passed(
     // Scenarios 15 and 16 repeat those counts for the TID and robust list.
     // Scenario 17 adds one context recheck to the ordinary request, completion
     // and query counts. Its scalar rseq refusal has no staging or copy calls.
-    // Scenario 18 adds a recheck, three stage calls and two refused completions.
+    // Scenarios 18 and 19 each add a recheck, three stage calls and two refused completions.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
@@ -1420,7 +1435,8 @@ fn verify_passed(
         + 5 * u64::from(scenario >= 14)
         + 5 * u64::from(scenario >= 15)
         + 5 * u64::from(scenario >= 16)
-        + 5 * u64::from(scenario >= 18);
+        + 5 * u64::from(scenario >= 18)
+        + 5 * u64::from(scenario >= 19);
     let numbers = [
         ("raw_calls", raw),
         ("caller_returns", raw - 1),
@@ -1458,6 +1474,9 @@ mod tests {
     use super::*;
 
     const faults: [u64; 2] = [0x400500, 0x400502];
+    // Keep the caller's own table arena separate from both grafts.
+    const caller_root: u64 = 0x80_0000;
+    const caller_pdpt: u64 = caller_root + 0x1207;
     const fn patterned_file() -> [u8; 8193] {
         let mut bytes = [0; 8193];
         let mut index = 0;
@@ -3157,6 +3176,7 @@ mod tests {
     }
 
     mod close_tests;
+    mod executable_relro_tests;
     mod execute_tests;
     mod owned_rw_tests;
     mod relro_tests;

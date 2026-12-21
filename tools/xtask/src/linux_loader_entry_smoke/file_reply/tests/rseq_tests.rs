@@ -29,7 +29,10 @@ pub(super) fn extend_lane(
         tls::event,
         tid::event,
         robust_list::event,
-    ] {
+    ]
+    .into_iter()
+    .chain((next_lane >= 19).then_some(relro::event))
+    {
         let at = position(&lane, next_lane, name, None);
         let mut report = words::<10>(&lane[at], name, "service_before_hex").unwrap();
         report[1] = next_lane;

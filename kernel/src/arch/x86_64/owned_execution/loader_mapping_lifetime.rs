@@ -832,5 +832,5 @@ pub(in crate::arch::x86_64) use anonymous::{
     loader_anonymous_base, loader_anonymous_context, loader_anonymous_observation,
     loader_anonymous_terminal_observation, loader_fs_observation, loader_head_observation,
     loader_readonly_observation, loader_registration_observation, loader_word_observation,
-    private_byte_count, readonly_sample,
+    readonly_sample, readonly_target,
 };

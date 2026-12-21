@@ -26,6 +26,15 @@ use crate::memory::physical::{
 #[cfg(any(test, feature = "linux_loader_entry_test"))]
 pub(super) mod pdpt_graft;
 
+#[cfg(any(
+    test,
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    )
+))]
+mod caller_readonly;
+
 /// Independently live privileged access for retained page-table owners.
 /// Construction and mutation require an inactive root; bounded live-copy
 /// preflight additionally permits read-only access to retained active tables.
@@ -102,6 +111,14 @@ pub(super) struct staged_mapping {
     stage: stage,
     tables_cleared: bool,
     hardware_used: bool,
+    #[cfg(any(
+        test,
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
+    caller_readonly: Option<caller_readonly::reduction>,
 }
 
 /// Checked geometry borrowed from a live owner, still not a dereference grant.
@@ -162,6 +179,14 @@ impl staged_mapping {
             stage: stage::empty,
             tables_cleared: false,
             hardware_used: false,
+            #[cfg(any(
+                test,
+                all(
+                    feature = "linux_loader_entry_test",
+                    not(feature = "source_mapping_execute_test")
+                )
+            ))]
+            caller_readonly: None,
         }
     }
 
@@ -319,48 +344,14 @@ impl staged_mapping {
                 .base
                 .checked_add(span.region_offset)
                 .ok_or(user_copy_error::owner_unavailable)?;
-            let indexes = paging::indexes(span.virtual_address);
-            let mut path = [0; 4];
-            for (depth, (level, prefix, entry_index)) in [
-                (table_level::root, 0, indexes.pml4),
-                (
-                    table_level::directory_pointer,
-                    span.virtual_address >> 39,
-                    indexes.directory_pointer,
-                ),
-                (
-                    table_level::directory,
-                    span.virtual_address >> 30,
-                    indexes.directory,
-                ),
-                (table_level::leaf, span.virtual_address >> 21, indexes.table),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let table_index = self
-                    .plan
-                    .tables()
-                    .iter()
-                    .position(|node| node.level() == level && node.prefix() == prefix)
-                    .ok_or(user_copy_error::translation_mismatch)?;
-                let table = self
-                    .table_address(table_index)
-                    .map_err(|_| user_copy_error::owner_unavailable)?;
-                let expected = self
-                    .expected_entry(table_index, entry_index)
-                    .map_err(|_| user_copy_error::owner_unavailable)?;
-                // SAFETY: This address is derived from our retained table
-                // lease, not from the actual (possibly corrupt) parent entry.
-                let actual = unsafe { memory.read_entry(table, entry_index) }
-                    .ok_or(user_copy_error::access_unavailable)?;
-                if expected & present == 0
-                    || actual & !self.permitted_runtime_bits(table_index, expected) != expected
-                {
-                    return Err(user_copy_error::translation_mismatch);
-                }
-                path[depth] = actual;
-            }
+            // SAFETY: All leases and the authenticated root stay retained.
+            let path = unsafe { self.verified_user_path(memory, span.virtual_address) }.map_err(
+                |error| match error {
+                    mapping_error::read_failed => user_copy_error::access_unavailable,
+                    mapping_error::entry_mismatch => user_copy_error::translation_mismatch,
+                    _ => user_copy_error::owner_unavailable,
+                },
+            )?;
             let permissions = paging::effective_permissions_from_path(&path);
             if !permissions.present
                 || !permissions.user
@@ -375,7 +366,66 @@ impl staged_mapping {
         Ok(result)
     }
 
+    // Resolve every address from retained descriptors, never from an observed
+    // parent. The caller keeps the root and all table leases live and stable.
+    #[cfg(any(
+        test,
+        feature = "application_profile_test",
+        feature = "owned_source_test"
+    ))]
+    unsafe fn verified_user_path(
+        &self,
+        memory: &mut impl mapping_memory,
+        address: u64,
+    ) -> Result<[u64; 4], mapping_error> {
+        let indexes = paging::indexes(address);
+        let mut path = [0; 4];
+        for (depth, (level, prefix, entry_index)) in [
+            (table_level::root, 0, indexes.pml4),
+            (
+                table_level::directory_pointer,
+                address >> 39,
+                indexes.directory_pointer,
+            ),
+            (table_level::directory, address >> 30, indexes.directory),
+            (table_level::leaf, address >> 21, indexes.table),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let table_index = self
+                .plan
+                .tables()
+                .iter()
+                .position(|node| node.level() == level && node.prefix() == prefix)
+                .ok_or(mapping_error::entry_mismatch)?;
+            let table = self.table_address(table_index)?;
+            let expected = self.expected_entry(table_index, entry_index)?;
+            // SAFETY: This address is derived from our retained table
+            // lease, not from the actual (possibly corrupt) parent entry.
+            let actual = unsafe { memory.read_entry(table, entry_index) }
+                .ok_or(mapping_error::read_failed)?;
+            if expected & present == 0
+                || actual & !self.permitted_runtime_bits(table_index, expected) != expected
+            {
+                return Err(mapping_error::entry_mismatch);
+            }
+            path[depth] = actual;
+        }
+        Ok(path)
+    }
+
     pub(super) fn is_ready(&self) -> bool {
+        #[cfg(any(
+            test,
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
+        if self.caller_readonly.is_some_and(|state| state.uncertain) {
+            return false;
+        }
         self.stage == stage::ready
     }
 
@@ -536,6 +586,16 @@ impl staged_mapping {
         memory: &mut impl mapping_memory,
     ) -> Result<(), mapping_error> {
         self.require_inactive(memory)?;
+        #[cfg(any(
+            test,
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
+        if self.caller_readonly.is_some() {
+            return Err(mapping_error::not_ready);
+        }
         self.check_bindings(allocator)?;
         self.stage = stage::withdrawing;
         if !self.tables_cleared {
@@ -788,7 +848,20 @@ impl staged_mapping {
                     .ok_or(mapping_error::invalid_lease)?;
                 let flags =
                     paging::leaf_flags(region.permissions()).ok_or(mapping_error::invalid_plan)?;
-                return Ok(physical | flags | ownership_marker);
+                let planned = physical | flags | ownership_marker;
+                #[cfg(any(
+                    test,
+                    all(
+                        feature = "linux_loader_entry_test",
+                        not(feature = "source_mapping_execute_test")
+                    )
+                ))]
+                if let Some(state) = self.caller_readonly
+                    && state.base == address
+                {
+                    return state.expected(planned);
+                }
+                return Ok(planned);
             }
         }
         Ok(0)
@@ -809,12 +882,15 @@ impl staged_mapping {
         let leaf = self
             .complete_table_descriptor(table_index)
             .is_some_and(|(level, _)| level == table_level::leaf);
-        accessed
+        // Historical A/D bits retained by a permission reduction are required
+        // in the exact entry. Only additional hardware bits can be masked.
+        (accessed
             | if leaf && expected & writable != 0 {
                 dirty
             } else {
                 0
-            }
+            })
+            & !expected
     }
 }
 
@@ -866,6 +942,8 @@ unsafe fn release_slot(
 #[cfg(test)]
 mod tests {
     extern crate std;
+
+    mod caller_readonly_tests;
 
     use super::super::mapping_plan::{
         mapping_budget, mapping_request, reserved_request, table_frame_capacity,

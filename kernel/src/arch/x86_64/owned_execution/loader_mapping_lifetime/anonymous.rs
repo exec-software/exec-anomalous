@@ -19,11 +19,12 @@ const fs_window_bytes: u64 = 24;
 const word_sequence: u64 = anonymous_sequence + 2;
 const head_sequence: u64 = word_sequence + 1;
 const protection_sequence: u64 = head_sequence + 2;
-const retirement_sequence: u64 = protection_sequence + 1;
+const executable_sequence: u64 = protection_sequence + 1;
+const retirement_sequence: u64 = executable_sequence + 1;
 
 mod readonly;
 pub(in crate::arch::x86_64) use readonly::{
-    loader_readonly_observation, private_byte_count, readonly_sample,
+    loader_readonly_observation, readonly_sample, readonly_target,
 };
 const retirement_word_bytes: usize = 4;
 const retirement_head_bytes: usize = 24;
