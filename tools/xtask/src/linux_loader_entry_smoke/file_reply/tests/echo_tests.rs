@@ -6,6 +6,23 @@ use zero::words;
 const scenario: u64 = 21;
 const output: u64 = 0x7fff_0000_fa90;
 
+fn verify_first(
+    transcript: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+) -> Result<run_evidence, String> {
+    verify_for(
+        transcript,
+        plan,
+        source,
+        file,
+        faults,
+        program_profile::echo,
+        scenario..scenario + 1,
+    )
+}
+
 fn fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
@@ -124,7 +141,7 @@ fn fixture() -> (
 fn echo_requires_the_standalone_profile_and_a_held_getrandom() {
     let (rows, plan, source, file) = fixture();
     let verify =
-        |rows: &[structured_record]| verify_echo(&transcript(rows), &plan, &source, &file, faults);
+        |rows: &[structured_record]| verify_first(&transcript(rows), &plan, &source, &file);
     assert_eq!(rows.len(), 84);
     verify(&rows).unwrap();
     assert!(super::verify(&transcript(&rows), &plan, &source, &file, faults).is_err());
@@ -178,7 +195,7 @@ fn echo_rejects_coordinated_register_and_suspended_frame_edits() {
         if !key.is_empty() {
             number(&mut bad[at], key, frame[index]);
         }
-        let error = verify_echo(&transcript(&bad), &plan, &source, &file, faults)
+        let error = verify_first(&transcript(&bad), &plan, &source, &file)
             .err()
             .unwrap();
         assert!(
@@ -186,4 +203,118 @@ fn echo_rejects_coordinated_register_and_suspended_frame_edits() {
             "{key}: {error}"
         );
     }
+}
+
+fn clock_fixture() -> (
+    Vec<structured_record>,
+    [u64; plan_word_count],
+    Vec<u8>,
+    Vec<u8>,
+) {
+    let (mut rows, plan, source, file) = fixture();
+    let mut second = rseq_tests::extend_lane(&rows, 22, 27, 4, 43);
+    for row in &mut second {
+        let name = event(row).unwrap().to_string();
+        if name == stack_limit::event {
+            let mut report = words::<10>(row, &name, "service_before_hex").unwrap();
+            report[1] = 22;
+            string(row, "service_before_hex", &word_hex(&report));
+        }
+        for (key, value) in row.iter_mut() {
+            if key.ends_with("correlation_hex")
+                && let json_scalar::string(text) = value
+            {
+                text.replace_range(..16, &word_hex(&[2]));
+            }
+        }
+    }
+    let at = position(&second, 22, events[9], Some(26));
+    let mut end = Vec::new();
+    operation(&mut end, 22, 26, 318, [0; 6], (-38i64) as u64, true, None);
+    end[0] = second[at].clone();
+    flag(&mut end[0], "returned_to_caller", true);
+    let mut frame = reply_frame(&second[at + 1], "frame_before_hex").unwrap();
+    string(&mut end[1], "frame_before_hex", &frame_hex(&frame));
+    frame[0] = (-38i64) as u64;
+    string(&mut end[1], "frame_after_hex", &frame_hex(&frame));
+    string(&mut end[1], "correlation_hex", &word_hex(&[2, 0, 51, 52]));
+    operation(
+        &mut end,
+        22,
+        27,
+        228,
+        [1, 0x7fff_0000_fba0, 1, 0x1_001a_7e80, 0, 0],
+        (-38i64) as u64,
+        false,
+        None,
+    );
+    for (key, value) in [
+        ("fs_base", tls::fs_base),
+        ("syscall_instruction", 0x1_000e_ca7d),
+        ("instruction_pointer", 0x1_000e_ca7f),
+        ("rcx", 0x1_000e_ca7f),
+        ("stack_pointer", 0x7fff_0000_fb98),
+    ] {
+        number(&mut end[2], key, value);
+    }
+    for (slot, value) in [
+        (0, 228),
+        (1, 0x7fff_0000_fba0),
+        (2, 0x1_000e_ca7f),
+        (5, 0x7fff_0000_fba0),
+        (6, 1),
+        (17, 0x1_000e_ca7f),
+        (20, 0x7fff_0000_fb98),
+    ] {
+        frame[slot] = value;
+    }
+    for key in ["frame_before_hex", "frame_after_hex"] {
+        string(&mut end[3], key, &frame_hex(&frame));
+    }
+    second.splice(at..at + 2, end);
+    rows.extend(second);
+    (rows, plan, source, file)
+}
+
+#[test]
+fn echo_requires_a_committed_unavailable_result_before_the_monotonic_clock() {
+    let (rows, plan, source, file) = clock_fixture();
+    let verify =
+        |rows: &[structured_record]| verify_echo(&transcript(rows), &plan, &source, &file, faults);
+    assert_eq!(rows.len(), 162);
+    verify(&rows).unwrap();
+    assert!(verify(&rows[..84]).is_err());
+    let at = position(&rows, 22, events[9], Some(26));
+    for result in [0, 8, 0xffff_ffda, (-11i64) as u64] {
+        let mut changed = rows.clone();
+        number(&mut changed[at], "result_bits", result);
+        number(&mut changed[at + 1], "result_bits", result);
+        let mut frame = reply_frame(&changed[at + 1], "frame_after_hex").unwrap();
+        frame[0] = result;
+        string(&mut changed[at + 1], "frame_after_hex", &frame_hex(&frame));
+        assert!(verify(&changed).err().unwrap().contains("unavailable"));
+    }
+    let mut changed = rows.clone();
+    number(&mut changed[at + 1], "copy_bytes", 8);
+    assert!(verify(&changed).err().unwrap().contains("copy_bytes"));
+    let mut changed = rows.clone();
+    string(
+        &mut changed[at + 1],
+        "correlation_hex",
+        &word_hex(&[1, 0, 51, 52]),
+    );
+    assert!(
+        verify(&changed)
+            .err()
+            .unwrap()
+            .contains("scheduler lifetime")
+    );
+    let mut changed = rows.clone();
+    number(&mut changed[at + 2], "arg0", 0);
+    let mut frame = reply_frame(&changed[at + 3], "frame_before_hex").unwrap();
+    frame[6] = 0;
+    for key in ["frame_before_hex", "frame_after_hex"] {
+        string(&mut changed[at + 3], key, &frame_hex(&frame));
+    }
+    assert!(verify(&changed).err().unwrap().contains("observed libc"));
 }
