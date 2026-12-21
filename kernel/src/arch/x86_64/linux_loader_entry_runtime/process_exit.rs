@@ -14,9 +14,11 @@ pub(super) struct receipt {
 
 impl receipt {
     pub(super) fn capture(state: &runtime, value: scheduler_frame) -> Self {
-        let index = stack_output::sequence as usize;
+        let index = state.last_committed as usize;
         if state.process_exit.is_some()
-            || !state.stack_output_successor()
+            || !expects_process_exit(state.scenario)
+            || !state.registration_terminal_allowed()
+            || state.sequence != state.last_committed + 1
             || state.boundaries[index].arguments[0] != value.source_index
             || value.register_10 != 0
             || !state.copy.is_clear()
@@ -41,10 +43,16 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     let Some(exit) = &state.process_exit else {
         return;
     };
-    let index = stack_output::sequence as usize;
+    let index = state.last_committed as usize;
     if exit.sequence != state.raw_calls
-        || state.caller_returns != stack_output::sequence
-        || state.last_committed != stack_output::sequence
+        || state.caller_returns != state.last_committed
+        || state.last_committed + 1 != exit.sequence
+        || exit.sequence
+            != if echo_profile {
+                stdout::sequence + 3
+            } else {
+                stack_output::sequence + 1
+            }
         || exit.status != state.boundaries[index].result_bits
         || exit.correlation != state.reply_correlations[index]
         || state.terminal_frames != [state.reply_frames[index][0]; 2]
