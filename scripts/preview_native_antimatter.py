@@ -12,6 +12,7 @@ With --stream, see the reply as it arrives and press Esc to stop it.
 With --session, also use Ctrl+N to create a chat and F3 to rename one.
 With --history, use F7 and F8 to move between 25 independent pages.
 With --threads, use F9 to continue a local chat on a fresh page.
+Use --self-test --replay --receipt FILE to repeat two fixed turns without a model.
 """
 
 import argparse
@@ -478,6 +479,8 @@ class session:
         self.provider = None
         self.preview_updates = 0
         self.evidence = evidence
+        self.replay = None
+        self.refused_saves = []
 
     def command(self, action, **arguments):
         self.monitor.write(json.dumps({"execute": action, "arguments": arguments}).encode() + b"\n")
@@ -502,12 +505,17 @@ class session:
         for start in range(0, len(body), 64):
             self.bridge.sendall(body[start:start + 64])
             time.sleep(0.0005)
+        if self.replay is not None:
+            self.replay_body = body
         return started
 
-    def receive(self, method):
+    def receive(self, method, *, expect_refusal=False):
         header = exact(self.bridge, 24)
         magic, version, size, status, length, number = struct.unpack("<8sHHHHQ", header)
         expected = {open_session: 4, renew_session: 4, close_session: 5}.get(method, 0)
+        if expect_refusal:
+            require(self.replay is not None and method == save, "Unexpected refusal test.")
+            expected = 3
         moving = method == self.keyboard_method and method in page_methods and status in page_steps
         continuing = method == self.keyboard_method == thread_chat and status == thread_continued
         if moving or continuing:
@@ -522,6 +530,7 @@ class session:
             self.continued = False
             return None
         reply = exact(self.bridge, length)
+        state = None
         if reply and self.keyboard_method in page_methods:
             result = guest_reply(reply)
             state = result["result"]
@@ -558,6 +567,8 @@ class session:
             self.page_digests[target] = digest
             self.page = target
         self.continued = continuing
+        if self.replay is not None and method not in (open_session, renew_session, close_session):
+            self.replay.record(number, method, status, self.page, self.replay_body, reply, state)
         return reply
 
     def exchange(self, method, body=b""):
@@ -825,6 +836,8 @@ class session:
             require(page and self.page == target, "History navigation failed.")
             expected = guest_reply(page)
             self.test_moves.append((requests.pop()[0], target))
+            if self.replay is not None and history:
+                self.replay.frame(target, self.frame()[0])
             return page
 
         if history:
@@ -832,6 +845,14 @@ class session:
             # recover the exact contents of every page in the exercise.
             for target in (1, 2, 1, 0):
                 move("f8" if target > self.page else "f7", target)
+            if self.replay is not None:
+                # Test failed writes only on the synthetic cold disk. The whole
+                # logical volume must remain unchanged, including both slots.
+                require(self.reserve_input(), "Missing replay refusal allowance.")
+                for body in self.replay.invalid_updates:
+                    self.send(save, body)
+                    self.receive(save, expect_refusal=True)
+                    self.refused_saves.append(self.request_id)
             require(self.page_digests == history and self.exchange(load) == reply,
                     "A history page changed across cold reopen.")
             return reply, requests
@@ -873,6 +894,8 @@ class session:
                     requests.append((self.request_id, assistant_stream))
                     expected = guest_reply(saved)
                     last = expected["result"]["threads"][0]["messages"][-1]
+                    if self.replay is not None:
+                        require(self.preview_updates == 2, "Fixed turn did not stream both segments.")
                     require(self.preview_updates and last["role"] == "assistant"
                             and "paris" in last["content"].lower(), "Unexpected model answer.")
                     return saved
@@ -883,6 +906,8 @@ class session:
                 home = commit(arm(), keys_for(follow_up), "welcome", follow_up)
                 move("f8", 1)
                 manage(arm())
+                if self.replay is not None:
+                    manage(arm(), "travel")
                 other = commit(arm(), "f2 w o r k", "anomalous-chat-1", "work")
                 require(move("f7", 0) == home, "Source changed before continuation.")
                 arm()
@@ -1004,8 +1029,10 @@ class session:
         return saved, requests
 
 
-def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft, renewals=0, moves=(),
-                    continuations=()):
+def verify_shutdown(log, seeded, edits, guest, frame):
+    keyboard_method, renewals = guest.keyboard_method, guest.renewals
+    moves, continuations = guest.test_moves, guest.test_continuations
+    refused_saves = guest.refused_saves
     rows = [json.loads(line) for line in log.read_bytes().splitlines()
             if line.startswith(b'{"schema":1,"event":"kernel.native_setup_bridge_test.')]
     end = rows[-1] if rows else {}
@@ -1038,9 +1065,16 @@ def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft, renewals=
                 and refusals[0]["method"] == assistant_stream and refusals[0]["reply_status"] == 3
                 and refusals[0]["program_tasks"] == refusals[0]["reply_publications"] == 0,
                 "Cancellation launched a task or published a reply.")
+    if refused_saves:
+        refused = [r for r in rows if r["event"].endswith(".passed") and r["reply_status"] == 3]
+        require([r["request_id"] for r in refused] == refused_saves and all(
+            r["method"] == save and r["program_tasks"] == 2 and r["reply_publications"] == 0
+            and r["sector_writes"] == r["sector_flushes"] == 0 for r in refused),
+            "A refused update had unexpected effects.")
+    attempts = saves + len(refused_saves)
     require(end.get("event") == "kernel.native_setup_bridge_test.session_end"
-            and end["conversation_requests"] == loads and end["save_requests"] == saves + int(cancelled)
-            and end["program_tasks"] == 2 * loads + 4 * saves
+            and end["conversation_requests"] == loads and end["save_requests"] == attempts + int(cancelled)
+            and end["program_tasks"] == 2 * (loads + len(refused_saves)) + 4 * saves
             and end["termination"] == "closed" and end["resources_restored"]
             and end["authority_revoked"] and end["commits"] == saves
             and end["sector_writes"] == 129 * (saves - secondary) + 33 * secondary and end["sector_flushes"] == 2 * saves,
@@ -1064,16 +1098,19 @@ def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft, renewals=
         handles = [value for row in grants for key, value in row.items() if key.endswith("_handle")]
         require(len(renewed) == renewals and all(
             r["request_id"] == r["frames"] + 1 and r["frame_limit"] == frame_limit for r in renewed)
-            and len(grants) == loads + saves and len(set(handles)) == 4 * len(grants),
+            and len(grants) == loads + attempts and len(set(handles)) == 4 * len(grants),
             "Renewal or grant accounting differed.")
-        require(end["frames"] == loads + saves + 1 + int(cancelled) + renewals
+        require(end["frames"] == loads + attempts + 1 + int(cancelled) + renewals
                 and [(row["request_id"], row["method"]) for row in accepted] == edits
                 and candidate_ids == [row["request_id"] for row in committed] == expected_ids,
                 "Guest edit requests, candidate reads or commits differed.")
-    return {key: end[key] for key in (
+    terminal = {key: end[key] for key in (
         "program_tasks", "commits", "sector_writes", "sector_flushes",
         "authority_revoked", "resources_restored", "termination",
     )}
+    if guest.replay is not None:
+        guest.replay.finish_boot(rows, terminal, frame)
+    return terminal
 
 
 def stop(process):
@@ -1138,6 +1175,8 @@ def run(args, work, volume, pristine, evidence=None, previous=None, *, cancel_st
         if getattr(args, "threads", False):
             guest.keyboard_method = thread_chat
             guest.provider = args.provider
+            if getattr(args, "replay", False):
+                guest.replay = args.provider
         elif getattr(args, "session", False) or getattr(args, "history", False):
             guest.keyboard_method = history_chat if getattr(args, "history", False) else manage_chat
             guest.provider = args.provider
@@ -1164,8 +1203,7 @@ def run(args, work, volume, pristine, evidence=None, previous=None, *, cancel_st
             reply, edits = guest.edit_test(reply)
         frame = guest.navigate() if pristine and guest.keyboard_method not in model_methods else guest.frame()
         guest.close(process)
-        terminal = verify_shutdown(work / "boot.log", pristine, edits, guest.keyboard_method,
-                                   guest.renewals, guest.test_moves, guest.test_continuations)
+        terminal = verify_shutdown(work / "boot.log", pristine, edits, guest, frame[0])
         if evidence is not None:
             evidence["boots"].append(terminal)
             if not pristine:
@@ -1187,6 +1225,10 @@ def write_receipt(path, work, kvm, evidence, disk):
         "native": {"boots": evidence["boots"], "logical_disk_sha256": sha256(disk).hexdigest()},
         "round_trip_ns": evidence["elapsed_ns"],
     }
+    publish(path, receipt)
+
+
+def publish(path, receipt):
     with path.open("x", encoding="utf-8") as stream:
         json.dump(receipt, stream, indent=2, sort_keys=True)
         stream.write("\n")
@@ -1218,6 +1260,8 @@ def main():
                           help="include session controls and switch independent history pages with F7 and F8")
     keyboard.add_argument("--threads", action="store_true",
                           help="include history controls and continue a chat on a fresh page with F9")
+    keyboard.add_argument("--replay", action="store_true",
+                          help="replay two fixed turns on a disposable disk with --self-test --receipt FILE")
     parser.add_argument("--runtime", type=Path, metavar="DIR", help="pinned llama-server runtime")
     parser.add_argument("--model", type=Path, metavar="FILE", help="pinned Qwen3-0.6B Q8_0 GGUF")
     parser.add_argument("--receipt", type=Path, metavar="FILE",
@@ -1226,12 +1270,18 @@ def main():
     inference = args.inference or args.stream or args.session or args.history or args.threads
     if inference != bool(args.runtime) or inference != bool(args.model):
         parser.error("supply --runtime and --model together with --inference, --stream, --session, --history or --threads")
+    if args.replay:
+        if not args.self_test or not args.receipt:
+            parser.error("--replay requires --self-test and --receipt FILE")
+        from antimatter_replay import replay
+        args.threads = True
+        args.provider = replay()
     if args.receipt and (args.edit or args.chat or inference):
-        parser.error("--receipt is for the read-only comparison only")
+        parser.error("--receipt requires the reader self-test or --replay")
     if args.receipt and not args.self_test:
         parser.error("--receipt requires --self-test")
     evidence = ({"exchanges": [], "frames": {}, "boots": [], "elapsed_ns": []}
-                if args.receipt else None)
+                if args.receipt and not args.replay else None)
     if not args.fixtures:
         parser.error("supply --fixtures DIR or set ANOMALOUS_NATIVE_RENDERER_BASELINE_FIXTURES")
     os.umask(0o077)
@@ -1263,6 +1313,12 @@ def main():
             if args.self_test:
                 require(run(args, work, volume, False, evidence, history=history) == first and volume.read() == after,
                         "Cold reopening changed the reply, the first frame or the disk.")
+                if args.replay:
+                    receipt = args.provider.receipt((work / "boot.img").read_bytes(),
+                                                    {k: v[2] for k, v in packages.items()}, args.kvm, after)
+                    publish(args.receipt, receipt)
+                    print("Passed fixed turns, continuation, two refused saves and exact three-page cold reopen.")
+                    return
                 if args.receipt:
                     write_receipt(args.receipt, work, args.kvm, evidence, after)
                 if args.threads:
