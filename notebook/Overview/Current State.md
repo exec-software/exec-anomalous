@@ -125,15 +125,26 @@ saved draft. This standalone check runs on Linux.
 [ADR 0188](../../docs/adr/0188-qualify-freestanding-antimatter-conversation-loading.md) ·
 [Qualification log](../Development/2026-12-20%20Freestanding%20Antimatter%20Conversation%20Loading%20Log.md)
 
-The five-method proof image now serves setup, appearance, desktop,
+The five-method proof image serves setup, appearance, desktop,
 sidebar and conversation reads in one version-3 session. The unmodified
 Linux WebView displayed both pinned chats and a draft even when the
 Linux profile started without any chats. The guest reads one pinned
 snapshot. Linux still handles the window and temporary saves. Adding a
 second chat to a full reply grew the next response to 2,287 bytes.
-Resolve that read limit before enabling durable conversation writes.
+That boundary motivated the version-4 read and save checks.
 [ADR 0189](../../docs/adr/0189-qualify-native-antimatter-conversation-loading.md) ·
 [Qualification log](../Development/2026-12-20%20Native%20Antimatter%20Conversation%20Loading%20Log.md)
+
+In the version-4 proof, Anomalous also saves conversation changes.
+The stock WebView switched between two pinned chats. A fresh window,
+guest and temporary Linux profile recovered the last selection and
+its draft from the same private disk. Native Rust reconciles the
+update, then the profile-60 NIL reader checks the result before the
+controller commits it. The 3,072-byte reply budget leaves 3,051 bytes
+for state. The Linux window host, workspace access, inference and
+the full Matrix save handler remain outside the native proof.
+[ADR 0190](../../docs/adr/0190-qualify-native-antimatter-conversation-persistence.md) ·
+[Qualification log](../Development/2026-12-20%20Native%20Antimatter%20Conversation%20Persistence%20Log.md)
 
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both

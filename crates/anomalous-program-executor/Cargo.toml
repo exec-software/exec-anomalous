@@ -25,6 +25,10 @@ native_conversation_preferences = [
     "anomalous-program-flow/native_conversation_preferences",
     "anomalous-program-manifest/native_conversation_preferences",
 ]
+native_renderer_persistence = [
+    "native_conversation_preferences",
+    "anomalous-native-runtime/native_renderer_persistence",
+]
 
 [[example]]
 name = "program_conformance_probe"

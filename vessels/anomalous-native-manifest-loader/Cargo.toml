@@ -39,3 +39,8 @@ native_renderer_conversation = [
     "anomalous-program-executor/native_conversation_preferences",
     "anomalous-program-flow/native_conversation_preferences",
 ]
+native_renderer_persistence = [
+    "native_renderer_conversation",
+    "anomalous-native-runtime/native_renderer_persistence",
+    "anomalous-program-executor/native_renderer_persistence",
+]

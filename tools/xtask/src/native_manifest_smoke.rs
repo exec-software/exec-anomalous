@@ -383,7 +383,8 @@ pub(super) fn selected(features: &[&str]) -> bool {
         || features.contains(&native_setup_bridge_smoke::preferences::feature)
         || features.contains(&native_setup_bridge_smoke::desktop::feature)
         || features.contains(&native_setup_bridge_smoke::sidebar::feature)
-        || features.contains(&native_setup_bridge_smoke::conversation::feature))
+        || features.contains(&native_setup_bridge_smoke::conversation::feature)
+        || features.contains(&native_setup_bridge_smoke::persistence::feature))
         && !features.iter().any(|value| {
             matches!(
                 *value,

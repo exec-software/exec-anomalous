@@ -16,15 +16,31 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Native Antimatter conversation persistence (2026-12-20)
+
+The opt-in version-4 guest now serves five startup reads and saves
+conversation changes from the unmodified Linux WebView. A native Rust
+provider reconciles the update. The admitted profile-60 NIL reader
+must return the result within 3,072 bytes before the controller writes
+the private disk. Cold boots recovered the selected conversation and
+draft with an empty Linux profile on both TCG and KVM.
+
+The guest accepts up to 3,051 bytes of canonical state, subject to
+reader limits. The Matrix save handler, the window host, workspaces
+and inference remain separate work. The proof uses synthetic data
+on an unencrypted disk with a single writer.
+[ADR 0190](../adr/0190-qualify-native-antimatter-conversation-persistence.md) ·
+[Qualification log](../../notebook/Development/2026-12-20%20Native%20Antimatter%20Conversation%20Persistence%20Log.md)
+
 ## Native Antimatter conversation loading (2026-12-20)
 
 The opt-in five-method guest now supplies all five startup reads to the
 stock WebView. In a version-3 session, method 5 runs profile 60 against
 one immutable conversation snapshot. Replies up to 2,048 bytes matched
-the Linux release on TCG and KVM. Refused reads publish no data. Linux
-still hosts the window and saves to a temporary profile. A second chat
-can grow a valid document beyond the current response limit. Native
-saving needs a way to reopen every state it accepts.
+the Linux release on TCG and KVM. Refused reads publish no data.
+In this earlier image Linux hosts the window and saves to a temporary
+profile. Adding a second chat exposed the need for a larger reply
+budget in version 4.
 [ADR 0189](../adr/0189-qualify-native-antimatter-conversation-loading.md) ·
 [Qualification log](../../notebook/Development/2026-12-20%20Native%20Antimatter%20Conversation%20Loading%20Log.md)
 

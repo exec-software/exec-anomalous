@@ -36,23 +36,30 @@ pub(super) fn read(
         route::sidebar => service::sidebar_state_read,
         #[cfg(feature = "native_renderer_conversation_test")]
         route::conversation => service::conversation_state_read,
+        #[cfg(feature = "native_renderer_persistence_test")]
+        route::save => service::conversation_update,
         _ => return Err(program_status::invalid),
     };
     authorize(state, frame, required)?;
     let scope = &mut state.completion;
+    let allowed = scope.route == requested;
+    #[cfg(feature = "native_renderer_persistence_test")]
+    let allowed = match (scope.route, requested) {
+        (route::save, route::conversation) => scope.seen.proposal.attempts == 0,
+        (route::save, route::save) => scope.seen.conversation.complete() && scope.proposal_len != 0,
+        _ => allowed,
+    };
     let seen = match requested {
         route::desktop => &mut scope.seen.desktop,
         #[cfg(feature = "native_renderer_sidebar_test")]
         route::sidebar => &mut scope.seen.sidebar,
         #[cfg(feature = "native_renderer_conversation_test")]
         route::conversation => &mut scope.seen.conversation,
+        #[cfg(feature = "native_renderer_persistence_test")]
+        route::save => &mut scope.seen.proposal,
         _ => return Err(program_status::invalid),
     };
-    if scope.route != requested
-        || frame.counter != 1
-        || frame.data != transfer_bytes as u64
-        || seen.attempts != 1
-    {
+    if !allowed || frame.counter != 1 || frame.data != transfer_bytes as u64 || seen.attempts != 1 {
         return Err(program_status::invalid);
     }
     if frame.source_index != scope.sector_page {
@@ -81,6 +88,27 @@ pub(super) fn read(
         route::desktop => linux_loader_source::desktop_snapshot(scratch),
         #[cfg(feature = "native_renderer_sidebar_test")]
         route::sidebar => linux_loader_source::sidebar_snapshot(scratch),
+        #[cfg(feature = "native_renderer_persistence_test")]
+        route::save => {
+            let length = core::mem::take(&mut scope.proposal_len);
+            scratch[..length].copy_from_slice(&scope.body[..length]);
+            scrub(&mut scope.body[..length]);
+            Ok(Some(length))
+        }
+        #[cfg(feature = "native_renderer_persistence_test")]
+        route::conversation if scope.format == reply_format::persistent => {
+            // SAFETY: The only BSP has suspended the controller. The live,
+            // authenticated task holds its sole device borrow until close.
+            let disk = unsafe { scope.device.as_mut() }.ok_or(program_status::closed)?;
+            let before = disk.counters().sectors_read;
+            let saved = super::super::super::super::native_conversation_store::load(disk, scratch)
+                .unwrap_or_else(|_| fail("conversation_recovery"));
+            scope.seen.volume_reads = disk.counters().sectors_read - before;
+            match saved {
+                Some(length) => Ok(Some(length)),
+                None => linux_loader_source::conversation_snapshot(scratch),
+            }
+        }
         #[cfg(feature = "native_renderer_conversation_test")]
         route::conversation => linux_loader_source::conversation_snapshot(scratch),
         _ => return Err(program_status::invalid),

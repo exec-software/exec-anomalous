@@ -150,6 +150,46 @@ fn conversation_limits_and_provider_are_checked_before_the_first_instruction() {
     });
 }
 
+#[cfg(feature = "native_renderer_persistence")]
+#[test]
+fn persistence_rejects_an_unrelated_edition_before_access() {
+    struct no_access;
+    impl preference_state_provider for no_access {
+        fn read(
+            &mut self,
+            _: preference_state_request,
+            _: &mut [u8],
+        ) -> Result<Option<usize>, service_error> {
+            panic!("provider reached before profile check")
+        }
+    }
+
+    on_stack(|| {
+        let edition = source("PUSH_CONST 7\nCONSOLE_WRITE\nPUSH_CONST 0\nRET", "");
+        let mut image = vec![0; maximum_image_bytes];
+        let mut validation = Box::new(validation_workspace::new());
+        let size = encode(edition.as_bytes(), &mut image, &mut validation).unwrap();
+        let admitted = admit(&image[..size], authority::console_write, &mut validation).unwrap();
+        let mut sink = recorder::default();
+        let mut workspace = Box::new(execution_workspace::new());
+        let result = execute_with_persistence_state(
+            &admitted,
+            limits {
+                instructions: 4096,
+                output_bytes: 3072,
+                ..limits::default()
+            },
+            &mut workspace,
+            &mut sink,
+            &mut no_access,
+        );
+        assert_eq!(result.outcome, Err(error::authority));
+        assert_eq!(result.statistics, statistics::default());
+        assert_eq!(sink.requests, 0);
+        cleared(&workspace);
+    });
+}
+
 #[cfg(not(target_os = "none"))]
 #[test]
 fn conversation_snapshot_distinguishes_absence_empty_and_invalid_provider_data() {

@@ -25,6 +25,9 @@ mod conversation;
 #[cfg(feature = "native_renderer_desktop_test")]
 #[path = "native_renderer_desktop.rs"]
 mod desktop;
+#[cfg(feature = "native_renderer_persistence_test")]
+#[path = "native_renderer_persistence.rs"]
+mod persistence;
 #[cfg(feature = "native_renderer_sidebar_test")]
 #[path = "native_renderer_sidebar.rs"]
 mod sidebar;
@@ -39,7 +42,12 @@ const reply_capacity: usize = maximum_body_bytes;
     not(feature = "native_renderer_sidebar_test")
 ))]
 const reply_capacity: usize = renderer_bridge::maximum_wide_body_bytes;
-#[cfg(feature = "native_renderer_sidebar_test")]
+#[cfg(feature = "native_renderer_persistence_test")]
+const reply_capacity: usize = renderer_bridge::maximum_persistence_body_bytes;
+#[cfg(all(
+    feature = "native_renderer_sidebar_test",
+    not(feature = "native_renderer_persistence_test")
+))]
 const reply_capacity: usize = renderer_bridge::maximum_extended_body_bytes;
 const _: () = assert!(
     console_scratch_offset + reply_capacity <= paging::page_size as usize
@@ -92,6 +100,8 @@ enum route {
     sidebar,
     #[cfg(feature = "native_renderer_conversation_test")]
     conversation,
+    #[cfg(feature = "native_renderer_persistence_test")]
+    save,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -100,6 +110,8 @@ enum reply_format {
     wide,
     #[cfg(feature = "native_renderer_sidebar_test")]
     extended,
+    #[cfg(feature = "native_renderer_persistence_test")]
+    persistent,
 }
 
 impl reply_format {
@@ -114,13 +126,40 @@ impl reply_format {
             }
             #[cfg(feature = "native_renderer_conversation_test")]
             (route::conversation, Self::extended) => renderer_bridge::maximum_extended_body_bytes,
+            #[cfg(feature = "native_renderer_persistence_test")]
+            (route::conversation | route::save, Self::persistent) => reply_capacity,
+            #[cfg(feature = "native_renderer_persistence_test")]
+            (route::desktop | route::sidebar, Self::persistent) => {
+                renderer_bridge::maximum_extended_body_bytes
+            }
             #[cfg(feature = "native_renderer_preferences_test")]
             _ => renderer_bridge::maximum_wide_body_bytes,
         }
     }
 }
 
+impl route {
+    fn uses_device(self, _format: reply_format) -> bool {
+        #[cfg(feature = "native_renderer_persistence_test")]
+        if _format == reply_format::persistent && matches!(self, Self::conversation | Self::save) {
+            return true;
+        }
+        self == Self::setup
+    }
+
+    #[cfg(feature = "native_renderer_conversation_test")]
+    fn reads_conversation(self) -> bool {
+        #[cfg(feature = "native_renderer_persistence_test")]
+        if self == Self::save {
+            return true;
+        }
+        self == Self::conversation
+    }
+}
+
 pub(super) struct boot_context {
+    #[cfg(feature = "native_renderer_persistence_test")]
+    proposal: persistence::proposal,
     format: reply_format,
     body: [u8; reply_capacity],
     device: Option<device>,
@@ -132,9 +171,18 @@ impl boot_context {
     pub(super) fn scenario(&self, index: usize) -> scenario_profile {
         let selected = launch_scenario(index, self.first_launch, self.route);
         #[cfg(feature = "native_renderer_sidebar_test")]
-        if self.format == reply_format::extended
-            && matches!(self.route, route::desktop | route::sidebar)
-        {
+        let extended = self.format == reply_format::extended;
+        #[cfg(feature = "native_renderer_persistence_test")]
+        let extended = extended || self.format == reply_format::persistent;
+        #[cfg(feature = "native_renderer_persistence_test")]
+        if self.format == reply_format::persistent && self.route.reads_conversation() {
+            return scenario_profile {
+                arguments: renderer_bridge::persistence_arguments,
+                ..selected
+            };
+        }
+        #[cfg(feature = "native_renderer_sidebar_test")]
+        if extended && matches!(self.route, route::desktop | route::sidebar) {
             return scenario_profile {
                 arguments: renderer_bridge::extended_arguments,
                 ..selected
@@ -160,6 +208,14 @@ fn launch_scenario(index: usize, first_launch: usize, route: route) -> scenario_
         route::sidebar => sidebar::scenario(index),
         #[cfg(feature = "native_renderer_conversation_test")]
         route::conversation => conversation::scenario(index),
+        #[cfg(feature = "native_renderer_persistence_test")]
+        route::save => {
+            let mut selected = conversation::scenario(index);
+            if index != 0 {
+                selected.granted_services |= service::conversation_update;
+            }
+            selected
+        }
     };
     selected.edition_handle += first_launch as u64;
     selected.state_handle = selected
@@ -185,6 +241,10 @@ pub(super) struct observation {
     sidebar: snapshot::observation,
     #[cfg(feature = "native_renderer_conversation_test")]
     conversation: snapshot::observation,
+    #[cfg(feature = "native_renderer_persistence_test")]
+    proposal: snapshot::observation,
+    #[cfg(feature = "native_renderer_persistence_test")]
+    volume_reads: u64,
 }
 
 impl observation {
@@ -201,6 +261,8 @@ impl observation {
 }
 
 pub(super) struct binding {
+    #[cfg(feature = "native_renderer_persistence_test")]
+    proposal_len: usize,
     owner: task_identity,
     handle: Option<u64>,
     grants: u64,
@@ -221,13 +283,29 @@ impl binding {
         owner: task_identity,
         context: &mut boot_context,
     ) -> Self {
+        #[cfg(feature = "native_renderer_persistence_test")]
+        let proposal = if selected.granted_services & service::conversation_update != 0 {
+            context.proposal.bytes()
+        } else {
+            &[]
+        };
+        let body = [0; reply_capacity];
+        #[cfg(feature = "native_renderer_persistence_test")]
+        let body = {
+            // The proposal is consumed and scrubbed before any reply can be staged.
+            let mut body = body;
+            body[..proposal.len()].copy_from_slice(proposal);
+            body
+        };
         Self {
+            #[cfg(feature = "native_renderer_persistence_test")]
+            proposal_len: proposal.len(),
             owner,
             handle: selected.state_handle,
             grants: selected.granted_services & !service::file_read,
             sector_page: selected.base + arena_bytes - paging::page_size,
             reply_address: selected.base + console_scratch_offset as u64,
-            device: if context.route == route::setup {
+            device: if context.route.uses_device(context.format) {
                 context
                     .device
                     .as_mut()
@@ -237,7 +315,7 @@ impl binding {
             },
             route: context.route,
             format: context.format,
-            body: [0; reply_capacity],
+            body,
             #[cfg(feature = "native_renderer_preferences_test")]
             appearance: (selected.granted_services & service::appearance_state_read != 0)
                 .then(appearance::snapshot::capture),
@@ -303,6 +381,11 @@ pub(super) fn gate(state: &mut program, frame: scheduler_frame) -> (u64, u64, u6
         anomalous_native_runtime::program_conversation_state_read_operation => {
             state.completion.seen.conversation.attempts += 1;
             snapshot::read(state, frame, route::conversation)
+        }
+        #[cfg(feature = "native_renderer_persistence_test")]
+        anomalous_native_runtime::program_conversation_update_operation => {
+            state.completion.seen.proposal.attempts += 1;
+            snapshot::read(state, frame, route::save)
         }
         _ => Err(program_status::invalid),
     };
@@ -427,6 +510,8 @@ fn stage_reply(state: &mut program, frame: scheduler_frame) -> Result<(u64, u64)
         route::sidebar => scope.seen.sidebar.complete(),
         #[cfg(feature = "native_renderer_conversation_test")]
         route::conversation => scope.seen.conversation.complete(),
+        #[cfg(feature = "native_renderer_persistence_test")]
+        route::save => scope.seen.conversation.complete() && scope.seen.proposal.complete(),
     };
     if frame.counter != 1
         || !(1..=capacity as u64).contains(&frame.data)
@@ -475,10 +560,20 @@ fn decode_report(bytes: &[u8; report_bytes], route: route, format: reply_format)
         (route::appearance, _) => report::decode_appearance(bytes),
         #[cfg(feature = "native_renderer_sidebar_test")]
         (route::desktop, reply_format::extended) => report::decode_desktop_extended(bytes),
+        #[cfg(feature = "native_renderer_persistence_test")]
+        (route::desktop, reply_format::persistent) => report::decode_desktop_extended(bytes),
         #[cfg(feature = "native_renderer_sidebar_test")]
         (route::sidebar, reply_format::extended) => report::decode_sidebar_extended(bytes),
+        #[cfg(feature = "native_renderer_persistence_test")]
+        (route::sidebar, reply_format::persistent) => report::decode_sidebar_extended(bytes),
         #[cfg(feature = "native_renderer_conversation_test")]
         (route::conversation, reply_format::extended) => report::decode_conversation(bytes),
+        #[cfg(feature = "native_renderer_persistence_test")]
+        (route::conversation | route::save, reply_format::persistent) => {
+            report::decode_persistence(bytes)
+        }
+        #[cfg(feature = "native_renderer_persistence_test")]
+        (route::save, _) => fail("conversation_update_reply_format"),
         #[cfg(feature = "native_renderer_conversation_test")]
         (route::conversation, _) => fail("conversation_reply_format"),
         #[cfg(feature = "native_renderer_desktop_test")]
@@ -525,8 +620,14 @@ pub(super) fn validate_report(state: &mut program) -> ([u8; report_bytes], u64) 
         fail("sidebar_cross_scope_evidence");
     }
     #[cfg(feature = "native_renderer_conversation_test")]
-    if route != route::conversation && seen.conversation != snapshot::observation::default() {
+    if !route.reads_conversation() && seen.conversation != snapshot::observation::default() {
         fail("conversation_cross_scope_evidence");
+    }
+    #[cfg(feature = "native_renderer_persistence_test")]
+    if scope.proposal_len != 0
+        || (route != route::save && seen.proposal != snapshot::observation::default())
+    {
+        fail("conversation_update_cross_scope_evidence");
     }
     let (full_ceiling, denied_ceiling, fuel, read_complete, state_attempts) = match route {
         route::setup => (
@@ -567,6 +668,14 @@ pub(super) fn validate_report(state: &mut program) -> ([u8; report_bytes], u64) 
             anomalous_native_runtime::execution_report::conversation_fuel,
             seen.conversation.complete(),
             seen.conversation.attempts,
+        ),
+        #[cfg(feature = "native_renderer_persistence_test")]
+        route::save => (
+            conversation::full_ceiling,
+            conversation::denied_ceiling,
+            anomalous_native_runtime::execution_report::conversation_fuel,
+            seen.conversation.complete() && seen.proposal.complete(),
+            seen.conversation.attempts + seen.proposal.attempts,
         ),
     };
     let ceiling = if state.scenario == 0 {
@@ -616,6 +725,21 @@ pub(super) fn validate_report(state: &mut program) -> ([u8; report_bytes], u64) 
                         || seen.rejected != 0)
                 {
                     fail("conversation_failure_report");
+                }
+                #[cfg(feature = "native_renderer_persistence_test")]
+                if route == route::save
+                    && (!read_complete
+                        || seen.reply_attempts != 0
+                        || seen.rejected != 0
+                        || !(conversation::validate_failure(&value, &seen.conversation)
+                            || (value.status() == status::execution_refused
+                                && matches!(
+                                    value.reason(),
+                                    reason::service | reason::nildata_limit
+                                )
+                                && (1..=fuel).contains(&value.instructions()))))
+                {
+                    fail("conversation_update_failure_report");
                 }
                 #[cfg(feature = "native_renderer_preferences_test")]
                 if route == route::appearance
@@ -720,6 +844,8 @@ impl controller {
             renderer_bridge::sidebar_load => route::sidebar,
             #[cfg(feature = "native_renderer_conversation_test")]
             renderer_bridge::conversation_load => route::conversation,
+            #[cfg(feature = "native_renderer_persistence_test")]
+            renderer_bridge::conversation_save => route::save,
             _ => route::setup,
         };
         #[cfg(feature = "native_renderer_preferences_test")]
@@ -733,6 +859,8 @@ impl controller {
                 route::sidebar => sidebar::supplied(),
                 #[cfg(feature = "native_renderer_conversation_test")]
                 route::conversation => conversation::supplied(),
+                #[cfg(feature = "native_renderer_persistence_test")]
+                route::save => conversation::supplied(),
             } {
             wire_status::unsupported
         } else {
@@ -752,7 +880,12 @@ impl controller {
                 #[cfg(feature = "native_renderer_sidebar_test")]
                 route::sidebar => true,
                 #[cfg(feature = "native_renderer_conversation_test")]
-                route::conversation => self.context.format == reply_format::extended,
+                route::conversation => {
+                    self.context.format == reply_format::extended
+                        || route.uses_device(self.context.format)
+                }
+                #[cfg(feature = "native_renderer_persistence_test")]
+                route::save => self.context.format == reply_format::persistent,
             };
         emit_ready(serial, self.initial, method, id, status, can_run);
         let records = can_run.then(|| self.run_query(route));
@@ -775,7 +908,7 @@ impl controller {
                     snapshot::emit(serial, id, index, "sidebar", record.completion.sidebar);
                 }
                 #[cfg(feature = "native_renderer_conversation_test")]
-                if route == route::conversation {
+                if route.reads_conversation() {
                     snapshot::emit(
                         serial,
                         id,
@@ -783,6 +916,10 @@ impl controller {
                         "conversation",
                         record.completion.conversation,
                     );
+                }
+                #[cfg(feature = "native_renderer_persistence_test")]
+                if route == route::save {
+                    snapshot::emit(serial, id, index, "proposal", record.completion.proposal);
                 }
             }
             if in_session {
@@ -800,6 +937,20 @@ impl controller {
         };
         // run_program has verified the terminal report, withdrawn mappings,
         // restored bootstrap ownership and revoked all task authority.
+        #[cfg(feature = "native_renderer_persistence_test")]
+        if route == route::save && status == wire_status::ok {
+            let device = self
+                .context
+                .device
+                .as_mut()
+                .unwrap_or_else(|| fail("conversation_volume_owner"));
+            let was_absent = records
+                .as_ref()
+                .is_some_and(|pair| pair[1].completion.conversation.absent());
+            if persistence::commit(serial, id, device, body, was_absent) {
+                self.context.proposal.commits += 1;
+            }
+        }
         send_reply(bridge, id, status, body, self.context.format);
         scrub(&mut self.context.body[..length]);
         emit_passed(serial, method, id, status, records.as_ref());
@@ -809,7 +960,7 @@ impl controller {
     fn run_query(&mut self, route: route) -> [program_record; count] {
         let context = &mut self.context;
         context.route = route;
-        if route == route::setup {
+        if route.uses_device(context.format) {
             context.device.get_or_insert_with(acquire_device);
         }
         context.first_launch = self.launches;
@@ -834,8 +985,16 @@ impl controller {
                 .map(device::counters)
                 .unwrap_or_default();
             let seen = &record.completion;
+            let expected_reads = seen.sector_reads;
+            #[cfg(feature = "native_renderer_persistence_test")]
+            let expected_reads =
+                if index == 1 && route.reads_conversation() && route.uses_device(context.format) {
+                    seen.volume_reads
+                } else {
+                    expected_reads
+                };
             if (index == 0 && before != after)
-                || after.sectors_read.checked_sub(before.sectors_read) != Some(seen.sector_reads)
+                || after.sectors_read.checked_sub(before.sectors_read) != Some(expected_reads)
                 || after.sectors_written != before.sectors_written
                 || after.flushes != before.flushes
                 || (route == route::setup
@@ -873,6 +1032,8 @@ pub(super) fn run(
         bootstrap_stack,
         initial,
         context: boot_context {
+            #[cfg(feature = "native_renderer_persistence_test")]
+            proposal: persistence::proposal::new(),
             device: None,
             first_launch: 0,
             route: route::setup,
@@ -928,6 +1089,10 @@ pub(super) fn run(
 
 #[cfg(feature = "native_renderer_preferences_test")]
 fn open_preferences_session(frame: &[u8]) -> Option<(renderer_bridge::request, session)> {
+    #[cfg(feature = "native_renderer_persistence_test")]
+    if let Ok(request) = renderer_bridge::request::decode_v4(frame) {
+        return Some((request, session::open_persistence(request)?));
+    }
     #[cfg(feature = "native_renderer_sidebar_test")]
     if let Ok(request) = renderer_bridge::request::decode_v3(frame) {
         #[cfg(feature = "native_renderer_conversation_test")]
@@ -972,6 +1137,12 @@ fn run_session(
     } else {
         format
     };
+    #[cfg(feature = "native_renderer_persistence_test")]
+    let format = if session.is_v4() {
+        reply_format::persistent
+    } else {
+        format
+    };
     controller.context.format = format;
     let _ = writeln!(
         serial,
@@ -989,12 +1160,18 @@ fn run_session(
     let mut sidebar_requests = 0;
     #[cfg(feature = "native_renderer_conversation_test")]
     let mut conversation_requests = 0;
+    #[cfg(feature = "native_renderer_persistence_test")]
+    let mut save_requests = 0;
     let mut reply_publications = 0;
     let (id, termination) = loop {
         let frame = receive_request(bridge);
+        #[cfg(not(feature = "native_renderer_persistence_test"))]
+        let frame = frame.as_slice();
+        #[cfg(feature = "native_renderer_persistence_test")]
+        let frame = controller.context.proposal.receive(bridge, format, frame);
         frames += 1;
         let action = session
-            .accept(&frame)
+            .accept(frame)
             .unwrap_or_else(|| fail("setup_bridge_session_state"));
         let request = match action {
             session_action::setup_get { id } => {
@@ -1049,6 +1226,15 @@ fn run_session(
                     status: wire_status::ok,
                 }
             }
+            #[cfg(feature = "native_renderer_persistence_test")]
+            session_action::conversation_save { id } => {
+                save_requests += 1;
+                exchange {
+                    method: renderer_bridge::conversation_save,
+                    id,
+                    status: wire_status::ok,
+                }
+            }
             session_action::reply {
                 id,
                 status: wire_status::session_closed,
@@ -1063,10 +1249,12 @@ fn run_session(
                     fail("renderer_unconfigured_route");
                 };
                 let decoded = match format {
-                    reply_format::original => renderer_bridge::request::decode(&frame),
-                    reply_format::wide => renderer_bridge::request::decode_v2(&frame),
+                    reply_format::original => renderer_bridge::request::decode(frame),
+                    reply_format::wide => renderer_bridge::request::decode_v2(frame),
                     #[cfg(feature = "native_renderer_sidebar_test")]
-                    reply_format::extended => renderer_bridge::request::decode_v3(&frame),
+                    reply_format::extended => renderer_bridge::request::decode_v3(frame),
+                    #[cfg(feature = "native_renderer_persistence_test")]
+                    reply_format::persistent => renderer_bridge::request::decode_v4(frame),
                 };
                 let method = decoded.map_or(0, renderer_bridge::request::method);
                 exchange { method, id, status }
@@ -1074,6 +1262,8 @@ fn run_session(
         };
         let id = request.id;
         let status = controller.exchange(bridge, serial, request, true);
+        #[cfg(feature = "native_renderer_persistence_test")]
+        controller.context.proposal.clear();
         reply_publications += usize::from(status == wire_status::ok);
         if session.is_closed() {
             break (id, "frame_limit");
@@ -1083,7 +1273,11 @@ fn run_session(
     let device = controller.context.device.as_ref().map(device::counters);
     let device_identifications = usize::from(device.is_some());
     let counters = device.unwrap_or_default();
-    if counters.sectors_written != 0 || counters.flushes != 0 {
+    #[cfg(not(feature = "native_renderer_persistence_test"))]
+    let commits = 0;
+    #[cfg(feature = "native_renderer_persistence_test")]
+    let commits = controller.context.proposal.commits;
+    if counters.sectors_written != 7 * commits || counters.flushes != 2 * commits {
         fail("setup_bridge_session_device_evidence");
     }
     let _ = write!(
@@ -1099,12 +1293,19 @@ fn run_session(
         #[cfg(feature = "native_renderer_sidebar_test")]
         let _ = write!(serial, r#","sidebar_requests":{sidebar_requests}"#);
         #[cfg(feature = "native_renderer_conversation_test")]
-        if format == reply_format::extended {
+        if format != reply_format::wide {
             let _ = write!(
                 serial,
                 r#","conversation_requests":{conversation_requests}"#
             );
         }
+    }
+    #[cfg(feature = "native_renderer_persistence_test")]
+    if format == reply_format::persistent {
+        let _ = write!(
+            serial,
+            r#","save_requests":{save_requests},"commits":{commits}"#
+        );
     }
     let _ = writeln!(serial, "}}");
 }
@@ -1144,6 +1345,22 @@ fn send_reply(
         // body is already private and stable for both serial sends.
         let reply = renderer_bridge::extended_reply::try_new(id, status, body)
             .unwrap_or_else(|_| fail("renderer_extended_reply_encoding"));
+        bridge
+            .send_raw(&reply.encode_header())
+            .unwrap_or_else(|error| fail(error));
+        if !reply.body().is_empty() {
+            bridge
+                .send_raw(reply.body())
+                .unwrap_or_else(|error| fail(error));
+        }
+        return;
+    }
+    #[cfg(feature = "native_renderer_persistence_test")]
+    if format == reply_format::persistent {
+        // Validate the whole frame before exposing its length. The borrowed
+        // body is already private and stable for both serial sends.
+        let reply = renderer_bridge::persistence_reply::try_new(id, status, body)
+            .unwrap_or_else(|_| fail("renderer_persistence_reply_encoding"));
         bridge
             .send_raw(&reply.encode_header())
             .unwrap_or_else(|error| fail(error));
@@ -1265,7 +1482,7 @@ fn emit_scenario(
     #[cfg(feature = "native_renderer_sidebar_test")]
     let report_limit = report_limit || route == route::sidebar;
     #[cfg(feature = "native_renderer_conversation_test")]
-    let report_limit = report_limit || route == route::conversation;
+    let report_limit = report_limit || route.reads_conversation();
     #[cfg(feature = "native_renderer_desktop_test")]
     let reason = if report_limit && value.status() == status::execution_refused {
         anomalous_native_runtime::execution_report::reason::as_str(value.reason())

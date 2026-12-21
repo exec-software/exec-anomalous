@@ -48,6 +48,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | native_setup_bridge_smoke::desktop::feature
                     | native_setup_bridge_smoke::sidebar::feature
                     | native_setup_bridge_smoke::conversation::feature
+                    | native_setup_bridge_smoke::persistence::feature
                     | native_document_smoke::feature
                     | elf_document_smoke::feature
                     | native_relaunch_smoke::feature
