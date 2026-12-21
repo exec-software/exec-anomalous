@@ -387,6 +387,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
         || features.contains(&native_setup_bridge_smoke::conversation::feature)
         || features.contains(&native_setup_bridge_smoke::baseline::feature)
         || features.contains(&native_setup_bridge_smoke::persistence::feature))
+        && !linux_loader_entry_smoke::requested(features)
         && !features.iter().any(|value| {
             matches!(
                 *value,
@@ -410,7 +411,6 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "veil_application_test"
                     | "shared_veil_test"
                     | "linux_tls_test"
-                    | "linux_loader_entry_test"
                     | "native_durable_test"
                     | "native_durable_failure_test"
                     | "native_repeated_editor_test"

@@ -42,8 +42,13 @@ const timeout: Duration = Duration::from_secs(1800);
 // Local proof budget for twenty-two lifetimes and their caller/stage witnesses.
 pub(super) const transcript_byte_limit: usize = 1128 * 1024;
 
+// Selectors also receive raw feature lists before Cargo dependencies expand.
+pub(super) fn requested(features: &[&str]) -> bool {
+    features.contains(&feature) || features.contains(&echo_feature)
+}
+
 pub(super) fn selected(features: &[&str]) -> bool {
-    features.contains(&feature)
+    requested(features)
         && !features.contains(&source_execute_smoke::feature)
         && !features.contains(&source_write_smoke::feature)
         && !features.contains(&source_zero_smoke::feature)

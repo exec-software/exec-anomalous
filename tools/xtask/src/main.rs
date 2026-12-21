@@ -21005,6 +21005,11 @@ mod tests {
             (linux_tls_smoke::feature, linux_tls_smoke::selected),
         ];
         for (name, selected) in lower {
+            let echo = linux_loader_entry_smoke::echo_feature;
+            for features in [vec![echo, name], build_feature_dependencies(&[echo, name])] {
+                assert!(linux_loader_entry_smoke::selected(&features), "{name}");
+                assert!(!selected(&features), "echo must precede {name}");
+            }
             let features = build_feature_dependencies(&[execute, name]);
             assert!(source_execute_smoke::selected(&features), "{name}");
             assert!(!selected(&features), "{name}");
@@ -21080,6 +21085,7 @@ mod tests {
         use linux_loader_entry_smoke::{echo_feature, feature, profile_for, selected};
         let echo = build_feature_dependencies(&[echo_feature]);
         assert_eq!(echo, [echo_feature, feature]);
+        assert!(selected(&[echo_feature]));
         assert!(selected(&echo));
         assert_eq!(profile_for(&echo), program_profile::echo);
         assert_eq!(profile_for(&[feature]), program_profile::true_program);

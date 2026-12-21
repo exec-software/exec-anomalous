@@ -20,6 +20,7 @@ const expected_events: [&str; 13] = [
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !linux_loader_entry_smoke::requested(features)
         && !features.iter().any(|value| {
             matches!(
                 *value,
@@ -52,7 +53,6 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "veil_application_test"
                     | "shared_veil_test"
                     | "linux_tls_test"
-                    | "linux_loader_entry_test"
                     | "source_mapping_execute_test"
                     | "source_mapping_write_test"
                     | "source_mapping_zero_test"
