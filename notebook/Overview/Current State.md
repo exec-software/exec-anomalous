@@ -8,7 +8,20 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux ELF checkpoint — echo inspects standard output
+## Current Linux ELF checkpoint — echo writes its line and exits
+
+The unchanged `/usr/bin/echo Anomalous` writes `Anomalous\n` from a
+private heap, closes stdout and stderr, then calls `exit_group(0)`.
+The final launch receives 35 replies. The supervisor accepts exit at
+call 36 and restores resources. Run `make linux-loader-echo-smoke`
+with the [pinned inputs](../../README.md) to see the captured line
+after both guest sizes pass. The separate `true` test covers silent
+exit. A useful next comparison is a program that reads a known input
+and copies it to stdout.
+[ADR 0210](../../docs/adr/0210-capture-linux-echo-output-and-exit.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Echo%20Output%20Log.md)
+
+## Previous Linux ELF checkpoint — echo inspects standard output
 
 The seventh launch of the unchanged `/usr/bin/echo Anomalous` receives
 a private 1 MiB mapping after libc's attempt to grow the break fails.

@@ -213,3 +213,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0207 — Sample monotonic time for Linux echo](0207-sample-monotonic-time-for-linux-echo.md) — Give each held clock request one elapsed-time sample and verify both writes to the same stack buffer.
 - [0208 — Preserve the Linux echo break on refused growth](0208-preserve-the-linux-echo-break-on-refused-growth.md) — Return the original break twice and capture libc's 1 MiB anonymous mapping request.
 - [0209 — Back the Linux echo allocation](0209-back-the-linux-echo-allocation.md) — Keep the thread pages live while libc uses a separate 1 MiB allocation and the supervisor retires it.
+- [0210 — Capture Linux echo output and exit](0210-capture-linux-echo-output-and-exit.md) — Capture ten bytes from the caller, close both standard streams and verify successful retirement.
