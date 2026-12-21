@@ -18,6 +18,12 @@ use anomalous_veil_protocol::readonly_stage::{
 };
 use anomalous_veil_protocol::robust_list_stage::caller_robust_list_stage_operation;
 use anomalous_veil_protocol::{caller_fs_stage_operation, stage_operation};
+#[cfg(feature = "loader-echo")]
+use anomalous_veil_protocol::{
+    caller_monotonic_operation, loader_clock_policy, loader_getrandom_policy,
+    loader_prlimit_policy::echo_stack_limit as stack_limit,
+    loader_relro_policy::protect_echo_executable as protect_executable,
+};
 use anomalous_veil_protocol::{
     linux_tls_policy, loader_anonymous_policy, loader_execute_policy, loader_mapping_policy,
     loader_readonly_policy, loader_relro_policy, loader_robust_list_policy, loader_rseq_policy,
@@ -27,11 +33,6 @@ use anomalous_veil_protocol::{
 #[cfg(not(feature = "loader-echo"))]
 use anomalous_veil_protocol::{
     loader_exit_policy, loader_prlimit_policy::stack_limit, loader_relro_policy::protect_executable,
-};
-#[cfg(feature = "loader-echo")]
-use anomalous_veil_protocol::{
-    loader_getrandom_policy, loader_prlimit_policy::echo_stack_limit as stack_limit,
-    loader_relro_policy::protect_echo_executable as protect_executable,
 };
 
 const context_operation: u64 = 24;
@@ -864,6 +865,28 @@ fn complete_address_stage(
     acknowledge_closed_reply(sequence, result, sequence, 0, context)
 }
 
+#[cfg(feature = "loader-echo")]
+#[inline(never)]
+fn read_monotonic(sequence: u64) -> [u8; 16] {
+    let invalid = (native_status::invalid as u64, 0, 0);
+    let arguments = [sequence, 0, 0, 0, 0, 0];
+    expect_native_reply(
+        caller_monotonic_operation,
+        [sequence - 1, 0, 0, 0, 0, 0],
+        invalid,
+    );
+    expect_native_reply(
+        caller_monotonic_operation,
+        [sequence, 1, 0, 0, 0, 0],
+        invalid,
+    );
+    let sample = call(caller_monotonic_operation, arguments);
+    let bytes =
+        loader_clock_policy::timespec(sample.status, sample.value, sample.auxiliary).unwrap();
+    expect_native_reply(caller_monotonic_operation, arguments, invalid);
+    bytes
+}
+
 #[inline(never)]
 fn complete_after_close(
     current: invocation,
@@ -919,6 +942,15 @@ fn complete_after_close(
             let result =
                 loader_getrandom_policy::unsupported_getrandom(current, acknowledged).unwrap();
             return acknowledge_closed_reply(sequence, result, 0, 0, context);
+        }
+        #[cfg(feature = "loader-echo")]
+        27 => {
+            let destination =
+                loader_clock_policy::monotonic_destination(current, acknowledged).unwrap();
+            let bytes = read_monotonic(sequence);
+            mapping_completion_refusal(sequence, 0);
+            assert!(stage_copyout(sequence, destination, &bytes, 0));
+            return acknowledge_closed_reply(sequence, 0, sequence, bytes.len() as u64, context);
         }
         _ => unreachable!(),
     };
