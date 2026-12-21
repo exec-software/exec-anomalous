@@ -166,6 +166,14 @@ line of printable US ASCII and cannot send messages.
 [ADR 0192](../../docs/adr/0192-edit-antimatter-drafts-from-the-guest-keyboard.md) ·
 [Editing log](../Development/2026-12-20%20Native%20Antimatter%20Draft%20Editing%20Log.md)
 
+Use `--chat` for local messages in existing chats. F2 opens the composer.
+Enter still saves a draft. Ctrl+Enter appends one user message, consumes
+only that draft and makes the posted chat active across boots. Both
+QEMU engines recovered the resulting conversations on a cold boot.
+No model is connected to this guest action.
+[ADR 0193](../../docs/adr/0193-post-local-antimatter-messages.md) ·
+[Local messages log](../Development/2026-12-21%20Native%20Antimatter%20Local%20Messages%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and

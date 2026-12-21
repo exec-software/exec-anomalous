@@ -196,3 +196,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0190 — Qualify native Antimatter conversation persistence](0190-qualify-native-antimatter-conversation-persistence.md) — Accepted an opt-in version-4 save scope, reader validation and recovery of a bounded conversation object.
 - [0191 — Qualify the native Antimatter ELF baseline](0191-qualify-the-native-antimatter-elf-baseline.md) — Accept a pinned Matrix save, independent reader, encrypted preview and guest display as a bounded comparison workload.
 - [0192 — Edit Antimatter drafts from the guest keyboard](0192-edit-antimatter-drafts-from-the-guest-keyboard.md) — Accept an empty version-5 request for a local draft edit with independent readback, correction and durable acknowledgement.
+- [0193 — Post local Antimatter messages](0193-post-local-antimatter-messages.md) — Accept a local user turn and draft removal in one verified version-5 update.

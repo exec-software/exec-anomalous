@@ -138,6 +138,15 @@ per-phase replenishment, PIT deadline, IF enable or unbounded busy loop. The
 budget bounds guest work; host scheduling can still stretch wall-clock duration.
 Evidence must retain actual issued/completed counts and timeout outcomes.
 
+The opt-in version-5 renderer spaces out sustained BSY observations in
+the command wait loop. After the first 4,096 samples of the operation,
+each remaining busy wait adds eight CPU pause hints. A delayed encrypted
+backing store can otherwise exhaust the sample budget during a single
+flush. This pacing adds no reads, deadline, retries or new command
+authority. The same transport poison and publication rules apply.
+[Delayed flush measurements](../../notebook/Development/2026-12-21%20Native%20Antimatter%20Local%20Messages%20Log.md#delayed-disk-publication)
+cover the software-emulated preview.
+
 ## Errors, poisoning and recovery
 
 Before-I/O rejections preserve all device counters and the read destination.
