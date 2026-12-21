@@ -789,6 +789,7 @@ impl staged_mapping {
     /// can only be present for a child prefix of the form parent * 512 + slot,
     /// or for the supervisor alias. Build a conservative mask from the plan,
     /// never from live words. Collisions just use the ordinary scalar lookup.
+    /// A leaf can only be present inside one of its own planned extents.
     /// Callers still apply every overlay and compare every hardware word.
     #[cfg(any(test, feature = "linux_loader_entry_test"))]
     fn expected_table(
@@ -796,7 +797,34 @@ impl staged_mapping {
         index: usize,
     ) -> impl Iterator<Item = Result<u64, mapping_error>> + '_ {
         let mut possible = [u64::MAX; entries_per_table / 64];
-        if let Some((level, prefix)) = self.complete_table_descriptor(index)
+        let descriptor = self.complete_table_descriptor(index);
+        let span = entries_per_table as u64 * page_size;
+        if let Some((table_level::leaf, prefix)) = descriptor
+            && let Some(base) = prefix.checked_mul(span)
+            && let Some(limit) = base.checked_add(span)
+        {
+            possible.fill(0);
+            let mut include = |start: u64, end: u64| {
+                let start = start.max(base);
+                let end = end.min(limit);
+                if start < end {
+                    let first = ((start - base) / page_size) as usize;
+                    let last = (end - base).div_ceil(page_size) as usize;
+                    for slot in first..last {
+                        possible[slot / 64] |= 1 << (slot % 64);
+                    }
+                }
+            };
+            if index < self.plan.tables().len() {
+                for region in self.plan.regions() {
+                    include(region.extent().start(), region.extent().end());
+                }
+            } else if let Some(residency) = &self.residency {
+                for region in residency.regions() {
+                    include(region.start(), region.end());
+                }
+            }
+        } else if let Some((level, prefix)) = descriptor
             && level != table_level::leaf
             && prefix.checked_mul(entries_per_table as u64).is_some()
         {
@@ -1708,6 +1736,73 @@ mod tests {
             }
             finish(&mut owner, &mut allocator, &mut memory);
         }
+    }
+
+    #[test]
+    fn leaf_masks_match_scalar_across_every_word_and_table_boundary() {
+        // Eight disjoint runs straddle each mask word, ending on slot zero
+        // of the next user table. The reserved first page must remain absent.
+        let base = 0x400000;
+        let runs = [63, 127, 191, 255, 319, 383, 447, 511].map(|slot| mapping_request {
+            virtual_address: base + slot * page_size,
+            page_count: 2,
+            permissions: read_write,
+        });
+        let user = mapping_plan::new(
+            &runs,
+            &[reserved_request {
+                virtual_address: base,
+                page_count: 1,
+            }],
+            mapping_budget {
+                data_pages: 16,
+                table_frames: 7,
+            },
+        )
+        .unwrap();
+        // Supervisor tables have different holes and cross the same table seam.
+        let resident =
+            [(0, 1), (62, 4), (256, 1), (510, 4), (767, 2), (1023, 1)].map(|(slot, page_count)| {
+                resident_request {
+                    virtual_address: slot * page_size,
+                    page_count,
+                    permissions: page_permissions {
+                        user: false,
+                        ..read_execute
+                    },
+                }
+            });
+        let alias = (frame_count as u64 + 8) * page_size | present | writable | paging::no_execute;
+        let profile = resident_plan::new(&user, &resident, alias, 7).unwrap();
+        let mut owner = staged_mapping::new_resident(user, profile).unwrap();
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let mut memory = fake_memory::new();
+        // SAFETY: Only private model RAM is used and the root never runs.
+        unsafe { owner.build(&mut allocator, &mut memory) }.unwrap();
+        assert_eq!(owner.table_count(), 7);
+        let mut populated = [0; 4];
+        for table in 0..owner.table_count() {
+            let (level, prefix) = owner.complete_table_descriptor(table).unwrap();
+            let mut entries = owner.expected_table(table);
+            for slot in 0..entries_per_table {
+                let actual = entries.next().unwrap().unwrap();
+                assert_eq!(
+                    actual,
+                    owner.expected_entry(table, slot).unwrap(),
+                    "table {table}, slot {slot}"
+                );
+                if level == table_level::leaf && actual != 0 {
+                    populated[prefix as usize] += 1;
+                }
+                if level == table_level::root && slot == owner.residency().unwrap().alias_slot() {
+                    assert_eq!(actual, alias);
+                }
+            }
+            assert_eq!(entries.next(), None);
+        }
+        assert_eq!(populated, [8, 5, 15, 1]);
+        finish(&mut owner, &mut allocator, &mut memory);
     }
 
     #[test]
