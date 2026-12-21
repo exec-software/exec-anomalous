@@ -1,4 +1,4 @@
-//! Sealed preparation, publication and retirement of the second runtime owner.
+//! Sealed anonymous allocations. Publish in order and retire the newest owner first.
 
 use super::execute::execute_controls_valid;
 use super::*;
@@ -15,6 +15,9 @@ use anomalous_veil_protocol::source_read::source_binding;
 pub(in crate::arch::x86_64) const loader_anonymous_base: u64 = 5 << 30;
 const anonymous_bytes: u64 = 2 * page_size;
 const anonymous_sequence: u64 = 17;
+pub(in crate::arch::x86_64) const loader_heap_sequence: u64 = 31;
+pub(in crate::arch::x86_64) const loader_heap_base: u64 = 6 << 30;
+pub(in crate::arch::x86_64) const loader_heap_bytes: u64 = 1 << 20;
 const fs_window_bytes: u64 = 24;
 const word_sequence: u64 = anonymous_sequence + 2;
 const head_sequence: u64 = word_sequence + 1;
@@ -25,7 +28,7 @@ const stack_output_sequence: u64 = interpreter_sequence + 1;
 // Keep each build's retained mapping window bounded by its final held call.
 const retirement_sequence: u64 = stack_output_sequence
     + if cfg!(feature = "linux_loader_echo_test") {
-        6
+        7
     } else {
         1
     };
@@ -134,17 +137,27 @@ impl retained_mapping {
             .is_some_and(|state| state.circle_attached)
     }
 
+    pub(in crate::arch::x86_64) fn heap_attached(&self) -> bool {
+        self.heap
+            .as_ref()
+            .is_some_and(|state| state.circle_attached)
+    }
+
+    fn newest(&self) -> Option<&loader_anonymous_state> {
+        self.heap.as_ref().or(self.anonymous.as_ref())
+    }
+
     pub(in crate::arch::x86_64) unsafe fn verify_anonymous_selection(
         &self,
         base: &staged_mapping,
         memory: &mut impl mapping_memory,
     ) -> Option<Result<u64, graft_error>> {
-        let state = self.anonymous.as_ref()?;
+        let state = self.newest()?;
         Some((|| {
             if !state.committed() {
                 return Err(graft_error::invalid_state);
             }
-            let view = composition(base, self, state.owner.mapping())?;
+            let view = composition(base, self)?;
             // SAFETY: Exact retained callers and admitted ownership remain live.
             unsafe { state.graft.as_ref().unwrap().verify_selection(view, memory) }
         })())
@@ -159,13 +172,12 @@ impl retained_mapping {
         address: u64,
         length: usize,
     ) -> Option<Result<checked_copy_spans<'a>, user_copy_error>> {
-        let state = self.anonymous.as_ref()?;
+        let state = self.newest()?;
         Some((|| {
             if !state.committed() {
                 return Err(user_copy_error::owner_unavailable);
             }
-            let view = composition(base, self, state.owner.mapping())
-                .map_err(|_| user_copy_error::owner_unavailable)?;
+            let view = composition(base, self).map_err(|_| user_copy_error::owner_unavailable)?;
             let origin =
                 inactive_root.map_or(copy_origin::current_caller, copy_origin::suspended_under);
             // SAFETY: Caller authenticated the exact current or suspended task;
@@ -181,16 +193,35 @@ impl retained_mapping {
     }
 }
 
+impl loader_anonymous_state {
+    fn admitted(&self) -> Result<(&anonymous_graft, &staged_mapping), graft_error> {
+        if !self.committed() {
+            return Err(graft_error::invalid_state);
+        }
+        Ok((self.graft.as_ref().unwrap(), self.owner.mapping()))
+    }
+}
+
 fn composition<'a>(
     base: &'a staged_mapping,
     slot: &'a retained_mapping,
-    candidate: &'a staged_mapping,
 ) -> Result<owners<'a>, graft_error> {
+    let thread = slot
+        .anonymous
+        .as_ref()
+        .ok_or(graft_error::invalid_state)?
+        .admitted()?;
+    let (anonymous, older) = if let Some(heap) = &slot.heap {
+        (heap.admitted()?.1, Some(thread))
+    } else {
+        (thread.1, None)
+    };
     Ok(owners {
         caller: base,
         primary: slot.graft.as_ref().ok_or(graft_error::invalid_state)?,
         primary_mapping: slot.owner.mapping(),
-        anonymous: candidate,
+        anonymous,
+        older,
     })
 }
 
@@ -306,10 +337,11 @@ impl owned_execution_group<3> {
         let data = candidate.data_range(0).ok_or(native_status::denied)?;
         let candidate_root = candidate.root_address().ok_or(native_status::denied)?;
         let original = self.launches[caller].as_ref().unwrap().mapping();
-        let view = composition(original, slot, candidate).map_err(|_| native_status::denied)?;
+        let view = composition(original, slot).map_err(|_| native_status::denied)?;
         // SAFETY: The authenticated independent veil root owns this named
         // interval, with the caller and both private candidate roots inactive.
-        let paths = unsafe { graft.observe_two_pages(view, &mut self.access) }
+        let overlay = slot.newest().unwrap().graft.as_ref().unwrap();
+        let paths = unsafe { overlay.observe_thread_pages(view, &mut self.access) }
             .map_err(|_| native_status::bad_copy)?;
         let path = paths[(offset / page_size) as usize];
         let physical_address = data.base.checked_add(offset).ok_or(native_status::denied)?;
@@ -375,25 +407,32 @@ impl owned_execution_group<3> {
             || state.correlation[..2] != correlation[..2]
             || state.correlation[3].checked_add(dispatch_delta) != Some(correlation[2])
             || correlation[2].checked_add(1) != Some(correlation[3])
-            || allocator.accounting() != state.live
+            || allocator.accounting() != slot.newest().unwrap().live
+            || slot.heap.as_ref().is_some_and(|heap| {
+                context.sequence != loader_heap_sequence + 1
+                    || !ordered(heap.correlation, correlation)
+            })
         {
             return Err(native_status::denied);
         }
         let candidate = state.owner.mapping();
         let original = self.launches[caller].as_ref().unwrap().mapping();
-        let view = composition(original, slot, candidate).map_err(|_| native_status::denied)?;
+        let view = composition(original, slot).map_err(|_| native_status::denied)?;
         view.verify_leases(allocator)
             .map_err(|_| native_status::denied)?;
         slot.owner
             .backing()
             .verify_retained_binding(allocator)
             .map_err(|_| native_status::denied)?;
-        slot.zero
-            .as_ref()
-            .ok_or(native_status::denied)?
-            .backing
+        let zero = slot.zero.as_ref().ok_or(native_status::denied)?;
+        zero.backing
             .verify_additional_owner(slot.owner.mapping(), candidate, allocator)
             .map_err(|_| native_status::denied)?;
+        if let Some(heap) = &slot.heap {
+            zero.backing
+                .verify_additional_owner(slot.owner.mapping(), heap.owner.mapping(), allocator)
+                .map_err(|_| native_status::denied)?;
+        }
         Ok(caller)
     }
 
@@ -503,26 +542,63 @@ impl owned_execution_group<3> {
         scratch: (&mut [u8; 4096], &mut [u8; 4096]),
         observation: &mut loader_anonymous_observation,
     ) -> Result<scheduler_dispatch, native_status> {
-        let (caller, plan) = self.anonymous_plan(
-            lifetime_context {
-                tasks: prepared.tasks(),
-                scheduler: prepared.scheduler(),
-                authorization: prepared.authorization(),
-                binding: context.binding,
-                sequence: context.sequence,
-                incarnation: context.incarnation,
-            },
-            circles,
-            context.close_correlation,
-            context.byte_length,
-        )?;
+        let lifetime = lifetime_context {
+            tasks: prepared.tasks(),
+            scheduler: prepared.scheduler(),
+            authorization: prepared.authorization(),
+            binding: context.binding,
+            sequence: context.sequence,
+            incarnation: context.incarnation,
+        };
+        let heap = context.sequence == loader_heap_sequence;
+        let (caller, plan) = if heap {
+            let caller = self.authenticated_overlay(allocator, &lifetime, circles)?;
+            let slot = self.loader_mapping.as_ref().unwrap();
+            let thread = slot.anonymous.as_ref().unwrap();
+            if !cfg!(feature = "linux_loader_echo_test")
+                || slot.heap.is_some()
+                || context.byte_length != loader_heap_bytes
+                || !ordered(
+                    context.close_correlation,
+                    lifetime.authorization.correlation_words(),
+                )
+            {
+                return Err(native_status::denied);
+            }
+            let pages = loader_heap_bytes / page_size;
+            let plan = runtime_plan::place_anonymous(
+                self.launches[caller].as_ref().unwrap().mapping().plan(),
+                &[slot.owner.geometry(), thread.owner.geometry()],
+                loader_heap_base..loader_heap_base + loader_heap_bytes,
+                loader_heap_bytes,
+                runtime_budget {
+                    virtual_pages: pages,
+                    data_pages: pages,
+                    table_frames: 4,
+                },
+            )
+            .map_err(|_| native_status::exhausted)?;
+            (caller, plan)
+        } else {
+            self.anonymous_plan(
+                lifetime,
+                circles,
+                context.close_correlation,
+                context.byte_length,
+            )?
+        };
         let geometry = plan.geometry();
         let correlation = prepared.authorization().correlation_words();
         let slot = self.loader_mapping.as_ref().unwrap();
         let frame = self.frame(caller).map_err(|_| native_status::denied)?;
         if geometry.start() != context.result_base
-            || geometry.start() != loader_anonymous_base
-            || allocator.accounting() != slot.live
+            || geometry.start()
+                != if heap {
+                    loader_heap_base
+                } else {
+                    loader_anonymous_base
+                }
+            || allocator.accounting() != slot.newest().map_or(slot.live, |state| state.live)
             || !self.frame_owned(caller, frame)
             || prepared.transition().task() != slot.caller
             || prepared.transition().sequence() != correlation[3]
@@ -537,11 +613,17 @@ impl owned_execution_group<3> {
         }
         // SAFETY: The exact caller frame is sealed and held by the scheduler.
         let before = unsafe { ptr::read(frame) };
-        let prior = self.inspect_loader_zero_terminal(
-            allocator,
-            (&mut *scratch.0, &mut *scratch.1),
-            context.zero,
-        )?;
+        let prior = if heap {
+            // The overlay check and publication walk cover the relocated
+            // image. Its earlier zero-fill snapshot predates relocation.
+            None
+        } else {
+            Some(self.inspect_loader_zero_terminal(
+                allocator,
+                (&mut *scratch.0, &mut *scratch.1),
+                context.zero,
+            )?)
+        };
         let slot = self.loader_mapping.as_mut().unwrap();
         let base = self.launches[caller].as_ref().unwrap().mapping();
         let source = slot
@@ -551,15 +633,25 @@ impl owned_execution_group<3> {
             .map_err(|_| native_status::denied)?
             .verified_retained_range(allocator)
             .map_err(|_| native_status::denied)?;
-        slot.anonymous = Some(loader_anonymous_state {
+        let (destination, older, before_live) = if heap {
+            let thread = slot.anonymous.as_ref().unwrap();
+            (
+                &mut slot.heap,
+                Some(thread.admitted().map_err(|_| native_status::denied)?),
+                thread.live,
+            )
+        } else {
+            (&mut slot.anonymous, None, slot.live)
+        };
+        *destination = Some(loader_anonymous_state {
             owner: runtime_mapping::new(plan, ()),
             graft: None,
-            live: slot.live,
+            live: before_live,
             correlation,
             circle_attached: false,
             committed: false,
         });
-        let secondary = slot.anonymous.as_mut().unwrap();
+        let secondary = destination.as_mut().unwrap();
         let mut zero_fnv64 = 0;
         // SAFETY: The actual aggregate retained the isolated owner before any
         // allocation. Its full data lease is independently read and verified.
@@ -570,7 +662,8 @@ impl owned_execution_group<3> {
                     let Some(range) = candidate.data_range(0) else {
                         return false;
                     };
-                    let Ok(sample) = sample_data(memory, range, scratch.0) else {
+                    let Ok(sample) = sample_data(memory, range, context.byte_length, scratch.0)
+                    else {
                         return false;
                     };
                     zero_fnv64 = sample.data_fnv64;
@@ -579,7 +672,8 @@ impl owned_execution_group<3> {
         }
         .map_err(|_| native_status::exhausted)?;
         secondary.live = allocator.accounting();
-        if !accounted(slot.live, secondary.live) || !secondary.owner.mapping().disjoint_from(source)
+        if !accounted(before_live, secondary.live, geometry.page_count() as usize)
+            || !secondary.owner.mapping().disjoint_from(source)
         {
             return Err(native_status::denied);
         }
@@ -596,6 +690,7 @@ impl owned_execution_group<3> {
             primary,
             primary_mapping,
             anonymous: secondary.owner.mapping(),
+            older,
         };
         // SAFETY: Three inactive owners and a separately live alias remain held.
         let graft = unsafe { anonymous_graft::prepare(view, allocator, &mut self.access) }
@@ -624,6 +719,7 @@ impl owned_execution_group<3> {
                         primary,
                         primary_mapping,
                         anonymous: candidate,
+                        older,
                     },
                     allocator,
                     &mut self.access,
@@ -643,6 +739,7 @@ impl owned_execution_group<3> {
             primary,
             primary_mapping,
             anonymous: candidate,
+            older,
         };
         let candidate_root = candidate.root_address().ok_or(native_status::denied)?;
         let tables = candidate.table_range().ok_or(native_status::denied)?;
@@ -651,13 +748,13 @@ impl owned_execution_group<3> {
         // root selection or userspace access can occur before it is committed.
         let root = unsafe { graft.admit_hardware_use(view, allocator, &mut self.access) }
             .map_err(|_| native_status::bad_copy)?;
-        let paths = unsafe { graft.observe_two_pages(view, &mut self.access) }
+        let paths = unsafe { graft.observe_endpoints(view, &mut self.access) }
             .map_err(|_| native_status::bad_copy)?;
         if root != slot.caller_root
             || candidate_root != tables.base
             || candidate.retained_leases() != 2
             || tables.length != 4 * page_size
-            || data.length != anonymous_bytes
+            || data.length != context.byte_length
             || allocator.accounting() != secondary.live
             || frame_words(unsafe { ptr::read(frame) }) != frame_words(before)
         {
@@ -672,7 +769,7 @@ impl owned_execution_group<3> {
             base: geometry.start(),
             byte_length: geometry.byte_length(),
             data_physical_base: data.base,
-            data_pages: 2,
+            data_pages: geometry.page_count(),
             table_frames: 4,
             leases: 2,
             verified_zero_bytes: data.length,
@@ -680,8 +777,8 @@ impl owned_execution_group<3> {
             parent_before,
             parent_ready: paths[0][1],
             paths,
-            prior_source_fnv64: prior.source_fnv64,
-            prior_paths: prior.paths,
+            prior_source_fnv64: prior.as_ref().map_or(0, |value| value.source_fnv64),
+            prior_paths: prior.map_or([[0; 4]; 6], |value| value.paths),
         };
         let expected = returned_frame(before, geometry.start());
         let transition = prepared.commit();
@@ -706,13 +803,18 @@ impl owned_execution_group<3> {
             return Err(native_status::denied);
         }
         let slot = self.loader_mapping.as_ref().ok_or(native_status::denied)?;
-        let state = slot.anonymous.as_ref().ok_or(native_status::denied)?;
+        let state = slot.newest().ok_or(native_status::denied)?;
         let candidate = state.owner.mapping();
         let data = candidate.data_range(0).ok_or(native_status::denied)?;
         if !state.committed()
             || allocator.accounting() != state.live
             || state.correlation != ready.correlation
-            || ready.sequence != anonymous_sequence
+            || ready.sequence
+                != if slot.heap.is_some() {
+                    loader_heap_sequence
+                } else {
+                    anonymous_sequence
+                }
             || state.owner.geometry().start() != ready.base
             || state.owner.geometry().byte_length() != ready.byte_length
             || slot.caller_root != ready.caller_root
@@ -738,14 +840,15 @@ impl owned_execution_group<3> {
             .verify_additional_owner(slot.owner.mapping(), candidate, allocator)
             .map_err(|_| native_status::denied)?;
         let base = self.launches[slot.caller_index].as_ref().unwrap().mapping();
-        let view = composition(base, slot, candidate).map_err(|_| native_status::denied)?;
+        let view = composition(base, slot).map_err(|_| native_status::denied)?;
         view.verify_leases(allocator)
             .map_err(|_| native_status::denied)?;
         let graft = state.graft.as_ref().unwrap();
         // SAFETY: Actual terminal bootstrap and all candidate/source owners remain live.
-        let paths = unsafe { graft.observe_two_pages(view, &mut self.access) }
+        let paths = unsafe { graft.observe_endpoints(view, &mut self.access) }
             .map_err(|_| native_status::bad_copy)?;
-        let mut observation = unsafe { sample_data(&mut self.access, data, scratch) }?;
+        let mut observation =
+            unsafe { sample_data(&mut self.access, data, ready.byte_length, scratch) }?;
         observation.parent_terminal = paths[0][1];
         observation.paths = paths;
         Ok(observation)
@@ -774,7 +877,17 @@ impl owned_execution_group<3> {
             return Err(native_status::denied);
         }
         let slot = self.loader_mapping.as_mut().ok_or(native_status::denied)?;
-        let state = slot.anonymous.as_mut().ok_or(native_status::denied)?;
+        let (destination, older, before_live) = if slot.heap.is_some() {
+            let thread = slot.anonymous.as_ref().ok_or(native_status::denied)?;
+            (
+                &mut slot.heap,
+                Some(thread.admitted().map_err(|_| native_status::denied)?),
+                thread.live,
+            )
+        } else {
+            (&mut slot.anonymous, None, slot.live)
+        };
+        let state = destination.as_mut().ok_or(native_status::denied)?;
         state.committed = false;
         let base = self.launches[slot.caller_index].as_ref().unwrap().mapping();
         let primary = slot.graft.as_ref().ok_or(native_status::denied)?;
@@ -784,6 +897,7 @@ impl owned_execution_group<3> {
             primary,
             primary_mapping: slot.owner.mapping(),
             anonymous: candidate,
+            older,
         };
         let mut parent_after = 0;
         if let Some(graft) = state.graft.as_mut()
@@ -831,25 +945,39 @@ impl owned_execution_group<3> {
                 .map_err(|_| native_status::denied)?;
             state.circle_attached = false;
         }
-        if allocator.accounting() != slot.live || state.owner.mapping().retained_leases() != 0 {
+        if allocator.accounting() != before_live || state.owner.mapping().retained_leases() != 0 {
             return Err(native_status::denied);
         }
-        // SAFETY: The exact older composition must again verify without an overlay.
-        if unsafe {
-            primary.verify_hardware_use(base, slot.owner.mapping(), allocator, &mut self.access)
-        } != Ok(slot.caller_root)
-        {
+        *destination = None;
+        // SAFETY: Only the newest edge has been removed. Revalidate all
+        // remaining inactive owners before attempting the next withdrawal.
+        let root = if let Some(thread) = &slot.anonymous {
+            let view = composition(base, slot).map_err(|_| native_status::denied)?;
+            view.verify_leases(allocator)
+                .map_err(|_| native_status::denied)?;
+            unsafe {
+                thread
+                    .graft
+                    .as_ref()
+                    .unwrap()
+                    .verify_selection(view, &mut self.access)
+            }
+        } else {
+            unsafe {
+                primary.verify_hardware_use(base, slot.owner.mapping(), allocator, &mut self.access)
+            }
+        };
+        if root != Ok(slot.caller_root) {
             return Err(native_status::bad_copy);
         }
-        slot.anonymous = None;
         Ok(parent_after)
     }
 }
 
-fn accounted(before: frame_accounting, live: frame_accounting) -> bool {
+fn accounted(before: frame_accounting, live: frame_accounting, pages: usize) -> bool {
     live.unavailable == before.unavailable
-        && live.free.checked_add(6) == Some(before.free)
-        && before.data_owned.checked_add(2) == Some(live.data_owned)
+        && live.free.checked_add(pages + 4) == Some(before.free)
+        && before.data_owned.checked_add(pages) == Some(live.data_owned)
         && before.table_owned.checked_add(4) == Some(live.table_owned)
         && before.active_leases.checked_add(2) == Some(live.active_leases)
         && before.bound_leases.checked_add(2) == Some(live.bound_leases)
@@ -864,13 +992,14 @@ fn clear(bytes: &mut [u8]) {
 
 /// # Safety
 /// The owning mapping holds this complete readable DATA lease. The live alias
-/// and independent scratch remain exclusive for both pages.
+/// and independent scratch remain exclusive for the entire extent.
 unsafe fn sample_data(
     memory: &mut bootstrap_physical_access_group<3>,
     data: physical_range,
+    expected: u64,
     scratch: &mut [u8; 4096],
 ) -> Result<loader_anonymous_terminal_observation, native_status> {
-    if data.length != anonymous_bytes {
+    if data.length != expected || !matches!(expected, anonymous_bytes | loader_heap_bytes) {
         return Err(native_status::denied);
     }
     let mut sample = loader_anonymous_terminal_observation {
@@ -880,7 +1009,7 @@ unsafe fn sample_data(
         nonzero_bytes: 0,
         seam: [0; 8],
     };
-    for page in 0..2 {
+    for page in 0..data.length / page_size {
         let range = physical_range::new(data.base + page * page_size, page_size);
         // SAFETY: This exact extent is derived from an exclusive bound lease.
         if !unsafe { source_memory::read(memory, range, scratch) } {
@@ -893,7 +1022,7 @@ unsafe fn sample_data(
         }
         if page == 0 {
             sample.seam[..4].copy_from_slice(&scratch[4092..]);
-        } else {
+        } else if page == 1 {
             sample.seam[4..].copy_from_slice(&scratch[..4]);
         }
         clear(scratch);
