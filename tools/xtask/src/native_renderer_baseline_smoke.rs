@@ -25,19 +25,37 @@ pub(crate) fn build() -> Result<built_image, String> {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn smoke() -> Result<(), String> {
+pub(crate) fn smoke(_full_residency: bool) -> Result<(), String> {
     Err("native renderer baseline smoke requires Unix sockets".into())
 }
 
 #[cfg(unix)]
-pub(crate) fn smoke() -> Result<(), String> {
+pub(crate) fn smoke(full_residency: bool) -> Result<(), String> {
     preference_proof::run_proof(
         "native renderer baseline",
         "ANOMALOUS_NATIVE_RENDERER_BASELINE_FIXTURES",
-        |fixtures| {
+        move |fixtures| {
             let load = reader.read(fixtures)?;
             let save = package.read(fixtures)?;
-            let image = build()?;
+            let mut image = build()?;
+            if full_residency {
+                let capacity = owned_resident_limit - kernel_load_address;
+                let padding = capacity
+                    .checked_sub(image.manifest.kernel_memory_size)
+                    .ok_or("baseline exceeds the resident mapping")?;
+                image = build_image_with_layout(&[feature], None, Some(padding))?;
+                ensure(
+                    image.manifest.kernel_memory_size == capacity
+                        && image.manifest.kernel.file_size > 1024 * 1024
+                        && native_resident_table_frames(&image)? == 2,
+                    "renderer proof did not reach the last supervisor page with both tables",
+                )?;
+                println!(
+                    "Full resident renderer image inspected: {}",
+                    image.path.display()
+                );
+            }
+            let table_frames = bridge_table_frames(&image)?;
             let base = repository_root()?.join("build/native-renderer-baseline");
             let evidence = new_directory(&base, "baseline-proof")?;
             println!(
@@ -50,13 +68,13 @@ pub(crate) fn smoke() -> Result<(), String> {
                 &evidence.join("boot.img"),
                 &fs::read(image.path).map_err(|e| e.to_string())?,
             )?;
-            prove(&evidence)
+            prove(&evidence, table_frames)
         },
     )
 }
 
 #[cfg(unix)]
-fn prove(evidence: &Path) -> Result<(), String> {
+fn prove(evidence: &Path, table_frames: u64) -> Result<(), String> {
     use wire::{conversation_load as load, conversation_save as save};
     let profile = proof::baseline;
     let disk = evidence.join("conversations.raw");
@@ -90,6 +108,7 @@ fn prove(evidence: &Path) -> Result<(), String> {
     // result 42 and never stage a document or receive a commit.
     run(
         profile,
+        table_frames,
         evidence,
         "save",
         false,
@@ -118,6 +137,7 @@ fn prove(evidence: &Path) -> Result<(), String> {
     let update = br#"{"revision":1,"drafts":{"a":{"text":"replaced","attachments":[]}}}"#;
     run(
         profile,
+        table_frames,
         evidence,
         "replace",
         false,
@@ -155,6 +175,7 @@ fn prove(evidence: &Path) -> Result<(), String> {
     )?;
     run(
         profile,
+        table_frames,
         evidence,
         "reopen",
         false,
@@ -168,6 +189,7 @@ fn prove(evidence: &Path) -> Result<(), String> {
     )?;
     run(
         profile,
+        table_frames,
         evidence,
         "legacy",
         true,

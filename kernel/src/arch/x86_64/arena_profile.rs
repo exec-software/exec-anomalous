@@ -278,6 +278,28 @@ impl arena_profile {
         }
     }
 
+    /// Manifest launches reserve the entire interval below their first user
+    /// instruction. Older arena profiles retain their original exclusion.
+    pub(super) const fn low_reserved_pages(self) -> u64 {
+        match self {
+            Self::native_application => 512,
+            #[cfg(any(test, feature = "native_program_test"))]
+            Self::program => 512,
+            #[cfg(any(test, feature = "native_manifest_test"))]
+            Self::manifest_loader => user_code_base / page_size,
+            #[cfg(feature = "native_execution_test")]
+            Self::execution => user_code_base / page_size,
+            #[cfg(feature = "native_setup_test")]
+            Self::setup => user_code_base / page_size,
+            #[cfg(feature = "native_setup_state_test")]
+            Self::setup_state => user_code_base / page_size,
+            #[cfg(feature = "native_setup_completion_test")]
+            Self::setup_completion => user_code_base / page_size,
+            #[cfg(feature = "native_setup_bridge_test")]
+            Self::setup_bridge => user_code_base / page_size,
+        }
+    }
+
     pub(super) const fn is_setup(self) -> bool {
         match self {
             #[cfg(feature = "native_setup_test")]
@@ -365,7 +387,7 @@ pub(super) fn arena_mapping_plan(
         },
     );
     let reserved = [
-        (0, 512),
+        (0, profile.low_reserved_pages()),
         (arena_base - page_size, 1),
         (arena_base + arena_pages * page_size, 1),
         (stack_base - page_size, 1),
@@ -608,7 +630,7 @@ mod tests {
             assert_eq!(
                 reservations,
                 vec![
-                    (0, 512),
+                    (0, 1024),
                     (base - page_size, 1),
                     (base + 128 * 1024, 1),
                     (loader_stack - page_size, 1),
@@ -652,7 +674,7 @@ mod tests {
             assert_eq!(
                 reservations,
                 vec![
-                    (0, 512),
+                    (0, 1024),
                     (base - page_size, 1),
                     (base + 320 * page_size, 1),
                     (stack - page_size, 1),

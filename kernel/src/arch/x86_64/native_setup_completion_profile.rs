@@ -433,9 +433,10 @@ fn emit(
     records: &[program_record; count],
 ) {
     let mut serial = serial_port::com1();
+    let table_frames = expected_table_frames();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"{event_prefix}.ready","level":"info","vendor":"{vendor}","tasks":1,"scenarios":{count},"code_pages":{program_code_pages},"descriptor_bytes":{program_startup_size},"arena_bytes":{arena_bytes},"stack_bytes":{stack_bytes},"mappings":4,"data_frames":{expected_data_frames},"table_frames":{expected_table_frames},"leases":{expected_leases},"free_frames":{},"edition_mapped":false,"clock_present":{clock_present}}}"#,
+        r#"{{"schema":1,"event":"{event_prefix}.ready","level":"info","vendor":"{vendor}","tasks":1,"scenarios":{count},"code_pages":{program_code_pages},"descriptor_bytes":{program_startup_size},"arena_bytes":{arena_bytes},"stack_bytes":{stack_bytes},"mappings":4,"data_frames":{expected_data_frames},"table_frames":{table_frames},"leases":{expected_leases},"free_frames":{},"edition_mapped":false,"clock_present":{clock_present}}}"#,
         initial.free,
     );
     for (index, record) in records.iter().enumerate() {

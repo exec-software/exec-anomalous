@@ -211,6 +211,10 @@ native-renderer-baseline-image:
 native-renderer-baseline-smoke:
 	cargo xtask smoke-native-renderer-baseline
 
+.PHONY: native-renderer-residency-smoke
+native-renderer-residency-smoke:
+	cargo xtask smoke-native-renderer-residency
+
 native-renderer-persistence-inspect:
 	cargo xtask native-renderer-persistence-inspect
 

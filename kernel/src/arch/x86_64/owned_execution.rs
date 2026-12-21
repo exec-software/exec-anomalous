@@ -21,7 +21,7 @@ use super::physical_access::return_observation::return_table_observation;
 use super::physical_access::{bootstrap_physical_access_group, proof_window_base};
 use super::physical_window::planned_physical_window;
 use super::prepared_launch::prepared_launch;
-use super::resident_plan::{resident_plan, resident_request};
+use super::resident_plan::{resident_leaf_span, resident_limit, resident_plan, resident_request};
 #[cfg(feature = "veil_application_test")]
 use super::scheduler_test::user_return_fields_are_valid_within_stack;
 use super::scheduler_test::{frame_address_matches_stack, scheduler_frame};
@@ -2758,6 +2758,12 @@ fn make_native_arena_stage<const task_count: usize>(
     )
 }
 
+/// The linker fixes the kernel start in the first PT. A section ending
+/// exactly at the next boundary still fits in the first table.
+pub(super) fn kernel_resident_leaves() -> usize {
+    1 + usize::from(linker_address!(kernel_memory_end) > resident_leaf_span)
+}
+
 fn make_resident_stage<const task_count: usize>(
     access: &bootstrap_physical_access_group<task_count>,
     stack: physical_range,
@@ -2780,7 +2786,12 @@ fn make_resident_stage<const task_count: usize>(
         || text.0 != 0x100000
         || text.1 != rodata.0
         || rodata.1 != data.0
-        || data.1 > 0x200000
+        || data.1 > resident_limit
+        // Only the manifest arena explicitly reserves both low PT spans.
+        // Other controllers can require a guard directly below user code.
+        || (data.1 > resident_leaf_span
+            && !(cfg!(feature = "native_manifest_test")
+                && plan.reservations().any(|range| range.start() == 0 && range.end() == resident_limit)))
         || linker_address!(kernel_data_end) > linker_address!(kernel_bss_start)
         || linker_address!(kernel_bss_start) > data.1
         || stack.end().is_none_or(|end| end > text.0)
@@ -2841,7 +2852,7 @@ fn make_resident_stage<const task_count: usize>(
         &plan,
         &resident,
         access.alias_entry().ok_or("owned_alias_missing")?,
-        plan.tables().len() + 1,
+        plan.tables().len() + kernel_resident_leaves(),
     )
     .map_err(|_| "owned_resident_plan")?;
     staged_mapping::new_resident(plan, residency).map_err(|_| "owned_resident_stage")

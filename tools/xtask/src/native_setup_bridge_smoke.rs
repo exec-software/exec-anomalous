@@ -53,6 +53,12 @@ const setup: task_profile = task_profile {
 };
 const media_bytes: usize = 1024 * 1024;
 
+// Setup and renderer tasks use nine user tables. Derive the additional
+// supervisor leaves from the built kernel, independently of COM1 evidence.
+fn bridge_table_frames(image: &built_image) -> Result<u64, String> {
+    Ok(9 + native_resident_table_frames(image)?)
+}
+
 fn ensure(condition: bool, detail: impl Into<String>) -> Result<(), String> {
     if condition {
         Ok(())
@@ -237,6 +243,7 @@ impl exchange<'_> {
 pub(super) fn smoke() -> Result<(), String> {
     build_and_inspect_normal_image()?;
     let image = build()?;
+    let table_frames = bridge_table_frames(&image)?;
     let (package, absent) = native_setup_state_smoke::read_bridge_fixtures()?;
     let completed = setup_completion_proof::fixtures::read()?.first_run;
     let base = repository_root()?.join("build/native-setup-bridge");
@@ -320,11 +327,12 @@ pub(super) fn smoke() -> Result<(), String> {
             package: &package_path,
             evidence: &evidence,
             sockets: &sockets.0,
+            table_frames,
             memory,
         };
         for exchange in exchanges {
             let transcript = guest.run(exchange.label, exchange.snapshot, &[exchange])?;
-            let result = verify_transcript(&transcript, exchange)?;
+            let result = verify_transcript_for(&transcript, exchange, 37, guest.table_frames)?;
             ensure(
                 current.is_none_or(|previous| previous == result),
                 "same-size setup bridge boots changed memory evidence",
@@ -471,6 +479,7 @@ struct bridge_boot<'a> {
     package: &'a Path,
     evidence: &'a Path,
     sockets: &'a Path,
+    table_frames: u64,
     memory: &'a str,
 }
 
@@ -802,12 +811,17 @@ impl reply_format {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct boot_memory {
+    // Expected page-table ownership comes from the image, never the guest.
+    table_frames: u64,
     free: u64,
     unavailable: u64,
     total: u64,
 }
 
-fn parse_transcript(transcript: &str) -> Result<(Vec<structured_record>, boot_memory), String> {
+fn parse_transcript(
+    transcript: &str,
+    table_frames: u64,
+) -> Result<(Vec<structured_record>, boot_memory), String> {
     let first = transcript
         .split_once('\n')
         .ok_or("renderer bridge transcript has no records")?
@@ -832,6 +846,7 @@ fn parse_transcript(transcript: &str) -> Result<(Vec<structured_record>, boot_me
     native_manifest_smoke::verify_boot(&records[..8])?;
     let memory = &records[4];
     let memory = boot_memory {
+        table_frames,
         free: required_number(memory, "kernel.memory.ready", "free_frames")?,
         unavailable: required_number(memory, "kernel.memory.ready", "unavailable_frames")?,
         total: required_number(memory, "kernel.memory.ready", "total_frames")?,
@@ -839,16 +854,13 @@ fn parse_transcript(transcript: &str) -> Result<(Vec<structured_record>, boot_me
     Ok((records, memory))
 }
 
-fn verify_transcript(transcript: &str, expected: exchange<'_>) -> Result<boot_memory, String> {
-    verify_transcript_for(transcript, expected, 37)
-}
-
 fn verify_transcript_for(
     transcript: &str,
     expected: exchange<'_>,
     pages: u64,
+    table_frames: u64,
 ) -> Result<boot_memory, String> {
-    let (records, memory) = parse_transcript(transcript)?;
+    let (records, memory) = parse_transcript(transcript, table_frames)?;
     let scenarios = if expected.status == status::ok { 2 } else { 0 };
     ensure(
         records.len() == 8 + scenarios + 2,
@@ -893,7 +905,7 @@ fn verify_ready(
             ("arena_pages", 320),
             ("stack_pages", 256),
             ("data_frames", pages + 582),
-            ("table_frames", 10),
+            ("table_frames", memory.table_frames),
             ("leases", 6),
             ("free_frames", memory.free),
         ],
@@ -909,7 +921,7 @@ fn verify_rejection(
     method: u32,
     reason: &str,
 ) -> Result<(), String> {
-    let (records, memory) = parse_transcript(log)?;
+    let (records, memory) = parse_transcript(log, baseline.table_frames)?;
     ensure(
         memory == baseline,
         "provisioning control changed boot memory",
@@ -1027,7 +1039,7 @@ fn verify_session(
     expected_memory: boot_memory,
     image: session_image,
 ) -> Result<(), String> {
-    let (records, memory) = parse_transcript(transcript)?;
+    let (records, memory) = parse_transcript(transcript, expected_memory.table_frames)?;
     ensure(
         memory == expected_memory,
         "setup session changed boot memory evidence",
@@ -1353,6 +1365,29 @@ fn expected_report(expected: exchange<'_>, admitted: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ready_requires_the_table_count_for_the_built_image() {
+        let request = control("setup", 101, wire::setup_get, status::ok).unwrap();
+        for reported in [10, 11] {
+            let line = format!(
+                r#"{{"schema":1,"event":"{ready_event}","level":"info","method":1,"request_id":101,"request_status":0,"scenarios":2,"code_pages":37,"program_pages":37,"descriptor_bytes":256,"arena_bytes":1310720,"stack_bytes":1048576,"mappings":4,"arena_pages":320,"stack_pages":256,"data_frames":619,"table_frames":{reported},"leases":6,"free_frames":20000,"edition_mapped":false}}"#
+            );
+            let ready = json_parser::new(&line).parse_record().unwrap();
+            for table_frames in [10, 11] {
+                let memory = boot_memory {
+                    table_frames,
+                    free: 20000,
+                    unavailable: 1028576,
+                    total: 1048576,
+                };
+                assert_eq!(
+                    verify_ready(&ready, memory, 37, request).is_ok(),
+                    table_frames == reported,
+                );
+            }
+        }
+    }
 
     #[cfg(unix)]
     #[test]

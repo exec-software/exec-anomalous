@@ -153,6 +153,7 @@ fn prove(directory: &Path, extended: bool) -> Result<(), String> {
 
     build_and_inspect_normal_image()?;
     let image = build()?;
+    let table_frames = bridge_table_frames(&image)?;
     let base = repository_root()?.join("build/native-renderer-sidebar");
     let evidence = new_directory(
         &base,
@@ -235,6 +236,7 @@ fn prove(directory: &Path, extended: bool) -> Result<(), String> {
             package: &setup_path,
             evidence: &evidence,
             sockets: &sockets.0,
+            table_frames,
             memory,
         };
         if extended {
@@ -367,7 +369,7 @@ fn prove(directory: &Path, extended: bool) -> Result<(), String> {
             }
             frames.push(wide(close)?);
             let log = guest.run_configured(label, setup_snapshot, &frames, Some(options))?;
-            let (_, current) = parse_transcript(&log)?;
+            let (_, current) = parse_transcript(&log, guest.table_frames)?;
             verify_session(
                 &log,
                 &frames,

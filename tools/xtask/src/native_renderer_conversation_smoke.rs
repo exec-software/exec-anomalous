@@ -117,6 +117,7 @@ fn prove(directory: &Path) -> Result<(), String> {
 
     build_and_inspect_normal_image()?;
     let image = build()?;
+    let table_frames = bridge_table_frames(&image)?;
     let base = repository_root()?.join("build/native-renderer-conversation");
     let evidence = new_directory(&base, "conversation-proof")?;
     let sockets = socket_directory(new_directory(Path::new("/tmp"), "anomalous-conversation")?);
@@ -212,6 +213,7 @@ fn prove(directory: &Path) -> Result<(), String> {
             package: &setup_path,
             evidence: &evidence,
             sockets: &sockets.0,
+            table_frames,
             memory,
         };
         let baseline = run_cases(&guest, &fixtures, &program, configured, other_methods)?;
@@ -328,7 +330,7 @@ fn run_cases(
             }
             frames.push(close);
             let log = guest.run_configured(label, None, &frames, Some(options))?;
-            let (_, current) = parse_transcript(&log)?;
+            let (_, current) = parse_transcript(&log, guest.table_frames)?;
             verify_session(
                 &log,
                 &frames,
@@ -391,7 +393,7 @@ fn controls(
     };
     let log = guest.run_configured("unopened", None, &[unopened], Some(options))?;
     ensure(
-        verify_transcript_for(&log, unopened, code_pages)? == baseline,
+        verify_transcript_for(&log, unopened, code_pages, guest.table_frames)? == baseline,
         "unopened conversation changed boot memory",
     )?;
 

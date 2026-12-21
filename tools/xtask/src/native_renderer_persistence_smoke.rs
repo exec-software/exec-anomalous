@@ -83,14 +83,15 @@ pub(crate) fn smoke() -> Result<(), String> {
             let package = package_pin.read(fixtures)?;
             let image = build()?;
             let base = repository_root()?.join("build/native-renderer-persistence");
-            prove(&base, &image.path, &package)
+            prove(&base, &image, &package)
         },
     )
 }
 
 #[cfg(unix)]
-fn prove(base: &Path, image: &Path, package: &[u8]) -> Result<(), String> {
+fn prove(base: &Path, image: &built_image, package: &[u8]) -> Result<(), String> {
     use wire::{conversation_load as load, conversation_save as save};
+    let table_frames = bridge_table_frames(image)?;
     let evidence = new_directory(base, "persistence-proof")?;
     println!(
         "native renderer persistence private evidence retained at {}",
@@ -100,7 +101,7 @@ fn prove(base: &Path, image: &Path, package: &[u8]) -> Result<(), String> {
     write_artifact(&program, package)?;
     write_artifact(
         &evidence.join("boot.img"),
-        &fs::read(image).map_err(|e| e.to_string())?,
+        &fs::read(&image.path).map_err(|e| e.to_string())?,
     )?;
 
     let mut expected = proof::persistence.provision();
@@ -126,6 +127,7 @@ fn prove(base: &Path, image: &Path, package: &[u8]) -> Result<(), String> {
 
     run(
         proof::persistence,
+        table_frames,
         &evidence,
         "save",
         false,
@@ -165,6 +167,7 @@ fn prove(base: &Path, image: &Path, package: &[u8]) -> Result<(), String> {
     work_limit.refusal = ("nildata_limit", 1033);
     run(
         proof::persistence,
+        table_frames,
         &evidence,
         "reopen",
         false,
@@ -190,6 +193,7 @@ fn prove(base: &Path, image: &Path, package: &[u8]) -> Result<(), String> {
     )?;
     run(
         proof::persistence,
+        table_frames,
         &evidence,
         "legacy",
         true,
@@ -244,6 +248,7 @@ pub(super) fn frame<'a>(
 #[cfg(unix)]
 pub(super) fn run(
     profile: proof,
+    table_frames: u64,
     evidence: &Path,
     name: &str,
     legacy: bool,
@@ -303,7 +308,7 @@ pub(super) fn run(
         bridge.read(&mut [0]).map_err(|e| e.to_string())? == 0,
         "trailing persistence reply bytes",
     )?;
-    verify(&transcript, steps, initial, profile, legacy)
+    verify(&transcript, steps, initial, profile, table_frames, legacy)
 }
 
 impl<'a> transaction<'a> {
@@ -411,6 +416,7 @@ fn verify<'a>(
     steps: &[transaction<'a>],
     mut current: Option<&'a [u8]>,
     profile: proof,
+    table_frames: u64,
     legacy: bool,
 ) -> Result<(), String> {
     const proposal_event: &str = "kernel.native_setup_bridge_test.proposal_state";
@@ -420,7 +426,7 @@ fn verify<'a>(
         !transcript.contains("Private synthetic draft."),
         "conversation payload leaked to COM1",
     )?;
-    let (records, _) = parse_transcript(transcript)?;
+    let (records, memory) = parse_transcript(transcript, table_frames)?;
     let mut rows = records.get(8..).ok_or("missing boot events")?.iter();
     let mut next = |name: &str, id| -> Result<&structured_record, String> {
         let row = rows.next().ok_or_else(|| format!("missing {name}"))?;
@@ -469,6 +475,9 @@ fn verify<'a>(
         let ready = next(ready_event, id)?;
         require_number(ready, ready_event, "method", method)?;
         require_number(ready, ready_event, "code_pages", profile.code_pages())?;
+        require_number(ready, ready_event, "table_frames", memory.table_frames)?;
+        require_number(ready, ready_event, "leases", 6)?;
+        require_number(ready, ready_event, "free_frames", memory.free)?;
         if profile == proof::baseline {
             baseline::verify_layout(ready)?;
         }

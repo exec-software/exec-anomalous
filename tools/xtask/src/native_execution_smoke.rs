@@ -12,7 +12,7 @@ const arena_bytes: u64 = 131072;
 const stack_bytes: u64 = 32768;
 const code_pages: u64 = 8;
 const data_frames: u64 = code_pages + 2 + 32 + 8 + 4;
-const table_frames: u64 = 9;
+const user_table_frames: u64 = 8;
 
 struct package_fixture {
     manifest_fixture: usize,
@@ -168,13 +168,13 @@ pub(super) fn smoke() -> Result<(), String> {
         .map(|index| output.join(format!("native-execution/edition-{index}.re")))
         .collect::<Vec<_>>();
     let small = run_size(
-        &image.path,
+        &image,
         &sources,
         "96M",
         &output.join("qemu_native_execution_96M.log"),
     )?;
     let large = run_size(
-        &image.path,
+        &image,
         &sources,
         "320M",
         &output.join("qemu_native_execution_320M.log"),
@@ -198,7 +198,7 @@ pub(super) fn smoke() -> Result<(), String> {
 }
 
 fn run_size(
-    image: &Path,
+    image: &built_image,
     sources: &[PathBuf],
     memory: &str,
     log: &Path,
@@ -207,7 +207,8 @@ fn run_size(
         return Err("native execution source catalog size changed".into());
     }
     remove_optional_file(log)?;
-    let mut command = qemu_command_with_memory(image, memory)?;
+    let table_frames = user_table_frames + native_resident_table_frames(image)?;
+    let mut command = qemu_command_with_memory(&image.path, memory)?;
     command.args([
         "-cpu",
         "Nehalem",
@@ -233,7 +234,7 @@ fn run_size(
         if status.code() != Some(qemu_success_status) {
             return Err(format!("native execution QEMU failed: {:?}", status.code()));
         }
-        evidence = Some(verify_records(transcript)?);
+        evidence = Some(verify_records(transcript, table_frames)?);
         Ok(())
     })?;
     evidence.ok_or_else(|| "native execution run supplied no evidence".into())
@@ -267,10 +268,10 @@ struct run_evidence {
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    verify_records(transcript).map(|_| ())
+    verify_records(transcript, user_table_frames + 1).map(|_| ())
 }
 
-fn verify_records(transcript: &str) -> Result<run_evidence, String> {
+fn verify_records(transcript: &str, table_frames: u64) -> Result<run_evidence, String> {
     let lines = transcript.lines().collect::<Vec<_>>();
     if lines.len() != 8 + 2 + 1 + cases.len() + 1 || lines[8..10] != [greeting; 2] {
         return Err(
@@ -294,7 +295,7 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
     if free_frames < data_frames + table_frames + 1 {
         return Err("native execution boot budget is too small".into());
     }
-    verify_ready(&records[8], free_frames)?;
+    verify_ready(&records[8], free_frames, table_frames)?;
     let mut stack_high_water = 0;
     for (index, case) in cases.iter().enumerate() {
         let touched = verify_scenario(&records[9 + index], index, case)?;
@@ -327,7 +328,11 @@ fn verify_numbers(
     Ok(())
 }
 
-fn verify_ready(record: &structured_record, free_frames: u64) -> Result<(), String> {
+fn verify_ready(
+    record: &structured_record,
+    free_frames: u64,
+    table_frames: u64,
+) -> Result<(), String> {
     verify_numbers(
         record,
         ready_event,
@@ -542,6 +547,15 @@ mod tests {
         }
         lines.push(r#"{"schema":1,"event":"kernel.native_execution_test.passed","level":"info","program_tasks":4,"descriptor_bytes":256,"arena_bytes":131072,"zeroed_bytes":524288,"editions_executed":3,"returned":2,"execution_refused":1,"admission_refused":1,"console_writes":2,"console_bytes":52,"source_released":true,"allocator_available":true,"resources_restored":true,"authority_revoked":true,"edition_frame_preserved":true,"source_language":"rust"}"#.into());
         lines
+    }
+
+    #[test]
+    fn expanded_residency_requires_exactly_one_extra_table() {
+        let small = valid_transcript().join("\n");
+        let large = small.replace(r#""table_frames":9"#, r#""table_frames":10"#);
+        assert!(verify_records(&small, 10).is_err());
+        verify_records(&large, 10).unwrap();
+        assert!(verify_transcript(&large).is_err());
     }
 
     #[test]

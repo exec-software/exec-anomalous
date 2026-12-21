@@ -33,7 +33,7 @@ const arena_bytes: u64 = 1_310_720;
 const stack_bytes: u64 = 1_048_576;
 const code_pages: u64 = 39;
 const data_frames: u64 = code_pages + 2 + (arena_bytes + stack_bytes) / 4096 + 4;
-const table_frames: u64 = 10;
+const user_table_frames: u64 = 9;
 
 fn ensure(check: bool, message: impl Into<String>) -> Result<(), String> {
     if check { Ok(()) } else { Err(message.into()) }
@@ -248,6 +248,7 @@ pub(super) fn smoke() -> Result<(), String> {
     let directory = evidence_directory()?;
     let package_path = directory.join("edition.re");
     write_artifact(&package_path, &package)?;
+    let table_frames = user_table_frames + native_resident_table_frames(&image)?;
     let boot_hash = durable::sha256(&image.path)?;
     let boot = directory.join("boot.img");
     write_artifact(
@@ -268,6 +269,7 @@ pub(super) fn smoke() -> Result<(), String> {
             ("pending", &inputs.saved_pending, 3062),
         ] {
             let pair = pair {
+                table_frames,
                 boot: &boot,
                 package: &package_path,
                 directory: &directory,
@@ -303,6 +305,7 @@ pub(super) fn smoke() -> Result<(), String> {
 }
 
 struct pair<'a> {
+    table_frames: u64,
     boot: &'a Path,
     package: &'a Path,
     directory: &'a Path,
@@ -394,6 +397,7 @@ impl pair<'_> {
             self.edition_sha,
             self.instructions,
             clock.is_some(),
+            self.table_frames,
         )
     }
 }
@@ -432,6 +436,7 @@ fn verify_transcript(
     edition_sha: [u8; 32],
     instructions: u32,
     provision: bool,
+    table_frames: u64,
 ) -> Result<boot_memory, String> {
     let first = transcript
         .split_once('\n')
@@ -472,7 +477,7 @@ fn verify_transcript(
         memory.free >= data_frames + table_frames + image_reads,
         "setup completion boot budget is too small",
     )?;
-    verify_ready(&records[boot_lines], memory, provision)?;
+    verify_ready(&records[boot_lines], memory, provision, table_frames)?;
 
     let full = task_expectation {
         admitted: true,
@@ -498,6 +503,7 @@ fn verify_ready(
     record: &structured_record,
     memory: boot_memory,
     provision: bool,
+    table_frames: u64,
 ) -> Result<(), String> {
     native_document_smoke::verify_numbers(
         record,
@@ -739,6 +745,24 @@ fn expected_report(expected: task_expectation, edition_sha: [u8; 32]) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_requires_the_image_specific_table_count() {
+        let memory = boot_memory {
+            free: 20000,
+            unavailable: 1028576,
+            total: memory_total_frames,
+        };
+        for tables in [10, 11] {
+            let line = format!(
+                r#"{{"schema":1,"event":"{ready_event}","level":"info","vendor":"GenuineIntel","tasks":1,"scenarios":2,"code_pages":39,"descriptor_bytes":256,"arena_bytes":1310720,"stack_bytes":1048576,"mappings":4,"data_frames":621,"table_frames":{tables},"leases":6,"free_frames":20000,"edition_mapped":false,"clock_present":true}}"#
+            );
+            let record = json_parser::new(&line).parse_record().unwrap();
+            verify_ready(&record, memory, true, tables).unwrap();
+            let other = if tables == 10 { 11 } else { 10 };
+            assert!(verify_ready(&record, memory, true, other).is_err());
+        }
+    }
 
     #[test]
     fn oracle_binds_guards_presence_generations_and_commit_crc() {
