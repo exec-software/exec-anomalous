@@ -8,6 +8,7 @@ const arena_bytes: u64 = 131072;
 const code_pages: u64 = 5;
 const stack_bytes: u64 = 32768;
 const data_frames: u64 = code_pages + 2 + 32 + 8 + 4;
+const user_table_frames: u64 = 8;
 const marker: &str = "Native manifest: console admitted";
 const ready_event: &str = "kernel.native_manifest_test.ready";
 const scenario_event: &str = "kernel.native_manifest_test.scenario";
@@ -443,13 +444,13 @@ pub(super) fn smoke() -> Result<(), String> {
     }
     verify_provisioning_rejections(&image.path, &build, &sources)?;
     let small = run_size(
-        &image.path,
+        &image,
         &sources,
         "96M",
         &build.join("qemu_native_manifest_96M.log"),
     )?;
     let large = run_size(
-        &image.path,
+        &image,
         &sources,
         "320M",
         &build.join("qemu_native_manifest_320M.log"),
@@ -499,7 +500,7 @@ fn command(image: &Path, sources: &[Option<PathBuf>], memory: &str) -> Result<Co
 }
 
 fn run_size(
-    image: &Path,
+    image: &built_image,
     sources: &[PathBuf],
     memory: &str,
     log: &Path,
@@ -508,8 +509,9 @@ fn run_size(
         verify_fixture(&read_bounded(path, 66208)?, spec)?;
     }
     remove_optional_file(log)?;
+    let table_frames = user_table_frames + native_resident_table_frames(image)?;
     let command = command(
-        image,
+        &image.path,
         &sources.iter().cloned().map(Some).collect::<Vec<_>>(),
         memory,
     )?;
@@ -519,7 +521,7 @@ fn run_size(
         if status.code() != Some(qemu_success_status) {
             return Err(format!("native manifest QEMU failed: {:?}", status.code()));
         }
-        evidence = Some(verify_records(transcript)?);
+        evidence = Some(verify_records(transcript, table_frames)?);
         Ok(())
     })?;
     evidence.ok_or_else(|| "native manifest run supplied no evidence".into())
@@ -640,7 +642,7 @@ struct run_evidence {
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    verify_records(transcript).map(|_| ())
+    verify_records(transcript, user_table_frames + 1).map(|_| ())
 }
 
 pub(super) fn verify_boot(records: &[structured_record]) -> Result<(), String> {
@@ -653,7 +655,7 @@ pub(super) fn verify_boot(records: &[structured_record]) -> Result<(), String> {
     validate_scheduler_boot_records(records)
 }
 
-fn verify_records(transcript: &str) -> Result<run_evidence, String> {
+fn verify_records(transcript: &str, table_frames: u64) -> Result<run_evidence, String> {
     let mut records = Vec::new();
     let mut marker_seen = false;
     for line in transcript.lines() {
@@ -677,7 +679,7 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
     }
     verify_boot(&records[..8])?;
     let free_frames = required_number(&records[4], "kernel.memory.ready", "free_frames")?;
-    if free_frames < data_frames + 9 + 3 {
+    if free_frames < data_frames + table_frames + 3 {
         return Err("native manifest boot budget is too small".into());
     }
     let ready = &records[8];
@@ -709,7 +711,7 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
         ("stack_bytes", stack_bytes),
         ("mappings", 4),
         ("data_frames", data_frames),
-        ("table_frames", 9),
+        ("table_frames", table_frames),
         ("leases", 6),
         ("free_frames", free_frames),
     ] {
@@ -894,6 +896,15 @@ mod tests {
             })
             .collect::<Vec<_>>();
         format!("{{{}}}", fields.join(","))
+    }
+
+    #[test]
+    fn expanded_residency_requires_exactly_one_extra_table() {
+        let small = valid().join("\n");
+        let large = small.replace(r#""table_frames":9"#, r#""table_frames":10"#);
+        assert!(verify_records(&small, 10).is_err());
+        verify_records(&large, 10).unwrap();
+        assert!(verify_transcript(&large).is_err());
     }
 
     #[test]

@@ -46,10 +46,16 @@ class boot_image_test(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
             preview.check_boot(image)
 
+    def test_owned_kernel_must_end_before_user_code(self):
+        # The final file byte can occupy the last supervisor page, or BSS
+        # can use the entire extent after a small kernel.
+        preview.check_boot(self.image(3 << 20, 3 << 20))
+        preview.check_boot(self.image(512, 3 << 20))
+        with self.assertRaisesRegex(ValueError, "3 MiB of resident memory"):
+            preview.check_boot(self.image(512, (3 << 20) + 1))
+
     def test_streamed_kernel_extent_limits(self):
         preview.check_boot(self.image(512))
-        with self.assertRaisesRegex(ValueError, "resident memory"):
-            preview.check_boot(self.image(512, (1 << 20) + 1))
         with self.assertRaisesRegex(ValueError, "resident memory"):
             preview.check_boot(self.image(4 << 20, 64 << 20))
         with self.assertRaisesRegex(ValueError, "Invalid Threshold image layout"):

@@ -124,25 +124,23 @@ const edition_source_name: &[u8] = b"opt/anomalous-program-edition";
 const proof_offset: u64 = 0;
 const proof_words: usize = 6;
 
-/// Frame accounting for one program task, derived rather than measured.
-///
-/// `data_pages` for this geometry is 2 code + 2 data + 16 arena + 2 stack =
-/// 22, and `prepare_profile` then allocates one `transition_pages` stack of
-/// 4, so 26 data frames. Nine table frames is the resident count the host
-/// fixture brackets: the user plan needs eight and `resident_plan` adds one.
-/// Six leases is one per mapped region plus the table lease plus the
-/// transition stack.
-///
-/// These are expectations, not receipts. The run below is what measures them,
-/// and it fails closed on any of them rather than reporting what it found.
+/// The original program owns 22 mapped data frames and four transition
+/// stack frames. Manifest profiles provide their own data budget. Every
+/// profile keeps four region leases, one table lease and one stack lease.
 #[cfg(not(feature = "native_manifest_test"))]
 const expected_data_frames: usize = 26;
-#[cfg(not(feature = "native_setup_test"))]
-const expected_table_frames: usize = 9;
-#[cfg(feature = "native_setup_test")]
-const expected_table_frames: usize = 10;
 const expected_leases: usize = 6;
-const program_frames: usize = expected_data_frames + expected_table_frames;
+
+/// Derive the expected count from the selected user geometry and linked
+/// kernel extent, independent of what the allocator actually returned.
+fn expected_table_frames() -> usize {
+    let user_tables = if cfg!(feature = "native_setup_test") {
+        9
+    } else {
+        8
+    };
+    user_tables + super::super::owned_execution::kernel_resident_leaves()
+}
 
 /// What a single run grants.
 ///
@@ -1220,9 +1218,11 @@ fn run_program(
             let state_source = usize::from(state.setup_source.is_some());
             (edition_frames + state_source, edition_leases + state_source)
         };
+        let table_frames = expected_table_frames();
+        let program_frames = expected_data_frames + table_frames;
         if accounting.free.checked_add(program_frames + source_frames) != Some(initial.free)
             || accounting.data_owned != expected_data_frames + source_frames
-            || accounting.table_owned != expected_table_frames
+            || accounting.table_owned != table_frames
             || accounting.active_leases != expected_leases + source_leases
             || accounting.bound_leases != expected_leases + source_leases
             || state.zeroed_bytes != arena_bytes
@@ -2021,7 +2021,7 @@ fn emit_program(
         program_startup_size,
         arena_bytes,
         expected_data_frames,
-        expected_table_frames,
+        expected_table_frames(),
         expected_leases,
         initial.free,
     );

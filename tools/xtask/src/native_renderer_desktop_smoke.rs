@@ -110,6 +110,7 @@ pub(crate) fn smoke() -> Result<(), String> {
     let completed = setup_completion_proof::fixtures::read()?.first_run;
     build_and_inspect_normal_image()?;
     let image = build()?;
+    let table_frames = bridge_table_frames(&image)?;
     let base = repository_root()?.join("build/native-renderer-desktop");
     let evidence = new_directory(&base, "desktop-proof")?;
     let sockets = socket_directory(new_directory(Path::new("/tmp"), "anomalous-desktop")?);
@@ -149,6 +150,7 @@ pub(crate) fn smoke() -> Result<(), String> {
             package: &setup_path,
             evidence: &evidence,
             sockets: &sockets.0,
+            table_frames,
             memory,
         };
         let mut baseline = None;
@@ -259,7 +261,7 @@ pub(crate) fn smoke() -> Result<(), String> {
             }
             frames.push(wide(close)?);
             let log = guest.run_configured(label, setup_snapshot, &frames, Some(options))?;
-            let (_, current) = parse_transcript(&log)?;
+            let (_, current) = parse_transcript(&log, guest.table_frames)?;
             verify_session(
                 &log,
                 &frames,

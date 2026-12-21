@@ -697,9 +697,10 @@ impl prepared_launch {
                     .map(|region| region.extent().start())
                     .ne([0x400000, 0x800000, base, stack_base])
                 || plan.reservations().count() != 5
-                || !plan
-                    .reservations()
-                    .any(|reservation| reservation.start() == 0 && reservation.page_count() == 512)
+                || !plan.reservations().any(|reservation| {
+                    reservation.start() == 0
+                        && reservation.page_count() == profile.low_reserved_pages()
+                })
                 || ![
                     base - page_size,
                     base + arena_pages * page_size,
@@ -2431,6 +2432,7 @@ mod tests {
         base: u64,
         widths: [u64; 3],
         arena_permissions: page_permissions,
+        low_pages: u64,
         guarded: bool,
     ) -> staged_mapping {
         let [code_pages, arena_pages, stack_pages] = widths;
@@ -2449,7 +2451,7 @@ mod tests {
             },
         );
         let guards = [
-            (0, 512),
+            (0, low_pages),
             (loader_stack - page_size, 1),
             (stack_top, 1),
             (base - page_size, 1),
@@ -2473,7 +2475,7 @@ mod tests {
     }
 
     fn manifest_loader_owner(base: u64) -> prepared_launch {
-        let mapping = manifest_loader_mapping(base, [5, 32, 8], rw, true);
+        let mapping = manifest_loader_mapping(base, [5, 32, 8], rw, 1024, true);
         let admission =
             user_entry_plan::new(mapping.plan(), 0, 5 * page_size, code_base, 3, stack_top)
                 .unwrap();
@@ -2724,7 +2726,7 @@ mod tests {
 
     #[test]
     fn manifest_loader_refuses_wrong_geometry_and_unselected_wide_profiles_before_allocation() {
-        for variant in 0..22 {
+        for variant in 0..23 {
             let mut ledger = [0; frame_count / 4];
             let mut allocator = allocator(&mut ledger);
             let initial = allocator.accounting();
@@ -2752,9 +2754,12 @@ mod tests {
                 9 => rx,
                 _ => rw,
             };
-            let mapping = manifest_loader_mapping(base, widths, permissions, variant != 10);
+            // A stale one-PT exclusion must fail even with a small kernel.
+            let low_pages = if variant == 22 { 512 } else { 1024 };
+            let mapping =
+                manifest_loader_mapping(base, widths, permissions, low_pages, variant != 10);
             let admission = if variant == 21 {
-                let wider = manifest_loader_mapping(base, [6, 32, 8], rw, true);
+                let wider = manifest_loader_mapping(base, [6, 32, 8], rw, 1024, true);
                 user_entry_plan::new(wider.plan(), 0, 5 * page_size + 1, code_base, 3, stack_top)
                     .unwrap()
             } else {

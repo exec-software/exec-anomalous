@@ -123,9 +123,9 @@ def check_boot(image, editing=False, chat=False, inference=False, stream=False, 
             and load_address == 0x100000 and load_address <= entry < load_address + length
             and sectors == (length + 511) // 512 and (start + sectors) * 512 <= len(image),
             "Invalid Threshold image layout.")
-    # The baseline's owned_execution maps the resident kernel only up to 2 MiB.
-    require(load_address + memory <= 0x200000,
-            "Antimatter requires the kernel and BSS to fit in 1 MiB of resident memory.")
+    # The native user image starts at 4 MiB, above both supervisor leaf tables.
+    require(load_address + memory <= 0x400000,
+            "Antimatter requires the kernel and BSS to fit in 3 MiB of resident memory.")
     check_sum(image[1024:1024 + size], struct.unpack_from("<I", header, 48)[0])
     kernel = image[start * 512:start * 512 + length]
     check_sum(kernel, struct.unpack_from("<I", header, 88)[0])

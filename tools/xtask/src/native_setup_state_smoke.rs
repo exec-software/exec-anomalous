@@ -13,7 +13,7 @@ const arena_bytes: u64 = 1_310_720;
 const stack_bytes: u64 = 1_048_576;
 const code_pages: u64 = 36;
 const data_frames: u64 = code_pages + 2 + arena_bytes / 4096 + stack_bytes / 4096 + 4;
-const table_frames: u64 = 10;
+const user_table_frames: u64 = 9;
 const fuel: u32 = 2048;
 const edition_reads: u32 = package.bytes.div_ceil(4096) as u32;
 const console_authority: u64 = 1;
@@ -264,8 +264,8 @@ pub(super) fn smoke() -> Result<(), String> {
     let output = repository_root()?.join(output_directory);
     build_and_inspect_normal_image()?;
     let image = self::build()?;
-    let small = run_size(&image.path, &output, "96M", &expected)?;
-    let large = run_size(&image.path, &output, "320M", &expected)?;
+    let small = run_size(&image, &output, "96M", &expected)?;
+    let large = run_size(&image, &output, "320M", &expected)?;
     let delta = (320u64 - 96) * 1024 * 1024 / memory_frame_size;
     if small.total_frames != memory_total_frames
         || large.total_frames != memory_total_frames
@@ -285,14 +285,15 @@ pub(super) fn smoke() -> Result<(), String> {
 }
 
 fn run_size(
-    image: &Path,
+    image: &built_image,
     output: &Path,
     memory: &str,
     expected: &[Vec<u8>; 2],
 ) -> Result<evidence, String> {
     let log = output.join(format!("qemu_native_setup_state_{memory}.log"));
     remove_optional_file(&log)?;
-    let mut command = qemu_command_with_memory(image, memory)?;
+    let table_frames = user_table_frames + native_resident_table_frames(image)?;
+    let mut command = qemu_command_with_memory(&image.path, memory)?;
     command.args([
         "-cpu",
         "Nehalem",
@@ -328,7 +329,11 @@ fn run_size(
                 status.code()
             ));
         }
-        result = Some(verify_records(transcript, expected)?);
+        result = Some(verify_records_for_image(
+            transcript,
+            expected,
+            table_frames,
+        )?);
         Ok(())
     })?;
     result.ok_or_else(|| "native setup state run supplied no evidence".into())
@@ -368,6 +373,14 @@ struct evidence {
 }
 
 fn verify_records(transcript: &str, expected: &[Vec<u8>; 2]) -> Result<evidence, String> {
+    verify_records_for_image(transcript, expected, user_table_frames + 1)
+}
+
+fn verify_records_for_image(
+    transcript: &str,
+    expected: &[Vec<u8>; 2],
+    table_frames: u64,
+) -> Result<evidence, String> {
     let first_line = transcript
         .split_once('\n')
         .ok_or("native setup state transcript has no complete line")?
@@ -414,7 +427,7 @@ fn verify_records(transcript: &str, expected: &[Vec<u8>; 2]) -> Result<evidence,
     if free_frames < data_frames + table_frames + u64::from(edition_reads) + 1 {
         return Err("native setup state boot budget is too small".into());
     }
-    verify_ready(&records[boot_records], free_frames)?;
+    verify_ready(&records[boot_records], free_frames, table_frames)?;
     let mut stack_high_water = 0;
     for (index, case) in cases.iter().copied().enumerate() {
         stack_high_water = stack_high_water.max(verify_scenario(
@@ -450,7 +463,11 @@ fn verify_numbers(
     Ok(())
 }
 
-fn verify_ready(record: &structured_record, free_frames: u64) -> Result<(), String> {
+fn verify_ready(
+    record: &structured_record,
+    free_frames: u64,
+    table_frames: u64,
+) -> Result<(), String> {
     verify_numbers(
         record,
         ready_event,
@@ -656,7 +673,7 @@ mod tests {
         lines.push("q".repeat(113));
         lines.push("w".repeat(171));
         lines.push(format!(
-            r#"{{"schema":1,"event":"kernel.native_setup_state_test.ready","level":"info","vendor":"GenuineIntel","tasks":1,"scenarios":6,"code_pages":{code_pages},"descriptor_bytes":256,"arena_bytes":{arena_bytes},"stack_bytes":{stack_bytes},"mappings":4,"data_frames":{data_frames},"table_frames":{table_frames},"leases":6,"free_frames":20000,"edition_mapped":false}}"#
+            r#"{{"schema":1,"event":"kernel.native_setup_state_test.ready","level":"info","vendor":"GenuineIntel","tasks":1,"scenarios":6,"code_pages":{code_pages},"descriptor_bytes":256,"arena_bytes":{arena_bytes},"stack_bytes":{stack_bytes},"mappings":4,"data_frames":{data_frames},"table_frames":10,"leases":6,"free_frames":20000,"edition_mapped":false}}"#
         ));
         for (index, case) in cases.iter().copied().enumerate() {
             let (status, reason, result) = match index {
@@ -718,6 +735,10 @@ mod tests {
         let expected = expected_payloads();
         let complete = transcript(&original);
         verify_records(&complete, &expected).unwrap();
+        let large = complete.replace(r#""table_frames":10"#, r#""table_frames":11"#);
+        verify_records_for_image(&large, &expected, 11).unwrap();
+        assert!(verify_records_for_image(&complete, &expected, 11).is_err());
+        assert!(verify_records(&large, &expected).is_err());
         verify_records(&complete.replace('\n', "\r\n"), &expected).unwrap();
         assert!(verify_records(complete.trim_end_matches('\n'), &expected).is_err());
         for index in [8, 9] {

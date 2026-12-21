@@ -97,7 +97,7 @@ const stage_2_load_address: u32 = 0x0001_0000;
 const maximum_stage_2_sectors: u32 = 127;
 const kernel_staging_address: u32 = 0x0003_0000;
 const maximum_kernel_file_size: u32 = 4 * 1024 * 1024;
-const owned_resident_limit: u32 = 0x0020_0000;
+const owned_resident_limit: u32 = 0x0040_0000;
 const kernel_load_address: u32 = 0x0010_0000;
 const maximum_kernel_memory_size: u32 = 0x0400_0000;
 const fnv_offset_basis: u32 = 0x811c_9dc5;
@@ -1569,6 +1569,7 @@ struct supervised_renderer_inspection {
 
 struct built_image {
     path: PathBuf,
+    manifest: threshold_manifest,
     supervised_renderer: Option<supervised_renderer_artifact>,
     semantic_surface: Option<semantic_surface_artifacts>,
 }
@@ -2644,7 +2645,11 @@ fn run() -> Result<(), String> {
         }
         Some("smoke-native-renderer-baseline") => {
             reject_extra_arguments(arguments)?;
-            native_setup_bridge_smoke::baseline::smoke()
+            native_setup_bridge_smoke::baseline::smoke(false)
+        }
+        Some("smoke-native-renderer-residency") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::baseline::smoke(true)
         }
         Some("native-renderer-persistence-inspect") => {
             reject_extra_arguments(arguments)?;
@@ -3771,6 +3776,21 @@ fn build_image_with_context(
     kernel_features: &[&str],
     semantic_presentation_host: Option<&semantic_presentation_host_run>,
 ) -> Result<built_image, String> {
+    build_image_with_layout(kernel_features, semantic_presentation_host, None)
+}
+
+// Only the dedicated renderer proof may move the real read-only payload,
+// data and BSS to the top of the admitted supervisor range.
+fn build_image_with_layout(
+    kernel_features: &[&str],
+    semantic_presentation_host: Option<&semantic_presentation_host_run>,
+    resident_padding: Option<u32>,
+) -> Result<built_image, String> {
+    if resident_padding.is_some()
+        && kernel_features != [native_setup_bridge_smoke::baseline::feature]
+    {
+        return Err("resident padding requires the native renderer baseline".into());
+    }
     let expanded_features = build_feature_dependencies(kernel_features);
     let kernel_features = expanded_features.as_slice();
     let root = repository_root()?;
@@ -4113,24 +4133,27 @@ fn build_image_with_context(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        native_editor_workspace::selected(kernel_features)
-            || shared_veil_smoke::selected(kernel_features)
-            || linux_tls_smoke::selected(kernel_features)
-            || linux_loader_entry_smoke::selected(kernel_features)
-            || source_execute_smoke::selected(kernel_features)
-            || source_write_smoke::selected(kernel_features)
-            || source_zero_smoke::selected(kernel_features)
-            || native_durable_failure_smoke::selected(kernel_features)
-            || native_durable_smoke::selected(kernel_features)
-            || native_repeated_smoke::selected(kernel_features)
-            || native_interactive_smoke::selected(kernel_features)
-            || native_runtime_smoke::selected(kernel_features)
-            || native_manifest_selected
-            || native_program_smoke::selected(kernel_features)
-            || native_document_smoke::selected(kernel_features)
-            || elf_document_smoke::selected(kernel_features)
-            || native_relaunch_smoke::selected(kernel_features)
-            || elf_relaunch_smoke::selected(kernel_features),
+        kernel_link_options {
+            resident_padding,
+            discard_unreferenced_sections: native_editor_workspace::selected(kernel_features)
+                || shared_veil_smoke::selected(kernel_features)
+                || linux_tls_smoke::selected(kernel_features)
+                || linux_loader_entry_smoke::selected(kernel_features)
+                || source_execute_smoke::selected(kernel_features)
+                || source_write_smoke::selected(kernel_features)
+                || source_zero_smoke::selected(kernel_features)
+                || native_durable_failure_smoke::selected(kernel_features)
+                || native_durable_smoke::selected(kernel_features)
+                || native_repeated_smoke::selected(kernel_features)
+                || native_interactive_smoke::selected(kernel_features)
+                || native_runtime_smoke::selected(kernel_features)
+                || native_manifest_selected
+                || native_program_smoke::selected(kernel_features)
+                || native_document_smoke::selected(kernel_features)
+                || elf_document_smoke::selected(kernel_features)
+                || native_relaunch_smoke::selected(kernel_features)
+                || elf_relaunch_smoke::selected(kernel_features),
+        },
     )?;
     if let Some(artifact) = source_write_payload.as_ref() {
         source_write_artifact::inspect_image(&root, &kernel_elf, artifact)?;
@@ -4250,23 +4273,12 @@ fn build_image_with_context(
     {
         return Err("linked kernel file extent does not match its flat binary".into());
     }
-    let kernel_memory_size = kernel_memory_end
-        .checked_sub(kernel_image_start)
-        .ok_or_else(|| "linked kernel memory extent is inverted".to_string())?;
-    if kernel_memory_size < kernel_extent.file_size
-        || kernel_memory_size > maximum_kernel_memory_size
-        || !(kernel_image_start..kernel_file_end).contains(&kernel_entry)
-    {
-        return Err("linked kernel addresses violate the Threshold manifest contract".into());
-    }
-
-    // Native manifest profiles switch to an owned root with a single low
-    // supervisor leaf. The loader's larger file budget cannot enlarge it.
-    if native_manifest_selected && kernel_memory_end > owned_resident_limit {
-        return Err(format!(
-            "native kernel and BSS end at {kernel_memory_end:#x}, past the owned resident limit {owned_resident_limit:#x}"
-        ));
-    }
+    let kernel_memory_size = checked_kernel_memory_size(
+        kernel_file_end,
+        kernel_memory_end,
+        kernel_entry,
+        native_manifest_selected,
+    )?;
 
     let stage_2_elf = link_stage_2(&root, &build)?;
     let stage_2 = binary_from_elf(&root, &stage_2_elf, &build.join("threshold_stage_2.bin"))?;
@@ -4290,10 +4302,9 @@ fn build_image_with_context(
         kernel: kernel_extent,
         kernel_memory_size,
         kernel_entry_address: kernel_entry,
-    }
-    .encode();
+    };
     let manifest_path = build.join("threshold_manifest.bin");
-    fs::write(&manifest_path, manifest)
+    fs::write(&manifest_path, manifest.encode())
         .map_err(|error| format!("write {}: {error}", manifest_path.display()))?;
 
     let stage_1 = build_stage_1(&root, &build)?;
@@ -4331,6 +4342,8 @@ fn build_image_with_context(
         "elf-application-test.img"
     } else if native_document_smoke::selected(kernel_features) {
         "native-document-test.img"
+    } else if resident_padding.is_some() {
+        "native-renderer-residency-test.img"
     } else if native_baseline_selected {
         "native-renderer-baseline-test.img"
     } else if native_persistence_selected {
@@ -4395,6 +4408,7 @@ fn build_image_with_context(
     assemble_raw_disk(&stage_1, &manifest_path, &stage_2, &kernel, &image)?;
     Ok(built_image {
         path: image,
+        manifest,
         supervised_renderer,
         semantic_surface,
     })
@@ -4454,6 +4468,11 @@ fn build_kernel(root: &Path, kernel_features: &[&str]) -> Result<(), String> {
     run_checked(root, cargo, arguments)
 }
 
+struct kernel_link_options {
+    discard_unreferenced_sections: bool,
+    resident_padding: Option<u32>,
+}
+
 fn link_kernel(
     root: &Path,
     build: &Path,
@@ -4461,7 +4480,7 @@ fn link_kernel(
     semantic_surface_payloads: Option<&semantic_surface_artifacts>,
     workspace_payload: Option<&Path>,
     application_payload: Option<&Path>,
-    discard_unreferenced_sections: bool,
+    options: kernel_link_options,
 ) -> Result<PathBuf, String> {
     let kernel_archive = root.join("target/x86_64-unknown-none/release/libanomalous_kernel.a");
     let kernel_linker = root.join("boot/threshold/x86_64/kernel.ld");
@@ -4481,7 +4500,14 @@ fn link_kernel(
     ];
     // Keep the selected profiles' resident footprint small. Post-link
     // inspection still requires every selected, qualified payload.
-    if discard_unreferenced_sections {
+    if let Some(bytes) = options.resident_padding {
+        // GNU ld must see the definition before evaluating the script.
+        arguments.insert(
+            0,
+            OsString::from(format!("--defsym=resident_test_padding={bytes}")),
+        );
+    }
+    if options.discard_unreferenced_sections {
         arguments.push(OsString::from("--gc-sections"));
     }
     if let Some(payload) = application_payload {
@@ -6974,6 +7000,57 @@ fn binary_from_elf(root: &Path, elf: &Path, binary: &Path) -> Result<PathBuf, St
         ],
     )?;
     Ok(binary.to_path_buf())
+}
+
+// Bind the proof budget to the verified image, independently of the
+// guest's reported table count. A replaced or truncated manifest fails.
+fn native_resident_table_frames(image: &built_image) -> Result<u64, String> {
+    let mut sector = [0; manifest_sector_size];
+    File::open(&image.path)
+        .and_then(|mut file| {
+            file.seek(SeekFrom::Start(manifest_lba * sector_size))?;
+            file.read_exact(&mut sector)
+        })
+        .map_err(|error| {
+            format!(
+                "read native boot manifest {}: {error}",
+                image.path.display()
+            )
+        })?;
+    if sector != image.manifest.encode() {
+        return Err("native boot manifest changed after image assembly".into());
+    }
+    let end = kernel_load_address
+        .checked_add(image.manifest.kernel_memory_size)
+        .filter(|end| *end > kernel_load_address && *end <= owned_resident_limit)
+        .ok_or("invalid native resident extent")?;
+    Ok(u64::from(end).div_ceil(2 * 1024 * 1024))
+}
+
+fn checked_kernel_memory_size(
+    kernel_file_end: u32,
+    kernel_memory_end: u32,
+    kernel_entry: u32,
+    native_manifest_selected: bool,
+) -> Result<u32, String> {
+    let size = kernel_memory_end
+        .checked_sub(kernel_load_address)
+        .ok_or_else(|| "linked kernel memory extent is inverted".to_string())?;
+    if kernel_memory_end < kernel_file_end
+        || size > maximum_kernel_memory_size
+        || !(kernel_load_address..kernel_file_end).contains(&kernel_entry)
+    {
+        return Err("linked kernel addresses violate the Threshold manifest contract".into());
+    }
+
+    // The native user image begins at 4 MiB. Its first page must remain
+    // available even when the kernel needs a second supervisor leaf table.
+    if native_manifest_selected && kernel_memory_end > owned_resident_limit {
+        return Err(format!(
+            "native kernel and BSS end at {kernel_memory_end:#x}, past the owned resident limit {owned_resident_limit:#x}"
+        ));
+    }
+    Ok(size)
 }
 
 fn inspect_extent(path: &Path, maximum_size: u32, label: &str) -> Result<image_extent, String> {
@@ -16809,6 +16886,7 @@ Usage:\n\
   cargo xtask native-renderer-baseline-inspect inspect the baseline renderer vessel\n\
   cargo xtask build-native-renderer-baseline build the opt-in baseline image\n\
   cargo xtask smoke-native-renderer-baseline verify conversation save and cold reopen in a native session\n\
+  cargo xtask smoke-native-renderer-residency exercise the last native supervisor page\n\
   cargo xtask native-renderer-persistence-inspect inspect the six-method renderer vessel\n\
   cargo xtask build-native-renderer-persistence build the opt-in persistence image\n\
   cargo xtask smoke-native-renderer-persistence verify conversation save and cold reopen in a native session\n\
@@ -17386,6 +17464,57 @@ mod tests {
         assert_eq!(fnv_1a(b""), 0x811c_9dc5);
         assert_eq!(fnv_1a(b"a"), 0xe40c_292c);
         assert_eq!(fnv_1a(b"foobar"), 0xbf9c_f968);
+    }
+
+    #[test]
+    fn native_residency_stops_at_the_first_user_page_including_bss() {
+        let extent = |file_end, memory_end, native| {
+            checked_kernel_memory_size(file_end, memory_end, kernel_load_address, native)
+        };
+        assert_eq!(extent(0x400000, 0x400000, true), Ok(3 << 20));
+        assert_eq!(extent(0x101000, 0x400000, true), Ok(3 << 20));
+        for file_end in [0x101000, 0x400001] {
+            assert!(
+                extent(file_end, 0x400001, true)
+                    .unwrap_err()
+                    .contains("owned resident limit")
+            );
+        }
+        // The generic Threshold profile still admits the full 4 MiB file
+        // and a 64 MiB total memory footprint.
+        assert_eq!(extent(0x500000, 0x4100000, false), Ok(64 << 20));
+        assert!(extent(0x500000, 0x4100001, false).is_err());
+        assert!(extent(0x400000, 0x3fffff, true).is_err());
+    }
+
+    #[test]
+    fn native_resident_tables_follow_the_inspected_disk_manifest() {
+        let extent = image_extent {
+            file_size: 512,
+            sector_count: 1,
+            hash: 0,
+        };
+        let mut image = built_image {
+            path: temporary_file("native-resident"),
+            manifest: threshold_manifest {
+                stage_2: extent,
+                kernel: extent,
+                kernel_memory_size: 0,
+                kernel_entry_address: kernel_load_address,
+            },
+            supervised_renderer: None,
+            semantic_surface: None,
+        };
+        let mut file = File::create_new(&image.path).unwrap();
+        for (bytes, tables) in [(1 << 20, 1), ((1 << 20) + 1, 2), (3 << 20, 2)] {
+            image.manifest.kernel_memory_size = bytes;
+            assert!(native_resident_table_frames(&image).is_err());
+            file.seek(SeekFrom::Start(manifest_lba * sector_size))
+                .unwrap();
+            file.write_all(&image.manifest.encode()).unwrap();
+            assert_eq!(native_resident_table_frames(&image), Ok(tables));
+        }
+        fs::remove_file(image.path).unwrap();
     }
 
     #[test]

@@ -19,6 +19,8 @@ SECTIONS {
 
     .rodata : ALIGN(4K) {
         kernel_rodata_start = .;
+        /* Test-only link moves real payloads and writable state into PT 1. */
+        . += DEFINED(resident_test_padding) ? resident_test_padding : 0;
         KEEP(*(.rodata.circle_test.payload))
         KEEP(*(.rodata.supervised_renderer.payload))
         *(.rodata .rodata.*)

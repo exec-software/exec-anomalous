@@ -189,7 +189,7 @@ pub(super) fn run(
             extended(close)?,
         ];
         let log = guest.run_configured(label, None, &frames, Some(options))?;
-        let (_, current) = parse_transcript(&log)?;
+        let (_, current) = parse_transcript(&log, guest.table_frames)?;
         let memory = *baseline.get_or_insert(current);
         verify_session(&log, &frames, memory, session_image::sidebar)?;
 
@@ -197,7 +197,7 @@ pub(super) fn run(
             let unsolicited = wrong_version(sidebar_request(envelope, 101)?.encode_v3())?;
             let log = guest.run_configured("unopened", None, &[unsolicited], Some(options))?;
             ensure(
-                verify_transcript_for(&log, unsolicited, code_pages)? == memory,
+                verify_transcript_for(&log, unsolicited, code_pages, guest.table_frames)? == memory,
                 "unopened v3 request changed memory evidence",
             )?;
             let legacy = [open, unsolicited, query(setup_query, 101)?, close];

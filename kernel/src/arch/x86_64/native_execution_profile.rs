@@ -255,7 +255,7 @@ fn emit(vendor: &str, initial: frame_accounting, records: &[program_record; scen
         arena_bytes,
         stack_bytes,
         expected_data_frames,
-        expected_table_frames,
+        expected_table_frames(),
         expected_leases,
         initial.free
     );

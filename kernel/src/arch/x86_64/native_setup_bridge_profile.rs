@@ -1888,9 +1888,10 @@ fn emit_ready(
     launches: bool,
 ) {
     let scenarios = if launches { count } else { 0 };
+    let table_frames = expected_table_frames();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"{event_prefix}.ready","level":"info","method":{method},"request_id":{id},"request_status":{},"scenarios":{scenarios},"code_pages":{program_code_pages},"program_pages":{program_code_pages},"descriptor_bytes":{program_startup_size},"arena_pages":{},"arena_bytes":{arena_bytes},"stack_pages":{},"stack_bytes":{stack_bytes},"mappings":4,"data_frames":{expected_data_frames},"table_frames":{expected_table_frames},"leases":{expected_leases},"free_frames":{},"edition_mapped":false}}"#,
+        r#"{{"schema":1,"event":"{event_prefix}.ready","level":"info","method":{method},"request_id":{id},"request_status":{},"scenarios":{scenarios},"code_pages":{program_code_pages},"program_pages":{program_code_pages},"descriptor_bytes":{program_startup_size},"arena_pages":{},"arena_bytes":{arena_bytes},"stack_pages":{},"stack_bytes":{stack_bytes},"mappings":4,"data_frames":{expected_data_frames},"table_frames":{table_frames},"leases":{expected_leases},"free_frames":{},"edition_mapped":false}}"#,
         status as u16,
         arena_bytes / paging::page_size,
         stack_bytes / paging::page_size,
