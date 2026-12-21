@@ -183,6 +183,14 @@ guest model service, the full WebView and workspace are still open.
 [ADR 0194](../../docs/adr/0194-correlate-local-model-replies-with-native-posts.md) ·
 [Local inference log](../Development/2026-12-21%20Native%20Antimatter%20Local%20Inference%20Log.md)
 
+Use `--stream` with the same runtime, model and encrypted profile to see
+live assistant text. Esc stops a pending reply. The guest discards the
+preview and keeps the user post. The Linux launcher now reuses one
+private Qwen3 worker for successful turns. The guest's completed
+transcript matches the whole-answer and Linux comparison runs.
+[ADR 0195](../../docs/adr/0195-stream-native-assistant-previews.md) ·
+[Streaming log](../Development/2026-12-21%20Native%20Antimatter%20Streaming%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and
