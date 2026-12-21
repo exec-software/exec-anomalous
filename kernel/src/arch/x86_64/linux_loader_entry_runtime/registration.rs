@@ -416,6 +416,10 @@ impl runtime {
                 self.sequence == stack_output::clock_sequence + self.scenario - 22
                     && self.clock_successor()
             }
+            25 if echo_profile => {
+                self.sequence == stack_output::repeat_initial_sequence + 1
+                    && self.startup_scalar_successor()
+            }
             _ => false,
         }
     }
@@ -437,6 +441,7 @@ impl runtime {
             22 if echo_profile => (stack_output::sequence + 1, 988, 43),
             23 if echo_profile => (stack_output::clock_sequence, 1010, 45),
             24 if echo_profile => (stack_output::clock_sequence + 1, 1032, 47),
+            25 if echo_profile => (stack_output::repeat_initial_sequence, 1036, 49),
             _ => return true,
         };
         self.raw_calls == last + 1

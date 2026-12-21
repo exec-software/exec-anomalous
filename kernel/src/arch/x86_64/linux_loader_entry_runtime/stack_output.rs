@@ -10,7 +10,7 @@ use crate::arch::x86_64::linux_loader_reply::{elapsed_nanoseconds, stack_output_
 pub(super) const sequence: u64 = relro::interpreter_sequence + 1;
 pub(super) const clock_sequence: u64 = sequence + 2;
 const repeated_sequence: u64 = clock_sequence + 1;
-const index: usize = sequence as usize - 1;
+pub(super) const repeat_initial_sequence: u64 = repeated_sequence + 1;
 const width: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,9 +27,18 @@ impl target {
         match number {
             sequence if scenario >= stack_scenario => Some(Self::limits),
             clock_sequence if echo_profile && scenario >= 23 => Some(Self::clock),
-            repeated_sequence if echo_profile && scenario == 24 => Some(Self::repeated_clock),
+            repeated_sequence if echo_profile && scenario >= 24 => Some(Self::repeated_clock),
             _ => None,
         }
+    }
+
+    pub(super) fn last_delivery(scenario: u64) -> usize {
+        Self::all
+            .into_iter()
+            .rev()
+            .find(|which| Self::at(scenario, which.number()).is_some())
+            .unwrap()
+            .delivery()
     }
 
     const fn number(self) -> u64 {
@@ -46,6 +55,40 @@ impl target {
 
     pub(super) const fn delivery(self) -> usize {
         file_deliveries + self as usize
+    }
+}
+
+// A scalar has no staged bytes or mapping authority. The veil interprets the
+// syscall. The native side binds each result to its own committed predecessor.
+#[derive(Clone, Copy)]
+pub(super) enum scalar {
+    unavailable,
+    repeat_initial,
+}
+
+impl scalar {
+    pub(super) fn at(scenario: u64, number: u64) -> Option<Self> {
+        match number {
+            n if echo_profile && scenario >= 22 && n == sequence + 1 => Some(Self::unavailable),
+            repeat_initial_sequence if echo_profile && scenario >= 25 => Some(Self::repeat_initial),
+            _ => None,
+        }
+    }
+
+    fn predecessor(self) -> target {
+        match self {
+            Self::unavailable => target::limits,
+            Self::repeat_initial => target::repeated_clock,
+        }
+    }
+
+    fn result(self, state: &runtime) -> u64 {
+        match self {
+            Self::unavailable => (-38i64) as u64,
+            // Replay only the bits actually delivered to this caller at call 1.
+            // No address from the reported launch plan grants a mapping here.
+            Self::repeat_initial => state.boundaries[0].result_bits,
+        }
     }
 }
 
@@ -364,31 +407,37 @@ impl runtime {
         })
     }
 
-    // An unavailable service may return a scalar error only to the same
-    // suspended caller. There is no staged output or mapping transaction.
     pub(super) fn inspect_startup_scalar(&mut self, result: u64) -> bool {
+        let Some(kind) = scalar::at(self.scenario, self.sequence) else {
+            return false;
+        };
         let mut report = [0; 80];
         self.read_service_report(&mut report);
-        echo_profile
-            && self.scenario >= 22
-            && self.stack_output_successor()
+        let follows_output = match kind {
+            scalar::unavailable => self.stack_output_successor(),
+            scalar::repeat_initial => self.clock_successor(),
+        };
+        follows_output
+            && self.delivery_index == kind.predecessor().delivery()
             && self.copy.is_clear()
             && self.scratch_is_clear()
             && self.waiting.is_none()
-            && result == (-38i64) as u64
+            && result == kind.result(self)
             && closed_report_valid(&report, self.scenario, self.sequence, self.last_committed)
     }
 
     pub(super) fn startup_scalar_successor(&self) -> bool {
-        let previous = index + 1;
-        echo_profile
-            && self.scenario >= 22
-            && self.sequence == sequence + 2
-            && self.last_committed == sequence + 1
+        let Some(kind) = scalar::at(self.scenario, self.last_committed) else {
+            return false;
+        };
+        let previous = self.last_committed as usize - 1;
+        let predecessor = kind.predecessor();
+        self.sequence == self.last_committed + 1
             && self.raw_calls == self.sequence
             && self.caller_returns == self.last_committed
-            && self.output_committed(target::limits)
-            && self.boundaries[previous].result_bits == (-38i64) as u64
+            && self.output_committed(predecessor)
+            && (predecessor == target::limits || self.sample_bound(predecessor))
+            && self.boundaries[previous].result_bits == kind.result(self)
             && self.boundaries[previous].fs_base == self.fs.after
             && self.boundaries[previous + 1].fs_base == self.fs.after
             && self.path_copies[previous].is_clear()
