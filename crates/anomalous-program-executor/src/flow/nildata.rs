@@ -135,6 +135,8 @@ pub(super) struct arguments<'a> {
     pub(super) desktop: bool,
     #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     pub(super) sidebar: bool,
+    #[cfg(not(target_os = "none"))]
+    pub(super) conversation: bool,
 }
 
 pub(super) struct workspace {
@@ -253,6 +255,20 @@ impl workspace {
         let numeric_text = arguments.desktop;
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         let numeric_text = numeric_text || arguments.sidebar;
+        #[cfg(not(target_os = "none"))]
+        if arguments.conversation {
+            // Loading reads the snapshot as a whole. The release constructs
+            // an integer fallback for revision, but never edits the document.
+            match operation.bytes(&self.input) {
+                b"integer" => return self.construct(argument, false),
+                b"from_json" | b"to_json" | b"number" | b"kind" | b"null" | b"get" | b"has" => {}
+                _ => return Err(error::nildata_operation.into()),
+            }
+        }
+        #[cfg(not(target_os = "none"))]
+        let numeric_text = numeric_text || arguments.conversation;
+        #[cfg(not(target_os = "none"))]
+        let serialized_text = serialized_text || arguments.conversation;
         match operation.bytes(&self.input) {
             b"null" => return Ok(reply::literal(b"null")),
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
@@ -829,6 +845,8 @@ mod tests {
             desktop: false,
             #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             sidebar: false,
+            #[cfg(not(target_os = "none"))]
+            conversation: false,
         };
 
         text.used = maximum_text_bytes - 2;
@@ -875,6 +893,8 @@ mod tests {
             desktop: false,
             #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             sidebar: false,
+            #[cfg(not(target_os = "none"))]
+            conversation: false,
         };
         let first = requests
             .request(request(), &mut text, &mut arrays, false)
@@ -918,6 +938,8 @@ mod tests {
             desktop: false,
             #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             sidebar: false,
+            #[cfg(not(target_os = "none"))]
+            conversation: false,
         };
 
         assert!(matches!(
@@ -963,6 +985,8 @@ mod tests {
             boolean: false,
             desktop: true,
             sidebar: false,
+            #[cfg(not(target_os = "none"))]
+            conversation: false,
         }
     }
 
@@ -1019,6 +1043,69 @@ mod tests {
                 requests.request(request, &mut text, &mut arrays, false),
                 Err(error::nildata_operation)
             ));
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn conversation_uses_only_snapshot_operations_and_exact_revision_numbers() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        let request = |operation, source, argument| arguments {
+            desktop: false,
+            conversation: true,
+            ..desktop_arguments(operation, source, argument, 0)
+        };
+        for (operation, source, argument, message, expected) in [
+            ("from_json", " { } ", "", "", "{}"),
+            ("to_json", r#"{"z":1,"a":[]}"#, "", "", r#"{"a":[],"z":1}"#),
+            ("integer", "", "0", "", "0"),
+            (
+                "integer",
+                "",
+                "1.0",
+                "integer cannot contain a fraction or exponent",
+                "",
+            ),
+            ("number", "9007199254740990", "", "", "9007199254740990"),
+            ("null", "", "", "", "null"),
+            ("kind", "[]", "", "", "array"),
+            ("has", "{}", "revision", "", "false"),
+            ("get", r#"{"revision":0}"#, "revision", "", "0"),
+        ] {
+            let reply = requests
+                .request(
+                    request(operation, source, argument),
+                    &mut text,
+                    &mut arrays,
+                    false,
+                )
+                .unwrap();
+            assert_reply(&arrays, &text, reply, message, expected);
+        }
+        for operation in [
+            "set",
+            "append",
+            "object",
+            "array",
+            "flag",
+            "string",
+            "key",
+            "at",
+            "size",
+            "boolean",
+            "text",
+            "erase_key",
+            "load",
+        ] {
+            assert!(
+                matches!(
+                    requests.request(request(operation, "{}", ""), &mut text, &mut arrays, false),
+                    Err(error::nildata_operation)
+                ),
+                "{operation}"
+            );
         }
     }
 
@@ -1258,6 +1345,8 @@ mod tests {
                 desktop: false,
                 #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
                 sidebar: false,
+                #[cfg(not(target_os = "none"))]
+                conversation: false,
             };
             let reply = requests
                 .request(request(), &mut text, &mut arrays, true)
@@ -1289,6 +1378,8 @@ mod tests {
                             feature = "native_sidebar_preferences"
                         ))]
                         sidebar: false,
+                        #[cfg(not(target_os = "none"))]
+                        conversation: false,
                     },
                     &mut text,
                     &mut arrays,
