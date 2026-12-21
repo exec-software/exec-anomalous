@@ -16,6 +16,22 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Continuing long Antimatter chats (2026-12-21)
+
+Use `--threads` for all history controls and F9. With the editor closed,
+F9 continues the selected local chat on the first unused higher page.
+It copies the title, plain text draft and up to 15 recent messages
+within a 3,072-byte content budget. The original page stays intact.
+The new sidebar shows the source page. F7 and F8 revisit the saved
+segments. Qwen3 receives context only after a new Ctrl+Enter post.
+
+A single guest chat grew to 18,441 distinct message bytes across three
+pages. Both engines recovered the chain. Linux matched all nine load
+and autosave responses for the source and two snapshots of a continued
+chat. The original ELF comparison still uses the read-only reader.
+[ADR 0198](../adr/0198-continue-native-antimatter-threads.md) ·
+[Continuation tests](../../notebook/Development/2026-12-21%20Native%20Antimatter%20Continuation%20Log.md)
+
 ## Paged Antimatter history (2026-12-21)
 
 Use `--history` for the session controls and 25 independent pages on one

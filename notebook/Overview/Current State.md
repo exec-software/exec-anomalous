@@ -207,9 +207,18 @@ and opens first. After saving on another page, keep using this mode.
 The guest saved and reopened 26,467 bytes across three pages. A
 separate read-only test loaded 25 full documents totaling 409,075 bytes.
 The Linux renderer matched two independent documents through load and
-autosave. A single chat still has to fit within one page.
+autosave. Each document still has to fit within one page.
 [ADR 0197](../../docs/adr/0197-page-native-antimatter-history.md) ·
 [History log](../Development/2026-12-21%20Native%20Antimatter%20History%20Log.md)
+
+Use `--threads` to continue a local chat across those pages. F9 carries
+recent messages and a saved draft to a fresh higher page. Older segments
+stay readable with F7 and F8. A guest conversation exceeded the single
+document limit and reopened across three pages on both KVM and TCG.
+A fresh Qwen3 worker answered a follow-up from the carried context
+after a cold start. Model execution remains on Linux.
+[ADR 0198](../../docs/adr/0198-continue-native-antimatter-threads.md) ·
+[Continuation log](../Development/2026-12-21%20Native%20Antimatter%20Continuation%20Log.md)
 
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
