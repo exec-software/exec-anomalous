@@ -11,10 +11,14 @@ caller stack. The second reply requires the first commit and a fresh
 sample. The verifier checks the tick conversion, both byte sequences
 and time order within the boot.
 
-The last launch has 28 replies. The supervisor holds the following
-`brk(0)` query and retires the tasks. Standard output, an echo exit
-status and the Linux Antimatter bundle remain open.
-[Guest log](../../notebook/Development/2026-12-21%20Linux%20Echo%20Startup%20Log.md)
+[ADR 0208](../adr/0208-preserve-the-linux-echo-break-on-refused-growth.md)
+adds two clean launches. The query at call 29 and the refused 33-page
+extension at call 30 both return the break delivered at call 1. These
+scalar replies leave the memory map unchanged. The last launch stops
+at `mmap(0, 1048576, 3, 0x22, 0xffffffff, 0)` after 30 replies. The
+supervisor retires the tasks without returning an address. Standard
+output, an echo exit status and the Linux Antimatter bundle remain open.
+[Guest log](../../notebook/Development/2026-12-21%20Linux%20Echo%20Break%20Log.md)
 
 ## Pinned Linux program exit (2026-12-21)
 
