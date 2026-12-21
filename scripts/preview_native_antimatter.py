@@ -166,12 +166,14 @@ class session:
         header = exact(self.bridge, 24)
         magic, version, size, status, length, number = struct.unpack("<8sHHHHQ", header)
         expected = {open_session: 4, close_session: 5}.get(method, 0)
-        if method == edit_draft and status == 3:
-            expected = 3  # A rejected edit is always bodyless.
+        if method == edit_draft and status in (1, 3):
+            expected = status  # Unavailable input and rejected edits are bodyless.
         require((magic, version, size, status, number) ==
                 (b"ANMRS001", 5, length + 24, expected, self.request_id)
                 and (length == 0 if expected else 0 < length <= 16_384),
                 f"Invalid or refused v5 reply to method {method} (status {status}).")
+        if method == edit_draft and status == 1:
+            return None
         return exact(self.bridge, length)
 
     def exchange(self, method, body=b""):
@@ -269,6 +271,10 @@ class session:
                 require(process.wait(timeout=20) == 0, "The editor exited unexpectedly.")
                 return None
             reply = self.receive(edit_draft)
+            if reply is None:
+                print("Editing unavailable. Close QEMU to exit. The previous save is intact.", flush=True)
+                require(process.wait() == 0, "The editor exited unexpectedly.")
+                return None
             if not reply:
                 if self.request_id >= frame_limit:
                     print("The session is full. Close QEMU to discard the unsaved draft. "
