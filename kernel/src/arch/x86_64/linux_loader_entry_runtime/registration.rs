@@ -423,6 +423,10 @@ impl runtime {
             27 if echo_profile => self.heap_successor(),
             28 if echo_profile => self.stat_successor(),
             29 if echo_profile => self.stdout_successor(),
+            30 | 31 if echo_profile => {
+                self.last_committed == stdout::sequence + self.scenario - 29
+                    && self.stream_close_successor()
+            }
             _ => false,
         }
     }
@@ -449,6 +453,8 @@ impl runtime {
             27 if echo_profile => (anonymous_reply::heap_sequence, 1044, 53),
             28 if echo_profile => (stack_output::stat_sequence, 1062, 55),
             29 if echo_profile => (stdout::sequence, 1078, 57),
+            30 if echo_profile => (stdout::sequence + 1, 1082, 59),
+            31 if echo_profile => (stdout::sequence + 2, 1086, 61),
             _ => return true,
         };
         self.raw_calls == last + 1

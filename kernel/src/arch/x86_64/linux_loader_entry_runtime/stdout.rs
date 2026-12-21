@@ -13,11 +13,19 @@ pub(super) fn active(scenario: u64, call: u64) -> bool {
     echo_profile && scenario >= 29 && call == sequence
 }
 
+// Each standard stream may close once, in the order observed after the
+// write. Closing the producer preserves data already captured by its reader.
+pub(super) fn closing(scenario: u64, call: u64) -> bool {
+    echo_profile
+        && ((scenario >= 30 && call == sequence + 1) || (scenario >= 31 && call == sequence + 2))
+}
+
 #[derive(Default)]
 pub(super) struct stream {
     early_rejections: u64,
     length_rejections: u64,
     pub(super) committed: Option<receipt>,
+    pub(super) closed: u64,
 }
 
 pub(super) struct receipt {
@@ -142,8 +150,56 @@ impl runtime {
             })
     }
 
+    pub(super) fn inspect_stream_close(&mut self, result: u64) -> bool {
+        let already_closed = self.stdout.closed;
+        if result != 0
+            || self.sequence != sequence + already_closed + 1
+            || !self.scratch_is_clear()
+            || self.waiting.is_some()
+            || !self.stage_bytes.iter().all(|byte| *byte == 0)
+            || !match already_closed {
+                0 => self.stdout_successor(),
+                1 => self.stream_close_successor(),
+                _ => false,
+            }
+        {
+            return false;
+        }
+        let mut report = [0; 80];
+        self.read_service_report(&mut report);
+        closed_report_valid(&report, self.scenario, self.sequence, self.last_committed)
+    }
+
+    pub(super) fn stream_close_successor(&self) -> bool {
+        if !closing(self.scenario, self.last_committed)
+            || self.stdout.committed.is_none()
+            || self.last_committed != sequence + self.stdout.closed
+            || self.sequence != self.last_committed + 1
+            || self.caller_returns != self.last_committed
+            || self.raw_calls != self.sequence
+            || !self.copy.is_clear()
+        {
+            return false;
+        }
+        let index = self.last_committed as usize - 1;
+        let prior = self.reply_correlations[index - 1];
+        let current = self.reply_correlations[index];
+        self.boundaries[index].result_bits == 0
+            && self.boundaries[index].fs_base == self.fs.after
+            && self.boundaries[index + 1].fs_base == self.fs.after
+            && self.path_copies[index].is_clear()
+            && follows_mapping(prior, current, 1)
+            && self.pending.as_ref().is_some_and(|authority| {
+                authority.correlation_words() == self.reply_correlations[index + 1]
+                    && follows_mapping(current, authority.correlation_words(), 1)
+            })
+    }
+
     pub(super) fn stdout_qualified(&self) -> bool {
         let stream = &self.stdout;
+        if stream.closed != self.scenario.saturating_sub(29) {
+            return false;
+        }
         if !active(self.scenario, sequence) {
             return stream.committed.is_none()
                 && stream.early_rejections == 0
