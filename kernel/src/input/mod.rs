@@ -12,6 +12,7 @@ use keyboard::scan_set_1_decoder;
 #[cfg(any(
     test,
     feature = "interrupt_test",
+    feature = "native_renderer_baseline_test",
     feature = "desktop_dev",
     feature = "workspace_dev",
     all(

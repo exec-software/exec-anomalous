@@ -13,7 +13,7 @@ use anomalous_native_runtime::{
         self, maximum_body_bytes, session, session_action, session_frame_limit,
         status as wire_status,
     },
-    validate_console_text,
+    validate_renderer_text,
 };
 
 #[cfg(feature = "native_renderer_preferences_test")]
@@ -34,6 +34,9 @@ mod sidebar;
 #[cfg(feature = "native_renderer_desktop_test")]
 #[path = "native_renderer_snapshot.rs"]
 mod snapshot;
+#[cfg(feature = "native_renderer_baseline_test")]
+#[path = "native_renderer_window.rs"]
+mod window;
 
 #[cfg(not(feature = "native_renderer_preferences_test"))]
 const reply_capacity: usize = maximum_body_bytes;
@@ -43,19 +46,28 @@ const reply_capacity: usize = maximum_body_bytes;
 ))]
 const reply_capacity: usize = renderer_bridge::maximum_wide_body_bytes;
 #[cfg(feature = "native_renderer_persistence_test")]
-const reply_capacity: usize = renderer_bridge::maximum_persistence_body_bytes;
+const reply_capacity: usize = renderer_bridge::selected_body_bytes;
 #[cfg(all(
     feature = "native_renderer_sidebar_test",
     not(feature = "native_renderer_persistence_test")
 ))]
 const reply_capacity: usize = renderer_bridge::maximum_extended_body_bytes;
+#[cfg(not(feature = "native_renderer_baseline_test"))]
 const _: () = assert!(
     console_scratch_offset + reply_capacity <= paging::page_size as usize
         && reply_capacity <= maximum_write_bytes
 );
 
-pub(super) const arena_bytes: u64 = 1_310_720;
-pub(super) const stack_bytes: u64 = 1_048_576;
+pub(super) const arena_bytes: u64 = if cfg!(feature = "native_renderer_baseline_test") {
+    480 * 4096
+} else {
+    1_310_720
+};
+pub(super) const stack_bytes: u64 = if cfg!(feature = "native_renderer_baseline_test") {
+    320 * 4096
+} else {
+    1_048_576
+};
 pub(super) const expected_data_frames: usize =
     (program_code_pages + (arena_bytes + stack_bytes) / paging::page_size + 6) as usize;
 pub(super) const setup_grants: u64 = service::setup_state_read | service::renderer_reply_write;
@@ -160,8 +172,15 @@ impl route {
 pub(super) struct boot_context {
     #[cfg(feature = "native_renderer_persistence_test")]
     proposal: persistence::proposal,
+    #[cfg(feature = "native_renderer_baseline_test")]
+    staging: &'static mut [u8],
+    #[cfg(feature = "native_renderer_baseline_test")]
+    validating: bool,
     format: reply_format,
+    #[cfg(not(feature = "native_renderer_baseline_test"))]
     body: [u8; reply_capacity],
+    #[cfg(feature = "native_renderer_baseline_test")]
+    body: &'static mut [u8; reply_capacity],
     device: Option<device>,
     first_launch: usize,
     route: route,
@@ -177,7 +196,13 @@ impl boot_context {
         #[cfg(feature = "native_renderer_persistence_test")]
         if self.format == reply_format::persistent && self.route.reads_conversation() {
             return scenario_profile {
-                arguments: renderer_bridge::persistence_arguments,
+                arguments: if cfg!(feature = "native_renderer_baseline_test")
+                    && self.route == route::save
+                {
+                    renderer_bridge::save_arguments
+                } else {
+                    renderer_bridge::selected_arguments
+                },
                 ..selected
             };
         }
@@ -195,7 +220,12 @@ impl boot_context {
 fn launch_scenario(index: usize, first_launch: usize, route: route) -> scenario_profile {
     // The handles are local to this boot's controller and never come from
     // renderer-supplied IDs. A bounded launch pair stays in disjoint ranges.
-    if first_launch >= session_frame_limit * count || !first_launch.is_multiple_of(count) {
+    let pairs = if cfg!(feature = "native_renderer_baseline_test") {
+        2
+    } else {
+        1
+    };
+    if first_launch >= session_frame_limit * count * pairs || !first_launch.is_multiple_of(count) {
         fail("setup_bridge_launch_ordinal");
     }
     let mut selected = match route {
@@ -211,6 +241,12 @@ fn launch_scenario(index: usize, first_launch: usize, route: route) -> scenario_
         #[cfg(feature = "native_renderer_persistence_test")]
         route::save => {
             let mut selected = conversation::scenario(index);
+            #[cfg(feature = "native_renderer_baseline_test")]
+            {
+                selected.edition_length = persistence::save_length;
+                selected.source_name = persistence::save_name;
+                selected.source_fnv = persistence::save_fnv;
+            }
             if index != 0 {
                 selected.granted_services |= service::conversation_update;
             }
@@ -271,7 +307,10 @@ pub(super) struct binding {
     device: *mut device,
     route: route,
     format: reply_format,
+    #[cfg(not(feature = "native_renderer_baseline_test"))]
     body: [u8; reply_capacity],
+    #[cfg(feature = "native_renderer_baseline_test")]
+    body: &'static mut [u8],
     #[cfg(feature = "native_renderer_preferences_test")]
     appearance: Option<appearance::snapshot>,
     seen: observation,
@@ -289,8 +328,29 @@ impl binding {
         } else {
             &[]
         };
+        #[cfg(feature = "native_renderer_baseline_test")]
+        let proposal = if context.validating
+            && selected.granted_services & service::conversation_state_read != 0
+        {
+            context.proposal.bytes()
+        } else {
+            proposal
+        };
+        #[cfg(feature = "native_renderer_baseline_test")]
+        let body = {
+            let staging = core::mem::take(&mut context.staging);
+            if staging.len() != reply_capacity || staging.iter().any(|&byte| byte != 0) {
+                fail("renderer_staging_owner");
+            }
+            staging[..proposal.len()].copy_from_slice(proposal);
+            staging
+        };
+        #[cfg(not(feature = "native_renderer_baseline_test"))]
         let body = [0; reply_capacity];
-        #[cfg(feature = "native_renderer_persistence_test")]
+        #[cfg(all(
+            feature = "native_renderer_persistence_test",
+            not(feature = "native_renderer_baseline_test")
+        ))]
         let body = {
             // The proposal is consumed and scrubbed before any reply can be staged.
             let mut body = body;
@@ -303,7 +363,12 @@ impl binding {
             owner,
             handle: selected.state_handle,
             grants: selected.granted_services & !service::file_read,
-            sector_page: selected.base + arena_bytes - paging::page_size,
+            sector_page: selected.base + arena_bytes
+                - if cfg!(feature = "native_renderer_baseline_test") {
+                    reply_capacity as u64
+                } else {
+                    paging::page_size
+                },
             reply_address: selected.base + console_scratch_offset as u64,
             device: if context.route.uses_device(context.format) {
                 context
@@ -347,7 +412,11 @@ impl binding {
         }
         let length = self.seen.body_length;
         context.body[..length].copy_from_slice(&self.body[..length]);
-        scrub(&mut self.body);
+        scrub(&mut self.body[..]);
+        #[cfg(feature = "native_renderer_baseline_test")]
+        {
+            context.staging = core::mem::take(&mut self.body);
+        }
         core::mem::take(&mut self.seen)
     }
 }
@@ -525,18 +594,24 @@ fn stage_reply(state: &mut program, frame: scheduler_frame) -> Result<(u64, u64)
     }
     let length = frame.data as usize;
     let bytes = &mut scope.body[..length];
-    state
-        .execution
-        .copy_from_user(
-            &state.tasks,
-            &state.circles,
-            &state.scheduler,
-            state.identity,
-            scope.reply_address,
-            bytes,
-        )
-        .map_err(|_| program_status::bad_address)?;
-    if validate_console_text(bytes).is_err() {
+    for (index, chunk) in bytes.chunks_mut(maximum_write_bytes).enumerate() {
+        if state
+            .execution
+            .copy_from_user(
+                &state.tasks,
+                &state.circles,
+                &state.scheduler,
+                state.identity,
+                scope.reply_address + (index * maximum_write_bytes) as u64,
+                chunk,
+            )
+            .is_err()
+        {
+            scrub(bytes);
+            return Err(program_status::bad_address);
+        }
+    }
+    if validate_renderer_text(bytes).is_err() {
         scrub(bytes);
         return Err(program_status::invalid);
     }
@@ -570,7 +645,15 @@ fn decode_report(bytes: &[u8; report_bytes], route: route, format: reply_format)
         (route::conversation, reply_format::extended) => report::decode_conversation(bytes),
         #[cfg(feature = "native_renderer_persistence_test")]
         (route::conversation | route::save, reply_format::persistent) => {
-            report::decode_persistence(bytes)
+            if cfg!(feature = "native_renderer_baseline_test") {
+                if route == route::save {
+                    report::decode_save(bytes)
+                } else {
+                    report::decode_baseline(bytes)
+                }
+            } else {
+                report::decode_persistence(bytes)
+            }
         }
         #[cfg(feature = "native_renderer_persistence_test")]
         (route::save, _) => fail("conversation_update_reply_format"),
@@ -671,9 +754,9 @@ pub(super) fn validate_report(state: &mut program) -> ([u8; report_bytes], u64) 
         ),
         #[cfg(feature = "native_renderer_persistence_test")]
         route::save => (
-            conversation::full_ceiling,
-            conversation::denied_ceiling,
-            anomalous_native_runtime::execution_report::conversation_fuel,
+            persistence::save_ceiling,
+            persistence::denied_ceiling,
+            persistence::save_fuel,
             seen.conversation.complete() && seen.proposal.complete(),
             seen.conversation.attempts + seen.proposal.attempts,
         ),
@@ -731,13 +814,7 @@ pub(super) fn validate_report(state: &mut program) -> ([u8; report_bytes], u64) 
                     && (!read_complete
                         || seen.reply_attempts != 0
                         || seen.rejected != 0
-                        || !(conversation::validate_failure(&value, &seen.conversation)
-                            || (value.status() == status::execution_refused
-                                && matches!(
-                                    value.reason(),
-                                    reason::service | reason::nildata_limit
-                                )
-                                && (1..=fuel).contains(&value.instructions()))))
+                        || !persistence::validate_failure(&value, &seen.conversation))
                 {
                     fail("conversation_update_failure_report");
                 }
@@ -817,6 +894,8 @@ struct controller {
     initial: frame_accounting,
     context: boot_context,
     launches: usize,
+    #[cfg(feature = "native_renderer_baseline_test")]
+    window: window::presenter,
 }
 
 struct exchange {
@@ -860,7 +939,21 @@ impl controller {
                 #[cfg(feature = "native_renderer_conversation_test")]
                 route::conversation => conversation::supplied(),
                 #[cfg(feature = "native_renderer_persistence_test")]
-                route::save => conversation::supplied(),
+                route::save => {
+                    #[cfg(feature = "native_renderer_baseline_test")]
+                    {
+                        conversation::supplied()
+                            && linux_loader_source::renderer_edition_supplied(
+                                persistence::save_length,
+                                persistence::save_name,
+                            )
+                            .unwrap_or_else(|error| fail(error.as_str()))
+                    }
+                    #[cfg(not(feature = "native_renderer_baseline_test"))]
+                    {
+                        conversation::supplied()
+                    }
+                }
             } {
             wire_status::unsupported
         } else {
@@ -929,11 +1022,40 @@ impl controller {
         let length = records
             .as_ref()
             .map_or(0, |records| records[1].completion.body_length);
+        #[cfg(feature = "native_renderer_baseline_test")]
+        let readback = (route == route::save && length != 0).then(|| {
+            self.context.proposal.stage_candidate(&mut self.context.body[..length]);
+            self.context.validating = true;
+            let validation = self.run_query(route::conversation);
+            self.context.validating = false;
+            let admitted = &validation[1].completion;
+            let reply_bytes = admitted.body_length;
+            let verified = self.context.proposal.matches(&self.context.body[..reply_bytes]);
+            if admitted.volume_reads != 0 || (reply_bytes != 0 && !verified) {
+                fail("conversation_candidate_mismatch");
+            }
+            let _ = writeln!(serial, r#"{{"schema":1,"event":"{event_prefix}.candidate_readback","level":"info","request_id":{id},"first_launch":{},"program_tasks":2,"bytes":{length},"reply_bytes":{reply_bytes},"verified":{verified},"resources_restored":true,"authority_revoked":true}}"#, self.context.first_launch);
+            validation
+        });
+        #[cfg(not(feature = "native_renderer_baseline_test"))]
+        let readback: Option<[program_record; count]> = None;
+        let length = readback
+            .as_ref()
+            .map_or(length, |pair| pair[1].completion.body_length);
         let body = &self.context.body[..length];
         let status = if status == wire_status::ok && body.is_empty() {
             wire_status::service_failure
         } else {
             status
+        };
+        #[cfg(feature = "native_renderer_baseline_test")]
+        let (status, body) = if status == wire_status::ok
+            && route.reads_conversation()
+            && !self.window.prepare(body)
+        {
+            (wire_status::service_failure, &body[..0])
+        } else {
+            (status, body)
         };
         // run_program has verified the terminal report, withdrawn mappings,
         // restored bootstrap ownership and revoked all task authority.
@@ -951,9 +1073,20 @@ impl controller {
                 self.context.proposal.commits += 1;
             }
         }
+        #[cfg(feature = "native_renderer_baseline_test")]
+        if status == wire_status::ok && route.reads_conversation() {
+            self.window.present();
+        }
         send_reply(bridge, id, status, body, self.context.format);
         scrub(&mut self.context.body[..length]);
-        emit_passed(serial, method, id, status, records.as_ref());
+        emit_passed(
+            serial,
+            method,
+            id,
+            status,
+            records.as_ref(),
+            readback.as_ref(),
+        );
         status
     }
 
@@ -1019,6 +1152,7 @@ pub(super) fn run(
     kernel_cr3: u64,
     bootstrap_stack: u64,
     initial: frame_accounting,
+    #[cfg(feature = "native_renderer_baseline_test")] aperture: crate::boot_omen::framebuffer_info,
 ) -> ! {
     let mut bridge = serial_port::com2();
     bridge.initialize();
@@ -1033,14 +1167,40 @@ pub(super) fn run(
         initial,
         context: boot_context {
             #[cfg(feature = "native_renderer_persistence_test")]
-            proposal: persistence::proposal::new(),
+            proposal: persistence::proposal::new(
+                #[cfg(feature = "native_renderer_baseline_test")]
+                {
+                    static mut request: [u8; renderer_bridge::request_bytes + reply_capacity] = [0; renderer_bridge::request_bytes + reply_capacity];
+                    // SAFETY: One non-returning controller owns the frame for this boot.
+                    unsafe { &mut *ptr::addr_of_mut!(request) }
+                }
+            ),
+            #[cfg(feature = "native_renderer_baseline_test")]
+            validating: false,
+            #[cfg(feature = "native_renderer_baseline_test")]
+            staging: {
+                static mut staging: [u8; reply_capacity] = [0; reply_capacity];
+                // SAFETY: The sole controller moves this borrow into one launch
+                // at a time and takes it back only after that launch retires.
+                unsafe { &mut *ptr::addr_of_mut!(staging) }
+            },
             device: None,
             first_launch: 0,
             route: route::setup,
             format: reply_format::original,
+            #[cfg(not(feature = "native_renderer_baseline_test"))]
             body: [0; reply_capacity],
+            #[cfg(feature = "native_renderer_baseline_test")]
+            body: {
+                static mut reply: [u8; reply_capacity] = [0; reply_capacity];
+                // SAFETY: Sole controller, constructed exactly once on the BSP.
+                unsafe { &mut *ptr::addr_of_mut!(reply) }
+            },
         },
         launches: 0,
+        #[cfg(feature = "native_renderer_baseline_test")]
+        // SAFETY: The sole bootstrap controller owns the withdrawn aperture.
+        window: unsafe { window::presenter::new(aperture) },
     };
     let first_frame = receive_request(&mut bridge);
     #[cfg(feature = "native_renderer_preferences_test")]
@@ -1089,7 +1249,14 @@ pub(super) fn run(
 
 #[cfg(feature = "native_renderer_preferences_test")]
 fn open_preferences_session(frame: &[u8]) -> Option<(renderer_bridge::request, session)> {
-    #[cfg(feature = "native_renderer_persistence_test")]
+    #[cfg(feature = "native_renderer_baseline_test")]
+    if let Ok(request) = renderer_bridge::request::decode_v5(frame) {
+        return Some((request, session::open_baseline(request)?));
+    }
+    #[cfg(all(
+        feature = "native_renderer_persistence_test",
+        not(feature = "native_renderer_baseline_test")
+    ))]
     if let Ok(request) = renderer_bridge::request::decode_v4(frame) {
         return Some((request, session::open_persistence(request)?));
     }
@@ -1138,7 +1305,7 @@ fn run_session(
         format
     };
     #[cfg(feature = "native_renderer_persistence_test")]
-    let format = if session.is_v4() {
+    let format = if session.is_v4() || session.is_v5() {
         reply_format::persistent
     } else {
         format
@@ -1164,7 +1331,16 @@ fn run_session(
     let mut save_requests = 0;
     let mut reply_publications = 0;
     let (id, termination) = loop {
+        #[cfg(not(feature = "native_renderer_baseline_test"))]
         let frame = receive_request(bridge);
+        #[cfg(feature = "native_renderer_baseline_test")]
+        let frame = {
+            let mut header = [0; renderer_bridge::request_bytes];
+            bridge
+                .receive_raw_with_idle(&mut header, || controller.window.poll())
+                .unwrap_or_else(|error| fail(error));
+            header
+        };
         #[cfg(not(feature = "native_renderer_persistence_test"))]
         let frame = frame.as_slice();
         #[cfg(feature = "native_renderer_persistence_test")]
@@ -1254,7 +1430,13 @@ fn run_session(
                     #[cfg(feature = "native_renderer_sidebar_test")]
                     reply_format::extended => renderer_bridge::request::decode_v3(frame),
                     #[cfg(feature = "native_renderer_persistence_test")]
-                    reply_format::persistent => renderer_bridge::request::decode_v4(frame),
+                    reply_format::persistent => {
+                        if cfg!(feature = "native_renderer_baseline_test") {
+                            renderer_bridge::request::decode_v5(frame)
+                        } else {
+                            renderer_bridge::request::decode_v4(frame)
+                        }
+                    }
                 };
                 let method = decoded.map_or(0, renderer_bridge::request::method);
                 exchange { method, id, status }
@@ -1270,6 +1452,8 @@ fn run_session(
         }
     };
     mask_final_interrupts();
+    #[cfg(feature = "native_renderer_baseline_test")]
+    controller.window.clear();
     let device = controller.context.device.as_ref().map(device::counters);
     let device_identifications = usize::from(device.is_some());
     let counters = device.unwrap_or_default();
@@ -1277,7 +1461,12 @@ fn run_session(
     let commits = 0;
     #[cfg(feature = "native_renderer_persistence_test")]
     let commits = controller.context.proposal.commits;
-    if counters.sectors_written != 7 * commits || counters.flushes != 2 * commits {
+    let writes = if cfg!(feature = "native_renderer_baseline_test") {
+        129
+    } else {
+        7
+    };
+    if counters.sectors_written != writes * commits || counters.flushes != 2 * commits {
         fail("setup_bridge_session_device_evidence");
     }
     let _ = write!(
@@ -1359,7 +1548,11 @@ fn send_reply(
     if format == reply_format::persistent {
         // Validate the whole frame before exposing its length. The borrowed
         // body is already private and stable for both serial sends.
-        let reply = renderer_bridge::persistence_reply::try_new(id, status, body)
+        #[cfg(feature = "native_renderer_baseline_test")]
+        use renderer_bridge::baseline_reply as selected_reply;
+        #[cfg(not(feature = "native_renderer_baseline_test"))]
+        use renderer_bridge::persistence_reply as selected_reply;
+        let reply = selected_reply::try_new(id, status, body)
             .unwrap_or_else(|_| fail("renderer_persistence_reply_encoding"));
         bridge
             .send_raw(&reply.encode_header())
@@ -1435,22 +1628,35 @@ fn emit_passed(
     id: u64,
     status: wire_status,
     records: Option<&[program_record; count]>,
+    readback: Option<&[program_record; count]>,
 ) {
-    let seen = records.map(|records| &records[1].completion);
-    let tasks = records.map_or(0, |records| records.len());
-    let admission_refused = u64::from(records.is_some());
+    let seen = readback.or(records).map(|pair| &pair[1].completion);
+    let admission_refused = u64::from(records.is_some()) + u64::from(readback.is_some());
+    let tasks = count as u64 * admission_refused;
+    let pairs = records.into_iter().chain(readback);
+    let reads = pairs
+        .clone()
+        .flatten()
+        .map(|record| record.edition_reads)
+        .sum::<u64>();
+    let attempts = pairs
+        .clone()
+        .map(|pair| pair[1].completion.reply_attempts)
+        .sum::<u64>();
+    let staged = pairs.map(|pair| pair[1].completion.staged()).sum::<u64>();
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"{event_prefix}.passed","level":"info","method":{method},"request_id":{id},"reply_status":{},"reply_bytes":{},"program_tasks":{tasks},"editions_executed":{admission_refused},"admission_refused":{admission_refused},"edition_reads":{},"sector_reads":{},"sector_writes":0,"sector_flushes":0,"reply_attempts":{},"replies_staged":{},"reply_publications":{},"resources_restored":true,"authority_revoked":true}}"#,
         status as u16,
-        seen.map_or(0, |seen| seen.body_length),
-        records.map_or(0, |records| records
-            .iter()
-            .map(|record| record.edition_reads)
-            .sum()),
+        if status == wire_status::ok {
+            seen.map_or(0, |seen| seen.body_length)
+        } else {
+            0
+        },
+        reads,
         seen.map_or(0, |seen| seen.sector_reads),
-        seen.map_or(0, |seen| seen.reply_attempts),
-        seen.map_or(0, observation::staged),
+        attempts,
+        staged,
         u64::from(status == wire_status::ok),
     );
 }

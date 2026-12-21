@@ -5,6 +5,61 @@ use conversation_preferences_proof::fixtures::package as package_pin;
 pub(crate) const feature: &str = "native_renderer_persistence_test";
 pub(crate) const code_pages: u64 = 50;
 
+/// The image determines the layout and code size even when a legacy v3
+/// session is negotiated to check that it cannot acquire the save grant.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum proof {
+    persistence,
+    baseline,
+}
+
+impl proof {
+    fn slot_sectors(self) -> u64 {
+        match self {
+            Self::persistence => 7,
+            Self::baseline => 129,
+        }
+    }
+
+    /// Build an independent expected image with nonzero guards on every
+    /// sector outside the host-provisioned extent.
+    pub(super) fn provision(self) -> Vec<u8> {
+        let mut image = vec![0xa5; media_bytes];
+        let end = 33 + 2 * self.slot_sectors() as usize;
+        image[32 * 512..end * 512].fill(0);
+        image[32 * 512..32 * 512 + 8].copy_from_slice(match self {
+            Self::persistence => b"ANMCVOL1",
+            Self::baseline => b"ANMCVOL2",
+        });
+        image
+    }
+
+    pub(super) fn publish(self, image: &mut [u8], generation: u64, document: &[u8]) {
+        let sectors = self.slot_sectors() as usize;
+        let start = (33 + ((generation - 1) % 2) as usize * sectors) * 512;
+        let slot = &mut image[start..start + sectors * 512];
+        slot.fill(0);
+        let (body, marker) = slot.split_at_mut((sectors - 1) * 512);
+        body[..document.len()].copy_from_slice(document);
+        marker[..8].copy_from_slice(match self {
+            Self::persistence => b"ANMCSLT1",
+            Self::baseline => b"ANMCSLT2",
+        });
+        marker[8..16].copy_from_slice(&generation.to_le_bytes());
+        marker[16..20].copy_from_slice(&(document.len() as u32).to_le_bytes());
+        marker[20..24].copy_from_slice(&durable::crc32c(document).to_le_bytes());
+        let checksum = durable::crc32c(&marker[..508]);
+        marker[508..].copy_from_slice(&checksum.to_le_bytes());
+    }
+
+    fn code_pages(self) -> u64 {
+        match self {
+            Self::persistence => code_pages,
+            Self::baseline => baseline::code_pages,
+        }
+    }
+}
+
 pub(crate) fn build() -> Result<built_image, String> {
     let image = build_image_with_context(&[feature], None)?;
     println!(
@@ -48,10 +103,7 @@ fn prove(base: &Path, image: &Path, package: &[u8]) -> Result<(), String> {
         &fs::read(image).map_err(|e| e.to_string())?,
     )?;
 
-    // Preserve a nonzero guard on every sector outside this provisioned extent.
-    let mut expected = vec![0xa5; media_bytes];
-    expected[32 * 512..47 * 512].fill(0);
-    expected[32 * 512..32 * 512 + 8].copy_from_slice(b"ANMCVOL1");
+    let mut expected = proof::persistence.provision();
     let disk = evidence.join("conversations.raw");
     write_artifact(&disk, &expected)?;
 
@@ -73,6 +125,7 @@ fn prove(base: &Path, image: &Path, package: &[u8]) -> Result<(), String> {
     )?;
 
     run(
+        proof::persistence,
         &evidence,
         "save",
         false,
@@ -87,17 +140,7 @@ fn prove(base: &Path, image: &Path, package: &[u8]) -> Result<(), String> {
             frame(7, load, b"", status::ok, saved),
         ],
     )?;
-    // Construct the exact independent disk image, including body padding,
-    // checksums and the immutable marker. Never inspect a live QEMU disk.
-    let start = 33 * 512;
-    expected[start..start + payload.len()].copy_from_slice(payload.as_bytes());
-    let marker = &mut expected[39 * 512..40 * 512];
-    marker[..8].copy_from_slice(b"ANMCSLT1");
-    marker[8..16].copy_from_slice(&1u64.to_le_bytes());
-    marker[16..20].copy_from_slice(&(payload.len() as u32).to_le_bytes());
-    marker[20..24].copy_from_slice(&durable::crc32c(payload.as_bytes()).to_le_bytes());
-    let checksum = durable::crc32c(&marker[..508]);
-    marker[508..].copy_from_slice(&checksum.to_le_bytes());
+    proof::persistence.publish(&mut expected, 1, payload.as_bytes());
     ensure(
         durable::bounded_file(&disk, media_bytes)? == expected,
         "unexpected first commit or guard damage",
@@ -121,10 +164,11 @@ fn prove(base: &Path, image: &Path, package: &[u8]) -> Result<(), String> {
     let mut work_limit = frame(5, save, nested.as_bytes(), status::service_failure, b"");
     work_limit.refusal = ("nildata_limit", 1033);
     run(
+        proof::persistence,
         &evidence,
         "reopen",
         false,
-        Some(payload.len()),
+        Some(payload.as_bytes()),
         &[
             frame(2, load, b"", status::ok, saved),
             frame(3, save, patch.as_bytes(), status::ok, saved),
@@ -145,6 +189,7 @@ fn prove(base: &Path, image: &Path, package: &[u8]) -> Result<(), String> {
         "reopen or no-op changed media",
     )?;
     run(
+        proof::persistence,
         &evidence,
         "legacy",
         true,
@@ -162,7 +207,14 @@ fn prove(base: &Path, image: &Path, package: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-struct transaction<'a> {
+#[derive(Clone, Copy)]
+enum matrix_run {
+    returned(u64),
+    output_limit(u64),
+}
+
+pub(super) struct transaction<'a> {
+    matrix_run: Option<matrix_run>,
     id: u64,
     method: u32,
     proposal: &'a [u8],
@@ -171,7 +223,7 @@ struct transaction<'a> {
     reply: &'a [u8],
 }
 
-fn frame<'a>(
+pub(super) fn frame<'a>(
     id: u64,
     method: u32,
     proposal: &'a [u8],
@@ -179,6 +231,7 @@ fn frame<'a>(
     reply: &'a [u8],
 ) -> transaction<'a> {
     transaction {
+        matrix_run: None,
         id,
         method,
         proposal,
@@ -189,11 +242,12 @@ fn frame<'a>(
 }
 
 #[cfg(unix)]
-fn run(
+pub(super) fn run(
+    profile: proof,
     evidence: &Path,
     name: &str,
     legacy: bool,
-    initial: Option<usize>,
+    initial: Option<&[u8]>,
     steps: &[transaction<'_>],
 ) -> Result<(), String> {
     let boot = evidence.join("boot.img");
@@ -206,6 +260,13 @@ fn run(
         conversation::edition_fwcfg,
         &evidence.join(package_pin.file),
     )?;
+    if profile == proof::baseline {
+        durable::firmware_file(
+            &mut command,
+            baseline::save_fwcfg,
+            &evidence.join(baseline::package.file),
+        )?;
+    }
     // QEMU waits for our COM2 connection before running any guest code.
     command
         .args(["-nic", "none", "-chardev"])
@@ -228,7 +289,7 @@ fn run(
                 .chain([&close])
                 .enumerate()
             {
-                step.exchange(&mut bridge, legacy)
+                step.exchange(&mut bridge, profile, legacy)
                     .map_err(|e| format!("{name} frame {index}: {e}"))?;
             }
             Ok(bridge)
@@ -242,10 +303,27 @@ fn run(
         bridge.read(&mut [0]).map_err(|e| e.to_string())? == 0,
         "trailing persistence reply bytes",
     )?;
-    verify(&transcript, steps, initial, legacy)
+    verify(&transcript, steps, initial, profile, legacy)
 }
 
-impl transaction<'_> {
+impl<'a> transaction<'a> {
+    pub(super) fn matrix(mut self, instructions: u64) -> Self {
+        self.matrix_run = Some(matrix_run::returned(instructions));
+        self
+    }
+
+    pub(super) fn matrix_output_limit(mut self, instructions: u64) -> Self {
+        self.matrix_run = Some(matrix_run::output_limit(instructions));
+        self
+    }
+
+    fn document(&self) -> Result<&'a [u8], String> {
+        self.reply
+            .strip_prefix(br#"{"ok":true,"result":"#)
+            .and_then(|body| body.strip_suffix(b"}"))
+            .ok_or_else(|| "invalid conversation fixture envelope".into())
+    }
+
     fn reply_id(&self) -> u64 {
         if self.expected == status::bad_request {
             0
@@ -254,22 +332,31 @@ impl transaction<'_> {
         }
     }
 
-    fn exchange(&self, bridge: &mut (impl Read + Write), legacy: bool) -> Result<(), String> {
+    fn exchange(
+        &self,
+        bridge: &mut (impl Read + Write),
+        profile: proof,
+        legacy: bool,
+    ) -> Result<(), String> {
         let request =
             request::try_new(self.id, self.method).map_err(|e| format!("request: {e:?}"))?;
         let header = if legacy {
             request.encode_v3()
-        } else if self.expected == status::bad_request {
-            // Bad method/body pairing, but the frame is bounded and recoverable.
-            let mut header = request.encode_v4();
-            header[10..12].copy_from_slice(
-                &((wire::request_bytes + self.proposal.len()) as u16).to_le_bytes(),
-            );
-            header
         } else {
-            request
-                .encode_v4_header(self.proposal.len())
-                .map_err(|e| format!("request length: {e:?}"))?
+            // The malformed load still has a bounded, recoverable frame.
+            let malformed = self.expected == status::bad_request;
+            let length = if malformed { 0 } else { self.proposal.len() };
+            let mut header = match profile {
+                proof::persistence => request.encode_v4_header(length),
+                proof::baseline => request.encode_v5_header(length),
+            }
+            .map_err(|e| format!("request length: {e:?}"))?;
+            if malformed {
+                header[10..12].copy_from_slice(
+                    &((wire::request_bytes + self.proposal.len()) as u16).to_le_bytes(),
+                );
+            }
+            header
         };
         bridge
             .write_all(&header)
@@ -277,6 +364,9 @@ impl transaction<'_> {
             .map_err(|e| e.to_string())?;
         let expected = if legacy {
             wire::extended_reply::try_new(self.reply_id(), self.expected, self.reply)
+                .map(|r| r.encode_header())
+        } else if profile == proof::baseline {
+            wire::baseline_reply::try_new(self.reply_id(), self.expected, self.reply)
                 .map(|r| r.encode_header())
         } else {
             wire::persistence_reply::try_new(self.reply_id(), self.expected, self.reply)
@@ -316,20 +406,22 @@ fn verify_observation(
     require_string(row, name, "outcome", outcome)
 }
 
-fn verify(
+fn verify<'a>(
     transcript: &str,
-    steps: &[transaction<'_>],
-    mut current: Option<usize>,
+    steps: &[transaction<'a>],
+    mut current: Option<&'a [u8]>,
+    profile: proof,
     legacy: bool,
 ) -> Result<(), String> {
     const proposal_event: &str = "kernel.native_setup_bridge_test.proposal_state";
+    const candidate_event: &str = "kernel.native_setup_bridge_test.candidate_readback";
     const commit_event: &str = "kernel.native_setup_bridge_test.conversation_commit";
     ensure(
         !transcript.contains("Private synthetic draft."),
         "conversation payload leaked to COM1",
     )?;
     let (records, _) = parse_transcript(transcript)?;
-    let mut rows = records[8..].iter();
+    let mut rows = records.get(8..).ok_or("missing boot events")?.iter();
     let mut next = |name: &str, id| -> Result<&structured_record, String> {
         let row = rows.next().ok_or_else(|| format!("missing {name}"))?;
         require_string(row, name, "event", name)?;
@@ -346,42 +438,93 @@ fn verify(
         wire::session_frame_limit as u64,
     )?;
     let (mut loads, mut saves, mut commits, mut published, mut reads) = (0, 0, 0, 0, 0);
+    let mut launches = 0;
     for step in steps {
         let id = step.reply_id();
         let method = if id == 0 { 0 } else { u64::from(step.method) };
         let runs = matches!(step.expected, status::ok | status::service_failure);
         let success = step.expected == status::ok;
         let save = step.method == wire::conversation_save;
+        let matrix = profile == proof::baseline && save && runs;
+        ensure(
+            matrix == step.matrix_run.is_some(),
+            "missing or unexpected Matrix execution expectation",
+        )?;
+        // A successful v5 save launches two more profile-60 tasks to read
+        // the candidate before committing. This also applies to no-ops.
+        let readback = matrix && success;
+        let task_count = 2 * u64::from(runs) + 2 * u64::from(readback);
+        let output_limit = matches!(step.matrix_run, Some(matrix_run::output_limit(_)));
+        ensure(
+            !output_limit || !success,
+            "output limit expected on a successful save",
+        )?;
+        // The profile-61 scenario stages a raw document. The controller
+        // publishes the verified envelope observed over COM2.
+        let staged = if matrix && success {
+            step.document()?.len()
+        } else {
+            step.reply.len()
+        };
         let ready = next(ready_event, id)?;
         require_number(ready, ready_event, "method", method)?;
-        require_number(ready, ready_event, "code_pages", code_pages)?;
+        require_number(ready, ready_event, "code_pages", profile.code_pages())?;
+        if profile == proof::baseline {
+            baseline::verify_layout(ready)?;
+        }
         require_number(ready, ready_event, "scenarios", 2 * u64::from(runs))?;
         if runs {
-            let recover_reads = if current.is_some() { 9 } else { 15 };
+            // Read the provision marker and both records. A blank volume
+            // additionally requires zeroes in both slots before fallback.
+            let filled_reads = profile.slot_sectors() + 2;
+            let recover_reads = if current.is_some() {
+                filled_reads
+            } else {
+                1 + 2 * profile.slot_sectors()
+            };
             reads += recover_reads;
             for scenario in 0..=1 {
                 let task = next(scenario_event, id)?;
                 let (outcome, reason, instructions) = match (scenario, success) {
                     (0, _) => ("admission_refused", "manifest_ceiling", 0),
+                    _ if matrix => match step.matrix_run.ok_or("missing Matrix expectation")? {
+                        matrix_run::returned(n) => ("returned", "none", n),
+                        matrix_run::output_limit(n) => ("execution_refused", "output_limit", n),
+                    },
                     (_, false) => ("execution_refused", step.refusal.0, step.refusal.1),
                     (_, true) if !save && current.is_none() => ("returned", "none", 2659),
                     _ => ("returned", "none", 2656),
                 };
                 require_string(task, scenario_event, "status", outcome)?;
                 require_string(task, scenario_event, "reason", reason)?;
+                let package = if matrix {
+                    &baseline::package
+                } else {
+                    &package_pin
+                };
+                if matrix {
+                    baseline::verify_report(
+                        task,
+                        scenario,
+                        instructions,
+                        success,
+                        staged,
+                        output_limit,
+                    )?;
+                }
                 for (field, expected) in [
                     ("scenario", scenario),
                     ("method", method),
                     ("instructions", instructions),
-                    ("edition_reads", 14),
-                    ("edition_read_bytes", package_pin.bytes as u64),
+                    ("edition_reads", package.bytes.div_ceil(4096) as u64),
+                    ("edition_read_bytes", package.bytes as u64),
                     ("console_writes", 0),
                     ("sector_reads", 0),
                     ("sector_writes", 0),
                     ("sector_flushes", 0),
                     ("reply_attempts", scenario * u64::from(success)),
                     ("replies_staged", scenario * u64::from(success)),
-                    ("reply_bytes", scenario * step.reply.len() as u64),
+                    ("reply_bytes", scenario * staged as u64),
                 ] {
                     require_number(task, scenario_event, field, expected)?;
                 }
@@ -395,7 +538,7 @@ fn verify(
                     next(conversation::state_event, id)?,
                     conversation::state_event,
                     scenario,
-                    current,
+                    current.map(<[u8]>::len),
                 )?;
                 if save {
                     verify_observation(
@@ -406,7 +549,7 @@ fn verify(
                     )?;
                 }
             }
-            let launch = 2 * (loads + saves);
+            let launch = launches;
             let grants = next(grants_event, id)?;
             for (field, expected) in [
                 ("first_launch", launch),
@@ -420,28 +563,38 @@ fn verify(
             loads += u64::from(!save);
             saves += u64::from(save);
             if save && success {
-                // Both the replay and the obsolete deletion must be no-ops.
-                let changed = current.is_none();
-                let length = step
-                    .reply
-                    .strip_prefix(br#"{"ok":true,"result":"#)
-                    .and_then(|body| body.strip_suffix(b"}"))
-                    .ok_or("invalid conversation fixture envelope")?
-                    .len();
+                let document = step.document()?;
+                let changed = current != Some(document);
+                let length = document.len();
+                if readback {
+                    let candidate = next(candidate_event, id)?;
+                    for (field, expected) in [
+                        ("first_launch", launch + 2),
+                        ("program_tasks", 2),
+                        ("bytes", length as u64),
+                        ("reply_bytes", step.reply.len() as u64),
+                    ] {
+                        require_number(candidate, candidate_event, field, expected)?;
+                    }
+                    for field in ["verified", "resources_restored", "authority_revoked"] {
+                        require_bool(candidate, candidate_event, field, true)?;
+                    }
+                }
                 let commit = next(commit_event, id)?;
                 require_bool(commit, commit_event, "changed", changed)?;
                 require_bool(commit, commit_event, "verified", true)?;
                 require_number(commit, commit_event, "bytes", length as u64)?;
                 commits += u64::from(changed);
-                reads += recover_reads + 9 * u64::from(changed);
-                current = Some(length);
+                reads += recover_reads + filled_reads * u64::from(changed);
+                current = Some(document);
             }
         }
+        launches += task_count;
         published += u64::from(success);
         let passed = next(passed_event, id)?;
         for (field, expected) in [
             ("method", method),
-            ("program_tasks", 2 * u64::from(runs)),
+            ("program_tasks", task_count),
             ("reply_status", step.expected as u64),
             ("reply_bytes", step.reply.len() as u64),
             ("reply_publications", u64::from(success)),
@@ -456,11 +609,11 @@ fn verify(
     for (field, expected) in [
         ("frames", steps.len() as u64 + 1),
         ("conversation_requests", loads),
-        ("program_tasks", 2 * (loads + saves)),
+        ("program_tasks", launches),
         ("reply_publications", published),
         ("device_identifications", u64::from(!legacy)),
         ("sector_reads", reads),
-        ("sector_writes", 7 * commits),
+        ("sector_writes", profile.slot_sectors() * commits),
         ("sector_flushes", 2 * commits),
     ] {
         require_number(end, end_event, field, expected)?;

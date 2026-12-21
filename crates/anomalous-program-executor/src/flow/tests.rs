@@ -150,6 +150,59 @@ fn conversation_limits_and_provider_are_checked_before_the_first_instruction() {
     });
 }
 
+#[test]
+fn conversation_save_requires_a_distinct_witness_before_dispatch() {
+    on_stack(|| {
+        let input = source("    PUSH_CONST 0\n    RET", "");
+        let mut validation = Box::new(validation_workspace::new());
+        let mut image = vec![0; maximum_image_bytes];
+        let length = encode(input.as_bytes(), &mut image, &mut validation).unwrap();
+        let admitted = admit(&image[..length], 0, &mut validation).unwrap();
+        let mut workspace = Box::new(execution_workspace::new());
+        let mut sink = recorder::default();
+        let result = execute_conversation_save(
+            &admitted,
+            limits::default(),
+            &mut workspace,
+            &mut sink,
+            None,
+            b"{}",
+        );
+        assert_eq!(result.outcome, Err(error::authority));
+        assert_eq!(result.statistics, statistics::default());
+        assert_eq!(sink.requests, 0);
+        cleared(&workspace);
+    });
+}
+
+#[cfg(feature = "native_renderer_baseline")]
+#[test]
+fn renderer_bodies_use_a_separate_output_contract() {
+    let mut sink = recorder::default();
+    let mut stats = statistics::default();
+    let output = vec![b'x'; 16384];
+    let grant = authority::console_write;
+    assert_eq!(
+        publish_decoded_console(&output, false, [0; 32], grant, 16384, &mut stats, &mut sink),
+        Err(error::output_limit)
+    );
+    for (bytes, authority, limit, expected) in [
+        (&output[..], 0, 16384, error::authority),
+        (&output[..], grant, 16383, error::output_limit),
+        (&b"\x00"[..], grant, 16384, error::output_policy),
+    ] {
+        assert_eq!(
+            crate::publish_renderer_output(bytes, [0; 32], authority, limit, &mut stats, &mut sink),
+            Err(expected)
+        );
+    }
+    assert_eq!(stats, statistics::default());
+    assert_eq!(sink.requests, 0);
+    crate::publish_renderer_output(&output, [0; 32], grant, 16384, &mut stats, &mut sink).unwrap();
+    assert_eq!(stats.output_bytes, 16384);
+    assert_eq!(sink.output, output);
+}
+
 #[cfg(feature = "native_renderer_persistence")]
 #[test]
 fn persistence_rejects_an_unrelated_edition_before_access() {

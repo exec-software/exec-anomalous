@@ -327,10 +327,10 @@ fn failed_decimal_allocation_leaves_committed_text_and_cursor_unchanged() {
     let mut arena = text_arena::new();
     arena.used = maximum_text_bytes - 19;
     arena.storage[..arena.used].fill(b'x');
-    let before = arena.storage;
+    let before = arena.storage.to_vec();
     assert!(matches!(arena.integer(i64::MIN), Err(error::text_limit)));
     assert_eq!(arena.used, maximum_text_bytes - 19);
-    assert_eq!(arena.storage, before);
+    assert_eq!(&arena.storage[..], before);
     let span = arena.integer(i64::MAX).unwrap();
     assert_eq!(arena.bytes(span).unwrap(), b"9223372036854775807");
     assert_eq!(arena.used, maximum_text_bytes);

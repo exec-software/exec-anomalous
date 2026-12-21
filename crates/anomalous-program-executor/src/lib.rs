@@ -636,6 +636,40 @@ fn publish_output(
         return Ok(());
     }
     validate_console_text(bytes).map_err(|_| error::output_policy)?;
+    send_output(bytes, identity, output_limit, stats, sink)
+}
+
+// Only the negotiated profile-60 read or profile-61 save entry may publish a
+// complete renderer body. Raw console writes keep the ordinary transport cap.
+#[cfg(feature = "native_renderer_baseline")]
+fn publish_renderer_output(
+    bytes: &[u8],
+    identity: [u8; 32],
+    granted: u64,
+    output_limit: usize,
+    stats: &mut statistics,
+    sink: &mut impl console_sink,
+) -> Result<(), error> {
+    if granted & authority::console_write == 0 {
+        return Err(error::authority);
+    }
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    if bytes.len() > output_limit {
+        return Err(error::output_limit);
+    }
+    anomalous_native_runtime::validate_renderer_text(bytes).map_err(|_| error::output_policy)?;
+    send_output(bytes, identity, output_limit, stats, sink)
+}
+
+fn send_output(
+    bytes: &[u8],
+    identity: [u8; 32],
+    output_limit: usize,
+    stats: &mut statistics,
+    sink: &mut impl console_sink,
+) -> Result<(), error> {
     let total = stats
         .output_bytes
         .checked_add(bytes.len())

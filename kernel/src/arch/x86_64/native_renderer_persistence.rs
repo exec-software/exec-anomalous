@@ -1,18 +1,48 @@
-//! Request staging and controller-only publication for the opt-in v4 session.
+//! Private staging and controller-only publication for v4 and v5 sessions.
 
 use super::super::super::super::native_conversation_store as store;
 use super::*;
 use renderer_bridge::{request, request_bytes};
+#[cfg(feature = "native_renderer_baseline_test")]
+pub(super) const save_length: u64 = 129328;
+#[cfg(feature = "native_renderer_baseline_test")]
+pub(super) const save_name: &[u8] = b"opt/anomalous-renderer-save";
+#[cfg(feature = "native_renderer_baseline_test")]
+pub(super) const save_fnv: u64 = 0xaef5261ca818d2c7;
+pub(super) const save_ceiling: u64 = if cfg!(feature = "native_renderer_baseline_test") {
+    1
+} else {
+    conversation::full_ceiling
+};
+pub(super) const denied_ceiling: u64 = if cfg!(feature = "native_renderer_baseline_test") {
+    0
+} else {
+    conversation::denied_ceiling
+};
+pub(super) const save_fuel: u64 = if cfg!(feature = "native_renderer_baseline_test") {
+    anomalous_native_runtime::execution_report::save_fuel
+} else {
+    anomalous_native_runtime::execution_report::conversation_fuel
+};
 
 pub(super) struct proposal {
+    #[cfg(not(feature = "native_renderer_baseline_test"))]
     frame: [u8; request_bytes + reply_capacity],
+    #[cfg(feature = "native_renderer_baseline_test")]
+    frame: &'static mut [u8; request_bytes + reply_capacity],
     length: usize,
     pub(super) commits: u64,
 }
 
 impl proposal {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(
+        #[cfg(feature = "native_renderer_baseline_test")] frame: &'static mut [u8; request_bytes
+                         + reply_capacity],
+    ) -> Self {
         Self {
+            #[cfg(feature = "native_renderer_baseline_test")]
+            frame,
+            #[cfg(not(feature = "native_renderer_baseline_test"))]
             frame: [0; request_bytes + reply_capacity],
             length: 0,
             commits: 0,
@@ -27,8 +57,12 @@ impl proposal {
     ) -> &[u8] {
         self.length = if format == reply_format::persistent {
             // An untrusted size outside this frame cannot be resynchronized.
-            request::frame_length_v4(&header)
-                .unwrap_or_else(|_| fail("conversation_request_framing"))
+            if cfg!(feature = "native_renderer_baseline_test") {
+                request::frame_length_v5(&header)
+            } else {
+                request::frame_length_v4(&header)
+            }
+            .unwrap_or_else(|_| fail("conversation_request_framing"))
         } else {
             request_bytes
         };
@@ -64,13 +98,22 @@ pub(super) fn commit(
         .and_then(|bytes| bytes.strip_suffix(b"}"))
         .filter(|bytes| bytes.starts_with(b"{") && bytes.ends_with(b"}"))
         .unwrap_or_else(|| fail("conversation_update_envelope"));
+    #[cfg(not(feature = "native_renderer_baseline_test"))]
+    use store::commit as publish;
+    #[cfg(feature = "native_renderer_baseline_test")]
+    use store::commit_baseline as publish;
+    let writes = if cfg!(feature = "native_renderer_baseline_test") {
+        129
+    } else {
+        7
+    };
     let before = device.counters();
     // A read of missing state still returns the canonical empty document.
     // Preserve absence when the first request makes no effective change.
     let changed = !(was_absent && payload == anomalous_native_runtime::conversation_update::empty)
-        && store::commit(device, payload).unwrap_or_else(|_| fail("conversation_commit"));
+        && publish(device, payload).unwrap_or_else(|_| fail("conversation_commit"));
     let after = device.counters();
-    if after.sectors_written != before.sectors_written + 7 * u64::from(changed)
+    if after.sectors_written != before.sectors_written + writes * u64::from(changed)
         || after.flushes != before.flushes + 2 * u64::from(changed)
     {
         fail("conversation_publication_evidence");
@@ -81,4 +124,49 @@ pub(super) fn commit(
         payload.len()
     );
     changed
+}
+
+#[cfg(feature = "native_renderer_baseline_test")]
+impl proposal {
+    /// The update task has retired. Replace the untrusted request with its
+    /// private candidate, retaining it until the independent reader returns.
+    pub(super) fn stage_candidate(&mut self, data: &mut [u8]) {
+        self.clear();
+        self.length = request_bytes + data.len();
+        self.frame[request_bytes..self.length].copy_from_slice(data);
+        scrub(data);
+    }
+
+    pub(super) fn matches(&self, reply: &[u8]) -> bool {
+        reply
+            .strip_prefix(br#"{"ok":true,"result":"#)
+            .and_then(|data| data.strip_suffix(b"}"))
+            == Some(self.bytes())
+    }
+}
+
+/// A refusal publishes nothing. In v5 malformed text can be refused before
+/// the first NIL instruction, after the task has consumed both input grants.
+pub(super) fn validate_failure(value: &report<'_>, seen: &snapshot::observation) -> bool {
+    if !cfg!(feature = "native_renderer_baseline_test") {
+        return conversation::validate_failure(value, seen)
+            || (value.status() == status::execution_refused
+                && matches!(value.reason(), reason::service | reason::nildata_limit)
+                && (1..=save_fuel).contains(&value.instructions()));
+    }
+    match value.status() {
+        status::returned => value.result() == Some(42),
+        status::execution_refused => match value.reason() {
+            reason::service => value.instructions() <= save_fuel,
+            reason::instruction_limit => value.instructions() == save_fuel,
+            reason::output_limit
+            | reason::output_policy
+            | reason::text_limit
+            | reason::nildata_limit
+            | reason::array_limit
+            | reason::record_limit => (1..=save_fuel).contains(&value.instructions()),
+            _ => false,
+        },
+        _ => false,
+    }
 }

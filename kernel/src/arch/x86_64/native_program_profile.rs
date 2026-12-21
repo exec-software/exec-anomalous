@@ -354,7 +354,19 @@ unsafe extern "C" {
     #[link_name = "x86_64_native_renderer_conversation_user_fault_instruction"]
     static x86_64_native_program_user_fault_instruction: u8;
 }
-#[cfg(feature = "native_renderer_persistence_test")]
+#[cfg(feature = "native_renderer_baseline_test")]
+unsafe extern "C" {
+    #[link_name = "x86_64_native_renderer_baseline_payload_start"]
+    static x86_64_native_program_payload_start: u8;
+    #[link_name = "x86_64_native_renderer_baseline_payload_end"]
+    static x86_64_native_program_payload_end: u8;
+    #[link_name = "x86_64_native_renderer_baseline_user_fault_instruction"]
+    static x86_64_native_program_user_fault_instruction: u8;
+}
+#[cfg(all(
+    feature = "native_renderer_persistence_test",
+    not(feature = "native_renderer_baseline_test")
+))]
 unsafe extern "C" {
     #[link_name = "x86_64_native_renderer_persistence_payload_start"]
     static x86_64_native_program_payload_start: u8;
@@ -1938,9 +1950,8 @@ pub(super) fn run() -> ! {
     let image = program_image::inspect();
     // Withdrawn for the same reason the native runtime profile withdraws it:
     // the interrupt failure surface paints through the bootstrap root, and a
-    // user root is selected for the whole of this proof. Nothing presents
-    // here, so the aperture is consumed and never handed on. Required rather
-    // than skipped when absent, so a missing aperture is reported as one.
+    // user root is selected for the whole of this proof. Only the baseline controller
+    // uses the aperture again, after restoring the bootstrap root.
     // SAFETY: Sole bootstrap owner consumes the unique framebuffer aperture.
     let _aperture = unsafe { crate::console::withdraw_interrupt_failure_surface() }
         .unwrap_or_else(|| fail("program_framebuffer_unavailable"));
@@ -1955,7 +1966,14 @@ pub(super) fn run() -> ! {
     ))]
     manifest::run(image, kernel_cr3, bootstrap_stack, initial);
     #[cfg(feature = "native_execution_test")]
-    native_execution::run(image, kernel_cr3, bootstrap_stack, initial);
+    native_execution::run(
+        image,
+        kernel_cr3,
+        bootstrap_stack,
+        initial,
+        #[cfg(feature = "native_renderer_baseline_test")]
+        _aperture,
+    );
     #[cfg(not(feature = "native_manifest_test"))]
     run_delivery(image, kernel_cr3, bootstrap_stack, initial)
 }

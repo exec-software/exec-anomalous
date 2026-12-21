@@ -8,6 +8,9 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+#[cfg(feature = "native_renderer_persistence_test")]
+use super::native_conversation_store::layout;
+
 pub(super) const sector_bytes: usize = 512;
 pub(super) const extent_sectors: u64 = 5;
 pub(super) const poll_budget: u32 = 1_000_000;
@@ -197,20 +200,26 @@ impl device {
 impl super::native_conversation_store::media for device {
     fn read(
         &mut self,
+        format: &layout,
         index: usize,
         destination: &mut [u8; sector_bytes],
     ) -> Result<(), storage_error> {
-        let address = self.transport.conversation_address(index, false)?;
+        let address = self.transport.conversation_address(format, index, false)?;
         self.transport.read_at(address, destination)
     }
 
-    fn write(&mut self, index: usize, source: &[u8; sector_bytes]) -> Result<(), storage_error> {
-        let address = self.transport.conversation_address(index, true)?;
+    fn write(
+        &mut self,
+        format: &layout,
+        index: usize,
+        source: &[u8; sector_bytes],
+    ) -> Result<(), storage_error> {
+        let address = self.transport.conversation_address(format, index, true)?;
         self.transport.write_at(address, source)
     }
 
-    fn flush(&mut self) -> Result<(), storage_error> {
-        self.transport.conversation_address(0, false)?;
+    fn flush(&mut self, format: &layout) -> Result<(), storage_error> {
+        self.transport.conversation_address(format, 0, false)?;
         self.transport.flush()
     }
 }
@@ -330,7 +339,12 @@ impl<P: port_io> transport<P> {
     }
 
     #[cfg(feature = "native_renderer_persistence_test")]
-    fn conversation_address(&self, index: usize, writing: bool) -> Result<u32, storage_error> {
+    fn conversation_address(
+        &self,
+        format: &layout,
+        index: usize,
+        writing: bool,
+    ) -> Result<u32, storage_error> {
         self.preflight(true)?;
         if self.extent_start != 8
             || self.geometry
@@ -343,7 +357,7 @@ impl<P: port_io> transport<P> {
         }
         // Only the private 1 MiB secondary image qualifies. Never issue
         // writes to the provisioning marker, even from the store adapter.
-        if index >= 15 || (writing && index == 0) {
+        if index >= format.extent_sectors() || (writing && index == 0) {
             return Err(storage_error::outside_extent);
         }
         Ok(32 + index as u32)
@@ -920,23 +934,32 @@ mod tests {
     #[cfg(feature = "native_renderer_persistence_test")]
     #[test]
     fn conversation_addresses_leave_setup_grant_and_provisioning_marker_intact() {
+        use super::super::native_conversation_store as store;
+
+        check_conversation_addresses(store::legacy, 15);
+        #[cfg(feature = "native_renderer_baseline_test")]
+        check_conversation_addresses(store::baseline, 259);
+    }
+
+    #[cfg(feature = "native_renderer_persistence_test")]
+    fn check_conversation_addresses(format: &layout, limit: usize) {
         let mut disk = transport::new(mock_ports::new(), 8).unwrap();
         assert_eq!(
-            disk.conversation_address(0, false),
+            disk.conversation_address(format, 0, false),
             Err(storage_error::not_identified)
         );
         disk.identify().unwrap();
         let before = disk.counters;
         assert_eq!(
-            disk.conversation_address(0, false),
+            disk.conversation_address(format, 0, false),
             Err(storage_error::invalid_extent)
         );
         disk.geometry.as_mut().unwrap().sectors = 2048;
-        for index in 0..15 {
+        for index in 0..limit {
             let expected = Ok(32 + index as u32);
-            assert_eq!(disk.conversation_address(index, false), expected);
+            assert_eq!(disk.conversation_address(format, index, false), expected);
             assert_eq!(
-                disk.conversation_address(index, true),
+                disk.conversation_address(format, index, true),
                 if index == 0 {
                     Err(storage_error::outside_extent)
                 } else {
@@ -944,10 +967,10 @@ mod tests {
                 }
             );
         }
-        for index in [15, usize::MAX] {
+        for index in [limit, usize::MAX] {
             for writing in [false, true] {
                 assert_eq!(
-                    disk.conversation_address(index, writing),
+                    disk.conversation_address(format, index, writing),
                     Err(storage_error::outside_extent)
                 );
             }
@@ -957,18 +980,18 @@ mod tests {
         assert_eq!(disk.sector_address(24), Err(storage_error::outside_extent));
         disk.extent_start = 32;
         assert_eq!(
-            disk.conversation_address(1, true),
+            disk.conversation_address(format, 1, true),
             Err(storage_error::invalid_extent)
         );
         disk.extent_start = 8;
         disk.ports.if_clear = false;
         assert_eq!(
-            disk.conversation_address(1, true),
+            disk.conversation_address(format, 1, true),
             Err(storage_error::interrupts_enabled)
         );
         disk.poisoned = true;
         assert_eq!(
-            disk.conversation_address(1, false),
+            disk.conversation_address(format, 1, false),
             Err(storage_error::poisoned)
         );
         assert_eq!(disk.counters, before);

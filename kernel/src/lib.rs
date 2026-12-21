@@ -622,3 +622,7 @@ fn panic(info: &PanicInfo<'_>) -> ! {
     arch::qemu_exit_failure();
     arch::halt_forever()
 }
+
+#[cfg(all(test, feature = "native_renderer_baseline_test"))]
+#[path = "arch/x86_64/native_renderer_window.rs"]
+mod renderer_window_test;

@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Experimental bounded program admission and control-flow validation for profiles 2 through 60"
+description = "Experimental bounded program admission and control-flow validation for profiles 2 through 61"
 publish = false
 
 [features]
@@ -27,6 +27,8 @@ native_conversation_preferences = [
     "native_desktop_preferences",
     "anomalous-program-manifest/native_conversation_preferences",
 ]
+
+native_conversation_save = ["native_conversation_preferences", "native_sidebar_preferences"]
 
 [dependencies]
 anomalous-program-manifest.workspace = true

@@ -40,6 +40,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                         && *value != native_setup_bridge_smoke::desktop::feature
                         && *value != native_setup_bridge_smoke::sidebar::feature
                         && *value != native_setup_bridge_smoke::conversation::feature
+                        && *value != native_setup_bridge_smoke::baseline::feature
                         && *value != native_setup_bridge_smoke::persistence::feature
                         && *value != native_runtime_smoke::feature
                         && *value != native_durable_smoke::feature

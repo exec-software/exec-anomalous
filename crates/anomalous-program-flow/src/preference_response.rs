@@ -3,6 +3,9 @@
 
 use super::authority;
 
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+pub mod conversation_save;
+
 pub(super) const appearance_annotation: &str = "@intrinsic(\"antimatter.appearance_state.read\")";
 pub(super) const appearance_header: &str =
     "function antimatter__state___appearance_state_read -> nil::std::core::Option<text>:";

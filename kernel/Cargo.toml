@@ -60,6 +60,7 @@ native_renderer_conversation_test = [
     "native_renderer_sidebar_test",
     "anomalous-native-runtime/native_renderer_conversation",
 ]
+native_renderer_baseline_test = ["native_renderer_persistence_test", "anomalous-native-runtime/native_renderer_baseline"]
 native_renderer_persistence_test = [
     "native_renderer_conversation_test",
     "anomalous-native-runtime/native_renderer_persistence",

@@ -2,6 +2,9 @@
 //! antimatter.threads. Only the owner of the state grant publishes the result.
 //! This module cannot read files, grant a workspace binding or perform I/O.
 
+#[cfg(feature = "native_renderer_baseline")]
+pub mod view;
+
 use core::cmp::Ordering;
 use update_error::{conflict, invalid, limit};
 
@@ -18,6 +21,11 @@ type result<T> = Result<T, update_error>;
 pub const empty: &[u8] =
     br#"{"activeThreadId":null,"drafts":{},"pinned":[],"revision":0,"threads":[],"version":1}"#;
 const maximum_revision: u64 = 9_007_199_254_740_990;
+const document_bytes: usize = if cfg!(feature = "native_renderer_baseline") {
+    crate::renderer_bridge::maximum_baseline_body_bytes + 1024
+} else {
+    9216
+};
 const maximum_nodes: usize = 1024;
 const maximum_depth: usize = 32;
 
@@ -31,7 +39,7 @@ pub fn reconcile(current: Option<&[u8]>, patch: &[u8], out: &mut [u8; 4096]) -> 
         return Err(limit);
     }
     let mut tree = document {
-        bytes: [0; 9216],
+        bytes: &mut [0; document_bytes],
         used: 0,
         nodes: &mut [node::new(kind::null); 2 * maximum_nodes + 512],
         count: 1,
@@ -91,7 +99,7 @@ impl node {
 // Two input documents plus shallow copies for changed fields. No input or
 // output may individually exceed the guest NILData reader's node budget.
 struct document<'a> {
-    bytes: [u8; 9216],
+    bytes: &'a mut [u8],
     used: u16,
     nodes: &'a mut [node],
     count: index,

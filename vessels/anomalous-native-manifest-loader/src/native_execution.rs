@@ -67,6 +67,24 @@ impl policy {
     pub(super) fn from_renderer(startup: &program_descriptor, grants: u64, route: route) -> Self {
         let (read_grant, read_authority, fuel, argument): (u64, u64, u64, &[u8]) = match route {
             route::setup => return Self::from_startup(startup, grants),
+            #[cfg(feature = "native_renderer_baseline")]
+            route::save => {
+                assert_eq!(
+                    startup.arguments(),
+                    anomalous_native_runtime::renderer_bridge::save_arguments
+                );
+                assert_eq!(startup.granted_services(), service::file_read);
+                // A reply-only descriptor cannot supply either input. Refuse
+                // the edition before it can run even a single instruction.
+                return Self {
+                    ceiling: u64::from(
+                        grants == service::file_read | service::conversation_update_bridge,
+                    ),
+                    fuel: wire::save_fuel as usize,
+                    route,
+                    extended_reply: true,
+                };
+            }
             route::appearance => (
                 service::appearance_state_read,
                 authority::appearance_state_read,
@@ -103,7 +121,7 @@ impl policy {
         let extended_reply = extended_reply
             || (route == route::conversation
                 && startup.arguments()
-                    == anomalous_native_runtime::renderer_bridge::persistence_arguments);
+                    == anomalous_native_runtime::renderer_bridge::selected_arguments);
         #[cfg(not(feature = "native_renderer_sidebar"))]
         let extended_reply = false;
         if !extended_reply {
@@ -273,6 +291,12 @@ pub(super) fn run(
     #[cfg(feature = "native_renderer_preferences")]
     let admission = match policy.route {
         route::setup => setup_response::admit(image, policy.ceiling, validation),
+        #[cfg(feature = "native_renderer_baseline")]
+        route::save => anomalous_program_flow::preference_response::conversation_save::admit(
+            image,
+            policy.ceiling,
+            validation,
+        ),
         route::appearance => anomalous_program_flow::preference_response::appearance::admit(
             image,
             policy.ceiling,
@@ -363,7 +387,15 @@ fn execute_admitted<'a>(
         #[cfg(feature = "native_renderer_sidebar")]
         route::sidebar => wire::sidebar_output_budget,
         #[cfg(feature = "native_renderer_persistence")]
-        route::conversation if policy.extended_reply => wire::persistence_output_budget,
+        route::conversation if policy.extended_reply => {
+            if cfg!(feature = "native_renderer_baseline") {
+                wire::baseline_output_budget
+            } else {
+                wire::persistence_output_budget
+            }
+        }
+        #[cfg(feature = "native_renderer_baseline")]
+        route::save => wire::save_output_budget,
         #[cfg(feature = "native_renderer_conversation")]
         route::conversation => wire::conversation_output_budget,
     } as usize;
@@ -406,6 +438,12 @@ fn execute_admitted<'a>(
     );
     #[cfg(feature = "native_renderer_preferences")]
     let execution = match route {
+        #[cfg(feature = "native_renderer_baseline")]
+        route::save => state.with_save_inputs(|current, patch| {
+            anomalous_program_executor::flow::execute_conversation_save(
+                witness, limits, workspace, &mut sink, current, patch,
+            )
+        }),
         route::setup => execute(
             witness,
             limits,

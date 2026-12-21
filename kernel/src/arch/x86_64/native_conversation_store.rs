@@ -2,25 +2,63 @@
 //! admits the task, validates the application output and owns the sole IDE
 //! device. Neither that task nor the on-disk records can choose an address.
 //!
-//! A host provisions a blank private extent at LBA 32 with "ANMCVOL1" and
-//! 504 zero bytes. The guest never formats it. Each following slot contains
-//! six zero-padded data sectors and a separately flushed publication record.
+//! The host provisions a blank private extent at LBA 32 with the selected
+//! volume marker and 504 zero bytes. The guest never formats or upgrades it.
+//! Each slot has zero-padded data and a separately flushed publication record.
+//! The larger layout is selected by the controller, never by disk contents.
 //! CRC32C detects accidental damage under the assumptions of ADR 0060. It
 //! grants no authority and cannot detect a rollback of the entire volume.
 
 use super::native_storage_device::{sector_bytes, storage_error};
 
-const volume: &[u8; 8] = b"ANMCVOL1";
-const marker: &[u8; 8] = b"ANMCSLT1";
-const data_sectors: usize = 6;
-const maximum: usize = 3051;
+// Only this module constructs layouts. The device also bounds every command
+// to the selected extent, including when both formats are compiled in.
+pub(super) struct layout {
+    volume: &'static [u8; 8],
+    marker: &'static [u8; 8],
+    data_sectors: usize,
+    maximum: usize,
+}
+
+#[cfg(any(test, not(feature = "native_renderer_baseline_test")))]
+pub(super) const legacy: &layout = &layout {
+    volume: b"ANMCVOL1",
+    marker: b"ANMCSLT1",
+    data_sectors: 6,
+    maximum: 3051,
+};
+
+#[cfg(feature = "native_renderer_baseline_test")]
+pub(super) const baseline: &layout = &layout {
+    volume: b"ANMCVOL2",
+    marker: b"ANMCSLT2",
+    data_sectors: 128,
+    maximum: 65_536,
+};
+
+impl layout {
+    pub(super) const fn extent_sectors(&self) -> usize {
+        1 + 2 * (self.data_sectors + 1)
+    }
+}
+
 const checksum_offset: usize = sector_bytes - 4;
 type sector = [u8; sector_bytes];
 
 pub(super) trait media {
-    fn read(&mut self, index: usize, destination: &mut sector) -> Result<(), storage_error>;
-    fn write(&mut self, index: usize, source: &sector) -> Result<(), storage_error>;
-    fn flush(&mut self) -> Result<(), storage_error>;
+    fn read(
+        &mut self,
+        format: &layout,
+        index: usize,
+        destination: &mut sector,
+    ) -> Result<(), storage_error>;
+    fn write(
+        &mut self,
+        format: &layout,
+        index: usize,
+        source: &sector,
+    ) -> Result<(), storage_error>;
+    fn flush(&mut self, format: &layout) -> Result<(), storage_error>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,11 +78,11 @@ impl From<storage_error> for error {
     }
 }
 
-struct scratch([sector; data_sectors]);
+struct scratch(sector);
 
 impl Drop for scratch {
     fn drop(&mut self) {
-        for byte in self.0.as_flattened_mut() {
+        for byte in &mut self.0 {
             // SAFETY: Each reference names a distinct live byte of this
             // private copy. Clearing must survive dead-store elimination.
             unsafe { core::ptr::write_volatile(byte, 0) };
@@ -60,13 +98,13 @@ struct record {
 }
 
 impl record {
-    fn start(self) -> usize {
-        1 + ((self.generation - 1) % 2) as usize * (data_sectors + 1)
+    fn start(self, format: &layout) -> usize {
+        1 + ((self.generation - 1) % 2) as usize * (format.data_sectors + 1)
     }
 
-    fn encode(self, bytes: &mut sector) {
+    fn encode(self, format: &layout, bytes: &mut sector) {
         bytes.fill(0);
-        bytes[..8].copy_from_slice(marker);
+        bytes[..8].copy_from_slice(format.marker);
         bytes[8..16].copy_from_slice(&self.generation.to_le_bytes());
         bytes[16..20].copy_from_slice(&(self.length as u32).to_le_bytes());
         bytes[20..24].copy_from_slice(&self.checksum.to_le_bytes());
@@ -74,8 +112,8 @@ impl record {
         bytes[checksum_offset..].copy_from_slice(&checksum.to_le_bytes());
     }
 
-    fn decode(bytes: &sector, start: usize) -> Option<Self> {
-        if &bytes[..8] != marker
+    fn decode(format: &layout, bytes: &sector, start: usize) -> Option<Self> {
+        if &bytes[..8] != format.marker
             || bytes[24..checksum_offset].iter().any(|&byte| byte != 0)
             || crc32c(&bytes[..checksum_offset]).to_le_bytes() != bytes[checksum_offset..]
         {
@@ -86,13 +124,19 @@ impl record {
             length: u32::from_le_bytes(bytes[16..20].try_into().ok()?) as usize,
             checksum: u32::from_le_bytes(bytes[20..24].try_into().ok()?),
         };
-        (value.generation != 0 && value.start() == start && (1..=maximum).contains(&value.length))
-            .then_some(value)
+        (value.generation != 0
+            && value.start(format) == start
+            && (1..=format.maximum).contains(&value.length))
+        .then_some(value)
     }
 }
 
 fn crc32c(bytes: &[u8]) -> u32 {
-    let mut value = !0u32;
+    extend_crc32c(0, bytes)
+}
+
+fn extend_crc32c(previous: u32, bytes: &[u8]) -> u32 {
+    let mut value = !previous;
     for &byte in bytes {
         value ^= u32::from(byte);
         for _ in 0..8 {
@@ -102,27 +146,40 @@ fn crc32c(bytes: &[u8]) -> u32 {
     !value
 }
 
+// Stream one sector at a time. A save compares against the live proposal,
+// so the controller never needs another full snapshot for verification.
+enum target<'a> {
+    load(&'a mut [u8]),
+    compare(&'a [u8]),
+}
+
 // Only a completely blank provisioned volume may fall back to the original
 // firmware snapshot. A read error is never evidence of a missing generation.
-fn recover(disk: &mut impl media, buffer: &mut scratch) -> Result<Option<record>, error> {
-    let header = &mut buffer.0[0];
-    disk.read(0, header)?;
-    if &header[..8] != volume || header[8..].iter().any(|&byte| byte != 0) {
+fn recover(
+    format: &layout,
+    disk: &mut impl media,
+    buffer: &mut scratch,
+    mut output: target<'_>,
+) -> Result<Option<(record, bool)>, error> {
+    let header = &mut buffer.0;
+    disk.read(format, 0, header)?;
+    if &header[..8] != format.volume || header[8..].iter().any(|&byte| byte != 0) {
         return Err(error::unprovisioned);
     }
 
+    let data_sectors = format.data_sectors;
     let mut blank = true;
     let mut slots = [None; 2];
     for (index, slot) in slots.iter_mut().enumerate() {
         let start = 1 + index * (data_sectors + 1);
-        disk.read(start + data_sectors, header)?;
+        disk.read(format, start + data_sectors, header)?;
         blank &= header.iter().all(|&byte| byte == 0);
-        *slot = record::decode(header, start);
+        *slot = record::decode(format, header, start);
     }
     if blank {
         for start in [1, 2 + data_sectors] {
             for index in start..start + data_sectors {
-                disk.read(index, header)?;
+                disk.read(format, index, header)?;
                 if header.iter().any(|&byte| byte != 0) {
                     return Err(error::corrupt);
                 }
@@ -142,47 +199,94 @@ fn recover(disk: &mut impl media, buffer: &mut scratch) -> Result<Option<record>
         }
     }
     for slot in slots.into_iter().flatten() {
-        for (offset, sector) in buffer.0.iter_mut().enumerate() {
-            disk.read(slot.start() + offset, sector)?;
+        let mut matches = match &output {
+            target::load(destination) => destination.len() >= slot.length,
+            target::compare(payload) => payload.len() == slot.length,
+        };
+        let mut checksum = 0;
+        let mut padded = true;
+        for offset in 0..data_sectors {
+            let sector = &mut buffer.0;
+            disk.read(format, slot.start(format) + offset, sector)?;
+            let start = offset * sector_bytes;
+            let used = slot.length.saturating_sub(start).min(sector_bytes);
+            padded &= sector[used..].iter().all(|&byte| byte == 0);
+            if used != 0 {
+                let bytes = &sector[..used];
+                checksum = extend_crc32c(checksum, bytes);
+                if matches {
+                    let range = start..start + used;
+                    match &mut output {
+                        target::load(destination) => destination[range].copy_from_slice(bytes),
+                        target::compare(payload) => matches = &payload[range] == bytes,
+                    }
+                }
+            }
         }
-        let bytes = buffer.0.as_flattened();
-        if crc32c(&bytes[..slot.length]) == slot.checksum
-            && bytes[slot.length..].iter().all(|&byte| byte == 0)
-        {
-            return Ok(Some(slot));
+        if padded && checksum == slot.checksum {
+            // A valid but oversized generation shadows its predecessor.
+            // The caller's buffer size must never select an older snapshot.
+            if !matches && matches!(output, target::load(_)) {
+                return Err(error::invalid_size);
+            }
+            return Ok(Some((slot, matches)));
         }
     }
     Err(error::corrupt)
 }
 
+#[cfg(any(test, not(feature = "native_renderer_baseline_test")))]
 pub(super) fn load(
     disk: &mut impl media,
     destination: &mut [u8; 4096],
 ) -> Result<Option<usize>, error> {
-    destination.fill(0);
-    let mut buffer = scratch([[0; sector_bytes]; data_sectors]);
-    let Some(active) = recover(disk, &mut buffer)? else {
-        return Ok(None);
-    };
-    destination[..active.length].copy_from_slice(&buffer.0.as_flattened()[..active.length]);
-    Ok(Some(active.length))
+    load_from(legacy, disk, destination)
+}
+
+#[cfg(feature = "native_renderer_baseline_test")]
+pub(super) fn load_baseline(
+    disk: &mut impl media,
+    destination: &mut [u8],
+) -> Result<Option<usize>, error> {
+    load_from(baseline, disk, destination)
+}
+
+fn load_from(
+    format: &layout,
+    disk: &mut impl media,
+    destination: &mut [u8],
+) -> Result<Option<usize>, error> {
+    let mut buffer = scratch([0; sector_bytes]);
+    let result = recover(format, disk, &mut buffer, target::load(destination))
+        .map(|found| found.map(|(active, _)| active.length));
+    // A failed read, damaged candidate or shorter fallback must not expose
+    // bytes streamed from a rejected generation, even in the unused suffix.
+    let used = result.as_ref().ok().copied().flatten().unwrap_or(0);
+    destination[used..].fill(0);
+    result
+}
+
+#[cfg(any(test, not(feature = "native_renderer_baseline_test")))]
+pub(super) fn commit(disk: &mut impl media, payload: &[u8]) -> Result<bool, error> {
+    commit_to(legacy, disk, payload)
+}
+
+#[cfg(feature = "native_renderer_baseline_test")]
+pub(super) fn commit_baseline(disk: &mut impl media, payload: &[u8]) -> Result<bool, error> {
+    commit_to(baseline, disk, payload)
 }
 
 /// Returns false only for an exact byte match. The caller stops the proof
 /// on error. After publication begins, only fresh recovery can settle whether
 /// an unacknowledged write survived. The transport never retries failed I/O.
-pub(super) fn commit(disk: &mut impl media, payload: &[u8]) -> Result<bool, error> {
-    if !(1..=maximum).contains(&payload.len()) {
+fn commit_to(format: &layout, disk: &mut impl media, payload: &[u8]) -> Result<bool, error> {
+    if !(1..=format.maximum).contains(&payload.len()) {
         return Err(error::invalid_size);
     }
-    let mut buffer = scratch([[0; sector_bytes]; data_sectors]);
-    let generation = match recover(disk, &mut buffer)? {
-        Some(active) => {
-            if &buffer.0.as_flattened()[..active.length] == payload {
-                return Ok(false);
-            }
-            active.generation.checked_add(1).ok_or(error::exhausted)?
-        }
+    let mut buffer = scratch([0; sector_bytes]);
+    let generation = match recover(format, disk, &mut buffer, target::compare(payload))? {
+        Some((_, true)) => return Ok(false),
+        Some((active, false)) => active.generation.checked_add(1).ok_or(error::exhausted)?,
         None => 1,
     };
     let next = record {
@@ -190,24 +294,22 @@ pub(super) fn commit(disk: &mut impl media, payload: &[u8]) -> Result<bool, erro
         length: payload.len(),
         checksum: crc32c(payload),
     };
-    let data = buffer.0.as_flattened_mut();
-    data[..payload.len()].copy_from_slice(payload);
-    data[payload.len()..].fill(0);
-    for (offset, sector) in buffer.0.iter().enumerate() {
-        disk.write(next.start() + offset, sector)?;
+    let start = next.start(format);
+    let mut chunks = payload.chunks(sector_bytes);
+    for offset in 0..format.data_sectors {
+        let bytes = chunks.next().unwrap_or_default();
+        buffer.0[..bytes.len()].copy_from_slice(bytes);
+        buffer.0[bytes.len()..].fill(0);
+        disk.write(format, start + offset, &buffer.0)?;
     }
-    disk.flush()?;
-    next.encode(&mut buffer.0[0]);
-    disk.write(next.start() + data_sectors, &buffer.0[0])
-        .and_then(|()| disk.flush())
+    disk.flush(format)?;
+    next.encode(format, &mut buffer.0);
+    disk.write(format, start + format.data_sectors, &buffer.0)
+        .and_then(|()| disk.flush(format))
         .map_err(error::publication_uncertain)?;
 
-    match recover(disk, &mut buffer) {
-        Ok(Some(observed))
-            if observed == next && &buffer.0.as_flattened()[..next.length] == payload =>
-        {
-            Ok(true)
-        }
+    match recover(format, disk, &mut buffer, target::compare(payload)) {
+        Ok(Some((observed, true))) if observed == next => Ok(true),
         Err(error::io(cause)) => Err(error::publication_uncertain(cause)),
         _ => Err(error::verification_failed),
     }
@@ -218,7 +320,9 @@ mod tests {
     extern crate std;
 
     use super::*;
-    use std::vec::Vec;
+    use std::{vec, vec::Vec};
+
+    const maximum: usize = legacy.maximum;
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum operation {
@@ -229,7 +333,7 @@ mod tests {
 
     #[derive(Clone)]
     struct image {
-        sectors: [sector; 15],
+        sectors: Vec<sector>,
         log: Vec<operation>,
         fail_at: Option<usize>,
         discard_write: Option<usize>,
@@ -237,13 +341,17 @@ mod tests {
 
     impl image {
         fn provision() -> Self {
+            Self::blank(legacy)
+        }
+
+        fn blank(format: &layout) -> Self {
             let mut disk = Self {
-                sectors: [[0; sector_bytes]; 15],
+                sectors: vec![[0; sector_bytes]; format.extent_sectors()],
                 log: Vec::new(),
                 fail_at: None,
                 discard_write: None,
             };
-            disk.sectors[0][..8].copy_from_slice(b"ANMCVOL1");
+            disk.sectors[0][..8].copy_from_slice(format.volume);
             disk
         }
 
@@ -274,14 +382,25 @@ mod tests {
     }
 
     impl media for image {
-        fn read(&mut self, index: usize, destination: &mut sector) -> Result<(), storage_error> {
+        fn read(
+            &mut self,
+            format: &layout,
+            index: usize,
+            destination: &mut sector,
+        ) -> Result<(), storage_error> {
+            assert!(index < format.extent_sectors());
             self.event(operation::read(index))?;
             *destination = self.sectors[index];
             Ok(())
         }
 
-        fn write(&mut self, index: usize, source: &sector) -> Result<(), storage_error> {
-            assert!((1..=14).contains(&index));
+        fn write(
+            &mut self,
+            format: &layout,
+            index: usize,
+            source: &sector,
+        ) -> Result<(), storage_error> {
+            assert!((1..format.extent_sectors()).contains(&index));
             self.event(operation::write(index))?;
             if self.discard_write != Some(index) {
                 self.sectors[index] = *source;
@@ -289,7 +408,7 @@ mod tests {
             Ok(())
         }
 
-        fn flush(&mut self) -> Result<(), storage_error> {
+        fn flush(&mut self, _: &layout) -> Result<(), storage_error> {
             self.event(operation::flush)
         }
     }
@@ -390,21 +509,21 @@ mod tests {
     fn rejects_impossible_publications_and_generation_overflow_without_writing() {
         let mut disk = image::provision();
         assert_eq!(commit(&mut disk, b"[]"), Ok(true));
-        let first = record::decode(&disk.sectors[7], 1).unwrap();
+        let first = record::decode(legacy, &disk.sectors[7], 1).unwrap();
         for (generation, length) in [(0, 2), (2, 2), (1, 0), (1, maximum + 1)] {
             record {
                 generation,
                 length,
                 ..first
             }
-            .encode(&mut disk.sectors[7]);
+            .encode(legacy, &mut disk.sectors[7]);
             disk.expect_rejected(error::corrupt);
         }
         record {
             generation: u64::MAX,
             ..first
         }
-        .encode(&mut disk.sectors[7]);
+        .encode(legacy, &mut disk.sectors[7]);
         disk.expect_payload(b"[]");
         disk.log.clear();
         assert_eq!(commit(&mut disk, b"[]"), Ok(false));
@@ -419,7 +538,7 @@ mod tests {
             generation: 2,
             ..first
         }
-        .encode(&mut disk.sectors[14]);
+        .encode(legacy, &mut disk.sectors[14]);
         disk.expect_rejected(error::corrupt);
     }
 
@@ -476,6 +595,166 @@ mod tests {
                     old.expect_payload(b"[2]");
                 }
             }
+        }
+    }
+
+    #[cfg(feature = "native_renderer_baseline_test")]
+    #[test]
+    fn baseline_and_legacy_require_their_own_provisioning_and_record_markers() {
+        let mut small = image::provision();
+        assert_eq!(commit(&mut small, b"[1]"), Ok(true));
+        small.log.clear();
+        let mut destination = [0xa5; 4096];
+        assert_eq!(
+            load_baseline(&mut small, &mut destination),
+            Err(error::unprovisioned)
+        );
+        assert_eq!(destination, [0; 4096]);
+        assert_eq!(
+            commit_baseline(&mut small, b"[2]"),
+            Err(error::unprovisioned)
+        );
+        assert_eq!(small.log, [operation::read(0); 2]);
+        small.expect_payload(b"[1]");
+
+        let mut large = image::blank(baseline);
+        assert_eq!(large.sectors.len(), 259);
+        assert_eq!(&large.sectors[0][..8], b"ANMCVOL2");
+        large.expect_rejected(error::unprovisioned);
+        assert_eq!(large.log, [operation::read(0); 2]);
+        large.sectors[0][511] = 1;
+        assert_eq!(
+            load_baseline(&mut large, &mut destination),
+            Err(error::unprovisioned)
+        );
+        large.sectors[0][511] = 0;
+        large.sectors[257][511] = 1;
+        assert_eq!(
+            load_baseline(&mut large, &mut destination),
+            Err(error::corrupt)
+        );
+        large.sectors[257][511] = 0;
+        large.sectors[1] = small.sectors[1];
+        large.sectors[129] = small.sectors[7];
+        assert_eq!(
+            load_baseline(&mut large, &mut destination),
+            Err(error::corrupt)
+        );
+        assert_eq!(commit_baseline(&mut large, b"[2]"), Err(error::corrupt));
+        assert!(large.log.iter().all(|op| matches!(op, operation::read(_))));
+    }
+
+    #[cfg(feature = "native_renderer_baseline_test")]
+    #[test]
+    fn baseline_streams_full_capacity_and_preserves_exact_noop_and_barriers() {
+        use operation::{flush, read, write};
+        let mut disk = image::blank(baseline);
+        let mut destination = vec![0xa5; 65_536];
+        assert_eq!(commit_baseline(&mut disk, &[]), Err(error::invalid_size));
+        assert_eq!(
+            commit_baseline(&mut disk, &vec![1; 65_537]),
+            Err(error::invalid_size)
+        );
+        assert!(disk.log.is_empty());
+        assert_eq!(load_baseline(&mut disk, &mut destination), Ok(None));
+        assert!(destination.iter().all(|&b| b == 0));
+        assert_eq!(disk.log.len(), 259);
+        disk.log.clear();
+        let mut body: Vec<_> = (0..65_536).map(|i| (i % 253) as u8).collect();
+        assert_eq!(commit_baseline(&mut disk, &body), Ok(true));
+        assert!(disk.log[259..387].iter().copied().eq((1..=128).map(write)));
+        assert_eq!(
+            disk.log[387..393],
+            [flush, write(129), flush, read(0), read(129), read(258)]
+        );
+        assert!(disk.log[393..].iter().copied().eq((1..=128).map(read)));
+        assert_eq!(&disk.sectors[129][..8], b"ANMCSLT2");
+        assert_eq!(&disk.sectors[129][16..20], &65_536u32.to_le_bytes());
+        assert_eq!(&disk.sectors[129][20..24], &crc32c(&body).to_le_bytes());
+        assert_eq!(load_baseline(&mut disk, &mut destination), Ok(Some(65_536)));
+        assert_eq!(destination, body);
+        disk.log.clear();
+        assert_eq!(commit_baseline(&mut disk, &body), Ok(false));
+        assert_eq!(disk.log.len(), 131);
+        assert!(disk.log.iter().all(|op| matches!(op, read(_))));
+        body[65_535] ^= 1;
+        assert_eq!(commit_baseline(&mut disk, &body), Ok(true));
+        assert_eq!(&disk.sectors[258][8..16], &2u64.to_le_bytes());
+        assert_eq!(load_baseline(&mut disk, &mut destination), Ok(Some(65_536)));
+        assert_eq!(destination, body);
+        assert_eq!(commit_baseline(&mut disk, &body[..513]), Ok(true));
+        assert!(
+            disk.sectors[1..129].as_flattened()[513..]
+                .iter()
+                .all(|&b| b == 0)
+        );
+    }
+
+    #[cfg(feature = "native_renderer_baseline_test")]
+    #[test]
+    fn baseline_recovery_never_truncates_or_leaks_a_rejected_candidate() {
+        let mut disk = image::blank(baseline);
+        assert_eq!(commit_baseline(&mut disk, b"old"), Ok(true));
+        assert_eq!(commit_baseline(&mut disk, &vec![0x25; 65_535]), Ok(true));
+        let mut small = [0xa5; 3];
+        assert_eq!(
+            load_baseline(&mut disk, &mut small),
+            Err(error::invalid_size)
+        );
+        assert_eq!(small, [0; 3]);
+        let mut destination = vec![0xa5; 65_536];
+        disk.log.clear();
+        disk.fail_at = Some(130);
+        assert_eq!(
+            load_baseline(&mut disk, &mut destination),
+            Err(error::io(storage_error::device_error))
+        );
+        assert!(destination.iter().all(|&b| b == 0));
+        disk.fail_at = None;
+        for byte in [510, 511] {
+            disk.sectors[257][byte] ^= 1;
+            assert_eq!(load_baseline(&mut disk, &mut small), Ok(Some(3)));
+            assert_eq!(&small, b"old");
+            assert_eq!(load_baseline(&mut disk, &mut destination), Ok(Some(3)));
+            assert_eq!(&destination[..3], b"old");
+            assert!(destination[3..].iter().all(|&b| b == 0));
+            disk.sectors[257][byte] ^= 1;
+        }
+    }
+
+    #[cfg(feature = "native_renderer_baseline_test")]
+    #[test]
+    fn baseline_replacement_stops_on_every_failed_command_or_unverified_write() {
+        let mut original = image::blank(baseline);
+        assert_eq!(commit_baseline(&mut original, b"one"), Ok(true));
+        assert_eq!(commit_baseline(&mut original, b"two"), Ok(true));
+        original.log.clear();
+        // 131 reads, 128 body sectors, flush, record, flush, 131 readbacks.
+        for cut in 0..393 {
+            let mut disk = original.clone();
+            disk.fail_at = Some(cut);
+            let reason = if cut < 260 {
+                error::io(storage_error::device_error)
+            } else {
+                error::publication_uncertain(storage_error::device_error)
+            };
+            assert_eq!(commit_baseline(&mut disk, b"new"), Err(reason));
+            assert_eq!(disk.log.len(), cut + 1);
+            disk.fail_at = None;
+            let mut destination = [0; 3];
+            assert_eq!(load_baseline(&mut disk, &mut destination), Ok(Some(3)));
+            assert_eq!(&destination, if cut <= 260 { b"two" } else { b"new" });
+        }
+        for discarded in [1, 128, 129] {
+            let mut disk = original.clone();
+            disk.discard_write = Some(discarded);
+            assert_eq!(
+                commit_baseline(&mut disk, &vec![7; 65_536]),
+                Err(error::verification_failed)
+            );
+            let mut destination = [0; 3];
+            assert_eq!(load_baseline(&mut disk, &mut destination), Ok(Some(3)));
+            assert_eq!(&destination, b"two");
         }
     }
 }

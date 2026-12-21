@@ -96,6 +96,13 @@ impl<'a> choice<'a> {
 }
 
 pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice<'_>>, error> {
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    if syntax.conversation_save() && name == super::preference_response::conversation_save::result {
+        return Ok(Some(choice::result(
+            super::preference_response::conversation_save::array,
+            "text",
+        )));
+    }
     #[cfg(not(target_os = "none"))]
     if syntax.bundled_stdlib_map()
         && let Some(payload) = super::bundled_stdlib_map::option_payload(name)
@@ -145,6 +152,15 @@ pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice
 }
 
 pub(super) fn signature(name: &str, syntax: edition_syntax) -> Result<Option<choice<'_>>, error> {
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    if syntax.conversation_save()
+        && name == super::preference_response::conversation_save::signature
+    {
+        return Ok(Some(choice::result(
+            super::preference_response::conversation_save::array,
+            "text",
+        )));
+    }
     #[cfg(not(target_os = "none"))]
     if syntax.bundled_entropy()
         && matches!(

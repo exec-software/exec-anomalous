@@ -16,6 +16,9 @@ pub const conversation_fuel: u64 = 4096;
 pub const conversation_output_budget: u64 = extended_output_budget;
 pub const persistence_output_budget: u64 =
     crate::renderer_bridge::maximum_persistence_body_bytes as u64;
+pub const baseline_output_budget: u64 = crate::renderer_bridge::maximum_baseline_body_bytes as u64;
+pub const save_fuel: u64 = 524_288;
+pub const save_output_budget: u64 = baseline_output_budget - 21;
 const conversation_authority: u64 = (1 << 12) | 1;
 const sidebar_authority: u64 = (1 << 11) | 1;
 const sidebar_edition_limit: u64 = 112 * 1024;
@@ -162,6 +165,7 @@ enum profile {
     desktop,
     sidebar,
     conversation,
+    save,
 }
 
 impl<'a> report<'a> {
@@ -205,6 +209,14 @@ impl<'a> report<'a> {
     }
 
     /// Check a profile-60 receipt only for a version-4 load or update.
+    pub fn decode_save(bytes: &'a [u8]) -> Result<Self, report_error> {
+        Self::decode_with_budget(bytes, profile::save, save_output_budget)
+    }
+
+    pub fn decode_baseline(bytes: &'a [u8]) -> Result<Self, report_error> {
+        Self::decode_with_budget(bytes, profile::conversation, baseline_output_budget)
+    }
+
     pub fn decode_persistence(bytes: &'a [u8]) -> Result<Self, report_error> {
         Self::decode_with_budget(bytes, profile::conversation, persistence_output_budget)
     }
@@ -249,6 +261,7 @@ impl<'a> report<'a> {
             profile::appearance => (value.fuel() == appearance_fuel, appearance_authority),
             profile::desktop => (value.fuel() == desktop_fuel, desktop_authority),
             profile::sidebar => (value.fuel() == sidebar_fuel, sidebar_authority),
+            profile::save => (value.fuel() == save_fuel, 1),
             profile::conversation => (value.fuel() == conversation_fuel, conversation_authority),
             profile::setup => (value.fuel() == setup_fuel, 1),
             profile::setup_state => (value.fuel() == setup_fuel, 1 | setup_state_authority),
@@ -260,6 +273,7 @@ impl<'a> report<'a> {
         let edition_limit = match selected {
             profile::desktop => desktop_edition_limit,
             profile::sidebar => sidebar_edition_limit,
+            profile::save => 128 * 1024,
             _ => legacy_edition_limit,
         };
         if value.ceiling() & !allowed_ceiling != 0
@@ -296,11 +310,12 @@ impl<'a> report<'a> {
                         && value.required_services() != appearance_authority)
                     || (matches!(
                         selected,
-                        profile::desktop | profile::sidebar | profile::conversation
+                        profile::desktop | profile::sidebar | profile::conversation | profile::save
                     ) && (value.required_services() != allowed_ceiling
                         || value.console_calls() != u64::from(value.result() == Some(0))))
                     || (selected == profile::sidebar
                         && !matches!(value.result(), None | Some(0 | 42..=44)))
+                    || (selected == profile::save && !matches!(value.result(), None | Some(0 | 42)))
                     || (selected == profile::conversation
                         && !matches!(value.result(), None | Some(0 | 42 | 43)))
                     || (selected == profile::setup_state
@@ -333,7 +348,8 @@ impl<'a> report<'a> {
                         | profile::appearance
                         | profile::desktop
                         | profile::sidebar
-                        | profile::conversation => reason::setup_execution(value.reason()),
+                        | profile::conversation
+                        | profile::save => reason::setup_execution(value.reason()),
                         profile::setup_completion => {
                             reason::setup_completion_execution(value.reason())
                         }
