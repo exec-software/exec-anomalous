@@ -8,7 +8,7 @@
 //! exact delayed acknowledgement; unsupported operations retire the caller.
 
 use anomalous_veil_protocol::{
-    caller_read_operation, complete_operation, completion_action, invocation,
+    caller_read_operation, complete_operation, completion, completion_action, invocation,
     loader_policy::{self, access_outcome, read_error, record_size, startup_policy},
     native_status, request_operation, request_size,
     source_read::{self, source_binding, source_report},
@@ -41,7 +41,8 @@ static mut anomalous_linux_veil_file_source_report: [u8; source_read::report_siz
 static mut anomalous_linux_veil_file_source_buffer: [u8; source_read::source_chunk_limit] =
     [0; source_read::source_chunk_limit];
 
-const last_scenario: u64 = 21;
+const exit_group_scenario: u64 = 21;
+const last_scenario: u64 = exit_group_scenario;
 const source_boundary_witness: u64 = 0x801ff8;
 
 #[repr(C)]
@@ -119,21 +120,35 @@ fn return_result(sequence: u64, result: u64) {
     );
 }
 
+// Earlier checkpoints stop at an unsupported syscall, never a successful exit.
 fn retire(sequence: u64) -> ! {
+    retire_with(
+        sequence,
+        completion {
+            result_bits: (-38i64) as u64,
+            action: completion_action::retire_caller,
+            stage_token: 0,
+        },
+    )
+}
+
+// Fold both fixed proposals into their gate calls inside the eight-page image.
+#[inline(always)]
+fn retire_with(sequence: u64, proposal: completion) -> ! {
+    assert!(proposal.action == completion_action::retire_caller && proposal.stage_token == 0);
     call(
         complete_operation,
         [
             sequence,
-            (-38i64) as u64,
-            completion_action::retire_caller as u64,
-            0,
+            proposal.result_bits,
+            proposal.action as u64,
+            proposal.stage_token,
             0,
             0,
         ],
     );
-    // The controller retires this veil and the blocked caller without another
-    // userspace return. This is deliberately not Linux exit_group/exit success.
-    panic!("unsupported loader retirement returned");
+    // The controller retires both the veil and the blocked caller.
+    panic!("loader retirement returned");
 }
 
 fn copy_probes(sequence: u64, source: u64) {

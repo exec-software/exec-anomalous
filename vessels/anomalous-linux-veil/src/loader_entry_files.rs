@@ -19,11 +19,11 @@ use anomalous_veil_protocol::readonly_stage::{
 use anomalous_veil_protocol::robust_list_stage::caller_robust_list_stage_operation;
 use anomalous_veil_protocol::{caller_fs_stage_operation, stage_operation};
 use anomalous_veil_protocol::{
-    linux_tls_policy, loader_anonymous_policy, loader_execute_policy, loader_mapping_policy,
-    loader_prlimit_policy, loader_readonly_policy, loader_relro_policy, loader_robust_list_policy,
-    loader_rseq_policy, loader_tid_policy, loader_writable_policy, loader_zero_policy,
-    source_mapping, source_mapping_execute, source_mapping_lifetime, source_mapping_write,
-    source_mapping_zero,
+    linux_tls_policy, loader_anonymous_policy, loader_execute_policy, loader_exit_policy,
+    loader_mapping_policy, loader_prlimit_policy, loader_readonly_policy, loader_relro_policy,
+    loader_robust_list_policy, loader_rseq_policy, loader_tid_policy, loader_writable_policy,
+    loader_zero_policy, source_mapping, source_mapping_execute, source_mapping_lifetime,
+    source_mapping_write, source_mapping_zero,
 };
 
 const context_operation: u64 = 24;
@@ -987,6 +987,11 @@ fn close_mapping_file(
         let acknowledged = next.sequence();
         (next, context) = complete_after_close(next, &context);
         publish_closed_report(service, owner, mode, next.sequence(), acknowledged);
+    }
+    if mode == exit_group_scenario {
+        let exit =
+            loader_exit_policy::exit_group(next, context.words[9]).expect("unexpected loader exit");
+        retire_with(next.sequence(), exit);
     }
     retire(next.sequence());
 }
