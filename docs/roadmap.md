@@ -85,8 +85,10 @@ adds a second unchanged executable. The
 reaches `main`, takes the unavailable entropy path and completes two
 clock reads. [ADR 0208](adr/0208-preserve-the-linux-echo-break-on-refused-growth.md)
 answers the second heap query and refuses the observed extension.
-[The next request](../notebook/Development/2026-12-21%20Linux%20Echo%20Break%20Log.md)
-is a 1 MiB anonymous mapping at sequence 31.
+[ADR 0209](adr/0209-back-the-linux-echo-allocation.md) gives the caller
+a 1 MiB anonymous mapping at sequence 31. The
+[seventh launch](../notebook/Development/2026-12-21%20Linux%20Echo%20Mapping%20Log.md)
+records writes to that memory and stops at `fstat(1, …)`.
 Foreign syscall and ELF policy remain in userspace.
 Windows and macOS follow the Linux baseline.
 
@@ -358,12 +360,12 @@ boundaries and the source evidence. The next gates are:
    and desktop provider to the native services. Compare window, input and
    open/edit/save/relaunch behavior with its Linux host build.
 4. Preserve the pinned Linux `true` run as a startup and exit regression.
-   Keep echo's refused growth path. Qualify an owned allocation with
-   zeroed pages, checked access and complete teardown before resuming
-   the caller. Verify the exact bytes of `Anomalous\n`
-   and an accepted zero exit. Qualify the services needed by the Antimatter Next
-   Linux bundle, then compare its behavior in the guest with the native
-   application.
+   Keep echo's refused growth and successful allocation as regression
+   cases. Define the status of standard output, deliver the checked
+   reply to the caller and follow the next request. Verify the exact
+   bytes of `Anomalous\n` and an accepted zero exit. Qualify the services
+   needed by the Antimatter Next Linux bundle, then compare its behavior
+   in the guest with the native application.
    Windows and macOS, Reliquary framing, inference and HAG acceleration
    follow separately.
 

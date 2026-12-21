@@ -14,11 +14,18 @@ and time order within the boot.
 [ADR 0208](../adr/0208-preserve-the-linux-echo-break-on-refused-growth.md)
 adds two clean launches. The query at call 29 and the refused 33-page
 extension at call 30 both return the break delivered at call 1. These
-scalar replies leave the memory map unchanged. The last launch stops
-at `mmap(0, 1048576, 3, 0x22, 0xffffffff, 0)` after 30 replies. The
-supervisor retires the tasks without returning an address. Standard
-output, an echo exit status and the Linux Antimatter bundle remain open.
-[Guest log](../../notebook/Development/2026-12-21%20Linux%20Echo%20Break%20Log.md)
+scalar replies leave the memory map unchanged. Scenario 26 stops at
+`mmap(0, 1048576, 3, 0x22, 0xffffffff, 0)` after 30 replies.
+
+[ADR 0209](../adr/0209-back-the-linux-echo-allocation.md) adds scenario
+27. The veil recognizes that exact request and the supervisor backs the
+reply with 256 zeroed pages at `0x180000000`. The earlier thread pages
+and libc mappings stay live. Libc writes to the new allocation and
+reaches `fstat(1, 0x7fff0000faf0)`. The supervisor leaves that request
+pending and retires the heap before the thread pages. A status reply
+for descriptor 1, standard output, an echo exit status and the Linux
+Antimatter bundle remain open.
+[Guest log](../../notebook/Development/2026-12-21%20Linux%20Echo%20Mapping%20Log.md)
 
 ## Pinned Linux program exit (2026-12-21)
 

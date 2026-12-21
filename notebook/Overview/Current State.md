@@ -8,7 +8,18 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux ELF checkpoint — echo reaches the fallback allocation
+## Current Linux ELF checkpoint — echo inspects standard output
+
+The seventh launch of the unchanged `/usr/bin/echo Anomalous` receives
+a private 1 MiB mapping after libc's attempt to grow the break fails.
+The guest verifies all 256 pages start at zero and observes libc writing
+to the first page. Call 32 asks for metadata on descriptor 1. The guest
+leaves that call pending and releases the new mapping before the live
+thread storage. Echo has yet to write output or exit.
+[ADR 0209](../../docs/adr/0209-back-the-linux-echo-allocation.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Echo%20Mapping%20Log.md)
+
+## Previous Linux ELF checkpoint — echo reaches the fallback allocation
 
 The unchanged `/usr/bin/echo Anomalous` now runs six clean launches. The
 last answers 30 requests. Libc queries the break and then asks to grow
