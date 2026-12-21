@@ -4,7 +4,7 @@ from copy import deepcopy
 import json
 import struct
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import preview_native_antimatter as preview
 
@@ -61,6 +61,37 @@ class session_test(unittest.TestCase):
         self.guest.send(preview.close_session)
         with self.assertRaises(ValueError):
             self.guest.send(preview.renew_session)
+
+    @patch.object(preview.select, "select")
+    def test_only_a_successful_window_close_can_end_the_input_wait(self, select_ready):
+        for error in (None, BrokenPipeError(), ConnectionResetError()):
+            for code in (0, 1):
+                with self.subTest(error=error, code=code):
+                    bridge = Mock()
+                    guest = preview.session(bridge, None, None)
+                    if isinstance(error, BrokenPipeError):
+                        bridge.sendall.side_effect = error
+                    bridge.recv.side_effect = error
+                    bridge.recv.return_value = b""
+                    process = Mock()
+                    process.wait.return_value = code
+                    if code:
+                        with self.assertRaises(ValueError):
+                            guest.wait_for_input(process)
+                    else:
+                        self.assertFalse(guest.wait_for_input(process))
+                    process.wait.assert_called_once_with(timeout=20)
+        select_ready.assert_called_with([bridge], [], [])
+
+    @patch.object(preview.select, "select")
+    def test_disconnect_during_a_reply_still_fails(self, select_ready):
+        self.bridge.recv.side_effect = [b"A", ConnectionResetError()]
+        self.guest.remaining = preview.frame_limit - 1  # After the initial load.
+        process = Mock()
+        with self.assertRaises(ConnectionResetError):
+            self.guest.edit_interactively(process, envelope(self.before))
+        select_ready.assert_called_once_with([self.bridge], [], [])
+        process.wait.assert_not_called()
 
     def test_only_an_exact_post_can_dispatch(self):
         created = preview.created(self.before)
