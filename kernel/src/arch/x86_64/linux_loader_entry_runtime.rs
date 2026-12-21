@@ -34,7 +34,7 @@ const boundary_capacity: usize = 32;
 const echo_profile: bool = cfg!(feature = "linux_loader_echo_test");
 const stack_scenario: u64 = 21;
 const first_scenario: u64 = if echo_profile { stack_scenario } else { 0 };
-const last_scenario: u64 = if echo_profile { 24 } else { stack_scenario };
+const last_scenario: u64 = if echo_profile { 25 } else { stack_scenario };
 
 // Each image has its own terminal disposition. A supervised stop never
 // establishes a successful process exit, even with an identical call count.
@@ -257,7 +257,7 @@ struct runtime {
     mapping_sequence: u64,
     mapping_observation: loader_mapping_observation,
     mapping_readback: [u8; 4096],
-    // The final journal is reserved for a service output after descriptor close.
+    // After descriptor close only actual stack deliveries consume journals.
     deliveries: [delivery_observation; file_deliveries + 1 + 2 * echo_profile as usize],
     stack_output: stack_output::observation,
     process_exit: Option<process_exit::receipt>,
@@ -1400,9 +1400,8 @@ impl runtime {
             && self.sequence == registration::unavailable_sequence;
         let output = stack_output::target::at(self.scenario, self.sequence);
         let stack_reply = value.data == 0 && output.is_some();
-        let scalar_reply = value.data == 0
-            && self.scenario > stack_scenario
-            && self.sequence == stack_output::sequence + 1;
+        let scalar_reply =
+            value.data == 0 && stack_output::scalar::at(self.scenario, self.sequence).is_some();
         let readonly_target = relro::target_for(self.scenario, self.sequence);
         let readonly_reply = value.data == 0 && readonly_target.is_some();
         if matches!(self.scenario, 12..=last_scenario)
@@ -2288,10 +2287,8 @@ fn enter_lifetime() -> bool {
                 1
             } else if matches!(scenario, 5 | 6) {
                 2
-            } else if scenario >= 23 {
-                file_deliveries + (scenario - 22) as usize
-            } else if scenario >= 21 {
-                file_deliveries
+            } else if scenario >= stack_scenario {
+                stack_output::target::last_delivery(scenario)
             } else {
                 file_deliveries - 1
             }
@@ -2576,13 +2573,13 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
+        } else if stack_output::scalar::at(state.scenario, state.last_committed).is_some() {
+            if !state.startup_scalar_successor() {
+                fail("loader_startup_scalar_next");
+            }
         } else if state.last_committed >= stack_output::clock_sequence {
             if !state.clock_successor() {
                 fail("loader_clock_next");
-            }
-        } else if state.last_committed == stack_output::sequence + 1 {
-            if !state.startup_scalar_successor() {
-                fail("loader_startup_scalar_next");
             }
         } else if state.scenario >= 21 && state.last_committed == stack_output::sequence {
             if !state.stack_output_successor() {
