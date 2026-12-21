@@ -9,6 +9,8 @@ use crate::time::monotonic_instant;
 use core::cell::UnsafeCell;
 use keyboard::scan_set_1_decoder;
 
+#[cfg(feature = "native_renderer_baseline_test")]
+pub(crate) use keyboard::bootstrap_keymap;
 #[cfg(any(
     test,
     feature = "interrupt_test",
@@ -59,6 +61,15 @@ impl ps2_sample {
     const fn scan_byte(self) -> u8 {
         self.0
     }
+}
+
+#[cfg(all(test, feature = "native_renderer_baseline_test"))]
+pub(crate) fn renderer_test_edge(code: u8) -> physical_key_transition {
+    scan_set_1_decoder::new()
+        .decode(ps2_sample::new(code))
+        .ok()
+        .flatten()
+        .unwrap()
 }
 
 /// Controller condition that invalidated or displaced a keyboard sample.

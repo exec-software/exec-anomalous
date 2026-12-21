@@ -323,6 +323,11 @@ impl bootstrap_keymap {
         *self = Self::new();
     }
 
+    #[cfg(feature = "native_renderer_baseline_test")]
+    pub(crate) const fn control_only(&self) -> bool {
+        (self.left_control || self.right_control) && !self.left_alt && !self.right_alt
+    }
+
     const fn control_or_alt_down(&self) -> bool {
         self.left_control || self.right_control || self.left_alt || self.right_alt
     }
