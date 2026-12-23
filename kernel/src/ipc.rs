@@ -895,7 +895,7 @@ mod tests {
     /// the bond itself, it builds its own.
     fn open_bond(endpoint: endpoint_id) -> (bond_table, flow) {
         use crate::act::actor;
-        use crate::connect::label;
+        use crate::connect::port_table;
 
         let mut bonds = bond_table::new();
         let origin = endpoint_id::try_from_parts(endpoint.slot() + 1, endpoint.generation_value())
@@ -903,12 +903,17 @@ mod tests {
         let bond = bonds
             .bind(actor::host, origin, endpoint, u64::MAX)
             .expect("an attended binder and spare capacity");
+        // The value's classification comes from the port it left through, never from here: a
+        // fixture that could write its own label would be testing a claim, not a boundary.
+        let mut ports = port_table::new();
+        let port = ports.declare(origin, 0).expect("a port to leave by");
+        let value = ports.emit(port).expect("an open port emits");
         (
             bonds,
             flow {
                 bond,
                 origin,
-                value: label::plain(origin),
+                value,
             },
         )
     }
@@ -1832,6 +1837,33 @@ mod tests {
         assert_eq!(message.payload().as_bytes(), b"accepted");
     }
 
+    /// A sender cannot say what its own value is.
+    ///
+    /// The compiler enforces this — `label`'s fields are private to `connect` and its only
+    /// constructor is `port_table::emit` — so this test cannot demonstrate the forgery failing.
+    /// What it can do is pin the property that makes the third link mean anything: the
+    /// classification a value arrives with is the one its *port* declared, and a sender that
+    /// would rather it were something else has to change the declaration, where a person can see
+    /// it, rather than the value, where nobody can.
+    #[test]
+    fn the_classification_that_crosses_is_the_ports_and_not_the_senders() {
+        use crate::connect::port_table;
+
+        let home = endpoint_id::try_from_parts(1, 1).expect("nonzero generation");
+        let mut ports = port_table::new();
+        let declared = 0b1001;
+        let port = ports.declare(home, declared).expect("declared");
+
+        let value = ports.emit(port).expect("an open port emits");
+        assert_eq!(value.tags(), declared);
+        assert_eq!(value.origin(), home);
+
+        // Shutting the port is the only way a sender affects what it emits, and it can only
+        // reduce: a shut port emits nothing, and no port emits something it did not declare.
+        ports.shut(port).expect("shut");
+        assert!(ports.emit(port).is_err());
+    }
+
     /// A sender holding every right still carries nothing without a bond.
     ///
     /// The seam, not the unit. This drives the same `send_authorized` every caller uses, with a
@@ -1840,7 +1872,7 @@ mod tests {
     #[test]
     fn full_authority_carries_nothing_the_person_did_not_bond() {
         use crate::act::actor;
-        use crate::connect::{bond_table, flow, label};
+        use crate::connect::{bond_table, flow, port_table};
 
         let mut circles = circle_table::new();
         let mut tasks = task_table::new();
@@ -1868,12 +1900,15 @@ mod tests {
 
         let origin = endpoint_id::try_from_parts(endpoint.slot() + 1, endpoint.generation_value())
             .expect("nonzero generation");
+        let mut ports = port_table::new();
+        let plain_port = ports.declare(origin, 0).expect("a port");
+        let classified_port = ports.declare(origin, 0b100).expect("a second port");
         let empty = bond_table::new();
         let unbonded = flow {
             // A reference that was never issued by this table.
             bond: crate::identity::bond_id::try_from_parts(0, 1).expect("nonzero"),
             origin,
-            value: label::plain(origin),
+            value: ports.emit(plain_port).expect("an open port emits"),
         };
         let refusal = ipc.send_authorized(
             &tasks,
@@ -1906,7 +1941,7 @@ mod tests {
                 flow {
                     bond,
                     origin,
-                    value: label::tagged(origin, 0b01),
+                    value: ports.emit(plain_port).expect("an open port emits"),
                 },
                 payload(b"bonded"),
             )
@@ -1925,7 +1960,7 @@ mod tests {
             flow {
                 bond,
                 origin,
-                value: label::tagged(origin, 0b100),
+                value: ports.emit(classified_port).expect("an open port emits"),
             },
             payload(b"overreach"),
         );

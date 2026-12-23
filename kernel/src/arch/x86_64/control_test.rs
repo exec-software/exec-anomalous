@@ -8,7 +8,7 @@ use super::address_space::{address_space, mapping_evidence};
 use super::{descriptors, paging};
 use crate::act::actor;
 use crate::circle::{circle_capacity, circle_child_kind, circle_mapping_capacity, circle_table};
-use crate::connect::{bond_table, flow, label};
+use crate::connect::{bond_table, flow, port_table};
 use crate::console::serial_port;
 use crate::identity::{endpoint_id, fixture_principal_id, task_identity};
 use crate::ipc::{
@@ -356,10 +356,23 @@ fn run_with_allocator(
     let producer_bond = bonds
         .bind(actor::host, producer_origin, endpoint, 0)
         .map_err(|_| "producer_bond_create_failed")?;
+    /*
+     * The port the producers' values leave by, declaring what they carry -- nothing, here.
+     *
+     * Declared rather than written beside each send, because a label a sender composes is a
+     * claim about itself. This is the second link: what leaves, and as what, said once where it
+     * can be read.
+     */
+    let mut ports = port_table::new();
+    let producer_port = ports
+        .declare(producer_origin, 0)
+        .map_err(|_| "producer_port_declare_failed")?;
     let producer_flow = flow {
         bond: producer_bond,
         origin: producer_origin,
-        value: label::plain(producer_origin),
+        value: ports
+            .emit(producer_port)
+            .map_err(|_| "producer_port_emit_failed")?,
     };
 
     let mut context = control_context {
