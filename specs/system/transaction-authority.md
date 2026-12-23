@@ -1,6 +1,6 @@
 # Transaction authority: the five links
 
-- Status: Proposed; nothing in this note is implemented
+- Status: Proposed; link 5 has a bounded kernel implementation, links 1-4 are unimplemented
 - Date: 2026-12-23
 - Decision: [ADR 0175](../../docs/adr/0175-enforce-authority-at-every-link-of-a-transaction.md)
 - Prototype: Antimatter's `lambda/sdk/permission.ts` and `lambda/core/policy.ts`
@@ -110,12 +110,33 @@ The ledger records what was allowed, not only what was refused. A record of refu
 describes the things that did not happen; after an incident the useful question is what
 succeeded, and that must have been written down before anyone knew to look for it.
 
+## What exists
+
+**Link 5 only**, in `kernel/src/act.rs`, asked from `rite::validate_call` — the single admission
+point every vessel rite passes through. A grant carries the actor it was made to and what it says
+each of its rights costs; admission asks the attendance question after the rights check and
+separately from it, and a refusal is `rite_status::denied`.
+
+The kernel classifies nothing. It owns no table of operations and no opinion about any of them,
+because what an operation costs is policy and policy stays above the kernel. A grant to an agent
+must state the cost of every classified right, and an unclassified one is refused when the grant
+is made rather than defaulted at the check.
+
+The one judgement the kernel does make is the one that is not about any particular operation: an
+unattended actor may do what is visible and reversible and may not do what is neither. That is
+deliberately not configurable, because a policy that can grant itself attendance is not a policy.
+
+Every grant that exists today is the host's, which is attended by definition, so nothing that was
+qualified before this link existed is refused by it. `rite_status` is a fixed ABI value, so the
+verdict's reason is dropped at that boundary; carrying it out to a caller is the ledger's job and
+the ledger is not built.
+
 ## What this is not
 
-It is not a description of working code. Nothing here is implemented. The kernel today has
-`sigil` — task-local authority bindings with send/receive/delegate/revoke rights, a kernel-only
-record and lineage — which is the mechanism link 3 would be built on, and is not itself any of
-the five links.
+Links 1 through 4 are unimplemented, and link 3 — the one this design exists for — is the one with
+no code at all. The kernel has `sigil`, task-local authority bindings with
+send/receive/delegate/revoke rights, a kernel-only record and lineage, which is the mechanism link
+3 would be built on and is not itself any of the five links.
 
 It does not place policy in the kernel. The kernel enforces; what the policy *says* is decided
 above it, as [ADR 0040](../../docs/adr/0040-separate-entity-identity-authentication-and-authority.md)

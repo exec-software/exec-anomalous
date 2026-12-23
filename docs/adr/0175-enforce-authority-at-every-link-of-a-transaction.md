@@ -63,7 +63,14 @@ data layout only.
 ## Consequences
 
 A new privilege boundary, so this ADR is required before implementation and is Proposed, not
-Accepted. Nothing in it is implemented and no claim here is measured.
+Accepted. **Link 5 now has a bounded kernel implementation**; links 1 through 4 do not, and link 3
+— the one this design exists for — has no code at all. No performance claim here is measured.
+
+Link 5 is `kernel/src/act.rs`, asked from `rite::validate_call`. Every grant that exists today is
+the host's, so it refuses nothing that was qualified before it: 684 kernel lib tests and the
+`smoke`, `fault`, `circle`, `control`, `rite`, `scheduler`, `supervision` and `memory` targets all
+pass. Nine unit tests cover the decision and two cover the seam, one of which fails if the call in
+`validate_call` is removed — the mechanism is reached, not merely present.
 
 Cost: a check per link on paths that currently have none, including one in the data path of
 every bond. The architecture note records that re-asking cost as an open question rather than
