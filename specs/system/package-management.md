@@ -7,7 +7,7 @@ the same inspectable transaction semantics.
 This is a proposed design, not implemented code.
 
 The selected Reliquary extension is **`.re`**, under accepted
-[ADR 0061](../adr/0061-select-re-extension-and-path-policy.md). The suffix does
+[ADR 0061](../../docs/adr/0061-select-re-extension-and-path-policy.md). The suffix does
 not select authority or bypass content validation. Native artifact and future
 filesystem contracts must avoid fixed global path-length/depth limits; bounded
 transport and resource budgets remain explicit and must never silently truncate

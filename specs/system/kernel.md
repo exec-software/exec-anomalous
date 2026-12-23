@@ -2,7 +2,7 @@
 
 ## Retained workspace admission
 
-Proposed [ADR 0067](../adr/0067-qualify-retained-native-workspace-admission.md)
+Proposed [ADR 0067](../../docs/adr/0067-qualify-retained-native-workspace-admission.md)
 adds a separate `owned_workspace_test` profile over one retained prepared
 launch. Trusted selection admits exactly 32 RX pages, eight RW/NX data pages
 and a 64 KiB user stack, with surrounding guards and an exclusive 16 KiB
@@ -29,7 +29,7 @@ integration work.
 
 ## Eager workspace CPU ownership
 
-[ADR 0068](../adr/0068-qualify-eager-workspace-cpu-ownership.md) adds the separate
+[ADR 0068](../../docs/adr/0068-qualify-eager-workspace-cpu-ownership.md) adds the separate
 `owned_workspace_cpu_test` profile. It uses the retained workspace layout with
 one resident x87/MMX/SSE2 image, the original bootstrap CPU image and a clean
 handler image. A private observation image checks that capture actually leaves
@@ -69,7 +69,7 @@ resident-root activation, and actual GPR-only user entry over low-address roots.
 All 24 validation targets passed for the ADR 0044 increment, including two-size
 TCG/KVM memory proofs. The [Owned User Execution Log](../../notebook/Development/2026-09-27%20Owned%20User%20Execution%20Log.md)
 records the final evidence and limitations.
-Proposed [ADR 0046](../adr/0046-prove-retained-prepared-launch-ownership.md)
+Proposed [ADR 0046](../../docs/adr/0046-prove-retained-prepared-launch-ownership.md)
 adds retained preparation without a task, explicit ready-task publication at
 commit, and retryable cancellation/terminal cleanup for that same owned profile.
 The [Prepared Launch Ownership Log](../../notebook/Development/2026-10-03%20Prepared%20Launch%20Ownership%20Log.md)
@@ -78,7 +78,7 @@ without an attached context to become terminal before resource reclamation;
 running/scheduled tasks retain their existing lifecycle rules.
 
 The preceding proposed
-[ADR 0047](../adr/0047-prove-sustained-dispatch-over-retained-launches.md)
+[ADR 0047](../../docs/adr/0047-prove-sustained-dispatch-over-retained-launches.md)
 composes two retained launches with sustained scheduling over those roots.
 The aggregate retains 36 frames (18 data, 18 tables), ten bound leases, two
 16 KiB supervisor high-alias privilege stacks, and activation/cleanup progress.
@@ -98,7 +98,7 @@ records the final evidence and interrupted-run diagnostic limit.
 That GPR-only fixture does not define a stable application ABI or general loader.
 
 The preceding proposed
-[ADR 0048](../adr/0048-prove-bounded-application-cpu-copy-and-fault-profile.md)
+[ADR 0048](../../docs/adr/0048-prove-bounded-application-cpu-copy-and-fault-profile.md)
 adds a separate internal application profile over those retained owners.
 Supervisor-only aligned images eagerly own x87/SSE2 state at every user
 transition, preserve the original kernel state and controls, and are cleared
@@ -121,7 +121,7 @@ This does not qualify arbitrary untrusted applications, #MF/#XM recovery,
 TLS, AVX/XSAVE, permanent kernel placement, or global W^X.
 
 The preceding proposed
-[ADR 0049](../adr/0049-qualify-a-bounded-freestanding-ny-object.md)
+[ADR 0049](../../docs/adr/0049-qualify-a-bounded-freestanding-ny-object.md)
 qualifies one pinned Ny scalar object under that profile. Its inspected startup
 shim checks initialized data, zero-filled globals and stack alignment; the kernel
 requires timer observations inside generated code, checked result/message copies,
@@ -133,7 +133,7 @@ TCG and actual AMD-host KVM proofs. Each run accepted 13 records and restored
 records final evidence and limits.
 This fixed composition supplies no general compiler target, hosted runtime or loader.
 
-Proposed [ADR 0050](../adr/0050-prove-a-bounded-native-application-contract.md)
+Proposed [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md)
 implements the preceding experimental application channel composition. Exact
 producer/service task generations bind two opposite copied channels; editor
 state and pixels remain opaque to the kernel. Copies preflight before channel
@@ -147,7 +147,7 @@ That checkpoint supplies scripted input and deferred presentation, not a full
 editor, physical input routing or stable syscall contract.
 
 The completed checkpoint under proposed
-[ADR 0051](../adr/0051-prove-userspace-elf-loading-against-native.md) adds a
+[ADR 0051](../../docs/adr/0051-prove-userspace-elf-loading-against-native.md) adds a
 feature-private userspace ELF loader. The ring-3 vessel parses an immutable
 sectionless two-segment ELF64 image and offers a copied 96-byte plan. The kernel
 decodes only that plan, requires exact agreement with the trusted host manifest,
@@ -164,7 +164,7 @@ records this bounded qualification; ADR 0051 remains Proposed.
 That checkpoint retains the native `int 0xf4` personality and does not admit
 arbitrary ELF files.
 
-The preceding proposed [ADR 0052](../adr/0052-prove-linux-startup-and-record-device-syscalls.md)
+The preceding proposed [ADR 0052](../../docs/adr/0052-prove-linux-startup-and-record-device-syscalls.md)
 qualifies owned SYSCALL entry/MSR state for one inspected Linux producer while the peer service keeps native INT f4. A trusted supervisor
 stack is selected before any push; checked IRETQ and eager CPU ownership remain
 shared. All 37 matrix jobs and two restoration jobs passed on 313 unchanged
@@ -174,7 +174,7 @@ the fixed read/write/poll adapter adds no editor or pixel policy. This narrowly
 scoped personality lives only in that feature-private proof controller; its
 qualified evidence remains independently reproducible.
 
-The preceding proposed [ADR 0053](../adr/0053-prove-a-supervised-userspace-syscall-veil.md)
+The preceding proposed [ADR 0053](../../docs/adr/0053-prove-a-supervised-userspace-syscall-veil.md)
 implements raw-call forwarding to a third retained userspace task. A move-only
 scheduler authority binds owner, task generations, blocked caller, current veil
 and reserved reply dispatch while preserving the native service queue. Checked
@@ -188,7 +188,7 @@ tracks the three scenarios. Fixed startup remains proof-controller policy,
 and one caller/veil relation does not establish a general Linux process ABI.
 ADR 0054 below extends this fixed caller relationship.
 
-The current proposed [ADR 0054](../adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+The current proposed [ADR 0054](../../docs/adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
 producers and two native services sharing one supervised veil. Exact sealed
 membership, per-caller routes and copied-memory isolation preserve the native
 baseline. A caller fault leaves its peer progressing; a veil fault revokes both
@@ -288,7 +288,7 @@ fault injection did not enter the normal image.
 
 ## Fixed circle experiment
 
-[ADR 0011](../adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md)
+[ADR 0011](../../docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md)
 specifies the implemented bounded x86-64 proof. A `circle_test` image builds a
 separate page-table root, retains supervisor-only kernel identity mappings, and
 maps one fixed ring-3 window with RX code, RW+NX scratch and stack pages, and
@@ -376,18 +376,18 @@ truthfully after structural validation.
 
 ## Retained mappings and owned low-address user execution
 
-Proposed [ADR 0041](../adr/0041-plan-bounded-user-mappings-and-physical-access.md)
+Proposed [ADR 0041](../../docs/adr/0041-plan-bounded-user-mappings-and-physical-access.md)
 separates checked multi-region user geometry and privileged physical-window
-arithmetic from allocation. [ADR 0042](../adr/0042-prove-inactive-owned-user-mapping-construction.md)
+arithmetic from allocation. [ADR 0042](../../docs/adr/0042-prove-inactive-owned-user-mapping-construction.md)
 constructs exact inactive trees with retained table/data leases, quarantine on
-failure, and retryable cleanup. [ADR 0043](../adr/0043-prove-resident-mapping-activation.md)
+failure, and retryable cleanup. [ADR 0043](../../docs/adr/0043-prove-resident-mapping-activation.md)
 adds explicit supervisor section/stack residency below 2 MiB and a retained
 session that borrows two mixed owners plus their high physical alias through
 root selection. Its six exact CPL0 faults test read-only, guard, and NX
 permissions while a colliding low virtual address leaves privileged physical
 access intact. That phase remains distinct from user execution.
 
-Proposed [ADR 0044](../adr/0044-prove-owned-low-address-user-execution.md) adds the
+Proposed [ADR 0044](../../docs/adr/0044-prove-owned-low-address-user-execution.md) adds the
 [`user_entry_plan`](../../kernel/src/arch/x86_64/user_entry_plan.rs) and
 [`user_mapping_test`](../../kernel/src/arch/x86_64/user_mapping_test.rs) proof.
 Two real task/circle identities each retain three mappings: one RX code page
@@ -435,7 +435,7 @@ physical storage, so no global W^X claim follows.
 
 ## Bounded interrupt, time, and input delivery
 
-[ADR 0013](../adr/0013-prove-bounded-interrupt-time-and-input-delivery.md)
+[ADR 0013](../../docs/adr/0013-prove-bounded-interrupt-time-and-input-delivery.md)
 specifies the accepted BSP-only proof. One x86-64 IDT owner installs returning
 assembly stubs for vectors `0x20` through `0x2f` without weakening the separate
 exception admission and fatal fallback. The stubs preserve every general-purpose
@@ -515,7 +515,7 @@ attention nor user authentication.
 
 ## Fixed attributable task, sigil, and IPC proof
 
-[ADR 0014](../adr/0014-prove-fixed-attributable-sigil-gated-ipc.md) specifies
+[ADR 0014](../../docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md) specifies
 the accepted `control_test` proof. Its architecture-neutral core owns fixed
 tables for 16 circles, 16 tasks, four endpoints, 16 sigil records, four local
 bindings per task, and four revocation lineages. The control endpoint has two
@@ -597,7 +597,7 @@ containment, or microarchitectural isolation.
 
 ## Bounded preemption and user-fault containment
 
-[ADR 0015](../adr/0015-prove-bounded-preemption-and-user-fault-containment.md)
+[ADR 0015](../../docs/adr/0015-prove-bounded-preemption-and-user-fault-containment.md)
 accepts a separate `scheduler_test` proof built on the earlier task, circle,
 memory, interrupt, and fault mechanisms. Its architecture-neutral fixed
 round-robin table admits exactly two generational task identities with attached
@@ -653,7 +653,7 @@ supervisor identity alias remains a ring-0 bypass.
 
 ## Bounded vessel supervision and restart
 
-[ADR 0018](../adr/0018-prove-bounded-vessel-supervision-and-restart.md)
+[ADR 0018](../../docs/adr/0018-prove-bounded-vessel-supervision-and-restart.md)
 accepts a separate feature-only x86-64 experiment. One persistent supervisor
 fixture blocks, observes the exact contained failure of vessel generation 1,
 authorizes one destructive restart from a safe kernel-stack checkpoint, then
@@ -667,7 +667,7 @@ health policy, arbitrary exception recovery path, or production supervisor.
 
 ## Accepted fixed x86-64 rite-gate proof
 
-[ADR 0019](../adr/0019-define-first-supervised-vessel-rite-abi.md) accepts a
+[ADR 0019](../../docs/adr/0019-define-first-supervised-vessel-rite-abi.md) accepts a
 removable `rite_test` image for the native x86-64 kernel. It is not an IA-32
 kernel target, stable syscall ABI, or foreign application personality. A later
 user-space compatibility veil for IA-32 machine code and the 32-bit Win32 ABI
@@ -800,7 +800,7 @@ surface.
 
 ## Accepted bounded user-space display presentation
 
-[ADR 0024](../adr/0024-prove-bounded-user-space-display-presentation.md)
+[ADR 0024](../../docs/adr/0024-prove-bounded-user-space-display-presentation.md)
 accepts a removable `display_vessel_test` image. It reuses the native x86-64
 Rite gate and fixed allocator-owned task space, but has its own closed task,
 channel, presenter, transcript, fixture, and normal-image exclusion boundary.
@@ -852,7 +852,7 @@ canonical committed scene revision.
 
 ## Accepted bounded native semantic-surface transport
 
-[ADR 0028](../adr/0028-prove-bounded-native-semantic-surface-transport.md)
+[ADR 0028](../../docs/adr/0028-prove-bounded-native-semantic-surface-transport.md)
 accepts one removable x86-64 `semantic_surface_transport_test` proof. Two
 separate fixed ring-3 tasks receive only disjoint
 `semantic_surface_submit | task_exit` and `semantic_surface_read | task_exit`
@@ -882,7 +882,7 @@ or scanout proof, semantic publication mechanism, or stable IPC/graphics ABI.
 
 ## Accepted bounded native semantic render-and-present composition
 
-[ADR 0029](../adr/0029-prove-bounded-native-semantic-render-and-present-composition.md)
+[ADR 0029](../../docs/adr/0029-prove-bounded-native-semantic-render-and-present-composition.md)
 accepts a separate highest-precedence
 `semantic_surface_presentation_test` image. Its one-page source has only
 `semantic_surface_submit | task_exit`; its three-page renderer has only
@@ -932,7 +932,7 @@ can still leave pixels at revision 2 while semantic readers observe revision
 
 ## Accepted host-only shell-session ingress model
 
-[ADR 0021](../adr/0021-prove-bounded-private-shell-session-ingress.md)
+[ADR 0021](../../docs/adr/0021-prove-bounded-private-shell-session-ingress.md)
 accepts a separate `no_std`, allocation-free, unsafe-free host proof above the
 kernel. The `anomalous-session` crate is not linked into the kernel or
 `anomalous-abi`; it adds no gate, wire layout, QEMU feature, or normal-image

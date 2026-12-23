@@ -7,12 +7,12 @@ on-disk or wire format. It selects requirements for a native filesystem service
 without selecting a tree layout, identifier encoding, checksum algorithm, or
 device protocol. Those choices require separate implementation and qualification.
 The direction is recorded in
-[ADR 0062](../adr/0062-design-native-object-filesystem.md).
+[ADR 0062](../../docs/adr/0062-design-native-object-filesystem.md).
 
-The current [durable document model](../adr/0060-model-bounded-durable-document-recovery.md)
+The current [durable document model](../../docs/adr/0060-model-bounded-durable-document-recovery.md)
 operates over five explicitly granted sectors and one bounded document. Its
 portable recovery proof is separate from the live native adapter added by
-[ADR 0063](../adr/0063-prove-native-durable-document-storage.md). That opt-in
+[ADR 0063](../../docs/adr/0063-prove-native-durable-document-storage.md). That opt-in
 profile now proves normal save, full service destruction and cold QEMU recovery
 from a dedicated disk. Neither proof is a general filesystem. The small record
 and identifier fields are fixture limits, not the future native naming or
@@ -61,7 +61,7 @@ and preserve the submitted bytes exactly. NUL, slash, and the reserved component
 truncation, or character substitution silently changes identity. A textual path
 frontend may interpret traversal syntax before submitting scoped operations.
 
-[ADR 0061](../adr/0061-select-re-extension-and-path-policy.md) excludes fixed
+[ADR 0061](../../docs/adr/0061-select-re-extension-and-path-policy.md) excludes fixed
 global native path length and depth ceilings. The same requirement applies to
 individual native names: no inherited `PATH_MAX`, fixed name array, or fixed
 small length field becomes the filesystem's semantic limit.
@@ -247,7 +247,7 @@ costs, and required grants. Commit revalidates those exact targets and authority
 it does not rerun a changing search and mutate new matches. Conflicts require a
 new preview. People and agents use the same discover/preview/commit/result rites,
 including attributable progress, cancellation limits, and recovery outcomes.
-See [Canticle](canticle.md) and [identity and authority](identity-and-authority.md).
+See [Canticle](../languages/canticle.md) and [identity and authority](identity-and-authority.md).
 
 ## Failure obligations
 
@@ -273,7 +273,7 @@ See [Canticle](canticle.md) and [identity and authority](identity-and-authority.
    write-free semantic rejection, uncertain-I/O handling, service destruction,
    and recovery after a cold VM boot with the disk preserved. Keep the boot disk
    separate and record flush settings. Proposed
-   [ADR 0063](../adr/0063-prove-native-durable-document-storage.md) specifies this
+   [ADR 0063](../../docs/adr/0063-prove-native-durable-document-storage.md) specifies this
    gate. Its initial normal-path save, pair destruction and cold QEMU recovery
    are qualified; native uncertain-I/O fault cuts and lost-reply reconciliation
    remain pending. It remains ahead of a general filesystem.

@@ -2,7 +2,7 @@
 
 ## Active target — Antimatter Next on native Anomalous
 
-[ADR 0131](../adr/0131-prioritize-native-antimatter-next.md) prioritizes the
+[ADR 0131](../../docs/adr/0131-prioritize-native-antimatter-next.md) prioritizes the
 NIL application on the native ABI and preserves the current Linux ELF
 checkpoint. Native source delivery and semantic admission are qualified for
 bounded editions. The interpreter candidate is host-only pending the
@@ -21,7 +21,7 @@ SDK random and text wrappers. The host grants an explicit bounded
 entropy provider and reproduces SDK output with deterministic fills.
 Raw conformance reaches 44 of 45 invocations across 37 of 38 roots.
 All 45 unchanged editions refuse packaged admission.
-[ADR 0170](../adr/0170-qualify-bounded-nil-entropy.md) ·
+[ADR 0170](../../docs/adr/0170-qualify-bounded-nil-entropy.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Entropy%20Log.md)
 
 ## Bounded telemetry relay (2026-12-15)
@@ -31,7 +31,7 @@ existing console and time grants. Qualification matches the stable
 SDK output and checks the clock-derived score against the injected
 clock. Raw conformance reaches 43 of 45 invocations across 36 of 38
 roots. All 45 unchanged editions refuse packaged admission.
-[ADR 0169](../adr/0169-qualify-bounded-nil-telemetry-relay.md) ·
+[ADR 0169](../../docs/adr/0169-qualify-bounded-nil-telemetry-relay.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20NIL%20Telemetry%20Relay%20Log.md)
 
 ## Bounded guide constructs (2026-12-15)
@@ -41,7 +41,7 @@ class dispatch, typed faults, owned bytes and ordered parallel results.
 It uses the existing edition-bound console, clock and sleep grants.
 Raw conformance reaches 42 of 45 invocations across 35 of 38 roots.
 All 45 unchanged editions refuse packaged admission.
-[ADR 0168](../adr/0168-qualify-bounded-nil-guide-constructs.md) ·
+[ADR 0168](../../docs/adr/0168-qualify-bounded-nil-guide-constructs.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Guide%20Constructs%20Log.md)
 
 ## Bounded extensions (2026-12-15)
@@ -51,7 +51,7 @@ compiler catalogue. Extensions use ordinary checked calls, including a
 receiver with a concrete generic record type. Raw conformance reaches
 41 of 45 invocations across 34 of 38 roots. All 45 unchanged editions
 refuse packaged admission.
-[ADR 0167](../adr/0167-qualify-bounded-nil-bundled-extensions.md) ·
+[ADR 0167](../../docs/adr/0167-qualify-bounded-nil-bundled-extensions.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Extensions%20Log.md)
 
 ## Bounded byte and character access (2026-12-15)
@@ -61,7 +61,7 @@ core, collection and text catalogue. It admits five exact SDK wrappers
 for byte indexing, byte construction, byte length and UTF-8 scalar
 conversion. Raw conformance reaches 40 of 45 invocations across 33 of
 38 roots. All 45 unchanged editions refuse packaged admission.
-[ADR 0166](../adr/0166-qualify-bounded-nil-bundled-byte-access.md) ·
+[ADR 0166](../../docs/adr/0166-qualify-bounded-nil-bundled-byte-access.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Byte%20Access%20Log.md)
 
 ## Bounded standard-library maps (2026-12-15)
@@ -72,7 +72,7 @@ live Option layouts, checks nominal indexed replacement and preserves
 the vector's signed `i32` length storage. Raw conformance reaches
 39 of 45 invocations across 32 of 38 roots. All 45 unchanged editions
 still refuse packaged admission.
-[ADR 0165](../adr/0165-qualify-bounded-nil-bundled-stdlib-map.md) ·
+[ADR 0165](../../docs/adr/0165-qualify-bounded-nil-bundled-stdlib-map.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Stdlib%20Map%20Log.md)
 
 ## Bounded bundled contracts (2026-12-15)
@@ -82,7 +82,7 @@ Host profile 46 runs unchanged `contracts.matrix` as a complete
 and binds the specialized receiver to its concrete record layout.
 Raw conformance reaches 38 of 45 invocations across 31 of 38 roots.
 All 45 unchanged editions still refuse packaged admission.
-[ADR 0164](../adr/0164-qualify-bounded-nil-bundled-contracts.md) ·
+[ADR 0164](../../docs/adr/0164-qualify-bounded-nil-bundled-contracts.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Contracts%20Log.md)
 
 ## Bounded context and console interop (2026-12-15)
@@ -92,7 +92,7 @@ the existing console grant. It validates the unused registration and
 native-only declarations and keeps them outside the executable plan.
 Raw conformance reaches 37 of 45 invocations across 30 of 38 roots.
 All 45 unchanged editions still refuse packaged admission.
-[ADR 0163](../adr/0163-qualify-bounded-nil-context-interop.md) ·
+[ADR 0163](../../docs/adr/0163-qualify-bounded-nil-context-interop.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20NIL%20Context%20Interop%20Log.md)
 
 ## Bounded ownership during faults (2026-12-15)
@@ -101,7 +101,7 @@ Host profile 44 runs unchanged `faults-and-ownership.matrix` with owned
 byte pointers, typed fault unwind, ordered maps and scoped time
 services. Raw conformance reaches 35 of 45 invocations across 28 of 38
 roots. All 45 unchanged editions still refuse packaged admission.
-[ADR 0162](../adr/0162-qualify-bounded-nil-fault-ownership.md) ·
+[ADR 0162](../../docs/adr/0162-qualify-bounded-nil-fault-ownership.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20NIL%20Fault%20Ownership%20Log.md)
 
 ## Bounded maps and time services (2026-12-15)
@@ -110,7 +110,7 @@ Host profile 43 runs the unchanged parallel-time editions with ordered
 integer maps, an injected epoch clock and bounded sleep. Raw conformance
 reaches 34 of 45 invocations across 27 of 38 roots. All 45 unchanged
 editions still refuse packaged admission.
-[ADR 0161](../adr/0161-qualify-bounded-nil-parallel-time.md) ·
+[ADR 0161](../../docs/adr/0161-qualify-bounded-nil-parallel-time.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20NIL%20Parallel%20Time%20Log.md)
 
 ## Bounded owned memory (2026-12-15)
@@ -119,7 +119,7 @@ Host profile 42 runs the unchanged `memory.matrix` edition with scoped
 ownership, checked element offsets, explicit byte storage and nominal
 record aliases. Raw conformance reaches 32 of 45 invocations across 25 of
 38 roots. All 45 unchanged editions still refuse packaged admission.
-[ADR 0160](../adr/0160-qualify-bounded-nil-owned-memory.md) ·
+[ADR 0160](../../docs/adr/0160-qualify-bounded-nil-owned-memory.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20NIL%20Owned%20Memory%20Log.md)
 
 ## Bounded typed faults (2026-12-14)
@@ -129,7 +129,7 @@ and bounded unwind for textual NIL and binary v5. Three unchanged
 fault-handling editions now match the pinned SDK. The raw Matrix corpus
 reaches 31 of 45 execution invocations and 24 of 38 roots. All 45
 unchanged editions still refuse production admission.
-[ADR 0159](../adr/0159-qualify-bounded-nil-typed-faults.md) ·
+[ADR 0159](../../docs/adr/0159-qualify-bounded-nil-typed-faults.md) ·
 [Qualification log](../../notebook/Development/2026-12-14%20NIL%20Typed%20Faults%20Log.md)
 
 ## Task-bound native monotonic clock (2026-12-14)
@@ -139,7 +139,7 @@ read from the kernel's PIT timebase. The supervisor binds the clock grant
 to the live task, checks its request sequence and revokes it before
 retirement. This qualifies the native clock transport for a future
 admitted NIL task.
-[ADR 0158](../adr/0158-qualify-task-bound-native-monotonic-clock.md) ·
+[ADR 0158](../../docs/adr/0158-qualify-task-bound-native-monotonic-clock.md) ·
 [Qualification log](../../notebook/Development/2026-12-14%20Native%20Program%20Clock%20Log.md)
 
 ## Bounded v3 monotonic clock (2026-12-14)
@@ -150,7 +150,7 @@ clock provider. Both host paths match the release SDK on the retained
 two-read fixture. The standalone retained settlement fixture handles
 completion, failure and a repeated settlement call with a counted close
 stand-in.
-[ADR 0157](../adr/0157-qualify-bounded-nil-monotonic-clock.md) ·
+[ADR 0157](../../docs/adr/0157-qualify-bounded-nil-monotonic-clock.md) ·
 [Qualification log](../../notebook/Development/2026-12-14%20NIL%20Monotonic%20Clock%20Log.md)
 
 ## Bounded v3 JSON-over-SSE execution (2026-12-14)
@@ -160,7 +160,7 @@ packet callback, chat JSON decoder and completion callback together.
 Both host paths match the pinned VM with zero service grants, including
 the no-answer outcome when a fresh turn receives only `[DONE]`.
 The fixture uses alternate decoder and settlement stubs.
-[ADR 0156](../adr/0156-qualify-bounded-v3-genuine-json-sse.md) ·
+[ADR 0156](../../docs/adr/0156-qualify-bounded-v3-genuine-json-sse.md) ·
 [Qualification log](../../notebook/Development/2026-12-14%20NIL%20Genuine%20JSON%20SSE%20Log.md)
 
 ## Bounded v3 chat JSON decoding (2026-12-14)
@@ -170,7 +170,7 @@ and its genuine NILData helpers. The decoder and `accept-packet`
 also run together inside the existing bounds with alternate
 protocol decoders and settlement stubbed. Both host paths match
 the pinned VM with zero service grants.
-[ADR 0155](../adr/0155-qualify-bounded-v3-chat-json-decoding.md) ·
+[ADR 0155](../../docs/adr/0155-qualify-bounded-v3-chat-json-decoding.md) ·
 [Qualification log](../../notebook/Development/2026-12-14%20NIL%20Chat%20JSON%20Decoder%20Log.md)
 
 ## Bounded v3 NILData requests (2026-12-14)
@@ -179,7 +179,7 @@ Host profile 37 qualifies the original NILData request wrapper and
 eight JSON operations used by Antimatter's chat protocol decoder.
 Both host paths match the pinned VM on exact reply values and
 diagnostics at a zero service ceiling.
-[ADR 0154](../adr/0154-qualify-bounded-v3-nildata-requests.md) ·
+[ADR 0154](../../docs/adr/0154-qualify-bounded-v3-nildata-requests.md) ·
 [Qualification log](../../notebook/Development/2026-12-14%20NILData%20Request%20Log.md)
 
 ## Bounded v3 chat packet Results (2026-12-14)
@@ -188,7 +188,7 @@ Host profile 36 qualifies Antimatter's nominal `Result<Chat_packet,text>`.
 The original `accept-packet` callback matches the pinned VM on
 packet and decoder-error paths with bounded decoder and settlement
 stubs. Both host paths use a zero service ceiling.
-[ADR 0153](../adr/0153-qualify-bounded-v3-chat-packet-results.md) ·
+[ADR 0153](../../docs/adr/0153-qualify-bounded-v3-chat-packet-results.md) ·
 [Qualification log](../../notebook/Development/2026-12-14%20NIL%20Chat%20Packet%20Results%20Log.md)
 
 ## Bounded v3 chat event arrays (2026-12-14)
@@ -197,12 +197,12 @@ Host profile 35 qualifies the nominal `Chat_turn.events` field. The original
 `acknowledge-events` helper matches the pinned VM at a zero service
 ceiling. Field replacement preserves existing array and record
 aliases.
-[ADR 0152](../adr/0152-qualify-bounded-v3-chat-event-arrays.md) ·
+[ADR 0152](../../docs/adr/0152-qualify-bounded-v3-chat-event-arrays.md) ·
 [Qualification log](../../notebook/Development/2026-12-14%20NIL%20Chat%20Event%20Arrays%20Log.md)
 
 ## Bounded v3 accept-stream conditions (2026-12-14)
 
-[ADR 0151](../adr/0151-qualify-bounded-v3-accept-stream-conditions.md)
+[ADR 0151](../../docs/adr/0151-qualify-bounded-v3-accept-stream-conditions.md)
 adds host profile 34 for the retained Antimatter SSE predicates.
 The pinned VM and both host paths agree on bytewise text inequality
 and the compiled short-circuit branch at a zero service ceiling. See
@@ -210,7 +210,7 @@ the [NIL SSE Stream Conditions Log](../../notebook/Development/2026-12-14%20NIL%
 
 ## Bounded v3 SSE batch Result helpers (2026-12-14)
 
-[ADR 0150](../adr/0150-qualify-bounded-v3-sse-batch-helpers.md) adds
+[ADR 0150](../../docs/adr/0150-qualify-bounded-v3-sse-batch-helpers.md) adds
 host profile 33 for the three Result helpers used by Antimatter's
 `accept-stream`. Both host paths verify the event payload and exact
 error text with zero grants. Opposite-variant extraction terminates
@@ -219,7 +219,7 @@ with a structured `program_panic` fault and zero console calls. See the
 
 ## Bounded v3 SSE event batches (2026-12-14)
 
-[ADR 0149](../adr/0149-qualify-bounded-v3-sse-event-batches.md) adds
+[ADR 0149](../../docs/adr/0149-qualify-bounded-v3-sse-event-batches.md) adds
 host profile 32 for Antimatter's original `feed-sse` and
 `reject-fragment` helpers. The fixture matches the pinned VM on
 ordered event batches, fragmented input, and rollback with zero
@@ -228,7 +228,7 @@ grants. See the
 
 ## Bounded v3 SSE process-line (2026-12-04)
 
-[ADR 0148](../adr/0148-qualify-bounded-v3-sse-process-line.md) adds
+[ADR 0148](../../docs/adr/0148-qualify-bounded-v3-sse-process-line.md) adds
 host profile 31 for Antimatter's SSE line parser. Its nested Result
 preserves the optional event record or error text. Both host paths
 match the pinned VM at a zero service ceiling. See the
@@ -236,7 +236,7 @@ match the pinned VM at a zero service ceiling. See the
 
 ## Bounded v3 text from byte (2026-12-04)
 
-[ADR 0147](../adr/0147-qualify-bounded-v3-text-from-byte.md) adds host
+[ADR 0147](../../docs/adr/0147-qualify-bounded-v3-text-from-byte.md) adds host
 profile 30 for NIL's `text.from_byte` and its compiler wrapper.
 Both host paths match the pinned VM on all 256 byte values, UTF-8
 BOM removal, and NUL detection under a zero service ceiling.
@@ -244,7 +244,7 @@ See the [NIL Text From Byte Log](../../notebook/Development/2026-12-04%20NIL%20T
 
 ## Bounded v3 SSE event Option (2026-12-04)
 
-[ADR 0146](../adr/0146-qualify-bounded-v3-sse-event-option.md) adds host
+[ADR 0146](../../docs/adr/0146-qualify-bounded-v3-sse-event-option.md) adds host
 profile 29 for the event Option returned by Antimatter's SSE
 `dispatch-event` function. The original Matrix helper matches the
 pinned VM with zero grants, including empty dispatch, typed event
@@ -253,7 +253,7 @@ data, and decoder reset. See the
 
 ## Bounded v3 byte substring (2026-12-04)
 
-[ADR 0145](../adr/0145-qualify-bounded-v3-byte-substring.md) adds host
+[ADR 0145](../../docs/adr/0145-qualify-bounded-v3-byte-substring.md) adds host
 profile 28 for the substring call used by Antimatter's SSE
 `append-line-part` helper. The original Matrix and Ny helpers match
 the pinned VM at a zero service ceiling, including byte fragments
@@ -262,7 +262,7 @@ inside UTF-8 code points and their reassembly. See the
 
 ## Bounded v3 typed record fields (2026-12-03)
 
-[ADR 0144](../adr/0144-qualify-bounded-v3-typed-record-fields.md) adds
+[ADR 0144](../../docs/adr/0144-qualify-bounded-v3-typed-record-fields.md) adds
 host profile 27 for the text, boolean and text-array fields of
 Antimatter's SSE decoder. The original Matrix constructor, UTF-8 byte
 transition, fragment join and reset match the pinned VM in a bounded
@@ -272,7 +272,7 @@ fields are observable through the expected handles. See the
 
 ## Bounded v3 text-array append (2026-12-03)
 
-[ADR 0143](../adr/0143-qualify-bounded-v3-text-array-append.md) adds host
+[ADR 0143](../../docs/adr/0143-qualify-bounded-v3-text-array-append.md) adds host
 profile 26 for the exact text-array append calls in the Antimatter
 server's Matrix `join-parts` helper. The SDK-compiled helper and wire
 fixtures match the pinned VM at a zero service ceiling. Shared handles
@@ -282,7 +282,7 @@ structured fault. See the
 
 ## Bounded v3 immutable arrays (2026-12-03)
 
-[ADR 0142](../adr/0142-qualify-bounded-v3-immutable-arrays.md) adds host
+[ADR 0142](../../docs/adr/0142-qualify-bounded-v3-immutable-arrays.md) adds host
 profile 25 for immutable `i64` and `text` array literals, length and
 index reads. The compiler and wire fixtures match the pinned VM's
 default bounds behavior with zero service grants. The profile accepts
@@ -292,7 +292,7 @@ typed storage. See the
 
 ## Bounded v3 text byte reads (2026-12-03)
 
-[ADR 0141](../adr/0141-qualify-bounded-v3-text-byte-reads.md) adds host
+[ADR 0141](../../docs/adr/0141-qualify-bounded-v3-text-byte-reads.md) adds host
 profile 24 for `text.byte_at` and `STRLEN`. The compiler-authored Ny
 fixture and the wire proof match the pinned VM on decoded byte lengths,
 multibyte positions and out-of-range results under a zero service ceiling.
@@ -300,7 +300,7 @@ See the [NIL Text Byte Reads Log](../../notebook/Development/2026-12-03%20NIL%20
 
 ## Bounded v3 integer-to-text interop (2026-12-03)
 
-[ADR 0140](../adr/0140-qualify-bounded-v3-integer-text-interop.md) adds host
+[ADR 0140](../../docs/adr/0140-qualify-bounded-v3-integer-text-interop.md) adds host
 profile 23 for the four integer-to-text call shapes found in both
 Antimatter Next binaries. The explicit runtime targets lower to the
 existing bounded formatter. The authored Ny and wire fixtures match the
@@ -310,7 +310,7 @@ explicit i32 narrowing. See the
 
 ## Bounded binary NIL v3 execution (2026-12-03)
 
-[ADR 0139](../adr/0139-qualify-bounded-binary-nil-v3-execution.md) adds
+[ADR 0139](../../docs/adr/0139-qualify-bounded-binary-nil-v3-execution.md) adds
 host profile 22. Authored Matrix and Ny v3 editions match their text
 twins and the pinned VM on return values and all console bytes. Their
 production envelopes bind the original binary, main intent and required
@@ -320,7 +320,7 @@ console service. Both retained Antimatter Next editions exceed the
 
 ## Antimatter binary NIL v3 inventory (2026-12-03)
 
-[ADR 0138](../adr/0138-inspect-antimatter-binary-nil-v3.md) qualifies a
+[ADR 0138](../../docs/adr/0138-inspect-antimatter-binary-nil-v3.md) qualifies a
 bounded host inspection of the exact desktop and server editions. Both
 reports match the pinned SDK byte for byte across declarations,
 annotations, opcode counts, interop targets and full signatures. There are
@@ -330,7 +330,7 @@ native service binding. See the
 
 ## Bounded binary NIL v5 (2026-12-03)
 
-[ADR 0137](../adr/0137-qualify-bounded-binary-nil-v5.md) adds host profile 21.
+[ADR 0137](../../docs/adr/0137-qualify-bounded-binary-nil-v5.md) adds host profile 21.
 The retained 3,158-byte binary source-debug edition matches its text sibling
 and the pinned VM. It returns zero, writes `14\n` and preserves 23 debug
 locations and 17 bindings. Raw coverage reaches 28 of 45 invocations across
@@ -342,7 +342,7 @@ execution size limit. See the
 
 ## Bounded choice record fields (2026-12-02)
 
-[ADR 0136](../adr/0136-qualify-bounded-choice-record-fields.md) adds host
+[ADR 0136](../../docs/adr/0136-qualify-bounded-choice-record-fields.md) adds host
 profile 20. The unchanged `stdlib-choice-in-record.matrix` edition matches
 the pinned VM on its signed result and all 69 console bytes. It stores
 canonical `Option` and `Result` variants in records, including a shared
@@ -352,7 +352,7 @@ record payload, and compares decoded text. Raw host coverage reaches
 
 ## Bounded disjoint class inheritance (2026-12-02)
 
-[ADR 0135](../adr/0135-qualify-bounded-disjoint-class-inheritance.md) adds
+[ADR 0135](../../docs/adr/0135-qualify-bounded-disjoint-class-inheritance.md) adds
 host profile 19. The unchanged `class-dispatch.matrix` edition returns zero
 and matches all 18 console bytes from the pinned VM. The two-view proof
 exercises shared state, field visibility and exact method ownership.
@@ -362,7 +362,7 @@ All 45 unmodified corpus inputs refuse production admission. See the
 
 ## Bounded abstract class dispatch (2026-12-02)
 
-[ADR 0134](../adr/0134-qualify-bounded-abstract-class-dispatch.md) adds host
+[ADR 0134](../../docs/adr/0134-qualify-bounded-abstract-class-dispatch.md) adds host
 profile 18. Both unchanged Matrix and Ny class twins match the pinned VM
 on 34 console bytes and return zero. An inherited nonvirtual relay enters
 with the declared abstract view, then dispatches through a signature-only
@@ -374,7 +374,7 @@ records the exact cases and remaining gates.
 
 ## Bounded cross-language dispatch (2026-12-02)
 
-[ADR 0133](../adr/0133-qualify-bounded-cross-language-dispatch.md) adds
+[ADR 0133](../../docs/adr/0133-qualify-bounded-cross-language-dispatch.md) adds
 host profile 17. The unchanged `cross-language.matrix` edition dispatches
 through a Matrix base view to a Ny override with the same dynamic object.
 The signed result and 33 console bytes match the pinned VM. Raw coverage
@@ -385,7 +385,7 @@ records the dispatch and authority checks.
 
 ## Bounded cross-book extension (2026-12-02)
 
-[ADR 0132](../adr/0132-qualify-bounded-cross-book-extension.md) adds host
+[ADR 0132](../../docs/adr/0132-qualify-bounded-cross-book-extension.md) adds host
 profile 16. The complete `cross-book-extension.matrix` edition matches
 the pinned VM on its signed result and all 27 console bytes. It uses typed
 text record fields, an empty concrete class marker bound to the same nominal
@@ -397,7 +397,7 @@ records the evidence and interpreter limits.
 
 ## Pinned Linux loader task ID registration (2026-12-02)
 
-[ADR 0130](../adr/0130-return-the-pinned-linux-loader-tid.md)
+[ADR 0130](../../docs/adr/0130-return-the-pinned-linux-loader-tid.md)
 returns namespace TID 1 for `set_tid_address(0x140001450)` at sequence
 19. The sealed reply registers the word while preserving its zero value.
 The unchanged interpreter stores 1 and reaches
@@ -407,7 +407,7 @@ the private mapping.
 
 ## Pinned Linux loader FS update (2026-12-02)
 
-[ADR 0129](../adr/0129-return-the-pinned-linux-loader-set-fs.md)
+[ADR 0129](../../docs/adr/0129-return-the-pinned-linux-loader-set-fs.md)
 returns zero for `arch_prctl(ARCH_SET_FS, 0x140001180)` at sequence 18.
 The kernel admits the thread pointer against the live anonymous lease,
 stages the existing TLS update, and publishes it with the sealed reply.
@@ -417,7 +417,7 @@ TLS retirement and mapping cleanup.
 
 ## Pinned Linux loader unplaced mapping (2026-12-02)
 
-[ADR 0128](../adr/0128-return-the-pinned-linux-loader-unplaced-mapping.md)
+[ADR 0128](../../docs/adr/0128-return-the-pinned-linux-loader-unplaced-mapping.md)
 returns the 8 KiB anonymous mapping at sequence 17. A separate owner
 publishes two zeroed user RW/NX pages at `0x140000000` alongside the
 retained libc mapping. Both pages receive writes after the sealed reply.
@@ -428,7 +428,7 @@ owners.
 
 ## Disjoint anonymous placement model (2026-12-02)
 
-[ADR 0127](../adr/0127-plan-a-disjoint-anonymous-mapping.md) qualifies detached
+[ADR 0127](../../docs/adr/0127-plan-a-disjoint-anonymous-mapping.md) qualifies detached
 placement and a two-owner page-table composition in the host model. The
 geometry excludes both mapped and reserved addresses, and the new backing
 has its own data and table leases. The Linux policy recognizes the exact 8 KiB
@@ -436,7 +436,7 @@ request after the descriptor close. Request 17 is still pending in the guest.
 
 ## Pinned Linux loader descriptor close (2026-11-27)
 
-[ADR 0126](../adr/0126-return-the-pinned-linux-loader-close.md)
+[ADR 0126](../../docs/adr/0126-return-the-pinned-linux-loader-close.md)
 answers `close(3)` at sequence 16 through the existing scalar reply.
 The userspace descriptor service confirms the exact old snapshot survives
 a rejected publication and removes the descriptor after the successful
@@ -448,7 +448,7 @@ records the observed request and qualification.
 
 ## Pinned Linux anonymous mapping return (2026-11-26)
 
-[ADR 0125](../adr/0125-return-the-pinned-linux-anonymous-mapping.md)
+[ADR 0125](../../docs/adr/0125-return-the-pinned-linux-anonymous-mapping.md)
 answers the pinned loader's fifteenth invocation. The userspace veil
 recognizes the exact request against its descriptor and mapping history.
 The native owner verifies 53,248 zero bytes and retains an exact 24,576-byte
@@ -462,7 +462,7 @@ records the request, ownership checks, and boot evidence.
 
 ## Controlled zero-backed graft (2026-11-26)
 
-[ADR 0124](../adr/0124-publish-and-withdraw-a-zero-backed-graft.md)
+[ADR 0124](../../docs/adr/0124-publish-and-withdraw-a-zero-backed-graft.md)
 publishes thirteen fresh RW/NX pages under a sealed reply in a controlled
 ring-3 proof. Two replace prior file-backed pages and eleven populate
 absent entries. Checked copies use the retained original and fresh owners.
@@ -476,7 +476,7 @@ records the controlled proof and separate loader regression.
 
 ## Pinned Linux zero-backing preparation (2026-11-26)
 
-[ADR 0123](../adr/0123-prepare-pinned-linux-zero-backing.md)
+[ADR 0123](../../docs/adr/0123-prepare-pinned-linux-zero-backing.md)
 adds exact anonymous-request recognition and a host transaction model for
 the current pinned loader. The existing reservation covers thirteen pages
 for this request. Two still have file backing, and eleven are absent.
@@ -493,7 +493,7 @@ records the detached proof and loader regression.
 
 ## Pinned Linux writable mapping return (2026-11-21)
 
-[ADR 0122](../adr/0122-return-the-pinned-linux-writable-mapping.md)
+[ADR 0122](../../docs/adr/0122-return-the-pinned-linux-writable-mapping.md)
 answers the pinned interpreter's fourteenth invocation. While the caller's
 mapping is detached and fenced, the native owner copies 24,576 bytes from the
 sealed file offset `0x1ff000` into the private mapping at `0x100200000`.
@@ -511,7 +511,7 @@ records the observed boundary and separate controlled permission proofs.
 
 ## Pinned Linux read-only mapping return (2026-11-21)
 
-[ADR 0121](../adr/0121-return-the-pinned-linux-read-only-mapping.md)
+[ADR 0121](../../docs/adr/0121-return-the-pinned-linux-read-only-mapping.md)
 reuses the retained owner for the 79 pages immediately after the
 executable libc interval. A fresh sealed ticket returns `0x1001b1000`
 on sequence 13 with only RAX changed. The mapping, source bytes, and
@@ -529,7 +529,7 @@ records the evidence. Both proof profiles pass TCG and KVM at 96 and
 
 ## Pinned Linux executable mapping return (2026-11-21)
 
-[ADR 0120](../adr/0120-return-the-pinned-linux-executable-mapping.md)
+[ADR 0120](../../docs/adr/0120-return-the-pinned-linux-executable-mapping.md)
 reintegrates the retained-source execute adapter and its controlled physical
 proof. The userspace policy recognizes the current pinned libc's 393-page
 execute request. A separate native ticket authorizes the exact RAX-only
@@ -547,7 +547,7 @@ and 320 MiB. Main `true` entry and exit still await later loader replies.
 
 ## Boolean control and floating-point console output (2026-11-21)
 
-[ADR 0119](../adr/0119-add-boolean-control-and-float-console.md) adds
+[ADR 0119](../../docs/adr/0119-add-boolean-control-and-float-console.md) adds
 explicit host profile 15. Boolean values drive conditional jumps and
 `NOT`. An initialized local can join integer and boolean paths when its
 load feeds an immediately adjacent checked `CAST bool`. Built-in console
@@ -565,7 +565,7 @@ qualification remain gated.
 
 ## Bounded indexed storage (2026-11-21)
 
-[ADR 0118](../adr/0118-add-bounded-indexed-storage.md) adds explicit host
+[ADR 0118](../../docs/adr/0118-add-bounded-indexed-storage.md) adds explicit host
 profile 14. Integer arrays share indexed writes and growth through stable
 handles. Explicit allocation creates an opaque zeroed buffer. Release
 scrubs its cells and invalidates all its aliases. Arrays and buffers share
@@ -582,7 +582,7 @@ Full corpus qualification and native NIL execution remain gated.
 
 ## Canonical compiler local identities (2026-11-21)
 
-[ADR 0117](../adr/0117-admit-canonical-compiler-local-identities.md) adds
+[ADR 0117](../../docs/adr/0117-admit-canonical-compiler-local-identities.md) adds
 explicit host profile 13 for `$ny.local.<counter>.<name>` storage identities.
 Each complete name resolves to a slot in its own function. Shadowed bindings
 can hold independent values and kinds while local calls use exact callable
@@ -599,7 +599,7 @@ Native NIL execution and full corpus qualification remain gated.
 
 ## Bounded nested records (2026-11-20)
 
-[ADR 0116](../adr/0116-add-bounded-nested-records.md) adds explicit profile 12
+[ADR 0116](../../docs/adr/0116-add-bounded-nested-records.md) adds explicit profile 12
 for shared nominal child records and concrete generic identities. Exact field
 kinds survive locals, helper calls and control-flow joins. Fixed descriptor and
 field arenas support forward, self and mutual references without recursive
@@ -620,7 +620,7 @@ admission or Linux guest behavior.
 
 ## Bounded typed scalars (2026-11-20)
 
-[ADR 0115](../adr/0115-add-bounded-typed-scalars.md) adds explicit profile 11
+[ADR 0115](../../docs/adr/0115-add-bounded-typed-scalars.md) adds explicit profile 11
 for boolean, byte and finite binary64 values. Validation keeps exact helper
 signatures and distinct operand kinds. Casts explicitly bridge integral kinds;
 booleans require zero or one, bytes retain the low eight bits, and float casts
@@ -642,7 +642,7 @@ behavior are unchanged by this host profile.
 
 ## Bounded textual source-debug metadata (2026-11-20)
 
-[ADR 0114](../adr/0114-add-bounded-textual-source-debug-metadata.md) adds explicit
+[ADR 0114](../../docs/adr/0114-add-bounded-textual-source-debug-metadata.md) adds explicit
 profile 10 for reserved textual source records. Validated per-function indices
 attach metadata to actual instructions, including labels, unused helpers and
 dead instructions. Bounded decoded paths and lexical bindings remain descriptive:
@@ -666,7 +666,7 @@ the host artifact tool adds explicit paths for the same pinned regression inputs
 
 ## Bounded nominal enums (2026-11-13)
 
-[ADR 0113](../adr/0113-add-bounded-nominal-unit-and-integer-enums.md) adds
+[ADR 0113](../../docs/adr/0113-add-bounded-nominal-unit-and-integer-enums.md) adds
 explicit profile 9 for declared unit/integer enum variants, typed construction,
 tag tests and payload extraction. Up to 64 layouts, 32 variants per layout and
 256 total variants retain exact nominal identity. Helpers and indirect callable
@@ -695,7 +695,7 @@ Linux-loader behavior remain unchanged.
 
 ## Bounded module globals and integer text (2026-11-13)
 
-[ADR 0112](../adr/0112-add-bounded-module-globals-and-integer-text.md) adds
+[ADR 0112](../../docs/adr/0112-add-bounded-module-globals-and-integer-text.md) adds
 explicit profile 8 for typed `LOAD_GLOBAL`/`STORE_GLOBAL` and integer-only
 `CAST text`. Up to 128 global slots share state across frames within one run.
 Each begins uninitialized; missing loads fail explicitly, and initializer
@@ -722,7 +722,7 @@ behavior remain unchanged.
 
 ## Bounded nominal records (2026-11-13)
 
-[ADR 0111](../adr/0111-add-bounded-nominal-integer-records.md) adds explicit
+[ADR 0111](../../docs/adr/0111-add-bounded-nominal-integer-records.md) adds explicit
 profile 7 for declared records with `i64` fields, `NEW_STRUCT`, `GET_FIELD` and
 `SET_FIELD`. Copies, arguments and returns preserve shared mutable identity;
 fields default to zero. Helpers and indirect callable signatures retain exact
@@ -750,7 +750,7 @@ behavior remain unchanged.
 
 ## Bounded internal callable values (2026-11-13)
 
-[ADR 0110](../adr/0110-add-bounded-internal-callable-values.md) adds explicit
+[ADR 0110](../../docs/adr/0110-add-bounded-internal-callable-values.md) adds explicit
 profile 6 for `PUSH_FN_PTR` to internal declarations and `CALL` through registered
 locals. Private typed handles carry a target and exact signature identity;
 ordinary text cannot forge one. Different targets with equal signatures can
@@ -776,7 +776,7 @@ behavior remain unchanged.
 
 ## Bounded immutable typed arrays (2026-11-13)
 
-[ADR 0109](../adr/0109-add-bounded-immutable-typed-arrays.md) adds explicit
+[ADR 0109](../../docs/adr/0109-add-bounded-immutable-typed-arrays.md) adds explicit
 profile 5 for homogeneous `i64`/`text` literals, `LEN` and `GET_INDEX`, with
 canonical array helper signatures. Distinct kinds prevent scalar operations
 and console formatting on handles. Production admission retains authored intent;
@@ -802,7 +802,7 @@ admission bytes and Linux-loader behavior remain unchanged.
 
 ## Bounded computed text and hexadecimal integers (2026-11-13)
 
-[ADR 0108](../adr/0108-add-bounded-computed-text-and-hexadecimal-integers.md)
+[ADR 0108](../../docs/adr/0108-add-bounded-computed-text-and-hexadecimal-integers.md)
 adds explicitly selected profile 4 for text/text `STR_CONCAT` and signed-i64
 hexadecimal constants. Earlier profiles keep their grammars and refuse the new
 package tags. Production admission still requires authored main intent; the
@@ -826,7 +826,7 @@ pass unchanged; native admission bytes and Linux behavior remain identical.
 
 ## Host conformance separated from production admission (2026-11-13)
 
-[ADR 0107](../adr/0107-separate-host-conformance-from-production-admission.md)
+[ADR 0107](../../docs/adr/0107-separate-host-conformance-from-production-admission.md)
 adds the opt-in `host_conformance` feature and a distinct raw `checked_edition`.
 It uses the profile-3 grammar and the same whole-file authority, reference and
 CFG checks, allowing only absence of authored-main intent. Present annotations
@@ -854,7 +854,7 @@ records measured coverage and qualification evidence.
 
 ## Qualified bounded compiler scalar control-flow prerequisite (2026-11-12)
 
-Accepted [ADR 0106](../adr/0106-admit-bounded-compiler-scalar-control-flow.md)
+Accepted [ADR 0106](../../docs/adr/0106-admit-bounded-compiler-scalar-control-flow.md)
 adds explicitly selected profile 3 in both envelope headers. Profile-1 and
 profile-2 entry points keep their accepted contracts and reject profile-3
 packages; the new entry point rejects their packages. A shared private parser
@@ -899,7 +899,7 @@ intent is not invented or waived to admit the unmodified corpus.
 
 ## Qualified bounded host function/control-flow prerequisite (2026-11-11)
 
-Accepted [ADR 0105](../adr/0105-validate-bounded-function-control-flow-before-host-execution.md)
+Accepted [ADR 0105](../../docs/adr/0105-validate-bounded-function-control-flow-before-host-execution.md)
 adds separate profile-2 admission and host execution. Both envelope headers
 must select profile 2; each profile refuses the other's packages. The new
 validator resolves the whole artifact, unions authority across dead code and
@@ -941,7 +941,7 @@ accepted profile-1 and native evidence below remains separate.
 
 ## Previous bounded host NIL execution prerequisite (2026-11-11)
 
-Accepted [ADR 0104](../adr/0104-develop-a-bounded-host-executor-behind-the-corpus-gate.md) adds an experimental `no_std`, unsafe-free executor
+Accepted [ADR 0104](../../docs/adr/0104-develop-a-bounded-host-executor-behind-the-corpus-gate.md) adds an experimental `no_std`, unsafe-free executor
 for the admitted profile-1 NIL subset. It consumes the immutable admission
 witness, runs `main`, preserves full-width integer results and mediates every
 console request through explicit identity, authority and output limits. It is
@@ -967,7 +967,7 @@ commands and remaining gates. Linux remains at its unanswered sequence-12
 
 ## Qualified native compiler-to-manifest admission (2026-11-11)
 
-Accepted [ADR 0103](../adr/0103-admit-compiler-produced-manifests-in-a-native-loader.md)
+Accepted [ADR 0103](../../docs/adr/0103-admit-compiler-produced-manifests-in-a-native-loader.md)
 connects complete compiler output to manifest admission in ring 3. An explicit
 compiler option preserves authored context while omitting generated external
 registration. The loader reads an immutable package, rederives identity, intent
@@ -996,7 +996,7 @@ is unchanged; fixture provenance identifies the separately qualified compiler.
 
 ## Previous host program-manifest admission (2026-11-11)
 
-Accepted [ADR 0102](../adr/0102-admit-bounded-program-semantic-manifests.md)
+Accepted [ADR 0102](../../docs/adr/0102-admit-bounded-program-semantic-manifests.md)
 implements a shared `no_std` derivation and admission component with host
 pack/inspect commands. The bounded textual NIL profile derives console
 authority from every accepted function, retains one plain authored main intent
@@ -1024,7 +1024,7 @@ Linux execution boundary or stable public ABI.
 
 ## Qualified native program edition reads (2026-11-11)
 
-Accepted [ADR 0101](../adr/0101-deliver-bounded-native-program-edition-bytes.md)
+Accepted [ADR 0101](../../docs/adr/0101-deliver-bounded-native-program-edition-bytes.md)
 adds bounded positional reads from one controller-bound immutable edition to
 the experimental ANPG gate. Complete destination preflight precedes source
 access, exact copied bytes precede receipt commitment, and EOF consumes a
@@ -1055,7 +1055,7 @@ execution or stable public ABI is established.
 
 ## Qualified native program console baseline (2026-11-11)
 
-Proposed [ADR 0100](../adr/0100-qualify-native-program-console-transport.md)
+Proposed [ADR 0100](../../docs/adr/0100-qualify-native-program-console-transport.md)
 connects the ANPG console grant to a bounded `int 0xf4` service. The retained
 live task/handle binding admits a complete owned-memory copy, validates UTF-8
 and control characters, and commits sequence/length only after synchronous
@@ -1084,8 +1084,8 @@ The Linux regression for this native console checkpoint preserves sequence-12
 `mmap(0x100028000, 0x189000, 5, 0x812, 3, 0x28000)` at both RAM sizes, after
 eleven returns. This is an unanswered interpreter request, before main entry;
 the historical length was `0x198000` before the package re-pin.
-[ADR 0098](../adr/0098-model-source-backed-executable-replacement.md) adds a
-host-only permission model. [ADR 0120](../adr/0120-return-the-pinned-linux-executable-mapping.md)
+[ADR 0098](../../docs/adr/0098-model-source-backed-executable-replacement.md) adds a
+host-only permission model. [ADR 0120](../../docs/adr/0120-return-the-pinned-linux-executable-mapping.md)
 records the subsequent live adapter and authenticated reply. The native ANEL
 ELF route and Linux image planning are implemented subsets. Dynamic linking,
 main executable entry and Linux
@@ -1094,23 +1094,23 @@ exit remain separate gates.
 ## Existing Linux execution evidence
 
 Historical product direction (2026-10-07):
-[ADR 0073](../adr/0073-run-linux-antimatter-through-the-linux-veil.md) selected the
+[ADR 0073](../../docs/adr/0073-run-linux-antimatter-through-the-linux-veil.md) selected the
 existing Linux Antimatter build through the Linux veil. Its loader and
 Linux personality prerequisites inform the Antimatter Next ELF comparison in
-[ADR 0131](../adr/0131-prioritize-native-antimatter-next.md).
+[ADR 0131](../../docs/adr/0131-prioritize-native-antimatter-next.md).
 
-[ADR 0074](../adr/0074-plan-linux-images-and-initial-stacks.md) now supplies
+[ADR 0074](../../docs/adr/0074-plan-linux-images-and-initial-stacks.md) now supplies
 opt-in, allocation-free Linux ELF64 multi-segment/PIE planning and initial-stack
 construction. Host tools inspect unchanged `true`, interpreter, libc and
 Electron bytes without executing them.
-[ADR 0075](../adr/0075-prove-owned-multi-region-launch.md) supplies a separate
+[ADR 0075](../../docs/adr/0075-prove-owned-multi-region-launch.md) supplies a separate
 native nine-region proof with exact initialized executable intervals, high user
 stacks, missing supervisor ancestry and retained source/permission ownership.
 Its synthetic GPR-only tasks do not run the inspected Linux images.
-[ADR 0076](../adr/0076-prove-owned-loader-sources.md) implements copied and sealed
+[ADR 0076](../../docs/adr/0076-prove-owned-loader-sources.md) implements copied and sealed
 native sources that survive producer retirement, qualified under TCG/KVM and
 VirtualBox as recorded in the [Owned Loader Sources Log](../../notebook/Development/2026-10-07%20Owned%20Loader%20Sources%20Log.md).
-[ADR 0077](../adr/0077-prove-task-owned-fs-bases.md) now qualifies native
+[ADR 0077](../../docs/adr/0077-prove-task-owned-fs-bases.md) now qualifies native
 per-task FS bases across entry, timers, fault-to-peer return and retirement,
 with actual FS-relative memory checks under TCG/KVM and VirtualBox. All sixteen
 required checks and ten affected regressions passed; the
@@ -1118,7 +1118,7 @@ required checks and ten affected regressions passed; the
 records the source/artifact and memory evidence. This isolated GPR proof retains
 zero GS/KERNEL_GS bases and disables FSGSBASE. Existing application/Linux
 profiles retain their zero-TLS requirements.
-[ADR 0078](../adr/0078-compose-linux-fs-and-eager-cpu-ownership.md) separately
+[ADR 0078](../../docs/adr/0078-compose-linux-fs-and-eager-cpu-ownership.md) separately
 qualifies the opt-in three-task Linux FS/eager-CPU composition. Linux option
 numbers and errors remain userspace policy; native staging binds an FS update
 to the exact suspended caller and scheduler reply. Actual FS canaries, selected
@@ -1133,7 +1133,7 @@ Linux TLS guest proof. The
 [Linux FS and Eager CPU Log](../../notebook/Development/2026-10-07%20Linux%20FS%20and%20Eager%20CPU%20Log.md)
 retains the qualification receipts.
 
-[ADR 0079](../adr/0079-reach-an-unchanged-linux-interpreter-service-boundary.md)
+[ADR 0079](../../docs/adr/0079-reach-an-unchanged-linux-interpreter-service-boundary.md)
 records the previous one-boundary checkpoint, connecting unchanged `true` and
 its interpreter to owned mappings and a real
 Linux initial stack. A separate privileged QEMU input supplies retained source
@@ -1157,7 +1157,7 @@ no OOM was observed. The
 [Linux Loader Entry Log](../../notebook/Development/2026-10-08%20Linux%20Loader%20Entry%20Log.md)
 retains the exact artifacts, failures, memory records and qualification limits.
 
-[ADR 0080](../adr/0080-resume-an-unchanged-linux-interpreter-after-a-userspace-reply.md)
+[ADR 0080](../../docs/adr/0080-resume-an-unchanged-linux-interpreter-after-a-userspace-reply.md)
 records the preceding increment of the same opt-in profile: one userspace reply and a
 second genuine syscall. TCG and KVM at 96/320 MiB passed with identical image
 bytes. The veil answered `brk(0)` with the plan-derived current break,
@@ -1177,7 +1177,7 @@ baseline images remained byte-identical and no OOM was observed. The
 [Linux Loader Reply Log](../../notebook/Development/2026-10-08%20Linux%20Loader%20Reply%20Log.md)
 retains the final qualification evidence and the reviewed audit-label correction.
 
-[ADR 0081](../adr/0081-answer-an-unchanged-loader-file-probe-in-userspace.md)
+[ADR 0081](../../docs/adr/0081-answer-an-unchanged-loader-file-probe-in-userspace.md)
 qualifies the preceding preload-file reply. Existing native operation 18 copies the
 actual suspended caller pathname under sealed authority; the userspace veil
 returns `-ENOENT` for that exact, explicitly declared absent name. Six rejected
@@ -1197,7 +1197,7 @@ capability refusal and poweroff remain separate. The
 [Linux Loader Access Log](../../notebook/Development/2026-10-08%20Linux%20Loader%20Access%20Log.md)
 records final qualification and evidence limits.
 
-[ADR 0082](../adr/0082-answer-the-loader-cache-probe-with-fresh-caller-authority.md)
+[ADR 0082](../../docs/adr/0082-answer-the-loader-cache-probe-with-fresh-caller-authority.md)
 advances to three actual Linux returns. The private v3 userspace policy explicitly
 declares the cache absent too. Fresh sealed caller authority supplies seventeen
 copied cache bytes, after six additional rejected copy probes. Separate reply
@@ -1218,7 +1218,7 @@ separate. The
 [Linux Loader Cache Log](../../notebook/Development/2026-10-08%20Linux%20Loader%20Cache%20Log.md)
 records qualification and the retained first presentation failure.
 
-[ADR 0083](../adr/0083-observe-the-loaders-live-pathname-before-file-service.md)
+[ADR 0083](../../docs/adr/0083-observe-the-loaders-live-pathname-before-file-service.md)
 now qualifies authenticated observation of that live pathname. All four
 TCG/KVM 96/320 MiB runs copied
 `/lib/x86_64-linux-gnu/glibc-hwcaps/x86-64-v2/libc.so.6` from the owned stack:
@@ -1237,7 +1237,7 @@ the existing CPU capability gate and powered off. The
 records the independent reviews, exact captures, corrected lint failure and
 memory/evidence limits.
 
-Accepted [ADR 0084](../adr/0084-model-read-only-userspace-file-services.md)
+Accepted [ADR 0084](../../docs/adr/0084-model-read-only-userspace-file-services.md)
 qualifies the portable userspace file-service foundation on the host. The default-off `read-only-files` module declares a complete scoped
 namespace of exact byte names, distinguishing absence from out-of-scope or
 unsupported requests. Borrowed immutable object/version bytes remain pinned
@@ -1263,7 +1263,7 @@ VirtualBox's existing capability refusal remains separate. The
 [Read-only File Service Log](../../notebook/Development/2026-10-11%20Read-only%20File%20Service%20Log.md)
 records both host and guest evidence and their limits.
 
-[ADR 0085](../adr/0085-native-retained-file-source-reads.md) adds a separate
+[ADR 0085](../../docs/adr/0085-native-retained-file-source-reads.md) adds a separate
 retained file source to the default-off guest proof. The native veil reads the
 complete pinned libc in bounded chunks while invocation 4 stays suspended.
 The source adds 535 owned pages and one lease, without changing the launch plan,
@@ -1281,7 +1281,7 @@ change; no OOM kill was observed. VirtualBox still refuses its existing CPU
 capability gate and does not qualify this source-read path.
 
 The portable file-service model now also borrows an immutable source provider
-under [ADR 0086](../adr/0086-read-immutable-file-sources-in-bounded-chunks.md).
+under [ADR 0086](../../docs/adr/0086-read-immutable-file-sources-in-bounded-chunks.md).
 Bounded reads use caller-owned scratch and per-invocation context, with exact
 delivery required before publication. The default slice API shares its offset
 planning and commit path. Scratch clearing is logical, with no claim of volatile
@@ -1294,7 +1294,7 @@ images remained identical. The
 [Bounded File Backend Log](../../notebook/Development/2026-10-13%20Bounded%20File%20Backend%20Log.md)
 retains exact source, transaction, artifact and memory evidence.
 The native integration under
-[ADR 0087](../adr/0087-return-native-file-service-replies-to-the-linux-loader.md)
+[ADR 0087](../../docs/adr/0087-return-native-file-service-replies-to-the-linux-loader.md)
 now returns a successful libc open and read to the unchanged Linux interpreter.
 The userspace veil derives missing candidate files/directories from its explicit
 complete namespace, opens `libc.so.6` as fd 3, and returns 832 pinned source bytes.
@@ -1318,7 +1318,7 @@ changes; other development images remain identical. No OOM was observed. The
 retains exact artifacts, failed attempts and claim boundaries.
 
 The positional-read integration under
-[ADR 0088](../adr/0088-read-linux-files-without-advancing-descriptor-offsets.md)
+[ADR 0088](../../docs/adr/0088-read-linux-files-without-advancing-descriptor-offsets.md)
 now returns the 840-byte ELF program-header range at libc offset 64. The shared
 portable read plan keeps the explicit source offset separate from the retained
 descriptor offset. An exact delayed acknowledgement advances the sequence
@@ -1337,7 +1337,7 @@ Peak guarded memory is 2.60 GiB, with no observed OOM or pressure abort.
 The [Positional File Reads Log](../../notebook/Development/2026-10-13%20Positional%20File%20Reads%20Log.md)
 records the implementation, exact evidence and retained failed attempts.
 
-[ADR 0089](../adr/0089-publish-open-file-metadata-through-the-linux-veil.md)
+[ADR 0089](../../docs/adr/0089-publish-open-file-metadata-through-the-linux-veil.md)
 now qualifies open-file metadata and the following repeated positional read.
 The portable service publishes retained object/version/length without provider
 I/O or offset changes; the Linux adapter explicitly encodes all 144 stat bytes,
@@ -1358,7 +1358,7 @@ and verified poweroff. The
 [Open File Metadata Log](../../notebook/Development/2026-10-13%20Open%20File%20Metadata%20Log.md)
 records exact evidence and the runtime-mapping handoff.
 
-[ADR 0090](../adr/0090-retain-runtime-mapping-transactions.md) introduces the
+[ADR 0090](../../docs/adr/0090-retain-runtime-mapping-transactions.md) introduces the
 next kernel ownership prerequisite: an isolated runtime mapping transaction
 that retains a complete virtual extent, its populated prefix and the backing
 owner. Publication rejection permits retry; accepted or uncertain publication
@@ -1370,7 +1370,7 @@ mapping or Linux reply. The
 [Runtime Mapping Transactions Log](../../notebook/Development/2026-10-13%20Runtime%20Mapping%20Transactions%20Log.md)
 records this separate mechanism and its integration requirements.
 
-[ADR 0091](../adr/0091-release-allocator-borrows-before-userspace.md) now
+[ADR 0091](../../docs/adr/0091-release-allocator-borrows-before-userspace.md) now
 qualifies allocator access from the authenticated service path. Preparation's
 allocator borrow ends before guest entry; every one of seven lifetimes records
 two ordinary service borrows and one refused nested borrow. Fresh kernel emitted
@@ -1384,7 +1384,7 @@ checkpoint is `6e30506`, excluding Claude's later ADR 0094 shared-core work.
 The [Allocator Service Lifetime Log](../../notebook/Development/2026-10-13%20Allocator%20Service%20Lifetime%20Log.md)
 records exact source, artifact and receipt identities for that checkpoint.
 
-Accepted [ADR 0095](../adr/0095-prepare-and-cancel-authenticated-source-mappings.md)
+Accepted [ADR 0095](../../docs/adr/0095-prepare-and-cancel-authenticated-source-mappings.md)
 connects authenticated service allocation to a real retained source and the
 caller's actual mapping plan. Native operation 25 prepares, inspects and cancels
 an isolated unpublished tree: 535 populated pages, 545 reserved virtual pages,
@@ -1404,7 +1404,7 @@ its CPU capability gate and is verified powered off. The
 [Live Mapping Preparation Log](../../notebook/Development/2026-10-15%20Live%20Mapping%20Preparation%20Log.md)
 records exact identities, remaining evidence limits and the final memory audit.
 
-Accepted [ADR 0096](../adr/0096-retain-publish-and-withdraw-blocked-caller-mappings.md)
+Accepted [ADR 0096](../../docs/adr/0096-retain-publish-and-withdraw-blocked-caller-mappings.md)
 qualifies retained source ownership, inactive caller-tree publication, composed
 user-copy inspection, and withdrawal with invalidation before cleanup. The
 published owner is retained across native gates; uncertain outcomes retain all
@@ -1443,12 +1443,12 @@ This audit separates implemented mechanisms from proposed formats and the
 remaining execution prerequisites. It does not stabilize an ABI or select wire
 fields. The user has selected kernel foundations first, then native Antimatter
 running and rendering in userspace under
-[ADR 0045](../adr/0045-select-native-antimatter-ny-and-hag-direction.md).
+[ADR 0045](../../docs/adr/0045-select-native-antimatter-ny-and-hag-direction.md).
 Ny is the official language direction for Anomalous and HAG; HAG is the compute
 runtime intended to replace Vulkan. Their native ports remain open. The latest
 user decision selected a native ABI baseline followed by an explicitly scoped
 ELF path. That bounded userspace loading comparison is now qualified under
-proposed [ADR 0051](../adr/0051-prove-userspace-elf-loading-against-native.md).
+proposed [ADR 0051](../../docs/adr/0051-prove-userspace-elf-loading-against-native.md).
 The Linux copy of Antimatter on the host outside the VM
 supplies the behavioral reference; guest Linux startup and a bounded syscall
 personality are qualified within proposed ADR 0052's fixed record-device proof.
@@ -1462,7 +1462,7 @@ ADR 0059 qualifies the matching bounded userspace ELF replacement comparison;
 all 52 qualification checks and two development-image restorations passed.
 Windows and macOS comparisons follow later. Antimatter is largely Electron today.
 The first native contract proof uses a bounded Rust
-client under proposed [ADR 0050](../adr/0050-prove-a-bounded-native-application-contract.md);
+client under proposed [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md);
 it does not attempt a full Electron, Antimatter, or Ny runtime port.
 
 Executable framing, execution ABI, and application services are separate
@@ -1511,7 +1511,7 @@ The implementation anchors are
 [`workspace_runtime`](../../kernel/src/arch/x86_64/workspace_runtime.rs), and
 [`xtask` ELF inspection](../../tools/xtask/src/main.rs). Reliquary's
 [package architecture](package-management.md) explicitly labels its design
-unimplemented. Accepted [ADR 0019](../adr/0019-define-first-supervised-vessel-rite-abi.md)
+unimplemented. Accepted [ADR 0019](../../docs/adr/0019-define-first-supervised-vessel-rite-abi.md)
 explicitly excludes a stable syscall ABI. Therefore a claim that the native
 artifact/ABI format is already done would be incorrect.
 
@@ -1616,7 +1616,7 @@ The existing native rite and semantic invocation contracts must also state their
 own serialization, versioning, authority, and compatibility policies before any
 stable-ABI claim.
 
-Proposed [ADR 0040](../adr/0040-separate-entity-identity-authentication-and-authority.md)
+Proposed [ADR 0040](../../docs/adr/0040-separate-entity-identity-authentication-and-authority.md)
 and the [identity design](identity-and-authority.md) add an authentication
 constraint on that launch boundary: an entity name, credential assertion,
 artifact signature, or foreign UID must not manufacture execution authority.
@@ -1627,7 +1627,7 @@ administrator identity to the kernel ABI. This binding remains unimplemented.
 
 ## Completed bounded native document increment
 
-Proposed [ADR 0056](../adr/0056-prove-task-bound-native-document-open-and-save.md) implements an independent
+Proposed [ADR 0056](../../docs/adr/0056-prove-task-bound-native-document-open-and-save.md) implements an independent
 RAM document/render service and editor over four task-bound copied routes.
 Only a matched semantic save reply changes the submitted snapshot's baseline;
 transport acknowledgement alone proves no document effect. Newer edits survive
@@ -1640,13 +1640,13 @@ the host Antimatter save reference and native execution evidence. The
 current checkpoint and evidence. Use `make native-document-inspect`,
 `make native-document-image` and `make native-document-smoke`.
 Close/reopen preserves bytes only while the RAM service survives. Proposed
-[ADR 0057](../adr/0057-prove-elf-loading-of-the-native-document-contract.md) implements
+[ADR 0057](../../docs/adr/0057-prove-elf-loading-of-the-native-document-contract.md) implements
 the same contract through the userspace ELF loader, with bounded qualification
 complete. The [ELF Document Log](../../notebook/Development/2026-10-04%20ELF%20Document%20Log.md)
 records the final evidence and unchanged native client bytes. Use
 `make elf-document-inspect`, `make elf-document-image` and
 `make elf-document-smoke`. Proposed
-[ADR 0058](../adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md)
+[ADR 0058](../../docs/adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md)
 qualifies bounded native editor replacement with the service retained. All
 50 qualification checks and two development-image restorations passed; the
 [Native Relaunch Log](../../notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md)
@@ -1658,7 +1658,7 @@ and 18 each for the editor and document protocol. TCG/Intel and KVM/AMD passed a
 96 MiB and 320 MiB with matching captures. Use `make native-relaunch-inspect`,
 `make native-relaunch-image` and `make native-relaunch-smoke`.
 
-Proposed [ADR 0059](../adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md)
+Proposed [ADR 0059](../../docs/adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md)
 implements adjacent native/ELF replacement scenarios against the same known-byte
 and semantic oracle. Loader ownership is reclaimed before any replacement run;
 each initial and replacement owner uses the selected route image. All 52
@@ -1676,7 +1676,7 @@ semantics follows that comparison.
 
 ## Completed native startup and private arena increment
 
-Proposed [ADR 0055](../adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements explicit native
+Proposed [ADR 0055](../../docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements explicit native
 startup data and owned userspace working memory. The opt-in four-region profile
 adds one guarded RW/NX arena; default launch and circle policies remain strict
 three-region profiles. Two retained tasks own 66 frames and twelve leases.
@@ -1694,7 +1694,7 @@ a Rust proof client, not full Antimatter/Electron.
 
 ## Completed shared two-caller userspace veil increment
 
-The preceding proposed [ADR 0054](../adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+The preceding proposed [ADR 0054](../../docs/adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
 producers and two native services sharing one supervised veil. Exact sealed
 membership, per-caller routes and copied-memory isolation preserve the native
 baseline. A caller fault leaves its peer progressing; a veil fault revokes both
@@ -1708,7 +1708,7 @@ general process/runtime service.
 
 ## Preceding supervised userspace veil increment
 
-Proposed [ADR 0053](../adr/0053-prove-a-supervised-userspace-syscall-veil.md) implements three retained
+Proposed [ADR 0053](../../docs/adr/0053-prove-a-supervised-userspace-syscall-veil.md) implements three retained
 ring-3 tasks: the unchanged Linux producer, unchanged native service and a
 native-entry veil. An 80-byte copied request carries raw registers and an opaque
 request sequence. Linux syscall-number normalization, descriptor routing,
@@ -1731,7 +1731,7 @@ full Antimatter/Electron remain subsequent gates.
 
 ## Completed Linux startup and record-device checkpoint
 
-Proposed [ADR 0052](../adr/0052-prove-linux-startup-and-record-device-syscalls.md)
+Proposed [ADR 0052](../../docs/adr/0052-prove-linux-startup-and-record-device-syscalls.md)
 adds an inspected Linux producer to the qualified native service comparison.
 Its owned stack contains argc/argv/empty envp and only truthful AT_PAGESZ/AT_ENTRY
 metadata. A separately owned entry session saves and restores EFER/STAR/LSTAR/
@@ -1758,7 +1758,7 @@ executable, signals, TLS or Electron port is claimed.
 
 ## Completed userspace ELF loading increment
 
-Proposed [ADR 0051](../adr/0051-prove-userspace-elf-loading-against-native.md)
+Proposed [ADR 0051](../../docs/adr/0051-prove-userspace-elf-loading-against-native.md)
 keeps executable parsing in an independently executing loader vessel. The host
 derives a compact deployment ELF while preserving the inspected client's exact
 RX and initialized RW bytes. The safe `no_std` parser accepts only ELF64
@@ -1792,7 +1792,7 @@ separately qualified Linux comparison above.
 
 ## Preceding bounded native application increment
 
-Proposed [ADR 0050](../adr/0050-prove-a-bounded-native-application-contract.md)
+Proposed [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md)
 separates the Rust editor model, canonical wire codecs, opaque kernel channels
 and independently executing surface/input service. Six scripted commands
 produce seven surfaces matching real Antimatter selection replacement,
@@ -1822,7 +1822,7 @@ runtime and stable application/executable contracts remain open.
 ## Preceding bounded Ny-object increment
 
 Proposed
-[ADR 0049](../adr/0049-qualify-a-bounded-freestanding-ny-object.md)
+[ADR 0049](../../docs/adr/0049-qualify-a-bounded-freestanding-ny-object.md)
 keeps the pinned compiler's scalar object intact and links only an inspected
 startup shim. The host validates object imports/relocations, complete linked
 extents, embedding metadata and final kernel bytes. The kernel receives an
@@ -1849,7 +1849,7 @@ stable service ABI remain open.
 ## Preceding internal application-profile increment
 
 Proposed
-[ADR 0048](../adr/0048-prove-bounded-application-cpu-copy-and-fault-profile.md)
+[ADR 0048](../../docs/adr/0048-prove-bounded-application-cpu-copy-and-fault-profile.md)
 adds a removable `application_profile_test` composition over the retained
 execution owner. The [CPU session](../../kernel/src/arch/x86_64/application_cpu.rs)
 uses eager FXSAVE64/FXRSTOR64 with clean handler state, admitted MXCSR bits,
@@ -1881,7 +1881,7 @@ startup, or Antimatter execution follows from this fixture.
 ## Preceding owned sustained-dispatch increment
 
 Proposed
-[ADR 0047](../adr/0047-prove-sustained-dispatch-over-retained-launches.md) adds an
+[ADR 0047](../../docs/adr/0047-prove-sustained-dispatch-over-retained-launches.md) adds an
 [aggregate execution owner](../../kernel/src/arch/x86_64/owned_execution.rs)
 and [native runtime](../../kernel/src/arch/x86_64/owned_dispatcher_runtime.rs)
 around two prepared launches. It retains 36 frames (18 data, 18 tables), ten
@@ -1925,7 +1925,7 @@ is supplied by the preceding ADR 0047 fixture.
 ## Preceding retained prepared-launch increment
 
 Proposed
-[ADR 0046](../adr/0046-prove-retained-prepared-launch-ownership.md) adds the
+[ADR 0046](../../docs/adr/0046-prove-retained-prepared-launch-ownership.md) adds the
 internal [prepared launch owner](../../kernel/src/arch/x86_64/prepared_launch.rs)
 and [task cancellation transition](../../kernel/src/task.rs). Preparation
 rechecks the admitted entry against the exact three-region GPR-only mapping
@@ -1971,7 +1971,7 @@ W^X remain separately gated.
 
 ## Previous owned-user-execution increment
 
-Proposed [ADR 0044](../adr/0044-prove-owned-low-address-user-execution.md) adds a
+Proposed [ADR 0044](../../docs/adr/0044-prove-owned-low-address-user-execution.md) adds a
 pure [entry plan](../../kernel/src/arch/x86_64/user_entry_plan.rs), exact
 [user exception predicates](../../kernel/src/arch/x86_64/user_fault_gate.rs),
 and a [native proof](../../kernel/src/arch/x86_64/user_mapping_test.rs).
@@ -2015,7 +2015,7 @@ ADR 0048 application profile and its completed scoped validation recorded above.
 
 ## Previous resident-activation increment
 
-Proposed [ADR 0043](../adr/0043-prove-resident-mapping-activation.md) adds
+Proposed [ADR 0043](../../docs/adr/0043-prove-resident-mapping-activation.md) adds
 [checked resident geometry](../../kernel/src/arch/x86_64/resident_plan.rs),
 [exact fault probes](../../kernel/src/arch/x86_64/resident_probe.rs), and a
 [separate activation session/native proof](../../kernel/src/arch/x86_64/active_mapping_test.rs).
@@ -2051,7 +2051,7 @@ Native launch and compatibility adapters remain later steps.
 
 ## Previous owned-construction increment
 
-Proposed [ADR 0042](../adr/0042-prove-inactive-owned-user-mapping-construction.md)
+Proposed [ADR 0042](../../docs/adr/0042-prove-inactive-owned-user-mapping-construction.md)
 implements [retained staged ownership](../../kernel/src/arch/x86_64/owned_mapping.rs),
 [temporary privileged physical access](../../kernel/src/arch/x86_64/physical_access.rs),
 and a [native construction proof](../../kernel/src/arch/x86_64/owned_mapping_test.rs).
@@ -2071,7 +2071,7 @@ authority. The retained physical alias still prevents a global W^X claim.
 
 ## Previous memory-planning increment
 
-Proposed [ADR 0041](../adr/0041-plan-bounded-user-mappings-and-physical-access.md)
+Proposed [ADR 0041](../../docs/adr/0041-plan-bounded-user-mappings-and-physical-access.md)
 implements inert [user mapping plans](../../kernel/src/arch/x86_64/mapping_plan.rs)
 and [physical-window geometry](../../kernel/src/arch/x86_64/physical_window.rs).
 The four-region host example includes code at 4 MiB, read-only data crossing a
@@ -2088,7 +2088,7 @@ remains side-effect-free and proves neither allocation cleanup nor activation.
 
 ## Previous sustained-dispatch checkpoint
 
-Proposed [ADR 0039](../adr/0039-prove-bounded-sustained-native-dispatch.md) selects
+Proposed [ADR 0039](../../docs/adr/0039-prove-bounded-sustained-native-dispatch.md) selects
 the sustained-dispatch proof. It introduces no artifact format or foreign
 personality and leaves the existing desktop available for development. See the
 [Sustained Native Dispatch Log](../../notebook/Development/2026-09-26%20Sustained%20Native%20Dispatch%20Log.md)

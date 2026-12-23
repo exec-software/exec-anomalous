@@ -19,7 +19,7 @@ implements the Canticle grammar, type system, machine form, or security
 properties described here. This document is a design target and a basis for
 incremental tests, not a production-security claim.
 
-[ADR 0010](../adr/0010-canticle-secure-semantic-command-language.md) proposes
+[ADR 0010](../../docs/adr/0010-canticle-secure-semantic-command-language.md) proposes
 the language-level decision. Changes to its privilege boundary, stable syntax,
 or machine encoding require an ADR.
 

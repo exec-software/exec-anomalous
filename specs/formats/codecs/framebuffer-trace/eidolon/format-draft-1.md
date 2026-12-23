@@ -5,7 +5,7 @@
 This document describes the byte-exact format implemented by the Python
 reference oracle. It is an experimental conformance target, not an accepted or
 stable Anomalous wire format. Incompatible revisions may replace it while
-[ADR 0017](../../docs/adr/0017-eidolon-lossless-framebuffer-traces.md) remains
+[ADR 0017](../../../../../docs/adr/0017-eidolon-lossless-framebuffer-traces.md) remains
 Proposed.
 
 - Conventional extension: `.eidolon`

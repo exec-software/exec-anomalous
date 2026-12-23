@@ -14,7 +14,7 @@ are early scaffolding; the higher-level components below remain designs unless a
 linked current-status document says otherwise.
 
 The earlier sustained-dispatch checkpoint is proposed
-[ADR 0039](../adr/0039-prove-bounded-sustained-native-dispatch.md): a separate
+[ADR 0039](../../docs/adr/0039-prove-bounded-sustained-native-dispatch.md): a separate
 bounded proof of 64 real PIT switches, one exact task-local fault, and 16 timer
 ticks with one runnable survivor. All 23 validation targets passed, including
 TCG/KVM dispatcher proofs and retained desktop regressions. An isolated
@@ -28,7 +28,7 @@ bounded userspace ELF loading and a Linux entry/device comparison. macOS
 uses an independent Mach-O/Darwin veil. This proof does not complete the
 remaining kernel execution prerequisites.
 
-Proposed [ADR 0041](../adr/0041-plan-bounded-user-mappings-and-physical-access.md)
+Proposed [ADR 0041](../../docs/adr/0041-plan-bounded-user-mappings-and-physical-access.md)
 adds the next memory prerequisite: inert bounded user-mapping plans and checked
 physical/high-half virtual window geometry. The planner checks exact permissions,
 exclusions, and separate data/table budgets before returning immutable metadata.
@@ -37,7 +37,7 @@ addresses. All 19 new tests, focused freestanding checks, and 23 regression
 targets passed. Normal, dispatcher, and workspace images remain byte-identical
 to the preceding checkpoint.
 
-Proposed [ADR 0042](../adr/0042-prove-inactive-owned-user-mapping-construction.md)
+Proposed [ADR 0042](../../docs/adr/0042-prove-inactive-owned-user-mapping-construction.md)
 now constructs inactive user trees from those plans with actual table and data
 leases. A temporary, fully checked supervisor RW+NX high alias supplies physical
 access under the still-selected bootstrap root. Construction and cleanup failures
@@ -46,7 +46,7 @@ withdrawing data bindings. Focused tests and all 24 regression targets passed,
 including two-size memory proofs under TCG and KVM. This establishes owned inactive
 construction; its user-only roots remain ineligible for activation.
 
-Proposed [ADR 0043](../adr/0043-prove-resident-mapping-activation.md) adds an
+Proposed [ADR 0043](../../docs/adr/0043-prove-resident-mapping-activation.md) adds an
 explicit supervisor residency profile and a separate activation owner. Two
 mixed roots preserve RX kernel text, read-only NX constants, writable NX data
 and stacks, plus the retained high physical alias. A feature-local CPL0 proof
@@ -58,7 +58,7 @@ for validation evidence: all 24 regression targets passed, with the two-size
 memory proof under TCG and KVM and matching normal/dispatcher/workspace images
 at that checkpoint.
 
-Proposed [ADR 0044](../adr/0044-prove-owned-low-address-user-execution.md) adds
+Proposed [ADR 0044](../../docs/adr/0044-prove-owned-low-address-user-execution.md) adds
 two actual GPR-only user tasks over separate owned low-address roots, with real
 task/circle identities, initialized-code admission, and guarded stack bounds.
 Four exact private reports resume from noninitial stack pointers. B's exact
@@ -74,11 +74,11 @@ snapshot correction. The private handshake is not a syscall ABI, and this proof
 adds no general loader, asynchronous dispatch for these roots, or production
 user-copy at that checkpoint.
 
-Proposed [ADR 0046](../adr/0046-prove-retained-prepared-launch-ownership.md)
+Proposed [ADR 0046](../../docs/adr/0046-prove-retained-prepared-launch-ownership.md)
 subsequently retained preparation without a task, explicit ready-task commit,
 and cancellation through mapping cleanup retries. All 24 regression targets
 passed for that increment. The preceding proposed
-[ADR 0047](../adr/0047-prove-sustained-dispatch-over-retained-launches.md)
+[ADR 0047](../../docs/adr/0047-prove-sustained-dispatch-over-retained-launches.md)
 composes two such owners with sustained dispatch, 36 retained frames and ten
 bound leases, including two 16 KiB supervisor stacks accessed through a high
 alias. It proves partial unstarted scheduler admission rollback and two stack
@@ -93,7 +93,7 @@ Clear/release retry preserves ownership; failed mapping revalidation stays
 retained fail-closed without a recovery guarantee.
 
 The preceding proposed
-[ADR 0048](../adr/0048-prove-bounded-application-cpu-copy-and-fault-profile.md)
+[ADR 0048](../../docs/adr/0048-prove-bounded-application-cpu-copy-and-fault-profile.md)
 adds eager x87/SSE2 context ownership, copies of at most 4096 bytes checked
 against the retained current-task owner, and selected #DE/#UD/#GP/#PF
 containment with last-current cleanup. All 28 validation targets passed,
@@ -105,7 +105,7 @@ This internal profile excludes TLS and AVX/XSAVE and does not qualify all
 untrusted application faults, a stable ABI, or a general loader.
 
 The preceding proposed
-[ADR 0049](../adr/0049-qualify-a-bounded-freestanding-ny-object.md)
+[ADR 0049](../../docs/adr/0049-qualify-a-bounded-freestanding-ny-object.md)
 qualifies one actual Ny scalar object and inspected startup shim on that
 foundation. Copied initialized data, zero-filled globals, generated integer/f64
 work, timer returns and failure/peer contrast are part of the bounded contract.
@@ -115,7 +115,7 @@ and actual AMD-host KVM proofs. The
 records final evidence and limits.
 The hosted runtime, a general Ny target and native Antimatter remain open.
 
-Proposed [ADR 0050](../adr/0050-prove-a-bounded-native-application-contract.md)
+Proposed [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md)
 implements a bounded Rust editor contract and independent surface/input service
 over exact task-bound copied channels. The seven-state Antimatter reference
 trace covers selection replacement, appearance preservation and undo; the
@@ -127,7 +127,7 @@ That checkpoint used ELF only as a host build container and did not port
 Electron or the complete editor.
 
 The completed checkpoint under proposed
-[ADR 0051](../adr/0051-prove-userspace-elf-loading-against-native.md) introduces
+[ADR 0051](../../docs/adr/0051-prove-userspace-elf-loading-against-native.md) introduces
 a bounded runtime ELF path in an independent ring-3 loader. It parses a compact
 sectionless ELF64 file and submits an inert plan through a checked copy. The
 kernel admits the exact trusted manifest, reclaims the loader, and runs the same
@@ -138,7 +138,7 @@ jobs passed on 2026-10-04 with 302 frozen source files unchanged, including
 two-size TCG/KVM proofs and captures. The
 [ELF Application Log](../../notebook/Development/2026-10-03%20ELF%20Application%20Log.md)
 records the bounded qualification; ADR 0051 remains Proposed.
-Proposed [ADR 0052](../adr/0052-prove-linux-startup-and-record-device-syscalls.md)
+Proposed [ADR 0052](../../docs/adr/0052-prove-linux-startup-and-record-device-syscalls.md)
 qualifies that separate Linux startup/SYSCALL experiment. All 37 matrix jobs
 and two restoration jobs passed on 313 unchanged frozen source files, including
 two-size TCG/KVM boots and captures. One Linux producer uses fixed nonblocking
@@ -149,7 +149,7 @@ Linux-pipe/Electron compatibility. The
 [Linux Application Log](../../notebook/Development/2026-10-04%20Linux%20Application%20Log.md)
 records this historical checkpoint.
 
-The preceding proposed [ADR 0053](../adr/0053-prove-a-supervised-userspace-syscall-veil.md)
+The preceding proposed [ADR 0053](../../docs/adr/0053-prove-a-supervised-userspace-syscall-veil.md)
 implements the policy relocation in a third independent ring-3 vessel. Raw
 syscall arguments cross a copied 80-byte request; Linux numbers, descriptors,
 errno and poll rules execute in the veil. The kernel binds the blocked caller
@@ -162,7 +162,7 @@ The fixed startup fixture remains in the proof controller. This is one bounded
 caller relation; ADR 0054 below extends its membership. Application runtime
 services remain separately gated.
 
-The preceding proposed [ADR 0054](../adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+The preceding proposed [ADR 0054](../../docs/adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
 producers and two native services sharing one supervised veil. Exact sealed
 membership, per-caller routes and copied-memory isolation preserve the native
 baseline. A caller fault leaves its peer progressing; a veil fault revokes both
@@ -174,14 +174,14 @@ embedded artifact blobs remain unchanged and no OOM occurred. The
 This is a fixed two-member serial service, not full Antimatter/Electron or a
 general process/runtime service.
 
-Proposed [ADR 0055](../adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements the next bounded
+Proposed [ADR 0055](../../docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements the next bounded
 native startup contract: a copied versioned descriptor, task-bound handles and
 separately retained 32 KiB RW/NX arenas. An explicit four-region profile leaves
 legacy three-region admission and copy checks intact. The editor's working
 state and buffers live in userspace arena allocations; kernel ownership remains
 authoritative independently of descriptor bytes. All 43 qualification checks and two image restorations passed,
 recorded in the [Native Runtime Log](../../notebook/Development/2026-10-04%20Native%20Runtime%20Log.md).
-Proposed [ADR 0056](../adr/0056-prove-task-bound-native-document-open-and-save.md) implements the next bounded
+Proposed [ADR 0056](../../docs/adr/0056-prove-task-bound-native-document-open-and-save.md) implements the next bounded
 userspace contract: an editor and RAM document/render service, with four copied
 routes and exact open/read/save/close replies. A saved reply changes only the
 submitted snapshot's baseline; newer edits remain independent. Unknown outcomes
@@ -190,7 +190,7 @@ qualification passed; the
 [Native Document Log](../../notebook/Development/2026-10-04%20Native%20Document%20Log.md)
 records the evidence.
 Close/reopen preserves RAM bytes only while the same service survives. Proposed
-[ADR 0057](../adr/0057-prove-elf-loading-of-the-native-document-contract.md) implements
+[ADR 0057](../../docs/adr/0057-prove-elf-loading-of-the-native-document-contract.md) implements
 the ELF comparison using the unchanged native client and native personality.
 A document-specific compactor elides a verified-zero RW file tail and proves
 the reconstructed virtual image equal, preserving the existing parser, plan
@@ -198,7 +198,7 @@ and loader bounds. Each route independently passed the document wire oracle,
 uncertain-save fault cases and final-pixel checks. Bounded qualification is
 complete; evidence is in the
 [ELF Document Log](../../notebook/Development/2026-10-04%20ELF%20Document%20Log.md).
-Proposed [ADR 0058](../adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md)
+Proposed [ADR 0058](../../docs/adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md)
 adds native editor replacement with the same RAM service retained. An explicit
 bootstrap-stack maintenance interval retires only the editor, checks unchanged
 service ownership/private state, and constructs a fresh editor and route
@@ -213,7 +213,7 @@ and two development-image restorations passed, including TCG/Intel and KVM/AMD
 at 96 MiB and 320 MiB with matching captures. The
 [Native Relaunch Log](../../notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md)
 records the completed evidence.
-Proposed [ADR 0059](../adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md)
+Proposed [ADR 0059](../../docs/adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md)
 implements that replacement comparison through the userspace ELF loader. Each
 scenario runs adjacent native and ELF routes, including every replacement
 construction attempt. One shared runtime retains the same lifecycle invariants;
@@ -228,7 +228,7 @@ Scoped filesystem persistence with explicit durability semantics follows. This
 does not retain bytes across service destruction or implement full Antimatter/
 Electron.
 
-[ADR 0021](../adr/0021-prove-bounded-private-shell-session-ingress.md)
+[ADR 0021](../../docs/adr/0021-prove-bounded-private-shell-session-ingress.md)
 separately accepts an allocation-free, unsafe-free `no_std` host proof of
 bounded semantic ingress, private queueing, and lost-wake-safe session waiting
 above the kernel boundary. It is not linked into the kernel or
@@ -242,24 +242,24 @@ proof supplies no deployed router or session host, authentication, focus,
 secure attention, secret entry, history, parser, evaluator, Canticle runtime,
 or stable ABI.
 
-[ADR 0022](../adr/0022-prove-bounded-native-session-input-and-exact-wake.md)
+[ADR 0022](../../docs/adr/0022-prove-bounded-native-session-input-and-exact-wake.md)
 separately accepts one removable x86-64 nonempty semantic-reply and exact-wake
 mechanism proof. It is not a production or normal-image input path.
-[ADR 0023](../adr/0023-prove-bounded-authenticated-source-session-routing.md)
+[ADR 0023](../../docs/adr/0023-prove-bounded-authenticated-source-session-routing.md)
 accepts a host-only router proof that consumes an external authentication
 assertion and enforces exact source/focus retirement; it does not authenticate
 credentials, decide focus policy, or define a deployed session service.
-[ADR 0024](../adr/0024-prove-bounded-user-space-display-presentation.md)
+[ADR 0024](../../docs/adr/0024-prove-bounded-user-space-display-presentation.md)
 accepts one removable ring-3 presentation proof beneath a semantic desktop.
-[ADR 0025](../adr/0025-prove-bounded-canonical-semantic-desktop-scene.md)
+[ADR 0025](../../docs/adr/0025-prove-bounded-canonical-semantic-desktop-scene.md)
 accepts the separate host-only canonical-scene proof above it.
-[ADR 0026](../adr/0026-compose-a-fixed-supervised-semantic-renderer.md)
+[ADR 0026](../../docs/adr/0026-compose-a-fixed-supervised-semantic-renderer.md)
 accepts one removable composition proof with a host-derived redacted capsule,
 a supervised ring-3 renderer, per-generation full-frame staging, and
 publication only after a successful replacement. It defines no live scene
 service, compositor, window protocol, input/action path, or normal-image
 desktop.
-[ADR 0027](../adr/0027-prove-bounded-transactional-semantic-surface-publication.md)
+[ADR 0027](../../docs/adr/0027-prove-bounded-transactional-semantic-surface-publication.md)
 accepts a separate host-only transactional surface service above ADR 0025. It
 keeps exactly one committed semantic revision and at most one private successor,
 returns the complete candidate under strict backpressure, binds renderer work to
@@ -271,7 +271,7 @@ pixels or that scanout completed. ADR 0027 defines no native live transport,
 task or surface grant, compositor, window or input protocol, native presentation
 evidence bound to a live semantic transaction, stable ABI, or normal-image
 desktop service.
-[ADR 0028](../adr/0028-prove-bounded-native-semantic-surface-transport.md)
+[ADR 0028](../../docs/adr/0028-prove-bounded-native-semantic-surface-transport.md)
 accepts the next removable native boundary: one versioned 528-byte semantic-
 surface body copied through one kernel-owned slot between separate fixed ring-3
 source and consumer tasks. Their grants are disjoint (`semantic_surface_submit`
@@ -282,7 +282,7 @@ owns its copied body; every rejection and fallible copy leaves ownership
 unchanged, and terminal teardown restores and clears the exact feature state.
 The closed-world evidence is redacted and content-free. This proves neither
 rendering, presentation, scanout, nor semantic publication.
-[ADR 0029](../adr/0029-prove-bounded-native-semantic-render-and-present-composition.md)
+[ADR 0029](../../docs/adr/0029-prove-bounded-native-semantic-render-and-present-composition.md)
 accepts the separate bounded composition proof. The exact candidate retained
 by a live ADR 0027 host transaction crosses ADR 0028's copied transport into a
 separately linked ring-3 renderer, fills one kernel-owned private stage, and is
@@ -319,7 +319,7 @@ flowchart TB
 
 ## Shape of the system
 
-[ADR 0030](../adr/0030-prove-bounded-presentation-recovery-coordination.md)
+[ADR 0030](../../docs/adr/0030-prove-bounded-presentation-recovery-coordination.md)
 proposes a separate host recovery prerequisite in `anomalous-desktop-recovery`: retain the
 actual surface transaction, make semantic views unavailable before an external
 frame copy, and keep them unavailable until copy confirmation, semantic
@@ -395,7 +395,7 @@ can extend them without creating a privileged private control plane.
 
 HAG is the compute runtime intended to replace Vulkan. Model and agent semantics
 belong in services above it, as selected by
-[ADR 0045](../adr/0045-select-native-antimatter-ny-and-hag-direction.md).
+[ADR 0045](../../docs/adr/0045-select-native-antimatter-ny-and-hag-direction.md).
 HAG is not the semantic AI API and does not replace kernel mechanisms.
 Efficient accelerator access will be built from explicit primitives:
 memory placement and pinning, bounded zero-copy sharing, asynchronous work
@@ -456,7 +456,7 @@ delegable with attenuation, revocable where practical, and visible in the
 service graph. Identity answers who initiated work; a sigil answers what the
 holder may do. These must never be conflated.
 
-Proposed [ADR 0040](../adr/0040-separate-entity-identity-authentication-and-authority.md)
+Proposed [ADR 0040](../../docs/adr/0040-separate-entity-identity-authentication-and-authority.md)
 develops this separation into a passwordless entity model for humans, agents,
 and services. Authenticators establish control of an entity; separately granted
 sigils authorize operations. Future biometrics verify the user locally before
@@ -468,7 +468,7 @@ authentication and biometric integration are not implemented.
 
 ## Native filesystem
 
-Accepted [ADR 0062](../adr/0062-design-native-object-filesystem.md) selects a
+Accepted [ADR 0062](../../docs/adr/0062-design-native-object-filesystem.md) selects a
 userspace filesystem with stable object identity, immutable content versions,
 explicit views and separately granted live authority. Names and paths are
 namespace bindings, not file identity. Native components, path length and depth
@@ -483,7 +483,7 @@ fresh authority after rollback requires a source outside the restored backup.
 
 There is no implemented filesystem or runtime block adapter today. ADR 0060's
 five-sector document model is portable policy, while guest documents remain in
-RAM. Proposed [ADR 0063](../adr/0063-prove-native-durable-document-storage.md)
+RAM. Proposed [ADR 0063](../../docs/adr/0063-prove-native-durable-document-storage.md)
 defines the next narrower proof: a dedicated data extent, explicit durability,
 complete editor/service destruction and exact recovery in a cold VM process.
 The kernel must transport opaque sectors without adopting filesystem policy.
@@ -529,7 +529,7 @@ The shell renders semantic objects and rites. Neumorphic depth is conveyed
 through design tokens and components, while contrast, focus, labels, shape, and
 the accessibility tree carry state independently of shadow or motion.
 
-[Canticle](canticle.md) is the proposed typed command language for the eventual
+[Canticle](../languages/canticle.md) is the proposed typed command language for the eventual
 unprivileged shell vessel and direct machine AST clients. The current
 five-command bootstrap interpreter has no authority model and does not implement
 that language.
@@ -562,7 +562,7 @@ general focus/input/action policy, a production compositor, display manager,
 and a normal-image desktop service remain open. ADR 0032 starts a separate
 bounded native workspace increment rather than generalizing these fixtures.
 
-Proposed [ADR 0031](../adr/0031-add-an-interactive-bootstrap-desktop-development-image.md)
+Proposed [ADR 0031](../../docs/adr/0031-add-an-interactive-bootstrap-desktop-development-image.md)
 adds a separate, removable interactive development image. It renders the exact
 public scene through the isolated native renderer before external interrupts
 are initialized, then retains that public frame while Enter opens the existing
@@ -571,7 +571,7 @@ launcher. This temporary kernel-hosted interaction loop does not deploy the
 canonical service, publish a host semantic transaction, or establish general
 focus, window, or accessibility-service policy.
 
-Proposed [ADR 0032](../adr/0032-start-a-native-window-workspace-and-compositor-service.md)
+Proposed [ADR 0032](../../docs/adr/0032-start-a-native-window-workspace-and-compositor-service.md)
 adds a separate opt-in `workspace_dev` path with one persistent ring-3 desktop
 owner. `anomalous-desktop-workspace` owns four public demo window slots, two
 workspaces, four local client endpoints, and revisioned layout, focus, window
@@ -601,7 +601,7 @@ and orderly-exit fallback. The full 20-target validation matrix passed;
 measured results are recorded in the
 [workspace development log](../../notebook/Development/2026-09-26%20Native%20Workspace%20Development%20Log.md).
 
-Proposed [ADR 0033](../adr/0033-build-the-first-native-themes-and-pointer-window-shell.md)
+Proposed [ADR 0033](../../docs/adr/0033-build-the-first-native-themes-and-pointer-window-shell.md)
 adds the first official Light/Dark themes, a task panel, and native pointer
 window controls. A separate allocation-free theme catalog resolves independently
 selected colors, metrics, bitmap text size, cursor, and static depth. Validation
@@ -619,7 +619,7 @@ and exports no window policy. On withdrawal, the shell can start a fresh vessel
 with `desktop`; each entry has a fresh pointer source generation. This is a
 resource-restoring development round trip, not preservation after owner loss.
 
-Proposed [ADR 0034](../adr/0034-build-shared-native-frame-assets-and-canonical-control-states.md)
+Proposed [ADR 0034](../../docs/adr/0034-build-shared-native-frame-assets-and-canonical-control-states.md)
 extends the compiled theme contract with decoration-state colors and bounded
 frame style. Anomalous Dark follows the local Antimatter Clay direction;
 Anomalous Light interprets its orange/teal roles on warm light surfaces. Original
@@ -640,7 +640,7 @@ The frame increment passed all 20 validation targets, including complete native
 keyboard/pointer frames and resource-restoring termination. This development
 result does not promote the proposed frame contract to a stable external ABI.
 
-Proposed [ADR 0035](../adr/0035-add-a-built-in-appearance-app-with-shared-choice-state.md)
+Proposed [ADR 0035](../../docs/adr/0035-add-a-built-in-appearance-app-with-shared-choice-state.md)
 adds the built-in Appearance app to this same owner. Its singleton lifecycle,
 sixteen typed choices, selected keyboard option, and resolved settings share
 the ordinary canonical view. Opening requires manage and arrange authority;
@@ -667,7 +667,7 @@ records final evidence independently of earlier full passes. Future console
 work requires move-only private text owners and disclosure-aware views; private
 text must not be added to this public `Copy` snapshot.
 
-Proposed [ADR 0036](../adr/0036-activate-desktop-controls-on-pointer-release.md)
+Proposed [ADR 0036](../../docs/adr/0036-activate-desktop-controls-on-pointer-release.md)
 adds release-to-activate control gestures and canonical armed feedback. Typed
 control identities are owned by the workspace; the compositor shares them for
 picking and painting. An arm grants no action authority and must be explicitly
@@ -689,7 +689,7 @@ layouts, and clears/verifies the complete owned stage with aligned RAM words
 and exact byte edges. Raster output, raw input validation, authority checks,
 completed row counts, and stage ownership transitions remain required.
 
-Proposed [ADR 0037](../adr/0037-batch-ready-desktop-pointer-motion.md) adds
+Proposed [ADR 0037](../../docs/adr/0037-batch-ready-desktop-pointer-motion.md) adds
 `consume_ready` in the user-space pointer adapter. One canonical update can
 incorporate at most 16 already-ready continuous same-button packets, each with
 its raw generation and sequence validated. Each delta is clamped to the
@@ -712,7 +712,7 @@ resource restoration. Native timings and five exact sustained-input frame
 comparisons are recorded in the
 [Mouse Responsiveness Log](../../notebook/Development/2026-09-26%20Mouse%20Responsiveness%20Log.md).
 
-Proposed [ADR 0038](../adr/0038-add-native-window-content-surfaces.md) adds the
+Proposed [ADR 0038](../../docs/adr/0038-add-native-window-content-surfaces.md) adds the
 first caller-rendered window content. The portable, unsafe-free
 `anomalous-window-surface` crate validates bounded RGB8 layouts, borrows frames
 immutably, and provides caller-owned raster drawing. The canonical window
