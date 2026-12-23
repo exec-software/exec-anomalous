@@ -6,7 +6,9 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 
 use super::address_space::{address_space, mapping_evidence};
 use super::{descriptors, paging};
+use crate::act::actor;
 use crate::circle::{circle_capacity, circle_child_kind, circle_mapping_capacity, circle_table};
+use crate::connect::{bond_table, flow, label};
 use crate::console::serial_port;
 use crate::identity::{endpoint_id, fixture_principal_id, task_identity};
 use crate::ipc::{
@@ -150,6 +152,13 @@ struct control_context {
     tasks: task_table,
     sigils: control_sigil_table,
     ipc: control_ipc_table,
+    /// The flows this fixture's operator agreed to. See `connect` and ADR 0175.
+    ///
+    /// The producers and the receiver are separate parties here, so the bond is as real a part
+    /// of the fixture as the sigil: authority to reach the endpoint and permission for a value
+    /// to cross it are different grants, and this proof needs both.
+    bonds: bond_table,
+    producer_flow: flow,
     endpoint: endpoint_id,
     receiver_sigil: sigil_reference,
     active_sigil: Option<sigil_reference>,
@@ -333,11 +342,33 @@ fn run_with_allocator(
         receiver_reference,
     )?;
 
+    /*
+     * The operator's agreement that the producers may carry to the receiver.
+     *
+     * Bound by the host because this fixture *is* the system bringing itself up, and bound to
+     * carry only what the fixture's values are labelled with -- nothing, here -- so a value
+     * that acquired a classification later would be refused rather than quietly carried.
+     */
+    let producer_origin =
+        endpoint_id::try_from_parts(endpoint.slot() + 1, endpoint.generation_value())
+            .ok_or("producer_origin_create_failed")?;
+    let mut bonds = bond_table::new();
+    let producer_bond = bonds
+        .bind(actor::host, producer_origin, endpoint, 0)
+        .map_err(|_| "producer_bond_create_failed")?;
+    let producer_flow = flow {
+        bond: producer_bond,
+        origin: producer_origin,
+        value: label::plain(producer_origin),
+    };
+
     let mut context = control_context {
         circles,
         tasks,
         sigils,
         ipc,
+        bonds,
+        producer_flow,
         endpoint,
         receiver_sigil,
         active_sigil: None,
@@ -1295,9 +1326,11 @@ fn producer_send(
         .send_authorized(
             &context.tasks,
             &context.sigils,
+            &context.bonds,
             task,
             sigil,
             context.endpoint,
+            context.producer_flow,
             payload,
         )
         .map_err(|_| "message_send_failed")?;

@@ -49,6 +49,7 @@ define_identity!(endpoint_id);
 define_identity!(sigil_id);
 define_identity!(lineage_id);
 define_identity!(supervision_id);
+define_identity!(bond_id);
 
 /// Immutable pairing used whenever task-local state crosses a kernel boundary.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

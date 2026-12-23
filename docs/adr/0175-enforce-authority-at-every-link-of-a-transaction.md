@@ -63,15 +63,21 @@ data layout only.
 ## Consequences
 
 A new privilege boundary, so this ADR is required before implementation and is Proposed, not
-Accepted. **Link 5 now has a bounded kernel implementation**; links 1 through 4 do not, and link 3
-— the one this design exists for — has no code at all. No performance claim here is measured.
+Accepted. **Links 3 and 5 now have bounded kernel implementations.** Links 1, 2 and 4 do not, and
+nothing yet produces labels at their source — so link 3 enforces what a label says while the label
+itself is still a claim by whoever is moving the value. No performance claim here is measured.
 
 Link 5 is `kernel/src/act.rs`, asked from `rite::validate_call` after every other check, with a
 bounded per-incarnation ledger that records grants as well as refusals and counts what it has
 forgotten. Every grant that exists today is the host's, so it refuses nothing that was qualified
 before it: 692 kernel lib tests pass, as do all fifteen smoke targets AGENTS.md requires.
 
-Fourteen unit tests cover the decision and the ledger; five cover the seam. Three of those five
+Link 3 is `kernel/src/connect.rs`, asked from `ipc::send_authorized` beside the sigil check and
+separately from it, default-deny, re-asked on every carriage. 702 kernel lib tests pass, as do all
+fifteen smoke targets.
+
+Fourteen unit tests cover the fifth link's decision and ledger, nine cover bonds, and six cover
+the seam. Three of those five
 were each confirmed to fail when the call they check is removed — the mechanism is reached, not
 merely present. That discipline earned itself immediately: the module registration first landed
 inside an existing `#[cfg(any(test, ...))]` block, so `cargo test --lib` was green while the
@@ -84,7 +90,9 @@ assuming it away; a performance claim about any of this needs measured proof lik
 Benefit: composition becomes safe to offer. A kit whose pieces can be connected by anybody is
 only shippable if the connection itself is the thing being authorized, and link 3 is that.
 
-Risk, recorded plainly: attendance can be asserted, and an asserted attendance is a lie an
+Risk, recorded plainly: labels are asserted by whoever is moving the value, because links 1 and 2
+do not exist, so link 3 currently constrains honest senders rather than resisting dishonest ones.
+The same is true of attendance: it can be asserted, and an asserted attendance is a lie an
 unattended agent can tell. Whether the kernel can observe attendance truthfully — and what a
 false claim costs — is unresolved and is listed as open. Until it is resolved, attendance
 bounds honest actors and does not resist dishonest ones, and no part of this should be read
