@@ -9,6 +9,12 @@ password, and let an agent operate under its own constrained identity. Identity,
 authentication, and permission remain separate. This is a target architecture,
 not a description of a working login service.
 
+This note answers *who is asking*. Where that is checked is a separate question with a
+different answer, and in a system whose unit of composition is smaller than the program it is
+most of the question: see
+[transaction-authority](transaction-authority.md) and
+[ADR 0175](../../docs/adr/0175-enforce-authority-at-every-link-of-a-transaction.md).
+
 ## The boundaries
 
 | Concept | Meaning | What it does not establish |

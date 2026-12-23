@@ -29,6 +29,7 @@ The [system](system/) category holds subsystem architecture specifications:
 | [kernel](system/kernel.md) | Kernel mechanisms and proofs |
 | [filesystem](system/filesystem.md) | Copy-on-write object filesystem direction |
 | [identity-and-authority](system/identity-and-authority.md) | Identity, authentication, and authority separation |
+| [transaction-authority](system/transaction-authority.md) | The five links at which a transaction is authorized |
 | [execution-readiness](system/execution-readiness.md) | Native ABI, artifact, and launch readiness audit |
 | [package-management](system/package-management.md) | Covenant package and environment transactions |
 | [desktop-launcher](system/desktop-launcher.md) | Desktop launcher contract |
