@@ -1,0 +1,135 @@
+# Transaction authority: the five links
+
+- Status: Proposed; nothing in this note is implemented
+- Date: 2026-12-23
+- Decision: [ADR 0175](../../docs/adr/0175-enforce-authority-at-every-link-of-a-transaction.md)
+- Prototype: Antimatter's `lambda/sdk/permission.ts` and `lambda/core/policy.ts`
+
+[ADR 0040](../../docs/adr/0040-separate-entity-identity-authentication-and-authority.md)
+and [identity-and-authority](identity-and-authority.md) answer *who is asking*: entity,
+authenticator, session, execution subject, grant. This note answers the question that
+begins where that one ends — *and where is that checked* — and it is a different question
+with a different answer.
+
+## Why one check at the edge is not a security model
+
+The moment one vendor's module can hand data to another vendor's module, and an agent can
+arrange that on somebody's behalf, "is this allowed" stops being a question with one answer
+in one place. A system that answers it once, at admission, will cheerfully move anything
+anywhere afterwards on the say-so of a model — because by then nothing is asking.
+
+Anomalous is a harness: programs expose functionality, what sits behind an export is a node,
+and a workspace is built by connecting nodes that different people wrote. That is the whole
+value, and it is also the reason the boundary that used to be the process is gone. When the
+unit of composition is smaller than the program, the unit of authorization has to be smaller
+than the program too.
+
+So authority is checked at every link of a transaction, and a link that is not checked is not
+secured by the links on either side of it.
+
+## The five links
+
+Each is a different question, asked of different evidence, and enforced separately. They are
+not a sequence to be short-circuited: passing one says nothing about the next.
+
+| # | Link | The question | Asked when |
+| --- | --- | --- | --- |
+| 1 | `expose` | May this program offer this capability at all? | Admission, and on every change to the program image |
+| 2 | `emit` | May this value leave the program that holds it? | Each time an export port produces |
+| 3 | `connect` | May this flow from here to there? | When a bond is made, and re-asked while it carries |
+| 4 | `use` | Does the value itself permit this purpose, wherever it has reached? | At each consumer |
+| 5 | `act` | May *this actor* do this, unattended? | Last, and separately |
+
+Link 3 is the one with no precedent in a process-boundary system, and the one the design
+exists for. Neither vendor knows about the other, so neither can have agreed to the flow. The
+person did, and the kernel is what makes that agreement specific: this port, to that port,
+carrying this label, for this long.
+
+Link 5 is asked last and separately on purpose. An operation can be entirely within a
+program's rights and still be one that should not happen with nobody watching.
+
+## Labels travel with the value, not with its location
+
+A classification is a property of the thing, not of the directory it was sitting in. Filing
+systems launder classification: a copy out of a protected folder is an unprotected file, and
+every system that has tried to fix that with inherited directory permissions has lost to the
+first program that wrote a temporary file.
+
+So a value carries its own tags and its origin, and both survive conversion and forwarding.
+This is the same argument as "data is shapes": what a value *is* has to be carried by the
+value, because the place it is kept is a human filing convenience and not a fact about it.
+
+## Attendance carries most of the policy
+
+The prototype's finding, and the one thing here that is cheap to implement and expensive to
+leave out: the decisive property of an actor is not which model it is, or how much it is
+trusted, or what it is called. It is whether a person can see what is happening and stop it.
+
+A person watching can stop anything. An unattended agent at three in the morning cannot be
+stopped by anybody. That difference does more work than any trust score, and unlike a trust
+score it is a fact about the world rather than an opinion about a program.
+
+So an unattended actor may do what is visible and reversible, and may not do what is neither:
+
+| Consequence | Meaning | Unattended |
+| --- | --- | --- |
+| `arrangement` | Changes how things are laid out. Reversible, local, immediately visible. | Yes |
+| `preference` | Persists, affects one surface, easily put back. | Yes |
+| `execute` | Runs code, or starts something that runs code. | No |
+| `outward` | Leaves the machine, or is seen by somebody else. | No |
+| `destructive` | Destroys something a person would have to recreate by hand. | No |
+
+Not because an agent is untrusted. Because those three cannot be undone by noticing
+afterwards, and noticing afterwards is the only safeguard an unattended session has.
+
+## One model for people and for agents
+
+A person dragging a wire between two modules and an agent arranging the same connection are
+the same operation, and go through the same check with the same vocabulary and the same
+refusals.
+
+This is not politeness toward agents. A permission system for people with an agent exception
+bolted beside it is two systems, and two systems drift: every capability added to one and
+forgotten on the other is either a hole or a gap, and the quiet accumulation of both is where
+the incident comes from. It also fails the harness premise outright — an agent that cannot
+reach what a person can reach is a tourist in a system it is supposed to be running.
+
+The corollary is that a person's actions are checked and recorded too. A ledger that records
+only what the agents did is not an account of what happened to the machine.
+
+## A verdict is a sentence, and a grant is recorded
+
+Every decision carries a reason a person can read, for grants as much as refusals, and where
+there is an answer to "what would make this allowed", it carries that too.
+
+A permission system nobody can read is a permission system nobody supervises, and supervision
+is the entire reason to have one. A refusal that cannot say why trains people to retry until
+something works, which is the behaviour the system is supposed to prevent.
+
+The ledger records what was allowed, not only what was refused. A record of refusals
+describes the things that did not happen; after an incident the useful question is what
+succeeded, and that must have been written down before anyone knew to look for it.
+
+## What this is not
+
+It is not a description of working code. Nothing here is implemented. The kernel today has
+`sigil` — task-local authority bindings with send/receive/delegate/revoke rights, a kernel-only
+record and lineage — which is the mechanism link 3 would be built on, and is not itself any of
+the five links.
+
+It does not place policy in the kernel. The kernel enforces; what the policy *says* is decided
+above it, as [ADR 0040](../../docs/adr/0040-separate-entity-identity-authentication-and-authority.md)
+places identity policy outside the kernel. `anomalous-abi` stays data layout only.
+
+It makes no claim about resisting a program that is already inside a privilege boundary it was
+granted. The five links bound what a program can reach; they do not bound what it does with
+what it was given, and no part of this should be read as saying otherwise.
+
+## Open
+
+- Which link a `tile`-style structural composition is checked at, when the composition itself
+  is the thing being granted.
+- Whether link 3 is re-asked per value or per bond, and what re-asking costs on a hot path.
+- How a label survives a value crossing into a foreign ABI, where there is nowhere to put it.
+- What a grant's lifetime is bound to: session, entity, or the bond's own existence.
+- Whether attendance is observable truthfully, or only assertable — and what a lie costs.
