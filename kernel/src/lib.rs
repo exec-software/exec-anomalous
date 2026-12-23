@@ -32,6 +32,7 @@
 )]
 #![no_std]
 
+mod act;
 #[cfg(any(
     test,
     feature = "native_application_test",

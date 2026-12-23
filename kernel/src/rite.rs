@@ -19,6 +19,7 @@ use core::mem::size_of;
 #[cfg(any(test, feature = "input_wait_test"))]
 use core::num::NonZeroU64;
 
+use crate::act::act_authority;
 use crate::identity::task_identity;
 #[cfg(any(test, feature = "input_wait_test"))]
 use crate::session_input::{
@@ -80,14 +81,33 @@ enum rite_channel_state {
 struct rite_grant {
     vessel: task_identity,
     rights: u64,
+    /// Who the grant was made to, and what it says each of its rights costs.
+    ///
+    /// Separate from `rights` because the two answer different questions, and ADR 0175 turns on
+    /// that difference: `rights` says what was conferred, `authority` says whether it should
+    /// happen now. A vessel can hold a right legitimately and still be asking at a moment when
+    /// nobody could stop it.
+    authority: act_authority,
 }
 
 impl rite_grant {
     const fn try_new(vessel: task_identity, rights: u64) -> Result<Self, rite_error> {
+        Self::try_new_for(vessel, rights, act_authority::host())
+    }
+
+    const fn try_new_for(
+        vessel: task_identity,
+        rights: u64,
+        authority: act_authority,
+    ) -> Result<Self, rite_error> {
         if rights & !rite_rights::known != 0 {
             return Err(rite_error::invalid_grant);
         }
-        Ok(Self { vessel, rights })
+        Ok(Self {
+            vessel,
+            rights,
+            authority,
+        })
     }
 
     fn admits(self, caller: task_identity, claimed: u64, required: u64) -> bool {
@@ -1045,6 +1065,22 @@ fn validate_call(
         return rite_status::denied;
     }
 
+    /*
+     * The fifth link (ADR 0175), asked after the rights check and separately from it.
+     *
+     * Holding the right is not the whole question. An operation can be entirely within a
+     * vessel's grant and still be one that should not happen with nobody watching, and the two
+     * questions are kept apart here so that neither can be mistaken for the other.
+     *
+     * Every grant made today is the host's, which is attended by definition, so this refuses
+     * nothing that was qualified before it existed. The verdict's reason is dropped at this
+     * boundary because `rite_status` is a fixed ABI value; carrying it out to a caller is the
+     * ledger's job and is not yet built.
+     */
+    if !grant.authority.act(required_right).allowed {
+        return rite_status::denied;
+    }
+
     if !payload_metadata_shape_is_valid(call.operation, call.payload_kind, call.payload_size) {
         return rite_status::bad_payload;
     }
@@ -1855,6 +1891,85 @@ mod tests {
             } else {
                 assert_eq!(rejected(decision).status, rite_status::denied);
             }
+        }
+    }
+
+    /// The fifth link is reached from real admission, not merely present in the tree.
+    ///
+    /// A mechanism that is built, unit-tested and connected to nothing is the failure this
+    /// repository names most often, so the seam is tested rather than the unit: the same
+    /// `assess` path that every vessel takes, with everything else about the call valid.
+    #[test]
+    fn admission_refuses_an_unattended_agent_an_operation_noticing_cannot_undo() {
+        use crate::act::{act_authority, actor, classified_rights, consequence};
+
+        let (_circles, mut tasks, vessel) = running_fixture();
+        let request = call(
+            rite_operation::console_write,
+            rite_payload_kind::utf8_text,
+            rite_rights::console_write,
+            1,
+        );
+
+        // Identical in every respect except who holds the grant and what it costs.
+        let watched = act_authority::try_new(
+            actor::agent { attended: true },
+            [consequence::destructive as u8; classified_rights],
+        )
+        .expect("classified");
+        let alone = act_authority::try_new(
+            actor::agent { attended: false },
+            [consequence::destructive as u8; classified_rights],
+        )
+        .expect("classified");
+
+        let mut watched_channel = rite_channel {
+            grant: rite_grant::try_new_for(vessel, rite_rights::shell_minimum, watched)
+                .expect("valid grant"),
+            sequencer: rite_sequencer::new(),
+            state: rite_channel_state::idle,
+            session_input_pending: None,
+        };
+        admitted(
+            watched_channel
+                .assess(&tasks, vessel, request)
+                .expect("sequence"),
+        )
+        .finish_ok(&mut tasks, |_, _| {})
+        .expect("an attended agent holding the right is admitted");
+
+        let mut lone_channel = rite_channel {
+            grant: rite_grant::try_new_for(vessel, rite_rights::shell_minimum, alone)
+                .expect("valid grant"),
+            sequencer: rite_sequencer::new(),
+            state: rite_channel_state::idle,
+            session_input_pending: None,
+        };
+        let decision = lone_channel
+            .assess(&tasks, vessel, request)
+            .expect("sequence");
+        assert_eq!(
+            rejected(decision).status,
+            rite_status::denied,
+            "the right was conferred and the call is otherwise valid, so only the fifth link \
+             can refuse this -- and if it does not, nothing is asking it"
+        );
+    }
+
+    /// Introducing the link must refuse nothing that was qualified before it existed.
+    #[test]
+    fn every_grant_made_today_is_the_host_and_is_admitted_unchanged() {
+        use crate::act::actor;
+
+        let (_circles, _tasks, vessel) = running_fixture();
+        let grant = rite_grant::try_new(vessel, rite_rights::shell_minimum).expect("valid grant");
+        assert_eq!(grant.authority.who(), actor::host);
+        for right in [
+            rite_rights::console_write,
+            rite_rights::input_read,
+            rite_rights::task_exit,
+        ] {
+            assert!(grant.authority.act(right).allowed);
         }
     }
 
