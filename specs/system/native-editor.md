@@ -1,19 +1,19 @@
 # Bounded native editor models
 
 The user clarified the application target in
-[ADR 0073](../adr/0073-run-linux-antimatter-through-the-linux-veil.md): run the
+[ADR 0073](../../docs/adr/0073-run-linux-antimatter-through-the-linux-veil.md): run the
 existing Linux Antimatter build through the Linux compatibility backend.
 The native reference components below supply regression evidence; they are not
 a frontend port or a requirement to convert Antimatter to `.re`.
 
 The editor models are userspace prerequisites for the native Antimatter direction
-in [ADR 0045](../adr/0045-select-native-antimatter-ny-and-hag-direction.md).
+in [ADR 0045](../../docs/adr/0045-select-native-antimatter-ny-and-hag-direction.md).
 They are small Rust reference components, not the complete Electron/React/
 CodeMirror frontend. The workspace Editor Lab exercises physical keyboard focus
 and live rendering for public memory-only scratch text under
-[ADR 0064](../adr/0064-add-a-public-keyboard-editor-workspace.md). The separate
+[ADR 0064](../../docs/adr/0064-add-a-public-keyboard-editor-workspace.md). The separate
 interactive durable pair in
-[ADR 0065](../adr/0065-prove-an-interactive-native-durable-editor.md) has passed
+[ADR 0065](../../docs/adr/0065-prove-an-interactive-native-durable-editor.md) has passed
 bounded native qualification, including physical editing and cold recovery.
 The Linux Antimatter copy
 remains the behavior reference; its independently changing working tree is not
@@ -51,7 +51,7 @@ or fork a pending request. This is a safe Rust API, not a serialized layout.
 ## Saves retain exact identity
 
 The wrapper delegates all save operations to the existing opened model from
-[ADR 0056](../adr/0056-prove-task-bound-native-document-open-and-save.md).
+[ADR 0056](../../docs/adr/0056-prove-task-bound-native-document-open-and-save.md).
 Beginning a save copies the precise text/revision and reserves its request ID.
 Further local edits cannot replace that pending snapshot. Only an exact
 correlated acknowledgement advances the saved baseline and store version.
@@ -71,7 +71,7 @@ fresh authenticated service state; it is not inferred from text equality.
 startup descriptor, task ownership, checked copies and sector gates. There is
 no new privileged operation, document wire version or disk format. The service
 continues to own all format/mount/checkpoint policy over the temporary mechanism
-specified in [ADR 0063](../adr/0063-prove-native-durable-document-storage.md).
+specified in [ADR 0063](../../docs/adr/0063-prove-native-durable-document-storage.md).
 The shared runtime emits its existing `kernel.native_durable_test` evidence;
 the separately selected image and strict repeated-session host oracle establish
 which application trace is required. Higher failure/relaunch/ELF profiles keep
@@ -195,7 +195,7 @@ filesystem namespace remain separate work.
 
 ## Portable workspace bridge
 
-[ADR 0066](../adr/0066-model-an-owner-bound-editor-workspace-bridge.md) adds the
+[ADR 0066](../../docs/adr/0066-model-an-owner-bound-editor-workspace-bridge.md) adds the
 opt-in `native_editor_bridge` feature to the workspace and compositor. It gives
 the native reference editor its own window kind, distinct from memory-only
 Editor Lab. For this window, desktop snapshots retain only geometry and a
@@ -230,12 +230,12 @@ or a new launcher entry.
 
 Native integration first needs explicit workspace execution and storage
 admission: its existing 64 KiB user stack does not fit the application's 8 KiB
-profile. [ADR 0067](../adr/0067-qualify-retained-native-workspace-admission.md)
+profile. [ADR 0067](../../docs/adr/0067-qualify-retained-native-workspace-admission.md)
 implements that separate retained single-workspace profile with the bridge
 disabled; its [qualification log](../../notebook/Development/2026-10-05%20Owned%20Workspace%20Admission%20Log.md)
 records the evidence. ADR 0070 below qualifies a separate nine-page arena for
 the two 18,432-byte content frames outside its remaining stack margin.
-[ADR 0068](../adr/0068-qualify-eager-workspace-cpu-ownership.md) adds the separate eager workspace CPU profile so workspace, editor and service
+[ADR 0068](../../docs/adr/0068-qualify-eager-workspace-cpu-ownership.md) adds the separate eager workspace CPU profile so workspace, editor and service
 can share an explicit CPU ownership contract. ADR 0070 qualifies one three-owner
 runtime and task-bound routes with small probes; ADR 0071 below adds the opt-in copied action/observation adapter. Its native
 transport binding and real payload selection still follow. Workspace admission and CPU ownership alone do not
@@ -255,7 +255,7 @@ artifacts, with separate desktop QEMU/VirtualBox regression evidence.
 
 ## Split coordinator and retained frame storage
 
-[ADR 0069](../adr/0069-compose-a-split-editor-workspace-coordinator.md) qualifies
+[ADR 0069](../../docs/adr/0069-compose-a-split-editor-workspace-coordinator.md) qualifies
 the composed portable gate. Workspace, editor and document service have distinct
 local role capabilities and four directed routes. Retiring the service closes
 its document routes while preserving editor/workspace communication. Workspace
@@ -298,7 +298,7 @@ desktop frames, unchanged boot images and the guarded memory/journal audit.
 
 ## Native mixed ownership gate
 
-[ADR 0070](../adr/0070-qualify-mixed-native-workspace-admission.md) selects a
+[ADR 0070](../../docs/adr/0070-qualify-mixed-native-workspace-admission.md) selects a
 separate three-task admission proof. The retained workspace profile adds a
 nine-page RW/NX frame arena at `0x810000`, surrounded by an absent lower gap and
 upper guard. Its two pixel slots occupy that arena exactly; descriptors and
@@ -326,7 +326,7 @@ records implementation and qualification evidence.
 
 ## Copied remote editor adapter
 
-[ADR 0071](../adr/0071-compose-a-copied-remote-editor-adapter.md) implements an
+[ADR 0071](../../docs/adr/0071-compose-a-copied-remote-editor-adapter.md) implements an
 opt-in copied application boundary without borrowing the editor into the
 workspace. An experimental 64-byte ANEA request and 192-byte ANER response carry
 explicit action/sequence correlation and unchanged ANUI observations. Only the
@@ -354,7 +354,7 @@ input, composed pixels, late saves and cold recovery together.
 
 ## Opt-in native desktop integration
 
-[ADR 0072](../adr/0072-integrate-a-native-editor-workspace.md) connects the copied
+[ADR 0072](../../docs/adr/0072-integrate-a-native-editor-workspace.md) connects the copied
 remote adapter to the installed native channels. One coordinator retains all
 three roots, transition stacks and eager CPU owners. The workspace has the
 physical input and presentation grant, the editor has the sole session, and the

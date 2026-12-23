@@ -2,7 +2,7 @@
 
 - Status: Proposed; end-to-end authentication is unimplemented
 - Date: 2026-09-26
-- Decision: [ADR 0040](../adr/0040-separate-entity-identity-authentication-and-authority.md)
+- Decision: [ADR 0040](../../docs/adr/0040-separate-entity-identity-authentication-and-authority.md)
 
 Anomalous should let a person unlock their environment without a username or
 password, and let an agent operate under its own constrained identity. Identity,

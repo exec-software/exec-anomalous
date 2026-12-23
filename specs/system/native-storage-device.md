@@ -1,7 +1,7 @@
 # Native proof storage device
 
 This is the concrete, temporary mechanism proposed by
-[ADR 0063](../adr/0063-prove-native-durable-document-storage.md). It is private to
+[ADR 0063](../../docs/adr/0063-prove-native-durable-document-storage.md). It is private to
 the durable-document proof. It does not establish a general block ABI, a
 permanent kernel driver, or the native filesystem format. Qualification results
 belong to the proof's retained evidence. The initial normal-path QEMU save,

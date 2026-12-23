@@ -53,5 +53,5 @@ choose semantic commands independently of the input adapter and compare full
 frames, including launcher-to-Graphics surface binding, shell return and fresh
 session cleanup. VirtualBox rendering is checked separately from QEMU.
 
-Editor Lab is public memory-only scratch content under [ADR 0064](../adr/0064-add-a-public-keyboard-editor-workspace.md).
+Editor Lab is public memory-only scratch content under [ADR 0064](../../docs/adr/0064-add-a-public-keyboard-editor-workspace.md).
 It is not the independently isolated Antimatter application or a durable editor.

@@ -35,7 +35,7 @@ uses the exact raster length to distinguish a CR separator followed by a
 raster-leading LF from a genuine CRLF separator. A multi-output atomic
 directory transaction, streaming handles, real Anomalous corpus measurements,
 and a CPU-gated SIMD/inline-assembly path remain open. The
-[feature ledger](docs/ny-feature-ledger.md) records the measurements and the
+[feature ledger](../specs/formats/codecs/framebuffer-trace/eidolon/ny-feature-ledger.md) records the measurements and the
 evidence needed to close those boundaries.
 
 Eidolon is host-side development tooling today. It is not linked into
@@ -65,8 +65,8 @@ cmp frame-000.ppm decoded-frames/frame-000000.ppm
 Encoding is deterministic for identical pixels, geometry, timing, tile size,
 and keyframe interval. Decoding checks every header, length, mode, CRC, resource
 budget, frame index, and trailing byte before returning a trace. See the
-[draft format](docs/format-draft-1.md) and
-[security and privacy contract](docs/security-and-privacy.md).
+[draft format](../specs/formats/codecs/framebuffer-trace/eidolon/format-draft-1.md) and
+[security and privacy contract](../specs/formats/codecs/framebuffer-trace/eidolon/security-and-privacy.md).
 
 Refresh the project SDK before running the Ny or complete test suites, then
 exercise the Ny oracle comparison as well:
