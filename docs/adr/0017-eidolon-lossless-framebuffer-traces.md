@@ -60,7 +60,7 @@ Use a byte-exact little-endian draft with:
   or trailing data.
 
 The exact draft is documented in
-[`eidolon/docs/format-draft-1.md`](../../eidolon/docs/format-draft-1.md) and
+[`specs/formats/codecs/framebuffer-trace/eidolon/format-draft-1.md`](../../specs/formats/codecs/framebuffer-trace/eidolon/format-draft-1.md) and
 implemented by a dependency-free Python oracle. Frame zero is a key frame.
 Delta frames refer only to the preceding fully verified frame. A decoder never
 publishes a candidate frame until both its payload and complete decoded pixel
@@ -86,7 +86,7 @@ product implementation. Ny proceeds in evidence-gated slices:
 5. optional CPU-gated optimized routines after portable equivalence.
 
 The live status and blockers are recorded in
-[`eidolon/docs/ny-feature-ledger.md`](../../eidolon/docs/ny-feature-ledger.md).
+[`specs/formats/codecs/framebuffer-trace/eidolon/ny-feature-ledger.md`](../../specs/formats/codecs/framebuffer-trace/eidolon/ny-feature-ledger.md).
 No unchecked cast, placeholder intrinsic, `--no-typecheck`, or no-op assembly
 path counts as codec evidence.
 

@@ -279,7 +279,7 @@ only while their service lives. ADR 0063 now adds a separate native disk proof
 with complete service destruction and cold recovery; a full Antimatter/Electron
 port remains open.
 
-The [execution-readiness audit](../docs/architecture/execution-readiness.md)
+The [execution-readiness audit](../specs/system/execution-readiness.md)
 records remaining kernel gates and the modular order toward a native launch
 contract, Ny userspace and Antimatter, Reliquary execution framing, Linux ELF,
 and later Mach-O/Darwin.
@@ -344,7 +344,7 @@ There is no general filesystem yet. The earlier editor proofs save in RAM;
 ADR 0063 now connects ADR 0060's recovery model to a separately granted data disk
 for a bounded native editor/service proof.
 Accepted [ADR 0062](../docs/adr/0062-design-native-object-filesystem.md) now selects
-the [native filesystem architecture](../docs/architecture/filesystem.md): stable
+the [native filesystem architecture](../specs/system/filesystem.md): stable
 objects independent of names, versioned operations, streamed names and paths
 without fixed global component/length/depth ceilings, and copy-on-write project
 transactions. Snapshots, independently qualified replicas, and verifiable full
@@ -693,7 +693,7 @@ Enter or Space opens the selected app. Escape closes the menu before a second
 Escape returns to the shell. Outside clicks dismiss without activating a window
 underneath. Existing app windows are restored on the current workspace; absent
 apps are disabled when the four window slots are full. These are built-ins,
-not general executable loading. See the [launcher contract](../docs/architecture/desktop-launcher.md).
+not general executable loading. See the [launcher contract](../specs/system/desktop-launcher.md).
 
 The panel now contains Applications, running windows, workspace switching and
 Appearance. The **Appearance** panel button, launcher entry or **P** opens a settings window with explicit
@@ -916,7 +916,7 @@ cargo xtask --help
 | --- | --- |
 | [boot/threshold](../boot/threshold) | Anomalous-owned BIOS and long-mode bootstrap |
 | [kernel](../kernel) | Heap-free Rust kernel and bounded bootstrap memory core |
-| [docs/architecture/kernel.md](../docs/architecture/kernel.md) | Implemented fault, circle, memory, and interrupt/input proofs |
+| [specs/system/kernel.md](../specs/system/kernel.md) | Implemented fault, circle, memory, and interrupt/input proofs |
 | [crates/anomalous-abi](../crates/anomalous-abi) | Experimental control-plane wire layout |
 | [crates/anomalous-session](../crates/anomalous-session) | Host-only bounded private shell-session ingress and waiting proof |
 | [crates/anomalous-desktop-renderer](../crates/anomalous-desktop-renderer) | Fixed allocation-free semantic-capsule validator and software rasterizer |
@@ -931,7 +931,7 @@ cargo xtask --help
 | [archon](../archon) | Planned Matrix scanning and security-assessment subsystem: findings, rules, analyzers |
 | [optional runtime requirements](optional-runtime.md) | Generated, Git-ignored shared Ny runtime (compiler, interpreter, standard library) |
 | [scripts/refresh-ny-runtime.sh](../scripts/refresh-ny-runtime.sh) | Build and activate the shared Ny runtime |
-| [docs/architecture](../docs/architecture) | System, boot, and package architecture |
+| [specs](../specs) | System, boot, and package architecture |
 | [docs/adr](../docs/adr) | Architectural decision records |
 | [docs/nomenclature.md](../docs/nomenclature.md) | Precise occult engineering vocabulary |
 | [docs/roadmap.md](../docs/roadmap.md) | Capability-gated research roadmap |
@@ -963,7 +963,7 @@ to the same typed program, with structured pipelines, explicit sigils,
 preview-bound commits, typed errors, bounded evaluation, and governed secrets.
 The current proposal deliberately excludes implicit interpolation, word
 splitting, globbing, executable search, and general `eval`. See the
-[Canticle architecture](../docs/architecture/canticle.md) and
+[Canticle architecture](../specs/languages/canticle.md) and
 [ADR 0010](../docs/adr/0010-canticle-secure-semantic-command-language.md).
 
 ## Compatibility objective
@@ -1010,7 +1010,7 @@ native proofs load inspected segments, not `.re` files.
 declarative desired state, content-addressed storage, explicit capability
 review, atomic activation, and rollback. Human and AI clients will review the
 same transaction plan. See
-[package-management.md](../docs/architecture/package-management.md).
+[package-management.md](../specs/system/package-management.md).
 
 ## Eidolon and Ny
 
@@ -1028,7 +1028,7 @@ deliberately gated on fixed-width bytes, real byte I/O, pointers, structured
 errors, interpreted/native agreement, and a complete project runtime. See
 [ADR 0016](../docs/adr/0016-adopt-ny-as-anomalous-implementation-language.md),
 [ADR 0017](../docs/adr/0017-eidolon-lossless-framebuffer-traces.md), and the
-[Ny feature ledger](../eidolon/docs/ny-feature-ledger.md). Existing verified Rust
+[Ny feature ledger](../specs/formats/codecs/framebuffer-trace/eidolon/ny-feature-ledger.md). Existing verified Rust
 boot and kernel code remains authoritative until qualified replacements meet
 the migration gates. The language designation does not qualify Ny for a
 privileged boundary or establish an Anomalous application runtime.
@@ -1052,7 +1052,7 @@ any surface — code, configuration, permissions, dependencies, or runtime state
 — through one machine-readable finding model. It runs standalone today: the
 `archon` command takes paths, picks a rule set by target kind (generic rules
 plus a first Matrix-specific set), and prints findings and a machine-readable
-report line. Its unit-by-unit plan is [archon/roadmap.md](../archon/roadmap.md).
+report line. Its unit-by-unit plan is [grimoire/matrix/roadmap.md](../grimoire/matrix/roadmap.md).
 Archon introduces a new platform-level abstraction, so operating-system
 integration is gated on an accepted decision record and does not begin here.
 

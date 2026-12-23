@@ -31,7 +31,7 @@ sections below record the completed qualification.
 This is the bounded independent Rust client supporting Antimatter's native
 runtime direction. It is not the complete Antimatter/Electron application, an
 ELF durable comparison, a general filesystem or a stable storage ABI. The
-[filesystem architecture](../../docs/architecture/filesystem.md) remains the
+[filesystem architecture](../../specs/system/filesystem.md) remains the
 larger direction; the five-sector extent and 31-byte text capacity are proof
 limits, never native naming/path/depth limits.
 

@@ -15,7 +15,7 @@ switching or continued timer delivery when only one runnable task remains.
 The native rite prefixes are implemented experimental contracts, not a stable
 application ABI. Reliquary remains a proposed executable/package design, and no
 runtime Linux ELF loader or foreign syscall personality is implemented. The
-[execution-readiness audit](../architecture/execution-readiness.md) records
+[execution-readiness audit](../../specs/system/execution-readiness.md) records
 these distinctions and the remaining prerequisites. This increment must not
 make a foreign executable format or syscall table part of the kernel.
 

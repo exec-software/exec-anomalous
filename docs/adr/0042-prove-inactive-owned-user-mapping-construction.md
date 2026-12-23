@@ -185,7 +185,7 @@ withdrawal, TLB, and recovery behavior.
 
 General launch, multiple executable task bounds, user-copy, FPU/TLS, Reliquary,
 and Linux execution remain separate gates in the
-[readiness audit](../architecture/execution-readiness.md). This increment selects
+[readiness audit](../../specs/system/execution-readiness.md). This increment selects
 no permanent high-half layout or foreign ABI and does not remove the live mapper's
 low-branch restriction.
 

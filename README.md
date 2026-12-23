@@ -77,7 +77,7 @@ General application support, a production filesystem, authentication,
 networking, package management, and broad foreign compatibility remain research
 goals. Ny is the official language direction; verified Rust and assembly remain
 authoritative until separately qualified replacements meet the migration gates. The [current-state notebook](notebook/Overview/Current%20State.md)
-and [execution-readiness gates](docs/architecture/execution-readiness.md)
+and [execution-readiness gates](specs/system/execution-readiness.md)
 distinguish implemented mechanisms from proposals. Dated test results describe
 the recorded checkpoint; they are not a claim that this public export was
 rebuilt on every supported host.
@@ -134,13 +134,13 @@ checks; these do not claim guest boot, full-matrix, or SDK qualification.
 
 | Topic | Start here |
 | --- | --- |
-| Design direction | [Vision](VISION.md), [architecture overview](docs/architecture/overview.md) |
-| Kernel and execution | [Kernel](docs/architecture/kernel.md), [execution readiness](docs/architecture/execution-readiness.md) |
+| Design direction | [Vision](VISION.md), [architecture overview](specs/system/overview.md) |
+| Kernel and execution | [Kernel](specs/system/kernel.md), [execution readiness](specs/system/execution-readiness.md) |
 | Security boundaries | [Threat model](docs/threat-model.md), [security policy](SECURITY.md) |
 | Accepted and proposed decisions | [Architecture decisions](docs/adr/README.md) |
 | Technical research and measurements | [Notebook guide](notebook/README.md), [notebook index](notebook/Index.md) |
 | Terms | [Nomenclature](docs/nomenclature.md) |
-| Language experiments | [Optional runtime](docs/optional-runtime.md), [Eidolon](eidolon/README.md), [Oculus](oculus/README.md), [Archon](archon/README.md) |
+| Language experiments | [Optional runtime](docs/optional-runtime.md), [Eidolon](eidolon/README.md), [Oculus](oculus/README.md), [Archon](grimoire/matrix/README.md) |
 
 Project terms have defined technical meanings: a **vessel** is an isolated
 service or execution owner, a **sigil** represents scoped authority, and a

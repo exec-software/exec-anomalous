@@ -1,7 +1,7 @@
 # Repository guidance for coding agents
 
 Anomalous is pre-alpha operating-system research for people and machines. Read
-`VISION.md`, `docs/architecture`, accepted records in `docs/adr`, and
+`VISION.md`, `specs/`, accepted records in `docs/adr`, and
 `notebook/Overview/Current State.md` before an architectural change.
 
 ## Non-negotiable project decisions
@@ -19,13 +19,22 @@ Anomalous is pre-alpha operating-system research for people and machines. Read
 - Neumorphic visual work must also meet accessibility and nonvisual-state needs.
 - Broad compatibility, security, and performance claims require measured proof.
 - Keep working observations, experiments, and open questions in `notebook/`;
-  keep normative architecture and accepted decisions in `docs/`.
+  keep normative specifications and architecture in `specs/`, and accepted
+  decisions in `docs/adr`.
 
 ## Version control
 
 Commit and push small, tested checkpoints regularly. Do not accumulate multiple
 completed development slices in an uncommitted working tree. Preserve unrelated
 work and keep each checkpoint reviewable.
+
+Extracted codices follow the gigarepo layout (ADR 0172): they are git
+submodules under category folders such as `grimoire/`. Clone with
+`git clone --recurse-submodules`, or run `git submodule update --init
+--recursive` after checkout; `make archon-smoke` and `make archon-check`
+require `grimoire/matrix` to be initialized. Never edit a submodule's content
+from the Anomalous repository — commit and push in the submodule first, then
+update the pinned gitlink here.
 
 ## Validation
 
