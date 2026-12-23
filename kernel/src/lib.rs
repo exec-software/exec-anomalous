@@ -42,6 +42,7 @@ mod application_channel;
 mod arch;
 mod boot_omen;
 mod circle;
+mod connect;
 mod console;
 #[cfg(feature = "desktop_dev")]
 mod desktop_dev;

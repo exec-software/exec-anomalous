@@ -19,7 +19,7 @@ use core::mem::size_of;
 #[cfg(any(test, feature = "input_wait_test"))]
 use core::num::NonZeroU64;
 
-use crate::act::{act_authority, act_entry, act_ledger, consequence, verdict};
+use crate::act::{act_authority, act_entry, act_ledger, verdict};
 use crate::identity::task_identity;
 #[cfg(any(test, feature = "input_wait_test"))]
 use crate::session_input::{

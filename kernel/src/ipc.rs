@@ -11,6 +11,7 @@ use core::ptr;
 use core::sync::atomic::{Ordering, compiler_fence};
 
 use crate::circle::{circle_child_kind, circle_error, circle_table};
+use crate::connect::{bond_table, carriage, flow};
 use crate::identity::{endpoint_id, fixture_principal_id, next_generation, task_identity};
 use crate::sigil::{control_sigil_table, sigil_error, sigil_reference, sigil_rights};
 use crate::task::{synthetic_origin_metadata, task_error, task_snapshot, task_state, task_table};
@@ -85,6 +86,13 @@ pub(crate) enum ipc_error {
 pub(crate) enum ipc_authorized_error {
     sigil(sigil_error),
     ipc(ipc_error),
+    /// The third link refused: no bond carries this value between these two endpoints.
+    ///
+    /// Separate from `sigil` because they are different refusals and collapsing them would lose
+    /// the distinction the design turns on. A sigil refusal says the sender may not reach that
+    /// endpoint at all. This says the sender may reach it and *this value* may not cross —
+    /// which is the question neither vendor could have answered.
+    unbonded(carriage),
 }
 
 /// Attribution copied from a fresh kernel task-table lookup.
@@ -612,18 +620,36 @@ impl<const endpoint_capacity: usize, const queue_capacity: usize>
 
     /// Authorize and enqueue as one serialized kernel operation. There is no
     /// crate-visible unguarded send surface.
+    /// Send one value across a bond the person agreed to.
+    ///
+    /// Two independent questions, asked in order, and deliberately not merged:
+    ///
+    /// - The sigil answers *may this sender reach that endpoint*. Authority the sender holds.
+    /// - The bond answers *may this value cross from here to there*. An agreement neither
+    ///   vendor could have made, because neither knows the other exists.
+    ///
+    /// A sender holding every right in the system still carries nothing without a bond, and a
+    /// bond carries nothing for a sender that was never authorized. Both, or neither is a
+    /// boundary. See `connect` and ADR 0175.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn send_authorized(
         &mut self,
         tasks: &task_table,
         sigils: &control_sigil_table,
+        bonds: &bond_table,
         sender: task_identity,
         reference: sigil_reference,
         endpoint: endpoint_id,
+        crossing: flow,
         payload: ipc_payload,
     ) -> Result<u64, ipc_authorized_error> {
         sigils
             .authorize_endpoint(tasks, sender, reference, endpoint, sigil_rights::send)
             .map_err(ipc_authorized_error::sigil)?;
+        let carried = bonds.may_carry(crossing, endpoint);
+        if !carried.allowed {
+            return Err(ipc_authorized_error::unbonded(carried));
+        }
         self.send(tasks, sender, endpoint, payload)
             .map_err(ipc_authorized_error::ipc)
     }
@@ -859,6 +885,32 @@ mod tests {
                 ),
             )
             .expect("task")
+    }
+
+    /// A bond that carries anything, so a test about sigil authority stays a test about sigil
+    /// authority.
+    ///
+    /// The third link and the sigil answer different questions, and a fixture that conflated
+    /// them would make every one of these tests fail for the wrong reason. Where a test is about
+    /// the bond itself, it builds its own.
+    fn open_bond(endpoint: endpoint_id) -> (bond_table, flow) {
+        use crate::act::actor;
+        use crate::connect::label;
+
+        let mut bonds = bond_table::new();
+        let origin = endpoint_id::try_from_parts(endpoint.slot() + 1, endpoint.generation_value())
+            .expect("nonzero generation");
+        let bond = bonds
+            .bind(actor::host, origin, endpoint, u64::MAX)
+            .expect("an attended binder and spare capacity");
+        (
+            bonds,
+            flow {
+                bond,
+                origin,
+                value: label::plain(origin),
+            },
+        )
     }
 
     fn payload(bytes: &[u8]) -> ipc_payload {
@@ -1664,14 +1716,17 @@ mod tests {
 
         let before_direction = ipc.endpoints[endpoint.slot()];
         let sigil_before = sigils.accounting();
+        let (bonds, crossing) = open_bond(endpoint);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 sender_receive_only,
                 endpoint,
-                payload(b"denied")
+                crossing,
+                payload(b"denied"),
             ),
             Err(ipc_authorized_error::sigil(
                 sigil_error::insufficient_rights
@@ -1682,39 +1737,48 @@ mod tests {
 
         let wrong_endpoint =
             endpoint_id::try_from_parts(endpoint.slot(), 2).expect("wrong endpoint");
+        let (bonds, crossing) = open_bond(wrong_endpoint);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 root,
                 wrong_endpoint,
-                payload(b"denied")
+                crossing,
+                payload(b"denied"),
             ),
             Err(ipc_authorized_error::sigil(sigil_error::endpoint_mismatch))
         );
         assert_eq!(ipc.endpoints[endpoint.slot()], before_direction);
+        let (bonds, crossing) = open_bond(endpoint);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 copied_outsider_reference,
                 endpoint,
-                payload(b"denied")
+                crossing,
+                payload(b"denied"),
             ),
             Err(ipc_authorized_error::sigil(sigil_error::stale_reference))
         );
         assert_eq!(ipc.endpoints[endpoint.slot()], before_direction);
 
+        let (bonds, crossing) = open_bond(endpoint);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 root,
                 endpoint,
-                payload(b"accepted")
+                crossing,
+                payload(b"accepted"),
             ),
             Ok(0)
         );
@@ -1768,6 +1832,109 @@ mod tests {
         assert_eq!(message.payload().as_bytes(), b"accepted");
     }
 
+    /// A sender holding every right still carries nothing without a bond.
+    ///
+    /// The seam, not the unit. This drives the same `send_authorized` every caller uses, with a
+    /// sigil that authorizes the endpoint completely — so the only thing that can refuse it is
+    /// the third link, and if it does not, nothing is asking it.
+    #[test]
+    fn full_authority_carries_nothing_the_person_did_not_bond() {
+        use crate::act::actor;
+        use crate::connect::{bond_table, flow, label};
+
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let receiver = add_task(
+            &mut circles,
+            &mut tasks,
+            30,
+            synthetic_origin_metadata::receiver_role_fixture,
+        );
+        let sender = add_task(
+            &mut circles,
+            &mut tasks,
+            10,
+            synthetic_origin_metadata::human_role_fixture,
+        );
+        let mut ipc = control_ipc_table::new();
+        let endpoint = ipc
+            .create_endpoint(&mut circles, &tasks, receiver)
+            .expect("endpoint");
+        let mut sigils = control_sigil_table::new();
+        let root = sigils
+            .issue_root(&mut circles, &tasks, sender, endpoint, all_rights())
+            .expect("root");
+        tasks.start(sender).expect("start sender");
+
+        let origin = endpoint_id::try_from_parts(endpoint.slot() + 1, endpoint.generation_value())
+            .expect("nonzero generation");
+        let empty = bond_table::new();
+        let unbonded = flow {
+            // A reference that was never issued by this table.
+            bond: crate::identity::bond_id::try_from_parts(0, 1).expect("nonzero"),
+            origin,
+            value: label::plain(origin),
+        };
+        let refusal = ipc.send_authorized(
+            &tasks,
+            &sigils,
+            &empty,
+            sender,
+            root,
+            endpoint,
+            unbonded,
+            payload(b"unbonded"),
+        );
+        assert!(
+            matches!(refusal, Err(ipc_authorized_error::unbonded(_))),
+            "every right in the system was conferred, so only the third link can refuse this"
+        );
+
+        // The same send, under a bond that was asked for and permits what this value carries.
+        let mut bonds = bond_table::new();
+        let bond = bonds
+            .bind(actor::person, origin, endpoint, 0b11)
+            .expect("bound");
+        assert!(
+            ipc.send_authorized(
+                &tasks,
+                &sigils,
+                &bonds,
+                sender,
+                root,
+                endpoint,
+                flow {
+                    bond,
+                    origin,
+                    value: label::tagged(origin, 0b01),
+                },
+                payload(b"bonded"),
+            )
+            .is_ok(),
+            "a value within what the person bonded must cross"
+        );
+
+        // And a value carrying something the person never agreed to does not.
+        let overreach = ipc.send_authorized(
+            &tasks,
+            &sigils,
+            &bonds,
+            sender,
+            root,
+            endpoint,
+            flow {
+                bond,
+                origin,
+                value: label::tagged(origin, 0b100),
+            },
+            payload(b"overreach"),
+        );
+        assert!(
+            matches!(overreach, Err(ipc_authorized_error::unbonded(_))),
+            "connected and may-carry-anything are different permissions"
+        );
+    }
+
     #[test]
     fn composite_receive_preflight_and_revocation_preserve_queue_on_error() {
         let mut circles = circle_table::new();
@@ -1818,8 +1985,18 @@ mod tests {
                 sigil_rights::receive,
             )
             .expect("revoked receiver binding");
-        ipc.send_authorized(&tasks, &sigils, sender, root, endpoint, payload(b"message"))
-            .expect("send");
+        let (bonds, crossing) = open_bond(endpoint);
+        ipc.send_authorized(
+            &tasks,
+            &sigils,
+            &bonds,
+            sender,
+            root,
+            endpoint,
+            crossing,
+            payload(b"message"),
+        )
+        .expect("send");
         assert_eq!(
             sigils.revoke_lineage(&tasks, sender, revoked_root, endpoint),
             Ok(crate::sigil::sigil_revocation::revoked { bindings: 2 })
@@ -1907,26 +2084,32 @@ mod tests {
         tasks.start(sender).expect("start sender");
         let before = ipc.endpoints[replacement.slot()];
 
+        let (bonds, crossing) = open_bond(replacement);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 old_sigil,
                 replacement,
-                payload(b"denied")
+                crossing,
+                payload(b"denied"),
             ),
             Err(ipc_authorized_error::sigil(sigil_error::endpoint_mismatch))
         );
         assert_eq!(ipc.endpoints[replacement.slot()], before);
+        let (bonds, crossing) = open_bond(old_endpoint);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 old_sigil,
                 old_endpoint,
-                payload(b"denied")
+                crossing,
+                payload(b"denied"),
             ),
             Err(ipc_authorized_error::ipc(ipc_error::stale_endpoint))
         );
@@ -1969,14 +2152,17 @@ mod tests {
         assert_eq!(sender_reference, receiver_reference);
 
         tasks.start(sender).expect("start sender");
+        let (bonds, crossing) = open_bond(endpoint);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 receiver_reference,
                 endpoint,
-                payload(b"local")
+                crossing,
+                payload(b"local"),
             ),
             Ok(0),
             "bits name the sender's independently installed local binding"

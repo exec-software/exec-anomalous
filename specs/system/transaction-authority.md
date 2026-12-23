@@ -1,6 +1,6 @@
 # Transaction authority: the five links
 
-- Status: Proposed; link 5 has a bounded kernel implementation, links 1-4 are unimplemented
+- Status: Proposed; links 3 and 5 have bounded kernel implementations, links 1, 2 and 4 are unimplemented
 - Date: 2026-12-23
 - Decision: [ADR 0175](../../docs/adr/0175-enforce-authority-at-every-link-of-a-transaction.md)
 - Prototype: Antimatter's `lambda/sdk/permission.ts` and `lambda/core/policy.ts`
@@ -112,7 +112,43 @@ succeeded, and that must have been written down before anyone knew to look for i
 
 ## What exists
 
-**Link 5 only**, in `kernel/src/act.rs`, asked from `rite::validate_call` — the single admission
+### Link 3, in `kernel/src/connect.rs`
+
+A **bond** is a kernel-owned record that a value carrying *these* classifications may cross from
+*this* endpoint to *that* one. Not "these two programs may talk": the authorization names what may
+cross, because "connected" and "may carry anything" are different permissions, and conflating them
+is how a reasonable connection becomes an exfiltration path.
+
+Default-deny. A bond permits nothing it was not asked to permit, and two endpoints with no bond
+between them carry nothing at all.
+
+Asked from `ipc::send_authorized`, the authorized send path, alongside but separately from the
+sigil check. The sigil answers *may this sender reach that endpoint* — authority the sender holds.
+The bond answers *may this value cross from here to there* — an agreement neither vendor could
+have made. A sender holding every right in the system still carries nothing without a bond, and a
+bond carries nothing for a sender that was never authorized. The two refusals are distinct values,
+because collapsing them would lose the distinction the design turns on.
+
+Re-asked on every carriage, not only when the bond is made. A bond is a standing permission and
+the value crossing it is different every time; a check performed once, at the moment two things
+were connected, authorizes everything that follows forever — which is the admission-time check
+this design exists to replace.
+
+Tags are an opaque host-assigned bitset. The kernel stores bits and has no idea what any of them
+means, deliberately: a kernel that knew `personal` from `telemetry` would be holding policy.
+
+Bonds are directional, bound to exact endpoint incarnations rather than slots, and revocable —
+with revocation taking effect on the next carriage and doing nothing about what already arrived,
+which is the limit of what revocation can mean and is said rather than implied.
+
+Making a bond requires an attended actor. Establishing a flow between two vendors is not an
+arrangement change; it is the creation of a path that did not exist, and it cannot be undone by
+noticing afterwards once something has crossed. That is the fifth link's rule applied to the third
+link's act, not a second policy invented beside it.
+
+### Link 5, in `kernel/src/act.rs`
+
+`kernel/src/act.rs`, asked from `rite::validate_call` — the single admission
 point every vessel rite passes through. A grant carries the actor it was made to and what it says
 each of its rights costs; admission asks the attendance question after the rights check and
 separately from it, and a refusal is `rite_status::denied`.
@@ -160,10 +196,20 @@ decision and does not exist.
 
 ## What this is not
 
-Links 1 through 4 are unimplemented, and link 3 — the one this design exists for — is the one with
-no code at all. The kernel has `sigil`, task-local authority bindings with
-send/receive/delegate/revoke rights, a kernel-only record and lineage, which is the mechanism link
-3 would be built on and is not itself any of the five links.
+Links 1, 2 and 4 are unimplemented. `expose` and `emit` have no code, so what a program offers is
+still bounded only by its grant, and nothing asks whether a value may leave the program that holds
+it. `use` has no code, so a label constrains where a value may go and not what may be done with it
+once it arrives.
+
+**Nothing produces labels yet.** Link 3 enforces what a label says, and every label in the system
+today is written by the caller that is also asking to send. A value's classification becoming a
+fact about the value — rather than a claim by whoever is moving it — needs links 1 and 2, and
+until then the chain is enforced at one joint and asserted at the others.
+
+The kernel's `sigil` remains what it was: task-local authority bindings with
+send/receive/delegate/revoke rights, a kernel-only record and lineage. It answers whether a holder
+may reach an endpoint, which is a different question from any of the five, and link 3 is asked
+beside it rather than through it.
 
 It does not place policy in the kernel. The kernel enforces; what the policy *says* is decided
 above it, as [ADR 0040](../../docs/adr/0040-separate-entity-identity-authentication-and-authority.md)
