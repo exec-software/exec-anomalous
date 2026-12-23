@@ -1,6 +1,6 @@
 # Transaction authority: the five links
 
-- Status: Proposed; links 3 and 5 have bounded kernel implementations, links 1, 2 and 4 are unimplemented
+- Status: Proposed; links 2, 3 and 5 have bounded kernel implementations, links 1 and 4 are unimplemented
 - Date: 2026-12-23
 - Decision: [ADR 0175](../../docs/adr/0175-enforce-authority-at-every-link-of-a-transaction.md)
 - Prototype: Antimatter's `lambda/sdk/permission.ts` and `lambda/core/policy.ts`
@@ -112,6 +112,30 @@ succeeded, and that must have been written down before anyone knew to look for i
 
 ## What exists
 
+### Link 2, in `kernel/src/connect.rs`
+
+An **export port** is a hole in a program's side, and the port table is the register of them. Two
+questions live there, usually confused with each other:
+
+- **May anything leave at all.** A port can be shut, and a shut port emits nothing however well
+  bonded its far end is. This is the program's own boundary — the thing a process used to be.
+- **As what.** A port declares the classification of everything leaving through it, once, where a
+  person can read it. Every value it emits carries exactly that.
+
+The second is why this link has to exist for the third to mean anything. **A label has no public
+constructor.** Its fields are private and the only way to one is `port_table::emit`, so a sender
+cannot write its own — enforced by the compiler, not by convention. If it could, link 3 would be
+enforcing the sender's opinion of itself: an access check that asks the applicant to fill in their
+own clearance.
+
+So a classification is a fact about where a value came from rather than a claim by whoever is
+carrying it. A program that wants its values classified differently has to change the
+*declaration*, where a person can read it, instead of the value, where nobody can.
+
+Shutting a port and revoking a bond are different withdrawals and both are needed. Shutting stops
+the value leaving its program at all; revoking stops it reaching one destination. A program
+withdrawing a capability wants the first; a person withdrawing an agreement wants the second.
+
 ### Link 3, in `kernel/src/connect.rs`
 
 A **bond** is a kernel-owned record that a value carrying *these* classifications may cross from
@@ -196,15 +220,15 @@ decision and does not exist.
 
 ## What this is not
 
-Links 1, 2 and 4 are unimplemented. `expose` and `emit` have no code, so what a program offers is
-still bounded only by its grant, and nothing asks whether a value may leave the program that holds
-it. `use` has no code, so a label constrains where a value may go and not what may be done with it
-once it arrives.
+Links 1 and 4 are unimplemented. `expose` has no code, so **nothing checks a declaration against
+what the program is entitled to offer**: a port may declare whatever classification it likes, and
+a program that under-declares — calling personal data unclassified — is not caught. That is the
+remaining hole in the chain, and it is link 1's, not link 2's. `use` has no code, so a label
+constrains where a value may go and not what may be done with it once it arrives.
 
-**Nothing produces labels yet.** Link 3 enforces what a label says, and every label in the system
-today is written by the caller that is also asking to send. A value's classification becoming a
-fact about the value — rather than a claim by whoever is moving it — needs links 1 and 2, and
-until then the chain is enforced at one joint and asserted at the others.
+Values are classified at their ports rather than by their senders, which is the property link 3
+needed. What is not yet true is that the declaration itself is checked, so the chain is enforced
+at three joints and trusted at one.
 
 The kernel's `sigil` remains what it was: task-local authority bindings with
 send/receive/delegate/revoke rights, a kernel-only record and lineage. It answers whether a holder

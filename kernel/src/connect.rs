@@ -47,7 +47,7 @@
 //! rule applied to the third link's act rather than a second policy invented here.
 
 use crate::act::actor;
-use crate::identity::{bond_id, endpoint_id, next_generation};
+use crate::identity::{bond_id, endpoint_id, next_generation, port_id};
 
 /// How many live bonds the kernel holds. Fixed, like every other kernel table.
 pub(crate) const bond_capacity: usize = 8;
@@ -57,21 +57,169 @@ pub(crate) const bond_capacity: usize = 8;
 /// `tags` is an opaque host-assigned bitset; the kernel never interprets a bit. `origin` is the
 /// endpoint it came from, so a chain can be reconstructed after the fact — which is the question
 /// asked after an incident and cannot be answered retrospectively if nobody recorded it.
+/// ## Nobody outside this module can make one
+///
+/// The fields are private and there is no public constructor, which is the whole difference
+/// between a classification and a claim. If the sender could build its own label it would be
+/// asserting what its value is, and link 3 would be enforcing the sender's opinion of itself —
+/// an access check that asks the applicant to fill in their own clearance.
+///
+/// A label is produced by [`port_table::emit`], from what the port *declares* it emits. The
+/// program says what leaves through its ports once, where a person can read it; it does not get
+/// to say something different per value, later, when it is the one asking to send.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct label {
-    pub(crate) tags: u64,
-    pub(crate) origin: endpoint_id,
+    tags: u64,
+    origin: endpoint_id,
 }
 
 impl label {
-    /// A value carrying no classification. Still subject to its bond: "unclassified" is a
-    /// statement about the value, not a permission to go anywhere.
-    pub(crate) const fn plain(origin: endpoint_id) -> Self {
-        Self { tags: 0, origin }
+    pub(crate) const fn tags(self) -> u64 {
+        self.tags
     }
 
-    pub(crate) const fn tagged(origin: endpoint_id, tags: u64) -> Self {
+    pub(crate) const fn origin(self) -> endpoint_id {
+        self.origin
+    }
+
+    /// Module-private, and deliberately. See the type's note: the only way to a label from
+    /// outside is through a port that declared what it emits.
+    const fn new(origin: endpoint_id, tags: u64) -> Self {
         Self { tags, origin }
+    }
+}
+
+/// How many export ports the kernel holds.
+pub(crate) const port_capacity: usize = 8;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum port_error {
+    no_capacity,
+    generation_exhausted,
+    /// The reference names no live port, or one from a previous generation.
+    no_such_port,
+    /// The port is shut: nothing may leave through it at present.
+    shut,
+}
+
+#[derive(Clone, Copy)]
+struct port_slot {
+    active: bool,
+    open: bool,
+    generation: u64,
+    endpoint_slot: usize,
+    endpoint_generation: u64,
+    emits: u64,
+}
+
+impl port_slot {
+    const fn empty() -> Self {
+        Self {
+            active: false,
+            open: false,
+            generation: 0,
+            endpoint_slot: 0,
+            endpoint_generation: 0,
+            emits: 0,
+        }
+    }
+}
+
+/// The second link: may this leave the program that holds it, and as what?
+///
+/// An export port is a hole in a program's side, and this is the register of them. Two questions
+/// live here, and they are usually confused with each other:
+///
+/// - **May anything leave at all.** A port can be shut, and a shut port emits nothing however
+///   well bonded its far end is. This is the program's own boundary, which is the thing a
+///   process used to be.
+/// - **As what.** A port declares the classification of everything that leaves through it, once,
+///   where a person can read it — and every value it emits carries exactly that.
+///
+/// The second is why this link has to exist for the third to mean anything. Link 3 enforces what
+/// a label says; if the sender wrote the label, link 3 enforces the sender's opinion of itself.
+/// Declaring it at the port moves the claim to where it can be read in advance and checked
+/// against what the program is for, instead of arriving attached to the value that wants out.
+pub(crate) struct port_table {
+    slots: [port_slot; port_capacity],
+}
+
+impl port_table {
+    pub(crate) const fn new() -> Self {
+        Self {
+            slots: [port_slot::empty(); port_capacity],
+        }
+    }
+
+    /// Declare a port, and what everything leaving through it carries.
+    pub(crate) fn declare(
+        &mut self,
+        endpoint: endpoint_id,
+        emits: u64,
+    ) -> Result<port_id, port_error> {
+        let slot = self
+            .slots
+            .iter()
+            .position(|held| !held.active)
+            .ok_or(port_error::no_capacity)?;
+        let generation =
+            next_generation(self.slots[slot].generation).ok_or(port_error::generation_exhausted)?;
+        self.slots[slot] = port_slot {
+            active: true,
+            open: true,
+            generation: generation.get(),
+            endpoint_slot: endpoint.slot(),
+            endpoint_generation: endpoint.generation_value(),
+            emits,
+        };
+        Ok(port_id::from_parts(slot, generation))
+    }
+
+    /// Shut a port. Nothing leaves through it until it is opened again.
+    ///
+    /// Distinct from revoking a bond, and both are needed: shutting the port stops the value
+    /// leaving its program at all, while revoking the bond stops it reaching one particular
+    /// destination. A program withdrawing a capability wants the first; a person withdrawing an
+    /// agreement wants the second.
+    pub(crate) fn shut(&mut self, port: port_id) -> Result<(), port_error> {
+        let slot = self.live_slot(port)?;
+        self.slots[slot].open = false;
+        Ok(())
+    }
+
+    pub(crate) fn open(&mut self, port: port_id) -> Result<(), port_error> {
+        let slot = self.live_slot(port)?;
+        self.slots[slot].open = true;
+        Ok(())
+    }
+
+    /// The second link, asked — and the only way a label comes into existence.
+    ///
+    /// The caller names a port and receives what that port declares. It cannot name the
+    /// classification, which is the point: a value's classification is a fact about where it came
+    /// from, not a statement by whoever is carrying it.
+    pub(crate) fn emit(&self, port: port_id) -> Result<label, port_error> {
+        let slot = self.live_slot(port)?;
+        let held = &self.slots[slot];
+        if !held.open {
+            return Err(port_error::shut);
+        }
+        let origin = endpoint_id::try_from_parts(held.endpoint_slot, held.endpoint_generation)
+            .ok_or(port_error::no_such_port)?;
+        Ok(label::new(origin, held.emits))
+    }
+
+    pub(crate) fn live(&self) -> usize {
+        self.slots.iter().filter(|held| held.active).count()
+    }
+
+    fn live_slot(&self, port: port_id) -> Result<usize, port_error> {
+        let slot = port.slot();
+        let held = self.slots.get(slot).ok_or(port_error::no_such_port)?;
+        if !held.active || held.generation != port.generation_value() {
+            return Err(port_error::no_such_port);
+        }
+        Ok(slot)
     }
 }
 
@@ -276,6 +424,116 @@ mod tests {
     }
 
     #[test]
+    fn a_value_carries_what_its_port_declared_and_not_what_a_sender_says() {
+        let mut ports = port_table::new();
+        let home = endpoint(4, 9);
+        let port = ports.declare(home, 0b1010).expect("declared");
+        let value = ports.emit(port).expect("an open port emits");
+        assert_eq!(
+            value.tags(),
+            0b1010,
+            "the classification is a fact about where the value came from"
+        );
+        assert_eq!(value.origin(), home);
+        assert_eq!(
+            ports.emit(port).expect("again"),
+            value,
+            "a port emits the same classification every time, or it is not a declaration"
+        );
+    }
+
+    #[test]
+    fn a_shut_port_emits_nothing_however_well_bonded_its_far_end_is() {
+        let mut ports = port_table::new();
+        let home = endpoint(0, 1);
+        let port = ports.declare(home, 0).expect("declared");
+        assert!(ports.emit(port).is_ok());
+
+        ports.shut(port).expect("shut");
+        assert_eq!(
+            ports.emit(port),
+            Err(port_error::shut),
+            "a program's own boundary is the thing a process used to be, and it has to hold \
+             before any question about destinations is reached"
+        );
+
+        ports.open(port).expect("opened");
+        assert!(ports.emit(port).is_ok(), "a shut port can be opened again");
+    }
+
+    #[test]
+    fn shutting_a_port_and_revoking_a_bond_are_different_withdrawals() {
+        let mut ports = port_table::new();
+        let mut bonds = bond_table::new();
+        let from = endpoint(0, 1);
+        let to = endpoint(1, 1);
+        let port = ports.declare(from, 0).expect("declared");
+        let bond = bonds.bind(watched(), from, to, 0).expect("bound");
+        let value = ports.emit(port).expect("emitted");
+
+        // The bond is withdrawn: this value may not reach *that* destination.
+        bonds.revoke(bond).expect("revoked");
+        assert!(
+            !bonds
+                .may_carry(
+                    flow {
+                        bond,
+                        origin: from,
+                        value
+                    },
+                    to
+                )
+                .allowed
+        );
+        assert!(
+            ports.emit(port).is_ok(),
+            "the program may still emit; it is the agreement about one destination that went"
+        );
+
+        // The port is shut: nothing leaves the program at all.
+        ports.shut(port).expect("shut");
+        assert_eq!(ports.emit(port), Err(port_error::shut));
+    }
+
+    #[test]
+    fn a_reused_port_slot_does_not_inherit_the_declaration_it_replaced() {
+        let mut ports = port_table::new();
+        let home = endpoint(2, 3);
+        let first = ports.declare(home, u64::MAX).expect("declared");
+        ports.shut(first).expect("shut");
+        // Shutting does not free the slot; the declaration is still live and still shut.
+        assert_eq!(ports.live(), 1);
+        assert_eq!(ports.emit(first), Err(port_error::shut));
+
+        let second = ports.declare(home, 0).expect("a second declaration");
+        assert_ne!(first.slot(), second.slot());
+        assert_eq!(
+            ports.emit(second).expect("emitted").tags(),
+            0,
+            "a new port carries its own declaration and nothing from any other"
+        );
+    }
+
+    #[test]
+    fn ports_are_a_fixed_resource_and_say_so_when_spent() {
+        let mut ports = port_table::new();
+        let home = endpoint(0, 1);
+        for index in 0..port_capacity {
+            ports
+                .declare(home, 0)
+                .unwrap_or_else(|_| panic!("port {index} within capacity"));
+        }
+        assert_eq!(ports.declare(home, 0), Err(port_error::no_capacity));
+    }
+
+    #[test]
+    fn a_reference_to_no_live_port_emits_nothing() {
+        let ports = port_table::new();
+        let absent = crate::identity::port_id::try_from_parts(0, 1).expect("nonzero");
+        assert_eq!(ports.emit(absent), Err(port_error::no_such_port));
+    }
+
+    #[test]
     fn two_endpoints_with_no_bond_carry_nothing() {
         let bonds = bond_table::new();
         let from = endpoint(0, 1);
@@ -286,7 +544,7 @@ mod tests {
             flow {
                 bond: absent,
                 origin: from,
-                value: label::plain(from),
+                value: label::new(from, 0),
             },
             to,
         );
@@ -312,7 +570,7 @@ mod tests {
                         flow {
                             bond,
                             origin: from,
-                            value: label::tagged(from, tags)
+                            value: label::new(from, tags)
                         },
                         to
                     )
@@ -325,7 +583,7 @@ mod tests {
                 flow {
                     bond,
                     origin: from,
-                    value: label::tagged(from, tags),
+                    value: label::new(from, tags),
                 },
                 to,
             );
@@ -348,7 +606,7 @@ mod tests {
                     flow {
                         bond,
                         origin: from,
-                        value: label::plain(from)
+                        value: label::new(from, 0)
                     },
                     to
                 )
@@ -360,7 +618,7 @@ mod tests {
                     flow {
                         bond,
                         origin: from,
-                        value: label::plain(from)
+                        value: label::new(from, 0)
                     },
                     elsewhere
                 )
@@ -373,7 +631,7 @@ mod tests {
                     flow {
                         bond,
                         origin: elsewhere,
-                        value: label::plain(elsewhere)
+                        value: label::new(elsewhere, 0)
                     },
                     to
                 )
@@ -385,7 +643,7 @@ mod tests {
                     flow {
                         bond,
                         origin: to,
-                        value: label::plain(to)
+                        value: label::new(to, 0)
                     },
                     from
                 )
@@ -422,7 +680,7 @@ mod tests {
                     flow {
                         bond,
                         origin: from,
-                        value: label::plain(from)
+                        value: label::new(from, 0)
                     },
                     to
                 )
@@ -436,7 +694,7 @@ mod tests {
                     flow {
                         bond,
                         origin: from,
-                        value: label::plain(from)
+                        value: label::new(from, 0)
                     },
                     to
                 )
@@ -467,7 +725,7 @@ mod tests {
                     flow {
                         bond: first,
                         origin: from,
-                        value: label::plain(from)
+                        value: label::new(from, 0)
                     },
                     to
                 )
@@ -480,7 +738,7 @@ mod tests {
                     flow {
                         bond: second,
                         origin: from,
-                        value: label::plain(from)
+                        value: label::new(from, 0)
                     },
                     to
                 )
@@ -512,7 +770,7 @@ mod tests {
                     flow {
                         bond,
                         origin: from,
-                        value: label::plain(from)
+                        value: label::new(from, 0)
                     },
                     reborn
                 )
