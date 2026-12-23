@@ -19,7 +19,7 @@ use core::mem::size_of;
 #[cfg(any(test, feature = "input_wait_test"))]
 use core::num::NonZeroU64;
 
-use crate::act::act_authority;
+use crate::act::{act_authority, act_entry, act_ledger, consequence, verdict};
 use crate::identity::task_identity;
 #[cfg(any(test, feature = "input_wait_test"))]
 use crate::session_input::{
@@ -305,6 +305,9 @@ pub(crate) struct rite_channel {
     grant: rite_grant,
     sequencer: rite_sequencer,
     state: rite_channel_state,
+    /// What this incarnation was allowed and refused, recently. See [`act_ledger`]: bounded,
+    /// per-incarnation, and honest about what it has forgotten.
+    ledger: act_ledger,
     #[cfg(any(test, feature = "input_wait_test"))]
     session_input_pending: Option<rite_session_input_pending>,
 }
@@ -330,6 +333,7 @@ impl rite_channel {
             grant,
             sequencer: rite_sequencer::new(),
             state: rite_channel_state::idle,
+            ledger: act_ledger::new(),
             #[cfg(any(test, feature = "input_wait_test"))]
             session_input_pending: None,
         })
@@ -373,7 +377,30 @@ impl rite_channel {
         }
 
         let sequence = self.sequencer.issue()?;
-        let status = validate_call(&call, tasks, caller, self.grant);
+        let validation = validate_call(&call, tasks, caller, self.grant);
+        let status = validation.status;
+
+        /*
+         * The decision, written down -- grants as well as refusals.
+         *
+         * A record of refusals describes the things that did not happen. After something goes
+         * wrong the useful question is what succeeded, and that has to have been written down
+         * before anybody knew to look for it.
+         *
+         * Only when the fifth link was actually reached. A call refused by an earlier check
+         * never got that far, and a ledger that implied otherwise would be answering a question
+         * nobody asked.
+         */
+        if let Some((right, answer)) = validation.act {
+            self.ledger.record(act_entry {
+                sequence,
+                operation: call.operation.raw(),
+                cost: self.grant.authority.cost_of(right),
+                who: self.grant.authority.who(),
+                allowed: answer.allowed,
+                because: answer.because,
+            });
+        }
 
         if status == rite_status::ok {
             self.state = rite_channel_state::admitted;
@@ -1038,80 +1065,103 @@ pub(crate) enum rite_decision<'a> {
 
 /// Validation order is fixed: header, operation, structural metadata, caller
 /// declaration, trusted grant and live incarnation, payload metadata, bounds.
+/// What validation decided, and whether the fifth link was reached on the way.
+///
+/// The verdict is carried out rather than recomputed by the caller so that enforcement and the
+/// record cannot drift apart: one call to [`act_authority::act`] decides both. `act` is `None`
+/// when an earlier check refused first, which keeps the ledger from claiming the attendance
+/// question was asked about a call that never got that far.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct rite_validation {
+    status: rite_status,
+    act: Option<(u64, verdict)>,
+}
+
+impl rite_validation {
+    const fn refused(status: rite_status) -> Self {
+        Self { status, act: None }
+    }
+}
+
 fn validate_call(
     call: &rite_call,
     tasks: &task_table,
     caller: task_identity,
     grant: rite_grant,
-) -> rite_status {
+) -> rite_validation {
     if call.header_size as usize != size_of::<rite_call>() || call.reserved != 0 {
-        return rite_status::bad_payload;
+        return rite_validation::refused(rite_status::bad_payload);
     }
 
     let Some(required_right) = call.operation.required_right() else {
-        return rite_status::bad_operation;
+        return rite_validation::refused(rite_status::bad_operation);
     };
 
     if !call.payload_kind.is_known() || call.rights_present & !rite_rights::known != 0 {
-        return rite_status::bad_payload;
+        return rite_validation::refused(rite_status::bad_payload);
     }
 
     if call.rights_present & required_right == 0 {
-        return rite_status::denied;
+        return rite_validation::refused(rite_status::denied);
     }
 
     if !grant.admits(caller, call.rights_present, required_right) || !task_is_running(tasks, caller)
     {
-        return rite_status::denied;
-    }
-
-    /*
-     * The fifth link (ADR 0175), asked after the rights check and separately from it.
-     *
-     * Holding the right is not the whole question. An operation can be entirely within a
-     * vessel's grant and still be one that should not happen with nobody watching, and the two
-     * questions are kept apart here so that neither can be mistaken for the other.
-     *
-     * Every grant made today is the host's, which is attended by definition, so this refuses
-     * nothing that was qualified before it existed. The verdict's reason is dropped at this
-     * boundary because `rite_status` is a fixed ABI value; carrying it out to a caller is the
-     * ledger's job and is not yet built.
-     */
-    if !grant.authority.act(required_right).allowed {
-        return rite_status::denied;
+        return rite_validation::refused(rite_status::denied);
     }
 
     if !payload_metadata_shape_is_valid(call.operation, call.payload_kind, call.payload_size) {
-        return rite_status::bad_payload;
+        return rite_validation::refused(rite_status::bad_payload);
     }
 
     let Some(_envelope_size) = u32::from(call.header_size).checked_add(call.payload_size) else {
-        return rite_status::limit_exceeded;
+        return rite_validation::refused(rite_status::limit_exceeded);
     };
     if call.payload_size > call.payload_limit
         || call.payload_size > operation_payload_cap(call.operation)
     {
-        return rite_status::limit_exceeded;
+        return rite_validation::refused(rite_status::limit_exceeded);
     }
     if call.operation == rite_operation::session_input_read
         && call.payload_limit != session_input_request_size
     {
-        return rite_status::bad_payload;
+        return rite_validation::refused(rite_status::bad_payload);
     }
     if matches!(
         call.operation,
         rite_operation::display_update | rite_operation::semantic_surface_submit
     ) && call.payload_limit != call.payload_size
     {
-        return rite_status::bad_payload;
+        return rite_validation::refused(rite_status::bad_payload);
     }
     if call.operation == rite_operation::semantic_surface_read
         && call.payload_limit != semantic_surface_request_size
     {
-        return rite_status::bad_payload;
+        return rite_validation::refused(rite_status::bad_payload);
     }
 
-    rite_status::ok
+    /*
+     * The fifth link (ADR 0175), asked last and separately from everything above it.
+     *
+     * Last on purpose, and not merely for tidiness. Everything before this says whether the
+     * call is well formed and whether the right was conferred; this says whether it should
+     * happen now, and the two must not be mistaken for each other. Asking it last also means a
+     * verdict reaching the ledger is always a decision about a call that was otherwise ready to
+     * proceed, rather than one that a payload check was about to refuse anyway.
+     *
+     * Every grant made today is the host's, which is attended by definition, so this refuses
+     * nothing that was qualified before it existed.
+     */
+    let answer = grant.authority.act(required_right);
+    let act = Some((required_right, answer));
+    rite_validation {
+        status: if answer.allowed {
+            rite_status::ok
+        } else {
+            rite_status::denied
+        },
+        act,
+    }
 }
 
 fn task_is_running(tasks: &task_table, identity: task_identity) -> bool {
@@ -1928,6 +1978,7 @@ mod tests {
                 .expect("valid grant"),
             sequencer: rite_sequencer::new(),
             state: rite_channel_state::idle,
+            ledger: act_ledger::new(),
             session_input_pending: None,
         };
         admitted(
@@ -1943,6 +1994,7 @@ mod tests {
                 .expect("valid grant"),
             sequencer: rite_sequencer::new(),
             state: rite_channel_state::idle,
+            ledger: act_ledger::new(),
             session_input_pending: None,
         };
         let decision = lone_channel
@@ -1953,6 +2005,103 @@ mod tests {
             rite_status::denied,
             "the right was conferred and the call is otherwise valid, so only the fifth link \
              can refuse this -- and if it does not, nothing is asking it"
+        );
+    }
+
+    /// The reason a rite was refused survives, even though `rite_status` cannot carry it.
+    ///
+    /// `denied` is one ABI value for every refusal, so without this a person debugging a refused
+    /// vessel has a number and nothing else. The ledger is where the sentence lives.
+    #[test]
+    fn a_refusal_leaves_a_readable_reason_behind_it() {
+        use crate::act::{act_authority, actor, classified_rights, consequence};
+
+        let (_circles, tasks, vessel) = running_fixture();
+        let alone = act_authority::try_new(
+            actor::agent { attended: false },
+            [consequence::outward as u8; classified_rights],
+        )
+        .expect("classified");
+        let mut channel = rite_channel {
+            grant: rite_grant::try_new_for(vessel, rite_rights::shell_minimum, alone)
+                .expect("valid grant"),
+            sequencer: rite_sequencer::new(),
+            state: rite_channel_state::idle,
+            ledger: act_ledger::new(),
+            session_input_pending: None,
+        };
+        let request = call(
+            rite_operation::console_write,
+            rite_payload_kind::utf8_text,
+            rite_rights::console_write,
+            1,
+        );
+
+        let decision = channel.assess(&tasks, vessel, request).expect("sequence");
+        assert_eq!(rejected(decision).status, rite_status::denied);
+
+        let refusal = channel
+            .ledger
+            .last_refusal()
+            .expect("a refused rite must leave a record of why");
+        assert_eq!(refusal.operation, rite_operation::console_write.raw());
+        assert_eq!(refusal.cost, Some(consequence::outward));
+        assert_eq!(refusal.who, actor::agent { attended: false });
+        assert!(!refusal.allowed);
+        assert!(
+            !refusal.because.is_empty(),
+            "a refusal nobody can read trains a caller to retry until something works"
+        );
+    }
+
+    /// Grants are recorded too, which is the half most easily left out.
+    #[test]
+    fn an_admitted_rite_is_written_down_as_well_as_a_refused_one() {
+        let (_circles, mut tasks, vessel) = running_fixture();
+        let mut channel =
+            rite_channel::try_new(vessel, rite_rights::shell_minimum).expect("channel");
+        let request = call(
+            rite_operation::console_write,
+            rite_payload_kind::utf8_text,
+            rite_rights::console_write,
+            1,
+        );
+
+        assert_eq!(channel.ledger.written(), 0);
+        admitted(channel.assess(&tasks, vessel, request).expect("sequence"))
+            .finish_ok(&mut tasks, |_, _| {})
+            .expect("admitted");
+        assert_eq!(
+            channel.ledger.written(),
+            1,
+            "after something goes wrong the useful question is what succeeded"
+        );
+        let held = channel.ledger.held().next().expect("one entry");
+        assert!(held.allowed);
+        assert_eq!(held.sequence, first_rite_sequence);
+    }
+
+    /// A call refused before the fifth link must not claim the question was asked.
+    #[test]
+    fn a_call_refused_earlier_records_no_attendance_decision() {
+        let (_circles, tasks, vessel) = running_fixture();
+        let mut channel =
+            rite_channel::try_new(vessel, rite_rights::shell_minimum).expect("channel");
+        // Display update is not in `shell_minimum`, so the rights check refuses it first.
+        let request = call(
+            rite_operation::display_update,
+            rite_payload_kind::structured_event,
+            rite_rights::display_update,
+            1,
+        );
+
+        let decision = channel.assess(&tasks, vessel, request).expect("sequence");
+        assert_eq!(rejected(decision).status, rite_status::denied);
+        assert_eq!(
+            channel.ledger.written(),
+            0,
+            "the attendance question was never reached, and a ledger that implied otherwise \
+             would be answering a question nobody asked"
         );
     }
 
@@ -1981,6 +2130,7 @@ mod tests {
             grant,
             sequencer: rite_sequencer::try_from_next(u64::MAX).expect("nonzero sequence"),
             state: rite_channel_state::idle,
+            ledger: act_ledger::new(),
             session_input_pending: None,
         };
         let request = call(
