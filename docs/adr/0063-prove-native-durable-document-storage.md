@@ -47,7 +47,7 @@ device-ownership and failure contract; this proof must identify that boundary.
 
 The implementation selects ATA PIO on an explicitly provisioned secondary ISA
 IDE data channel in QEMU. The concrete
-[device contract](../architecture/native-storage-device.md) records the exact
+[device contract](../../specs/system/native-storage-device.md) records the exact
 controller, registers, command subset, geometry checks and permanent poison
 behavior, with primary-source references. Existing q35 or VirtualBox SATA/AHCI
 boot configurations alone do not establish that legacy channel. The first live

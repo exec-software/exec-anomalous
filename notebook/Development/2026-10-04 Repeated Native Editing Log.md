@@ -14,7 +14,7 @@ entry. Earlier scripts therefore had to undo before making another edit.
 
 The new opt-in repeated opened state retains the immediate predecessor and
 reports any displaced undo entry. Earlier types and proof behavior remain
-unchanged. The [model contract](../../docs/architecture/native-editor.md) records
+unchanged. The [model contract](../../specs/system/native-editor.md) records
 retention, atomic rejection, exact pending save identity and the remaining live
 input/window integration gate. No stable ABI or disk-format change is made.
 

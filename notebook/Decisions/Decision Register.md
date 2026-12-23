@@ -411,7 +411,7 @@ VirtualBox attempt was blocked by host KVM ownership of AMD-V and cleaned up.
 The existing accepted scheduler proof and desktop behavior remain separate;
 ADR 0039 remains Proposed.
 
-The [execution-readiness audit](../../docs/architecture/execution-readiness.md)
+The [execution-readiness audit](../../specs/system/execution-readiness.md)
 corrects the assumption that the native ABI/artifact format is finished.
 Implemented rite prefixes are experimental; canonical semantic invocation
 encoding, a general versioned launch contract, and Reliquary execution framing
@@ -441,7 +441,7 @@ a key derivation input, or model-context material.
 
 Attenuation, proof-of-possession, revocation, and stateful enforcement are
 requirements; no token format or deployed authentication system is selected. This documentation increment changes no kernel mechanism
-or ABI. The [identity design](../../docs/architecture/identity-and-authority.md)
+or ABI. The [identity design](../../specs/system/identity-and-authority.md)
 and [Passwordless Identity Log](../Development/2026-09-26%20Passwordless%20Identity%20Log.md)
 record the implementation gaps, including exact task binding, trusted enrollment,
 protected authenticators, durable recovery, and effect-time authorization.

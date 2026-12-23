@@ -271,7 +271,7 @@ preparation failure, require no runnable task escape and exact restoration,
 then execute the existing successful user-exit fixture. Input remains inert
 and format-neutral; authority is supplied separately.
 
-The [execution-readiness audit](../../docs/architecture/execution-readiness.md)
+The [execution-readiness audit](../../specs/system/execution-readiness.md)
 keeps the later order: kernel launch foundations, native launch contract,
 Reliquary execution framing, Linux ELF admission/execution, then an independent
 Mach-O/Darwin implementation. General launch, user-copy/fault policy,

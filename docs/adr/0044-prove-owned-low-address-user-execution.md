@@ -182,7 +182,7 @@ the result is not global W^X or production isolation.
 The existing scheduler and desktop keep their own profiles. Passing this proof
 does not migrate them to the new mapping owner or eliminate the legacy mapper's
 rollback-retention gap. General runtime admission must combine this geometry
-with the remaining [execution gates](../architecture/execution-readiness.md),
+with the remaining [execution gates](../../specs/system/execution-readiness.md),
 explicit authority, and a separate native execution contract before compatibility
 adapters can consume it. Identity/authentication and biometric policy remain
 outside this kernel increment.

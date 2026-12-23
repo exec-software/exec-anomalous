@@ -1546,7 +1546,7 @@ ADR 0060's alternating checkpoints model interrupted-update recovery on one
 device, not independent redundancy.
 
 Accepted [ADR 0062](../../docs/adr/0062-design-native-object-filesystem.md) and
-the [filesystem architecture](../../docs/architecture/filesystem.md) select
+the [filesystem architecture](../../specs/system/filesystem.md) select
 stable objects, immutable versions, explicit views and live grants; streamed
 names/traversal without fixed component/path/depth ceilings; copy-on-write
 project transactions; snapshots; independently restorable backups; and later
@@ -1593,7 +1593,7 @@ Same-VM remount and cold recovery at 96/320 MiB recover the final bytes without 
 recovery answer in startup data. Four debug-exit boots and two independent public
 frame captures pass. This reuses the existing durable kernel runtime; there is
 no new privileged operation, stable wire format, filesystem or global path limit.
-See the [native editor contract](../../docs/architecture/native-editor.md) and
+See the [native editor contract](../../specs/system/native-editor.md) and
 [Repeated Native Editing Log](../Development/2026-10-04%20Repeated%20Native%20Editing%20Log.md)
 for retention policy, exact artifacts and qualification. All 16 required checks
 and the five additional durable/native/ELF/workspace regressions passed on the
@@ -2258,7 +2258,7 @@ Holder-bound delegation, retained session state, and explicit mediation remain
 requirements. Enrollment, durable recovery, and a deployed identity broker are
 open. This increment documents the direction; it changes no
 kernel code, authenticator, token format, or native ABI. See the
-[identity design](../../docs/architecture/identity-and-authority.md) and
+[identity design](../../specs/system/identity-and-authority.md) and
 [Passwordless Identity Log](../Development/2026-09-26%20Passwordless%20Identity%20Log.md).
 At that checkpoint, general launch ownership, checked user-copy, and fault
 policy remained gates before the native launch contract and Linux ELF work.
@@ -2286,7 +2286,7 @@ Source audit corrects the native-format assumption: experimental native rite
 prefixes exist, but the canonical semantic invocation encoding, general
 versioned launch contract, and Reliquary artifact format are not finished.
 At that checkpoint no runtime Linux ELF loader or foreign syscall personality
-existed. The [execution-readiness audit](../../docs/architecture/execution-readiness.md)
+existed. The [execution-readiness audit](../../specs/system/execution-readiness.md)
 records the implemented boundaries and remaining address-space, mapping,
 CPU-state, user-copy, fault, and launch prerequisites. At that checkpoint, the
 ordered follow-up was native launch contract, Reliquary execution framing,
@@ -3559,8 +3559,8 @@ user-space runtime and production session host around the bounded router proof.
 
 - [`README.md`](../../README.md) — current supported build and boot workflow
 - [`docs/roadmap.md`](../../docs/roadmap.md) — capability gates
-- [`docs/architecture/boot.md`](../../docs/architecture/boot.md) — implemented Threshold path
-- [`docs/architecture/kernel.md`](../../docs/architecture/kernel.md) — implemented fault, fixed isolation, memory, and interrupt/input paths
+- [`specs/system/boot.md`](../../specs/system/boot.md) — implemented Threshold path
+- [`specs/system/kernel.md`](../../specs/system/kernel.md) — implemented fault, fixed isolation, memory, and interrupt/input paths
 - [`docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md`](../../docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md) — accepted fixed isolation proof
 - [`notebook/Development/2026-09-09 First Circle Log.md`](../Development/2026-09-09%20First%20Circle%20Log.md) — implementation and evidence trail
 - [`docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md`](../../docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md) — accepted bounded frame and mapping ownership proof

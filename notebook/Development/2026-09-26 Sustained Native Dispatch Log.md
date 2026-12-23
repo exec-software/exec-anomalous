@@ -14,7 +14,7 @@ rite call/reply prefixes and operation-specific payloads exist, but semantic
 invocation canonical encoding remains open. Reliquary/Covenant remain proposed
 and unimplemented. The only ELF parsing is host build inspection of fixed linked
 artifacts. There is no runtime Linux loader or Linux syscall personality.
-The durable [execution-readiness audit](../../docs/architecture/execution-readiness.md)
+The durable [execution-readiness audit](../../specs/system/execution-readiness.md)
 records source anchors, limits, and the ordered follow-up gates.
 
 | Layer | State at the start of this increment |

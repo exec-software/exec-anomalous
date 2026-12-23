@@ -3,7 +3,7 @@
 This notebook contains dated observations, design questions, checkpoint evidence,
 and a current-state index. It is part of the standalone public source tree.
 Start with [Index.md](Index.md); normative contracts and accepted decisions live
-in [docs/](../docs/architecture/overview.md).
+in [docs/](../specs/system/overview.md).
 
 Historical test counts, timings, and hashes describe the named experiment.
 They do not imply a fresh build of the public export or broader hardware support.
