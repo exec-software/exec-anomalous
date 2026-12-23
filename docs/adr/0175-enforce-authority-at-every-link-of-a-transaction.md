@@ -66,11 +66,16 @@ A new privilege boundary, so this ADR is required before implementation and is P
 Accepted. **Link 5 now has a bounded kernel implementation**; links 1 through 4 do not, and link 3
 — the one this design exists for — has no code at all. No performance claim here is measured.
 
-Link 5 is `kernel/src/act.rs`, asked from `rite::validate_call`. Every grant that exists today is
-the host's, so it refuses nothing that was qualified before it: 684 kernel lib tests and the
-`smoke`, `fault`, `circle`, `control`, `rite`, `scheduler`, `supervision` and `memory` targets all
-pass. Nine unit tests cover the decision and two cover the seam, one of which fails if the call in
-`validate_call` is removed — the mechanism is reached, not merely present.
+Link 5 is `kernel/src/act.rs`, asked from `rite::validate_call` after every other check, with a
+bounded per-incarnation ledger that records grants as well as refusals and counts what it has
+forgotten. Every grant that exists today is the host's, so it refuses nothing that was qualified
+before it: 692 kernel lib tests pass, as do all fifteen smoke targets AGENTS.md requires.
+
+Fourteen unit tests cover the decision and the ledger; five cover the seam. Three of those five
+were each confirmed to fail when the call they check is removed — the mechanism is reached, not
+merely present. That discipline earned itself immediately: the module registration first landed
+inside an existing `#[cfg(any(test, ...))]` block, so `cargo test --lib` was green while the
+kernel proper did not contain the module at all, exactly as AGENTS.md warns for this crate.
 
 Cost: a check per link on paths that currently have none, including one in the data path of
 every bond. The architecture note records that re-asking cost as an open question rather than

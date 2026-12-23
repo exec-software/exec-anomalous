@@ -126,10 +126,37 @@ The one judgement the kernel does make is the one that is not about any particul
 unattended actor may do what is visible and reversible and may not do what is neither. That is
 deliberately not configurable, because a policy that can grant itself attendance is not a policy.
 
+The link is asked **last**, after every structural and rights check. Not for tidiness: everything
+before it says whether the call is well formed and whether the right was conferred, and this says
+whether it should happen now. Asking it last also means a verdict reaching the ledger is always
+about a call that was otherwise ready to proceed.
+
 Every grant that exists today is the host's, which is attended by definition, so nothing that was
-qualified before this link existed is refused by it. `rite_status` is a fixed ABI value, so the
-verdict's reason is dropped at that boundary; carrying it out to a caller is the ledger's job and
-the ledger is not built.
+qualified before this link existed is refused by it.
+
+### The ledger
+
+`rite_status` is one fixed ABI value for every refusal, so a `denied` on its own gives a person
+debugging a vessel a number and nothing else. The sentence lives in the ledger, beside the
+decision it explains.
+
+**Grants are recorded, not only refusals.** A record of refusals describes the things that did not
+happen; after something goes wrong the useful question is what succeeded, and that has to have
+been written down before anybody knew to look for it. This is the half of a permission system
+that is easiest to omit and least replaceable afterwards.
+
+A decision is recorded only when the fifth link was actually reached. A call refused by an earlier
+check never got that far, and a ledger implying otherwise would be answering a question nobody
+asked.
+
+It is bounded, and it says so. The ring overwrites — a kernel cannot grow one — but it counts
+every decision that fell off the end, so a reader is never shown a partial record that looks
+complete. An audit record that quietly loses entries is worse than none, because it is believed.
+
+It is **not** durable, not aggregated and not an audit log: one per channel, living in kernel
+memory and dying with the incarnation. It answers "what happened to this vessel, recently" and
+cannot answer "what happened to this machine". A durable, machine-wide record needs its own
+decision and does not exist.
 
 ## What this is not
 

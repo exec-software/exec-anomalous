@@ -255,6 +255,97 @@ impl act_authority {
     }
 }
 
+/// How many decisions one vessel incarnation keeps.
+///
+/// Small on purpose: this is a bounded recent record, not an audit log, and sizing it as though
+/// it were one would be a claim the kernel cannot keep.
+pub(crate) const act_ledger_capacity: usize = 16;
+
+/// One decision, as it was made.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct act_entry {
+    /// The rite sequence the decision belongs to, which is already this channel's attribution key.
+    pub(crate) sequence: u64,
+    pub(crate) operation: u16,
+    /// Absent when the grant never classified the right, which is itself the reason it was refused.
+    pub(crate) cost: Option<consequence>,
+    pub(crate) who: actor,
+    pub(crate) allowed: bool,
+    pub(crate) because: &'static str,
+}
+
+/// What this vessel incarnation was allowed and refused, most recent last.
+///
+/// **Grants are recorded, not only refusals.** A record of refusals describes the things that did
+/// not happen; after something goes wrong the useful question is what succeeded, and that has to
+/// have been written down before anybody knew to look for it. This is the part of a permission
+/// system that is easiest to leave out and least replaceable afterwards.
+///
+/// ## It says when it has forgotten
+///
+/// The ring overwrites, because a kernel cannot grow one. What it will not do is overwrite
+/// silently: `dropped` counts every decision that fell off the end, so a reader is never shown a
+/// partial record that looks complete. An audit record that quietly loses entries is worse than
+/// no audit record, because it is believed.
+///
+/// ## What this is not
+///
+/// Not durable, not aggregated, and not an audit log. It lives in kernel memory, dies with the
+/// incarnation, and there is one per channel rather than one for the machine — so it answers
+/// "what happened to this vessel, recently" and cannot answer "what happened to this machine".
+/// A durable, machine-wide record is unbuilt and needs its own decision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct act_ledger {
+    entries: [Option<act_entry>; act_ledger_capacity],
+    next: usize,
+    written: u64,
+    dropped: u64,
+}
+
+impl act_ledger {
+    pub(crate) const fn new() -> Self {
+        Self {
+            entries: [None; act_ledger_capacity],
+            next: 0,
+            written: 0,
+            dropped: 0,
+        }
+    }
+
+    /// Record one decision, whichever way it went.
+    pub(crate) fn record(&mut self, entry: act_entry) {
+        if self.entries[self.next].is_some() {
+            self.dropped = self.dropped.saturating_add(1);
+        }
+        self.entries[self.next] = Some(entry);
+        self.next = (self.next + 1) % act_ledger_capacity;
+        self.written = self.written.saturating_add(1);
+    }
+
+    /// Every decision still held, oldest first.
+    pub(crate) fn held(&self) -> impl Iterator<Item = act_entry> + '_ {
+        (0..act_ledger_capacity).filter_map(move |step| {
+            let slot = (self.next + step) % act_ledger_capacity;
+            self.entries[slot]
+        })
+    }
+
+    /// How many decisions were made, including those no longer held.
+    pub(crate) const fn written(&self) -> u64 {
+        self.written
+    }
+
+    /// How many fell off the end. Nonzero means `held` is a window, not the whole story.
+    pub(crate) const fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    /// The most recent refusal, which is what somebody debugging a denied rite came to find.
+    pub(crate) fn last_refusal(&self) -> Option<act_entry> {
+        self.held().filter(|entry| !entry.allowed).last()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,6 +474,92 @@ mod tests {
             !answer.allowed,
             "attendance must not rescue a right the grant never classified"
         );
+    }
+
+    fn entry(sequence: u64, allowed: bool) -> act_entry {
+        act_entry {
+            sequence,
+            operation: 1,
+            cost: Some(consequence::arrangement),
+            who: actor::host,
+            allowed,
+            because: "because",
+        }
+    }
+
+    #[test]
+    fn the_ledger_records_what_was_allowed_and_not_only_what_was_refused() {
+        let mut ledger = act_ledger::new();
+        ledger.record(entry(1, true));
+        ledger.record(entry(2, false));
+        let held: [act_entry; 2] = [
+            ledger.held().next().expect("first"),
+            ledger.held().nth(1).expect("second"),
+        ];
+        assert!(
+            held[0].allowed,
+            "a record of refusals describes only the things that did not happen; after an \
+             incident the question is what succeeded"
+        );
+        assert!(!held[1].allowed);
+        assert_eq!(ledger.written(), 2);
+        assert_eq!(ledger.dropped(), 0);
+    }
+
+    #[test]
+    fn the_ledger_says_when_it_has_forgotten_rather_than_looking_complete() {
+        let mut ledger = act_ledger::new();
+        let overrun = act_ledger_capacity + 5;
+        for step in 0..overrun {
+            ledger.record(entry(step as u64, true));
+        }
+        assert_eq!(ledger.held().count(), act_ledger_capacity);
+        assert_eq!(ledger.written(), overrun as u64);
+        assert_eq!(
+            ledger.dropped(),
+            5,
+            "an audit record that quietly loses entries is worse than none, because it is \
+             believed"
+        );
+        let oldest = ledger.held().next().expect("a held entry");
+        assert_eq!(
+            oldest.sequence, 5,
+            "held must be the most recent window, oldest first"
+        );
+    }
+
+    #[test]
+    fn the_ledger_keeps_decisions_in_the_order_they_were_made() {
+        let mut ledger = act_ledger::new();
+        for step in 0..act_ledger_capacity {
+            ledger.record(entry(step as u64, true));
+        }
+        for (step, held) in ledger.held().enumerate() {
+            assert_eq!(held.sequence, step as u64);
+        }
+    }
+
+    #[test]
+    fn the_last_refusal_is_the_most_recent_one() {
+        let mut ledger = act_ledger::new();
+        ledger.record(entry(1, false));
+        ledger.record(entry(2, true));
+        ledger.record(entry(3, false));
+        ledger.record(entry(4, true));
+        assert_eq!(
+            ledger.last_refusal().expect("a refusal").sequence,
+            3,
+            "somebody debugging a denied rite came to find the one that just happened"
+        );
+    }
+
+    #[test]
+    fn an_empty_ledger_holds_nothing_and_admits_nothing_was_lost() {
+        let ledger = act_ledger::new();
+        assert_eq!(ledger.held().count(), 0);
+        assert_eq!(ledger.written(), 0);
+        assert_eq!(ledger.dropped(), 0);
+        assert_eq!(ledger.last_refusal(), None);
     }
 
     #[test]
