@@ -164,3 +164,38 @@ After this it exposes a governed one, which is weaker and more useful. The
 proof obligation moves with it: refusing by default, requiring attendance, and
 bounding every grant to a window the kernel already owns are not
 implementation details here -- they are the reason the change is acceptable.
+
+## What drawing from Ny still owes
+
+A Ny vessel can now paint: `anomalous_rite_display_fill` takes a rectangle and
+a colour, and `ny-vessel-smoke`'s drawing run proves it end to end, every pixel
+compared rather than the leading bytes.
+
+It takes a colour and not a buffer of pixels, and that is a limit with a cause
+rather than a shortcut. **No array has ever crossed `@interop` in this tree** --
+every declared host symbol takes `i64` or `text` and nothing else -- so a pixel
+buffer means deciding an array interop ABI, and deciding it in assembly as a
+side effect of wanting to draw is how a layout gets guessed and silently
+corrupts. Ny also has no idiomatic way to build arbitrary bytes as a `text`:
+`eidolon` carries pixels as `array<i32>`, which is the answer to what the
+language does, and it is not `text`. An entry taking pixels as text would have
+been unreachable from Ny while looking perfectly reachable, which is this
+project's recurring failure and not a thing to add another instance of.
+
+So the general path is owed, and it is owed in this order:
+
+1. **An array interop ABI**, stated rather than inferred: the layout Ny gives a
+   `array<i32>` at a host boundary, whether the callee may hold it past the
+   call, and who owns the storage. This is its own decision and deserves its
+   own record.
+2. **A packing step**, because the kernel wants tightly packed RGB8 and an
+   `array<i32>` is four bytes an element. Whether Ny narrows or the binding
+   packs is part of (1).
+3. **A presentation surface**, after both: a bounded, accounted, kernel-owned
+   region written into directly, with a present call that moves no pixels
+   through the mailbox at all. At one call per row of damage the mailbox path
+   is survivable for the flat chrome most repaints are, and it is the wrong
+   shape for a photograph.
+
+Until (1) exists, a flat fill is the honest capability, and it is the shape of
+most repaints anyway: a cleared pane, a window background, flat chrome.
