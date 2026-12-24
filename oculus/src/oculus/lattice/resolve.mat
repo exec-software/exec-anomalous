@@ -20,6 +20,7 @@ book oculus.lattice.resolve
 
 read everything from ny.lang.core
 read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
 read everything from oculus.lattice.cell
 read everything from oculus.lattice.fraction
 
@@ -31,12 +32,6 @@ public resolved-cell begin record
     !!! tell "nothing is there" from "this did not resolve".
     field placed as boolean
 end record
-
-!!! Build a rectangle from its parts, since geometry has no constructor.
-public rectangle-at receives left as override long, top as override long, width as override long, height as override long returns rectangle begin paragraph
-    value corner is build point with x being left, y being top
-    give build rectangle with origin being corner, width being width, height being height
-end paragraph
 
 !!! Resolve a whole arrangement against one output.
 !!!

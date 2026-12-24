@@ -18,6 +18,7 @@ book oculus.lattice.lattice-smoke
 
 read everything from ny.lang.core
 read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
 read everything from oculus.lattice.cell
 read everything from oculus.lattice.fraction
 read everything from oculus.lattice.resolve

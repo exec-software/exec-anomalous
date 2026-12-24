@@ -31,6 +31,18 @@ public empty-rectangle returns rectangle begin paragraph
     give build rectangle with origin being corner, width being 0, height being 0
 end paragraph
 
+!!! Build a rectangle from its parts.
+!!!
+!!! Here beside `empty-rectangle` rather than in the resolver that first needed
+!!! it. Geometry declares what a rectangle is and deliberately has no
+!!! operations; this book is where rectangles are made and compared, so a
+!!! constructor living in the lattice meant the stage could not make one
+!!! without depending on resolution, which it has nothing to do with.
+public rectangle-at receives left as override long, top as override long, width as override long, height as override long returns rectangle begin paragraph
+    value corner is build point with x being left, y being top
+    give build rectangle with origin being corner, width being width, height being height
+end paragraph
+
 !!! Does this rectangle cover anything at all?
 !!!
 !!! A negative extent counts as empty rather than being treated as a rectangle
