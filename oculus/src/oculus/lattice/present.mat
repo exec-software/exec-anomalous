@@ -1,0 +1,124 @@
+!!! oculus/lattice/present.mat
+!!! From an arrangement to what must be redrawn.
+!!!
+!!! This is the bridge ADR 0178 called the seam, and it lives on the lattice
+!!! side of it deliberately. The compositor must not know what an arrangement
+!!! is -- damage tracking takes rectangles and would be no different if the
+!!! geometry came from a stacking window manager -- so the book that
+!!! understands both sits here, above the one that understands neither.
+!!!
+!!! What it answers is the question an incremental redraw asks: the arrangement
+!!! changed, so which pixels are current wrong? A region that moved damages both
+!!! where it was and where it is, which is the part that is easy to get half
+!!! right. Damaging only the new rectangle leaves the old one on screen, and
+!!! that stale pane is the exact fault the damage rules in the compositor are
+!!! written to make impossible.
+
+book oculus.lattice.present
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
+read everything from oculus.compositor.damage
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.resolve
+
+!!! Mark everything that differs between one arrangement and the next.
+!!!
+!!! Both resolutions are of the same output, so a region is compared with
+!!! itself by index. Three cases, and each damages what a person would expect:
+!!!
+!!!   - A region that **moved or resized** damages both rectangles. Where it
+!!!     was must be repainted by whatever is there current, and where it is must be
+!!!     drawn. Union rather than two marks, since `mark-damaged` would merge
+!!!     them anyway whenever they touch -- which, for a pane that moved
+!!!     slightly, is almost always.
+!!!   - A region that **went away** damages where it was. Nothing will draw
+!!!     over it otherwise, and a collapsed pane that leaves its last contents
+!!!     behind is the most visible failure this book has.
+!!!   - A region that **appeared** damages where it is.
+!!!
+!!! A region that did not move is not damaged, which is the entire point: a
+!!! split collapsing on one side of the screen must not repaint the other.
+public damage-between receives before as array of resolved-cell, after as array of resolved-cell, tracker as damage-tracker begin paragraph
+    variable slot as override long is 0
+    repeat while slot is less than cell-capacity
+        value was is before at slot
+        value current is after at slot
+
+        when was.placed and current.placed then
+            value unmoved is rectangles-equal with first being was.area, second being current.area
+            when not unmoved then
+                evaluate mark-damaged with
+                    tracker being tracker,
+                    area being (union-rectangles with first being was.area, second being current.area)
+            end when
+        end when
+
+        when was.placed and not current.placed then
+            evaluate mark-damaged with tracker being tracker, area being was.area
+        end when
+
+        when not was.placed and current.placed then
+            evaluate mark-damaged with tracker being tracker, area being current.area
+        end when
+
+        set slot to slot plus 1
+    end repeat
+end paragraph
+
+!!! Resolve an arrangement and damage everything in it.
+!!!
+!!! For a first frame, or after anything that invalidates the whole surface. It
+!!! resolves rather than taking a resolution, because the caller that needs
+!!! this is the one that does not have a previous frame to compare against.
+public damage-whole-arrangement receives page as lattice, output-area as rectangle, places as array of resolved-cell, tracker as damage-tracker begin paragraph
+    evaluate resolve-lattice with page being page, output-area being output-area, places being places
+    evaluate mark-everything with tracker being tracker, output-area being output-area
+end paragraph
+
+!!! Is every region that moved going to be redrawn?
+!!!
+!!! The check that damage did not under-report, asked of the two resolutions
+!!! rather than of the tracker alone, so it is a statement about this bridge
+!!! and not about the tracker's bookkeeping. Answers false the moment a region
+!!! changed and is not covered -- which is the failure that leaves a stale pane
+!!! on the screen, and the reason the rule is over-report rather than be exact.
+public every-change-is-covered receives before as array of resolved-cell, after as array of resolved-cell, tracker as damage-tracker returns boolean begin paragraph
+    variable slot as override long is 0
+    repeat while slot is less than cell-capacity
+        value was is before at slot
+        value current is after at slot
+
+        when was.placed and current.placed then
+            value unmoved is rectangles-equal with first being was.area, second being current.area
+            when not unmoved then
+                value old-covered is damage-covers with tracker being tracker, area being was.area
+                when not old-covered then
+                    give false
+                end when
+                value new-covered is damage-covers with tracker being tracker, area being current.area
+                when not new-covered then
+                    give false
+                end when
+            end when
+        end when
+
+        when was.placed and not current.placed then
+            value gone-covered is damage-covers with tracker being tracker, area being was.area
+            when not gone-covered then
+                give false
+            end when
+        end when
+
+        when not was.placed and current.placed then
+            value fresh-covered is damage-covers with tracker being tracker, area being current.area
+            when not fresh-covered then
+                give false
+            end when
+        end when
+
+        set slot to slot plus 1
+    end repeat
+    give true
+end paragraph
