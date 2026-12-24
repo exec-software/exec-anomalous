@@ -1,4 +1,4 @@
-.PHONY: check clean hello smoke scene-smoke manager-smoke compositor-smoke input-smoke appearance-smoke session-smoke lattice-smoke arrange-smoke
+.PHONY: check clean hello smoke scene-smoke manager-smoke compositor-smoke input-smoke appearance-smoke session-smoke lattice-smoke arrange-smoke present-smoke
 
 python ?= python3
 
@@ -10,6 +10,20 @@ NY_COMPILER ?= $(NY_RUNTIME_DIR)/nilcompiler
 NY_INTERPRETER ?= $(NY_RUNTIME_DIR)/nilinterpreter
 NY_STDLIB ?= $(NY_RUNTIME_DIR)/nilstd
 NY_SRC ?= src
+
+# Every proof depends on every book.
+#
+# The rules used to name only their own smoke file, so changing a book did not
+# rebuild the proofs that exercise it -- and make reported success from a stale
+# artifact while the book no longer compiled at all. Found by removing a field
+# from damage-tracker and watching the compositor proof pass, then deleting its
+# .nil by hand and watching the same proof fail to build.
+#
+# Coarser than it needs to be, and deliberately: this is a small layer, the
+# compiler is fast, and a proof that silently tests last week's code is a worse
+# cost than rebuilding six files. A rule that is right by construction beats
+# one that is precise and occasionally lying.
+oculus_books := $(shell find src -name '*.mat')
 
 hello_output := Oculus: hello from the shared Anomalous runtime
 
@@ -25,11 +39,17 @@ hello_output := Oculus: hello from the shared Anomalous runtime
 #
 # A proof that cannot fail is not a proof. This is the only thing standing
 # between these files and that.
-run_proof = output=$$("$(NY_INTERPRETER)" $(1) 2>&1); printf '%s\n' "$$output"; case "$$output" in *FAILED*) printf 'oculus: %s reported a failed check\n' "$(1)" >&2; exit 1;; esac
+#
+# Three spellings, because the six original proofs report lowercase -- "frame
+# width failed" -- while the newer ones shout FAILED. Matching only the shout
+# meant the guard protected three files and left the other six exactly as they
+# were, which is the same fault one level up. No passing message in any of them
+# contains the word, so matching all three spellings costs nothing.
+run_proof = output=$$("$(NY_INTERPRETER)" $(1) 2>&1); printf '%s\n' "$$output"; case "$$output" in *FAILED*|*failed*|*Failed*) printf 'oculus: %s reported a failed check\n' "$(1)" >&2; exit 1;; esac
 
 # --- Hello page (Unit 1) ---
 
-build/hello.nil: src/hello.mat
+build/hello.nil: src/hello.mat $(oculus_books)
 	@test -x "$(NY_COMPILER)" || { \
 		printf 'Ny compiler not executable at %s\n' "$(NY_COMPILER)" >&2; \
 		printf 'if %s exists, the tool names have drifted again; otherwise run\n' "$(NY_RUNTIME_DIR)" >&2; \
@@ -48,7 +68,7 @@ smoke: build/hello.nil
 
 # --- Scene model (Unit 2) ---
 
-build/scene-smoke.nil: src/oculus/scene/smoke.mat
+build/scene-smoke.nil: src/oculus/scene/smoke.mat $(oculus_books)
 	mkdir -p build
 	"$(NY_COMPILER)" --no-bundle \
 		-I "$(NY_STDLIB)" \
@@ -60,7 +80,7 @@ scene-smoke: build/scene-smoke.nil
 
 # --- Window management (Unit 3) ---
 
-build/manager-smoke.nil: src/oculus/scene/manager-smoke.mat
+build/manager-smoke.nil: src/oculus/scene/manager-smoke.mat $(oculus_books)
 	mkdir -p build
 	"$(NY_COMPILER)" --no-bundle \
 		-I "$(NY_STDLIB)" \
@@ -72,7 +92,7 @@ manager-smoke: build/manager-smoke.nil
 
 # --- Compositor (Unit 4) ---
 
-build/compositor-smoke.nil: src/oculus/compositor/smoke.mat
+build/compositor-smoke.nil: src/oculus/compositor/smoke.mat $(oculus_books)
 	mkdir -p build
 	"$(NY_COMPILER)" --no-bundle \
 		-I "$(NY_STDLIB)" \
@@ -84,7 +104,7 @@ compositor-smoke: build/compositor-smoke.nil
 
 # --- Input routing (Unit 5) ---
 
-build/input-smoke.nil: src/oculus/input/smoke.mat
+build/input-smoke.nil: src/oculus/input/smoke.mat $(oculus_books)
 	mkdir -p build
 	"$(NY_COMPILER)" --no-bundle \
 		-I "$(NY_STDLIB)" \
@@ -96,7 +116,7 @@ input-smoke: build/input-smoke.nil
 
 # --- Appearance / theme (Unit 6) ---
 
-build/appearance-smoke.nil: src/oculus/appearance/smoke.mat
+build/appearance-smoke.nil: src/oculus/appearance/smoke.mat $(oculus_books)
 	mkdir -p build
 	"$(NY_COMPILER)" --no-bundle \
 		-I "$(NY_STDLIB)" \
@@ -108,7 +128,7 @@ appearance-smoke: build/appearance-smoke.nil
 
 # --- Integration and session (Unit 7) ---
 
-build/session-smoke.nil: src/oculus/session/smoke.mat
+build/session-smoke.nil: src/oculus/session/smoke.mat $(oculus_books)
 	mkdir -p build
 	"$(NY_COMPILER)" --no-bundle \
 		-I "$(NY_STDLIB)" \
@@ -125,7 +145,7 @@ clean:
 
 # --- The lattice (ADR 0178) ---
 
-build/lattice-smoke.nil: src/oculus/lattice/lattice-smoke.mat src/oculus/lattice/resolve.mat src/oculus/lattice/cell.mat src/oculus/lattice/fraction.mat
+build/lattice-smoke.nil: src/oculus/lattice/lattice-smoke.mat src/oculus/lattice/resolve.mat src/oculus/lattice/cell.mat src/oculus/lattice/fraction.mat $(oculus_books)
 	mkdir -p build
 	"$(NY_COMPILER)" --no-bundle \
 		-I "$(NY_STDLIB)" \
@@ -135,7 +155,7 @@ build/lattice-smoke.nil: src/oculus/lattice/lattice-smoke.mat src/oculus/lattice
 lattice-smoke: build/lattice-smoke.nil
 	@$(call run_proof,build/lattice-smoke.nil)
 
-build/arrange-smoke.nil: src/oculus/lattice/arrange-smoke.mat src/oculus/lattice/arrange.mat src/oculus/lattice/resolve.mat src/oculus/lattice/cell.mat src/oculus/lattice/fraction.mat
+build/arrange-smoke.nil: src/oculus/lattice/arrange-smoke.mat src/oculus/lattice/arrange.mat src/oculus/lattice/resolve.mat src/oculus/lattice/cell.mat src/oculus/lattice/fraction.mat $(oculus_books)
 	mkdir -p build
 	"$(NY_COMPILER)" --no-bundle \
 		-I "$(NY_STDLIB)" \
@@ -144,3 +164,13 @@ build/arrange-smoke.nil: src/oculus/lattice/arrange-smoke.mat src/oculus/lattice
 
 arrange-smoke: build/arrange-smoke.nil
 	@$(call run_proof,build/arrange-smoke.nil)
+
+build/present-smoke.nil: src/oculus/lattice/present-smoke.mat $(oculus_books)
+	mkdir -p build
+	"$(NY_COMPILER)" --no-bundle \
+		-I "$(NY_STDLIB)" \
+		-I "$(NY_SRC)" \
+		--output $@ $<
+
+present-smoke: build/present-smoke.nil
+	@$(call run_proof,build/present-smoke.nil)
