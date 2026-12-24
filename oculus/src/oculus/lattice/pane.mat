@@ -1,0 +1,141 @@
+!!! What the vessel paints, worked out by the windowing layer rather than
+!!! stated as a constant.
+!!!
+!!! This is the seam, and it is written as a book of its own because it is the
+!!! piece a vessel calls. `oculus.lattice` resolves an arrangement into
+!!! rectangles and `present` says which of them changed; the Ny half issues the
+!!! display rite. This answers the one question in between -- what rectangle --
+!!! in the only shapes that cross a language boundary here, which are scalars.
+!!!
+!!! It does not run on the kernel yet, and the reason is not this book. The
+!!! toolchain the repository vendors cannot lower `array of cell` as a field of
+!!! a record, which is the lattice's central table; the toolchain's own source
+!!! can, 166 commits later. ADR 0182 records that, with the measurement.
+!!!
+!!! The geometry is chosen so that truncating and rounding disagree. A screen
+!!! 50 wide split at 3,500 basis points is 17.5 columns: truncation gives 17
+!!! and rounding gives 18. Both are plausible and only one is right, because a
+!!! pane that rounds up overlaps its neighbour by a column -- and with the
+!!! last child taking the remainder, the overlap lands on whichever pane is
+!!! drawn second.
+!!!
+!!! The first geometry tried here was 64 at three tenths, 19.2, which truncates
+!!! and rounds to the same 19. It would have asserted the rule without testing
+!!! it.
+book oculus.lattice.pane
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.fraction
+read everything from oculus.lattice.arrange
+read everything from oculus.lattice.resolve
+
+!!! The screen this pane is resolved against. Small, because the rite carries
+!!! one patch and the point is the arithmetic rather than the area.
+public constant layout-screen-width as override long is 50
+public constant layout-screen-height as override long is 16
+!!! Where the split falls. Three tenths, which does not divide the width.
+public constant layout-leading-share as override long is 3500
+
+!!! Build a two-pane row and give back the leading pane's rectangle.
+!!!
+!!! Answers a zero rectangle if the arrangement could not be built, so a caller
+!!! that cannot ask for pixels gets a refusal it can test rather than a
+!!! plausible-looking rectangle computed from a lattice that is not there.
+public leading-pane returns rectangle begin paragraph
+    variable page as lattice is empty-lattice with nothing
+    value second is divide-cell with page being page, target being 0, way being split-direction.Row
+    when second equals no-cell then
+        give empty-rectangle with nothing
+    end when
+
+    !!! The root keeps its content at the first child, so the leading pane is
+    !!! that child and the share belongs to it.
+    value root is page.cells at 0
+    value first is root.first-child
+    when first equals no-cell then
+        give empty-rectangle with nothing
+    end when
+
+    !!! The shares, which are what makes this arithmetic rather than a
+    !!! constant. A record read out of the table is a copy, so each one is
+    !!! rebuilt and put back rather than written through.
+    value leading is page.cells at first
+    set page.cells at first to build cell with
+        live being leading.live,
+        kind being leading.kind,
+        direction being leading.direction,
+        parent being leading.parent,
+        first-child being leading.first-child,
+        next-sibling being leading.next-sibling,
+        share being (build fraction with basis being layout-leading-share),
+        molecule being leading.molecule
+    value trailing is page.cells at second
+    set page.cells at second to build cell with
+        live being trailing.live,
+        kind being trailing.kind,
+        direction being trailing.direction,
+        parent being trailing.parent,
+        first-child being trailing.first-child,
+        next-sibling being trailing.next-sibling,
+        share being (build fraction with basis being (whole-fraction minus layout-leading-share)),
+        molecule being trailing.molecule
+
+    variable places as array of resolved-cell is []
+    variable blank as override long is 0
+    repeat while blank is less than cell-capacity
+        append (build resolved-cell with
+            cell being blank,
+            area being (empty-rectangle with nothing),
+            placed being false) to places
+        set blank to blank plus 1
+    end repeat
+
+    value screen is rectangle-at with
+        left being 0,
+        top being 0,
+        width being layout-screen-width,
+        height being layout-screen-height
+    value placed is resolve-lattice with page being page, output-area being screen, places being places
+    when placed is less than 2 then
+        give empty-rectangle with nothing
+    end when
+    value pane is places at first
+    give pane.area
+end paragraph
+
+!!! The leading pane, one scalar at a time.
+!!!
+!!! Ny takes the four figures separately rather than the rectangle itself. A
+!!! record crossing between the two languages in one compilation unit may well
+!!! work, but "may well" is how a layout gets guessed: scalars are what has
+!!! been proven to cross a boundary in this tree, and the rectangle is rebuilt
+!!! on the far side from numbers that cannot be misread.
+!!!
+!!! Each of these resolves the arrangement again. That is four times the work
+!!! for one patch and it is the right trade here: caching it would mean state
+!!! living between calls, and a stale rectangle is a far worse failure than a
+!!! slow one.
+public leading-pane-x returns override long begin paragraph
+    value pane is leading-pane with nothing
+    value spot is pane.origin
+    give spot.x
+end paragraph
+
+public leading-pane-y returns override long begin paragraph
+    value pane is leading-pane with nothing
+    value spot is pane.origin
+    give spot.y
+end paragraph
+
+public leading-pane-width returns override long begin paragraph
+    value pane is leading-pane with nothing
+    give pane.width
+end paragraph
+
+public leading-pane-height returns override long begin paragraph
+    value pane is leading-pane with nothing
+    give pane.height
+end paragraph
