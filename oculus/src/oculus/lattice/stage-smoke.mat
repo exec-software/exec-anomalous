@@ -1,0 +1,194 @@
+!!! oculus/lattice/stage-smoke.mat
+!!! Staging must not touch the arrangement.
+!!!
+!!! The central claim of the stage is that full screen is a *view* of the page
+!!! rather than a change to it, and that claim is falsifiable: resolve the
+!!! arrangement, stage something, resolve again, and demand the same
+!!! rectangles. In Matrix this is a real test rather than a restatement,
+!!! because a record parameter is a shared handle -- a paragraph that wrote
+!!! through one would change the caller's lattice silently, with nothing in the
+!!! signature to warn anybody, and the first symptom would be a pane in the
+!!! wrong place after leaving full screen.
+!!!
+!!! The rest is geometry: Paired must tile the surface exactly, Picture must
+!!! keep its inset on the surface, and Solo must take all of it.
+
+book oculus.lattice.stage-smoke
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.fraction
+read everything from oculus.lattice.resolve
+read everything from oculus.lattice.arrange
+read everything from oculus.lattice.stage
+
+blank-places returns array of resolved-cell begin paragraph
+    variable places as array of resolved-cell is []
+    variable slot as override long is 0
+    repeat while slot is less than cell-capacity
+        append (build resolved-cell with
+            cell being slot,
+            area being (empty-rectangle with nothing),
+            placed being false) to places
+        set slot to slot plus 1
+    end repeat
+    give places
+end paragraph
+
+main returns number begin paragraph
+    value output-area is rectangle-at with left being 0, top being 0, width being 1365, height being 769
+
+    !!! An arrangement with something in it, divided twice, so that staging has
+    !!! a real tree to leave alone rather than a single region.
+    variable page as lattice is empty-lattice with nothing
+    value right-half is divide-cell with page being page, target being 0, way being split-direction.Row
+    value lower-right is divide-cell with page being page, target being right-half, way being split-direction.Column
+
+    !!! Put a molecule in the left half so there is something to stage.
+    value left-half is page.cells at 1
+    set page.cells at 1 to build cell with
+        live being true,
+        kind being cell-kind.Mount,
+        direction being split-direction.Row,
+        parent being left-half.parent,
+        first-child being left-half.first-child,
+        next-sibling being left-half.next-sibling,
+        share being left-half.share,
+        molecule being 42
+
+    variable before as array of resolved-cell is blank-places with nothing
+    value before-count is resolve-lattice with page being page, output-area being output-area, places being before
+
+    !!! Stage it.
+    variable staged as stage is stage-cell with page being page, target being 1, way being stage-mode.Solo
+    when staged.active then
+        say "a cell holding a molecule can be staged"
+    otherwise
+        say "FAILED: a cell holding a molecule would not stage"
+    end when
+
+    when staged.leading equals 42 then
+        say "the stage holds the molecule that was there"
+    otherwise
+        say "FAILED: the stage holds the wrong molecule"
+    end when
+
+    !!! The invariant. Nothing about the arrangement may have changed.
+    variable after as array of resolved-cell is blank-places with nothing
+    value after-count is resolve-lattice with page being page, output-area being output-area, places being after
+
+    when after-count equals before-count then
+        say "staging left the same number of regions"
+    otherwise
+        say "FAILED: staging changed how many regions there are"
+    end when
+
+    variable identical as boolean is true
+    variable slot as override long is 0
+    repeat while slot is less than cell-capacity
+        value was is before at slot
+        value still is after at slot
+        when was.placed does not equal still.placed then
+            set identical to false
+        end when
+        when was.placed and still.placed then
+            value same-area is rectangles-equal with first being was.area, second being still.area
+            when not same-area then
+                set identical to false
+            end when
+        end when
+        set slot to slot plus 1
+    end repeat
+    when identical then
+        say "staging did not move a single region"
+    otherwise
+        say "FAILED: staging changed the arrangement underneath it"
+    end when
+
+    !!! And the molecule is still in its cell, not moved onto the stage.
+    value left-still is page.cells at 1
+    when left-still.molecule equals 42 then
+        say "the molecule is still in its region"
+    otherwise
+        say "FAILED: staging took the molecule out of its region"
+    end when
+
+    !!! Solo takes the whole surface.
+    value solo-view is resolve-stage with staged being staged, output-area being output-area
+    value solo-whole is rectangles-equal with first being solo-view.leading.area, second being output-area
+    when solo-whole and not solo-view.trailing.shown then
+        say "solo takes the surface and shows nothing else"
+    otherwise
+        say "FAILED: solo does not take the surface"
+    end when
+
+    !!! Paired tiles it exactly, which is the same arithmetic trap as a split.
+    variable paired as stage is stage-alongside with staged being staged, molecule being 43, way being stage-mode.Paired
+    value paired-view is resolve-stage with staged being paired, output-area being output-area
+    value paired-width is paired-view.leading.area.width plus paired-view.trailing.area.width
+    when paired-width equals 1365 then
+        say "paired tiles the surface exactly"
+    otherwise
+        say "FAILED: paired leaves a column between the two"
+    end when
+
+    value paired-meets is paired-view.leading.area.origin.x plus paired-view.leading.area.width
+    when paired-meets equals paired-view.trailing.area.origin.x then
+        say "the paired halves are adjacent"
+    otherwise
+        say "FAILED: the paired halves are not adjacent"
+    end when
+
+    when paired-view.trailing.molecule equals 43 then
+        say "the second molecule is the one put up beside it"
+    otherwise
+        say "FAILED: the second molecule is wrong"
+    end when
+
+    !!! Picture keeps its inset wholly on the surface. An inset hanging off the
+    !!! edge is the failure mode of every corner calculation ever written.
+    variable picture as stage is stage-alongside with staged being staged, molecule being 44, way being stage-mode.Picture
+    value picture-view is resolve-stage with staged being picture, output-area being output-area
+    value inset-on-surface is rectangle-contains with outer being output-area, inner being picture-view.trailing.area
+    when inset-on-surface then
+        say "the inset stays on the surface"
+    otherwise
+        say "FAILED: the inset hangs off the edge"
+    end when
+
+    value principal-whole is rectangles-equal with first being picture-view.leading.area, second being output-area
+    when principal-whole then
+        say "the principal molecule still has the whole surface"
+    otherwise
+        say "FAILED: the principal molecule lost the surface"
+    end when
+
+    !!! The inset is smaller than the surface, or it is not an inset.
+    when picture-view.trailing.area.width is less than output-area.width then
+        say "the inset is smaller than the surface"
+    otherwise
+        say "FAILED: the inset is not smaller than the surface"
+    end when
+
+    !!! A cell with nothing in it cannot be staged: an empty surface is not
+    !!! what anybody meant by full screen.
+    value empty-staged is stage-cell with page being page, target being 0, way being stage-mode.Solo
+    when not empty-staged.active then
+        say "a region holding nothing will not stage"
+    otherwise
+        say "FAILED: a region holding nothing was staged"
+    end when
+
+    !!! Leaving answers where attention goes back to.
+    value back-to is leave-stage with staged being staged
+    when back-to equals 1 then
+        say "leaving the stage names the region it came from"
+    otherwise
+        say "FAILED: leaving the stage lost where it came from"
+    end when
+
+    say "oculus stage smoke passed"
+    give 0
+end paragraph

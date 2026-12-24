@@ -1,0 +1,230 @@
+!!! oculus/lattice/stage.mat
+!!! Full screen as a view of the arrangement, not a change to it.
+!!!
+!!! This is the distinction the whole book turns on. Maximising a pane in a
+!!! conventional window manager *changes the arrangement*: the window's
+!!! geometry is rewritten, and restoring it means having stashed the old
+!!! geometry somewhere and putting it back. Lambda's stage changes nothing. The
+!!! lattice is untouched while something is staged, so leaving the stage is not
+!!! a restore -- there is nothing to restore, because nothing moved.
+!!!
+!!! That makes the property worth proving an unusual one: **the arrangement
+!!! must be identical after staging to what it was before.** In Matrix that is
+!!! a real risk rather than a tautology, because a record parameter is a shared
+!!! handle and a paragraph that wrote through one would change the caller's
+!!! lattice without anything in the signature saying so. So the proof resolves
+!!! the lattice, stages something, and resolves again demanding the same
+!!! rectangles.
+!!!
+!!! The three modes are Lambda's, with one renamed. `single` is a reserved word
+!!! in Matrix, so it is `Solo` here -- the second such divergence, after the
+!!! `field` cell becoming `Free`, and recorded for the same reason.
+
+book oculus.lattice.stage
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.fraction
+
+!!! How several staged things share the surface.
+public stage-mode begin choice
+    !!! One molecule and the whole surface. Lambda calls this `single`.
+    when Solo
+    !!! An equal column each: the arrangement for two things being compared or
+    !!! watched together.
+    when Paired
+    !!! The first takes the surface and the second is inset in a corner: the
+    !!! arrangement for one thing being done and another kept an eye on.
+    when Picture
+end choice
+
+!!! How much of each axis the inset takes under Picture.
+!!!
+!!! A quarter of the width and height, so a sixteenth of the area. Large enough
+!!! to watch and small enough not to be in the way, and a constant rather than
+!!! a setting until somebody asks for one.
+public constant inset-share as override long is 2500
+
+!!! The gap between the inset and the edges it sits against, in basis points.
+public constant inset-margin as override long is 200
+
+!!! What is on the surface, and how.
+!!!
+!!! `leading` and `trailing` rather than an array, because every mode uses one
+!!! or two and naming them says which is principal under Picture. `no-cell`
+!!! means nothing is there.
+public stage begin record
+    field active as boolean
+    field mode as stage-mode
+    field leading as override long
+    field trailing as override long
+    !!! The cell the leading molecule is staged *from*. The arrangement does
+    !!! not change, so this is not needed to put anything back -- it is here so
+    !!! that leaving the stage can return attention to the region the thing
+    !!! came from rather than to wherever the pointer happens to be.
+    field came-from as override long
+end record
+
+!!! Nothing staged: the arrangement itself is what is on the surface.
+public no-stage returns stage begin paragraph
+    give build stage with
+        active being false,
+        mode being stage-mode.Solo,
+        leading being no-cell,
+        trailing being no-cell,
+        came-from being no-cell
+end paragraph
+
+!!! Put the molecule in a cell on the surface.
+!!!
+!!! Reads the lattice and does not write to it. A cell holding no molecule
+!!! answers an inactive stage rather than staging nothing: an empty surface is
+!!! not what anybody meant by full screen.
+public stage-cell receives page as lattice, target as override long, way as stage-mode returns stage begin paragraph
+    when target is less than 0 then
+        give no-stage with nothing
+    end when
+    when target is at least cell-capacity then
+        give no-stage with nothing
+    end when
+    value subject is page.cells at target
+    when not subject.live then
+        give no-stage with nothing
+    end when
+    when subject.molecule equals no-cell then
+        give no-stage with nothing
+    end when
+    give build stage with
+        active being true,
+        mode being way,
+        leading being subject.molecule,
+        trailing being no-cell,
+        came-from being target
+end paragraph
+
+!!! Put a second molecule up beside or over the first.
+!!!
+!!! Answers the stage unchanged when nothing is staged yet. A trailing molecule
+!!! with no leading one would be a Picture with no picture, and the mode names
+!!! which is principal, so the order is not arbitrary.
+public stage-alongside receives staged as stage, molecule as override long, way as stage-mode returns stage begin paragraph
+    when not staged.active then
+        give staged
+    end when
+    when molecule equals no-cell then
+        give staged
+    end when
+    give build stage with
+        active being true,
+        mode being way,
+        leading being staged.leading,
+        trailing being molecule,
+        came-from being staged.came-from
+end paragraph
+
+!!! One thing on the surface, and where.
+public staged-placement begin record
+    field molecule as override long
+    field area as rectangle
+    field shown as boolean
+end record
+
+!!! Everything on the surface.
+public staged-view begin record
+    field leading as staged-placement
+    field trailing as staged-placement
+end record
+
+!!! Nothing on the surface.
+public empty-view returns staged-view begin paragraph
+    value nothing-shown is build staged-placement with
+        molecule being no-cell,
+        area being (empty-rectangle with nothing),
+        shown being false
+    give build staged-view with leading being nothing-shown, trailing being nothing-shown
+end paragraph
+
+!!! Where the staged things go on this output.
+!!!
+!!! Paired splits the width and gives the second the remainder, for the same
+!!! reason a split does: the two must tile the surface exactly, and rounding
+!!! each half independently leaves a column of pixels between them showing
+!!! whatever was there before.
+public resolve-stage receives staged as stage, output-area as rectangle returns staged-view begin paragraph
+    when not staged.active then
+        give empty-view with nothing
+    end when
+
+    value principal is build staged-placement with
+        molecule being staged.leading,
+        area being output-area,
+        shown being true
+    value nothing-shown is build staged-placement with
+        molecule being no-cell,
+        area being (empty-rectangle with nothing),
+        shown being false
+
+    when staged.trailing equals no-cell then
+        give build staged-view with leading being principal, trailing being nothing-shown
+    end when
+
+    consider staged.mode
+        when stage-mode.Paired then
+            value half is fraction-of-extent with share being 5000, extent being output-area.width
+            value rest is remaining-extent with extent being output-area.width, taken being half
+            value first-half is build staged-placement with
+                molecule being staged.leading,
+                area being (rectangle-at with
+                    left being output-area.origin.x,
+                    top being output-area.origin.y,
+                    width being half,
+                    height being output-area.height),
+                shown being true
+            value second-half is build staged-placement with
+                molecule being staged.trailing,
+                area being (rectangle-at with
+                    left being output-area.origin.x plus half,
+                    top being output-area.origin.y,
+                    width being rest,
+                    height being output-area.height),
+                shown being true
+            give build staged-view with leading being first-half, trailing being second-half
+        when stage-mode.Picture then
+            value inset-width is fraction-of-extent with share being inset-share, extent being output-area.width
+            value inset-height is fraction-of-extent with share being inset-share, extent being output-area.height
+            value margin-x is fraction-of-extent with share being inset-margin, extent being output-area.width
+            value margin-y is fraction-of-extent with share being inset-margin, extent being output-area.height
+            !!! Lower right, inset by the margin. Chosen rather than configured
+            !!! because a corner nobody picked is better than a setting nobody
+            !!! has asked for, and this is the corner furthest from where a
+            !!! menu bar and a pointer usually are.
+            value corner-area is rectangle-at with
+                left being output-area.origin.x plus output-area.width minus inset-width minus margin-x,
+                top being output-area.origin.y plus output-area.height minus inset-height minus margin-y,
+                width being inset-width,
+                height being inset-height
+            value watched is build staged-placement with
+                molecule being staged.trailing,
+                area being corner-area,
+                shown being true
+            give build staged-view with leading being principal, trailing being watched
+        otherwise
+            !!! Solo with a trailing molecule: the second is simply not shown.
+            !!! Staging two things and asking for one surface is a request that
+            !!! has an obvious reading, so it is read rather than refused.
+            give build staged-view with leading being principal, trailing being nothing-shown
+    end consider
+end paragraph
+
+!!! Leave the stage.
+!!!
+!!! Answers the cell attention should return to, and a stage that is no longer
+!!! active. Nothing is restored, because nothing was moved.
+public leave-stage receives staged as stage returns override long begin paragraph
+    when not staged.active then
+        give no-cell
+    end when
+    give staged.came-from
+end paragraph

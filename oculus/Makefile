@@ -1,4 +1,4 @@
-.PHONY: check clean hello smoke scene-smoke manager-smoke compositor-smoke input-smoke appearance-smoke session-smoke lattice-smoke arrange-smoke present-smoke
+.PHONY: check clean hello smoke scene-smoke manager-smoke compositor-smoke input-smoke appearance-smoke session-smoke lattice-smoke arrange-smoke present-smoke stage-smoke
 
 python ?= python3
 
@@ -174,3 +174,13 @@ build/present-smoke.nil: src/oculus/lattice/present-smoke.mat $(oculus_books)
 
 present-smoke: build/present-smoke.nil
 	@$(call run_proof,build/present-smoke.nil)
+
+build/stage-smoke.nil: src/oculus/lattice/stage-smoke.mat $(oculus_books)
+	mkdir -p build
+	"$(NY_COMPILER)" --no-bundle \
+		-I "$(NY_STDLIB)" \
+		-I "$(NY_SRC)" \
+		--output $@ $<
+
+stage-smoke: build/stage-smoke.nil
+	@$(call run_proof,build/stage-smoke.nil)

@@ -53,6 +53,11 @@ public constant no-cell as override long is 0 minus 1
 !!! is `Free` here. Written down rather than quietly diverged: anybody reading
 !!! both models will see the mismatch and should find the reason beside it
 !!! instead of wondering which one is wrong.
+!!!
+!!! There is a second, in `oculus.lattice.stage`: Lambda's `single` stage mode
+!!! is `Solo`, because `single` is reserved too. Those two are the whole list,
+!!! and it is kept in both places on purpose -- a divergence recorded only at
+!!! the far end is a divergence somebody finds the hard way.
 public cell-kind begin choice
     !!! A region divided along an axis, its children taking shares of it.
     when Split
