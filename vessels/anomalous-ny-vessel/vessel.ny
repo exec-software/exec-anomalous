@@ -33,6 +33,20 @@ end fn
 fn anomalous_rite_input_read() -> text
 end fn
 
+# Drawing. A rectangle and the pixels that fill it, which is a damage region --
+# what oculus.lattice.present computes and oculus.lattice.painting cuts into
+# pieces this rite will accept.
+#
+# The pixels are tightly packed RGB8, three bytes each, and must be exactly
+# width * height * 3 bytes long. The stub recomputes that from the rectangle
+# and refuses a text whose length disagrees, rather than taking the caller's
+# word and letting the kernel read past the end.
+#
+# Answers the number of pixel bytes drawn, or -1 if the request was malformed.
+@interop("host")
+fn anomalous_rite_display_update(x: i64, y: i64, width: i64, height: i64, pixels: text) -> i64
+end fn
+
 # The vessel gives up the processor in the middle of its own work. Whether
 # anything else ran while it was away is not observable from here, which is
 # the point: everything Ny holds has to be exactly as it left it, and the
