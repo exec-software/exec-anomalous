@@ -90,12 +90,39 @@ Five decisions, in the order the work has to happen.
    this kernel will make.
 
 5. **Drawing does not wait for compute.** The windowing layer needs pixels on a
-   framebuffer, which the kernel can already do -- staged RGB8 frames, region
-   patches and a commit step, all `pub(crate)` today. That path is opened to the
-   layer above first, through a rite, and HAG accelerates it later. Coupling the
-   desktop's first pixel to a validated GPU compute backend would stall the
-   layer behind the hardest problem in the stack, and HAG itself says that
-   backend does not exist yet.
+   framebuffer, and the kernel can already do it -- further than first assumed.
+   The `display_update` rite exists, is exercised by a vessel proof, and takes a
+   `rite_display_patch_v1`: `x`, `y`, `width`, `height`, `row_bytes`,
+   `pixel_format` and a tightly packed RGB8 body. That is a damage region with
+   its pixels, which is exactly what the lattice's damage model produces. The
+   seam is therefore not missing; it is simply not connected, and connecting it
+   is the next piece of work rather than a new mechanism.
+
+   HAG accelerates that path later. Coupling the desktop's first pixel to a
+   validated GPU compute backend would stall the layer behind the hardest
+   problem in the stack, and HAG itself says that backend does not exist yet.
+
+### What the display rite costs, measured
+
+The header is 40 bytes and the payload cap is 4,056, leaving 4,016 bytes of
+pixels: **1,338 RGB8 pixels per call**. A 1024 by 768 frame is 786,432 pixels,
+so a full redraw is **588 rite calls**, moving 2.3 MB through a 4 KiB mailbox.
+Measured against the real constants in `anomalous-abi`, not estimated.
+
+That looks disqualifying and mostly is not, and the reason is the damage model.
+A full redraw happens on the first frame and on a mode change. Everything after
+is a region: a clock atom repainting is perhaps 100 by 40 pixels, which is three
+calls, and collapsing a pane damages that pane and nothing else -- the lattice
+proof requires exactly that. The cap bites on the rare case and is close to
+free on the common one, so it is not a reason to delay the first visible
+desktop.
+
+It is still the right thing to fix, and it is the same mechanism as a device
+grant: a bounded region the kernel already owns, accounted against a budget,
+written into directly by the program, with a present call that names a
+rectangle and moves no pixel bytes through the mailbox. Sequenced after the
+seam is connected, so that it is an optimisation against something working
+rather than a prerequisite for anything.
 
 ## Consequences
 
