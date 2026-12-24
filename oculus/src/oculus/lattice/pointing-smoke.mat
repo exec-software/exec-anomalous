@@ -94,12 +94,14 @@ main returns number begin paragraph
         live being true, kind being cell-kind.Mount, direction being split-direction.Row,
         parent being kept.parent, first-child being kept.first-child,
         next-sibling being kept.next-sibling, share being kept.share,
+        place being kept.place,
         molecule being left-molecule
     value added is page.cells at right-cell
     set page.cells at right-cell to build cell with
         live being true, kind being cell-kind.Mount, direction being split-direction.Row,
         parent being added.parent, first-child being added.first-child,
         next-sibling being added.next-sibling, share being added.share,
+        place being added.place,
         molecule being right-molecule
 
     variable places as array of resolved-cell is blank-places with nothing

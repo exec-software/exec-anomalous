@@ -126,6 +126,7 @@ public place-children receives page as lattice, parent-index as override long, p
             value area is (share-of-region with
                 parent-cell being parent-cell,
                 parent-area being parent-area,
+                child-cell being child-cell,
                 child-share being child-cell.share,
                 taken being taken,
                 is-last being is-last)
@@ -136,7 +137,9 @@ public place-children receives page as lattice, parent-index as override long, p
             set moved to true
         end when
         !!! The running total advances whether or not this child was placed on
-        !!! this pass, or a second pass would hand the same share twice.
+        !!! this pass, or a second pass would hand the same share twice. A free
+        !!! region consumes nothing, because its children do not come out of a
+        !!! remaining extent; `taken-by` answers zero for one.
         set taken to taken plus (taken-by with
             parent-cell being parent-cell,
             parent-area being parent-area,
@@ -148,7 +151,17 @@ public place-children receives page as lattice, parent-index as override long, p
 end paragraph
 
 !!! The rectangle one child of a region occupies.
-public share-of-region receives parent-cell as cell, parent-area as rectangle, child-share as fraction, taken as override long, is-last as boolean returns rectangle begin paragraph
+public share-of-region receives parent-cell as cell, parent-area as rectangle, child-cell as cell, child-share as fraction, taken as override long, is-last as boolean returns rectangle begin paragraph
+    !!! A free region's children sit where they were put. This is the other half
+    !!! of the model rather than a special case of tiling: Lambda's default view
+    !!! is individual atoms at their own placements, and before this branch
+    !!! existed every child of a Free region was handed the whole region and
+    !!! they all landed on top of one another.
+    value freely is places-freely with parent-cell being parent-cell
+    when freely then
+        give spot-in-region with area being parent-area, place being child-cell.place
+    end when
+
     value divides is divides-its-region with parent-cell being parent-cell
     when not divides then
         give parent-area
@@ -201,6 +214,45 @@ public divides-its-region receives parent-cell as cell returns boolean begin par
         otherwise
             give false
     end consider
+end paragraph
+
+!!! Do this region's children sit where they were put?
+public places-freely receives parent-cell as cell returns boolean begin paragraph
+    consider parent-cell.kind
+        when cell-kind.Free then
+            give true
+        otherwise
+            give false
+    end consider
+end paragraph
+
+!!! A free placement, turned into a rectangle inside its region.
+!!!
+!!! Clamped, and clamped here rather than where a placement is written, because
+!!! resolution is the seam ADR 0178 names: a malformed lattice is a thing that
+!!! happens, and a rectangle leaving its region is the one outcome that must
+!!! not. An atom dragged past the right edge stops at it instead of painting
+!!! into its neighbour.
+public spot-in-region receives area as rectangle, place as spot returns rectangle begin paragraph
+    value left is fraction-of-extent with share being place.left.basis, extent being area.width
+    value top is fraction-of-extent with share being place.top.basis, extent being area.height
+    value room-across is area.width minus left
+    value room-down is area.height minus top
+    variable width as override long is fraction-of-extent with share being place.width.basis, extent being area.width
+    variable height as override long is fraction-of-extent with share being place.height.basis, extent being area.height
+    !!! An atom is allowed to be wider than the room left beside it; it is not
+    !!! allowed to be drawn there.
+    when width is greater than room-across then
+        set width to room-across
+    end when
+    when height is greater than room-down then
+        set height to room-down
+    end when
+    give rectangle-at with
+        left being area.origin.x plus left,
+        top being area.origin.y plus top,
+        width being width,
+        height being height
 end paragraph
 
 !!! Does this split divide along the width?

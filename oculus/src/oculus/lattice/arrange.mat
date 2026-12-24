@@ -19,6 +19,7 @@ book oculus.lattice.arrange
 
 read everything from ny.lang.core
 read everything from oculus.lattice.cell
+read everything from oculus.lattice.resolve
 read everything from oculus.lattice.fraction
 
 !!! An arrangement of one region, holding nothing.
@@ -39,6 +40,7 @@ public empty-lattice returns lattice begin paragraph
             first-child being no-cell,
             next-sibling being no-cell,
             share being (build fraction with basis being whole-fraction),
+            place being (whole-spot with nothing),
             molecule being no-cell) to cells
         set slot to slot plus 1
     end repeat
@@ -50,6 +52,7 @@ public empty-lattice returns lattice begin paragraph
         first-child being no-cell,
         next-sibling being no-cell,
         share being (build fraction with basis being whole-fraction),
+        place being (whole-spot with nothing),
         molecule being no-cell
     give build lattice with cells being cells, used being 1
 end paragraph
@@ -106,6 +109,7 @@ public divide-cell receives page as lattice, target as override long, way as spl
         first-child being subject.first-child,
         next-sibling being no-cell,
         share being (build fraction with basis being 5000),
+        place being (whole-spot with nothing),
         molecule being subject.molecule
 
     value added is free-slot with page being page
@@ -120,6 +124,7 @@ public divide-cell receives page as lattice, target as override long, way as spl
             first-child being no-cell,
             next-sibling being no-cell,
             share being (build fraction with basis being whole-fraction),
+            place being (whole-spot with nothing),
             molecule being no-cell
         give no-cell
     end when
@@ -131,6 +136,7 @@ public divide-cell receives page as lattice, target as override long, way as spl
         first-child being no-cell,
         next-sibling being no-cell,
         share being (build fraction with basis being 5000),
+        place being (whole-spot with nothing),
         molecule being no-cell
 
     !!! The children the target used to own now belong to the kept half.
@@ -146,6 +152,7 @@ public divide-cell receives page as lattice, target as override long, way as spl
             first-child being child-cell.first-child,
             next-sibling being child-cell.next-sibling,
             share being child-cell.share,
+            place being child-cell.place,
             molecule being child-cell.molecule
         set moved to child-cell.next-sibling
         set guard to guard plus 1
@@ -159,6 +166,7 @@ public divide-cell receives page as lattice, target as override long, way as spl
         first-child being subject.first-child,
         next-sibling being added,
         share being (build fraction with basis being 5000),
+        place being (whole-spot with nothing),
         molecule being subject.molecule
 
     set page.cells at target to build cell with
@@ -169,6 +177,11 @@ public divide-cell receives page as lattice, target as override long, way as spl
         first-child being kept,
         next-sibling being subject.next-sibling,
         share being subject.share,
+        !!! The subject's. This cell is the same region it was a moment ago --
+        !!! only its contents became two -- so dividing a free atom must not
+        !!! move it. Wiping this was the bug `oculus-free-smoke` caught: the
+        !!! atom jumped to the top-left and filled the screen.
+        place being subject.place,
         molecule being no-cell
 
     variable high-water as override long is page.used
@@ -236,6 +249,7 @@ public collapse-cell receives page as lattice, target as override long returns b
             first-child being subject.next-sibling,
             next-sibling being holder.next-sibling,
             share being holder.share,
+            place being holder.place,
             molecule being holder.molecule
     otherwise
         value prior is page.cells at before
@@ -247,6 +261,7 @@ public collapse-cell receives page as lattice, target as override long returns b
             first-child being prior.first-child,
             next-sibling being subject.next-sibling,
             share being prior.share,
+            place being prior.place,
             molecule being prior.molecule
     end when
 
@@ -258,6 +273,7 @@ public collapse-cell receives page as lattice, target as override long returns b
         first-child being no-cell,
         next-sibling being no-cell,
         share being (build fraction with basis being whole-fraction),
+        place being (whole-spot with nothing),
         molecule being no-cell
 
     evaluate settle-holder with page being page, parent-index being parent-index
@@ -295,6 +311,7 @@ public settle-holder receives page as lattice, parent-index as override long beg
             first-child being no-cell,
             next-sibling being holder.next-sibling,
             share being holder.share,
+            place being holder.place,
             molecule being no-cell
         give nothing
     end when
@@ -315,6 +332,7 @@ public settle-holder receives page as lattice, parent-index as override long beg
                 first-child being grandchild.first-child,
                 next-sibling being grandchild.next-sibling,
                 share being grandchild.share,
+                place being grandchild.place,
                 molecule being grandchild.molecule
             set moved to grandchild.next-sibling
             set moving to moving plus 1
@@ -327,6 +345,12 @@ public settle-holder receives page as lattice, parent-index as override long beg
             first-child being only-child.first-child,
             next-sibling being holder.next-sibling,
             share being holder.share,
+            !!! The holder's, like the share and the sibling beside it. Where a
+            !!! region sits is its own business; promotion changes what is
+            !!! inside it, not where it is. Taking the child's placement here
+            !!! would move a free atom to the top-left corner every time a
+            !!! split inside it collapsed.
+            place being holder.place,
             molecule being only-child.molecule
         set page.cells at promoted to build cell with
             live being false,
@@ -336,6 +360,7 @@ public settle-holder receives page as lattice, parent-index as override long beg
             first-child being no-cell,
             next-sibling being no-cell,
             share being (build fraction with basis being whole-fraction),
+            place being (whole-spot with nothing),
             molecule being no-cell
         give nothing
     end when
@@ -368,8 +393,113 @@ public settle-holder receives page as lattice, parent-index as override long beg
             first-child being current.first-child,
             next-sibling being current.next-sibling,
             share being (build fraction with basis being share),
+            place being current.place,
             molecule being current.molecule
         set at-cell to current.next-sibling
         set steps to steps plus 1
     end repeat
+end paragraph
+
+!!! Put an atom into a free region, at a placement.
+!!!
+!!! This is how Lambda's default view is built: a `Free` root and atoms admitted
+!!! into it, each sitting where it was put, the way GIMP spawns individual
+!!! windows rather than one divided frame. Tiling is what happens to them
+!!! afterwards, not what they start as.
+!!!
+!!! The new region is a `Mount`, because an atom holds exactly one molecule --
+!!! and a Mount admitted into a Free region can later be divided in place, so a
+!!! free atom is not a dead end.
+!!!
+!!! Appended last rather than linked first. A free region's children are drawn
+!!! in sibling order and overlap is allowed, so order is the only thing saying
+!!! which of two overlapping atoms is on top: a newly placed atom belongs in
+!!! front, which is the end of the list.
+!!!
+!!! Answers the new region's index, or `no-cell` if the holder is not free, is
+!!! not there, or the table is full. A refusal is never half applied.
+public admit-atom receives page as lattice, holder as override long, place as spot, occupant as override long returns override long begin paragraph
+    when holder is less than 0 then
+        give no-cell
+    end when
+    when holder is at least cell-capacity then
+        give no-cell
+    end when
+    value region is page.cells at holder
+    when not region.live then
+        give no-cell
+    end when
+    !!! Only a free region lets its children choose where they are. Admitting an
+    !!! atom to a split would put a placement somewhere nothing reads it, and a
+    !!! placement nobody reads is worse than a refusal.
+    value freely is places-freely with parent-cell being region
+    when not freely then
+        give no-cell
+    end when
+
+    value slot is free-slot with page being page
+    when slot equals no-cell then
+        give no-cell
+    end when
+    set page.cells at slot to build cell with
+        live being true,
+        kind being cell-kind.Mount,
+        direction being split-direction.Row,
+        parent being holder,
+        first-child being no-cell,
+        next-sibling being no-cell,
+        share being (build fraction with basis being whole-fraction),
+        place being place,
+        molecule being occupant
+
+    !!! Link it at the end, which is the front.
+    when region.first-child equals no-cell then
+        set page.cells at holder to build cell with
+            live being region.live,
+            kind being region.kind,
+            direction being region.direction,
+            parent being region.parent,
+            first-child being slot,
+            next-sibling being region.next-sibling,
+            share being region.share,
+            place being region.place,
+            molecule being region.molecule
+        give slot
+    end when
+
+    variable last as override long is region.first-child
+    variable guard as override long is 0
+    repeat while guard is less than cell-capacity
+        value sibling is page.cells at last
+        when sibling.next-sibling equals no-cell then
+            set page.cells at last to build cell with
+                live being sibling.live,
+                kind being sibling.kind,
+                direction being sibling.direction,
+                parent being sibling.parent,
+                first-child being sibling.first-child,
+                next-sibling being slot,
+                share being sibling.share,
+                place being sibling.place,
+                molecule being sibling.molecule
+            give slot
+        end when
+        set last to sibling.next-sibling
+        set guard to guard plus 1
+    end repeat
+
+    !!! The sibling chain did not end within the table's own capacity, which
+    !!! means it is a ring. Refuse rather than walk it again, and give the slot
+    !!! back so a malformed lattice is not made worse.
+    set page.cells at slot to build cell with
+        live being false,
+        kind being cell-kind.Mount,
+        direction being split-direction.Row,
+        parent being no-cell,
+        first-child being no-cell,
+        next-sibling being no-cell,
+        share being (build fraction with basis being whole-fraction),
+        place being (whole-spot with nothing),
+        molecule being no-cell
+    give no-cell
 end paragraph

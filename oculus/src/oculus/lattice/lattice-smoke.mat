@@ -33,6 +33,7 @@ dead-cell returns cell begin paragraph
         first-child being no-cell,
         next-sibling being no-cell,
         share being (build fraction with basis being whole-fraction),
+        place being (whole-spot with nothing),
         molecule being no-cell
 end paragraph
 
@@ -58,6 +59,7 @@ main returns number begin paragraph
         first-child being 1,
         next-sibling being no-cell,
         share being (build fraction with basis being whole-fraction),
+        place being (whole-spot with nothing),
         molecule being no-cell
     set cells at 1 to build cell with
         live being true,
@@ -67,6 +69,7 @@ main returns number begin paragraph
         first-child being no-cell,
         next-sibling being 2,
         share being (build fraction with basis being 5000),
+        place being (whole-spot with nothing),
         molecule being 11
     !!! The middle child is itself a split, stacked, so the proof covers
     !!! nesting and both axes rather than one row of leaves.
@@ -78,6 +81,7 @@ main returns number begin paragraph
         first-child being 4,
         next-sibling being 3,
         share being (build fraction with basis being 2500),
+        place being (whole-spot with nothing),
         molecule being no-cell
     set cells at 3 to build cell with
         live being true,
@@ -87,6 +91,7 @@ main returns number begin paragraph
         first-child being no-cell,
         next-sibling being no-cell,
         share being (build fraction with basis being 2500),
+        place being (whole-spot with nothing),
         molecule being no-cell
     !!! Three uneven rows inside the middle column: a third and two thirds of
     !!! the remainder, which does not divide evenly either.
@@ -98,6 +103,7 @@ main returns number begin paragraph
         first-child being no-cell,
         next-sibling being 5,
         share being (build fraction with basis being 3333),
+        place being (whole-spot with nothing),
         molecule being 12
     set cells at 5 to build cell with
         live being true,
@@ -107,6 +113,7 @@ main returns number begin paragraph
         first-child being no-cell,
         next-sibling being no-cell,
         share being (build fraction with basis being 6667),
+        place being (whole-spot with nothing),
         molecule being 13
     value page is build lattice with cells being cells, used being 6
 

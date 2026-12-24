@@ -1,0 +1,132 @@
+!!! Free placement: the half of the model Lambda's default view is made of.
+!!!
+!!! Atoms sit where they were put. The checks here are the ones a tiling
+!!! implementation would get wrong by treating a free region as a region with
+!!! one child: that every atom gets its own rectangle, that two atoms may
+!!! overlap without either being moved, and that an atom placed past an edge
+!!! stops at it.
+book oculus.lattice.free-smoke
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
+read everything from oculus.lattice.fraction
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.arrange
+read everything from oculus.lattice.resolve
+
+!!! A placement, in basis points, said compactly.
+public at-spot receives left as override long, top as override long, width as override long, height as override long returns spot begin paragraph
+    give build spot with
+        left being (build fraction with basis being left),
+        top being (build fraction with basis being top),
+        width being (build fraction with basis being width),
+        height being (build fraction with basis being height)
+end paragraph
+
+public main returns override long begin paragraph
+    variable page as lattice is empty-lattice with nothing
+
+    !!! Three atoms in the root, which `empty-lattice` makes Free.
+    value first is admit-atom with page being page, holder being 0, place being (at-spot with left being 0, top being 0, width being 2500, height being 5000), occupant being 11
+    value second is admit-atom with page being page, holder being 0, place being (at-spot with left being 5000, top being 2500, width being 2500, height being 5000), occupant being 12
+    !!! Placed so that its width runs past the right edge.
+    value third is admit-atom with page being page, holder being 0, place being (at-spot with left being 7500, top being 0, width being 5000, height being 5000), occupant being 13
+
+    when first does not equal no-cell and second does not equal no-cell and third does not equal no-cell then
+        say "three atoms were admitted to a free region"
+    otherwise
+        say "FAILED: a free region refused an atom it should have taken"
+    end when
+
+    !!! A split does not take free placements, because nothing would read them.
+    value divided is divide-cell with page being page, target being first, way being split-direction.Row
+    value refused is admit-atom with page being page, holder being first, place being (at-spot with left being 0, top being 0, width being 5000, height being 5000), occupant being 14
+    when divided does not equal no-cell and refused equals no-cell then
+        say "a split refuses an atom rather than holding a placement nothing reads"
+    otherwise
+        say "FAILED: a split accepted a free placement"
+    end when
+
+    value screen is rectangle-at with left being 0, top being 0, width being 400, height being 200
+    variable places as array of resolved-cell is []
+    variable blank as override long is 0
+    repeat while blank is less than cell-capacity
+        append (build resolved-cell with
+            cell being blank,
+            area being (empty-rectangle with nothing),
+            placed being false) to places
+        set blank to blank plus 1
+    end repeat
+    value placed-count is resolve-lattice with page being page, output-area being screen, places being places
+
+    value one is places at first
+    value two is places at second
+    value three is places at third
+
+    !!! Each atom gets its own rectangle. The failure this catches is every
+    !!! child of a free region being handed the whole region, which is what
+    !!! happened before free placement existed: all three would be 400 by 200
+    !!! and all three would be equal.
+    value one-area is one.area
+    value two-area is two.area
+    when one.placed and two.placed and three.placed then
+        say "every atom resolved"
+    otherwise
+        say "FAILED: a free region left an atom unresolved"
+    end when
+    when one-area.width equals 100 and one-area.height equals 100 and one-area.origin.x equals 0 and one-area.origin.y equals 0 then
+        say "the first atom sits at its own placement"
+    otherwise
+        say formatted "FAILED: the first atom is {one-area.width} by {one-area.height} at {one-area.origin.x}, {one-area.origin.y}"
+    end when
+    when two-area.origin.x equals 200 and two-area.origin.y equals 50 and two-area.width equals 100 then
+        say "the second atom sits at its own placement, offset from the first"
+    otherwise
+        say formatted "FAILED: the second atom is at {two-area.origin.x}, {two-area.origin.y}"
+    end when
+
+    !!! Past the edge, and stopped at it. Half the width asked for, because half
+    !!! of it was off the screen.
+    value three-area is three.area
+    when three-area.origin.x equals 300 and three-area.width equals 100 then
+        say "an atom placed past the edge stops at it"
+    otherwise
+        say formatted "FAILED: an atom ran to {three-area.origin.x} plus {three-area.width} on a 400 wide screen"
+    end when
+
+    !!! And overlap is allowed. A fourth atom covering the first is placed as
+    !!! asked, not nudged aside: free placements are free, and a layer that
+    !!! quietly moved one would be making a decision that belongs to whoever
+    !!! dragged it.
+    value fourth is admit-atom with page being page, holder being 0, place being (at-spot with left being 0, top being 0, width being 5000, height being 5000), occupant being 15
+    variable rerun as array of resolved-cell is []
+    variable spare as override long is 0
+    repeat while spare is less than cell-capacity
+        append (build resolved-cell with
+            cell being spare,
+            area being (empty-rectangle with nothing),
+            placed being false) to rerun
+        set spare to spare plus 1
+    end repeat
+    value second-count is resolve-lattice with page being page, output-area being screen, places being rerun
+    value overlapper is rerun at fourth
+    value over-area is overlapper.area
+    value under is rerun at first
+    value under-area is under.area
+    value covers is rectangles-overlap with first being over-area, second being under-area
+    when over-area.origin.x equals 0 and over-area.width equals 200 and covers then
+        say "two atoms may cover one another, and neither is moved"
+    otherwise
+        say "FAILED: an overlapping atom was moved or did not overlap"
+    end when
+
+    when placed-count is at least 3 and second-count is at least 4 then
+        say "the walk reached every atom"
+    otherwise
+        say formatted "FAILED: the walk placed {placed-count} then {second-count}"
+    end when
+
+    say "oculus free smoke passed"
+    give 0
+end paragraph

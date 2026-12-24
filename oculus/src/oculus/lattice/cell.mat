@@ -78,6 +78,39 @@ public split-direction begin choice
     when Column
 end choice
 
+!!! Where a free placement sits inside its region, as fractions of it.
+!!!
+!!! Four fractions rather than pixels, for the same reason a split's share is a
+!!! fraction: a lattice is resolved against whatever region it is given, and a
+!!! free atom has to land in the same relative place on a 1366-wide screen as
+!!! on a 3840-wide one. ADR 0178.
+!!!
+!!! This is what Lambda's default view is made of -- individual atoms sitting
+!!! where somebody put them, the way GIMP spawns separate windows -- so it is
+!!! not an embellishment on tiling. It is the other half of the model, and a
+!!! `Free` region without it is a region whose children all land on top of
+!!! each other.
+!!!
+!!! Overlap is allowed and is not a fault. Free placements are free; two atoms
+!!! may cover one another, and which is drawn over which is the order they sit
+!!! in, not a z-index somebody maintains.
+public spot begin record
+    field left as fraction
+    field top as fraction
+    field width as fraction
+    field height as fraction
+end record
+
+!!! A placement filling its whole region, which is what an atom gets before
+!!! anybody has moved it.
+public whole-spot returns spot begin paragraph
+    give build spot with
+        left being (build fraction with basis being 0),
+        top being (build fraction with basis being 0),
+        width being (build fraction with basis being whole-fraction),
+        height being (build fraction with basis being whole-fraction)
+end paragraph
+
 !!! One region.
 !!!
 !!! Children are a first-child index plus a next-sibling index on each child,
@@ -98,6 +131,11 @@ public cell begin record
     !!! only a split divides, so only a split's children have a share worth
     !!! reading.
     field share as fraction
+    !!! Where this cell sits when its parent is Free, as fractions of the
+    !!! parent's region. Unread for a child of anything else, in the same way
+    !!! `direction` is unread for anything but a Split: only a free region lets
+    !!! its children choose where they are.
+    field place as spot
     !!! What is mounted here, when the kind is Mount. `no-cell` for nothing.
     field molecule as override long
 end record

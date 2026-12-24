@@ -51,6 +51,7 @@ main returns number begin paragraph
         first-child being no-cell,
         next-sibling being no-cell,
         share being root-start.share,
+        place being (whole-spot with nothing),
         molecule being 77
 
     !!! The arrangement before anything is divided.
