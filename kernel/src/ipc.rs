@@ -11,7 +11,7 @@ use core::ptr;
 use core::sync::atomic::{Ordering, compiler_fence};
 
 use crate::circle::{circle_child_kind, circle_error, circle_table};
-use crate::connect::{bond_table, carriage, flow, intent, label, purpose_table};
+use crate::connect::{bond_table, carriage, flow, intent, label};
 use crate::identity::{endpoint_id, fixture_principal_id, next_generation, task_identity};
 use crate::sigil::{control_sigil_table, sigil_error, sigil_reference, sigil_rights};
 use crate::task::{synthetic_origin_metadata, task_error, task_snapshot, task_state, task_table};
@@ -39,6 +39,18 @@ impl ipc_payload {
         };
         payload.bytes[..bytes.len()].copy_from_slice(bytes);
         Ok(payload)
+    }
+
+    /// A message payload from bytes, or nothing if they do not fit one.
+    pub(crate) fn try_from_bytes(source: &[u8]) -> Option<Self> {
+        let length = u8::try_from(source.len()).ok()?;
+        if source.len() > ipc_payload_capacity {
+            return None;
+        }
+        let mut bytes = [0u8; ipc_payload_capacity];
+        bytes[..source.len()].copy_from_slice(source);
+        let payload = Self { length, bytes };
+        payload.is_well_formed().then_some(payload)
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
@@ -959,6 +971,8 @@ mod tests {
     /// The third link and the sigil answer different questions, and a fixture that conflated
     /// them would make every one of these tests fail for the wrong reason. Where a test is about
     /// the bond itself, it builds its own.
+    use crate::connect::purpose_table;
+
     /// These fixtures send unlabelled values, which restrict no use, so they need no rules.
     ///
     /// Said out loud because the alternative reading is wrong: this is not "the fourth link is

@@ -572,6 +572,26 @@ impl port_table {
         Ok(label::new(origin, held.emits))
     }
 
+    /// Whether this port is that program's.
+    ///
+    /// Asked before a port is used to send, so that naming somebody else's port is not a way to
+    /// borrow their label. A program may choose which of *its* ports a value leaves by, and the
+    /// choice is bounded because every one of them was declared inside an exposure it did not
+    /// write.
+    pub(crate) fn belongs_to(&self, port: port_id, circle: circle_id) -> bool {
+        self.live_slot(port)
+            .is_ok_and(|slot| self.slots[slot].belongs_to(circle))
+    }
+
+    /// The endpoint values leave this port by.
+    pub(crate) fn endpoint_of(&self, port: port_id) -> Option<endpoint_id> {
+        let slot = self.live_slot(port).ok()?;
+        endpoint_id::try_from_parts(
+            self.slots[slot].endpoint_slot,
+            self.slots[slot].endpoint_generation,
+        )
+    }
+
     pub(crate) fn live(&self) -> usize {
         self.slots.iter().filter(|held| held.active).count()
     }
