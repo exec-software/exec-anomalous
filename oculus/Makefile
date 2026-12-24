@@ -5,9 +5,10 @@ python ?= python3
 # The shared, project-wide Anomalous Ny runtime lives at the repository root.
 # Refresh it with ../scripts/refresh-ny-runtime.sh (or `make -C ../eidolon sdk`).
 NY_RUNTIME_DIR ?= ../runtime
-NY_COMPILER ?= $(NY_RUNTIME_DIR)/nycompiler
-NY_INTERPRETER ?= $(NY_RUNTIME_DIR)/nyinterpreter
-NY_STDLIB ?= $(NY_RUNTIME_DIR)/nystd
+# Named nil* since the toolchain rename; the runtime directory itself is unchanged.
+NY_COMPILER ?= $(NY_RUNTIME_DIR)/nilcompiler
+NY_INTERPRETER ?= $(NY_RUNTIME_DIR)/nilinterpreter
+NY_STDLIB ?= $(NY_RUNTIME_DIR)/nilstd
 NY_SRC ?= src
 
 hello_output := Oculus: hello from the shared Anomalous runtime
@@ -16,8 +17,9 @@ hello_output := Oculus: hello from the shared Anomalous runtime
 
 build/hello.nil: src/hello.mat
 	@test -x "$(NY_COMPILER)" || { \
-		printf 'shared Ny runtime missing at %s\n' "$(NY_RUNTIME_DIR)" >&2; \
-		printf 'run scripts/refresh-ny-runtime.sh from the repository root\n' >&2; \
+		printf 'Ny compiler not executable at %s\n' "$(NY_COMPILER)" >&2; \
+		printf 'if %s exists, the tool names have drifted again; otherwise run\n' "$(NY_RUNTIME_DIR)" >&2; \
+		printf 'scripts/refresh-ny-runtime.sh from the repository root\n' >&2; \
 		exit 1; \
 	}
 	mkdir -p build
