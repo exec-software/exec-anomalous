@@ -98,6 +98,19 @@ enum vessel_mode {
     /// own mailbox: a second task proves its point by running at all, not by
     /// running something the vessel does not already contain.
     peering,
+    /// The run that walks the links (ADR 0176).
+    ///
+    /// The three link rites were implemented, tested and reachable from
+    /// nothing. This run is what makes them reachable: a program declares an
+    /// export port and sends a value through a bond, and the host performs
+    /// both through `link_service` rather than through a fixture shortcut.
+    ///
+    /// It under-declares first, on purpose. The program was admitted as
+    /// handling a classification and asks for a port carrying nothing, which
+    /// is exactly how a classification would be laundered if link 1 were
+    /// absent. Ny tests the refusal, so the refusal is something the vessel
+    /// observed rather than something a comment claims.
+    linking,
 }
 
 const speaking_phases: [gate_phase; 6] = [
@@ -110,6 +123,18 @@ const speaking_phases: [gate_phase; 6] = [
 ];
 const failing_phases: [gate_phase; 2] = [gate_phase::failure_console_write, gate_phase::task_exit];
 const peering_phases: [gate_phase; 2] = [gate_phase::peer_console_write, gate_phase::task_exit];
+/// Declare too quietly, declare honestly, send, exit.
+///
+/// The refused declaration is a phase of its own rather than a retry of the
+/// next one, because the fixture has to know which answer it is checking: a
+/// refusal that arrived where a success was expected would otherwise look like
+/// the same call having a bad day.
+const linking_phases: [gate_phase; 4] = [
+    gate_phase::port_declare_refused,
+    gate_phase::port_declare,
+    gate_phase::endpoint_send,
+    gate_phase::task_exit,
+];
 /// The longest run, which is what the observation array has to hold.
 const max_call_count: usize = speaking_phases.len();
 
@@ -122,6 +147,7 @@ impl vessel_mode {
             // it is still written, because a task space this fixture prepares
             // and does not initialize is one it cannot reason about.
             Self::peering => 0,
+            Self::linking => 2,
         }
     }
 
@@ -130,6 +156,7 @@ impl vessel_mode {
             Self::speaking => "speaking",
             Self::failing => "failing",
             Self::peering => "peering",
+            Self::linking => "linking",
         }
     }
 
@@ -138,6 +165,7 @@ impl vessel_mode {
             Self::speaking => &speaking_phases,
             Self::failing => &failing_phases,
             Self::peering => &peering_phases,
+            Self::linking => &linking_phases,
         }
     }
 
@@ -159,6 +187,7 @@ impl vessel_mode {
             Self::speaking => expected_exit_code,
             Self::failing => expected_failure_exit_code,
             Self::peering => expected_peer_exit_code,
+            Self::linking => expected_linking_exit_code,
         }
     }
 }
@@ -198,6 +227,11 @@ const expected_failure_exit_code: i32 = 70;
 /// What the peer exits with. Stated in the binding beside the other two, and
 /// outside the range of both so a transcript cannot confuse the three exits.
 const expected_peer_exit_code: i32 = 55;
+/// What the linking run exits with. Stated in `vessel.ny`, and outside the
+/// range of the other three so a transcript names one run unambiguously. Ny
+/// also has four distinct early returns below it (20 to 22) for the ways the
+/// walk can go wrong, so a failure says which link disagreed.
+const expected_linking_exit_code: i32 = 43;
 /// What the peer says. It is a constant in the image, so it is quoted rather
 /// than composed and never touches a region.
 const expected_peer_text: &[u8] = b"a peer task spoke while ny waited";
@@ -235,6 +269,20 @@ enum gate_phase {
     failure_console_write,
     /// The peer's one write, through the same stub the vessel's writes use.
     peer_console_write,
+    /// Link 1, asked for too quietly and refused.
+    ///
+    /// The kernel refuses this, not the fixture and not the stub. What makes
+    /// it worth a phase is that the vessel must be able to tell a refusal from
+    /// a success and carry on, which is the difference between a program that
+    /// has a permission model and one that merely has permissions.
+    port_declare_refused,
+    /// Link 1, within what the program was admitted to offer.
+    port_declare,
+    /// Link 3, carrying the classification the port declared.
+    ///
+    /// The label that crosses is the port's, never the sender's claim about
+    /// it, and there is nowhere in this payload for the program to write one.
+    endpoint_send,
     task_exit,
     idle,
 }
