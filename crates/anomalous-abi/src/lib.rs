@@ -137,7 +137,10 @@ pub mod rite_rights {
         | display_update
         | session_input_read
         | semantic_surface_submit
-        | semantic_surface_read;
+        | semantic_surface_read
+        | port_declare
+        | endpoint_send
+        | endpoint_receive;
 }
 
 /// First-wave kernel operations available to supervised shell/display vessels.
@@ -244,7 +247,7 @@ impl rite_payload_kind {
 
     #[must_use]
     pub const fn is_known(self) -> bool {
-        matches!(self.0, 0..=10)
+        matches!(self.0, 0..=13)
     }
 }
 
@@ -253,6 +256,142 @@ pub const rite_semantic_surface_version_1: u16 = 1;
 
 /// Exact byte length of the first fixed semantic-surface snapshot body.
 pub const rite_semantic_surface_snapshot_v1_size: u32 = 528;
+
+/// Version of the three link payload bodies (ADR 0176).
+pub const rite_link_version_1: u16 = 1;
+
+/// A value crossing a bond: which bond, which port it leaves by, and then its bytes.
+///
+/// **There is no label field, and that is the whole point.** The sender names the *port*; the
+/// kernel emits the label from that port's declaration. A payload field carrying the
+/// classification would hand the sender back exactly the forgery that link 2 exists to prevent,
+/// and it would arrive looking like a convenience — one `tags: u64` in a wire structure, which
+/// reviews as serialization rather than as a hole.
+///
+/// So the sender can choose *which* of its ports a value leaves by, and cannot choose what that
+/// port says. Choosing between ports is a real choice and a bounded one: every port it holds was
+/// declared within an exposure somebody else wrote.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C)]
+pub struct rite_bonded_value_v1 {
+    structure_size: u16,
+    version: u16,
+    reserved: u32,
+    /// The bond to carry across, as `(slot, generation)`.
+    pub bond_slot: u64,
+    pub bond_generation: u64,
+    /// The port the value leaves by, as `(slot, generation)`. Its declaration is the label.
+    pub port_slot: u64,
+    pub port_generation: u64,
+}
+
+impl rite_bonded_value_v1 {
+    #[must_use]
+    pub const fn new(
+        bond_slot: u64,
+        bond_generation: u64,
+        port_slot: u64,
+        port_generation: u64,
+    ) -> Self {
+        Self {
+            structure_size: size_of::<Self>() as u16,
+            version: rite_link_version_1,
+            reserved: 0,
+            bond_slot,
+            bond_generation,
+            port_slot,
+            port_generation,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_well_formed(&self) -> bool {
+        self.structure_size as usize == size_of::<Self>()
+            && self.version == rite_link_version_1
+            && self.reserved == 0
+            && self.bond_generation != 0
+            && self.port_generation != 0
+    }
+}
+
+/// A port declaration: the endpoint values leave by, and what they carry.
+///
+/// `tags` is what the program *asks* its port to carry. Whether it may is answered by the
+/// exposure a person admitted it under, which this structure cannot reach and the program did not
+/// write. A declaration asking for less than the exposure requires is refused — see link 1 — so
+/// a program cannot launder a classification by declaring a quieter port.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C)]
+pub struct rite_port_declaration_v1 {
+    structure_size: u16,
+    version: u16,
+    reserved: u32,
+    /// The endpoint this port leaves by, as `(slot, generation)`.
+    pub endpoint_slot: u64,
+    pub endpoint_generation: u64,
+    /// The classification everything leaving through this port carries.
+    pub tags: u64,
+}
+
+impl rite_port_declaration_v1 {
+    #[must_use]
+    pub const fn new(endpoint_slot: u64, endpoint_generation: u64, tags: u64) -> Self {
+        Self {
+            structure_size: size_of::<Self>() as u16,
+            version: rite_link_version_1,
+            reserved: 0,
+            endpoint_slot,
+            endpoint_generation,
+            tags,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_well_formed(&self) -> bool {
+        self.structure_size as usize == size_of::<Self>()
+            && self.version == rite_link_version_1
+            && self.reserved == 0
+            && self.endpoint_generation != 0
+    }
+}
+
+/// A request to receive, carrying the purpose the value is wanted for.
+///
+/// The purpose is the receiver's own statement of intent and is meant to be: a receiver that
+/// states a purpose it does not have has lied to a person, which is a different kind of failure
+/// from one the kernel can prevent. What the kernel guarantees is that the *answer* comes from
+/// the value's classification and from a rule a person wrote, never from this field.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C)]
+pub struct rite_purposed_request_v1 {
+    structure_size: u16,
+    version: u16,
+    /// What the value is wanted for. Opaque to the kernel, which only compares it.
+    pub purpose: u32,
+    /// The endpoint to receive from, as `(slot, generation)`.
+    pub endpoint_slot: u64,
+    pub endpoint_generation: u64,
+}
+
+impl rite_purposed_request_v1 {
+    #[must_use]
+    pub const fn new(endpoint_slot: u64, endpoint_generation: u64, purpose: u32) -> Self {
+        Self {
+            structure_size: size_of::<Self>() as u16,
+            version: rite_link_version_1,
+            purpose,
+            endpoint_slot,
+            endpoint_generation,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_well_formed(&self) -> bool {
+        self.structure_size as usize == size_of::<Self>()
+            && self.version == rite_link_version_1
+            && self.endpoint_generation != 0
+    }
+}
 
 /// Fixed poll request for one copied semantic-surface snapshot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1625,7 +1764,10 @@ mod tests {
     #[test]
     fn session_input_numeric_values_and_outer_call_are_exact() {
         assert_eq!(rite_rights::session_input_read, 1 << 5);
-        assert_eq!(rite_rights::known, 0b1111_1111);
+        // Eleven rights as of ADR 0176, which added the three link operations. The kernel's
+        // `act::classified_rights` must cover every bit in here or the fifth link refuses the
+        // operation for ever; `act`'s `every_known_right_has_a_classified_position` holds the two in step.
+        assert_eq!(rite_rights::known, 0b111_1111_1111);
         assert_eq!(rite_rights::shell_minimum, 0b000111);
         assert_eq!(rite_rights::display_manager_minimum, 0b010110);
         assert_eq!(rite_operation::session_input_read.raw(), 6);
@@ -2362,6 +2504,18 @@ mod tests {
                 "operation {raw} should need exactly its own right"
             );
         }
+        // Every operation's payload kind must be known, or `validate_call` refuses the
+        // operation as `bad_payload` before it reaches any of its own checks. This bit the three
+        // link operations: the kinds were declared and `is_known` still had the old range.
+        for kind in [
+            rite_payload_kind::port_declaration,
+            rite_payload_kind::bonded_value,
+            rite_payload_kind::purposed_request,
+        ] {
+            assert!(kind.is_known(), "{kind:?} is declared, so it is known");
+        }
+        assert!(!rite_payload_kind::from_raw(14).is_known());
+
         for raw in [0u16, 12, 13, 64, u16::MAX] {
             assert!(
                 !rite_operation::from_raw(raw).is_known(),
