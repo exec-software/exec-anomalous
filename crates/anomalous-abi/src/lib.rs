@@ -234,6 +234,10 @@ impl rite_payload_kind {
     pub const bonded_value: Self = Self(12);
     /// A request to receive, carrying the purpose the value is wanted for.
     pub const purposed_request: Self = Self(13);
+    /// A declared port's reference, returned to the program that declared it.
+    pub const port_reference: Self = Self(14);
+    /// A value delivered to a receiver that stated an acceptable purpose.
+    pub const purposed_delivery: Self = Self(15);
 
     #[must_use]
     pub const fn from_raw(value: u16) -> Self {
@@ -247,7 +251,7 @@ impl rite_payload_kind {
 
     #[must_use]
     pub const fn is_known(self) -> bool {
-        matches!(self.0, 0..=13)
+        matches!(self.0, 0..=15)
     }
 }
 
@@ -259,6 +263,46 @@ pub const rite_semantic_surface_snapshot_v1_size: u32 = 528;
 
 /// Version of the three link payload bodies (ADR 0176).
 pub const rite_link_version_1: u16 = 1;
+
+/// A declared port, handed back to the program that declared it.
+///
+/// A program needs this to send: the second link makes the *port* the thing a sender names, so a
+/// sender with no reference to its own ports could name nothing. It is a reference and not a
+/// capability -- holding it confers nothing, because every use of it is checked against the
+/// caller's circle, and a program naming another program's port is refused.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C)]
+pub struct rite_port_reference_v1 {
+    structure_size: u16,
+    version: u16,
+    reserved: u32,
+    pub port_slot: u64,
+    pub port_generation: u64,
+}
+
+impl rite_port_reference_v1 {
+    #[must_use]
+    pub const fn new(port_slot: u64, port_generation: u64) -> Self {
+        Self {
+            structure_size: size_of::<Self>() as u16,
+            version: rite_link_version_1,
+            reserved: 0,
+            port_slot,
+            port_generation,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_well_formed(&self) -> bool {
+        self.structure_size as usize == size_of::<Self>()
+            && self.version == rite_link_version_1
+            && self.reserved == 0
+            && self.port_generation != 0
+    }
+}
+
+/// Exact byte length of a port reference reply body.
+pub const rite_port_reference_v1_size: u32 = size_of::<rite_port_reference_v1>() as u32;
 
 /// A value crossing a bond: which bond, which port it leaves by, and then its bytes.
 ///
@@ -2514,7 +2558,13 @@ mod tests {
         ] {
             assert!(kind.is_known(), "{kind:?} is declared, so it is known");
         }
-        assert!(!rite_payload_kind::from_raw(14).is_known());
+        for kind in [
+            rite_payload_kind::port_reference,
+            rite_payload_kind::purposed_delivery,
+        ] {
+            assert!(kind.is_known(), "{kind:?} is declared, so it is known");
+        }
+        assert!(!rite_payload_kind::from_raw(16).is_known());
 
         for raw in [0u16, 12, 13, 64, u16::MAX] {
             assert!(

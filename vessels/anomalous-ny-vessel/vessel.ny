@@ -47,6 +47,25 @@ end fn
 fn anomalous_vessel_mode() -> i64
 end fn
 
+# The first link. Asks for an export port on an endpoint, carrying a
+# classification, and gets a reference back or -1 if the kernel refused.
+#
+# The vessel cannot decide whether it may. The exposure this is checked
+# against says the minimum every port of this program must carry and was
+# written by somebody else, so asking for a quieter port than the program was
+# admitted for is refused. Ny sees the refusal as a value and can act on it,
+# which is the whole reason the stub returns one instead of faulting.
+@interop("host")
+fn anomalous_rite_port_declare(endpoint_slot: i64, tags: i64) -> i64
+end fn
+
+# The third link. The value leaves by the port declared above, and there is no
+# classification argument because there is nowhere to put one: the kernel reads
+# the label off the port's own declaration. Returns 1 if it crossed.
+@interop("host")
+fn anomalous_rite_endpoint_send(bond_slot: i64, endpoint_slot: i64) -> i64
+end fn
+
 let* vessel_message: text = ""
 let* vessel_scratch: text = ""
 
@@ -65,6 +84,33 @@ fn main() -> i64
             index = index + 1
         end while
         return 1
+    end if
+    if mode == 2 then
+        # The run that walks the links (ADR 0176). The host admitted this
+        # program as handling classification 1 and bonded its port's endpoint
+        # to a destination before the vessel was entered, because admitting,
+        # bonding and ruling are decisions a program may not make about itself
+        # and no person's surface exists yet to make them.
+        #
+        # Under-declaring first, on purpose. The program was admitted as
+        # handling something and asks for a port carrying nothing, which is
+        # exactly how a classification would be laundered if link 1 were not
+        # there. Ny checks that it was refused, so the refusal is a thing this
+        # vessel observed rather than a thing a comment claims.
+        let laundered: i64 = anomalous_rite_port_declare(2, 0)
+        if laundered != -1 then
+            return 20
+        end if
+        # And now honestly.
+        let port: i64 = anomalous_rite_port_declare(2, 1)
+        if port == -1 then
+            return 21
+        end if
+        let crossed: i64 = anomalous_rite_endpoint_send(1, 1)
+        if crossed != 1 then
+            return 22
+        end if
+        return 43
     end if
     let subject: text = "Anomalous"
     let predicate: text = " vessel speaks through a rite"

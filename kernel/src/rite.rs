@@ -659,6 +659,12 @@ impl<'a> rite_admission<'a> {
         if self.operation == rite_operation::input_read
             || self.operation == rite_operation::session_input_read
             || self.operation == rite_operation::semantic_surface_read
+            // A declaration and a receive answer with a body. Settling either one empty would
+            // hand the vessel a reply whose shape says "nothing here" for an operation whose
+            // whole purpose is to come back with something, and the vessel would read a port
+            // reference out of zeroes.
+            || self.operation == rite_operation::port_declare
+            || self.operation == rite_operation::endpoint_receive
         {
             return self.close_with(rite_error::invalid_completion);
         }
@@ -701,6 +707,68 @@ impl<'a> rite_admission<'a> {
             rite_status::ok,
             rite_payload_kind::physical_input_delivery,
             anomalous_abi::rite_physical_input_v1_size as u32,
+            self.sequence,
+            self.trace_id,
+        );
+        self.channel.state = rite_channel_state::idle;
+        self.settled = true;
+        Ok(reply)
+    }
+
+    /// Complete a port declaration, handing the program a reference to what it declared.
+    ///
+    /// The reply carries a reference and not a capability. Holding it confers nothing: every use
+    /// is checked against the caller's circle, so a program that somehow learned another's port
+    /// reference still cannot send by it. What it is for is the second link -- a sender names the
+    /// port a value leaves by, so a program with no reference to its own ports could name none.
+    pub(crate) fn finish_port_declared<F>(
+        mut self,
+        tasks: &mut task_table,
+        commit: F,
+    ) -> Result<rite_reply, rite_error>
+    where
+        F: FnOnce(&mut task_table, task_identity),
+    {
+        if self.operation != rite_operation::port_declare {
+            return self.close_with(rite_error::invalid_completion);
+        }
+        if !task_is_running(tasks, self.vessel) {
+            return self.close_with(rite_error::stale_admission);
+        }
+        commit(tasks, self.vessel);
+        let reply = rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::port_reference,
+            anomalous_abi::rite_port_reference_v1_size,
+            self.sequence,
+            self.trace_id,
+        );
+        self.channel.state = rite_channel_state::idle;
+        self.settled = true;
+        Ok(reply)
+    }
+
+    /// Complete a receive that the fourth link permitted, delivering the value.
+    pub(crate) fn finish_purposed_delivery<F>(
+        mut self,
+        tasks: &mut task_table,
+        length: u32,
+        commit: F,
+    ) -> Result<rite_reply, rite_error>
+    where
+        F: FnOnce(&mut task_table, task_identity),
+    {
+        if self.operation != rite_operation::endpoint_receive {
+            return self.close_with(rite_error::invalid_completion);
+        }
+        if !task_is_running(tasks, self.vessel) {
+            return self.close_with(rite_error::stale_admission);
+        }
+        commit(tasks, self.vessel);
+        let reply = rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::purposed_delivery,
+            length,
             self.sequence,
             self.trace_id,
         );
@@ -1407,6 +1475,43 @@ mod tests {
                 )
                 .status,
                 rite_status::bad_payload
+            );
+        }
+    }
+
+    /// An operation that answers with a body cannot be settled as though it had none.
+    ///
+    /// Both of these would otherwise look like a success to the vessel: the reply says `ok`, the
+    /// payload kind says `none`, and the vessel reads a port reference or a delivered value out
+    /// of whatever the mailbox happened to hold. A refusal is safe and a wrong success is not,
+    /// which is why `finish_ok` names them rather than accepting anything it was not told about.
+    #[test]
+    fn a_declaration_and_a_receive_cannot_be_settled_empty() {
+        let (_circles, mut tasks, vessel) = running_fixture();
+        for (operation, kind, right, size) in [
+            (
+                rite_operation::port_declare,
+                rite_payload_kind::port_declaration,
+                rite_rights::port_declare,
+                port_declaration_size,
+            ),
+            (
+                rite_operation::endpoint_receive,
+                rite_payload_kind::purposed_request,
+                rite_rights::endpoint_receive,
+                purposed_request_size,
+            ),
+        ] {
+            let mut channel = rite_channel::try_new(vessel, right).expect("valid grant");
+            let admission = admitted(
+                channel
+                    .assess(&tasks, vessel, call(operation, kind, right, size))
+                    .expect("sequence available"),
+            );
+            assert_eq!(
+                admission.finish_ok(&mut tasks, |_, _| {}),
+                Err(rite_error::invalid_completion),
+                "{operation:?} answers with a body, so an empty settlement is a wrong success"
             );
         }
     }
