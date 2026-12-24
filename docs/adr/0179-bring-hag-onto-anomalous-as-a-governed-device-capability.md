@@ -1,0 +1,126 @@
+# 0179: Bring HAG onto Anomalous as a governed device capability
+
+- Status: Proposed
+- Date: 2026-12-23
+- Supersedes: none
+- Superseded by: none
+- Related: ADR 0045 (select Ny and HAG), ADR 0178 (the lattice), ADR 0175/0176
+  (authority at every link, and the rites)
+
+## Context
+
+ADR 0045 named HAG the compute runtime for this stack, intended to replace
+Vulkan, owning compute execution and resource lifetimes. The windowing layer
+has now reached the point where it needs it: the lattice resolves an
+arrangement to rectangles and damage says which must be redrawn, and then
+nothing draws.
+
+**The port has not happened.** Checked before writing this:
+
+- `exec-anomalous` does not reference `exec-hag` in any manifest or source
+  file. Not as a dependency, not as a submodule, not by name.
+- `exec-hag` has no Anomalous backend. Its only transport is
+  `#[cfg(all(target_os = "linux", feature = "linux-drm"))]`, reached directly
+  rather than through a trait, so there is no seam another backend could
+  implement.
+- Every module in `exec-hag` uses `std`, including `budget`, the part
+  documented as having no dependencies. Nothing in it can be compiled into a
+  `no_std` kernel or a freestanding vessel today.
+- `require_native_compute()` returns `Err` unconditionally and
+  `implementation_status().native_compute` is a hardcoded `false`. HAG is
+  explicit that the fixed probe and the prototype queue are not a compute
+  backend.
+
+So HAG is real, and what is real in it is memory budgeting plus Linux AMDGPU
+discovery and allocation, with a historically qualified fixed-shader probe. The
+compute path and the Anomalous port are both ahead of it.
+
+### What the kernel is missing
+
+Counted in `kernel/src`:
+
+| primitive | state |
+| --- | --- |
+| PCI enumeration | absent entirely, no file mentions it |
+| IOMMU | absent entirely |
+| MMIO mapping as a facility | absent; `mmio` appears only inside specific fixtures (the framebuffer, the physical window, the workspace mailbox) |
+| DMA | absent **by stated intent** |
+| device interrupts to a program | absent; interrupts exist, routing one to a task does not |
+| GPU fences | absent; every `fence` in the kernel is a `compiler_fence` |
+
+The DMA row is the important one. It is not an oversight. The kernel's device
+fixtures carry SAFETY comments that say so outright -- "No data-port writes,
+DMA, firmware mutation, or device grants are exposed" -- and that posture is
+load-bearing: a device that can write anywhere in physical memory defeats every
+boundary above it, including the five links.
+
+## Decision
+
+**Bring HAG on, and treat device access as a capability the permission model
+governs rather than a hole punched under it.**
+
+Five decisions, in the order the work has to happen.
+
+1. **HAG's portable core becomes `no_std` before anything else.** `budget` is
+   memory accounting over atomics and needs `core` plus `alloc` at most. It is
+   the only part of HAG that can cross onto Anomalous today, and it is the
+   right first piece because accounting is what the kernel most needs from HAG
+   -- the kernel already owns physical memory and has no way to lend it to a
+   device under a budget.
+
+2. **The Linux transport goes behind a trait, and becomes one implementation
+   of it.** Not for portability as an abstract virtue: without a seam there is
+   nowhere for an Anomalous backend to attach, and the choice would be to fork
+   HAG or to carry a second library. The trait is defined by what a backend
+   must answer -- discover, allocate, map for host access, submit, await -- and
+   nothing more.
+
+3. **Device access is a sixth link, not an exception to the five.** A program
+   asking for device memory is asking for something stronger than anything
+   `expose`, `emit`, `connect`, `use` or `act` covers, because the grant is to
+   hardware that does not itself respect the grant. It is classified
+   `destructive` by consequence, never allowed unattended, and it is refused by
+   default. The existing SAFETY comments stop being a promise the code makes to
+   itself and become a rule the permission model enforces.
+
+4. **No DMA without translation.** Until there is an IOMMU path, a device grant
+   is to a *bounded physical window the kernel already owns* and to nothing
+   else -- the same mechanism `physical_window.rs` uses, with the same proof
+   obligations. A grant that hands a device an address it chose is not a grant
+   this kernel will make.
+
+5. **Drawing does not wait for compute.** The windowing layer needs pixels on a
+   framebuffer, which the kernel can already do -- staged RGB8 frames, region
+   patches and a commit step, all `pub(crate)` today. That path is opened to the
+   layer above first, through a rite, and HAG accelerates it later. Coupling the
+   desktop's first pixel to a validated GPU compute backend would stall the
+   layer behind the hardest problem in the stack, and HAG itself says that
+   backend does not exist yet.
+
+## Consequences
+
+The order is deliberate and the early steps are cheap. A `no_std` budget core
+and a transport trait are both small, both testable without hardware, and both
+unblock everything after them. The kernel work -- discovery, a governed grant,
+submission, completion -- is real kernel development, and is expected: the
+layers are being built while the kernel is.
+
+The honest near-term outcome is that **Anomalous will draw its desktop in
+software before HAG draws anything.** That is the right trade. Decision 5 is
+what keeps the windowing layer moving, and it means the first visible desktop
+proves the lattice, the damage model and the present path, with acceleration as
+a later substitution behind a seam that already exists.
+
+What this costs is that HAG grows a second backend before its first one can
+execute compute, which looks like building breadth on an unfinished base. The
+alternative is worse: an Anomalous port designed after the Linux one has
+hardened around Linux assumptions is a port that fights them, and the trait in
+decision 2 is cheapest to introduce while there is exactly one implementation
+to put behind it.
+
+The security posture changes in a way that must be stated plainly. Today the
+kernel exposes no device grants at all, and that is a strong, simple property.
+After this it exposes a governed one, which is weaker and more useful. The
+proof obligation moves with it: refusing by default, requiring attendance, and
+bounding every grant to a window the kernel already owns are not
+implementation details here -- they are the reason the change is acceptable.
