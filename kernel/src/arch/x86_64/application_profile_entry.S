@@ -167,9 +167,24 @@ x86_64_application_profile_\name\()_ready_return:
     divq %rcx
     ud2
 .Lapplication_profile_\name\()_protection:
-    # Noncanonical for either 48-bit or 57-bit address translation.
-    movabsq $0x0100000000000000, %rax
-    movq (%rax), %rax
+    # A privileged instruction at CPL 3. #GP(0), by the privilege boundary
+    # rather than by the form of an address.
+    #
+    # This was a load from a noncanonical address, which is #GP on real
+    # hardware under both 48-bit and 57-bit translation, and which this
+    # kernel never sees: QEMU 8.2.2 reports it as #PF with CR2 set to the
+    # address instead, under -cpu Nehalem with CR4.LA57 clear. Checked both
+    # ways -- bit 56 and bit 47 set, each noncanonical for four-level paging,
+    # each arriving as vector 14 with error code 4.
+    #
+    # The kernel was reporting faithfully what the CPU gave it, so there was
+    # nothing here to fix in the kernel and nothing wrong with the old
+    # instruction except that the emulator does not implement it. `hlt` is
+    # #GP(0) from user mode on anything that runs x86 at all, which makes the
+    # proof portable, and it probes the thing this kernel exists to enforce:
+    # a program reaching for an instruction only the kernel may execute. An
+    # address that is merely malformed was always the lesser question.
+    hlt
     ud2
 .Lapplication_profile_\name\()_invalid:
 .endif
