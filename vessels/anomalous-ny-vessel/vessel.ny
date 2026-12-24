@@ -98,6 +98,10 @@ fn main() -> i64
         # takes, and a run that needed several would be testing the cutting --
         # which oculus.lattice.painting already proves, pixel by pixel, and
         # which does not need a vessel to prove again.
+        # The rectangle is stated here rather than resolved from the lattice,
+        # and that is a pin rather than a choice: `layout.matrix` beside this
+        # file computes it, and the toolchain this repository vendors cannot
+        # lower the lattice's own table. See ADR 0182.
         let drawn: i64 = anomalous_rite_display_fill(4, 7, 16, 3, 3368652)
         # 16 * 3 pixels at three bytes each. Checked here so the answer is
         # something the vessel observed, not something the host asserts about
