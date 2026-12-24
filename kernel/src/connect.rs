@@ -47,7 +47,7 @@
 //! rule applied to the third link's act rather than a second policy invented here.
 
 use crate::act::actor;
-use crate::identity::{bond_id, endpoint_id, next_generation, port_id};
+use crate::identity::{bond_id, circle_id, endpoint_id, next_generation, port_id};
 
 /// How many live bonds the kernel holds. Fixed, like every other kernel table.
 pub(crate) const bond_capacity: usize = 8;
@@ -89,6 +89,152 @@ impl label {
     }
 }
 
+/// How many admitted programs the kernel holds an exposure for.
+pub(crate) const exposure_capacity: usize = 8;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum exposure_error {
+    no_capacity,
+    /// Nobody was watching. Deciding what a program may offer is not an unattended act.
+    unattended,
+    /// This program already has an exposure. Changing one is a readmission, not an amendment.
+    already_admitted,
+    /// Nothing admitted this program to offer anything.
+    not_admitted,
+    /// It was admitted to export nothing, or has declared as many ports as it may.
+    no_ports_allowed,
+    /// The declaration carries less than the program was admitted as handling.
+    under_declared,
+}
+
+#[derive(Clone, Copy)]
+struct exposure_slot {
+    active: bool,
+    circle_slot: usize,
+    circle_generation: u64,
+    must_emit: u64,
+    ports: usize,
+}
+
+impl exposure_slot {
+    const fn empty() -> Self {
+        Self {
+            active: false,
+            circle_slot: 0,
+            circle_generation: 0,
+            must_emit: 0,
+            ports: 0,
+        }
+    }
+
+    fn is(&self, circle: circle_id) -> bool {
+        self.active
+            && self.circle_slot == circle.slot()
+            && self.circle_generation == circle.generation_value()
+    }
+}
+
+/// The first link: may this program offer this at all?
+///
+/// Asked when a program is admitted, and re-asked every time it declares a port — because a
+/// declaration made later is still the program saying what it offers, and a check that happened
+/// only at install time would be the admission-time check this design exists to replace.
+///
+/// ## The question is a floor, not a ceiling
+///
+/// The dangerous direction is **under**-declaration. A program that tags everything `personal`
+/// is being conservative and costs somebody an unnecessary consent; a program that handles
+/// personal data and declares its ports unclassified has quietly removed the classification from
+/// every value it touches, and links 2 and 3 will then do exactly what they are told.
+///
+/// So an exposure records the minimum: whoever admitted this program said it handles *these*
+/// things, and no port of it may declare less. A program cannot launder a classification by
+/// forgetting to mention it.
+///
+/// ## Why this cannot live in the program image
+///
+/// The program would be stating its own floor, which is the problem link 2 already solved once
+/// for values. An image may *propose* what it handles; what it is admitted as handling is a
+/// decision made about it, by somebody else, and kept somewhere it cannot reach.
+pub(crate) struct exposure_table {
+    slots: [exposure_slot; exposure_capacity],
+}
+
+impl exposure_table {
+    pub(crate) const fn new() -> Self {
+        Self {
+            slots: [exposure_slot::empty(); exposure_capacity],
+        }
+    }
+
+    /// Admit a program to offer a bounded number of ports, carrying at least `must_emit`.
+    ///
+    /// `ports` of zero admits a program that exports nothing at all, which is a real and common
+    /// answer rather than a degenerate one: most programs should offer nothing.
+    pub(crate) fn admit(
+        &mut self,
+        by: actor,
+        circle: circle_id,
+        must_emit: u64,
+        ports: usize,
+    ) -> Result<(), exposure_error> {
+        if !by.is_attended() {
+            return Err(exposure_error::unattended);
+        }
+        if self.slots.iter().any(|held| held.is(circle)) {
+            return Err(exposure_error::already_admitted);
+        }
+        let slot = self
+            .slots
+            .iter()
+            .position(|held| !held.active)
+            .ok_or(exposure_error::no_capacity)?;
+        self.slots[slot] = exposure_slot {
+            active: true,
+            circle_slot: circle.slot(),
+            circle_generation: circle.generation_value(),
+            must_emit,
+            ports,
+        };
+        Ok(())
+    }
+
+    /// Withdraw a program's admission. Its live ports keep working; it may declare no more.
+    ///
+    /// Said rather than implied, because the alternative reading is the dangerous one: this is
+    /// not a kill switch for a running program's exports. Shutting those is `port_table::shut`,
+    /// and a caller who wanted that and got this would believe a flow had stopped.
+    pub(crate) fn withdraw(&mut self, circle: circle_id) -> Result<(), exposure_error> {
+        let slot = self
+            .slots
+            .iter()
+            .position(|held| held.is(circle))
+            .ok_or(exposure_error::not_admitted)?;
+        self.slots[slot].active = false;
+        Ok(())
+    }
+
+    /// The first link, asked: may this program declare this port?
+    fn permits(&self, circle: circle_id, emits: u64, already: usize) -> Result<(), exposure_error> {
+        let held = self
+            .slots
+            .iter()
+            .find(|held| held.is(circle))
+            .ok_or(exposure_error::not_admitted)?;
+        if already >= held.ports {
+            return Err(exposure_error::no_ports_allowed);
+        }
+        if emits & held.must_emit != held.must_emit {
+            return Err(exposure_error::under_declared);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn admitted(&self) -> usize {
+        self.slots.iter().filter(|held| held.active).count()
+    }
+}
+
 /// How many export ports the kernel holds.
 pub(crate) const port_capacity: usize = 8;
 
@@ -100,6 +246,8 @@ pub(crate) enum port_error {
     no_such_port,
     /// The port is shut: nothing may leave through it at present.
     shut,
+    /// The first link refused: this program may not offer this. See [`exposure_error`].
+    not_exposed(exposure_error),
 }
 
 #[derive(Clone, Copy)]
@@ -107,6 +255,8 @@ struct port_slot {
     active: bool,
     open: bool,
     generation: u64,
+    circle_slot: usize,
+    circle_generation: u64,
     endpoint_slot: usize,
     endpoint_generation: u64,
     emits: u64,
@@ -118,10 +268,18 @@ impl port_slot {
             active: false,
             open: false,
             generation: 0,
+            circle_slot: 0,
+            circle_generation: 0,
             endpoint_slot: 0,
             endpoint_generation: 0,
             emits: 0,
         }
+    }
+
+    fn belongs_to(&self, circle: circle_id) -> bool {
+        self.active
+            && self.circle_slot == circle.slot()
+            && self.circle_generation == circle.generation_value()
     }
 }
 
@@ -152,11 +310,26 @@ impl port_table {
     }
 
     /// Declare a port, and what everything leaving through it carries.
+    ///
+    /// The first link is asked here rather than only at admission, because a declaration made
+    /// later is still the program saying what it offers. A program admitted as handling
+    /// something cannot declare a port that carries less, and a program admitted to export
+    /// nothing cannot declare one at all.
     pub(crate) fn declare(
         &mut self,
+        exposures: &exposure_table,
+        circle: circle_id,
         endpoint: endpoint_id,
         emits: u64,
     ) -> Result<port_id, port_error> {
+        let already = self
+            .slots
+            .iter()
+            .filter(|held| held.belongs_to(circle))
+            .count();
+        exposures
+            .permits(circle, emits, already)
+            .map_err(port_error::not_exposed)?;
         let slot = self
             .slots
             .iter()
@@ -168,6 +341,8 @@ impl port_table {
             active: true,
             open: true,
             generation: generation.get(),
+            circle_slot: circle.slot(),
+            circle_generation: circle.generation_value(),
             endpoint_slot: endpoint.slot(),
             endpoint_generation: endpoint.generation_value(),
             emits,
@@ -423,11 +598,28 @@ mod tests {
         actor::agent { attended: true }
     }
 
+    fn circle(slot: usize, generation: u64) -> circle_id {
+        circle_id::try_from_parts(slot, generation).expect("nonzero generation")
+    }
+
+    /// A program admitted to offer ports freely, so a test about one link stays about that link.
+    fn admitted(must_emit: u64) -> (exposure_table, circle_id) {
+        let mut exposures = exposure_table::new();
+        let program = circle(0, 1);
+        exposures
+            .admit(actor::host, program, must_emit, port_capacity)
+            .expect("admitted");
+        (exposures, program)
+    }
+
     #[test]
     fn a_value_carries_what_its_port_declared_and_not_what_a_sender_says() {
+        let (exposures, program) = admitted(0);
         let mut ports = port_table::new();
         let home = endpoint(4, 9);
-        let port = ports.declare(home, 0b1010).expect("declared");
+        let port = ports
+            .declare(&exposures, program, home, 0b1010)
+            .expect("declared");
         let value = ports.emit(port).expect("an open port emits");
         assert_eq!(
             value.tags(),
@@ -444,9 +636,12 @@ mod tests {
 
     #[test]
     fn a_shut_port_emits_nothing_however_well_bonded_its_far_end_is() {
+        let (exposures, program) = admitted(0);
         let mut ports = port_table::new();
         let home = endpoint(0, 1);
-        let port = ports.declare(home, 0).expect("declared");
+        let port = ports
+            .declare(&exposures, program, home, 0)
+            .expect("declared");
         assert!(ports.emit(port).is_ok());
 
         ports.shut(port).expect("shut");
@@ -463,11 +658,14 @@ mod tests {
 
     #[test]
     fn shutting_a_port_and_revoking_a_bond_are_different_withdrawals() {
+        let (exposures, program) = admitted(0);
         let mut ports = port_table::new();
         let mut bonds = bond_table::new();
         let from = endpoint(0, 1);
         let to = endpoint(1, 1);
-        let port = ports.declare(from, 0).expect("declared");
+        let port = ports
+            .declare(&exposures, program, from, 0)
+            .expect("declared");
         let bond = bonds.bind(watched(), from, to, 0).expect("bound");
         let value = ports.emit(port).expect("emitted");
 
@@ -497,15 +695,20 @@ mod tests {
 
     #[test]
     fn a_reused_port_slot_does_not_inherit_the_declaration_it_replaced() {
+        let (exposures, program) = admitted(0);
         let mut ports = port_table::new();
         let home = endpoint(2, 3);
-        let first = ports.declare(home, u64::MAX).expect("declared");
+        let first = ports
+            .declare(&exposures, program, home, u64::MAX)
+            .expect("declared");
         ports.shut(first).expect("shut");
         // Shutting does not free the slot; the declaration is still live and still shut.
         assert_eq!(ports.live(), 1);
         assert_eq!(ports.emit(first), Err(port_error::shut));
 
-        let second = ports.declare(home, 0).expect("a second declaration");
+        let second = ports
+            .declare(&exposures, program, home, 0)
+            .expect("a second declaration");
         assert_ne!(first.slot(), second.slot());
         assert_eq!(
             ports.emit(second).expect("emitted").tags(),
@@ -516,14 +719,151 @@ mod tests {
 
     #[test]
     fn ports_are_a_fixed_resource_and_say_so_when_spent() {
+        // Admitted to more ports than the kernel holds, so the table's own limit is what bites.
+        // The program's ceiling is a separate limit with its own test.
+        let mut exposures = exposure_table::new();
+        let program = circle(0, 1);
+        exposures
+            .admit(actor::host, program, 0, port_capacity + 1)
+            .expect("admitted");
         let mut ports = port_table::new();
         let home = endpoint(0, 1);
         for index in 0..port_capacity {
             ports
-                .declare(home, 0)
+                .declare(&exposures, program, home, 0)
                 .unwrap_or_else(|_| panic!("port {index} within capacity"));
         }
-        assert_eq!(ports.declare(home, 0), Err(port_error::no_capacity));
+        assert_eq!(
+            ports.declare(&exposures, program, home, 0),
+            Err(port_error::no_capacity)
+        );
+    }
+
+    #[test]
+    fn a_program_declares_no_more_ports_than_it_was_admitted_to() {
+        let mut exposures = exposure_table::new();
+        let program = circle(0, 1);
+        exposures
+            .admit(actor::host, program, 0, 1)
+            .expect("admitted");
+        let mut ports = port_table::new();
+        let home = endpoint(0, 1);
+
+        ports
+            .declare(&exposures, program, home, 0)
+            .expect("the one port it was admitted to");
+        assert_eq!(
+            ports.declare(&exposures, program, home, 0),
+            Err(port_error::not_exposed(exposure_error::no_ports_allowed)),
+            "the program's own ceiling must bite before the kernel's, or the ceiling is advice"
+        );
+    }
+
+    #[test]
+    fn a_program_cannot_declare_less_than_it_was_admitted_as_handling() {
+        let mut exposures = exposure_table::new();
+        let program = circle(0, 1);
+        // Admitted as handling two classifications.
+        exposures
+            .admit(actor::host, program, 0b110, 4)
+            .expect("admitted");
+        let mut ports = port_table::new();
+        let home = endpoint(0, 1);
+
+        for short in [0u64, 0b010, 0b100, 0b001] {
+            assert_eq!(
+                ports.declare(&exposures, program, home, short),
+                Err(port_error::not_exposed(exposure_error::under_declared)),
+                "declaring {short:#b} would launder a classification by forgetting to mention it"
+            );
+        }
+        assert!(
+            ports.declare(&exposures, program, home, 0b110).is_ok(),
+            "exactly what it was admitted as handling is enough"
+        );
+        assert!(
+            ports.declare(&exposures, program, home, 0b111).is_ok(),
+            "more is conservative, and costs only an unnecessary consent"
+        );
+    }
+
+    #[test]
+    fn a_program_nothing_admitted_offers_nothing() {
+        let exposures = exposure_table::new();
+        let mut ports = port_table::new();
+        assert_eq!(
+            ports.declare(&exposures, circle(0, 1), endpoint(0, 1), 0),
+            Err(port_error::not_exposed(exposure_error::not_admitted)),
+            "default-deny: a program offers nothing until somebody decided what it may offer"
+        );
+    }
+
+    #[test]
+    fn a_program_admitted_to_export_nothing_declares_nothing() {
+        let mut exposures = exposure_table::new();
+        let program = circle(0, 1);
+        exposures
+            .admit(actor::host, program, 0, 0)
+            .expect("admitted");
+        let mut ports = port_table::new();
+        assert_eq!(
+            ports.declare(&exposures, program, endpoint(0, 1), 0),
+            Err(port_error::not_exposed(exposure_error::no_ports_allowed)),
+            "exporting nothing is the right answer for most programs, not a degenerate one"
+        );
+    }
+
+    #[test]
+    fn deciding_what_a_program_may_offer_needs_somebody_watching() {
+        let mut exposures = exposure_table::new();
+        assert_eq!(
+            exposures.admit(actor::agent { attended: false }, circle(0, 1), 0, 1),
+            Err(exposure_error::unattended)
+        );
+        assert_eq!(exposures.admitted(), 0);
+    }
+
+    #[test]
+    fn an_exposure_is_replaced_by_readmission_rather_than_amended() {
+        let mut exposures = exposure_table::new();
+        let program = circle(0, 1);
+        exposures
+            .admit(actor::host, program, 0b1, 1)
+            .expect("admitted");
+        assert_eq!(
+            exposures.admit(actor::host, program, 0, 8),
+            Err(exposure_error::already_admitted),
+            "quietly widening a live admission is how a program grows rights nobody granted"
+        );
+        exposures.withdraw(program).expect("withdrawn");
+        assert_eq!(exposures.admitted(), 0);
+        assert!(exposures.admit(actor::host, program, 0, 8).is_ok());
+    }
+
+    #[test]
+    fn withdrawing_an_admission_does_not_shut_the_ports_already_open() {
+        let mut exposures = exposure_table::new();
+        let program = circle(0, 1);
+        exposures
+            .admit(actor::host, program, 0, 2)
+            .expect("admitted");
+        let mut ports = port_table::new();
+        let home = endpoint(0, 1);
+        let port = ports
+            .declare(&exposures, program, home, 0)
+            .expect("declared");
+
+        exposures.withdraw(program).expect("withdrawn");
+        assert!(
+            ports.emit(port).is_ok(),
+            "withdrawal is not a kill switch, and a caller who believed it was would believe a \
+             flow had stopped"
+        );
+        assert_eq!(
+            ports.declare(&exposures, program, home, 0),
+            Err(port_error::not_exposed(exposure_error::not_admitted)),
+            "it may declare no more, which is what withdrawal does mean"
+        );
     }
 
     #[test]

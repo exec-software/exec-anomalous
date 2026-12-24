@@ -895,7 +895,7 @@ mod tests {
     /// the bond itself, it builds its own.
     fn open_bond(endpoint: endpoint_id) -> (bond_table, flow) {
         use crate::act::actor;
-        use crate::connect::port_table;
+        use crate::connect::{exposure_table, port_table};
 
         let mut bonds = bond_table::new();
         let origin = endpoint_id::try_from_parts(endpoint.slot() + 1, endpoint.generation_value())
@@ -905,8 +905,15 @@ mod tests {
             .expect("an attended binder and spare capacity");
         // The value's classification comes from the port it left through, never from here: a
         // fixture that could write its own label would be testing a claim, not a boundary.
+        let mut exposures = exposure_table::new();
+        let program = crate::identity::circle_id::try_from_parts(0, 1).expect("nonzero");
+        exposures
+            .admit(actor::host, program, 0, 2)
+            .expect("admitted to export");
         let mut ports = port_table::new();
-        let port = ports.declare(origin, 0).expect("a port to leave by");
+        let port = ports
+            .declare(&exposures, program, origin, 0)
+            .expect("a port to leave by");
         let value = ports.emit(port).expect("an open port emits");
         (
             bonds,
@@ -1847,12 +1854,20 @@ mod tests {
     /// it, rather than the value, where nobody can.
     #[test]
     fn the_classification_that_crosses_is_the_ports_and_not_the_senders() {
-        use crate::connect::port_table;
+        use crate::act::actor;
+        use crate::connect::{exposure_table, port_table};
 
         let home = endpoint_id::try_from_parts(1, 1).expect("nonzero generation");
+        let mut exposures = exposure_table::new();
+        let program = crate::identity::circle_id::try_from_parts(0, 1).expect("nonzero");
+        exposures
+            .admit(actor::host, program, 0, 1)
+            .expect("admitted to export");
         let mut ports = port_table::new();
         let declared = 0b1001;
-        let port = ports.declare(home, declared).expect("declared");
+        let port = ports
+            .declare(&exposures, program, home, declared)
+            .expect("declared");
 
         let value = ports.emit(port).expect("an open port emits");
         assert_eq!(value.tags(), declared);
@@ -1872,7 +1887,7 @@ mod tests {
     #[test]
     fn full_authority_carries_nothing_the_person_did_not_bond() {
         use crate::act::actor;
-        use crate::connect::{bond_table, flow, port_table};
+        use crate::connect::{bond_table, exposure_table, flow, port_table};
 
         let mut circles = circle_table::new();
         let mut tasks = task_table::new();
@@ -1900,9 +1915,18 @@ mod tests {
 
         let origin = endpoint_id::try_from_parts(endpoint.slot() + 1, endpoint.generation_value())
             .expect("nonzero generation");
+        let mut exposures = exposure_table::new();
+        let program = crate::identity::circle_id::try_from_parts(0, 1).expect("nonzero");
+        exposures
+            .admit(actor::host, program, 0, 2)
+            .expect("admitted to export two ports");
         let mut ports = port_table::new();
-        let plain_port = ports.declare(origin, 0).expect("a port");
-        let classified_port = ports.declare(origin, 0b100).expect("a second port");
+        let plain_port = ports
+            .declare(&exposures, program, origin, 0)
+            .expect("a port");
+        let classified_port = ports
+            .declare(&exposures, program, origin, 0b100)
+            .expect("a second port");
         let empty = bond_table::new();
         let unbonded = flow {
             // A reference that was never issued by this table.

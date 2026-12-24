@@ -1,6 +1,6 @@
 # Transaction authority: the five links
 
-- Status: Proposed; links 2, 3 and 5 have bounded kernel implementations, links 1 and 4 are unimplemented
+- Status: Proposed; links 1, 2, 3 and 5 have bounded kernel implementations, link 4 is unimplemented
 - Date: 2026-12-23
 - Decision: [ADR 0175](../../docs/adr/0175-enforce-authority-at-every-link-of-a-transaction.md)
 - Prototype: Antimatter's `lambda/sdk/permission.ts` and `lambda/core/policy.ts`
@@ -112,6 +112,36 @@ succeeded, and that must have been written down before anyone knew to look for i
 
 ## What exists
 
+### Link 1, in `kernel/src/connect.rs`
+
+An **exposure** is what a program was admitted to offer: how many export ports it may declare,
+and the minimum classification every one of them must carry. Recorded per circle, which is the
+kernel's protection domain, and checked both at admission and on every `declare` — a declaration
+made later is still the program saying what it offers, and checking only at install time would be
+the admission-time check this design exists to replace.
+
+**The question is a floor, not a ceiling.** The dangerous direction is under-declaration. A
+program that tags everything `personal` is being conservative and costs somebody an unnecessary
+consent; a program that handles personal data and declares its ports unclassified has quietly
+removed the classification from every value it touches, and links 2 and 3 will then do exactly
+what they are told. So an exposure records the minimum, and a program cannot launder a
+classification by forgetting to mention it.
+
+**It cannot live in the program image.** The image would be stating its own floor, which is the
+problem link 2 already solved once for values. An image may *propose* what it handles; what it is
+*admitted* as handling is a decision made about it, by somebody else, kept somewhere it cannot
+reach.
+
+Default-deny: a program nothing admitted offers nothing. Exporting nothing is the right answer
+for most programs rather than a degenerate one, and `ports: 0` says it directly.
+
+An exposure is replaced by readmission rather than amended, because quietly widening a live
+admission is how a program grows rights nobody granted. Withdrawing one stops further
+declarations and does **not** shut the ports already open — that is `port_table::shut`, and a
+caller who confused the two would believe a flow had stopped.
+
+Admitting a program requires an attended actor, like making a bond.
+
 ### Link 2, in `kernel/src/connect.rs`
 
 An **export port** is a hole in a program's side, and the port table is the register of them. Two
@@ -220,15 +250,20 @@ decision and does not exist.
 
 ## What this is not
 
-Links 1 and 4 are unimplemented. `expose` has no code, so **nothing checks a declaration against
-what the program is entitled to offer**: a port may declare whatever classification it likes, and
-a program that under-declares — calling personal data unclassified — is not caught. That is the
-remaining hole in the chain, and it is link 1's, not link 2's. `use` has no code, so a label
-constrains where a value may go and not what may be done with it once it arrives.
+**Link 4 is unimplemented.** `use` has no code, so a label constrains where a value may go and
+not what may be done with it once it arrives. Everything above is about reaching the consumer;
+nothing yet asks the consumer what it intends. That is the remaining link, and it is the one that
+needs the label to survive delivery — which is plumbing the other four did not need.
 
-Values are classified at their ports rather than by their senders, which is the property link 3
-needed. What is not yet true is that the declaration itself is checked, so the chain is enforced
-at three joints and trusted at one.
+Four links hold, and each is enforced rather than advisory: a program offers only what it was
+admitted to offer, a value is classified where it leaves rather than by whoever sends it, a flow
+carries only what a person bonded it for, and an unattended actor may not do what noticing cannot
+undo.
+
+What is bounded rather than absent: the exposure is keyed to a circle, and binding a circle to a
+*program image* is admission's job and is not modelled here. `anomalous-program-manifest` already
+recomputes every semantic claim from an immutable edition slice, which is where an image's
+proposed exposure would be checked against what it is admitted as — that join does not exist yet.
 
 The kernel's `sigil` remains what it was: task-local authority bindings with
 send/receive/delegate/revoke rights, a kernel-only record and lineage. It answers whether a holder
