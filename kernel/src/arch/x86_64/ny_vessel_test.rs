@@ -28,8 +28,8 @@
 //! its line is ready before the vessel asks. A rite that actually blocks needs
 //! a second task, and that is a separate slice.
 use anomalous_abi::{
-    id_128, rite_call, rite_operation, rite_payload_kind, rite_reply, rite_rights,
-    rite_session_input_delivery_v1, rite_session_input_origin, rite_status,
+    id_128, rite_call, rite_display_patch_v1, rite_operation, rite_payload_kind, rite_reply,
+    rite_rights, rite_session_input_delivery_v1, rite_session_input_origin, rite_status,
 };
 use core::arch::asm;
 use core::fmt::Write;
@@ -39,10 +39,10 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 
 use super::address_space::{address_space, mapping_evidence};
 use super::rite_transport::{
-    call_size, clear_and_verify_bytes, copy_admitted_body, decode_exit_payload,
-    decode_session_input_request, prepare_session_input_delivery_reply, read_call, reply_size,
-    rite_scratch, scratch_is_zero, session_input_delivery_size, session_input_request_size,
-    transport_payload_limit, write_reply,
+    call_size, clear_and_verify_bytes, copy_admitted_body, decode_display_patch,
+    decode_exit_payload, decode_session_input_request, display_patch_pixels,
+    prepare_session_input_delivery_reply, read_call, reply_size, rite_scratch, scratch_is_zero,
+    session_input_delivery_size, session_input_request_size, transport_payload_limit, write_reply,
 };
 use super::{descriptors, paging};
 use crate::circle::{circle_child_kind, circle_mapping_capacity, circle_table};
@@ -111,6 +111,15 @@ enum vessel_mode {
     /// absent. Ny tests the refusal, so the refusal is something the vessel
     /// observed rather than something a comment claims.
     linking,
+    /// The run that draws. A rectangle and a colour through `display_update`,
+    /// which is the whole point of the display stub: the kernel could paint
+    /// before this run existed and nothing written in Ny could ask it to.
+    ///
+    /// It asks twice. The second rectangle has no area, so the stub refuses it
+    /// without troubling the kernel, and Ny checks the refusal -- a vessel that
+    /// cannot tell an impossible request from a stopped machine cannot do
+    /// anything sensible about the first.
+    drawing,
 }
 
 const speaking_phases: [gate_phase; 6] = [
@@ -135,6 +144,10 @@ const linking_phases: [gate_phase; 4] = [
     gate_phase::endpoint_send,
     gate_phase::task_exit,
 ];
+/// Draw, then exit. The refused second call is not a phase: the stub answers
+/// it without reaching the gate, which is the point of refusing in the stub,
+/// and a phase for it would assert that a rite happened when none did.
+const drawing_phases: [gate_phase; 2] = [gate_phase::display_fill, gate_phase::task_exit];
 /// The longest run, which is what the observation array has to hold.
 const max_call_count: usize = speaking_phases.len();
 
@@ -148,6 +161,7 @@ impl vessel_mode {
             // and does not initialize is one it cannot reason about.
             Self::peering => 0,
             Self::linking => 2,
+            Self::drawing => 3,
         }
     }
 
@@ -157,6 +171,7 @@ impl vessel_mode {
             Self::failing => "failing",
             Self::peering => "peering",
             Self::linking => "linking",
+            Self::drawing => "drawing",
         }
     }
 
@@ -166,6 +181,7 @@ impl vessel_mode {
             Self::failing => &failing_phases,
             Self::peering => &peering_phases,
             Self::linking => &linking_phases,
+            Self::drawing => &drawing_phases,
         }
     }
 
@@ -188,6 +204,7 @@ impl vessel_mode {
             Self::failing => expected_failure_exit_code,
             Self::peering => expected_peer_exit_code,
             Self::linking => expected_linking_exit_code,
+            Self::drawing => expected_drawing_exit_code,
         }
     }
 }
@@ -196,8 +213,10 @@ impl vessel_mode {
 /// plus the semantic-session read the input rite needs. Stated here so the
 /// grant in the transcript is the one the vessel's operations require and no
 /// wider.
-const vessel_grant: u64 =
-    rite_rights::shell_minimum | rite_rights::session_input_read | rite_rights::task_yield;
+const vessel_grant: u64 = rite_rights::shell_minimum
+    | rite_rights::session_input_read
+    | rite_rights::task_yield
+    | rite_rights::display_update;
 
 /// What the vessel composes and sends. The vessel writes three times: once
 /// with the message it composed, once to say it saw the first rite commit what
@@ -232,6 +251,10 @@ const expected_peer_exit_code: i32 = 55;
 /// also has four distinct early returns below it (20 to 22) for the ways the
 /// walk can go wrong, so a failure says which link disagreed.
 const expected_linking_exit_code: i32 = 43;
+/// What the drawing run exits with. Ny has two early returns below it, 30 for
+/// a fill that drew the wrong number of bytes and 31 for an impossible
+/// rectangle that was not refused, so a failure says which half broke.
+const expected_drawing_exit_code: i32 = 44;
 /// What the peer says. It is a constant in the image, so it is quoted rather
 /// than composed and never touches a region.
 const expected_peer_text: &[u8] = b"a peer task spoke while ny waited";
@@ -252,13 +275,27 @@ const console_trace_word: u64 = 0x4e59_5645_5353_4c31;
 /// both sides read as words ("LINKDEC1", "LINKSEN1") instead of as numbers.
 const declare_trace_word: u64 = 0x4c49_4e4b_4445_4331;
 const send_trace_word: u64 = 0x4c49_4e4b_5345_4e31;
+/// "NYVESSL5", the display stub's trace.
+const fill_trace_word: u64 = 0x4e59_5645_5353_4c35;
+/// What the drawing run paints, and where. Small on purpose: one patch is the
+/// unit the rite takes, and a run needing several would be testing the cutting,
+/// which `oculus.lattice.painting` already proves pixel by pixel.
+const fill_x: u32 = 4;
+const fill_y: u32 = 7;
+const fill_width: u32 = 16;
+const fill_height: u32 = 3;
+const fill_colour: u32 = 0x0033_66cc;
+/// Three bytes a pixel, which is the figure Ny checks the rite's answer
+/// against. Stated from the rectangle here too, so the two sides agree by
+/// construction rather than by a number copied between them.
+const fill_body_bytes: usize = (fill_width * fill_height * 3) as usize;
 const exit_trace_word: u64 = 0x4e59_5645_5353_4c32;
 const input_trace_word: u64 = 0x4e59_5645_5353_4c33;
 const yield_trace_word: u64 = 0x4e59_5645_5353_4c34;
 
 /// The payload header the build stage writes ahead of the image.
 const header_magic: u64 = 0x4e59_5f56_4553_5331;
-const header_words: usize = 10;
+const header_words: usize = 11;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum gate_phase {
@@ -289,6 +326,8 @@ enum gate_phase {
     /// The label that crosses is the port's, never the sender's claim about
     /// it, and there is nowhere in this payload for the program to write one.
     endpoint_send,
+    /// The one rite of the drawing run: a rectangle and a colour.
+    display_fill,
     task_exit,
     idle,
 }
@@ -338,6 +377,7 @@ impl gate_phase {
             // honest one.
             Self::port_declare_refused | Self::port_declare => Some(declare_trace_word),
             Self::endpoint_send => Some(send_trace_word),
+            Self::display_fill => Some(fill_trace_word),
             Self::idle => None,
         }
     }
@@ -354,6 +394,7 @@ impl gate_phase {
             Self::task_exit => Some(rite_operation::task_exit),
             Self::port_declare_refused | Self::port_declare => Some(rite_operation::port_declare),
             Self::endpoint_send => Some(rite_operation::endpoint_send),
+            Self::display_fill => Some(rite_operation::display_update),
             Self::idle => None,
         }
     }
@@ -392,6 +433,9 @@ impl gate_phase {
             | Self::port_declare_refused
             | Self::port_declare
             | Self::endpoint_send
+            // A patch is a rectangle and its pixels, checked by shape where
+            // the body is decoded.
+            | Self::display_fill
             | Self::idle => None,
         }
     }
@@ -428,6 +472,11 @@ struct vessel_header {
     /// entry to choose the run. The only header address that is not code, so
     /// it is bounded against the writable profile instead.
     mode_cell: u64,
+    /// Where the display stub resumes. Appended after the mode cell rather
+    /// than placed beside the other returns, because the words are read by
+    /// index: inserting one in the middle would have reinterpreted every field
+    /// after it, and that builds cleanly and boots into nonsense.
+    fill_return: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -464,6 +513,12 @@ struct vessel_context {
     transition_stack_top: u64,
     scratch: rite_scratch,
     console_copy: [u8; console_capacity],
+    /// Whether every pixel of the drawing run's patch carried the colour Ny
+    /// asked for. Checked where the body is decoded, because that is the only
+    /// place the bytes exist: the fixture presents no surface, so a patch that
+    /// arrived intact and a patch that was drawn are different claims and only
+    /// the first is made here.
+    fill_pixels_matched: bool,
     console_copy_length: usize,
     mode: vessel_mode,
     observations: [vessel_observation; max_call_count],
@@ -640,7 +695,7 @@ pub(super) fn run(mut screen: screen_console) -> ! {
     serial.initialize();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":2,"peer_tasks":1,"calls":10,"commits":10,"console_writes":5,"deliveries":1,"yields":1,"ny_failures":1,"issued_by":"ny","terminal":true}}"#
+        r#"{{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":3,"peer_tasks":1,"calls":12,"commits":12,"console_writes":5,"deliveries":1,"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true}}"#
     );
     super::qemu_exit_success();
     super::halt_forever()
@@ -685,7 +740,14 @@ fn run_with_allocator(
     // cell. Each run allocates, maps, speaks and releases on its own, and the
     // accounting is checked back to the same initial state after both.
     let mut screen = screen;
-    for mode in [vessel_mode::speaking, vessel_mode::failing] {
+    // Drawing runs last. It is the newest of the three and the only one that
+    // reaches the display stub, so a failure there is unambiguous rather than
+    // something that might have disturbed a later run.
+    for mode in [
+        vessel_mode::speaking,
+        vessel_mode::failing,
+        vessel_mode::drawing,
+    ] {
         screen = run_once(
             allocator,
             kernel_cr3,
@@ -780,6 +842,7 @@ fn run_once(
         transition_stack_top: 0,
         scratch: [0; page_size as usize],
         console_copy: [0; console_capacity],
+        fill_pixels_matched: false,
         console_copy_length: 0,
         mode,
         observations: [vessel_observation::empty(); max_call_count],
@@ -996,6 +1059,20 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                     context.failure_message_recognised
                 );
             }
+            gate_phase::display_fill => {
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"kernel.ny_vessel.drew","level":"info","sequence":{},"status":"{}","x":{},"y":{},"width":{},"height":{},"pixel_bytes":{},"every_pixel_matched":{},"issued_by":"ny"}}"#,
+                    observation.sequence,
+                    status,
+                    fill_x,
+                    fill_y,
+                    fill_width,
+                    fill_height,
+                    fill_body_bytes,
+                    context.fill_pixels_matched
+                );
+            }
             // Reported, not answered. Reaching here means `linking` was
             // selected while the host side of ADR 0176 is still absent, and a
             // transcript that named no phase would be the hardest version of
@@ -1105,6 +1182,7 @@ fn read_header() -> Result<vessel_header, &'static str> {
         exit_return: words[7],
         failed: words[8],
         mode_cell: words[9],
+        fill_return: words[10],
     };
     let payload_start = ptr::addr_of!(x86_64_ny_vessel_payload_start);
     let payload_end = ptr::addr_of!(x86_64_ny_vessel_payload_end);
@@ -1125,6 +1203,7 @@ fn read_header() -> Result<vessel_header, &'static str> {
             header.yield_return,
             header.exit_return,
             header.failed,
+            header.fill_return,
         ]
         .iter()
         .all(|address| (code_address..code_end).contains(address))
@@ -1639,6 +1718,7 @@ fn prepare_peer(
         transition_stack_top: 0,
         scratch: [0; page_size as usize],
         console_copy: [0; console_capacity],
+        fill_pixels_matched: false,
         console_copy_length: 0,
         mode: vessel_mode::peering,
         observations: [vessel_observation::empty(); max_call_count],
@@ -1755,6 +1835,14 @@ fn check_run_evidence(
                 0,
                 0,
             ),
+            // The patch and the exit status, and nothing else: the drawing
+            // run speaks no console text, asks for no input and never parks.
+            vessel_mode::drawing => (
+                mem::size_of::<rite_display_patch_v1>() + fill_body_bytes + mem::size_of::<u64>(),
+                0,
+                0,
+                0,
+            ),
             // No expectations to state: the run cannot happen until the host
             // answers, and inventing numbers for it would be a fixture
             // asserting against itself.
@@ -1777,6 +1865,10 @@ fn check_run_evidence(
         return Err("ny_vessel_completion_evidence_invalid");
     }
     match mode {
+        // The drawing run leaves no console text behind to compare: what it
+        // produced went into a patch, and the patch was checked as it was
+        // answered.
+        vessel_mode::drawing => {}
         // Unreachable while the host cannot answer; stated rather than
         // left to the compiler so that enabling the mode fails here
         // with a name instead of somewhere further in.
@@ -1811,6 +1903,10 @@ fn check_run_evidence(
     validate_observations(mode, &context.observations[..call_count])?;
 
     match mode {
+        // The drawing run leaves no console text behind to compare: what it
+        // produced went into a patch, and the patch was checked as it was
+        // answered.
+        vessel_mode::drawing => {}
         // Unreachable while the host cannot answer; stated rather than
         // left to the compiler so that enabling the mode fails here
         // with a name instead of somewhere further in.
@@ -2191,6 +2287,7 @@ fn expected_gate_instruction_pointer(context: &vessel_context) -> Option<u64> {
         gate_phase::input_read => Some(context.header.input_return),
         gate_phase::processor_yield => Some(context.header.yield_return),
         gate_phase::task_exit => Some(context.header.exit_return),
+        gate_phase::display_fill => Some(context.header.fill_return),
         gate_phase::idle => None,
     }
 }
@@ -2246,6 +2343,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                 &mut context.failure_message_recognised,
                 context.kernel_root,
                 &mut context.exit_code,
+                &mut context.fill_pixels_matched,
             )?,
         }
     };
@@ -2317,12 +2415,80 @@ fn complete_admitted(
     failure_message_recognised: &mut bool,
     kernel_root: u64,
     exit_code: &mut Option<i32>,
+    fill_pixels_matched: &mut bool,
 ) -> Result<(rite_reply, rite_outcome), &'static str> {
     let vessel = admission.vessel();
     match phase {
         gate_phase::idle => Err("ny_vessel_unexpected_admission"),
         gate_phase::port_declare_refused | gate_phase::port_declare | gate_phase::endpoint_send => {
             Err(linking_host_absent)
+        }
+        gate_phase::display_fill => {
+            // SAFETY: `mailbox` is the active task space's exclusively owned,
+            // identity-mapped alias for the vessel's mailbox page.
+            unsafe {
+                copy_admitted_body(
+                    mailbox,
+                    mailbox_address,
+                    admission.payload_size(),
+                    scratch,
+                    body_copy_count,
+                    body_bytes_copied,
+                )
+            }?;
+            let patch = decode_display_patch(scratch);
+            let pixels = display_patch_pixels(scratch, admission.payload_size())?;
+            // The geometry is required to be the rectangle Ny asked for, and
+            // the stride to be the one the rectangle implies: a patch whose
+            // row_bytes disagreed with its width would read correctly here and
+            // tear on a real surface.
+            if !patch.has_supported_body()
+                || patch.x() != fill_x
+                || patch.y() != fill_y
+                || patch.width() != fill_width
+                || patch.height() != fill_height
+                || patch.row_bytes() != fill_width * 3
+                || pixels.len() != fill_body_bytes
+            {
+                return Err("ny_vessel_patch_geometry_invalid");
+            }
+            // Every pixel, not the first one. A fill loop that wrote the
+            // colour once and left the rest of the body as it found it would
+            // pass any check of the leading bytes, and the mailbox is reused
+            // between calls, so what it left behind would be a previous rite's
+            // text rather than anything obviously wrong.
+            //
+            // The order is asserted too, by comparing against the colour's
+            // bytes most significant first: a stub that packed them the other
+            // way would draw blue for red, which no count of correct bytes
+            // would notice.
+            let expected = [
+                (fill_colour >> 16) as u8,
+                (fill_colour >> 8) as u8,
+                fill_colour as u8,
+            ];
+            let matched = pixels
+                .chunks_exact(3)
+                .all(|pixel| pixel == expected.as_slice());
+            // The pixels live in the scratch, so the verdict has to be taken
+            // before it is cleared -- and it must be cleared before answering,
+            // because the next rite's body copy refuses to run over a scratch
+            // that still holds the last one.
+            if !clear_and_verify_bytes(scratch) {
+                return Err("ny_vessel_patch_scratch_clear_failed");
+            }
+            *fill_pixels_matched = matched;
+            if !matched {
+                return Err("ny_vessel_patch_pixels_invalid");
+            }
+            let reply = admission
+                .finish_ok(tasks, |_, exact_vessel| {
+                    if exact_vessel != vessel {
+                        fail("ny_vessel_patch_identity_changed");
+                    }
+                })
+                .map_err(|_| "ny_vessel_patch_completion_failed")?;
+            Ok((reply, rite_outcome::reply))
         }
         gate_phase::first_console_write
         | gate_phase::second_console_write
@@ -2543,6 +2709,7 @@ fn validate_vessel_call(phase: gate_phase, call: &rite_call) -> Result<(), &'sta
         gate_phase::input_read => rite_payload_kind::session_input_request,
         gate_phase::processor_yield => rite_payload_kind::none,
         gate_phase::task_exit => rite_payload_kind::exit_status,
+        gate_phase::display_fill => rite_payload_kind::display_patch,
         gate_phase::port_declare_refused | gate_phase::port_declare | gate_phase::endpoint_send => {
             return Err(linking_host_absent);
         }
@@ -2563,6 +2730,9 @@ fn validate_vessel_call(phase: gate_phase, call: &rite_call) -> Result<(), &'sta
             Some(phase.text().ok_or("ny_vessel_phase_has_no_text")?.len() as u32)
         }
         gate_phase::failure_console_write => None,
+        gate_phase::display_fill => {
+            Some((mem::size_of::<rite_display_patch_v1>() + fill_body_bytes) as u32)
+        }
         gate_phase::input_read => Some(session_input_request_size as u32),
         gate_phase::processor_yield => Some(0),
         gate_phase::task_exit => Some(mem::size_of::<u64>() as u32),
@@ -2613,6 +2783,9 @@ fn validate_reply(
         | gate_phase::failure_console_write
         | gate_phase::peer_console_write
         | gate_phase::processor_yield
+        // A patch is acknowledged with a bare header: the kernel has nothing
+        // to say back about pixels it accepted.
+        | gate_phase::display_fill
         | gate_phase::task_exit => (rite_payload_kind::none, 0),
         gate_phase::idle => return Err("ny_vessel_idle_reply"),
     };
