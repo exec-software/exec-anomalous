@@ -111,6 +111,16 @@ pub mod rite_rights {
     pub const semantic_surface_submit: u64 = 1 << 6;
     /// Poll one fixed copied semantic-surface snapshot from an authorized endpoint.
     pub const semantic_surface_read: u64 = 1 << 7;
+    /// Declare an export port and what everything leaving through it carries.
+    ///
+    /// Not the authority to decide what the program may offer: see ADR 0176. The exposure this
+    /// is checked against is written by somebody else, and a program holding this right can
+    /// still only declare within it.
+    pub const port_declare: u64 = 1 << 8;
+    /// Send one bounded value through a bond, carrying a label a port produced.
+    pub const endpoint_send: u64 = 1 << 9;
+    /// Receive one bounded value, having stated what it is wanted for.
+    pub const endpoint_receive: u64 = 1 << 10;
 
     /// The initial text-shell vessel grant: prompt/output, keyboard input, and
     /// explicit exit. Display update is deliberately separate.
@@ -155,6 +165,12 @@ impl rite_operation {
     pub const semantic_surface_submit: Self = Self(7);
     /// Poll one fixed copied semantic-surface snapshot.
     pub const semantic_surface_read: Self = Self(8);
+    /// Declare an export port and the classification everything leaving it carries.
+    pub const port_declare: Self = Self(9);
+    /// Send one bounded value through a bond the caller holds.
+    pub const endpoint_send: Self = Self(10);
+    /// Receive one bounded value for a stated purpose.
+    pub const endpoint_receive: Self = Self(11);
 
     #[must_use]
     pub const fn from_raw(value: u16) -> Self {
@@ -177,6 +193,9 @@ impl rite_operation {
             6 => Some(rite_rights::session_input_read),
             7 => Some(rite_rights::semantic_surface_submit),
             8 => Some(rite_rights::semantic_surface_read),
+            9 => Some(rite_rights::port_declare),
+            10 => Some(rite_rights::endpoint_send),
+            11 => Some(rite_rights::endpoint_receive),
             _ => None,
         }
     }
@@ -206,6 +225,12 @@ impl rite_payload_kind {
     pub const semantic_surface_snapshot: Self = Self(8);
     pub const semantic_surface_request: Self = Self(9);
     pub const physical_input_delivery: Self = Self(10);
+    /// A port declaration: the endpoint it leaves by and the classification it carries.
+    pub const port_declaration: Self = Self(11);
+    /// A value crossing a bond: the bond, the port it left by, and its bytes.
+    pub const bonded_value: Self = Self(12);
+    /// A request to receive, carrying the purpose the value is wanted for.
+    pub const purposed_request: Self = Self(13);
 
     #[must_use]
     pub const fn from_raw(value: u16) -> Self {
@@ -2302,6 +2327,56 @@ mod tests {
     }
 
     #[test]
+    /// The operations a program can issue, listed so that adding one is a deliberate act.
+    ///
+    /// **What is deliberately not here**, per ADR 0176: nothing that admits a program to an
+    /// exposure, binds two endpoints, or rules what a purpose may use. Those are decisions about
+    /// somebody's data; each requires an attended actor in the kernel, and a rite is exactly what
+    /// an unattended program can issue at three in the morning. A program may ask "may I" and
+    /// may not answer it.
+    ///
+    /// If this list needs changing, the paragraph above is what to read first. The authority
+    /// surface for programs and the authority surface for people are not the same surface, and
+    /// links 1 to 4 hold because they are not.
+    #[test]
+    fn the_operations_a_program_can_issue_are_exactly_these() {
+        let known: [(u16, u64); 11] = [
+            (1, rite_rights::console_write),
+            (2, rite_rights::input_read),
+            (3, rite_rights::task_exit),
+            (4, rite_rights::task_yield),
+            (5, rite_rights::display_update),
+            (6, rite_rights::session_input_read),
+            (7, rite_rights::semantic_surface_submit),
+            (8, rite_rights::semantic_surface_read),
+            (9, rite_rights::port_declare),
+            (10, rite_rights::endpoint_send),
+            (11, rite_rights::endpoint_receive),
+        ];
+        for (raw, right) in known {
+            let operation = rite_operation::from_raw(raw);
+            assert!(operation.is_known(), "operation {raw} should be known");
+            assert_eq!(
+                operation.required_right(),
+                Some(right),
+                "operation {raw} should need exactly its own right"
+            );
+        }
+        for raw in [0u16, 12, 13, 64, u16::MAX] {
+            assert!(
+                !rite_operation::from_raw(raw).is_known(),
+                "operation {raw} is not declared, so it is not known"
+            );
+        }
+        // Each right is its own bit: a grant for one operation never confers another.
+        let mut union = 0u64;
+        for (_, right) in known {
+            assert_eq!(right.count_ones(), 1, "a right is one bit");
+            assert_eq!(union & right, 0, "rights do not overlap");
+            union |= right;
+        }
+    }
+
     fn shell_and_display_manager_grants_are_separate() {
         assert_ne!(
             rite_rights::shell_minimum,
