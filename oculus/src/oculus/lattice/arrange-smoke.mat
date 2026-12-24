@@ -1,0 +1,156 @@
+!!! oculus/lattice/arrange-smoke.mat
+!!! The round trip: a division made and taken back leaves no trace.
+!!!
+!!! Splitting a region and collapsing it again must return the arrangement to
+!!! the rectangles it had, exactly. Not nearly -- exactly, because integer
+!!! basis points make that the right bar and anything softer hides the fault
+!!! this exists to catch: a share given back wrongly leaves a region that no
+!!! longer tiles, and a gap that shows up only at one depth on one arrangement
+!!! is close to untraceable once a person has moved on.
+!!!
+!!! The test divides twice, collapses once, and compares pixel for pixel
+!!! against a snapshot taken before. It also checks that what was in a pane
+!!! when it was split is still there afterwards, since discarding it would pass
+!!! every geometric check here and be the worse bug.
+
+book oculus.lattice.arrange-smoke
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.fraction
+read everything from oculus.lattice.resolve
+read everything from oculus.lattice.arrange
+
+blank-places returns array of resolved-cell begin paragraph
+    variable places as array of resolved-cell is []
+    variable slot as override long is 0
+    repeat while slot is less than cell-capacity
+        append (build resolved-cell with
+            cell being slot,
+            area being (rectangle-at with left being 0, top being 0, width being 0, height being 0),
+            placed being false) to places
+        set slot to slot plus 1
+    end repeat
+    give places
+end paragraph
+
+main returns number begin paragraph
+    value output-area is rectangle-at with left being 0, top being 0, width being 1365, height being 769
+    variable page as lattice is empty-lattice with nothing
+
+    !!! A molecule in the root, so the round trip can be checked for content
+    !!! as well as for geometry.
+    value root-start is page.cells at 0
+    set page.cells at 0 to build cell with
+        live being true,
+        kind being cell-kind.Mount,
+        direction being split-direction.Row,
+        parent being no-cell,
+        first-child being no-cell,
+        next-sibling being no-cell,
+        share being root-start.share,
+        molecule being 77
+
+    !!! The arrangement before anything is divided.
+    variable before as array of resolved-cell is blank-places with nothing
+    value before-count is resolve-lattice with page being page, output-area being output-area, places being before
+    value root-before is before at 0
+
+    when before-count equals 1 then
+        say "the empty arrangement is one region"
+    otherwise
+        say "FAILED: the empty arrangement is not one region"
+    end when
+
+    !!! Divide it, and divide the new half again.
+    value first-added is divide-cell with page being page, target being 0, way being split-direction.Row
+    when first-added does not equal no-cell then
+        say "the root divided"
+    otherwise
+        say "FAILED: the root did not divide"
+    end when
+
+    !!! What the root held must have moved into the kept half, not vanished.
+    value kept-half is page.cells at 1
+    when kept-half.molecule equals 77 then
+        say "what the pane held survived the division"
+    otherwise
+        say "FAILED: dividing a pane discarded what it held"
+    end when
+
+    value second-added is divide-cell with page being page, target being first-added, way being split-direction.Column
+    when second-added does not equal no-cell then
+        say "the new half divided again"
+    otherwise
+        say "FAILED: the new half did not divide"
+    end when
+
+    !!! Three live regions under a root that is now a split of a split.
+    variable midway as array of resolved-cell is blank-places with nothing
+    value midway-count is resolve-lattice with page being page, output-area being output-area, places being midway
+    when midway-count equals 5 then
+        say "two divisions leave five regions"
+    otherwise
+        say "FAILED: two divisions did not leave five regions"
+    end when
+
+    !!! Take the second division back.
+    value undone-inner is collapse-cell with page being page, target being second-added
+    when undone-inner then
+        say "the inner division came back"
+    otherwise
+        say "FAILED: the inner division would not come back"
+    end when
+
+    !!! Then the first, which should restore the arrangement entirely.
+    value undone-outer is collapse-cell with page being page, target being first-added
+    when undone-outer then
+        say "the outer division came back"
+    otherwise
+        say "FAILED: the outer division would not come back"
+    end when
+
+    variable after as array of resolved-cell is blank-places with nothing
+    value after-count is resolve-lattice with page being page, output-area being output-area, places being after
+    value root-after is after at 0
+
+    when after-count equals 1 then
+        say "the arrangement is one region again"
+    otherwise
+        say "FAILED: the arrangement did not return to one region"
+    end when
+
+    !!! The round trip, pixel for pixel.
+    when root-after.area.width equals root-before.area.width and root-after.area.height equals root-before.area.height then
+        say "the round trip restored the rectangle exactly"
+    otherwise
+        say "FAILED: the round trip changed the rectangle"
+    end when
+
+    when root-after.area.origin.x equals root-before.area.origin.x and root-after.area.origin.y equals root-before.area.origin.y then
+        say "the round trip restored the origin exactly"
+    otherwise
+        say "FAILED: the round trip moved the origin"
+    end when
+
+    !!! And the content, which a purely geometric check would miss.
+    value root-end is page.cells at 0
+    when root-end.molecule equals 77 then
+        say "the round trip restored what the region held"
+    otherwise
+        say "FAILED: the round trip lost what the region held"
+    end when
+
+    !!! The root cannot be taken away. A surface with no region on it is not a
+    !!! state a person can get out of.
+    value root-refused is collapse-cell with page being page, target being 0
+    when not root-refused then
+        say "the last region cannot be collapsed"
+    otherwise
+        say "FAILED: the last region was collapsed away"
+    end when
+
+    say "oculus arrange smoke passed"
+    give 0
+end paragraph
