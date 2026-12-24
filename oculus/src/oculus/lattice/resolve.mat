@@ -1,0 +1,219 @@
+!!! oculus/lattice/resolve.mat
+!!! Where an arrangement becomes pixels, and the only place it does.
+!!!
+!!! One function takes a lattice and the rectangle of an output and produces the
+!!! rectangle of every live region in it. That is the seam named in ADR 0178:
+!!! above it the model is written in fractions and knows nothing about any
+!!! particular screen, below it the compositor is handed rectangles and knows
+!!! nothing about arrangement.
+!!!
+!!! Keeping the conversion in one place is what makes both halves honest. A
+!!! model that computed pixels anywhere else would be a model with an opinion
+!!! about resolution, and a compositor that understood fractions would be a
+!!! compositor with an opinion about layout.
+!!!
+!!! The walk is iterative over the table and bounded by its capacity. It cannot
+!!! recurse and it cannot run long, which is the property a per-frame call
+!!! needs and the reason the lattice is a table rather than a recursive type.
+
+book oculus.lattice.resolve
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.fraction
+
+!!! A region, and where it landed.
+public resolved-cell begin record
+    field cell as override long
+    field area as rectangle
+    !!! False while the walk has not reached this cell yet, so a caller can
+    !!! tell "nothing is there" from "this did not resolve".
+    field placed as boolean
+end record
+
+!!! Build a rectangle from its parts, since geometry has no constructor.
+public rectangle-at receives left as override long, top as override long, width as override long, height as override long returns rectangle begin paragraph
+    value corner is build point with x being left, y being top
+    give build rectangle with origin being corner, width being width, height being height
+end paragraph
+
+!!! Resolve a whole arrangement against one output.
+!!!
+!!! The root is cell zero and is given the output entire. Every other cell is
+!!! reached from its parent, so a cell whose parent has not been placed yet is
+!!! skipped and revisited -- which is why this repeats until nothing more can
+!!! be placed rather than walking the table once. A table built by the
+!!! arrangement operations is already in parent-before-child order and settles
+!!! on the first pass; one that is not still resolves, and one with a cycle
+!!! stops after the capacity is exhausted rather than spinning.
+public resolve-lattice receives page as lattice, output-area as rectangle, places as array of resolved-cell returns override long begin paragraph
+    variable index as override long is 0
+    repeat while index is less than cell-capacity
+        set places at index to build resolved-cell with
+            cell being index,
+            area being (rectangle-at with left being 0, top being 0, width being 0, height being 0),
+            placed being false
+        set index to index plus 1
+    end repeat
+
+    when page.used is less than 1 then
+        give 0
+    end when
+
+    !!! The root takes the output entire. An arrangement is always of a whole
+    !!! surface; a lattice that filled part of a screen would be a lattice that
+    !!! had to be told where it sat, which is what the output rectangle is for.
+    set places at 0 to build resolved-cell with
+        cell being 0,
+        area being output-area,
+        placed being true
+    variable placed-count as override long is 1
+
+    variable rounds as override long is 0
+    repeat while rounds is less than cell-capacity
+        variable progressed as boolean is false
+        variable parent-index as override long is 0
+        repeat while parent-index is less than page.used
+            value parent-cell is page.cells at parent-index
+            value parent-resolved is places at parent-index
+            when parent-cell.live and parent-resolved.placed then
+                set progressed to (place-children with
+                    page being page,
+                    parent-index being parent-index,
+                    parent-area being parent-resolved.area,
+                    places being places,
+                    progressed being progressed)
+            end when
+            set parent-index to parent-index plus 1
+        end repeat
+        when not progressed then
+            set rounds to cell-capacity
+        end when
+        set rounds to rounds plus 1
+    end repeat
+
+    variable total as override long is 0
+    variable count-index as override long is 0
+    repeat while count-index is less than page.used
+        value counted is places at count-index
+        when counted.placed then
+            set total to total plus 1
+        end when
+        set count-index to count-index plus 1
+    end repeat
+    give total
+end paragraph
+
+!!! Place one parent's children inside it. Answers whether anything moved.
+!!!
+!!! A split divides its region along its axis and hands each child a share. The
+!!! last child is given what is left rather than its own computed share, so the
+!!! truncation of every earlier child lands in one place: the children of a
+!!! split tile their parent exactly, with no seam at the far edge and no
+!!! overlap anywhere.
+!!!
+!!! Any other kind hands each child the whole of itself. A mount's content, a
+!!! tile's arrangement and a free region's placements all sit inside the
+!!! region rather than dividing it, so there is nothing to apportion.
+public place-children receives page as lattice, parent-index as override long, parent-area as rectangle, places as array of resolved-cell, progressed as boolean returns boolean begin paragraph
+    value parent-cell is page.cells at parent-index
+    variable moved as boolean is progressed
+    variable child as override long is parent-cell.first-child
+    variable taken as override long is 0
+    variable guard as override long is 0
+
+    repeat while child does not equal no-cell and guard is less than cell-capacity
+        value child-cell is page.cells at child
+        value already is places at child
+        when child-cell.live and not already.placed then
+            value is-last is child-cell.next-sibling equals no-cell
+            value area is (share-of-region with
+                parent-cell being parent-cell,
+                parent-area being parent-area,
+                child-share being child-cell.share,
+                taken being taken,
+                is-last being is-last)
+            set places at child to build resolved-cell with
+                cell being child,
+                area being area,
+                placed being true
+            set moved to true
+        end when
+        !!! The running total advances whether or not this child was placed on
+        !!! this pass, or a second pass would hand the same share twice.
+        set taken to taken plus (taken-by with
+            parent-cell being parent-cell,
+            parent-area being parent-area,
+            child-share being child-cell.share)
+        set child to child-cell.next-sibling
+        set guard to guard plus 1
+    end repeat
+    give moved
+end paragraph
+
+!!! The rectangle one child of a region occupies.
+public share-of-region receives parent-cell as cell, parent-area as rectangle, child-share as fraction, taken as override long, is-last as boolean returns rectangle begin paragraph
+    value divides is divides-its-region with parent-cell being parent-cell
+    when not divides then
+        give parent-area
+    end when
+
+    value along-row is is-a-row with parent-cell being parent-cell
+    when along-row then
+        value full-width is parent-area.width
+        variable width as override long is fraction-of-extent with share being child-share.basis, extent being full-width
+        when is-last then
+            set width to remaining-extent with extent being full-width, taken being taken
+        end when
+        give rectangle-at with
+            left being parent-area.origin.x plus taken,
+            top being parent-area.origin.y,
+            width being width,
+            height being parent-area.height
+    end when
+
+    value full-height is parent-area.height
+    variable height as override long is fraction-of-extent with share being child-share.basis, extent being full-height
+    when is-last then
+        set height to remaining-extent with extent being full-height, taken being taken
+    end when
+    give rectangle-at with
+        left being parent-area.origin.x,
+        top being parent-area.origin.y plus taken,
+        width being parent-area.width,
+        height being height
+end paragraph
+
+!!! How much of its parent's axis this child consumes.
+public taken-by receives parent-cell as cell, parent-area as rectangle, child-share as fraction returns override long begin paragraph
+    value divides is divides-its-region with parent-cell being parent-cell
+    when not divides then
+        give 0
+    end when
+    value along-row is is-a-row with parent-cell being parent-cell
+    when along-row then
+        give fraction-of-extent with share being child-share.basis, extent being parent-area.width
+    end when
+    give fraction-of-extent with share being child-share.basis, extent being parent-area.height
+end paragraph
+
+!!! Does this kind of region apportion itself among its children?
+public divides-its-region receives parent-cell as cell returns boolean begin paragraph
+    consider parent-cell.kind
+        when cell-kind.Split then
+            give true
+        otherwise
+            give false
+    end consider
+end paragraph
+
+!!! Does this split divide along the width?
+public is-a-row receives parent-cell as cell returns boolean begin paragraph
+    consider parent-cell.direction
+        when split-direction.Row then
+            give true
+        otherwise
+            give false
+    end consider
+end paragraph
