@@ -72,6 +72,7 @@ mod input;
 ))]
 mod interrupt_test;
 mod ipc;
+mod link_service;
 mod memory;
 mod rite;
 mod scheduler;
