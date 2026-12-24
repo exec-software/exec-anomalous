@@ -350,7 +350,7 @@ workspace-virtualbox: workspace-image
 # that has stopped being one.
 .PHONY: oculus-smoke oculus-scene-smoke oculus-manager-smoke
 .PHONY: oculus-compositor-smoke oculus-input-smoke oculus-appearance-smoke
-.PHONY: oculus-session-smoke oculus-lattice-smoke oculus-arrange-smoke oculus-present-smoke oculus-stage-smoke oculus-arrange-smoke oculus-all-smoke
+.PHONY: oculus-session-smoke oculus-lattice-smoke oculus-arrange-smoke oculus-present-smoke oculus-stage-smoke oculus-pointing-smoke oculus-arrange-smoke oculus-all-smoke
 oculus-smoke:
 	$(MAKE) -C oculus smoke
 
@@ -383,6 +383,9 @@ oculus-present-smoke:
 
 oculus-stage-smoke:
 	$(MAKE) -C oculus stage-smoke
+
+oculus-pointing-smoke:
+	$(MAKE) -C oculus pointing-smoke
 
 # The whole windowing layer in one target, which is what `check` runs.
 oculus-all-smoke: oculus-smoke oculus-scene-smoke oculus-manager-smoke \
