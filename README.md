@@ -1,181 +1,158 @@
 # Anomalous
 
-Anomalous is an experimental operating system for people and software agents.
-It currently combines a Rust kernel, its own x86-64 boot loader, capability-oriented
-execution research, and an accessible desktop whose human and machine views
-share explicit state and policy.
+**An operating system built for people and software agents as co-partners.**
 
-**Status: pre-alpha research.** This is a source release for contributors and
-researchers. It is not a production operating system, an installable daily-use
-desktop, or a security boundary for sensitive workloads.
+Anomalous is a capability-oriented operating system with its own boot loader,
+kernel, language toolchain and desktop layer. It is being developed in the
+open by [Execute Software](https://executesoftware.com).
 
-## What is implemented
+> **Status: pre-alpha.** This is a source release for contributors, integrators
+> and researchers. It is not a production operating system, not an installable
+> daily-use desktop, and not a security boundary for sensitive workloads. The
+> project is explicit about what is proven versus what is explored, and every
+> claim below is in one of those two categories on purpose.
 
-- **Threshold** boots a BIOS disk image into a separate Rust x86-64 kernel.
-- Bounded proofs exercise physical-memory ownership, page-table construction,
-  ring-3 execution, interrupt delivery, preemption, fault containment, and
-  supervised replacement.
-- A development workspace provides software-composited windows, mouse and
-  keyboard interaction, two workspaces, Light/Dark themes, an Appearance panel,
-  and a Graphics Lab. These are built-in demonstrations in one workspace
-  vessel, not general application processes.
-- Native application, document, editor, and runtime fixtures explore bounded
-  loading, service ownership, persistence, and workspace integration.
-- Linux ELF planning and interpreter proofs exercise an unchanged Linux
-  interpreter with constrained userspace policy. The loader receives its
-  executable, read-only and private writable libc mapping replies, followed by
-  thirteen anonymous zero-backed pages and a successful `close(3)`. It next
-  requests an anonymous 8 KiB mapping with no prescribed address. Dynamic
-  startup and general Linux applications remain open.
-- An experimental host-only NIL executor runs admitted integer/text programs
-  with bounded console output. A separate profile-2 increment adds validated
-  static calls, branches, loops and bounded recursion, qualified by 25 final
-  checks and a 77-case bounded proof.
-  [ADR 0105](docs/adr/0105-validate-bounded-function-control-flow-before-host-execution.md)
-  keeps full corpus qualification and native execution as separate gates.
-  [Profile 3](docs/adr/0106-admit-bounded-compiler-scalar-control-flow.md) adds
-  bounded compiler temporary locals and scalar range-loop forms, qualified by
-  27 final checks and a 61-case bounded proof.
-  [Host conformance](docs/adr/0107-separate-host-conformance-from-production-admission.md)
-  separately validates and executes raw scalar editions without manufacturing
-  authored intent; production admission retains its required intent and authority
-  checks. [Profile 4](docs/adr/0108-add-bounded-computed-text-and-hexadecimal-integers.md)
-  adds bounded computed text and signed hexadecimal integers.
-  [Profile 5](docs/adr/0109-add-bounded-immutable-typed-arrays.md) adds immutable
-  typed arrays, lengths and indexed reads.
-  [Profile 6](docs/adr/0110-add-bounded-internal-callable-values.md) adds typed
-  internal function references and local indirect calls.
-  [Profile 7](docs/adr/0111-add-bounded-nominal-integer-records.md) adds nominal
-  records with shared mutable integer fields and typed helper arguments/results.
-  [Profile 8](docs/adr/0112-add-bounded-module-globals-and-integer-text.md) adds
-  per-execution integer globals and bounded integer-to-text conversion.
-  [Profile 9](docs/adr/0113-add-bounded-nominal-unit-and-integer-enums.md) adds
-  nominal unit/integer enums, typed tag tests and checked payload extraction.
-  [Profile 10](docs/adr/0114-add-bounded-textual-source-debug-metadata.md) adds
-  strict source paths and lexical debug bindings with read-only decoded views.
-  [Profile 11](docs/adr/0115-add-bounded-typed-scalars.md) adds distinct boolean
-  and byte values, finite binary64 literals and explicit scalar casts.
-  [Profile 12](docs/adr/0116-add-bounded-nested-records.md) adds shared nested
-  record fields and exact concrete generic record/enum identities.
-  [Profile 13](docs/adr/0117-admit-canonical-compiler-local-identities.md)
-  recognizes distinct compiler-generated names for shadowed local bindings.
-  [Profile 14](docs/adr/0118-add-bounded-indexed-storage.md) adds bounded
-  integer array writes and growth and explicitly released integer buffers.
-  [Profile 15](docs/adr/0119-add-boolean-control-and-float-console.md) adds
-  boolean control flow, checked short-circuit joins, and binary64 output
-  through built-in console calls. Twenty-one of 45 unchanged raw corpus
-  invocations match. Full corpus qualification and native execution remain
-  gated.
-- Host-side libraries explore typed session routing, shared semantic scenes,
-  presentation acknowledgement, and recovery.
-- **Eidolon** supplies an independent Python reference codec for lossless
-  framebuffer traces and an optional experimental Ny implementation.
-- **Oculus** (Matrix desktop) and **Archon** (Matrix security tooling) are early
-  language/runtime scaffolds, not replacements for the existing Rust proofs.
+## Why it exists
 
-General application support, a production filesystem, authentication,
-networking, package management, and broad foreign compatibility remain research
-goals. Ny is the official language direction; verified Rust and assembly remain
-authoritative until separately qualified replacements meet the migration gates. The [current-state notebook](notebook/Overview/Current%20State.md)
-and [execution-readiness gates](specs/system/execution-readiness.md)
-distinguish implemented mechanisms from proposals. Dated test results describe
-the recorded checkpoint; they are not a claim that this public export was
-rebuilt on every supported host.
+Operating systems assume a single kind of user: a person, at a keyboard,
+running programs they chose. That assumption is now wrong in three places at
+once, and patching each one separately is what produces the systems we have.
 
-## Pinned Linux regression inputs
+Anomalous takes the three as premises instead.
 
-Linux loader regression inputs keep fixed reviewed hashes. After host package
-updates, select retained qualified copies explicitly with
-`ANOMALOUS_LINUX_LOADER_PROGRAM`, `ANOMALOUS_LINUX_LOADER_INTERPRETER` and
-`ANOMALOUS_LINUX_LOADER_LIBC`. Defaults remain `/usr/bin/true`,
-`/lib64/ld-linux-x86-64.so.2` and `/lib/x86_64-linux-gnu/libc.so.6` respectively.
-Every selected file must pass the same bounded read and hash checks; an invalid
-configured path refuses instead of falling back. These settings select host
-provisioning files and do not change guest paths or Linux compatibility policy.
+**An agent is a participant, not a user account.** Software now acts on
+somebody's behalf, sometimes while they are not watching. An operating system
+that cannot distinguish *this person asked for it* from *something decided it
+on their behalf* cannot give either one a meaningful answer. Here, authority
+carries who is asking and whether anybody is attending, and the kernel checks
+it at every link of a transaction rather than once at the door.
+
+**A program is a shape, not an executable.** A program on Anomalous extends
+what the system can say. The question worth asking of one is not what happens
+when you launch it, but what becomes possible once it is installed. Programs
+expose functionality that other things — other programs, workflows, people,
+agents — compose, rather than owning a window and defending a file format.
+
+**Data is a shape, not a pile of files.** There are no directories and no
+paths. Every resource is a tagged object, and browsing *is* searching. Filing
+forces one answer to a question that usually has several, and the answer is
+wrong for every use except the one you had in mind while filing.
+
+## What is actually proven
+
+These run as bounded proofs against the real kernel, in QEMU, on every change.
+Each is a `make` target; `make check` runs the full set.
+
+- **Boot.** Threshold, the project's own x86-64 boot loader, brings a BIOS disk
+  image up into the kernel. No GRUB.
+- **Memory and execution.** Physical-memory ownership, page-table
+  construction, ring-3 execution, interrupt delivery, preemption, fault
+  containment, and supervised replacement of a running component.
+- **Authority.** Capability-oriented circles and rites, with exposure, bond and
+  purpose tables enforced on the IPC path — the five links of a transaction.
+- **Language.** Ny and Matrix programs compile and run as real vessels,
+  including an object-level proof that checks the generated startup, the
+  computation, failure containment and cleanup against a pinned toolchain.
+- **Compatibility.** An unchanged Linux ELF interpreter is driven through its
+  real mapping sequence under constrained userspace policy.
+
+## What is explored, not finished
+
+Named plainly, because a capability that is declared and unreachable reads
+exactly like one that works:
+
+- **The desktop.** Software-composited windows, input, workspaces, themes and
+  an appearance panel exist as demonstrations inside one workspace vessel —
+  not as general application processes. The production desktop layer is
+  [Lambda](https://github.com/exec-software/exec-antimatter), being brought
+  over separately.
+- **Linux applications.** Dynamic startup and general Linux programs are open
+  work. What exists is the loader proof above.
+- **The link rites.** `port_declare`, `endpoint_send` and `endpoint_receive`
+  are implemented and tested in the kernel, and nothing dispatches to them from
+  a shipped vessel yet. See [ADR 0176](docs/adr/0176-give-programs-rites-for-the-links-and-keep-the-decisions-with-people.md).
+- **Hardware.** Development and validation target QEMU and VirtualBox.
 
 ## Build and boot
 
-The current bring-up host is x86-64 Linux. Install rustup, GNU Make, Bash, GNU
-binutils, and QEMU (`qemu-system-x86_64`). The pinned Rust toolchain and required
-components are listed in [rust-toolchain.toml](rust-toolchain.toml). VirtualBox
-7 is an optional interactive route.
+The bring-up host is x86-64 Linux. Install rustup, GNU Make, Bash, GNU
+binutils and QEMU (`qemu-system-x86_64`); the pinned toolchain is in
+[rust-toolchain.toml](rust-toolchain.toml).
 
 ```sh
-git clone https://github.com/exec-software/exec-anomalous.git
+git clone --recurse-submodules https://github.com/exec-software/exec-anomalous.git
 cd exec-anomalous
-make image
-make smoke
-make workspace-run
+make image          # build build/anomalous.img
+make smoke          # bounded headless boot check
+make workspace-run  # development image in QEMU
 ```
 
-`make image` creates `build/anomalous.img`; `make smoke` runs a bounded headless
-boot check. `make workspace-run` builds a separate development image and opens
-QEMU. It uses KVM when available and falls back to software emulation; set
-`ANOMALOUS_QEMU_ACCEL=tcg` to select software emulation explicitly. Close QEMU
-to stop the guest. Do not write development images to a physical disk.
+`make workspace-run` uses KVM where available and falls back to software
+emulation; set `ANOMALOUS_QEMU_ACCEL=tcg` to force emulation. Do not write
+development images to a physical disk.
 
-The basic Rust boot path does not import the optional Ny SDK or an AI model.
-Language experiments and external-binary proofs need separately provisioned
-inputs; see [optional runtime requirements](docs/optional-runtime.md).
-Build outputs under `build/` and `target/` are ignored. For a shared workspace, use a disposable checkout and keep generated
-artifacts outside the source tree you intend to publish.
+The base boot path needs neither the Ny SDK nor any AI model. Language
+experiments and external-binary proofs need separately provisioned inputs —
+see [optional runtime requirements](docs/optional-runtime.md). The
+[development guide](docs/development-guide.md) has the full target matrix,
+desktop controls and VM workflow.
 
-See the [development guide](docs/development-guide.md) for the complete target
-matrix, desktop controls, VM workflow, and checkpoint history. Hardware-facing
-changes need the relevant native proof in addition to unit tests. Full validation
-with `make check` also constructs strict Linux-loader fixtures and requires the
-exact separately provisioned system binaries recorded by those runners. It is
-not a prerequisite for trying the basic boot image on an arbitrary Linux host.
-The full foundations workflow is manual until its qualified host fixtures are
-provisioned. Automatic CI runs the source-security audit and portable tooling
-checks; these do not claim guest boot, full-matrix, or SDK qualification.
+## How the project is organised
 
-## Architecture and documentation
+This repository is **the kernel and the core**: Threshold, the kernel, the core
+specifications and the decision records. Everything that builds on top of the
+kernel lives in its own repository and is pulled in as a submodule, so each
+unit is versioned and shipped on its own.
 
-| Topic | Start here |
+| Repository | What it is |
 | --- | --- |
-| Design direction | [Vision](VISION.md), [architecture overview](specs/system/overview.md) |
-| Kernel and execution | [Kernel](specs/system/kernel.md), [execution readiness](specs/system/execution-readiness.md) |
-| Security boundaries | [Threat model](docs/threat-model.md), [security policy](SECURITY.md) |
-| Accepted and proposed decisions | [Architecture decisions](docs/adr/README.md) |
-| Technical research and measurements | [Notebook guide](notebook/README.md), [notebook index](notebook/Index.md) |
-| Terms | [Nomenclature](docs/nomenclature.md) |
-| Language experiments | [Optional runtime](docs/optional-runtime.md), [Eidolon](eidolon/README.md), [Oculus](oculus/README.md), [Archon](grimoire/matrix/README.md) |
+| `exec-anomalous` | Kernel, boot loader, core specs, decision records |
+| [`exec-anomalous-dimension`](https://github.com/exec-software/exec-anomalous-dimension) | The application development kit: the public interfaces to build on |
+| `exec-anomalous-grimoire-*` | Foundational libraries — Matrix, Effigy |
 
-Project terms have defined technical meanings: a **vessel** is an isolated
-service or execution owner, a **sigil** represents scoped authority, and a
-**rite** is a typed operation. Planned **Reliquary** artifacts, **Covenant**
-package transactions, and general compatibility **veils** remain under design;
-the bounded loader and userspace-policy fixtures do not establish broad compatibility. Human and agent clients must respect the same authorization
-boundary.
+Repositories are named `exec-anomalous-<system>`, with each subsection
+extending that name rather than starting a new one, so related units group by
+name alone. Services are `vessels/`, which currently still live in this tree
+and move out as the decomposition proceeds. See
+[ADR 0172](docs/adr/0172-adopt-the-gigarepo-layout-and-the-grimoire-term.md)
+and [ADR 0177](docs/adr/0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md).
+
+**Building applications?** Start with
+[`exec-anomalous-dimension`](https://github.com/exec-software/exec-anomalous-dimension),
+not here. It carries the developer-facing interfaces and states, per interface,
+whether it is performed with proofs behind it or merely declared.
+
+## Documentation
+
+- [`docs/adr/`](docs/adr) — accepted architecture decisions, which are the real
+  record of why anything is the way it is
+- [`specs/`](specs) — normative specifications
+- [`docs/nomenclature.md`](docs/nomenclature.md) — the vocabulary, which is a
+  technical namespace rather than decoration
+- [`notebook/`](notebook) — working observations, experiments and open
+  questions, kept deliberately separate from the two above
+- [`AGENTS.md`](AGENTS.md) — the standing rules, for human and machine
+  contributors alike
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). Preserve narrow
-unsafe and assembly boundaries, document invariants, and include evidence for
-hardware or security claims. Report vulnerabilities privately using
-[SECURITY.md](SECURITY.md).
-
-Created by **Nathan Young**. Execute Software and community contributors are
-recognized in [CONTRIBUTORS.md](CONTRIBUTORS.md); [AUTHORS.md](AUTHORS.md) records
-project attribution.
-
-The repository uses Execute rolling versions (`v1`, `v2`, and so on) in
-[VERSION](VERSION). Cargo component versions describe API compatibility and are
-independent of the repository release number.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Two things to know before opening a
+pull request: hardware-facing changes need the relevant native proof as well as
+unit tests, and broad compatibility, security or performance claims require
+measured proof rather than argument.
 
 ## Support and enterprise inquiries
 
-Support development through [Ko-fi](https://ko-fi.com/execsoftware).
-For enterprise licensing and support, contact
+Support development through [Ko-fi](https://ko-fi.com/execsoftware). For
+enterprise licensing and support, contact
 [admin@executesoftware.com](mailto:admin@executesoftware.com).
 
 Enterprise agreements may cover support, certification, warranties, indemnity,
-managed distribution, and lifecycle commitments. Availability and terms require
+managed distribution and lifecycle commitments. Availability and terms require
 an explicit agreement; donations do not purchase those services or change the
-open-source license.
+open-source licence.
 
-## License
+## Licence
 
-Anomalous is available under the [MIT License](LICENSE), copyright 2026 Nathan
-Young. Separate enterprise agreements do not reduce the rights granted by MIT.
+[MIT](LICENSE), Copyright (C) 2008 - 2026 Execute Software. Separate enterprise
+agreements do not reduce the rights granted by MIT.
