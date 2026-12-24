@@ -70,7 +70,7 @@ pub(crate) const bond_capacity: usize = 8;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct label {
     tags: u64,
-    origin: endpoint_id,
+    origin: Option<endpoint_id>,
 }
 
 impl label {
@@ -78,14 +78,202 @@ impl label {
         self.tags
     }
 
-    pub(crate) const fn origin(self) -> endpoint_id {
+    /// The absence of a label, for a cleared queue slot.
+    ///
+    /// Not a label anybody can use, and not one a port can produce. It exists so a value's label
+    /// can be *stored* and *cleared* without ever being taken apart -- which is what keeps the
+    /// second link honest once values start crossing. A `from_parts` that rebuilt a label out of
+    /// flat fields would hand every caller in the kernel the forgery that field privacy exists to
+    /// prevent, and it would look like plumbing rather than a hole.
+    pub(crate) const fn void() -> Self {
+        Self {
+            tags: 0,
+            origin: None,
+        }
+    }
+
+    pub(crate) const fn is_void(&self) -> bool {
+        self.origin.is_none() && self.tags == 0
+    }
+
+    /// Where the value left from, or `None` for the absence of a label.
+    pub(crate) const fn origin(self) -> Option<endpoint_id> {
         self.origin
     }
 
     /// Module-private, and deliberately. See the type's note: the only way to a label from
     /// outside is through a port that declared what it emits.
     const fn new(origin: endpoint_id, tags: u64) -> Self {
-        Self { tags, origin }
+        Self {
+            tags,
+            origin: Some(origin),
+        }
+    }
+}
+
+/// What a receiver says it wants a value for, and the rules that answer it.
+///
+/// One argument rather than two, because the purpose is meaningless without the rules that
+/// interpret it: a caller holding a purpose and no table has nothing, and a signature that lets
+/// them pass one without the other invites exactly that.
+#[derive(Clone, Copy)]
+pub(crate) struct intent<'rules> {
+    pub(crate) rules: &'rules purpose_table,
+    pub(crate) purpose: u32,
+}
+
+impl intent<'_> {
+    /// The fourth link, asked.
+    pub(crate) fn may_use(&self, value: label) -> carriage {
+        self.rules.may_use(value, self.purpose)
+    }
+}
+
+/// How many purposes the kernel holds a rule for.
+pub(crate) const purpose_capacity: usize = 8;
+
+#[derive(Clone, Copy)]
+struct purpose_slot {
+    active: bool,
+    purpose: u32,
+    permits: u64,
+}
+
+impl purpose_slot {
+    const fn empty() -> Self {
+        Self {
+            active: false,
+            purpose: 0,
+            permits: 0,
+        }
+    }
+}
+
+/// The fourth link: does the value itself permit this, wherever it has got to?
+///
+/// The other four govern **movement** — what a program may offer, what may leave it, what may
+/// cross to whom, and whether now is a moment anybody could stop. This one governs **use**, and
+/// it is asked at the far end, after everything else has already said yes.
+///
+/// That is not redundancy. Arriving somewhere legitimately is not the same as being usable for
+/// anything the receiver happens to want. A diagnostic bundle a person agreed to send to a
+/// support tool may be read by that tool and not fed to a model; the bond authorized the
+/// journey, and the journey is not the purpose.
+///
+/// ## It belongs to the value, not to the receiver
+///
+/// The receiver names what it intends. The answer comes from the classification the value has
+/// been carrying since it left its port, so a value that has crossed three programs is still
+/// answerable for what it is. This is where "the label travels with the value" stops being an
+/// implementation detail: without it, the far end of a chain knows only who handed it something.
+///
+/// ## An unclassified value restricts nothing
+///
+/// Default-deny is the right posture for movement and the wrong one here, and the difference is
+/// worth being exact about. Links 1 to 3 ask whether somebody permitted this; silence means
+/// nobody did. This link asks what the *value* permits; a value carrying no classification
+/// carries no restriction, and refusing it would be inventing a restriction nobody expressed.
+///
+/// A classified value is the other way round: it may be used only for purposes a rule names.
+pub(crate) struct purpose_table {
+    slots: [purpose_slot; purpose_capacity],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum purpose_error {
+    no_capacity,
+    unattended,
+    already_ruled,
+    no_such_purpose,
+}
+
+impl purpose_table {
+    pub(crate) const fn new() -> Self {
+        Self {
+            slots: [purpose_slot::empty(); purpose_capacity],
+        }
+    }
+
+    /// Record which classifications may be used for a purpose.
+    ///
+    /// Attended, like every other decision about what may happen to somebody's data. Deciding
+    /// that personal information may be used for training is exactly the kind of permission that
+    /// should not be granted by a program at three in the morning.
+    pub(crate) fn rule(
+        &mut self,
+        by: actor,
+        purpose: u32,
+        permits: u64,
+    ) -> Result<(), purpose_error> {
+        if !by.is_attended() {
+            return Err(purpose_error::unattended);
+        }
+        if self
+            .slots
+            .iter()
+            .any(|held| held.active && held.purpose == purpose)
+        {
+            return Err(purpose_error::already_ruled);
+        }
+        let slot = self
+            .slots
+            .iter()
+            .position(|held| !held.active)
+            .ok_or(purpose_error::no_capacity)?;
+        self.slots[slot] = purpose_slot {
+            active: true,
+            purpose,
+            permits,
+        };
+        Ok(())
+    }
+
+    pub(crate) fn withdraw(&mut self, purpose: u32) -> Result<(), purpose_error> {
+        let slot = self
+            .slots
+            .iter()
+            .position(|held| held.active && held.purpose == purpose)
+            .ok_or(purpose_error::no_such_purpose)?;
+        self.slots[slot].active = false;
+        Ok(())
+    }
+
+    /// The fourth link, asked.
+    pub(crate) fn may_use(&self, value: label, purpose: u32) -> carriage {
+        if value.tags() == 0 {
+            return carriage {
+                allowed: true,
+                because: "this value carries no classification, so it restricts no use",
+                remedy: None,
+            };
+        }
+        let Some(held) = self
+            .slots
+            .iter()
+            .find(|held| held.active && held.purpose == purpose)
+        else {
+            return carriage {
+                allowed: false,
+                because: "nothing says a classified value may be used for that",
+                remedy: Some("have a person say which classifications that purpose may use"),
+            };
+        };
+        if value.tags() & !held.permits != 0 {
+            return carriage {
+                allowed: false,
+                because: "this value carries a classification that purpose was not given",
+                remedy: Some("have a person widen the purpose, if that is what they meant"),
+            };
+        }
+        carriage {
+            allowed: true,
+            because: "a person said this classification may be used for this purpose",
+            remedy: None,
+        }
+    }
+
+    pub(crate) fn ruled(&self) -> usize {
+        self.slots.iter().filter(|held| held.active).count()
     }
 }
 
@@ -626,7 +814,7 @@ mod tests {
             0b1010,
             "the classification is a fact about where the value came from"
         );
-        assert_eq!(value.origin(), home);
+        assert_eq!(value.origin(), Some(home));
         assert_eq!(
             ports.emit(port).expect("again"),
             value,
@@ -737,6 +925,118 @@ mod tests {
             ports.declare(&exposures, program, home, 0),
             Err(port_error::no_capacity)
         );
+    }
+
+    #[test]
+    fn an_unclassified_value_restricts_no_use_whatever_the_rules_say() {
+        let rules = purpose_table::new();
+        let mut ports = port_table::new();
+        let (exposures, program) = admitted(0);
+        let unclassified = ports
+            .declare(&exposures, program, endpoint(0, 1), 0)
+            .and_then(|port| ports.emit(port))
+            .expect("emitted");
+
+        for purpose in [0u32, 7, u32::MAX] {
+            let answer = rules.may_use(unclassified, purpose);
+            assert!(
+                answer.allowed,
+                "default-deny is right for movement and wrong here: refusing this would be \
+                 inventing a restriction nobody expressed"
+            );
+        }
+    }
+
+    #[test]
+    fn a_classified_value_may_be_used_only_for_a_purpose_somebody_named() {
+        let mut rules = purpose_table::new();
+        let mut ports = port_table::new();
+        let mut exposures = exposure_table::new();
+        let program = circle(0, 1);
+        exposures
+            .admit(actor::host, program, 0, 2)
+            .expect("admitted");
+        let personal = ports
+            .declare(&exposures, program, endpoint(0, 1), 0b01)
+            .and_then(|port| ports.emit(port))
+            .expect("emitted");
+
+        // Nothing said yet.
+        let silence = rules.may_use(personal, 5);
+        assert!(!silence.allowed);
+        assert!(
+            silence.remedy.is_some(),
+            "a refusal a person cannot act on is a dead end, not a decision"
+        );
+
+        rules.rule(actor::host, 5, 0b01).expect("ruled");
+        assert!(rules.may_use(personal, 5).allowed);
+        assert!(
+            !rules.may_use(personal, 6).allowed,
+            "a rule is for the purpose it names and not for purposes near it"
+        );
+    }
+
+    #[test]
+    fn a_purpose_given_one_classification_does_not_get_another_alongside_it() {
+        let mut rules = purpose_table::new();
+        let mut ports = port_table::new();
+        let mut exposures = exposure_table::new();
+        let program = circle(0, 1);
+        exposures
+            .admit(actor::host, program, 0, 2)
+            .expect("admitted");
+        rules.rule(actor::host, 1, 0b01).expect("ruled");
+
+        let both = ports
+            .declare(&exposures, program, endpoint(0, 1), 0b11)
+            .and_then(|port| ports.emit(port))
+            .expect("emitted");
+        assert!(
+            !rules.may_use(both, 1).allowed,
+            "a value carrying two classifications needs both permitted, or the second one was \
+             laundered by travelling next to the first"
+        );
+    }
+
+    #[test]
+    fn deciding_what_a_purpose_may_use_needs_somebody_watching() {
+        let mut rules = purpose_table::new();
+        assert_eq!(
+            rules.rule(actor::agent { attended: false }, 1, u64::MAX),
+            Err(purpose_error::unattended),
+            "granting a purpose every classification is exactly the decision that should not be \
+             made by a program at three in the morning"
+        );
+        assert_eq!(rules.ruled(), 0);
+    }
+
+    #[test]
+    fn a_purpose_rule_is_replaced_by_re_ruling_rather_than_amended() {
+        let mut rules = purpose_table::new();
+        rules.rule(actor::host, 1, 0b01).expect("ruled");
+        assert_eq!(
+            rules.rule(actor::host, 1, u64::MAX),
+            Err(purpose_error::already_ruled)
+        );
+        rules.withdraw(1).expect("withdrawn");
+        assert_eq!(rules.ruled(), 0);
+        assert!(rules.rule(actor::host, 1, u64::MAX).is_ok());
+    }
+
+    #[test]
+    fn purpose_rules_are_a_fixed_resource_and_say_so_when_spent() {
+        let mut rules = purpose_table::new();
+        for purpose in 0..purpose_capacity as u32 {
+            rules
+                .rule(actor::host, purpose, 0)
+                .expect("within capacity");
+        }
+        assert_eq!(
+            rules.rule(actor::host, purpose_capacity as u32, 0),
+            Err(purpose_error::no_capacity)
+        );
+        assert_eq!(rules.withdraw(9_999), Err(purpose_error::no_such_purpose));
     }
 
     #[test]

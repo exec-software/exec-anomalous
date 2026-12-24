@@ -8,7 +8,17 @@ use super::address_space::{address_space, mapping_evidence};
 use super::{descriptors, paging};
 use crate::act::actor;
 use crate::circle::{circle_capacity, circle_child_kind, circle_mapping_capacity, circle_table};
-use crate::connect::{bond_table, exposure_table, flow, port_table};
+use crate::connect::{bond_table, exposure_table, flow, intent, port_table, purpose_table};
+
+/// This fixture's producers send unlabelled values, which restrict no use.
+///
+/// The fourth link is asked on every receive below and answers yes, because a value carrying no
+/// classification restricts nothing. That is the link working, not the link absent.
+static no_rules: purpose_table = purpose_table::new();
+
+fn any_purpose(rules: &purpose_table) -> intent<'_> {
+    intent { rules, purpose: 0 }
+}
 use crate::console::serial_port;
 use crate::identity::{endpoint_id, fixture_principal_id, task_identity};
 use crate::ipc::{
@@ -1482,6 +1492,7 @@ fn receiver_receive(
             task,
             sigil,
             endpoint,
+            any_purpose(&no_rules),
             |message| {
                 validate_received_message(endpoint, expected, message, expected_index).is_ok()
                     && mailbox_words_fit(
@@ -1528,6 +1539,7 @@ fn receiver_empty(
         task,
         sigil,
         context.endpoint,
+        any_purpose(&no_rules),
         |_| true,
         |_| fail("empty_receive_committed_message"),
     ) != Err(ipc_authorized_error::ipc(ipc_error::would_block))
