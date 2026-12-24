@@ -1,4 +1,4 @@
-# ADR 0177: Name the Anomalous shell Goblin
+# ADR 0181: Name the Anomalous shell Goblin
 
 - Status: Proposed
 - Date: 2026-12-23
