@@ -1,6 +1,6 @@
 # Transaction authority: the five links
 
-- Status: Proposed; links 1, 2, 3 and 5 have bounded kernel implementations, link 4 is unimplemented
+- Status: Proposed; all five links have bounded kernel implementations
 - Date: 2026-12-23
 - Decision: [ADR 0175](../../docs/adr/0175-enforce-authority-at-every-link-of-a-transaction.md)
 - Prototype: Antimatter's `lambda/sdk/permission.ts` and `lambda/core/policy.ts`
@@ -200,6 +200,37 @@ arrangement change; it is the creation of a path that did not exist, and it cann
 noticing afterwards once something has crossed. That is the fifth link's rule applied to the third
 link's act, not a second policy invented beside it.
 
+### Link 4, in `kernel/src/connect.rs`
+
+A **purpose rule** records which classifications may be used for a given purpose. The receiver
+states what it wants the value *for*; the answer comes from the classification the value has been
+carrying since it left its port, not from anything either party says about it now.
+
+This is where "the label travels with the value" stops being a phrase and becomes a field.
+`ipc_message` carries its label through the queue, and the queue stores it **whole**: a label is
+never taken apart into flat fields and rebuilt, because a `from_parts` that reassembled one would
+hand every caller in the kernel the forgery that field privacy exists to prevent — and it would
+look like plumbing rather than a hole. The cleared state is `label::void()`, which no port can
+produce. Provenance says where a value came *from*; the label says what it *is*, and three
+programs later only the second is still true.
+
+**The other four links govern movement; this one governs use.** That is not redundancy. Arriving
+somewhere legitimately is not the same as being usable for anything the receiver happens to want:
+a diagnostic bundle a person agreed to send to a support tool may be read by that tool and not fed
+to a model. The bond authorized the journey, and the journey is not the purpose.
+
+**An unclassified value restricts nothing.** Default-deny is right for movement and wrong here, and
+the difference is worth being exact about. Links 1 to 3 ask whether somebody permitted this, so
+silence means nobody did. This link asks what the *value* permits, and a value carrying no
+classification carries no restriction — refusing it would be inventing a restriction nobody
+expressed. A classified value is the other way round: only purposes a rule names.
+
+**A refused purpose leaves the message where it was.** The question is asked in the preflight,
+before the queue head is consumed, so a receiver that asked for the wrong thing has not destroyed
+somebody's data in the process of being told no. A refusal that also loses the value converts a
+policy question into data loss, which is worse than not checking at all, and the caller cannot
+retry with an honest purpose.
+
 ### Link 5, in `kernel/src/act.rs`
 
 `kernel/src/act.rs`, asked from `rite::validate_call` — the single admission
@@ -250,20 +281,31 @@ decision and does not exist.
 
 ## What this is not
 
-**Link 4 is unimplemented.** `use` has no code, so a label constrains where a value may go and
-not what may be done with it once it arrives. Everything above is about reaching the consumer;
-nothing yet asks the consumer what it intends. That is the remaining link, and it is the one that
-needs the label to survive delivery — which is plumbing the other four did not need.
-
-Four links hold, and each is enforced rather than advisory: a program offers only what it was
+All five links hold, and each is enforced rather than advisory: a program offers only what it was
 admitted to offer, a value is classified where it leaves rather than by whoever sends it, a flow
-carries only what a person bonded it for, and an unattended actor may not do what noticing cannot
-undo.
+carries only what a person bonded it for, a value is used only for purposes a person named, and an
+unattended actor may not do what noticing cannot undo.
 
-What is bounded rather than absent: the exposure is keyed to a circle, and binding a circle to a
-*program image* is admission's job and is not modelled here. `anomalous-program-manifest` already
-recomputes every semantic claim from an immutable edition slice, which is where an image's
-proposed exposure would be checked against what it is admitted as — that join does not exist yet.
+### What is bounded rather than absent
+
+**Admission is not modelled.** The exposure is keyed to a circle, and binding a circle to a
+*program image* is admission's job. `anomalous-program-manifest` already recomputes every semantic
+claim from an immutable edition slice, which is where an image's *proposed* exposure would be
+checked against what it is *admitted* as — that join does not exist yet. So the kernel enforces
+what a program was admitted as, and what admits it is still outside this.
+
+**Attendance is asserted, not observed.** An unattended agent can claim to be attended. Making it
+observable means tying it to something the kernel can see — a live presentation surface, an input
+device with a person at it — and that is a separate decision.
+
+**The unauthorized `send` still exists** and carries `label::void()`. A value that never went
+through a port carries no classification, so the fourth link permits every use of it. That is the
+correct answer for an unlabelled value and the wrong system to leave reachable; the authorized path
+is the one that should be the only path.
+
+**Purposes are opaque numbers.** The kernel compares them; it does not know that 7 means training
+and 5 means support. Naming them is a layer above, and a layer that gets the naming wrong produces
+rules that read correctly and mean something else.
 
 The kernel's `sigil` remains what it was: task-local authority bindings with
 send/receive/delegate/revoke rights, a kernel-only record and lineage. It answers whether a holder

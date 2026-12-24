@@ -11,6 +11,13 @@ Anomalous is pre-alpha operating-system research for people and machines. Read
   remains authoritative until qualified Ny replacements exist; ADR 0016's
   adoption gates and a separate privileged-migration ADR still apply. Assembly
   and unsafe Rust stay narrow and document invariants.
+- **Above the kernel, write new code in Ny and Matrix.** The carve-out above is
+  for *existing* verified Rust in privileged code, not a licence to add more.
+  New services, userspace, tooling and the desktop layer start in Ny and
+  Matrix; new Rust above the kernel needs a reason recorded in the change, not
+  just momentum. If the language or its libraries are missing something the
+  work needs, that gap is part of the work: fix it in `exec-nil-framework` or
+  the Ny toolchain rather than falling back to Rust to route around it.
 - Project-defined code identifiers use `snake_case`, including types, variants,
   constants, labels, and test names.
 - Rust and C-family code use K&R brace placement and four-space indentation.
