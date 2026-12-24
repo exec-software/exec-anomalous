@@ -304,8 +304,8 @@ anomalous_ny_vessel_console_return:
     retq
 .size anomalous_rite_console_write, . - anomalous_rite_console_write
 
-# long anomalous_rite_display_update(long x, long y, long width, long height,
-#                                    const char *pixels)
+# long anomalous_rite_display_fill(long x, long y, long width, long height,
+#                                  long colour)
 #
 # Drawing, from Ny. The rite takes a rectangle and the pixels that fill it --
 # a damage region, which is what the lattice already computes.
@@ -321,16 +321,25 @@ anomalous_ny_vessel_console_return:
 # field does not fail a frame -- it draws most of one and leaves a hole, which
 # is far harder to attribute than a refusal at the first call.
 #
-# The pixel body must be exactly width * height * 3 bytes. Taking the caller's
-# word for the length and letting the kernel read past the end would be the
-# worst of the available bugs, so the length is recomputed from the rectangle
-# and the text's own length is required to agree.
+# The colour is 0x00RRGGBB and the body is filled with it here, rather than
+# taken from the caller as a buffer of pixels. That is a real limit and it is
+# deliberate: no array has ever crossed @interop in this tree, only i64 and
+# text, so a pixel buffer would mean inventing an array ABI in assembly as a
+# side effect of wanting to draw -- and Ny has no idiomatic way to build
+# arbitrary bytes as a text either, which would have made a pixels-as-text
+# entry unreachable from Ny while looking perfectly reachable. A flat fill is
+# narrower, and it is the shape most repaints actually are: a cleared pane, a
+# window background, the flat chrome behind everything else.
+#
+# The general path, where a caller hands over pixels it computed, needs that
+# array interop ABI, and it needs it decided rather than guessed. Recorded as
+# owed in ADR 0179 instead of half-built here.
 #
 # Returns the number of pixel bytes submitted, or -1 if the request was
 # malformed. A refusal is a value Ny can test.
-.global anomalous_rite_display_update
-.type anomalous_rite_display_update, @function
-anomalous_rite_display_update:
+.global anomalous_rite_display_fill
+.type anomalous_rite_display_fill, @function
+anomalous_rite_display_fill:
     pushq %rbx
     pushq %rbp
     pushq %r12
@@ -340,23 +349,21 @@ anomalous_rite_display_update:
     # Align to 16 before the calls below, as the console stub does.
     pushq %rax
 
-    testq %r8, %r8
-    jz .Lvessel_invalid
     movq %r8, %r12
 
     # A rectangle with no area draws nothing and is a caller error rather than
     # a no-op: the planner never produces one, so receiving one means the
     # caller is not the planner.
     testq %rdx, %rdx
-    jle .Lvessel_invalid
+    jle .Lvessel_display_refused
     testq %rcx, %rcx
-    jle .Lvessel_invalid
+    jle .Lvessel_display_refused
     # Negative or out-of-range coordinates cannot be expressed in the header's
     # unsigned 32-bit fields.
     testq %rdi, %rdi
-    js .Lvessel_invalid
+    js .Lvessel_display_refused
     testq %rsi, %rsi
-    js .Lvessel_invalid
+    js .Lvessel_display_refused
     # Does it fit the header's unsigned 32-bit field? Tested by the high word
     # rather than by comparison: 0xffffffff is not a signed 32-bit immediate,
     # so cmpq cannot carry it, and narrowing the bound to 0x7fffffff to make it
@@ -364,10 +371,10 @@ anomalous_rite_display_update:
     # convenience.
     movq %rdi, %rax
     shrq $32, %rax
-    jnz .Lvessel_invalid
+    jnz .Lvessel_display_refused
     movq %rsi, %rax
     shrq $32, %rax
-    jnz .Lvessel_invalid
+    jnz .Lvessel_display_refused
 
     movq %rdi, %rbx
     movq %rsi, %rbp
@@ -380,24 +387,35 @@ anomalous_rite_display_update:
     movq %r13, %rax
     imulq $3, %rax, %rax
     cmpq $display_patch_pixel_capacity, %rax
-    ja .Lvessel_invalid
+    ja .Lvessel_display_refused
     movq %rax, anomalous_ny_vessel_row_bytes(%rip)
     imulq %r14, %rax
     cmpq $display_patch_pixel_capacity, %rax
-    ja .Lvessel_invalid
+    ja .Lvessel_display_refused
     movq %rax, anomalous_ny_vessel_body_length(%rip)
 
-    # The text must be exactly as long as the rectangle requires.
-    movq %r12, %rdi
-    callq nyrt_str_length
-    cmpq anomalous_ny_vessel_body_length(%rip), %rax
-    jne .Lvessel_invalid
+    # Only the low 24 bits of the colour mean anything; a caller passing more
+    # has misunderstood the format, and silently masking it would hide that.
+    movq %r12, %rax
+    shrq $24, %rax
+    jnz .Lvessel_display_refused
 
+    # Write the body. Three bytes a pixel, most significant first, so the
+    # colour reads the way it is written: 0xff0000 is red.
     movabsq $vessel_mailbox_address, %r15
     leaq rite_payload + display_patch_header_size(%r15), %rdi
-    movq %r12, %rsi
-    movq anomalous_ny_vessel_body_length(%rip), %rdx
-    callq nyrt_mem_copy
+    movq anomalous_ny_vessel_body_length(%rip), %rcx
+.Lvessel_fill_pixel:
+    movq %r12, %rax
+    shrq $16, %rax
+    movb %al, (%rdi)
+    movq %r12, %rax
+    shrq $8, %rax
+    movb %al, 1(%rdi)
+    movb %r12b, 2(%rdi)
+    addq $3, %rdi
+    subq $3, %rcx
+    jnz .Lvessel_fill_pixel
 
     movabsq $vessel_mailbox_address, %r15
     # The patch header, in the layout the kernel reads.
@@ -430,8 +448,8 @@ anomalous_rite_display_update:
     movq %rax, rite_call_trace_id(%r15)
     movq %rax, rite_call_trace_id + 8(%r15)
     vessel_submit
-.global anomalous_ny_vessel_display_return
-anomalous_ny_vessel_display_return:
+.global anomalous_ny_vessel_fill_return
+anomalous_ny_vessel_fill_return:
     vessel_validate_reply rite_status_ok, vessel_display_trace
     # Read back from the vessel's own cell: submission cleared every register
     # that could have carried it.
@@ -446,7 +464,29 @@ anomalous_ny_vessel_display_return:
     popq %rbp
     popq %rbx
     retq
-.size anomalous_rite_display_update, . - anomalous_rite_display_update
+# A malformed request answers rather than traps, which is the one place this
+# binding differs from its other stubs. The console stub treats a bad argument
+# as a binding bug and executes ud2, and that is right for it: there is one
+# caller and a bad length there means the stub itself is wrong.
+#
+# Geometry is not like that. A rectangle arrives from a layout that was
+# computed, and the interesting case -- a region that resolved to nothing --
+# is a thing a correct caller can produce. A vessel that cannot tell "I asked
+# for something impossible" from "the machine stopped" cannot do anything
+# sensible about the first, so the refusal is a value, as link 1's is.
+.Lvessel_display_refused:
+    # Discard the alignment qword; every refusal above happens after the
+    # prologue and before anything else touches the stack.
+    popq %rax
+    movq $-1, %rax
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbp
+    popq %rbx
+    retq
+.size anomalous_rite_display_fill, . - anomalous_rite_display_fill
 
 # long anomalous_rite_port_declare(long endpoint_slot, long tags)
 #

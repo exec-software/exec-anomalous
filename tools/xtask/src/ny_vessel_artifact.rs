@@ -75,8 +75,9 @@ pub(super) const expected_exit_code: i32 = 42;
 /// is that widening it is a deliberate act: a vessel that could quietly import
 /// one more host symbol is a vessel whose authority surface nobody is
 /// measuring, so this list failing is the guard working and not an obstacle.
-const expected_object_imports: [&str; 14] = [
+const expected_object_imports: [&str; 15] = [
     "anomalous_rite_console_write",
+    "anomalous_rite_display_fill",
     "anomalous_rite_endpoint_send",
     "anomalous_rite_input_read",
     "anomalous_rite_port_declare",
@@ -96,8 +97,13 @@ const expected_object_imports: [&str; 14] = [
 /// stage cannot be mistaken for this one.
 pub(super) const header_magic: u64 = 0x4e59_5f56_4553_5331;
 /// magic, image length, entry, peer entry, console return, input return,
-/// yield return, exit return, failure, mode cell.
-pub(super) const header_bytes: usize = 10 * 8;
+/// yield return, exit return, failure, mode cell, fill return.
+///
+/// The fill return is last rather than beside the other returns, because the
+/// kernel reads the header by index and moving a word would have been a silent
+/// reinterpretation of every field after it -- the sort of change that builds
+/// cleanly and boots into nonsense.
+pub(super) const header_bytes: usize = 11 * 8;
 
 pub(super) struct artifact {
     /// The relocation-free wrapper the kernel link consumes.
@@ -119,6 +125,10 @@ pub(super) struct artifact {
     /// entry to choose the run. Not an address in the code page, so it is
     /// bounds-checked against the writable profile instead.
     pub(super) mode_cell: u64,
+    /// Where the display stub resumes. The drawing run returns through it, so
+    /// the fixture can require the gate to have come from the stub it thinks
+    /// it is answering rather than from anywhere in the image.
+    pub(super) fill_return: u64,
 }
 
 pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, String> {
@@ -267,6 +277,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         input_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_input_return")?,
         yield_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_yield_return")?,
         exit_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_exit_return")?,
+        fill_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_fill_return")?,
         mode_cell: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_mode")?,
     };
     check_layout(&artifact, &symbols)?;
@@ -377,6 +388,7 @@ fn check_layout(artifact: &artifact, symbols: &str) -> Result<(), String> {
         ("input_return", artifact.input_return),
         ("yield_return", artifact.yield_return),
         ("exit_return", artifact.exit_return),
+        ("fill_return", artifact.fill_return),
     ] {
         if !(image_base..image_base + artifact.image.len() as u64).contains(&address) {
             return Err(format!("Ny vessel {name} lies outside its code page"));
@@ -474,6 +486,7 @@ fn write_wrapper(root: &Path, output: &Path, artifact: &artifact) -> Result<(), 
         artifact.exit_return,
         artifact.failed,
         artifact.mode_cell,
+        artifact.fill_return,
     ];
     let mut header = String::from(
         ".section .rodata.ny_vessel_header,\"a\",@progbits\n\
