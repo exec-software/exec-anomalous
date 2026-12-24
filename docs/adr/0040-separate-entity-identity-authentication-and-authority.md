@@ -21,7 +21,7 @@ authority. End-to-end authentication remains unimplemented.
 The design requires holder-bound delegation, scoped budgets, revocation, and
 retained session state. Native enrollment, trust-root governance, biometric
 support, and durable recovery remain unimplemented. The
-[architecture note](../architecture/identity-and-authority.md) records those
+[architecture note](../../specs/system/identity-and-authority.md) records those
 independent requirements and integration boundaries.
 
 ## Proposed decision

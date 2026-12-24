@@ -66,13 +66,20 @@ pub(super) const expected_delivered_message: &[u8] = b"say it back";
 pub(super) const expected_exit_code: i32 = 42;
 
 /// Exactly what this vessel's object is allowed to need: the five native
-/// runtime ABI hooks, three more because it allocates, and the four symbols
-/// the vessel's own Anomalous half defines. No libc name may appear beside
-/// them, and no further host symbol may arrive unnoticed -- the surface Ny can
-/// reach is this list: three rites and one cell the host wrote.
-const expected_object_imports: [&str; 12] = [
+/// runtime ABI hooks, three more because it allocates, and the symbols the
+/// vessel's own Anomalous half defines. No libc name may appear beside them,
+/// and no further host symbol may arrive unnoticed -- the surface Ny can reach
+/// is this list: five rites and one cell the host wrote.
+///
+/// The two link rites were added by ADR 0176. The whole value of pinning this
+/// is that widening it is a deliberate act: a vessel that could quietly import
+/// one more host symbol is a vessel whose authority surface nobody is
+/// measuring, so this list failing is the guard working and not an obstacle.
+const expected_object_imports: [&str; 14] = [
     "anomalous_rite_console_write",
+    "anomalous_rite_endpoint_send",
     "anomalous_rite_input_read",
+    "anomalous_rite_port_declare",
     "anomalous_rite_yield",
     "anomalous_vessel_mode",
     "nyrt_abi_version",

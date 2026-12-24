@@ -5,7 +5,7 @@
 
 ## Context
 
-The [execution-readiness audit](../architecture/execution-readiness.md) identifies
+The [execution-readiness audit](../../specs/system/execution-readiness.md) identifies
 address geometry and privileged physical access as prerequisites for native
 application launch and a later Linux ELF adapter. The current
 [address-space owner](../../kernel/src/arch/x86_64/address_space.rs) accepts three

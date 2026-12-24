@@ -182,7 +182,7 @@ high alias still gives CPL0 writable access to the same physical text, and the
 restored bootstrap identity map remains writable/executable. This is not global
 W^X or production isolation. Durable privileged residency, alias hardening,
 real application transitions, and the remaining
-[execution gates](../architecture/execution-readiness.md) need separate proofs.
+[execution gates](../../specs/system/execution-readiness.md) need separate proofs.
 No identity/authentication, token format, or native ABI is added here.
 
 The resident probe bounds the complete 176-byte exception frame and directly

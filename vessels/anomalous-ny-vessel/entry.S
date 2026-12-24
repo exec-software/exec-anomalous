@@ -58,19 +58,60 @@
 .set rite_operation_task_exit, 3
 .set rite_operation_session_input_read, 6
 .set rite_operation_task_yield, 4
+# The three link operations (ADR 0176). A program may participate in the chain
+# and may not decide it: there is no operation here that admits an exposure,
+# binds two endpoints, or rules what a purpose may use, because a rite is
+# exactly what an unattended program can issue at three in the morning.
+.set rite_operation_port_declare, 9
+.set rite_operation_endpoint_send, 10
+.set rite_operation_endpoint_receive, 11
 
 .set rite_payload_none, 0
 .set rite_payload_utf8_text, 1
 .set rite_payload_exit_status, 4
 .set rite_payload_session_input_request, 6
 .set rite_payload_session_input_delivery, 7
+.set rite_payload_port_declaration, 11
+.set rite_payload_bonded_value, 12
+.set rite_payload_purposed_request, 13
+.set rite_payload_port_reference, 14
+.set rite_payload_purposed_delivery, 15
 
 .set rite_right_console_write, 0x01
 .set rite_right_task_exit, 0x04
 .set rite_right_session_input_read, 0x20
 .set rite_right_task_yield, 0x08
+.set rite_right_port_declare, 0x100
+.set rite_right_endpoint_send, 0x200
+.set rite_right_endpoint_receive, 0x400
 
 .set rite_status_ok, 0
+
+# Offsets inside the three link bodies. Each begins with the size, version and
+# reserved words every body of this family begins with.
+.set link_body_size, 0
+.set link_body_version, 2
+.set link_body_reserved, 4
+.set link_version_1, 1
+
+.set port_declaration_endpoint_slot, 8
+.set port_declaration_endpoint_generation, 16
+.set port_declaration_tags, 24
+.set port_declaration_size, 32
+
+.set port_reference_port_slot, 8
+.set port_reference_port_generation, 16
+.set port_reference_size, 24
+
+.set bonded_value_bond_slot, 8
+.set bonded_value_bond_generation, 16
+.set bonded_value_port_slot, 24
+.set bonded_value_port_generation, 32
+.set bonded_value_size, 40
+
+# The trace words for the link rites, so a transcript can tell them apart.
+.set vessel_declare_trace, 0x4c494e4b44454331
+.set vessel_send_trace, 0x4c494e4b53454e31
 
 # The status this vessel exits with when Ny fails inside it, and when it
 # fails with nothing to say. Neither can collide with a value Ny returns.
@@ -228,6 +269,165 @@ anomalous_ny_vessel_console_return:
     popq %rbx
     retq
 .size anomalous_rite_console_write, . - anomalous_rite_console_write
+
+# long anomalous_rite_port_declare(long endpoint_slot, long tags)
+#
+# The first link, from Ny. The vessel asks for an export port on an endpoint,
+# carrying a classification, and gets back a reference it can later send by.
+#
+# What it cannot do here is decide whether it may. The exposure this is checked
+# against was written by somebody else and names the minimum every port of this
+# program must carry, so a vessel asking for a quieter port than it was
+# admitted for is refused -- and refused by the kernel, not by this stub. The
+# stub's only job is to say the question in the shape the kernel reads.
+#
+# Returns the port's slot with its generation in the high word, or -1 if the
+# kernel refused. A refusal is a value Ny can test, which is the point: a
+# vessel that cannot see a refusal cannot behave differently because of one.
+.global anomalous_rite_port_declare
+.type anomalous_rite_port_declare, @function
+anomalous_rite_port_declare:
+    pushq %rbx
+    pushq %rbp
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    pushq %rax
+
+    movabsq $vessel_mailbox_address, %r15
+    # The body, written field by field. The generation is always one here: this
+    # vessel's endpoints are the ones the host made for it at bring-up.
+    movw $port_declaration_size, rite_payload + link_body_size(%r15)
+    movw $link_version_1, rite_payload + link_body_version(%r15)
+    movl $0, rite_payload + link_body_reserved(%r15)
+    movq %rdi, rite_payload + port_declaration_endpoint_slot(%r15)
+    movq $1, rite_payload + port_declaration_endpoint_generation(%r15)
+    movq %rsi, rite_payload + port_declaration_tags(%r15)
+
+    movw $rite_call_size, rite_call_header_size(%r15)
+    movw $rite_operation_port_declare, rite_call_operation(%r15)
+    movw $rite_payload_port_declaration, rite_call_payload_kind(%r15)
+    movw $0, rite_call_reserved(%r15)
+    movq $rite_right_port_declare, rite_call_rights_present(%r15)
+    movl $port_declaration_size, rite_call_payload_size(%r15)
+    movl $port_declaration_size, rite_call_payload_limit(%r15)
+    movabsq $vessel_declare_trace, %rax
+    movq %rax, rite_call_trace_id(%r15)
+    movq %rax, rite_call_trace_id + 8(%r15)
+    vessel_submit
+.global anomalous_ny_vessel_declare_return
+anomalous_ny_vessel_declare_return:
+    # Not vessel_validate_reply: that macro requires an empty body, and this
+    # reply carries one. A declaration that came back with nothing in it would
+    # be a wrong success, so the shape is checked here rather than assumed.
+    cmpw $rite_reply_size, rite_reply_header_size(%r15)
+    jne .Lvessel_declare_refused
+    cmpw $rite_status_ok, rite_reply_status(%r15)
+    jne .Lvessel_declare_refused
+    cmpw $rite_payload_port_reference, rite_reply_payload_kind(%r15)
+    jne .Lvessel_declare_refused
+    cmpl $port_reference_size, rite_reply_payload_size(%r15)
+    jne .Lvessel_declare_refused
+    cmpw $port_reference_size, rite_payload + link_body_size(%r15)
+    jne .Lvessel_declare_refused
+    movq rite_payload + port_reference_port_generation(%r15), %rax
+    testq %rax, %rax
+    jz .Lvessel_declare_refused
+    movq rite_payload + port_reference_port_slot(%r15), %rbx
+    movq %rbx, anomalous_ny_vessel_port_slot(%rip)
+    movq %rax, anomalous_ny_vessel_port_generation(%rip)
+    movq %rbx, %rax
+    jmp .Lvessel_declare_done
+.Lvessel_declare_refused:
+    movq $-1, %rax
+    movq $0, anomalous_ny_vessel_port_generation(%rip)
+.Lvessel_declare_done:
+    movq %rax, %rbx
+    popq %rax
+    movq %rbx, %rax
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbp
+    popq %rbx
+    retq
+.size anomalous_rite_port_declare, . - anomalous_rite_port_declare
+
+# long anomalous_rite_endpoint_send(long bond_slot, long endpoint_slot)
+#
+# The third link, from Ny. The value leaves by the port the vessel declared --
+# whose reference is in the vessel's own cell, not a parameter, because the
+# second link makes the label the port's business and the vessel has exactly
+# one port to send by.
+#
+# There is no classification parameter and there is nowhere to put one. The
+# kernel reads the label off the port's declaration. A `tags` argument here
+# would be the forgery link 2 exists to prevent, arriving as a convenience.
+.global anomalous_rite_endpoint_send
+.type anomalous_rite_endpoint_send, @function
+anomalous_rite_endpoint_send:
+    pushq %rbx
+    pushq %rbp
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    pushq %rax
+
+    movq %rdi, %r12
+    movabsq $vessel_mailbox_address, %r15
+    movq anomalous_ny_vessel_port_generation(%rip), %rax
+    testq %rax, %rax
+    jz .Lvessel_send_refused
+
+    movw $bonded_value_size, rite_payload + link_body_size(%r15)
+    movw $link_version_1, rite_payload + link_body_version(%r15)
+    movl $0, rite_payload + link_body_reserved(%r15)
+    movq %r12, rite_payload + bonded_value_bond_slot(%r15)
+    movq $1, rite_payload + bonded_value_bond_generation(%r15)
+    movq anomalous_ny_vessel_port_slot(%rip), %rbx
+    movq %rbx, rite_payload + bonded_value_port_slot(%r15)
+    movq %rax, rite_payload + bonded_value_port_generation(%r15)
+    # Five bytes of value, after the header.
+    movl $0x6c6c6568, rite_payload + bonded_value_size(%r15)
+    movb $0x6f, rite_payload + bonded_value_size + 4(%r15)
+
+    movw $rite_call_size, rite_call_header_size(%r15)
+    movw $rite_operation_endpoint_send, rite_call_operation(%r15)
+    movw $rite_payload_bonded_value, rite_call_payload_kind(%r15)
+    movw $0, rite_call_reserved(%r15)
+    movq $rite_right_endpoint_send, rite_call_rights_present(%r15)
+    movl $bonded_value_size + 5, rite_call_payload_size(%r15)
+    movl $bonded_value_size + 5, rite_call_payload_limit(%r15)
+    movabsq $vessel_send_trace, %rax
+    movq %rax, rite_call_trace_id(%r15)
+    movq %rax, rite_call_trace_id + 8(%r15)
+    vessel_submit
+.global anomalous_ny_vessel_send_return
+anomalous_ny_vessel_send_return:
+    cmpw $rite_reply_size, rite_reply_header_size(%r15)
+    jne .Lvessel_send_refused
+    cmpw $rite_status_ok, rite_reply_status(%r15)
+    jne .Lvessel_send_refused
+    cmpw $rite_payload_none, rite_reply_payload_kind(%r15)
+    jne .Lvessel_send_refused
+    movq $1, %rbx
+    jmp .Lvessel_send_done
+.Lvessel_send_refused:
+    movq $0, %rbx
+.Lvessel_send_done:
+    popq %rax
+    movq %rbx, %rax
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbp
+    popq %rbx
+    retq
+.size anomalous_rite_endpoint_send, . - anomalous_rite_endpoint_send
 
 # const char *anomalous_rite_input_read(void)
 #
@@ -569,6 +769,17 @@ anomalous_ny_vessel_yields:
 .p2align 3
 .global anomalous_ny_vessel_mode
 anomalous_ny_vessel_mode:
+    .zero 8
+# The port this vessel declared. A reference, not a capability: every use of it
+# is checked against the vessel's circle, so it confers nothing on its own. A
+# zero generation means it has no port, which is also what a refused
+# declaration leaves behind.
+.p2align 3
+.global anomalous_ny_vessel_port_slot
+anomalous_ny_vessel_port_slot:
+    .zero 8
+.global anomalous_ny_vessel_port_generation
+anomalous_ny_vessel_port_generation:
     .zero 8
 
 .section .note.GNU-stack,"",@progbits

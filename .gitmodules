@@ -1,0 +1,6 @@
+[submodule "grimoire/effigy"]
+	path = grimoire/effigy
+	url = https://github.com/exec-software/exec-anomalous-grimoire-effigy.git
+[submodule "grimoire/matrix"]
+	path = grimoire/matrix
+	url = https://github.com/exec-software/exec-anomalous-grimoire-matrix.git

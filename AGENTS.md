@@ -1,7 +1,7 @@
 # Repository guidance for coding agents
 
 Anomalous is pre-alpha operating-system research for people and machines. Read
-`VISION.md`, `docs/architecture`, accepted records in `docs/adr`, and
+`VISION.md`, `specs/`, accepted records in `docs/adr`, and
 `notebook/Overview/Current State.md` before an architectural change.
 
 ## Non-negotiable project decisions
@@ -11,6 +11,13 @@ Anomalous is pre-alpha operating-system research for people and machines. Read
   remains authoritative until qualified Ny replacements exist; ADR 0016's
   adoption gates and a separate privileged-migration ADR still apply. Assembly
   and unsafe Rust stay narrow and document invariants.
+- **Above the kernel, write new code in Ny and Matrix.** The carve-out above is
+  for *existing* verified Rust in privileged code, not a licence to add more.
+  New services, userspace, tooling and the desktop layer start in Ny and
+  Matrix; new Rust above the kernel needs a reason recorded in the change, not
+  just momentum. If the language or its libraries are missing something the
+  work needs, that gap is part of the work: fix it in `exec-nil-framework` or
+  the Ny toolchain rather than falling back to Rust to route around it.
 - Project-defined code identifiers use `snake_case`, including types, variants,
   constants, labels, and test names.
 - Rust and C-family code use K&R brace placement and four-space indentation.
@@ -19,13 +26,22 @@ Anomalous is pre-alpha operating-system research for people and machines. Read
 - Neumorphic visual work must also meet accessibility and nonvisual-state needs.
 - Broad compatibility, security, and performance claims require measured proof.
 - Keep working observations, experiments, and open questions in `notebook/`;
-  keep normative architecture and accepted decisions in `docs/`.
+  keep normative specifications and architecture in `specs/`, and accepted
+  decisions in `docs/adr`.
 
 ## Version control
 
 Commit and push small, tested checkpoints regularly. Do not accumulate multiple
 completed development slices in an uncommitted working tree. Preserve unrelated
 work and keep each checkpoint reviewable.
+
+Extracted codices follow the gigarepo layout (ADR 0172): they are git
+submodules under category folders such as `grimoire/`. Clone with
+`git clone --recurse-submodules`, or run `git submodule update --init
+--recursive` after checkout; `make archon-smoke` and `make archon-check`
+require `grimoire/matrix` to be initialized. Never edit a submodule's content
+from the Anomalous repository — commit and push in the submodule first, then
+update the pinned gitlink here.
 
 ## Validation
 

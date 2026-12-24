@@ -2,35 +2,56 @@
 //! This host inspector is not an executable loader or a general Ny runtime.
 use super::*;
 
-const generation: &str = "c541621251d8502d7d7c547d24f10322bc894e5943dc21a1abaaed59c71fd385";
+/// The Ny runtime this proof is qualified against.
+///
+/// Re-pinned when the toolchain was refreshed for the vessel work: the binaries
+/// were renamed `ny*` to `nil*` and the compiler became freestanding, so this
+/// proof was pinned to a toolchain that is no longer on disk and had been
+/// failing ever since. Re-pinning is the review the pin exists to force, and
+/// what it forced is recorded in `qualified_contract` below.
+const generation: &str = "7292b787e330aae54f4fe172f03ea436cfba09f7dae70546545c2d4eb40370ea";
 const pinned_tools: [(&str, &str); 3] = [
     (
-        "nycompiler",
-        "1550ac380dbb50a4c7b36e9f69ca9f63bf71cb888bbe7b7da59b2d18174c3f3f",
+        "nilcompiler",
+        "6764709d059797bce815b51ea73b2adfd8d6404cbcfa0bf21c8b01e9f0a76f26",
     ),
     (
-        "nyassembler",
-        "3be1dfc1d6929fb4924fc86b31062c91908c4533f743be5d0c253291baa3378a",
+        "nilassembler",
+        "df210e55b495fc1d72d4f06c384c504608b4b27561ae5bf890809c91a283929f",
     ),
     (
-        "nyinterpreter",
-        "031d1ceb15098959cd1c8b1ec499f0413454f200751e08b871901e2e7140dc84",
+        "nilinterpreter",
+        "ac259135567218c601a9751741e5ed5834eb29cf7cc779bdbb1558c38cb33e5d",
     ),
 ];
 const image_base: u64 = 0x400000;
 const data_base: u64 = 0x800000;
 const bss_base: u64 = 0x800100;
 const mailbox_magic: u64 = 0x4e59_5f53_5441_5254;
-const abi_message: &[u8] = b"Ny native runtime error: incompatible nyruntime ABI (expected 1)\n\0";
+/// What the compiled object reports when the runtime ABI does not match.
+///
+/// The compiler still emits it and the check is still in `main`; only the
+/// wording moved, `Ny` to `NIL` and `nyruntime` to `nilruntime`, with the
+/// toolchain rename. Pinned exactly rather than matched loosely, because the
+/// point of locating it is that the kernel can assert the mismatch run reported
+/// *this* text and not merely that it failed.
+const abi_message: &[u8] =
+    b"NIL native runtime error: incompatible nilruntime ABI (expected 1)\n\0";
 const context_message: &[u8] = b"Ny Anomalous probe: injected context_end failure\n\0";
-const imports: [&str; 7] = [
-    "calloc",
-    "memcpy",
+/// Exactly what the compiled object may need.
+///
+/// `calloc`, `memcpy` and `strlen` were here until the toolchain refresh. The
+/// current compiler emits no libc name at all, which is the change this proof
+/// most wants to keep: the object reaches nothing but hooks the shim defines,
+/// so there is no C library underneath a Ny program on Anomalous to forget
+/// about. `nyrt_bool_i64` and `nyrt_profile_site` arrived in their place.
+const imports: [&str; 6] = [
     "nyrt_abi_version",
+    "nyrt_bool_i64",
     "nyrt_context_begin",
     "nyrt_context_end",
     "nyrt_fail",
-    "strlen",
+    "nyrt_profile_site",
 ];
 const user_aliases: [(&str, &str); 9] = [
     ("compiled_start", "compiledcode_start"),
@@ -77,7 +98,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     }
     run_stage(
         root,
-        &sdk.join("nycompiler"),
+        &sdk.join("nilcompiler"),
         &[
             "--no-bundle".into(),
             "--no-stdlib".into(),
@@ -92,7 +113,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     )?;
     run_stage(
         root,
-        &sdk.join("nyassembler"),
+        &sdk.join("nilassembler"),
         &[
             "--unmanaged".into(),
             "--output".into(),
@@ -110,7 +131,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     // This is an independent source/NIL semantic oracle, not native execution.
     run_stage(
         root,
-        &sdk.join("nyinterpreter"),
+        &sdk.join("nilinterpreter"),
         &["--no-ai".into(), nil.as_os_str().into()],
         &output,
         "interpreter",
@@ -474,40 +495,76 @@ fn inspect_object(bytes: &[u8]) -> Result<object_inspection, String> {
             entry_size: elf_u64(bytes, at + 56)?,
         });
     }
-    let expected = [
-        ("", 0, 0, 0, 0),
-        (".strtab", 3, 0, 1, 0),
-        (".text", 1, 6, 16, 0),
-        (".rela.text", 4, 0x40, 8, 24),
-        (".rodata.cst8", 1, 0x12, 8, 8),
-        (".rodata.str1.1", 1, 0x32, 1, 1),
-        (".bss", 8, 3, 8, 0),
-        (".note.GNU-stack", 1, 0, 1, 0),
-        (".eh_frame", 0x7000_0001, 2, 8, 0),
-        (".rela.eh_frame", 4, 0x40, 8, 24),
-        (".symtab", 2, 0, 8, 24),
+    /*
+     * The sections this object may contain, by name.
+     *
+     * Keyed by name and not by position, which is the repair this proof needed.
+     * The profile used to be a positional list, and every later check indexed
+     * into it -- `sections[6]` meaning `.bss`, a relocation arm meaning
+     * `.rodata.str1.1` by the number 5. When the refreshed compiler emitted
+     * `.bss` before `.rodata.str1.1`, one reorder failed four separate checks
+     * in turn, each with a message about something other than the reorder.
+     *
+     * Order is still required to be *a* total order -- the set is exact and no
+     * section may appear twice -- but which position each occupies is no longer
+     * part of the claim, because it was never the thing being qualified.
+     */
+    let expected: [(&str, u32, u64, u64, u64, bool, bool); 11] = [
+        // name, kind, flags, alignment, entry size, may be empty, carries links
+        ("", 0, 0, 0, 0, true, false),
+        (".strtab", 3, 0, 1, 0, false, false),
+        (".text", 1, 6, 16, 0, false, false),
+        (".rela.text", 4, 0x40, 8, 24, false, true),
+        (".rodata.cst8", 1, 0x12, 8, 8, false, false),
+        (".rodata.str1.1", 1, 0x32, 1, 1, false, false),
+        (".bss", 8, 3, 8, 0, false, false),
+        (".note.GNU-stack", 1, 0, 1, 0, true, false),
+        (".eh_frame", 0x7000_0001, 2, 8, 0, false, false),
+        (".rela.eh_frame", 4, 0x40, 8, 24, false, true),
+        (".symtab", 2, 0, 8, 24, false, true),
     ];
-    for (index, (section, (name, kind, flags, alignment, entry_size))) in
-        sections.iter().zip(expected).enumerate()
-    {
+    let mut seen = [false; 11];
+    for (index, section) in sections.iter().enumerate() {
         let s = &section.header;
-        if s.name != name
-            || s.kind != kind
+        let Some(position) = expected.iter().position(|(name, ..)| *name == s.name) else {
+            return Err(format!(
+                "Ny compiler emitted section {index} ({}), which this proof does not cover",
+                s.name
+            ));
+        };
+        if seen[position] {
+            return Err(format!("Ny compiler emitted section {} twice", s.name));
+        }
+        seen[position] = true;
+        let (name, kind, flags, alignment, entry_size, may_be_empty, carries_links) =
+            expected[position];
+        if s.kind != kind
             || s.flags != flags
             || s.address != 0
             || section.alignment != alignment
             || section.entry_size != entry_size
             || (alignment > 0 && !s.offset.is_multiple_of(alignment))
-            || (!matches!(index, 0 | 7) && s.size == 0)
-            || (matches!(index, 0 | 7) && s.size != 0)
+            || (may_be_empty != (s.size == 0))
             || (entry_size != 0 && !s.size.is_multiple_of(entry_size))
-            || (!matches!(index, 3 | 9 | 10) && (section.link != 0 || section.info != 0))
+            || (!carries_links && (section.link != 0 || section.info != 0))
         {
             return Err(format!(
-                "Ny compiler section {index} violates the pinned profile"
+                "Ny compiler section {name} violates the pinned profile"
             ));
         }
     }
+    if !seen.iter().all(|found| *found) {
+        return Err("Ny compiler omitted a section this proof requires".into());
+    }
+    // Several later checks still need particular sections. Resolved by name
+    // once, here, so that a future reorder changes these bindings and nothing
+    // else.
+    let text = section_index(&sections, ".text")?;
+    let bss = section_index(&sections, ".bss")?;
+    let strings = section_index(&sections, ".rodata.str1.1")?;
+    let constants = section_index(&sections, ".rodata.cst8")?;
+    let symbol_table = section_index(&sections, ".symtab")?;
+    let string_table = section_index(&sections, ".strtab")?;
     let mut file_regions = Vec::new();
     for section in &sections {
         let s = &section.header;
@@ -529,15 +586,15 @@ fn inspect_object(bytes: &[u8]) -> Result<object_inspection, String> {
         file_regions.push((s.offset, end));
     }
     if elf_u16(bytes, 62)? != 1
-        || sections[2].header.size > 2048
-        || sections[6].header.size > 256
-        || sections[10].link != 1
-        || sections[10].info == 0
+        || sections[text].header.size > 2048
+        || sections[bss].header.size > 256
+        || sections[symbol_table].link != string_table
+        || sections[symbol_table].info == 0
     {
         return Err("Ny compiler section/symbol bounds changed".into());
     }
-    let strings = section_bytes(bytes, &sections[1].header)?;
-    let symbols_bytes = section_bytes(bytes, &sections[10].header)?;
+    let names = section_bytes(bytes, &sections[string_table].header)?;
+    let symbols_bytes = section_bytes(bytes, &sections[symbol_table].header)?;
     if symbols_bytes.len() > 64 * 24 {
         return Err("Ny compiler symbol count exceeds bound".into());
     }
@@ -546,7 +603,7 @@ fn inspect_object(bytes: &[u8]) -> Result<object_inspection, String> {
     let mut globals = Vec::new();
     for (index, entry) in symbols_bytes.chunks_exact(24).enumerate() {
         let symbol = raw_symbol {
-            name: elf_string(strings, elf_u32(entry, 0)? as usize)?,
+            name: elf_string(names, elf_u32(entry, 0)? as usize)?,
             info: entry[4],
             section: elf_u16(entry, 6)? as usize,
             value: elf_u64(entry, 8)?,
@@ -554,7 +611,7 @@ fn inspect_object(bytes: &[u8]) -> Result<object_inspection, String> {
         };
         let binding = symbol.info >> 4;
         let kind = symbol.info & 15;
-        if entry[5] != 0 || binding > 1 || (index < sections[10].info) != (binding == 0) {
+        if entry[5] != 0 || binding > 1 || (index < sections[symbol_table].info) != (binding == 0) {
             return Err("Ny compiler symbol binding/visibility changed".into());
         }
         if index == 0 {
@@ -584,14 +641,14 @@ fn inspect_object(bytes: &[u8]) -> Result<object_inspection, String> {
             let section = sections
                 .get(symbol.section)
                 .ok_or("Ny symbol section out of range")?;
-            if !matches!(symbol.section, 2 | 4 | 5 | 6)
+            if ![text, constants, strings, bss].contains(&symbol.section)
                 || symbol
                     .value
                     .checked_add(symbol.size)
                     .is_none_or(|end| end > section.header.size)
                 || !matches!(kind, 0..=3)
-                || (kind == 2 && (symbol.section != 2 || symbol.size == 0))
-                || (kind == 1 && symbol.section != 6)
+                || (kind == 2 && (symbol.section != text || symbol.size == 0))
+                || (kind == 1 && symbol.section != bss)
             {
                 return Err("Ny compiler symbol extent/type is unsupported".into());
             }
@@ -606,7 +663,7 @@ fn inspect_object(bytes: &[u8]) -> Result<object_inspection, String> {
     }
     undefined.sort();
     globals.sort();
-    if undefined != imports || globals != ["main"] || sections[10].info >= symbols.len() {
+    if undefined != imports || globals != ["main"] || sections[symbol_table].info >= symbols.len() {
         return Err("Ny compiler import/export set is not exact".into());
     }
     let mut relocated = Vec::new();
@@ -634,7 +691,7 @@ fn inspect_object(bytes: &[u8]) -> Result<object_inspection, String> {
                 kind == 2
                     && symbol.section == 2
                     && addend >= 0
-                    && (addend as u64) < sections[2].header.size
+                    && (addend as u64) < sections[text].header.size
             } else {
                 match kind {
                     4 => {
@@ -649,13 +706,15 @@ fn inspect_object(bytes: &[u8]) -> Result<object_inspection, String> {
                             && i128::from(symbol.value) + i128::from(addend)
                                 < i128::from(sections[symbol.section].header.size)
                     }
+                    // A string reference: into `.rodata.str1.1`, by name, so a
+                    // reordered object resolves to the same section.
                     10 => {
-                        symbol.section == 5
+                        symbol.section == strings
                             && addend >= 0
                             && symbol
                                 .value
                                 .checked_add(addend as u64)
-                                .is_some_and(|value| value < sections[5].header.size)
+                                .is_some_and(|value| value < sections[strings].header.size)
                     }
                     _ => false,
                 }
@@ -786,6 +845,18 @@ fn inspect_segments(bytes: &[u8], elf: &parsed_elf64) -> Result<(Vec<u8>, Vec<u8
         return Err("Ny initialized data differs from the exact startup header".into());
     }
     Ok((image, data))
+}
+
+/// Where a required section sits in this object, by name.
+///
+/// The profile checks that every one of them is present exactly once, so a
+/// miss here is a programming error in this file rather than a bad object, and
+/// it says so instead of blaming the compiler.
+fn section_index(sections: &[raw_section], name: &str) -> Result<usize, String> {
+    sections
+        .iter()
+        .position(|section| section.header.name == name)
+        .ok_or_else(|| format!("Ny object profile requires {name} and did not resolve it"))
 }
 
 fn listing(root: &Path, elf: &Path) -> Result<String, String> {
@@ -923,6 +994,10 @@ fn inspect_instructions(
         "movsd",
         "addsd",
         "ucomisd",
+        // The refreshed compiler compares doubles with `cmpneqsd` where it used
+        // `ucomisd` before. Both are scalar SSE2 on one double, which is what
+        // this profile is about, so it is admitted rather than worked around.
+        "cmpneqsd",
         "cvtsi2sd",
         "cvtsi2sdl",
         "cvtsi2sdq",

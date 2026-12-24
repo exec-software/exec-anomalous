@@ -344,10 +344,10 @@ oculus-smoke:
 
 .PHONY: archon-smoke archon-check
 archon-smoke:
-	$(MAKE) -C archon smoke
+	$(MAKE) -C grimoire/matrix smoke
 
 archon-check:
-	$(MAKE) -C archon check
+	$(MAKE) -C grimoire/matrix check
 
 check:
 	cargo fmt --all -- --check

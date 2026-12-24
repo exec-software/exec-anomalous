@@ -105,7 +105,7 @@ records the inspected source and gaps.
    terminals, and broad editor parity are separate increments.
 
 The immediate kernel slice remains the retained prepared-launch owner described
-in the [execution-readiness audit](../architecture/execution-readiness.md):
+in the [execution-readiness audit](../../specs/system/execution-readiness.md):
 explicit commit, retryable cancellation of partial preparation and unstarted
 ready tasks, failure injection, and exact restoration. An accepted direction
 does not make that launcher or an application ABI implemented.

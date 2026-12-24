@@ -9,8 +9,9 @@
 //! holding the single pending admission returned here.
 
 use anomalous_abi::{
-    id_128, rite_call, rite_display_patch_header_size, rite_display_patch_max_payload_size,
-    rite_display_patch_min_payload_size, rite_exit_payload, rite_operation, rite_payload_kind,
+    id_128, rite_bonded_value_v1, rite_call, rite_display_patch_header_size,
+    rite_display_patch_max_payload_size, rite_display_patch_min_payload_size, rite_exit_payload,
+    rite_operation, rite_payload_kind, rite_port_declaration_v1, rite_purposed_request_v1,
     rite_reply, rite_rights, rite_semantic_surface_request_v1,
     rite_semantic_surface_snapshot_v1_size, rite_session_input_delivery_v1,
     rite_session_input_request_v1, rite_status,
@@ -19,6 +20,7 @@ use core::mem::size_of;
 #[cfg(any(test, feature = "input_wait_test"))]
 use core::num::NonZeroU64;
 
+use crate::act::{act_authority, act_entry, act_ledger, verdict};
 use crate::identity::task_identity;
 #[cfg(any(test, feature = "input_wait_test"))]
 use crate::session_input::{
@@ -32,6 +34,10 @@ const task_exit_payload_size: u32 = size_of::<rite_exit_payload>() as u32;
 const session_input_request_size: u32 = size_of::<rite_session_input_request_v1>() as u32;
 const session_input_delivery_size: u32 = size_of::<rite_session_input_delivery_v1>() as u32;
 const semantic_surface_request_size: u32 = size_of::<rite_semantic_surface_request_v1>() as u32;
+const port_declaration_size: u32 = size_of::<rite_port_declaration_v1>() as u32;
+const purposed_request_size: u32 = size_of::<rite_purposed_request_v1>() as u32;
+/// The fixed head of a bonded value, before the bytes it carries.
+const bonded_value_header_size: u32 = size_of::<rite_bonded_value_v1>() as u32;
 const semantic_surface_snapshot_size: u32 = rite_semantic_surface_snapshot_v1_size;
 
 /// Independent kernel cap for every variable-length first-wave rite payload.
@@ -80,14 +86,33 @@ enum rite_channel_state {
 struct rite_grant {
     vessel: task_identity,
     rights: u64,
+    /// Who the grant was made to, and what it says each of its rights costs.
+    ///
+    /// Separate from `rights` because the two answer different questions, and ADR 0175 turns on
+    /// that difference: `rights` says what was conferred, `authority` says whether it should
+    /// happen now. A vessel can hold a right legitimately and still be asking at a moment when
+    /// nobody could stop it.
+    authority: act_authority,
 }
 
 impl rite_grant {
     const fn try_new(vessel: task_identity, rights: u64) -> Result<Self, rite_error> {
+        Self::try_new_for(vessel, rights, act_authority::host())
+    }
+
+    const fn try_new_for(
+        vessel: task_identity,
+        rights: u64,
+        authority: act_authority,
+    ) -> Result<Self, rite_error> {
         if rights & !rite_rights::known != 0 {
             return Err(rite_error::invalid_grant);
         }
-        Ok(Self { vessel, rights })
+        Ok(Self {
+            vessel,
+            rights,
+            authority,
+        })
     }
 
     fn admits(self, caller: task_identity, claimed: u64, required: u64) -> bool {
@@ -285,6 +310,9 @@ pub(crate) struct rite_channel {
     grant: rite_grant,
     sequencer: rite_sequencer,
     state: rite_channel_state,
+    /// What this incarnation was allowed and refused, recently. See [`act_ledger`]: bounded,
+    /// per-incarnation, and honest about what it has forgotten.
+    ledger: act_ledger,
     #[cfg(any(test, feature = "input_wait_test"))]
     session_input_pending: Option<rite_session_input_pending>,
 }
@@ -310,6 +338,7 @@ impl rite_channel {
             grant,
             sequencer: rite_sequencer::new(),
             state: rite_channel_state::idle,
+            ledger: act_ledger::new(),
             #[cfg(any(test, feature = "input_wait_test"))]
             session_input_pending: None,
         })
@@ -353,7 +382,30 @@ impl rite_channel {
         }
 
         let sequence = self.sequencer.issue()?;
-        let status = validate_call(&call, tasks, caller, self.grant);
+        let validation = validate_call(&call, tasks, caller, self.grant);
+        let status = validation.status;
+
+        /*
+         * The decision, written down -- grants as well as refusals.
+         *
+         * A record of refusals describes the things that did not happen. After something goes
+         * wrong the useful question is what succeeded, and that has to have been written down
+         * before anybody knew to look for it.
+         *
+         * Only when the fifth link was actually reached. A call refused by an earlier check
+         * never got that far, and a ledger that implied otherwise would be answering a question
+         * nobody asked.
+         */
+        if let Some((right, answer)) = validation.act {
+            self.ledger.record(act_entry {
+                sequence,
+                operation: call.operation.raw(),
+                cost: self.grant.authority.cost_of(right),
+                who: self.grant.authority.who(),
+                allowed: answer.allowed,
+                because: answer.because,
+            });
+        }
 
         if status == rite_status::ok {
             self.state = rite_channel_state::admitted;
@@ -607,6 +659,12 @@ impl<'a> rite_admission<'a> {
         if self.operation == rite_operation::input_read
             || self.operation == rite_operation::session_input_read
             || self.operation == rite_operation::semantic_surface_read
+            // A declaration and a receive answer with a body. Settling either one empty would
+            // hand the vessel a reply whose shape says "nothing here" for an operation whose
+            // whole purpose is to come back with something, and the vessel would read a port
+            // reference out of zeroes.
+            || self.operation == rite_operation::port_declare
+            || self.operation == rite_operation::endpoint_receive
         {
             return self.close_with(rite_error::invalid_completion);
         }
@@ -649,6 +707,68 @@ impl<'a> rite_admission<'a> {
             rite_status::ok,
             rite_payload_kind::physical_input_delivery,
             anomalous_abi::rite_physical_input_v1_size as u32,
+            self.sequence,
+            self.trace_id,
+        );
+        self.channel.state = rite_channel_state::idle;
+        self.settled = true;
+        Ok(reply)
+    }
+
+    /// Complete a port declaration, handing the program a reference to what it declared.
+    ///
+    /// The reply carries a reference and not a capability. Holding it confers nothing: every use
+    /// is checked against the caller's circle, so a program that somehow learned another's port
+    /// reference still cannot send by it. What it is for is the second link -- a sender names the
+    /// port a value leaves by, so a program with no reference to its own ports could name none.
+    pub(crate) fn finish_port_declared<F>(
+        mut self,
+        tasks: &mut task_table,
+        commit: F,
+    ) -> Result<rite_reply, rite_error>
+    where
+        F: FnOnce(&mut task_table, task_identity),
+    {
+        if self.operation != rite_operation::port_declare {
+            return self.close_with(rite_error::invalid_completion);
+        }
+        if !task_is_running(tasks, self.vessel) {
+            return self.close_with(rite_error::stale_admission);
+        }
+        commit(tasks, self.vessel);
+        let reply = rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::port_reference,
+            anomalous_abi::rite_port_reference_v1_size,
+            self.sequence,
+            self.trace_id,
+        );
+        self.channel.state = rite_channel_state::idle;
+        self.settled = true;
+        Ok(reply)
+    }
+
+    /// Complete a receive that the fourth link permitted, delivering the value.
+    pub(crate) fn finish_purposed_delivery<F>(
+        mut self,
+        tasks: &mut task_table,
+        length: u32,
+        commit: F,
+    ) -> Result<rite_reply, rite_error>
+    where
+        F: FnOnce(&mut task_table, task_identity),
+    {
+        if self.operation != rite_operation::endpoint_receive {
+            return self.close_with(rite_error::invalid_completion);
+        }
+        if !task_is_running(tasks, self.vessel) {
+            return self.close_with(rite_error::stale_admission);
+        }
+        commit(tasks, self.vessel);
+        let reply = rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::purposed_delivery,
+            length,
             self.sequence,
             self.trace_id,
         );
@@ -1018,64 +1138,103 @@ pub(crate) enum rite_decision<'a> {
 
 /// Validation order is fixed: header, operation, structural metadata, caller
 /// declaration, trusted grant and live incarnation, payload metadata, bounds.
+/// What validation decided, and whether the fifth link was reached on the way.
+///
+/// The verdict is carried out rather than recomputed by the caller so that enforcement and the
+/// record cannot drift apart: one call to [`act_authority::act`] decides both. `act` is `None`
+/// when an earlier check refused first, which keeps the ledger from claiming the attendance
+/// question was asked about a call that never got that far.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct rite_validation {
+    status: rite_status,
+    act: Option<(u64, verdict)>,
+}
+
+impl rite_validation {
+    const fn refused(status: rite_status) -> Self {
+        Self { status, act: None }
+    }
+}
+
 fn validate_call(
     call: &rite_call,
     tasks: &task_table,
     caller: task_identity,
     grant: rite_grant,
-) -> rite_status {
+) -> rite_validation {
     if call.header_size as usize != size_of::<rite_call>() || call.reserved != 0 {
-        return rite_status::bad_payload;
+        return rite_validation::refused(rite_status::bad_payload);
     }
 
     let Some(required_right) = call.operation.required_right() else {
-        return rite_status::bad_operation;
+        return rite_validation::refused(rite_status::bad_operation);
     };
 
     if !call.payload_kind.is_known() || call.rights_present & !rite_rights::known != 0 {
-        return rite_status::bad_payload;
+        return rite_validation::refused(rite_status::bad_payload);
     }
 
     if call.rights_present & required_right == 0 {
-        return rite_status::denied;
+        return rite_validation::refused(rite_status::denied);
     }
 
     if !grant.admits(caller, call.rights_present, required_right) || !task_is_running(tasks, caller)
     {
-        return rite_status::denied;
+        return rite_validation::refused(rite_status::denied);
     }
 
     if !payload_metadata_shape_is_valid(call.operation, call.payload_kind, call.payload_size) {
-        return rite_status::bad_payload;
+        return rite_validation::refused(rite_status::bad_payload);
     }
 
     let Some(_envelope_size) = u32::from(call.header_size).checked_add(call.payload_size) else {
-        return rite_status::limit_exceeded;
+        return rite_validation::refused(rite_status::limit_exceeded);
     };
     if call.payload_size > call.payload_limit
         || call.payload_size > operation_payload_cap(call.operation)
     {
-        return rite_status::limit_exceeded;
+        return rite_validation::refused(rite_status::limit_exceeded);
     }
     if call.operation == rite_operation::session_input_read
         && call.payload_limit != session_input_request_size
     {
-        return rite_status::bad_payload;
+        return rite_validation::refused(rite_status::bad_payload);
     }
     if matches!(
         call.operation,
         rite_operation::display_update | rite_operation::semantic_surface_submit
     ) && call.payload_limit != call.payload_size
     {
-        return rite_status::bad_payload;
+        return rite_validation::refused(rite_status::bad_payload);
     }
     if call.operation == rite_operation::semantic_surface_read
         && call.payload_limit != semantic_surface_request_size
     {
-        return rite_status::bad_payload;
+        return rite_validation::refused(rite_status::bad_payload);
     }
 
-    rite_status::ok
+    /*
+     * The fifth link (ADR 0175), asked last and separately from everything above it.
+     *
+     * Last on purpose, and not merely for tidiness. Everything before this says whether the
+     * call is well formed and whether the right was conferred; this says whether it should
+     * happen now, and the two must not be mistaken for each other. Asking it last also means a
+     * verdict reaching the ledger is always a decision about a call that was otherwise ready to
+     * proceed, rather than one that a payload check was about to refuse anyway.
+     *
+     * Every grant made today is the host's, which is attended by definition, so this refuses
+     * nothing that was qualified before it existed.
+     */
+    let answer = grant.authority.act(required_right);
+    let act = Some((required_right, answer));
+    rite_validation {
+        status: if answer.allowed {
+            rite_status::ok
+        } else {
+            rite_status::denied
+        },
+        act,
+    }
 }
 
 fn task_is_running(tasks: &task_table, identity: task_identity) -> bool {
@@ -1120,6 +1279,21 @@ fn payload_metadata_shape_is_valid(
             payload_kind == rite_payload_kind::semantic_surface_request
                 && payload_size == semantic_surface_request_size
         }
+        value if value == rite_operation::port_declare.raw() => {
+            payload_kind == rite_payload_kind::port_declaration
+                && payload_size == port_declaration_size
+        }
+        value if value == rite_operation::endpoint_send.raw() => {
+            // A bonded value is a fixed header and then its bytes, so the body is bounded below
+            // by the header and above by the cap. Unlike the two fixed-size operations, it
+            // carries a payload whose length is the caller's to choose.
+            payload_kind == rite_payload_kind::bonded_value
+                && payload_size >= bonded_value_header_size
+        }
+        value if value == rite_operation::endpoint_receive.raw() => {
+            payload_kind == rite_payload_kind::purposed_request
+                && payload_size == purposed_request_size
+        }
         _ => false,
     }
 }
@@ -1139,6 +1313,8 @@ const fn operation_payload_cap(operation: rite_operation) -> u32 {
         value if value == rite_operation::semantic_surface_read.raw() => {
             semantic_surface_request_size
         }
+        value if value == rite_operation::port_declare.raw() => port_declaration_size,
+        value if value == rite_operation::endpoint_receive.raw() => purposed_request_size,
         _ => max_rite_payload_size,
     }
 }
@@ -1227,6 +1403,139 @@ mod tests {
             panic!("expected rejected rite");
         };
         reply
+    }
+
+    /// The three link operations are admitted on their own shapes and their own rights.
+    ///
+    /// ADR 0176. What this pins is that each is a separate authority: a vessel granted one of
+    /// them does not thereby hold the others, and a grant covering the shell's three rights
+    /// confers none of them. A program that can declare a port cannot therefore send, and a
+    /// program that can send cannot therefore receive.
+    #[test]
+    fn each_link_operation_is_its_own_authority_with_its_own_shape() {
+        let (_circles, tasks, vessel) = running_fixture();
+        let shapes = [
+            (
+                rite_operation::port_declare,
+                rite_payload_kind::port_declaration,
+                rite_rights::port_declare,
+                port_declaration_size,
+            ),
+            (
+                rite_operation::endpoint_send,
+                rite_payload_kind::bonded_value,
+                rite_rights::endpoint_send,
+                bonded_value_header_size + 8,
+            ),
+            (
+                rite_operation::endpoint_receive,
+                rite_payload_kind::purposed_request,
+                rite_rights::endpoint_receive,
+                purposed_request_size,
+            ),
+        ];
+
+        for (operation, kind, right, size) in shapes {
+            let mut channel = rite_channel::try_new(vessel, right).expect("valid grant");
+            let decision = channel
+                .assess(&tasks, vessel, call(operation, kind, right, size))
+                .expect("sequence available");
+            if let rite_decision::rejected(reply) = &decision {
+                panic!("{operation:?} refused with {:?}", reply.status);
+            }
+            let admission = admitted(decision);
+            assert_eq!(admission.operation(), operation);
+            assert_eq!(admission.payload_size(), size);
+
+            // The shell's grant covers none of these.
+            let mut shell =
+                rite_channel::try_new(vessel, rite_rights::shell_minimum).expect("valid grant");
+            assert_eq!(
+                rejected(
+                    shell
+                        .assess(&tasks, vessel, call(operation, kind, right, size))
+                        .expect("sequence available")
+                )
+                .status,
+                rite_status::denied,
+                "a shell grant must not confer a link operation"
+            );
+
+            // The right shape with the wrong payload kind is refused before anything else.
+            let mut wrong = rite_channel::try_new(vessel, right).expect("valid grant");
+            assert_eq!(
+                rejected(
+                    wrong
+                        .assess(
+                            &tasks,
+                            vessel,
+                            call(operation, rite_payload_kind::utf8_text, right, size)
+                        )
+                        .expect("sequence available")
+                )
+                .status,
+                rite_status::bad_payload
+            );
+        }
+    }
+
+    /// An operation that answers with a body cannot be settled as though it had none.
+    ///
+    /// Both of these would otherwise look like a success to the vessel: the reply says `ok`, the
+    /// payload kind says `none`, and the vessel reads a port reference or a delivered value out
+    /// of whatever the mailbox happened to hold. A refusal is safe and a wrong success is not,
+    /// which is why `finish_ok` names them rather than accepting anything it was not told about.
+    #[test]
+    fn a_declaration_and_a_receive_cannot_be_settled_empty() {
+        let (_circles, mut tasks, vessel) = running_fixture();
+        for (operation, kind, right, size) in [
+            (
+                rite_operation::port_declare,
+                rite_payload_kind::port_declaration,
+                rite_rights::port_declare,
+                port_declaration_size,
+            ),
+            (
+                rite_operation::endpoint_receive,
+                rite_payload_kind::purposed_request,
+                rite_rights::endpoint_receive,
+                purposed_request_size,
+            ),
+        ] {
+            let mut channel = rite_channel::try_new(vessel, right).expect("valid grant");
+            let admission = admitted(
+                channel
+                    .assess(&tasks, vessel, call(operation, kind, right, size))
+                    .expect("sequence available"),
+            );
+            assert_eq!(
+                admission.finish_ok(&mut tasks, |_, _| {}),
+                Err(rite_error::invalid_completion),
+                "{operation:?} answers with a body, so an empty settlement is a wrong success"
+            );
+        }
+    }
+
+    /// A value's classification cannot be stated in the payload that carries it.
+    ///
+    /// Not a behavioural test -- there is nothing to call -- but a structural one. The bonded
+    /// value header is exactly four identity words and no more, so a sender names the bond and
+    /// the port and has nowhere to write a label. If somebody adds a `tags` field here, the
+    /// second link stops meaning anything and this is the test that should have stopped them.
+    #[test]
+    fn a_bonded_value_has_nowhere_to_write_its_own_classification() {
+        assert_eq!(
+            bonded_value_header_size as usize,
+            size_of::<u16>() + size_of::<u16>() + size_of::<u32>() + 4 * size_of::<u64>(),
+            "the header is a size, a version, a reserved word, and four identity words: a bond, \
+             a port, and nothing the sender may say about what it is sending"
+        );
+        let header = rite_bonded_value_v1::new(1, 1, 2, 1);
+        assert!(header.is_well_formed());
+        // A zero generation is not an identity, so neither reference can be fabricated by
+        // zeroing the structure.
+        assert!(!rite_bonded_value_v1::new(1, 0, 2, 1).is_well_formed());
+        assert!(!rite_bonded_value_v1::new(1, 1, 2, 0).is_well_formed());
     }
 
     #[test]
@@ -1858,6 +2167,184 @@ mod tests {
         }
     }
 
+    /// The fifth link is reached from real admission, not merely present in the tree.
+    ///
+    /// A mechanism that is built, unit-tested and connected to nothing is the failure this
+    /// repository names most often, so the seam is tested rather than the unit: the same
+    /// `assess` path that every vessel takes, with everything else about the call valid.
+    #[test]
+    fn admission_refuses_an_unattended_agent_an_operation_noticing_cannot_undo() {
+        use crate::act::{act_authority, actor, classified_rights, consequence};
+
+        let (_circles, mut tasks, vessel) = running_fixture();
+        let request = call(
+            rite_operation::console_write,
+            rite_payload_kind::utf8_text,
+            rite_rights::console_write,
+            1,
+        );
+
+        // Identical in every respect except who holds the grant and what it costs.
+        let watched = act_authority::try_new(
+            actor::agent { attended: true },
+            [consequence::destructive as u8; classified_rights],
+        )
+        .expect("classified");
+        let alone = act_authority::try_new(
+            actor::agent { attended: false },
+            [consequence::destructive as u8; classified_rights],
+        )
+        .expect("classified");
+
+        let mut watched_channel = rite_channel {
+            grant: rite_grant::try_new_for(vessel, rite_rights::shell_minimum, watched)
+                .expect("valid grant"),
+            sequencer: rite_sequencer::new(),
+            state: rite_channel_state::idle,
+            ledger: act_ledger::new(),
+            session_input_pending: None,
+        };
+        admitted(
+            watched_channel
+                .assess(&tasks, vessel, request)
+                .expect("sequence"),
+        )
+        .finish_ok(&mut tasks, |_, _| {})
+        .expect("an attended agent holding the right is admitted");
+
+        let mut lone_channel = rite_channel {
+            grant: rite_grant::try_new_for(vessel, rite_rights::shell_minimum, alone)
+                .expect("valid grant"),
+            sequencer: rite_sequencer::new(),
+            state: rite_channel_state::idle,
+            ledger: act_ledger::new(),
+            session_input_pending: None,
+        };
+        let decision = lone_channel
+            .assess(&tasks, vessel, request)
+            .expect("sequence");
+        assert_eq!(
+            rejected(decision).status,
+            rite_status::denied,
+            "the right was conferred and the call is otherwise valid, so only the fifth link \
+             can refuse this -- and if it does not, nothing is asking it"
+        );
+    }
+
+    /// The reason a rite was refused survives, even though `rite_status` cannot carry it.
+    ///
+    /// `denied` is one ABI value for every refusal, so without this a person debugging a refused
+    /// vessel has a number and nothing else. The ledger is where the sentence lives.
+    #[test]
+    fn a_refusal_leaves_a_readable_reason_behind_it() {
+        use crate::act::{act_authority, actor, classified_rights, consequence};
+
+        let (_circles, tasks, vessel) = running_fixture();
+        let alone = act_authority::try_new(
+            actor::agent { attended: false },
+            [consequence::outward as u8; classified_rights],
+        )
+        .expect("classified");
+        let mut channel = rite_channel {
+            grant: rite_grant::try_new_for(vessel, rite_rights::shell_minimum, alone)
+                .expect("valid grant"),
+            sequencer: rite_sequencer::new(),
+            state: rite_channel_state::idle,
+            ledger: act_ledger::new(),
+            session_input_pending: None,
+        };
+        let request = call(
+            rite_operation::console_write,
+            rite_payload_kind::utf8_text,
+            rite_rights::console_write,
+            1,
+        );
+
+        let decision = channel.assess(&tasks, vessel, request).expect("sequence");
+        assert_eq!(rejected(decision).status, rite_status::denied);
+
+        let refusal = channel
+            .ledger
+            .last_refusal()
+            .expect("a refused rite must leave a record of why");
+        assert_eq!(refusal.operation, rite_operation::console_write.raw());
+        assert_eq!(refusal.cost, Some(consequence::outward));
+        assert_eq!(refusal.who, actor::agent { attended: false });
+        assert!(!refusal.allowed);
+        assert!(
+            !refusal.because.is_empty(),
+            "a refusal nobody can read trains a caller to retry until something works"
+        );
+    }
+
+    /// Grants are recorded too, which is the half most easily left out.
+    #[test]
+    fn an_admitted_rite_is_written_down_as_well_as_a_refused_one() {
+        let (_circles, mut tasks, vessel) = running_fixture();
+        let mut channel =
+            rite_channel::try_new(vessel, rite_rights::shell_minimum).expect("channel");
+        let request = call(
+            rite_operation::console_write,
+            rite_payload_kind::utf8_text,
+            rite_rights::console_write,
+            1,
+        );
+
+        assert_eq!(channel.ledger.written(), 0);
+        admitted(channel.assess(&tasks, vessel, request).expect("sequence"))
+            .finish_ok(&mut tasks, |_, _| {})
+            .expect("admitted");
+        assert_eq!(
+            channel.ledger.written(),
+            1,
+            "after something goes wrong the useful question is what succeeded"
+        );
+        let held = channel.ledger.held().next().expect("one entry");
+        assert!(held.allowed);
+        assert_eq!(held.sequence, first_rite_sequence);
+    }
+
+    /// A call refused before the fifth link must not claim the question was asked.
+    #[test]
+    fn a_call_refused_earlier_records_no_attendance_decision() {
+        let (_circles, tasks, vessel) = running_fixture();
+        let mut channel =
+            rite_channel::try_new(vessel, rite_rights::shell_minimum).expect("channel");
+        // Display update is not in `shell_minimum`, so the rights check refuses it first.
+        let request = call(
+            rite_operation::display_update,
+            rite_payload_kind::structured_event,
+            rite_rights::display_update,
+            1,
+        );
+
+        let decision = channel.assess(&tasks, vessel, request).expect("sequence");
+        assert_eq!(rejected(decision).status, rite_status::denied);
+        assert_eq!(
+            channel.ledger.written(),
+            0,
+            "the attendance question was never reached, and a ledger that implied otherwise \
+             would be answering a question nobody asked"
+        );
+    }
+
+    /// Introducing the link must refuse nothing that was qualified before it existed.
+    #[test]
+    fn every_grant_made_today_is_the_host_and_is_admitted_unchanged() {
+        use crate::act::actor;
+
+        let (_circles, _tasks, vessel) = running_fixture();
+        let grant = rite_grant::try_new(vessel, rite_rights::shell_minimum).expect("valid grant");
+        assert_eq!(grant.authority.who(), actor::host);
+        for right in [
+            rite_rights::console_write,
+            rite_rights::input_read,
+            rite_rights::task_exit,
+        ] {
+            assert!(grant.authority.act(right).allowed);
+        }
+    }
+
     #[test]
     fn admitted_max_sequence_completes_once_then_never_wraps() {
         let (_circles, mut tasks, vessel) = running_fixture();
@@ -1866,6 +2353,7 @@ mod tests {
             grant,
             sequencer: rite_sequencer::try_from_next(u64::MAX).expect("nonzero sequence"),
             state: rite_channel_state::idle,
+            ledger: act_ledger::new(),
             session_input_pending: None,
         };
         let request = call(
