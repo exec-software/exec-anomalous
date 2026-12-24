@@ -23,7 +23,8 @@ parentheses.
 | **Canticle** *(proposed)* | Typed, capability-explicit Anomalous command language and its machine-equivalent AST |
 | **Eidolon** *(proposed)* | Lossless framebuffer-trace codec and container |
 | **Effigy** *(proposed)* | RGBA-native, HDR-capable still-image codec and container |
-| **Grimoire** | Library (static or dynamic): linked code other artifacts bind against, carrying no execution authority of its own |
+| **Grimoire** *(superseded by Dimension; still the repository category)* | Library (static or dynamic): linked code other artifacts bind against, carrying no execution authority of its own |
+| **Dimension** | A collection of APIs and code a program **opens** to gain capability and **closes** to release it (library, framework, SDK — static and dynamic alike). Reflective by construction: what may be said after opening one is discoverable at run time |
 | **Canon** | A thing's authoritative declared form (schema): what it is, which admission validates, as against the suffix or name it carries |
 
 Names should be evocative without becoming vague. For example, a device
