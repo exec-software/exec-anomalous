@@ -9,8 +9,9 @@
 //! holding the single pending admission returned here.
 
 use anomalous_abi::{
-    id_128, rite_call, rite_display_patch_header_size, rite_display_patch_max_payload_size,
-    rite_display_patch_min_payload_size, rite_exit_payload, rite_operation, rite_payload_kind,
+    id_128, rite_bonded_value_v1, rite_call, rite_display_patch_header_size,
+    rite_display_patch_max_payload_size, rite_display_patch_min_payload_size, rite_exit_payload,
+    rite_operation, rite_payload_kind, rite_port_declaration_v1, rite_purposed_request_v1,
     rite_reply, rite_rights, rite_semantic_surface_request_v1,
     rite_semantic_surface_snapshot_v1_size, rite_session_input_delivery_v1,
     rite_session_input_request_v1, rite_status,
@@ -33,6 +34,10 @@ const task_exit_payload_size: u32 = size_of::<rite_exit_payload>() as u32;
 const session_input_request_size: u32 = size_of::<rite_session_input_request_v1>() as u32;
 const session_input_delivery_size: u32 = size_of::<rite_session_input_delivery_v1>() as u32;
 const semantic_surface_request_size: u32 = size_of::<rite_semantic_surface_request_v1>() as u32;
+const port_declaration_size: u32 = size_of::<rite_port_declaration_v1>() as u32;
+const purposed_request_size: u32 = size_of::<rite_purposed_request_v1>() as u32;
+/// The fixed head of a bonded value, before the bytes it carries.
+const bonded_value_header_size: u32 = size_of::<rite_bonded_value_v1>() as u32;
 const semantic_surface_snapshot_size: u32 = rite_semantic_surface_snapshot_v1_size;
 
 /// Independent kernel cap for every variable-length first-wave rite payload.
@@ -1206,6 +1211,21 @@ fn payload_metadata_shape_is_valid(
             payload_kind == rite_payload_kind::semantic_surface_request
                 && payload_size == semantic_surface_request_size
         }
+        value if value == rite_operation::port_declare.raw() => {
+            payload_kind == rite_payload_kind::port_declaration
+                && payload_size == port_declaration_size
+        }
+        value if value == rite_operation::endpoint_send.raw() => {
+            // A bonded value is a fixed header and then its bytes, so the body is bounded below
+            // by the header and above by the cap. Unlike the two fixed-size operations, it
+            // carries a payload whose length is the caller's to choose.
+            payload_kind == rite_payload_kind::bonded_value
+                && payload_size >= bonded_value_header_size
+        }
+        value if value == rite_operation::endpoint_receive.raw() => {
+            payload_kind == rite_payload_kind::purposed_request
+                && payload_size == purposed_request_size
+        }
         _ => false,
     }
 }
@@ -1225,6 +1245,8 @@ const fn operation_payload_cap(operation: rite_operation) -> u32 {
         value if value == rite_operation::semantic_surface_read.raw() => {
             semantic_surface_request_size
         }
+        value if value == rite_operation::port_declare.raw() => port_declaration_size,
+        value if value == rite_operation::endpoint_receive.raw() => purposed_request_size,
         _ => max_rite_payload_size,
     }
 }
@@ -1313,6 +1335,102 @@ mod tests {
             panic!("expected rejected rite");
         };
         reply
+    }
+
+    /// The three link operations are admitted on their own shapes and their own rights.
+    ///
+    /// ADR 0176. What this pins is that each is a separate authority: a vessel granted one of
+    /// them does not thereby hold the others, and a grant covering the shell's three rights
+    /// confers none of them. A program that can declare a port cannot therefore send, and a
+    /// program that can send cannot therefore receive.
+    #[test]
+    fn each_link_operation_is_its_own_authority_with_its_own_shape() {
+        let (_circles, tasks, vessel) = running_fixture();
+        let shapes = [
+            (
+                rite_operation::port_declare,
+                rite_payload_kind::port_declaration,
+                rite_rights::port_declare,
+                port_declaration_size,
+            ),
+            (
+                rite_operation::endpoint_send,
+                rite_payload_kind::bonded_value,
+                rite_rights::endpoint_send,
+                bonded_value_header_size + 8,
+            ),
+            (
+                rite_operation::endpoint_receive,
+                rite_payload_kind::purposed_request,
+                rite_rights::endpoint_receive,
+                purposed_request_size,
+            ),
+        ];
+
+        for (operation, kind, right, size) in shapes {
+            let mut channel = rite_channel::try_new(vessel, right).expect("valid grant");
+            let decision = channel
+                .assess(&tasks, vessel, call(operation, kind, right, size))
+                .expect("sequence available");
+            if let rite_decision::rejected(reply) = &decision {
+                panic!("{operation:?} refused with {:?}", reply.status);
+            }
+            let admission = admitted(decision);
+            assert_eq!(admission.operation(), operation);
+            assert_eq!(admission.payload_size(), size);
+
+            // The shell's grant covers none of these.
+            let mut shell =
+                rite_channel::try_new(vessel, rite_rights::shell_minimum).expect("valid grant");
+            assert_eq!(
+                rejected(
+                    shell
+                        .assess(&tasks, vessel, call(operation, kind, right, size))
+                        .expect("sequence available")
+                )
+                .status,
+                rite_status::denied,
+                "a shell grant must not confer a link operation"
+            );
+
+            // The right shape with the wrong payload kind is refused before anything else.
+            let mut wrong = rite_channel::try_new(vessel, right).expect("valid grant");
+            assert_eq!(
+                rejected(
+                    wrong
+                        .assess(
+                            &tasks,
+                            vessel,
+                            call(operation, rite_payload_kind::utf8_text, right, size)
+                        )
+                        .expect("sequence available")
+                )
+                .status,
+                rite_status::bad_payload
+            );
+        }
+    }
+
+    /// A value's classification cannot be stated in the payload that carries it.
+    ///
+    /// Not a behavioural test -- there is nothing to call -- but a structural one. The bonded
+    /// value header is exactly four identity words and no more, so a sender names the bond and
+    /// the port and has nowhere to write a label. If somebody adds a `tags` field here, the
+    /// second link stops meaning anything and this is the test that should have stopped them.
+    #[test]
+    fn a_bonded_value_has_nowhere_to_write_its_own_classification() {
+        assert_eq!(
+            bonded_value_header_size as usize,
+            size_of::<u16>() + size_of::<u16>() + size_of::<u32>() + 4 * size_of::<u64>(),
+            "the header is a size, a version, a reserved word, and four identity words: a bond, \
+             a port, and nothing the sender may say about what it is sending"
+        );
+        let header = rite_bonded_value_v1::new(1, 1, 2, 1);
+        assert!(header.is_well_formed());
+        // A zero generation is not an identity, so neither reference can be fabricated by
+        // zeroing the structure.
+        assert!(!rite_bonded_value_v1::new(1, 0, 2, 1).is_well_formed());
+        assert!(!rite_bonded_value_v1::new(1, 1, 2, 0).is_well_formed());
     }
 
     #[test]

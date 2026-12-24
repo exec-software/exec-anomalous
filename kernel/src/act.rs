@@ -128,7 +128,13 @@ impl consequence {
 /// Indexed by the bit position of a [`rite_rights`] flag, so adding a right to the ABI without
 /// classifying it here is caught by [`act_authority::try_new`] rather than defaulting to
 /// something permissive.
-pub(crate) const classified_rights: usize = 8;
+/// How many of `rite_rights`' bits this link has a consequence for.
+///
+/// Every right in `rite_rights::known` must be inside this, or `cost_of` returns `None` for it
+/// and the fifth link refuses the operation for ever. That is the right way to fail, and it is a
+/// trap worth naming: a right added to the ABI without a consequence added here produces an
+/// operation that is fully implemented, fully granted and permanently denied.
+pub(crate) const classified_rights: usize = 11;
 
 /// Why a decision went the way it did.
 ///
@@ -576,6 +582,9 @@ mod tests {
             rite_rights::session_input_read,
             rite_rights::semantic_surface_submit,
             rite_rights::semantic_surface_read,
+            rite_rights::port_declare,
+            rite_rights::endpoint_send,
+            rite_rights::endpoint_receive,
         ] {
             assert!(
                 authority.act(right).allowed,
@@ -584,6 +593,17 @@ mod tests {
         }
     }
 
+    /// Every right the ABI knows has a place to be classified.
+    ///
+    /// This is the join that would otherwise ship broken, so it is worth saying what it catches.
+    /// A right added to `rite_rights` without widening `classified_rights` produces an operation
+    /// that is fully implemented, fully granted, and refused for ever by the fifth link --
+    /// fail-closed, so nothing is unsafe, and invisible, because the operation simply never
+    /// works and the refusal reads like a decision somebody made on purpose.
+    ///
+    /// It fails the right way round: a new right breaks this, and the fix is to decide what the
+    /// right costs rather than to raise a number until it passes. ADR 0176's three link rights
+    /// came through here.
     #[test]
     fn every_known_right_has_a_classified_position() {
         let authority = agent(true, consequence::outward);
