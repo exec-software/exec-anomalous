@@ -63,7 +63,7 @@ data layout only.
 ## Consequences
 
 A new privilege boundary, so this ADR is required before implementation and is Proposed, not
-Accepted. **Links 2, 3 and 5 now have bounded kernel implementations.** Links 1 and 4 do not. No
+Accepted. **Links 1, 2, 3 and 5 now have bounded kernel implementations.** Link 4 does not. No
 performance claim here is measured.
 
 Link 5 is `kernel/src/act.rs`, asked from `rite::validate_call` after every other check, with a
@@ -71,14 +71,16 @@ bounded per-incarnation ledger that records grants as well as refusals and count
 forgotten. Every grant that exists today is the host's, so it refuses nothing that was qualified
 before it: 692 kernel lib tests pass, as do all fifteen smoke targets AGENTS.md requires.
 
-Links 2 and 3 are `kernel/src/connect.rs`. Link 3 is asked from `ipc::send_authorized` beside the
+Links 1, 2 and 3 are `kernel/src/connect.rs`. Link 1 is an exposure per circle — how many ports a
+program may declare and the minimum classification each must carry — checked at admission and on
+every declaration. Link 3 is asked from `ipc::send_authorized` beside the
 sigil check and separately from it, default-deny, re-asked on every carriage. Link 2 is the port
 table that produces labels: a label has no public constructor, so a sender cannot write its own,
-and the compiler rather than a convention enforces it. 709 kernel lib tests pass, as do all
+and the compiler rather than a convention enforces it. 716 kernel lib tests pass, as do all
 fifteen smoke targets.
 
-Fourteen unit tests cover the fifth link's decision and ledger, fifteen cover ports and bonds, and
-seven cover the seam. Three of those five
+Fourteen unit tests cover the fifth link's decision and ledger, twenty-two cover exposures, ports
+and bonds, and seven cover the seam. Three of those five
 were each confirmed to fail when the call they check is removed — the mechanism is reached, not
 merely present. That discipline earned itself immediately: the module registration first landed
 inside an existing `#[cfg(any(test, ...))]` block, so `cargo test --lib` was green while the
@@ -91,10 +93,10 @@ assuming it away; a performance claim about any of this needs measured proof lik
 Benefit: composition becomes safe to offer. A kit whose pieces can be connected by anybody is
 only shippable if the connection itself is the thing being authorized, and link 3 is that.
 
-Risk, recorded plainly: **a port's declaration is not checked against what the program is
-entitled to offer**, because link 1 does not exist. A program that under-declares — calling
-personal data unclassified — is not caught, so the chain is enforced at three joints and trusted
-at one. Attendance is likewise asserted rather than observed: it can be claimed, and an asserted
+Risk, recorded plainly: an exposure is keyed to a circle, and **binding a circle to a program
+image is not modelled** — so the kernel enforces what a program was admitted as, and what admits
+it is still outside this. `anomalous-program-manifest` is where that join belongs and it is not
+built. Attendance is likewise asserted rather than observed: it can be claimed, and an asserted
 attendance is a lie an unattended agent can tell. Whether the kernel can observe attendance truthfully — and what a
 false claim costs — is unresolved and is listed as open. Until it is resolved, attendance
 bounds honest actors and does not resist dishonest ones, and no part of this should be read
