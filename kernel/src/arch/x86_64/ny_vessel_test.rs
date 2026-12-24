@@ -246,6 +246,12 @@ const failure_message_capacity: usize = 256;
 /// rather than by anything else.
 const expected_exhausted_region_prefix: &[u8] = b"01234567890123456789";
 const console_trace_word: u64 = 0x4e59_5645_5353_4c31;
+/// The two link traces, as `entry.S` sets them. Spelled here and there rather
+/// than shared, because the binding is assembly and this is Rust; a mismatch
+/// is caught by the reply validation rather than by the compiler, which is why
+/// both sides read as words ("LINKDEC1", "LINKSEN1") instead of as numbers.
+const declare_trace_word: u64 = 0x4c49_4e4b_4445_4331;
+const send_trace_word: u64 = 0x4c49_4e4b_5345_4e31;
 const exit_trace_word: u64 = 0x4e59_5645_5353_4c32;
 const input_trace_word: u64 = 0x4e59_5645_5353_4c33;
 const yield_trace_word: u64 = 0x4e59_5645_5353_4c34;
@@ -327,6 +333,11 @@ impl gate_phase {
             Self::input_read => Some(input_trace_word),
             Self::processor_yield => Some(yield_trace_word),
             Self::task_exit => Some(exit_trace_word),
+            // Both declarations carry the same trace, as the console writes
+            // do; the kernel's sequence tells the refused one from the
+            // honest one.
+            Self::port_declare_refused | Self::port_declare => Some(declare_trace_word),
+            Self::endpoint_send => Some(send_trace_word),
             Self::idle => None,
         }
     }
@@ -341,6 +352,8 @@ impl gate_phase {
             Self::input_read => Some(rite_operation::session_input_read),
             Self::processor_yield => Some(rite_operation::task_yield),
             Self::task_exit => Some(rite_operation::task_exit),
+            Self::port_declare_refused | Self::port_declare => Some(rite_operation::port_declare),
+            Self::endpoint_send => Some(rite_operation::endpoint_send),
             Self::idle => None,
         }
     }
@@ -374,10 +387,24 @@ impl gate_phase {
             | Self::input_read
             | Self::processor_yield
             | Self::task_exit
+            // The link payloads are declarations and bonded values, not
+            // console text; what crosses in them is checked by shape.
+            | Self::port_declare_refused
+            | Self::port_declare
+            | Self::endpoint_send
             | Self::idle => None,
         }
     }
 }
+
+/// The three link phases reach here only if `linking` is selected, and it is
+/// not: ADR 0176 landed the vessel's side and the host cannot yet answer.
+/// `link_tables::send` needs the control IPC and sigil tables stood up, which
+/// this fixture does not do -- `control_test.rs` does, and is the shape to
+/// follow. Every arm below says so by name rather than falling through to a
+/// wrong answer or a panic, so selecting the mode early fails with a sentence
+/// instead of a trap.
+const linking_host_absent: &str = "ny_vessel_linking_host_cannot_answer";
 
 fn phase_from_index(mode: vessel_mode, index: usize) -> Option<gate_phase> {
     mode.phases().get(index).copied()
@@ -967,6 +994,19 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                     status,
                     context.failure_message_length,
                     context.failure_message_recognised
+                );
+            }
+            // Reported, not answered. Reaching here means `linking` was
+            // selected while the host side of ADR 0176 is still absent, and a
+            // transcript that named no phase would be the hardest version of
+            // that to diagnose.
+            gate_phase::port_declare_refused
+            | gate_phase::port_declare
+            | gate_phase::endpoint_send => {
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"kernel.ny_vessel.link.unanswered","level":"error","sequence":{},"status":"{}","reason":"host_cannot_answer"}}"#,
+                    observation.sequence, status
                 );
             }
             // What the vessel could not have observed: its address space was
@@ -1715,6 +1755,10 @@ fn check_run_evidence(
                 0,
                 0,
             ),
+            // No expectations to state: the run cannot happen until the host
+            // answers, and inventing numbers for it would be a fixture
+            // asserting against itself.
+            vessel_mode::linking => return Err(linking_host_absent),
         };
     let call_count = mode.call_count();
     if exited.state() != task_state::exited
@@ -1733,6 +1777,10 @@ fn check_run_evidence(
         return Err("ny_vessel_completion_evidence_invalid");
     }
     match mode {
+        // Unreachable while the host cannot answer; stated rather than
+        // left to the compiler so that enabling the mode fails here
+        // with a name instead of somewhere further in.
+        vessel_mode::linking => return Err(linking_host_absent),
         vessel_mode::speaking => {
             if context.console_copy_length != expected_third_text.len()
                 || context.console_copy[..context.console_copy_length] != *expected_third_text
@@ -1763,6 +1811,10 @@ fn check_run_evidence(
     validate_observations(mode, &context.observations[..call_count])?;
 
     match mode {
+        // Unreachable while the host cannot answer; stated rather than
+        // left to the compiler so that enabling the mode fails here
+        // with a name instead of somewhere further in.
+        vessel_mode::linking => return Err(linking_host_absent),
         vessel_mode::speaking => {
             // The vessel composed its message in the region this fixture
             // installed, so the bytes are still there to be compared against
@@ -2120,6 +2172,11 @@ fn valid_gate_frame(context: &vessel_context, frame: &rite_gate_frame) -> bool {
 /// that is not doing what was inspected.
 fn expected_gate_instruction_pointer(context: &vessel_context) -> Option<u64> {
     match context.phase {
+        // No resume address to expect: the stubs exist in the binding but
+        // the host never answers them, so no gate ever returns from one.
+        gate_phase::port_declare_refused | gate_phase::port_declare | gate_phase::endpoint_send => {
+            None
+        }
         // All three writes come from the one stub, so they resume at its
         // single return address; the read has its own stub and the entry's
         // own exit resumes at a third address.
@@ -2264,6 +2321,9 @@ fn complete_admitted(
     let vessel = admission.vessel();
     match phase {
         gate_phase::idle => Err("ny_vessel_unexpected_admission"),
+        gate_phase::port_declare_refused | gate_phase::port_declare | gate_phase::endpoint_send => {
+            Err(linking_host_absent)
+        }
         gate_phase::first_console_write
         | gate_phase::second_console_write
         | gate_phase::third_console_write
@@ -2483,6 +2543,9 @@ fn validate_vessel_call(phase: gate_phase, call: &rite_call) -> Result<(), &'sta
         gate_phase::input_read => rite_payload_kind::session_input_request,
         gate_phase::processor_yield => rite_payload_kind::none,
         gate_phase::task_exit => rite_payload_kind::exit_status,
+        gate_phase::port_declare_refused | gate_phase::port_declare | gate_phase::endpoint_send => {
+            return Err(linking_host_absent);
+        }
         gate_phase::idle => return Err("ny_vessel_idle_call"),
     };
     // Every phase but the failure write states its exact payload size, because
@@ -2490,6 +2553,9 @@ fn validate_vessel_call(phase: gate_phase, call: &rite_call) -> Result<(), &'sta
     // length is the runtime's, so it is bounded rather than pinned, and its
     // content is checked where the body is copied.
     let expected_size = match phase {
+        gate_phase::port_declare_refused | gate_phase::port_declare | gate_phase::endpoint_send => {
+            return Err(linking_host_absent);
+        }
         gate_phase::first_console_write
         | gate_phase::second_console_write
         | gate_phase::third_console_write
@@ -2534,6 +2600,9 @@ fn validate_reply(
     // Only the read is answered with a payload; everything else this vessel
     // sends is acknowledged with a bare header.
     let (expected_kind, expected_payload_size) = match phase {
+        gate_phase::port_declare_refused | gate_phase::port_declare | gate_phase::endpoint_send => {
+            return Err(linking_host_absent);
+        }
         gate_phase::input_read => (
             rite_payload_kind::session_input_delivery,
             session_input_delivery_size as u32,
