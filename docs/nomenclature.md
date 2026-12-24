@@ -25,6 +25,7 @@ parentheses.
 | **Effigy** *(proposed)* | RGBA-native, HDR-capable still-image codec and container |
 | **Grimoire** | Library (static or dynamic): linked code other artifacts bind against, carrying no execution authority of its own |
 | **Canon** | A thing's authoritative declared form (schema): what it is, which admission validates, as against the suffix or name it carries |
+| **Goblin** *(proposed)* | The Matrix command-line surface (CLI scripting): a Matrix book whose entry paragraph is invoked as a command. Names the surface, not a dialect — see the Canticle boundary in [ADR 0177](adr/0177-name-the-matrix-command-line-surface-goblin.md) |
 
 Names should be evocative without becoming vague. For example, a device
 familiar is still documented as a driver vessel, and metrics emitted by the
