@@ -1,0 +1,193 @@
+!!! oculus/lattice/painting-smoke.mat
+!!! The pieces must cover the region exactly, and none may exceed the cap.
+!!!
+!!! Two properties, and the first is checked pixel by pixel rather than by
+!!! arithmetic. Summing the areas would pass for a plan whose pieces overlap in
+!!! one place and miss pixels in another, which is exactly the shape of a
+!!! mid-row off-by-one -- so every pixel of the region is counted once and
+!!! required to have been visited exactly once.
+!!!
+!!! Three regions, chosen for what each one breaks:
+!!!
+!!!   - **Narrow**, where whole rows fit and the last band is short.
+!!!   - **Wider than the cap**, where no whole row fits and every piece is a
+!!!     run within a row, so the plan must carry an offset across pieces.
+!!!   - **A full-width screen band**, the real case, where both happen at once.
+
+book oculus.lattice.painting-smoke
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
+read everything from oculus.compositor.damage
+read everything from oculus.lattice.painting
+
+!!! Walk a region's plan and answer whether the pieces tile it exactly.
+!!!
+!!! Visits every pixel of every planned piece and marks it in a grid of the
+!!! region. A pixel marked twice means the pieces overlap; a pixel never marked
+!!! means they miss it. Both are reported, because they are different bugs and
+!!! an implementation can manage one without the other.
+tiles-exactly receives area as rectangle returns boolean begin paragraph
+    value total is area.width times area.height
+    variable visits as array of override long is []
+    variable slot as override long is 0
+    repeat while slot is less than total
+        append 0 to visits
+        set slot to slot plus 1
+    end repeat
+
+    variable taken as override long is 0
+    variable guard as override long is 0
+    variable over-cap as boolean is false
+    repeat while taken is less than total and guard is at most total
+        value plan is next-patch with area being area, taken being taken
+        when not plan.needed then
+            set taken to total
+        otherwise
+            value pixels is patch-pixels with plan being plan
+            when pixels is greater than patch-pixel-capacity then
+                set over-cap to true
+            end when
+
+            !!! Mark every pixel the piece covers, in the region's own frame.
+            variable row as override long is 0
+            repeat while row is less than plan.area.height
+                variable column as override long is 0
+                repeat while column is less than plan.area.width
+                    value global-x is plan.area.origin.x plus column minus area.origin.x
+                    value global-y is plan.area.origin.y plus row minus area.origin.y
+                    value index is global-y times area.width plus global-x
+                    when index is at least 0 and index is less than total then
+                        set visits at index to (visits at index) plus 1
+                    end when
+                    set column to column plus 1
+                end repeat
+                set row to row plus 1
+            end repeat
+
+            set taken to taken plus pixels
+        end when
+        set guard to guard plus 1
+    end repeat
+
+    when over-cap then
+        say "FAILED: a piece exceeded the display rite's pixel capacity"
+        give false
+    end when
+
+    variable missed as override long is 0
+    variable doubled as override long is 0
+    variable check as override long is 0
+    repeat while check is less than total
+        value seen is visits at check
+        when seen equals 0 then
+            set missed to missed plus 1
+        end when
+        when seen is greater than 1 then
+            set doubled to doubled plus 1
+        end when
+        set check to check plus 1
+    end repeat
+
+    when missed is greater than 0 then
+        say "FAILED: the pieces miss pixels, which leaves a seam of the old image"
+        give false
+    end when
+    when doubled is greater than 0 then
+        say "FAILED: the pieces overlap, drawing pixels twice"
+        give false
+    end when
+    give true
+end paragraph
+
+main returns number begin paragraph
+    !!! Narrow enough that whole rows fit, and a height that does not divide
+    !!! evenly into the rows-per-patch, so the last band is short.
+    value narrow is rectangle-at with left being 17, top being 23, width being 100, height being 37
+    when tiles-exactly with area being narrow then
+        say "a narrow region tiles exactly"
+    otherwise
+        say "FAILED: a narrow region does not tile"
+    end when
+
+    !!! Wider than the cap, so no whole row fits and every piece is a run
+    !!! inside one row. This is where an implementation that assumes each piece
+    !!! starts at the left edge loses the end of every row.
+    value wide is rectangle-at with left being 0, top being 0, width being 2000, height being 3
+    when tiles-exactly with area being wide then
+        say "a region wider than the cap tiles exactly"
+    otherwise
+        say "FAILED: a region wider than the cap does not tile"
+    end when
+
+    !!! The real case: a full-width band across a 1365-wide surface, which is
+    !!! both wider than the cap and several rows deep.
+    value band is rectangle-at with left being 0, top being 400, width being 1365, height being 12
+    when tiles-exactly with area being band then
+        say "a full-width screen band tiles exactly"
+    otherwise
+        say "FAILED: a full-width screen band does not tile"
+    end when
+
+    !!! A region exactly one pixel over a whole row's worth, which is the
+    !!! smallest case that needs a second piece carrying an offset.
+    value awkward is rectangle-at with left being 5, top being 5, width being 1338, height being 2
+    when tiles-exactly with area being awkward then
+        say "a region of exactly one full patch plus one row tiles exactly"
+    otherwise
+        say "FAILED: the boundary case does not tile"
+    end when
+
+    !!! One pixel. The smallest thing that can be damaged.
+    value tiny is rectangle-at with left being 900, top being 600, width being 1, height being 1
+    when tiles-exactly with area being tiny then
+        say "a single pixel tiles exactly"
+    otherwise
+        say "FAILED: a single pixel does not tile"
+    end when
+
+    !!! Nothing damaged costs nothing.
+    value none-needed is next-patch with area being (empty-rectangle with nothing), taken being 0
+    when not none-needed.needed then
+        say "an empty region needs no pieces"
+    otherwise
+        say "FAILED: an empty region was given a piece to draw"
+    end when
+
+    !!! A small region is one call, which is the case the damage model exists
+    !!! to produce: a clock repainting must not cost a frame.
+    value clock is rectangle-at with left being 20, top being 20, width being 100, height being 13
+    value clock-calls is patches-for-region with area being clock
+    when clock-calls equals 1 then
+        say "a clock-sized repaint is one call"
+    otherwise
+        say "FAILED: a clock-sized repaint is not one call"
+    end when
+
+    !!! The full-frame cost, which is one call per row and not the figure a
+    !!! division of the payload cap suggests.
+    !!!
+    !!! 786,432 pixels over a 1,338-pixel cap is 588, and 588 is unreachable,
+    !!! because a patch is a rectangle. At 1024 wide only one whole row fits in
+    !!! a patch, so 314 pixels of every payload go unused -- and cutting the
+    !!! other way does not help: two-row bands need a width of 669 or less and
+    !!! 1024 takes two of them, three-row bands need 446 and 1024 takes three.
+    !!! Every rectangular tiling of this region costs 768 pieces.
+    !!!
+    !!! So the honest rule is **one call per row of damage** for any width from
+    !!! 670 to 1,338, and the packing figure was a lower bound rather than a
+    !!! cost. Asserted here because it is the number that bounds a full redraw,
+    !!! and because if the mirrored capacity ever drifts from the kernel's this
+    !!! is what moves first.
+    value whole-screen is rectangle-at with left being 0, top being 0, width being 1024, height being 768
+    value screen-calls is patches-for-region with area being whole-screen
+    when screen-calls equals 768 then
+        say "a full 1024 by 768 redraw costs one call per row"
+    otherwise
+        say "FAILED: the full-frame cost is not one call per row"
+    end when
+
+    say "oculus painting smoke passed"
+    give 0
+end paragraph

@@ -105,9 +105,22 @@ Five decisions, in the order the work has to happen.
 ### What the display rite costs, measured
 
 The header is 40 bytes and the payload cap is 4,056, leaving 4,016 bytes of
-pixels: **1,338 RGB8 pixels per call**. A 1024 by 768 frame is 786,432 pixels,
-so a full redraw is **588 rite calls**, moving 2.3 MB through a 4 KiB mailbox.
-Measured against the real constants in `anomalous-abi`, not estimated.
+pixels: **1,338 RGB8 pixels per call**. Measured against the real constants in
+`anomalous-abi`, not estimated.
+
+Dividing a 786,432-pixel frame by that gives 588, and **588 is unreachable**.
+A patch is a rectangle, so at 1024 wide exactly one row fits and 314 pixels of
+every payload go unused; cutting the other way does not help, because a two-row
+band needs a width of 669 or less and 1024 takes two of them, and a three-row
+band needs 446 and 1024 takes three. Every rectangular tiling of that frame
+costs 768 pieces.
+
+So the cost is **one call per row of damage**, for any width between 670 and
+1,338 pixels, and a full 1024 by 768 redraw is **768 calls** moving 2.3 MB
+through a 4 KiB mailbox. The packing figure was a lower bound mistaken for a
+cost. Both numbers are now asserted by `oculus-painting-smoke`, which is also
+what will notice first if the capacity mirrored into Matrix ever drifts from
+the kernel's.
 
 That looks disqualifying and mostly is not, and the reason is the damage model.
 A full redraw happens on the first frame and on a mode change. Everything after
