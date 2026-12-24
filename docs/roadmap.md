@@ -77,7 +77,7 @@ Antimatter port. Reliquary uses `.re`; accepted
 path handling without a fixed global length/depth ceiling.
 
 Accepted [ADR 0062](adr/0062-design-native-object-filesystem.md) selects the
-[native filesystem direction](architecture/filesystem.md), extending that rule
+[native filesystem direction](../specs/system/filesystem.md), extending that rule
 to individual names. Stable objects and immutable versions separate identity
 from paths; copy-on-write transactions, snapshots, independently restorable
 backups and mirror repair have distinct proof gates. No general filesystem is
@@ -310,7 +310,7 @@ general process/runtime service.
 The native ABI/artifact format is not done. Experimental rite prefixes are
 implemented, while canonical semantic invocation encoding, a versioned general
 launch contract, and Reliquary execution framing remain open. The
-[execution-readiness audit](architecture/execution-readiness.md) records these
+[execution-readiness audit](../specs/system/execution-readiness.md) records these
 boundaries and the source evidence. The next gates are:
 
 1. Preserve ADR 0050's qualified native baseline: bounded reference-editor state behavior,
@@ -347,7 +347,7 @@ policy stay outside the kernel. A passing
 dispatcher experiment, a parsed ELF, or a visible native graphics buffer alone
 does not establish arbitrary application execution or complete compatibility.
 
-The parallel [identity and authority design](architecture/identity-and-authority.md),
+The parallel [identity and authority design](../specs/system/identity-and-authority.md),
 under proposed [ADR 0040](adr/0040-separate-entity-identity-authentication-and-authority.md),
 separates entity identity, passwordless authenticators, live task/session
 bindings, and scoped administrative powers. Future biometrics perform local

@@ -22,6 +22,9 @@ parentheses.
 | **veil** | Isolated foreign-platform compatibility subsystem |
 | **Canticle** *(proposed)* | Typed, capability-explicit Anomalous command language and its machine-equivalent AST |
 | **Eidolon** *(proposed)* | Lossless framebuffer-trace codec and container |
+| **Effigy** *(proposed)* | RGBA-native, HDR-capable still-image codec and container |
+| **Grimoire** | Library (static or dynamic): linked code other artifacts bind against, carrying no execution authority of its own |
+| **Canon** | A thing's authoritative declared form (schema): what it is, which admission validates, as against the suffix or name it carries |
 
 Names should be evocative without becoming vague. For example, a device
 familiar is still documented as a driver vessel, and metrics emitted by the

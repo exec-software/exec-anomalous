@@ -31,7 +31,14 @@ const header_bytes: usize = 128;
 const startup_magic: u64 = 0x4e59_5f53_5441_5254;
 const expected_result: u64 = 50_000_000;
 const timer_limit: u64 = 6000;
-const abi_message: &[u8] = b"Ny native runtime error: incompatible nyruntime ABI (expected 1)\n\0";
+/// What the compiled object reports when the runtime ABI does not match.
+///
+/// Kept byte-for-byte in step with the build stage's copy: the kernel asserts
+/// the mismatch run reported this exact text, so the two have to agree or the
+/// proof passes while checking nothing. Reworded with the toolchain rename from
+/// `Ny`/`nyruntime` to `NIL`/`nilruntime`.
+const abi_message: &[u8] =
+    b"NIL native runtime error: incompatible nilruntime ABI (expected 1)\n\0";
 const context_message: &[u8] = b"Ny Anomalous probe: injected context_end failure\n\0";
 
 static active: AtomicPtr<runtime> = AtomicPtr::new(ptr::null_mut());

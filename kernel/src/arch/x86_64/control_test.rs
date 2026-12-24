@@ -6,7 +6,19 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 
 use super::address_space::{address_space, mapping_evidence};
 use super::{descriptors, paging};
+use crate::act::actor;
 use crate::circle::{circle_capacity, circle_child_kind, circle_mapping_capacity, circle_table};
+use crate::connect::{bond_table, exposure_table, flow, intent, port_table, purpose_table};
+
+/// This fixture's producers send unlabelled values, which restrict no use.
+///
+/// The fourth link is asked on every receive below and answers yes, because a value carrying no
+/// classification restricts nothing. That is the link working, not the link absent.
+static no_rules: purpose_table = purpose_table::new();
+
+fn any_purpose(rules: &purpose_table) -> intent<'_> {
+    intent { rules, purpose: 0 }
+}
 use crate::console::serial_port;
 use crate::identity::{endpoint_id, fixture_principal_id, task_identity};
 use crate::ipc::{
@@ -150,6 +162,16 @@ struct control_context {
     tasks: task_table,
     sigils: control_sigil_table,
     ipc: control_ipc_table,
+    /// The flows this fixture's operator agreed to. See `connect` and ADR 0175.
+    ///
+    /// The producers and the receiver are separate parties here, so these are as real a part of
+    /// the fixture as the sigil. Each producer is its own program in its own circle: it is
+    /// admitted to export, declares its own port, and carries under its own bond. Sharing one
+    /// port between them would make the fixture quietly weaker than the thing it proves.
+    exposures: exposure_table,
+    ports: port_table,
+    bonds: bond_table,
+    producer_flows: [Option<flow>; 2],
     endpoint: endpoint_id,
     receiver_sigil: sigil_reference,
     active_sigil: Option<sigil_reference>,
@@ -338,6 +360,10 @@ fn run_with_allocator(
         tasks,
         sigils,
         ipc,
+        exposures: exposure_table::new(),
+        ports: port_table::new(),
+        bonds: bond_table::new(),
+        producer_flows: [None, None],
         endpoint,
         receiver_sigil,
         active_sigil: None,
@@ -547,6 +573,39 @@ fn run_producer(
         ptr::addr_of!(x86_64_control_producer_end),
     )?;
     attach_task_space(&mut context.circles, circle)?;
+    /*
+     * This producer, admitted to export: the first link. One port, carrying nothing classified,
+     * which is what this fixture's values are.
+     *
+     * Per producer rather than once for the fixture, because each is its own program in its own
+     * circle. Sharing one port and one bond between them would make the proof quietly weaker
+     * than the thing it claims to prove.
+     */
+    context
+        .exposures
+        .admit(actor::host, circle, 0, 1)
+        .map_err(|_| "producer_exposure_admit_failed")?;
+    let producer_origin = endpoint_id::try_from_parts(
+        context.endpoint.slot() + 1 + producer_index,
+        context.endpoint.generation_value(),
+    )
+    .ok_or("producer_origin_create_failed")?;
+    let producer_port = context
+        .ports
+        .declare(&context.exposures, circle, producer_origin, 0)
+        .map_err(|_| "producer_port_declare_failed")?;
+    let producer_bond = context
+        .bonds
+        .bind(actor::host, producer_origin, context.endpoint, 0)
+        .map_err(|_| "producer_bond_create_failed")?;
+    context.producer_flows[producer_index] = Some(flow {
+        bond: producer_bond,
+        origin: producer_origin,
+        value: context
+            .ports
+            .emit(producer_port)
+            .map_err(|_| "producer_port_emit_failed")?,
+    });
     let storage_extents = space.storage_extents()?;
     if replacement_pages.is_some_and(|expected| expected != storage_extents) {
         return Err("producer_frames_not_reused");
@@ -1281,6 +1340,10 @@ fn producer_send(
     frame: &control_gate_frame,
 ) -> Result<gate_action, &'static str> {
     let task = context.current_task.ok_or("send_without_current_task")?;
+    let producer_index_for_send = context
+        .current_role
+        .producer_index()
+        .ok_or("receiver_attempted_send")?;
     let sigil = require_active_reference(context, frame)?;
     let mut serial = serial_port::com1();
     serial.initialize();
@@ -1295,9 +1358,11 @@ fn producer_send(
         .send_authorized(
             &context.tasks,
             &context.sigils,
+            &context.bonds,
             task,
             sigil,
             context.endpoint,
+            context.producer_flows[producer_index_for_send].ok_or("producer_flow_absent")?,
             payload,
         )
         .map_err(|_| "message_send_failed")?;
@@ -1427,6 +1492,7 @@ fn receiver_receive(
             task,
             sigil,
             endpoint,
+            any_purpose(&no_rules),
             |message| {
                 validate_received_message(endpoint, expected, message, expected_index).is_ok()
                     && mailbox_words_fit(
@@ -1473,6 +1539,7 @@ fn receiver_empty(
         task,
         sigil,
         context.endpoint,
+        any_purpose(&no_rules),
         |_| true,
         |_| fail("empty_receive_committed_message"),
     ) != Err(ipc_authorized_error::ipc(ipc_error::would_block))

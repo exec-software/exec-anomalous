@@ -15,7 +15,7 @@
 /eidolon/build/
 /eidolon/.pytest_cache/
 /oculus/build/
-/archon/build/
+/grimoire/matrix/build/
 /__pycache__/
 *.py[cod]
 

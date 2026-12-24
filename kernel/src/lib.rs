@@ -32,6 +32,7 @@
 )]
 #![no_std]
 
+mod act;
 #[cfg(any(
     test,
     feature = "native_application_test",
@@ -41,6 +42,7 @@ mod application_channel;
 mod arch;
 mod boot_omen;
 mod circle;
+mod connect;
 mod console;
 #[cfg(feature = "desktop_dev")]
 mod desktop_dev;
@@ -70,6 +72,7 @@ mod input;
 ))]
 mod interrupt_test;
 mod ipc;
+mod link_service;
 mod memory;
 mod rite;
 mod scheduler;

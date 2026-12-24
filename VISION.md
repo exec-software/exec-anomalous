@@ -81,7 +81,7 @@ them. Paths remain useful, but native names, path length and depth have no fixed
 global ceiling; chunked storage and incremental traversal account for finite
 resources. Versioned operations identify the exact objects and effects involved.
 
-The selected [filesystem direction](docs/architecture/filesystem.md) combines
+The selected [filesystem direction](specs/system/filesystem.md) combines
 copy-on-write transactions, verified integrity, snapshots, separately qualified
 redundancy and independently restorable backups. Recovery must explain which
 state survived without reviving old authority or hiding lost work. This is an

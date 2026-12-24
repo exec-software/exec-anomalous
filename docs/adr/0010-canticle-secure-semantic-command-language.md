@@ -74,7 +74,7 @@ semantic command environment will run in an unprivileged Canticle shell vessel.
 
 The detailed proposed syntax, type model, effect rules, machine form, threat
 boundaries, and implementation slices are recorded in
-[the Canticle architecture](../architecture/canticle.md).
+[the Canticle architecture](../../specs/languages/canticle.md).
 
 ## Consequences
 
