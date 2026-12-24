@@ -56,6 +56,7 @@ main returns number begin paragraph
         first-child being left-half.first-child,
         next-sibling being left-half.next-sibling,
         share being left-half.share,
+        place being (whole-spot with nothing),
         molecule being 42
 
     variable before as array of resolved-cell is blank-places with nothing
