@@ -52,9 +52,39 @@ The mismatch is total where it matters:
   is one presentation of a molecule, and making it the primitive forces every
   program back into owning one.
 
-What oculus has that is right, and is most of its substance, is the
-**compositor**: surfaces with dimensions and a pixel format, damage regions,
-frames, outputs and clipping. None of that cares where geometry came from.
+What oculus has that is right is the **compositor's vocabulary**: surfaces with
+dimensions and a pixel format, damage regions, frames, outputs and clipping.
+None of that cares where geometry came from, and the records are shaped
+correctly.
+
+**Corrected after first writing this.** An earlier draft of this decision said
+the compositor was "most of oculus's substance". That was wrong, and wrong in
+the direction that flatters the codebase. Counted by hand:
+
+| books | types | operations |
+| --- | --- | --- |
+| compositor | 6 | 0 |
+| input | 6 | 0 |
+| appearance | 7 | 0 |
+| session | 3 | 0 |
+| window | 8 | 8 |
+
+The compositor does not composite. It declares what a surface, a frame, a
+damage region, an output and a clip are, and contains no paragraph that does
+anything with them. The same is true of input, appearance and session: their
+only paragraph is their smoke test's `main`.
+
+And those smokes assert tautologies. The compositor's proof builds a
+`display-output` with `enabled being true` and then checks that
+`display.enabled is at least 1`. It proves the record constructor works. Every
+one of the four is this shape -- build a record, read back the field just
+written -- which is why all seven passed for five weeks while the toolchain
+underneath them had been renamed out from under them and they could not even be
+invoked.
+
+This is worth stating plainly because it changes what "finish the windowing
+layer" means. The layer below the lattice is a data model, not an
+implementation, and nothing in it has been exercised.
 
 ## Decision
 
@@ -63,9 +93,11 @@ is superseded as the arrangement primitive.**
 
 Concretely:
 
-1. **Keep `oculus.compositor.*` as it is.** Surface, damage, frame, output and
-   clipping are arrangement-agnostic and are the correct primitives. A lattice
-   resolves *to* them.
+1. **Keep `oculus.compositor.*` as it is, and treat it as a declaration rather
+   than an implementation.** Surface, damage, frame, output and clipping are
+   arrangement-agnostic and correctly shaped, so the vocabulary is kept. What
+   is absent is every operation over it. A lattice resolves *to* these types;
+   nothing yet draws from them.
 2. **Keep `oculus.window.geometry`** — `point` and `rectangle` — as the output
    vocabulary. Pixel rectangles are what a compositor is handed. They are the
    result of resolving a lattice, never the way an arrangement is written down.
@@ -99,6 +131,13 @@ What this costs is that `oculus.window.*` now has two readings — frozen
 arrangement primitive, live foreign-window presentation — and a reader has to
 know which. The books say so at the top rather than leaving it to be inferred.
 
-The lattice model in Matrix will initially be *ahead* of what the compositor
-can draw, since there is no path yet from an atom to a surface with content in
-it. That is stated as reach in the development kit rather than implied to work.
+The lattice model in Matrix is *ahead* of what the compositor can draw, and by
+further than first written: the compositor cannot draw anything, because it has
+no operations. There is no path from an atom to a surface with content in it
+and no code that would consume one. That is stated as reach in the development
+kit rather than implied to work.
+
+The honest reading of the windowing layer after this decision is that it has
+one implemented model -- the lattice, with nine proofs that fail when broken --
+sitting on a vocabulary that has none. The next work is operations over that
+vocabulary, and proofs that are not tautologies.
