@@ -288,6 +288,26 @@ end paragraph
 !!! departed pane used to hold rather than left summing to less than the whole.
 public settle-holder receives page as lattice, parent-index as override long begin paragraph
     value holder is page.cells at parent-index
+
+    !!! A free region settles by doing nothing, and that is the whole of it.
+    !!!
+    !!! Everything below is about a split: promoting a lone survivor, and
+    !!! rescaling shares so what is left still tiles the region exactly. A free
+    !!! region has neither problem. Its children do not divide it, so losing one
+    !!! leaves the others exactly where they were, and one atom left in a free
+    !!! region is still a free region holding one atom -- somebody can drag
+    !!! another in.
+    !!!
+    !!! Without this guard, taking an atom out of a free region holding two
+    !!! promotes the survivor into the region and the region stops being one:
+    !!! the surface turns into the last atom standing. That was unreachable
+    !!! until free regions could hold more than one child, which is to say it
+    !!! was introduced by the commit that made placements work.
+    value divides is divides-its-region with parent-cell being holder
+    when not divides then
+        give nothing
+    end when
+
     variable count as override long is 0
     variable total as override long is 0
     variable walk as override long is holder.first-child
@@ -502,4 +522,217 @@ public admit-atom receives page as lattice, holder as override long, place as sp
         place being (whole-spot with nothing),
         molecule being no-cell
     give no-cell
+end paragraph
+
+!!! Is one region inside another?
+!!!
+!!! Walked upward from the descendant rather than downward from the ancestor:
+!!! every cell knows its parent, so the walk is one step per level instead of a
+!!! search of the subtree, and it is bounded by the table whether or not the
+!!! parent chain is sane.
+public holds-cell receives page as lattice, ancestor as override long, descendant as override long returns boolean begin paragraph
+    when ancestor equals no-cell then
+        give false
+    end when
+    when descendant equals no-cell then
+        give false
+    end when
+    variable walk as override long is descendant
+    variable guard as override long is 0
+    repeat while walk does not equal no-cell and guard is less than cell-capacity
+        when walk equals ancestor then
+            give true
+        end when
+        value walked is page.cells at walk
+        set walk to walked.parent
+        set guard to guard plus 1
+    end repeat
+    give false
+end paragraph
+
+!!! Take a region out of its parent's chain, leaving it alive and unparented.
+!!!
+!!! The difference from `collapse-cell` is that nothing dies. A collapse is a
+!!! pane being closed; this is a pane being picked up, and the region has to
+!!! survive the gap between leaving one holder and reaching the next.
+!!!
+!!! Answers the holder it left, or `no-cell` if there was nothing to take: the
+!!! root has no parent, and an arrangement always has one region.
+public detach-cell receives page as lattice, subject as override long returns override long begin paragraph
+    when subject is less than 1 then
+        give no-cell
+    end when
+    when subject is at least cell-capacity then
+        give no-cell
+    end when
+    value leaving is page.cells at subject
+    when not leaving.live then
+        give no-cell
+    end when
+    value holder-index is leaving.parent
+    when holder-index equals no-cell then
+        give no-cell
+    end when
+    value holder is page.cells at holder-index
+
+    !!! Unlink. Either it was the first child, in which case the holder points
+    !!! past it, or some sibling did.
+    when holder.first-child equals subject then
+        set page.cells at holder-index to build cell with
+            live being holder.live,
+            kind being holder.kind,
+            direction being holder.direction,
+            parent being holder.parent,
+            first-child being leaving.next-sibling,
+            next-sibling being holder.next-sibling,
+            share being holder.share,
+            place being holder.place,
+            molecule being holder.molecule
+    otherwise
+        variable prior as override long is holder.first-child
+        variable guard as override long is 0
+        repeat while prior does not equal no-cell and guard is less than cell-capacity
+            value before is page.cells at prior
+            when before.next-sibling equals subject then
+                set page.cells at prior to build cell with
+                    live being before.live,
+                    kind being before.kind,
+                    direction being before.direction,
+                    parent being before.parent,
+                    first-child being before.first-child,
+                    next-sibling being leaving.next-sibling,
+                    share being before.share,
+                    place being before.place,
+                    molecule being before.molecule
+                set prior to no-cell
+            otherwise
+                set prior to before.next-sibling
+            end when
+            set guard to guard plus 1
+        end repeat
+    end when
+
+    !!! Unparented, and still carrying its placement: a pane picked up out of a
+    !!! tile remembers where it would sit if it were put down in a free region,
+    !!! which is what lets a drag be cancelled.
+    set page.cells at subject to build cell with
+        live being true,
+        kind being leaving.kind,
+        direction being leaving.direction,
+        parent being no-cell,
+        first-child being leaving.first-child,
+        next-sibling being no-cell,
+        share being leaving.share,
+        place being leaving.place,
+        molecule being leaving.molecule
+
+    evaluate settle-holder with page being page, parent-index being holder-index
+    give holder-index
+end paragraph
+
+!!! Move a region into a free region, at a placement.
+!!!
+!!! This is a drag: a pane taken out of a tile and dropped on the surface, or an
+!!! atom moved from one free region to another. The tile it left settles behind
+!!! it -- its siblings take back the space -- and the atom lands where it was
+!!! dropped.
+!!!
+!!! Everything is checked before anything is unlinked, because a move that fails
+!!! halfway leaves a region belonging to nobody, and an orphan is invisible: it
+!!! is live, it resolves to nothing, and the table says it is in use.
+!!!
+!!! Answers false and changes nothing on a refusal.
+public move-atom receives page as lattice, subject as override long, destination as override long, place as spot returns boolean begin paragraph
+    when subject is less than 1 then
+        give false
+    end when
+    when subject is at least cell-capacity then
+        give false
+    end when
+    when destination is less than 0 then
+        give false
+    end when
+    when destination is at least cell-capacity then
+        give false
+    end when
+    when subject equals destination then
+        give false
+    end when
+    value moving is page.cells at subject
+    when not moving.live then
+        give false
+    end when
+    value target is page.cells at destination
+    when not target.live then
+        give false
+    end when
+    value freely is places-freely with parent-cell being target
+    when not freely then
+        give false
+    end when
+
+    !!! Into itself, which is the move a surface makes easy to attempt: drag a
+    !!! pane and drop it on something it contains. The arrangement would stop
+    !!! being a tree -- the subject would be its own ancestor -- and every walk
+    !!! over it would run to its guard instead of ending.
+    value inside is holds-cell with page being page, ancestor being subject, descendant being destination
+    when inside then
+        give false
+    end when
+
+    value former is detach-cell with page being page, subject being subject
+    when former equals no-cell then
+        give false
+    end when
+
+    !!! Relink at the end, which is the front: a dropped atom lands on top of
+    !!! whatever it was dropped over.
+    value holder is page.cells at destination
+    value detached is page.cells at subject
+    set page.cells at subject to build cell with
+        live being true,
+        kind being detached.kind,
+        direction being detached.direction,
+        parent being destination,
+        first-child being detached.first-child,
+        next-sibling being no-cell,
+        share being (build fraction with basis being whole-fraction),
+        place being place,
+        molecule being detached.molecule
+
+    when holder.first-child equals no-cell then
+        set page.cells at destination to build cell with
+            live being holder.live,
+            kind being holder.kind,
+            direction being holder.direction,
+            parent being holder.parent,
+            first-child being subject,
+            next-sibling being holder.next-sibling,
+            share being holder.share,
+            place being holder.place,
+            molecule being holder.molecule
+        give true
+    end when
+
+    variable last as override long is holder.first-child
+    variable guard as override long is 0
+    repeat while guard is less than cell-capacity
+        value sibling is page.cells at last
+        when sibling.next-sibling equals no-cell then
+            set page.cells at last to build cell with
+                live being sibling.live,
+                kind being sibling.kind,
+                direction being sibling.direction,
+                parent being sibling.parent,
+                first-child being sibling.first-child,
+                next-sibling being subject,
+                share being sibling.share,
+                place being sibling.place,
+                molecule being sibling.molecule
+            give true
+        end when
+        set last to sibling.next-sibling
+        set guard to guard plus 1
+    end repeat
+    give false
 end paragraph
