@@ -330,7 +330,17 @@ pub(crate) struct rite_channel_test_snapshot {
 
 impl rite_channel {
     pub(crate) const fn try_new(vessel: task_identity, rights: u64) -> Result<Self, rite_error> {
-        let grant = match rite_grant::try_new(vessel, rights) {
+        Self::try_new_for(vessel, rights, act_authority::host())
+    }
+
+    /// The supervisor selects the actor and classifies the granted rights.
+    /// Nothing in a call header can change this policy for a live channel.
+    pub(crate) const fn try_new_for(
+        vessel: task_identity,
+        rights: u64,
+        authority: act_authority,
+    ) -> Result<Self, rite_error> {
+        let grant = match rite_grant::try_new_for(vessel, rights, authority) {
             Ok(grant) => grant,
             Err(error) => return Err(error),
         };
@@ -342,6 +352,45 @@ impl rite_channel {
             #[cfg(any(test, feature = "input_wait_test"))]
             session_input_pending: None,
         })
+    }
+
+    #[cfg(any(test, feature = "ny_vessel_test"))]
+    pub(crate) const fn decisions(&self) -> &act_ledger {
+        &self.ledger
+    }
+
+    /// The remaining rights for this incarnation, including any withdrawals.
+    pub(crate) const fn granted_rights(&self) -> u64 {
+        self.grant.rights
+    }
+
+    /// The supervisor can withdraw a nonempty subset between calls. Nothing
+    /// in a guest request can restore it. A pending operation must be settled
+    /// first, so a successful withdrawal applies to the very next assessment.
+    /// This is a change to the grant outside the guest's call sequence.
+    pub(crate) fn revoke_rights(
+        &mut self,
+        tasks: &task_table,
+        vessel: task_identity,
+        rights: u64,
+    ) -> Result<u64, rite_error> {
+        match self.state {
+            rite_channel_state::idle => {}
+            rite_channel_state::admitted | rite_channel_state::session_input_pending => {
+                return Err(rite_error::admission_pending);
+            }
+            rite_channel_state::closed => return Err(rite_error::channel_closed),
+        }
+        if vessel != self.grant.vessel || !task_is_running(tasks, vessel) {
+            return Err(rite_error::stale_admission);
+        }
+        // A grant contains only known rights. Reject the entire request if
+        // even one bit was never granted or has already been withdrawn.
+        if rights == 0 || rights & !self.grant.rights != 0 {
+            return Err(rite_error::invalid_grant);
+        }
+        self.grant.rights &= !rights;
+        Ok(self.granted_rights())
     }
 
     #[cfg(test)]
@@ -1222,8 +1271,8 @@ fn validate_call(
      * verdict reaching the ledger is always a decision about a call that was otherwise ready to
      * proceed, rather than one that a payload check was about to refuse anyway.
      *
-     * Every grant made today is the host's, which is attended by definition, so this refuses
-     * nothing that was qualified before it existed.
+     * The supervisor may distinguish attended and unattended agents. This
+     * decision precedes delivery of any body bytes to the service.
      */
     let answer = grant.authority.act(required_right);
     let act = Some((required_right, answer));
@@ -1403,6 +1452,129 @@ mod tests {
             panic!("expected rejected rite");
         };
         reply
+    }
+
+    fn assert_withdrawal_refused(
+        channel: &mut rite_channel,
+        tasks: &task_table,
+        vessel: task_identity,
+        rights: u64,
+        expected: rite_error,
+    ) {
+        let before = channel.test_snapshot();
+        let ledger = *channel.decisions();
+        assert_eq!(channel.revoke_rights(tasks, vessel, rights), Err(expected));
+        assert!(before == channel.test_snapshot());
+        assert_eq!(*channel.decisions(), ledger);
+    }
+
+    #[test]
+    fn a_live_withdrawal_blocks_the_next_call_before_actor_assessment() {
+        let (_circles, mut tasks, vessel) = running_fixture();
+        let send = rite_rights::endpoint_send;
+        let write = rite_rights::console_write;
+        let mut channel = rite_channel::try_new(vessel, send | write).expect("grant");
+        let request = call(
+            rite_operation::endpoint_send,
+            rite_payload_kind::bonded_value,
+            send,
+            bonded_value_header_size + 5,
+        );
+        let first = admitted(channel.assess(&tasks, vessel, request).expect("send"))
+            .finish_ok(&mut tasks, |_, _| {})
+            .expect("sent");
+        assert_eq!(first.sequence, 1);
+        let ledger = *channel.decisions();
+        assert_eq!(ledger.written(), 1);
+        assert_eq!(channel.revoke_rights(&tasks, vessel, send), Ok(write));
+        assert_eq!(channel.granted_rights(), write);
+        for rights in [send, send | write] {
+            assert_withdrawal_refused(
+                &mut channel,
+                &tasks,
+                vessel,
+                rights,
+                rite_error::invalid_grant,
+            );
+        }
+
+        let denied = rejected(channel.assess(&tasks, vessel, request).expect("retry"));
+        assert_eq!(denied.status, rite_status::denied);
+        assert_eq!(denied.sequence, 2);
+        let mut console = call(
+            rite_operation::console_write,
+            rite_payload_kind::utf8_text,
+            write | send,
+            1,
+        );
+        let mixed = rejected(channel.assess(&tasks, vessel, console).expect("old mask"));
+        assert_eq!(mixed.status, rite_status::denied);
+        assert_eq!(mixed.sequence, 3);
+        assert_eq!(*channel.decisions(), ledger);
+
+        console.rights_present = write;
+        let done = admitted(channel.assess(&tasks, vessel, console).expect("write"))
+            .finish_ok(&mut tasks, |_, _| {})
+            .expect("written");
+        assert_eq!(done.sequence, 4);
+        assert!(
+            channel
+                .decisions()
+                .held()
+                .map(|entry| entry.sequence)
+                .eq([1, 4])
+        );
+        assert_eq!(channel.revoke_rights(&tasks, vessel, write), Ok(0));
+        assert_eq!(channel.granted_rights(), 0);
+        let denied = rejected(channel.assess(&tasks, vessel, console).expect("no rights"));
+        assert_eq!(denied.status, rite_status::denied);
+        assert_eq!(denied.sequence, 5);
+        assert_eq!(channel.decisions().written(), 2);
+    }
+
+    #[test]
+    fn withdrawal_requires_a_held_subset_and_the_exact_running_incarnation() {
+        use crate::identity::circle_id;
+
+        let (_circles, mut tasks, vessel) = running_fixture();
+        let send = rite_rights::endpoint_send;
+        let read = rite_rights::endpoint_receive;
+        let mut channel = rite_channel::try_new(vessel, send).expect("grant");
+        for rights in [0, read, send | read, !rite_rights::known, u64::MAX] {
+            assert_withdrawal_refused(
+                &mut channel,
+                &tasks,
+                vessel,
+                rights,
+                rite_error::invalid_grant,
+            );
+        }
+        let circle = vessel.circle();
+        let next_circle = circle_id::try_from_parts(circle.slot(), circle.generation_value() + 1)
+            .expect("another circle generation");
+        for stale in [
+            stale_identity(vessel),
+            task_identity::new(vessel.task(), next_circle),
+        ] {
+            assert_withdrawal_refused(
+                &mut channel,
+                &tasks,
+                stale,
+                send,
+                rite_error::stale_admission,
+            );
+            let mut old = rite_channel::try_new(stale, send).expect("another incarnation");
+            assert_withdrawal_refused(&mut old, &tasks, vessel, send, rite_error::stale_admission);
+            assert_withdrawal_refused(&mut old, &tasks, stale, send, rite_error::stale_admission);
+        }
+        tasks.exit(vessel).expect("stopped");
+        assert_withdrawal_refused(
+            &mut channel,
+            &tasks,
+            vessel,
+            send,
+            rite_error::stale_admission,
+        );
     }
 
     /// The three link operations are admitted on their own shapes and their own rights.
@@ -2395,6 +2567,13 @@ mod tests {
                 .expect("sequence available"),
         );
         drop(admission);
+        assert_withdrawal_refused(
+            &mut dropped_channel,
+            &tasks,
+            vessel,
+            rite_rights::console_write,
+            rite_error::channel_closed,
+        );
         assert!(matches!(
             dropped_channel.assess(&tasks, vessel, request),
             Err(rite_error::channel_closed)
@@ -2408,6 +2587,13 @@ mod tests {
                 .expect("sequence available"),
         );
         core::mem::forget(admission);
+        assert_withdrawal_refused(
+            &mut forgotten_channel,
+            &tasks,
+            vessel,
+            rite_rights::console_write,
+            rite_error::admission_pending,
+        );
         assert!(matches!(
             forgotten_channel.assess(&tasks, vessel, request),
             Err(rite_error::admission_pending)
@@ -2797,6 +2983,13 @@ mod tests {
         pending_preparation.commit(blocked_wait);
 
         let pending = channel.session_input_pending().expect("owned pending read");
+        assert_withdrawal_refused(
+            &mut channel,
+            &tasks,
+            vessel,
+            rite_rights::session_input_read,
+            rite_error::admission_pending,
+        );
         assert!(pending.vessel() == vessel);
         assert!(pending.binding() == binding);
         assert!(pending.wait().binding() == binding);

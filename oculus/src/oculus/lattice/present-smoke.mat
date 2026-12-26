@@ -24,17 +24,98 @@ read everything from oculus.lattice.resolve
 read everything from oculus.lattice.arrange
 read everything from oculus.lattice.present
 
-blank-places returns array of resolved-cell begin paragraph
-    variable places as array of resolved-cell is []
-    variable slot as override long is 0
-    repeat while slot is less than cell-capacity
-        append (build resolved-cell with
-            cell being slot,
-            area being (empty-rectangle with nothing),
-            placed being false) to places
-        set slot to slot plus 1
-    end repeat
-    give places
+!!! One quarter of a 1200 by 800 output is a 300 by 200 card.
+card-at receives left as override long, top as override long returns spot begin paragraph
+    give build spot with
+        left being (build fraction with basis being left),
+        top being (build fraction with basis being top),
+        width being (build fraction with basis being 2500),
+        height being (build fraction with basis being 2500)
+end paragraph
+
+check-free-damage receives output-area as rectangle begin paragraph
+    variable page as lattice is empty-lattice with nothing
+    value first-place is card-at with left being 0, top being 0
+    value middle-place is card-at with left being 1250, top being 1250
+    value far-place is card-at with left being 7500, top being 7500
+    !!! Give the middle card the lowest slot so the comparison has to look
+    !!! behind the raised card in the table even though its own rank is fixed.
+    value middle is admit-atom with page being page, holder being 0, place being middle-place, occupant being 12
+    value first is admit-atom with page being page, holder being 0, place being first-place, occupant being 11
+    value prepared is move-atom with page being page, subject being middle, destination being 0, place being middle-place
+    value far is admit-atom with page being page, holder being 0, place being far-place, occupant being 13
+    variable before as array of resolved-cell is blank-places with nothing
+    value placed is resolve-lattice with page being page, output-area being output-area, places being before
+    when not prepared or placed does not equal 4 then
+        say "FAILED: the three free cards did not resolve"
+        give nothing
+    end when
+
+    !!! Reverse the stack without moving a pixel. The middle card keeps its
+    !!! rank but changes sides relative to the first card, which overlaps it.
+    value lifted is move-atom with page being page, subject being middle, destination being 0, place being middle-place
+    value raised is move-atom with page being page, subject being first, destination being 0, place being first-place
+    variable reversed as array of resolved-cell is blank-places with nothing
+    evaluate resolve-lattice with page being page, output-area being output-area, places being reversed
+    variable tracker as damage-tracker is fresh-tracker with nothing
+    value accepted-empty is every-change-is-covered with before being before, after being reversed, tracker being tracker
+    evaluate damage-between with before being before, after being reversed, tracker being tracker
+    value complete is every-change-is-covered with before being before, after being reversed, tracker being tracker
+    value overlap is rectangle-at with left being 150, top being 100, width being 150, height being 100
+    value painted is damage-covers with tracker being tracker, area being overlap
+    value pixels is damaged-area with tracker being tracker
+    when lifted and raised and not accepted-empty and complete and painted and pixels equals 15000 then
+        say "a raise repaints exactly the overlap even when one rank stays fixed"
+    otherwise
+        say "FAILED: raising overlapping cards missed pixels or repainted beyond the overlap"
+    end when
+
+    !!! The far card crosses both other ranks without crossing either area.
+    value far-raised is move-atom with page being page, subject being far, destination being 0, place being far-place
+    variable reordered as array of resolved-cell is blank-places with nothing
+    evaluate resolve-lattice with page being page, output-area being output-area, places being reordered
+    evaluate clear-damage with tracker being tracker
+    evaluate damage-between with before being reversed, after being reordered, tracker being tracker
+    when far-raised and tracker.count equals 0 then
+        say "raising a disjoint card leaves the frame clean"
+    otherwise
+        say "FAILED: raising a disjoint card caused damage"
+    end when
+
+    !!! Freeing the last card and admitting its replacement reuses both the
+    !!! slot and rank. Only the occupant has changed.
+    value removed is collapse-cell with page being page, target being far
+    value replacement is admit-atom with page being page, holder being 0, place being far-place, occupant being 14
+    variable replaced as array of resolved-cell is blank-places with nothing
+    evaluate resolve-lattice with page being page, output-area being output-area, places being replaced
+    evaluate clear-damage with tracker being tracker
+    value accepted-stale is every-change-is-covered with before being reordered, after being replaced, tracker being tracker
+    evaluate damage-between with before being reordered, after being replaced, tracker being tracker
+    value far-area is rectangle-at with left being 900, top being 600, width being 300, height being 200
+    value updated is damage-covers with tracker being tracker, area being far-area
+    value total is damaged-area with tracker being tracker
+    when removed and replacement equals far and not accepted-stale and updated and total equals 60000 then
+        say "a replacement in the same slot repaints just its card"
+    otherwise
+        say "FAILED: a replacement at identical bounds left stale content or damaged unrelated cards"
+    end when
+
+    !!! A full drag across the surface leaves the old and new locations disjoint.
+    value moved is move-atom with page being page, subject being first, destination being 0,
+        place being (card-at with left being 7500, top being 5000)
+    variable moved-right as array of resolved-cell is blank-places with nothing
+    evaluate resolve-lattice with page being page, output-area being output-area, places being moved-right
+    evaluate clear-damage with tracker being tracker
+    evaluate damage-between with before being replaced, after being moved-right, tracker being tracker
+    value over-here is rectangle-at with left being 0, top being 0, width being 300, height being 200
+    value over-there is rectangle-at with left being 900, top being 400, width being 300, height being 200
+    value vacated-covered is damage-covers with tracker being tracker, area being over-here
+    value arrival-covered is damage-covers with tracker being tracker, area being over-there
+    when moved and vacated-covered and arrival-covered then
+        say "a moved region damages both its old and new bounds"
+    otherwise
+        say "FAILED: a move left a stale region or missed the destination"
+    end when
 end paragraph
 
 main returns number begin paragraph
@@ -147,53 +228,7 @@ main returns number begin paragraph
         say "FAILED: a full redraw left more than one region"
     end when
 
-    !!! A region that genuinely moves, built by hand rather than through the
-    !!! arrangement operations -- because they cannot currently produce one.
-    !!!
-    !!! Divide keeps content at the first child and collapse promotes the
-    !!! survivor, so every rectangle change reachable from `arrange` grows from
-    !!! an origin it already had, and the new rectangle always contains the old.
-    !!! That means damaging only the new rectangle covers the old by accident,
-    !!! and the earlier checks pass even when the bridge is wrong. Found by
-    !!! sabotaging `damage-between` and watching the suite stay green.
-    !!!
-    !!! So the move is constructed directly against `damage-between`, which is
-    !!! a unit test of the bridge rather than of the arrangement. The case is
-    !!! not hypothetical -- a placement being dragged across a free region, and
-    !!! a molecule going to the stage, both produce exactly this -- and it is
-    !!! the one where damaging only the destination leaves the pane behind at
-    !!! its old position, which is the fault the whole book guards against.
-    variable was-left as array of resolved-cell is blank-places with nothing
-    variable moved-right as array of resolved-cell is blank-places with nothing
-    value over-there is rectangle-at with left being 900, top being 600, width being 200, height being 150
-    value over-here is rectangle-at with left being 100, top being 100, width being 200, height being 150
-    set was-left at 3 to build resolved-cell with cell being 3, area being over-here, placed being true
-    set moved-right at 3 to build resolved-cell with cell being 3, area being over-there, placed being true
-
-    value genuinely-moved is rectangle-contains with outer being over-there, inner being over-here
-    when not genuinely-moved then
-        say "the moved region does not contain where it was"
-    otherwise
-        say "FAILED: the test case is not a genuine move"
-    end when
-
-    variable travel as damage-tracker is fresh-tracker with nothing
-    evaluate damage-between with before being was-left, after being moved-right, tracker being travel
-
-    value vacated-covered is damage-covers with tracker being travel, area being over-here
-    when vacated-covered then
-        say "a moved region damages where it was"
-    otherwise
-        say "FAILED: a moved region left a stale pane behind"
-    end when
-
-    value arrival-covered is damage-covers with tracker being travel, area being over-there
-    when arrival-covered then
-        say "a moved region damages where it arrived"
-    otherwise
-        say "FAILED: a moved region is not drawn at its destination"
-    end when
-
+    evaluate check-free-damage with output-area being output-area
     say "oculus present smoke passed"
     give 0
 end paragraph

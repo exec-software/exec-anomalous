@@ -12,14 +12,9 @@
 !!! window manager. The book that understands both an event and an arrangement
 !!! sits above the two that each understand one.
 !!!
-!!! **The deepest region wins.** A resolved lattice places parents and children
-!!! alike, and a parent's rectangle contains all of its children, so a point
-!!! inside a child is inside every ancestor it has. Answering the first match
-!!! would always answer the root, which is never what anybody pointed at. So
-!!! the walk keeps looking and prefers the smallest region containing the
-!!! point, which is the deepest one by construction -- a child is strictly
-!!! inside its parent, never equal to it, except where a split has a single
-!!! child, and that case cannot arise because collapsing promotes.
+!!! The last region painted at the point wins. A child may fill its parent
+!!! exactly, and a free atom may cover a smaller pane in an earlier branch.
+!!! Neither rectangle size nor slot number tells us which one is visible.
 
 book oculus.lattice.pointing
 
@@ -60,7 +55,7 @@ public point-inside receives where as point, area as rectangle returns boolean b
     give true
 end paragraph
 
-!!! The area of a rectangle, for comparing which of two is smaller.
+!!! The area of a rectangle in pixels.
 public area-of receives area as rectangle returns override long begin paragraph
     value nothing-there is rectangle-is-empty with area being area
     when nothing-there then
@@ -75,23 +70,15 @@ end paragraph
 !!! possible: an output can be larger than the surface laid out on it.
 public region-under receives places as array of resolved-cell, where as point returns override long begin paragraph
     variable found as override long is no-cell
-    variable smallest as override long is 0
+    variable front as override long is no-cell
     variable slot as override long is 0
     repeat while slot is less than cell-capacity
         value candidate is places at slot
-        when candidate.placed then
+        when candidate.placed and candidate.paint-order is greater than front then
             value hit is point-inside with where being where, area being candidate.area
             when hit then
-                value size is area-of with area being candidate.area
-                !!! Flattened to one condition on purpose: a `when` whose
-                !!! branch holds another `when` beside an `otherwise` does not
-                !!! parse in Matrix, and two conditions read better here than
-                !!! the nesting would have anyway.
-                value better is found equals no-cell or size is less than smallest
-                when better then
-                    set found to slot
-                    set smallest to size
-                end when
+                set found to slot
+                set front to candidate.paint-order
             end when
         end when
         set slot to slot plus 1
@@ -101,7 +88,7 @@ end paragraph
 
 !!! Which molecule is under this point.
 !!!
-!!! The deepest region containing the point may hold nothing -- it may be a
+!!! The front region containing the point may hold nothing -- it may be a
 !!! split, or an empty free region -- in which case the answer is that no
 !!! molecule is there, rather than the molecule of some ancestor. Pointing at
 !!! the gap between two panes is pointing at nothing, and saying so is better
@@ -112,7 +99,9 @@ public molecule-under receives page as lattice, places as array of resolved-cell
         give no-cell
     end when
     value subject is page.cells at region
-    when not subject.live then
+    !!! A slot may already have been reused since these rectangles were drawn.
+    value shown is places at region
+    when not subject.live or subject.molecule does not equal shown.molecule then
         give no-cell
     end when
     give subject.molecule
@@ -127,8 +116,7 @@ end paragraph
 !!! predict.
 !!!
 !!! Under Picture the inset is consulted first, because it is drawn over the
-!!! principal molecule and overlaps it. Order matters here in a way it does not
-!!! for the lattice, where regions nest instead of overlapping.
+!!! principal molecule and overlaps it.
 public molecule-pointed-at receives page as lattice, places as array of resolved-cell, staged as stage, output-area as rectangle, where as point returns override long begin paragraph
     when not staged.active then
         give molecule-under with page being page, places being places, where being where

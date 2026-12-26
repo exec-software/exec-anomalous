@@ -77,11 +77,17 @@ A person can ask an agent to act on their behalf and then step away. The
 distinguishes the caller, the action, and whether someone is present.
 The kernel checks permissions as data moves between components.
 
-Applications are designed to expose individual operations that a person,
-another program, or an agent can combine in a workflow. The aim is to let
-people find the same resource through several tags and searches while keeping
-its identity and history intact. The [storage specification](specs/system/filesystem.md)
-describes the proposed filesystem and recovery model.
+Applications are designed to expose operations that a person, another program,
+or an agent can combine in a workflow. The [Lambda desktop design](specs/system/lambda-desktop.md)
+represents programs and data as shapes on tabbed desks. One Uniscreen hosts
+the desks. The UNIBAR follows the active application and opens system tools
+as inlays.
+
+The [storage specification](specs/system/filesystem.md) describes recovery
+and a single root with stable file identities, tags, and no filename
+extensions. The planned file manager will let people hide or sort items
+and show the same file in several nested virtual folders without duplicating
+it. Searches and changes to the view preserve the file's identity and history.
 
 ## How the system fits together
 
@@ -112,17 +118,30 @@ See the [glossary](docs/nomenclature.md) for the full vocabulary.
 
 Start with [Anomalous Dimension](https://github.com/exec-software/exec-anomalous-dimension),
 the public application development kit. Each interface has a manifest that
-distinguishes tested operations from declarations. For example, the kernel
-implements [port and endpoint operations](docs/adr/0176-give-programs-rites-for-the-links-and-keep-the-decisions-with-people.md),
-but the native test program still lacks the host setup needed to exercise
-that path end to end.
+distinguishes tested operations from declarations.
+
+Run `make ny-vessel-smoke` separately from the host tests in `make check` to
+exercise [port and endpoint operations](docs/adr/0176-give-programs-rites-for-the-links-and-keep-the-decisions-with-people.md)
+in QEMU. The supervisor supplies endpoints, a bond, a purpose, and an actor
+for one inspected Ny image. The [link admission tests](docs/adr/0183-qualify-ny-link-admission.md)
+send a labelled message, retry a refused receive with the allowed purpose,
+and verify that an unattended launch cannot send. A third launch stays
+attended while the supervisor [withdraws the send right](docs/adr/0186-withdraw-rights-between-rites.md)
+after the port opens. Normal boot excludes this fixture. The general launcher
+still needs to authenticate packages and user decisions, issue grants, and
+revoke them.
 
 The [Oculus windowing layer](oculus/src/oculus/lattice/) implements the
 layout model for [Lambda](docs/adr/0178-make-the-lattice-the-windowing-model-and-keep-the-compositor.md).
 Its Matrix tests cover splitting a region, placing panes, and dragging a pane
-between tiled and free layouts. [Native layout integration](docs/adr/0182-unpin-the-vendored-nil-toolchain-before-running-the-lattice-natively.md)
-and [HAG device access](docs/adr/0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md)
-are separate development efforts.
+between tiled and free layouts. On Linux, [Oculus](oculus/README.md) runs
+Lambda's Ny controller and can open server-backed Antimatter Lambda in one
+child WebView inside a NIL UI window. Oculus and the freestanding Ny drawing
+vessel share the Matrix code that calculates split boundaries. The QEMU
+desktop still uses the Rust workspace service. Running the full Lambda
+desktop in the guest requires application admission and a display provider.
+See the [native layout decision](docs/adr/0182-unpin-the-vendored-nil-toolchain-before-running-the-lattice-natively.md)
+and the separate work on [HAG device access](docs/adr/0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md).
 
 To run the layout tests on the host, set `NIL_SDK` to the absolute path of
 a compatible [NIL SDK](https://github.com/exec-software/exec-nil-framework)

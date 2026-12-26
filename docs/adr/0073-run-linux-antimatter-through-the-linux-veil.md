@@ -4,6 +4,10 @@
 application milestone and preserves this Linux compatibility work for the
 later ELF comparison.
 
+[ADR 0184](0184-one-root-and-tagged-files.md) supersedes the native `.re`
+naming convention mentioned below. Linux filenames and paths remain part of
+the compatibility interface.
+
 - Status: Accepted
 - Date: 2026-10-07
 - Scope: Product direction; Linux application support remains open

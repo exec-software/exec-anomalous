@@ -1,0 +1,21 @@
+!!! The host compositor and the freestanding Ny vessel share these split
+!!! boundaries. A stage with N columns has N + 1 edges, numbered 0 through N.
+book oculus.lattice.stage-edges
+
+public stage-edge receives origin as override long, extent as override long, total as override long, index as override long returns override long begin paragraph
+    !!! Independent guards keep this usable with the freestanding scalar ABI.
+    when total is less than 1 then
+        give origin
+    end when
+    when extent is less than 1 then
+        give origin
+    end when
+    when index is at most 0 then
+        give origin
+    end when
+    when index is at least total then
+        give origin plus extent
+    end when
+    !!! Apply the signed output origin after truncating the positive offset.
+    give origin plus (extent times index over total)
+end paragraph

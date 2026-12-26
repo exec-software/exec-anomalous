@@ -1,7 +1,7 @@
 # The Anomalous-owned half of a Ny vessel.
 #
 # Ny supplies a freestanding object that publishes __ny_entry and imports the
-# native runtime hooks the shipped archive satisfies, plus the two symbols this
+# native runtime hooks the shipped archive satisfies, plus the host symbols this
 # file defines. It knows nothing about mailboxes or interrupt vectors, and under
 # ADR 0019 it should not: that ABI is ours and is unstable pre-alpha. This file
 # is the whole of the binding.
@@ -94,9 +94,10 @@
 .set rite_right_display_update, 0x10
 
 .set rite_status_ok, 0
+.set rite_status_denied, 2
 
-# Offsets inside the three link bodies. Each begins with the size, version and
-# reserved words every body of this family begins with.
+# Offsets inside the link bodies. All begin with size and version.
+# The receive request puts its purpose in place of the reserved word.
 .set link_body_size, 0
 .set link_body_version, 2
 .set link_body_reserved, 4
@@ -117,9 +118,16 @@
 .set bonded_value_port_generation, 32
 .set bonded_value_size, 40
 
+.set purposed_request_purpose, 4
+.set purposed_request_endpoint_slot, 8
+.set purposed_request_endpoint_generation, 16
+.set purposed_request_size, 24
+.set link_text_capacity, 32
+
 # The trace words for the link rites, so a transcript can tell them apart.
 .set vessel_declare_trace, 0x4c494e4b44454331
 .set vessel_send_trace, 0x4c494e4b53454e31
+.set vessel_receive_trace, 0x4c494e4b52454331
 
 # The status this vessel exits with when Ny fails inside it, and when it
 # fails with nothing to say. Neither can collide with a value Ny returns.
@@ -192,7 +200,17 @@
 
 # Every GPR but R15 is zero at the gate, so the dispatcher validates a
 # complete frame rather than trusting ambient register state.
+# Share the scrubber to keep the mixed Ny/Matrix image inside its two
+# pages. The return restores RSP and leaves flags alone. Keep each INT
+# inline so that every gate still resumes at its own inspected address.
 .macro vessel_submit
+    callq .Lvessel_scrub
+    int $vessel_rite_gate_vector
+.endm
+
+.section .text.ny_vessel_rite,"ax",@progbits
+.p2align 4
+.Lvessel_scrub:
     xorq %rax, %rax
     xorq %rbx, %rbx
     xorq %rcx, %rcx
@@ -209,31 +227,34 @@
     xorq %r14, %r14
     pushq $rite_sanitized_flags
     popfq
-    int $vessel_rite_gate_vector
-.endm
+    retq
 
-.macro vessel_validate_reply status_value, trace_word_value
+# Every reply must match its own request, including rejected calls.
+# RAX carries the expected trace. No accepted envelope authorizes a
+# particular payload shape until its caller checks the kind and size.
+.Lvessel_envelope:
     cmpw $rite_reply_size, rite_reply_header_size(%r15)
-    jne .Lvessel_invalid
-    cmpw $\status_value, rite_reply_status(%r15)
-    jne .Lvessel_invalid
-    cmpw $rite_payload_none, rite_reply_payload_kind(%r15)
     jne .Lvessel_invalid
     cmpw $0, rite_reply_reserved(%r15)
     jne .Lvessel_invalid
-    cmpl $0, rite_reply_payload_size(%r15)
-    jne .Lvessel_invalid
     cmpl $0, rite_reply_reserved_2(%r15)
     jne .Lvessel_invalid
-    movabsq $\trace_word_value, %rax
     cmpq %rax, rite_reply_trace_id(%r15)
     jne .Lvessel_invalid
     cmpq %rax, rite_reply_trace_id + 8(%r15)
     jne .Lvessel_invalid
-.endm
+    retq
 
-.section .text.ny_vessel_rite,"ax",@progbits
-.p2align 4
+.Lvessel_ack:
+    callq .Lvessel_envelope
+    cmpw $rite_status_ok, rite_reply_status(%r15)
+    jne .Lvessel_invalid
+.Lvessel_empty:
+    cmpw $rite_payload_none, rite_reply_payload_kind(%r15)
+    jne .Lvessel_invalid
+    cmpl $0, rite_reply_payload_size(%r15)
+    jne .Lvessel_invalid
+    retq
 
 # long anomalous_rite_console_write(const char *message)
 #
@@ -288,7 +309,8 @@ anomalous_rite_console_write:
     vessel_submit
 .global anomalous_ny_vessel_console_return
 anomalous_ny_vessel_console_return:
-    vessel_validate_reply rite_status_ok, vessel_console_trace
+    movabsq $vessel_console_trace, %rax
+    callq .Lvessel_ack
     # The committed length comes back from the vessel's own cell, because the
     # submission cleared every register that could have carried it.
     movq anomalous_ny_vessel_length(%rip), %rax
@@ -450,7 +472,8 @@ anomalous_rite_display_fill:
     vessel_submit
 .global anomalous_ny_vessel_fill_return
 anomalous_ny_vessel_fill_return:
-    vessel_validate_reply rite_status_ok, vessel_display_trace
+    movabsq $vessel_display_trace, %rax
+    callq .Lvessel_ack
     # Read back from the vessel's own cell: submission cleared every register
     # that could have carried it.
     movq anomalous_ny_vessel_body_length(%rip), %rax
@@ -488,23 +511,12 @@ anomalous_ny_vessel_fill_return:
     retq
 .size anomalous_rite_display_fill, . - anomalous_rite_display_fill
 
-# long anomalous_rite_port_declare(long endpoint_slot, long tags)
-#
-# The first link, from Ny. The vessel asks for an export port on an endpoint,
-# carrying a classification, and gets back a reference it can later send by.
-#
-# What it cannot do here is decide whether it may. The exposure this is checked
-# against was written by somebody else and names the minimum every port of this
-# program must carry, so a vessel asking for a quieter port than it was
-# admitted for is refused -- and refused by the kernel, not by this stub. The
-# stub's only job is to say the question in the shape the kernel reads.
-#
-# Returns the port's slot with its generation in the high word, or -1 if the
-# kernel refused. A refusal is a value Ny can test, which is the point: a
-# vessel that cannot see a refusal cannot behave differently because of one.
-.global anomalous_rite_port_declare
-.type anomalous_rite_port_declare, @function
-anomalous_rite_port_declare:
+# Link bodies are copied through one private mailbox. The references name
+# generation-one endpoints and bonds installed by the host at bring-up.
+# The link profile carries 1..32 printable ASCII bytes, so a refused receive
+# can return empty text without ambiguity. All three gates preserve the
+# System V callee-saved registers and align the stack for the reply checker.
+.macro link_enter
     pushq %rbx
     pushq %rbp
     pushq %r12
@@ -512,140 +524,216 @@ anomalous_rite_port_declare:
     pushq %r14
     pushq %r15
     pushq %rax
-
     movabsq $vessel_mailbox_address, %r15
-    # The body, written field by field. The generation is always one here: this
-    # vessel's endpoints are the ones the host made for it at bring-up.
+.endm
+
+.Llink_return:
+    popq %rcx
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbp
+    popq %rbx
+    retq
+
+# EDX carries the exact size, including any value bytes. Each operation
+# still needs its own gate site so the kernel can check the saved RIP.
+.macro link_submit operation, kind, right, trace
+    movw $rite_call_size, rite_call_header_size(%r15)
+    movw $\operation, rite_call_operation(%r15)
+    movw $\kind, rite_call_payload_kind(%r15)
+    movw $0, rite_call_reserved(%r15)
+    movq $\right, rite_call_rights_present(%r15)
+    movl %edx, rite_call_payload_size(%r15)
+    movl %edx, rite_call_payload_limit(%r15)
+    movabsq $\trace, %rax
+    movq %rax, rite_call_trace_id(%r15)
+    movq %rax, rite_call_trace_id + 8(%r15)
+    vessel_submit
+.endm
+
+# RAX names the expected trace. Check the envelope even on refusal. Only
+# an explicit payload-free denial sets carry. An unexpected status, stale
+# sequence or malformed answer fails the vessel rather than feigning denial.
+.Llink_reply:
+    callq .Lvessel_envelope
+    movq rite_reply_sequence(%r15), %rcx
+    cmpq .Llink_sequence(%rip), %rcx
+    jbe .Lvessel_invalid
+    movq %rcx, .Llink_sequence(%rip)
+    cmpw $rite_status_ok, rite_reply_status(%r15)
+    je .Llink_ok
+    cmpw $rite_status_denied, rite_reply_status(%r15)
+    jne .Lvessel_invalid
+    callq .Lvessel_empty
+    stc
+    retq
+.Llink_ok:
+    clc
+    retq
+
+# Return the port slot, retaining its generation for the next send.
+# A refusal invalidates the previous reference and returns -1.
+.global anomalous_rite_port_declare
+.type anomalous_rite_port_declare, @function
+anomalous_rite_port_declare:
+    link_enter
     movw $port_declaration_size, rite_payload + link_body_size(%r15)
     movw $link_version_1, rite_payload + link_body_version(%r15)
     movl $0, rite_payload + link_body_reserved(%r15)
     movq %rdi, rite_payload + port_declaration_endpoint_slot(%r15)
     movq $1, rite_payload + port_declaration_endpoint_generation(%r15)
     movq %rsi, rite_payload + port_declaration_tags(%r15)
-
-    movw $rite_call_size, rite_call_header_size(%r15)
-    movw $rite_operation_port_declare, rite_call_operation(%r15)
-    movw $rite_payload_port_declaration, rite_call_payload_kind(%r15)
-    movw $0, rite_call_reserved(%r15)
-    movq $rite_right_port_declare, rite_call_rights_present(%r15)
-    movl $port_declaration_size, rite_call_payload_size(%r15)
-    movl $port_declaration_size, rite_call_payload_limit(%r15)
-    movabsq $vessel_declare_trace, %rax
-    movq %rax, rite_call_trace_id(%r15)
-    movq %rax, rite_call_trace_id + 8(%r15)
-    vessel_submit
+    movl $port_declaration_size, %edx
+    link_submit rite_operation_port_declare, rite_payload_port_declaration, rite_right_port_declare, vessel_declare_trace
 .global anomalous_ny_vessel_declare_return
 anomalous_ny_vessel_declare_return:
-    # Not vessel_validate_reply: that macro requires an empty body, and this
-    # reply carries one. A declaration that came back with nothing in it would
-    # be a wrong success, so the shape is checked here rather than assumed.
-    cmpw $rite_reply_size, rite_reply_header_size(%r15)
-    jne .Lvessel_declare_refused
-    cmpw $rite_status_ok, rite_reply_status(%r15)
-    jne .Lvessel_declare_refused
+    movabsq $vessel_declare_trace, %rax
+    callq .Llink_reply
+    jc .Ldeclare_denied
     cmpw $rite_payload_port_reference, rite_reply_payload_kind(%r15)
-    jne .Lvessel_declare_refused
+    jne .Lvessel_invalid
     cmpl $port_reference_size, rite_reply_payload_size(%r15)
-    jne .Lvessel_declare_refused
+    jne .Lvessel_invalid
     cmpw $port_reference_size, rite_payload + link_body_size(%r15)
-    jne .Lvessel_declare_refused
-    movq rite_payload + port_reference_port_generation(%r15), %rax
+    jne .Lvessel_invalid
+    cmpw $link_version_1, rite_payload + link_body_version(%r15)
+    jne .Lvessel_invalid
+    cmpl $0, rite_payload + link_body_reserved(%r15)
+    jne .Lvessel_invalid
+    movq rite_payload + port_reference_port_generation(%r15), %rcx
+    cmpq $1, %rcx
+    jne .Lvessel_invalid
+    movq rite_payload + port_reference_port_slot(%r15), %rax
     testq %rax, %rax
-    jz .Lvessel_declare_refused
-    movq rite_payload + port_reference_port_slot(%r15), %rbx
-    movq %rbx, anomalous_ny_vessel_port_slot(%rip)
-    movq %rax, anomalous_ny_vessel_port_generation(%rip)
-    movq %rbx, %rax
-    jmp .Lvessel_declare_done
-.Lvessel_declare_refused:
-    movq $-1, %rax
+    js .Lvessel_invalid
+    movq %rax, anomalous_ny_vessel_port_slot(%rip)
+    movq %rcx, anomalous_ny_vessel_port_generation(%rip)
+    jmp .Llink_return
+.Ldeclare_denied:
     movq $0, anomalous_ny_vessel_port_generation(%rip)
-.Lvessel_declare_done:
-    movq %rax, %rbx
-    popq %rax
-    movq %rbx, %rax
-    popq %r15
-    popq %r14
-    popq %r13
-    popq %r12
-    popq %rbp
-    popq %rbx
-    retq
+    movq $-1, %rax
+    jmp .Llink_return
 .size anomalous_rite_port_declare, . - anomalous_rite_port_declare
 
-# long anomalous_rite_endpoint_send(long bond_slot, long endpoint_slot)
-#
-# The third link, from Ny. The value leaves by the port the vessel declared --
-# whose reference is in the vessel's own cell, not a parameter, because the
-# second link makes the label the port's business and the vessel has exactly
-# one port to send by.
-#
-# There is no classification parameter and there is nowhere to put one. The
-# kernel reads the label off the port's declaration. A `tags` argument here
-# would be the forgery link 2 exists to prevent, arriving as a convenience.
+# Send the caller's text through the current port. There is deliberately
+# no caller-supplied label. Reject a missing port or invalid text locally.
 .global anomalous_rite_endpoint_send
 .type anomalous_rite_endpoint_send, @function
 anomalous_rite_endpoint_send:
-    pushq %rbx
-    pushq %rbp
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
-    pushq %rax
-
-    movq %rdi, %r12
-    movabsq $vessel_mailbox_address, %r15
+    link_enter
     movq anomalous_ny_vessel_port_generation(%rip), %rax
     testq %rax, %rax
-    jz .Lvessel_send_refused
-
+    jz .Lsend_refused
     movw $bonded_value_size, rite_payload + link_body_size(%r15)
     movw $link_version_1, rite_payload + link_body_version(%r15)
     movl $0, rite_payload + link_body_reserved(%r15)
-    movq %r12, rite_payload + bonded_value_bond_slot(%r15)
+    movq %rdi, rite_payload + bonded_value_bond_slot(%r15)
     movq $1, rite_payload + bonded_value_bond_generation(%r15)
     movq anomalous_ny_vessel_port_slot(%rip), %rbx
     movq %rbx, rite_payload + bonded_value_port_slot(%r15)
     movq %rax, rite_payload + bonded_value_port_generation(%r15)
-    # Five bytes of value, after the header.
-    movl $0x6c6c6568, rite_payload + bonded_value_size(%r15)
-    movb $0x6f, rite_payload + bonded_value_size + 4(%r15)
-
-    movw $rite_call_size, rite_call_header_size(%r15)
-    movw $rite_operation_endpoint_send, rite_call_operation(%r15)
-    movw $rite_payload_bonded_value, rite_call_payload_kind(%r15)
-    movw $0, rite_call_reserved(%r15)
-    movq $rite_right_endpoint_send, rite_call_rights_present(%r15)
-    movl $bonded_value_size + 5, rite_call_payload_size(%r15)
-    movl $bonded_value_size + 5, rite_call_payload_limit(%r15)
-    movabsq $vessel_send_trace, %rax
-    movq %rax, rite_call_trace_id(%r15)
-    movq %rax, rite_call_trace_id + 8(%r15)
-    vessel_submit
+    xorl %edx, %edx
+.Lsend_copy:
+    movb (%rsi,%rdx), %al
+    testb %al, %al
+    jz .Lsend_ready
+    cmpl $link_text_capacity, %edx
+    jae .Lsend_refused
+    cmpb $32, %al
+    jb .Lsend_refused
+    cmpb $126, %al
+    ja .Lsend_refused
+    movb %al, rite_payload + bonded_value_size(%r15,%rdx)
+    incl %edx
+    jmp .Lsend_copy
+.Lsend_ready:
+    testl %edx, %edx
+    jz .Lsend_refused
+    addl $bonded_value_size, %edx
+    link_submit rite_operation_endpoint_send, rite_payload_bonded_value, rite_right_endpoint_send, vessel_send_trace
 .global anomalous_ny_vessel_send_return
 anomalous_ny_vessel_send_return:
-    cmpw $rite_reply_size, rite_reply_header_size(%r15)
-    jne .Lvessel_send_refused
-    cmpw $rite_status_ok, rite_reply_status(%r15)
-    jne .Lvessel_send_refused
-    cmpw $rite_payload_none, rite_reply_payload_kind(%r15)
-    jne .Lvessel_send_refused
-    movq $1, %rbx
-    jmp .Lvessel_send_done
-.Lvessel_send_refused:
-    movq $0, %rbx
-.Lvessel_send_done:
-    popq %rax
-    movq %rbx, %rax
-    popq %r15
-    popq %r14
-    popq %r13
-    popq %r12
-    popq %rbp
-    popq %rbx
-    retq
+    movabsq $vessel_send_trace, %rax
+    callq .Llink_reply
+    jc .Lsend_refused
+    callq .Lvessel_empty
+    movl $1, %eax
+    jmp .Llink_return
+.Lsend_refused:
+    xorl %eax, %eax
+    jmp .Llink_return
 .size anomalous_rite_endpoint_send, . - anomalous_rite_endpoint_send
+
+# A receive carries a u32 purpose. Never narrow a larger value into a
+# different valid purpose. A successful reply is the value itself, without
+# a second header. Copy into the vessel's own cell before exposing Ny text.
+.global anomalous_rite_endpoint_receive
+.type anomalous_rite_endpoint_receive, @function
+anomalous_rite_endpoint_receive:
+    link_enter
+    movl %esi, %eax
+    cmpq %rax, %rsi
+    jne .Lvessel_invalid
+    movw $purposed_request_size, rite_payload + link_body_size(%r15)
+    movw $link_version_1, rite_payload + link_body_version(%r15)
+    movl %esi, rite_payload + purposed_request_purpose(%r15)
+    movq %rdi, rite_payload + purposed_request_endpoint_slot(%r15)
+    movq $1, rite_payload + purposed_request_endpoint_generation(%r15)
+    movl $purposed_request_size, %edx
+    link_submit rite_operation_endpoint_receive, rite_payload_purposed_request, rite_right_endpoint_receive, vessel_receive_trace
+.global anomalous_ny_vessel_receive_return
+anomalous_ny_vessel_receive_return:
+    movabsq $vessel_receive_trace, %rax
+    callq .Llink_reply
+    leaq .Llink_text(%rip), %rax
+    movl $0, %edx
+    jc .Lreceive_done
+    cmpw $rite_payload_purposed_delivery, rite_reply_payload_kind(%r15)
+    jne .Lvessel_invalid
+    movl rite_reply_payload_size(%r15), %ecx
+    testl %ecx, %ecx
+    jz .Lvessel_invalid
+    cmpl $link_text_capacity, %ecx
+    ja .Lvessel_invalid
+.Lreceive_copy:
+    movb rite_payload(%r15,%rdx), %bl
+    cmpb $32, %bl
+    jb .Lvessel_invalid
+    cmpb $126, %bl
+    ja .Lvessel_invalid
+    movb %bl, (%rax,%rdx)
+    incl %edx
+    cmpl %ecx, %edx
+    jb .Lreceive_copy
+.Lreceive_done:
+    movb $0, (%rax,%rdx)
+    jmp .Llink_return
+.size anomalous_rite_endpoint_receive, . - anomalous_rite_endpoint_receive
+
+# The Ny caller supplies both values. Require their terminators to agree
+# too, so a delivered prefix cannot pass for the text that was offered.
+.global anomalous_vessel_text_equal
+.type anomalous_vessel_text_equal, @function
+anomalous_vessel_text_equal:
+    xorl %eax, %eax
+    xorl %ecx, %ecx
+.Lequal_next:
+    movb (%rdi,%rcx), %dl
+    cmpb (%rsi,%rcx), %dl
+    jne .Lequal_done
+    testb %dl, %dl
+    jz .Lequal_match
+    incl %ecx
+    cmpl $link_text_capacity, %ecx
+    jbe .Lequal_next
+    retq
+.Lequal_match:
+    incl %eax
+.Lequal_done:
+    retq
+.size anomalous_vessel_text_equal, . - anomalous_vessel_text_equal
 
 # const char *anomalous_rite_input_read(void)
 #
@@ -691,24 +779,13 @@ anomalous_rite_input_read:
     vessel_submit
 .global anomalous_ny_vessel_input_return
 anomalous_ny_vessel_input_return:
-    # The reply envelope. A console write is acknowledged with no payload; this
-    # one must carry a delivery, so the payload-free shape is a failure here.
-    cmpw $rite_reply_size, rite_reply_header_size(%r15)
-    jne .Lvessel_invalid
+    movabsq $vessel_input_trace, %rax
+    callq .Lvessel_envelope
     cmpw $rite_status_ok, rite_reply_status(%r15)
     jne .Lvessel_invalid
     cmpw $rite_payload_session_input_delivery, rite_reply_payload_kind(%r15)
     jne .Lvessel_invalid
-    cmpw $0, rite_reply_reserved(%r15)
-    jne .Lvessel_invalid
     cmpl $vessel_input_delivery_size, rite_reply_payload_size(%r15)
-    jne .Lvessel_invalid
-    cmpl $0, rite_reply_reserved_2(%r15)
-    jne .Lvessel_invalid
-    movabsq $vessel_input_trace, %rax
-    cmpq %rax, rite_reply_trace_id(%r15)
-    jne .Lvessel_invalid
-    cmpq %rax, rite_reply_trace_id + 8(%r15)
     jne .Lvessel_invalid
 
     # The delivery body. This vessel understands inserted text from a human
@@ -767,8 +844,8 @@ anomalous_ny_vessel_input_return:
 # holds lives in its own pages and its own stack, and the gate restores every
 # register from the frame it saved.
 #
-# No call is made between the saves and the submission, so unlike the two
-# stubs above this one needs no alignment padding.
+# The private scrubber and reply checker use only integer registers and
+# call no external code, so this stub needs no alignment padding.
 .global anomalous_rite_yield
 .type anomalous_rite_yield, @function
 anomalous_rite_yield:
@@ -793,7 +870,8 @@ anomalous_rite_yield:
     vessel_submit
 .global anomalous_ny_vessel_yield_return
 anomalous_ny_vessel_yield_return:
-    vessel_validate_reply rite_status_ok, vessel_yield_trace
+    movabsq $vessel_yield_trace, %rax
+    callq .Lvessel_ack
     incq anomalous_ny_vessel_yields(%rip)
 
     popq %r15
@@ -1009,5 +1087,10 @@ anomalous_ny_vessel_port_slot:
 .global anomalous_ny_vessel_port_generation
 anomalous_ny_vessel_port_generation:
     .zero 8
+
+.Llink_sequence:
+    .zero 8
+.Llink_text:
+    .zero link_text_capacity + 1
 
 .section .note.GNU-stack,"",@progbits

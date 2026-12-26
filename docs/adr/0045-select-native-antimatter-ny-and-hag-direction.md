@@ -4,6 +4,9 @@
 - Date: 2026-10-03
 - Scope: Product direction; implementation gates remain open.
 
+[ADR 0184](0184-one-root-and-tagged-files.md) governs native naming.
+The historical port discussion below predates extensionless native objects.
+
 ## Clarified application target — 2026-10-07
 
 Accepted [ADR 0073](0073-run-linux-antimatter-through-the-linux-veil.md) records

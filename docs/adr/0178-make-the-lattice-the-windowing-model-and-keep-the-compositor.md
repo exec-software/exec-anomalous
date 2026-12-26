@@ -6,6 +6,14 @@
 - Superseded by: none
 - Related: ADR 0177 (the development kit), ADR 0176 (rites for the links)
 
+## Current scope
+
+[ADR 0185](0185-compose-the-uniscreen-from-desks.md) selects one Uniscreen
+and tabbed desks. The gap described below records the starting point.
+Oculus now exercises lattice resolution, pointing and presentation on the
+[host](../../oculus/README.md). This proposal's remaining migration details
+are separate from the desktop decision.
+
 ## Context
 
 Lambda is the production desktop layer for Anomalous. Its model is recorded in

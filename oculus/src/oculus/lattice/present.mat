@@ -8,7 +8,7 @@
 !!! understands both sits here, above the one that understands neither.
 !!!
 !!! What it answers is the question an incremental redraw asks: the arrangement
-!!! changed, so which pixels are current wrong? A region that moved damages both
+!!! changed, so which pixels are wrong? A region that moved damages both
 !!! where it was and where it is, which is the part that is easy to get half
 !!! right. Damaging only the new rectangle leaves the old one on screen, and
 !!! that stale pane is the exact fault the damage rules in the compositor are
@@ -23,23 +23,52 @@ read everything from oculus.compositor.damage
 read everything from oculus.lattice.cell
 read everything from oculus.lattice.resolve
 
-!!! Mark everything that differs between one arrangement and the next.
+!!! Raising a card changes just the intersections with the cards it crossed.
+!!! Inserting or removing an unrelated pane may renumber the entire tail of
+!!! the walk, so an absolute change of paint order alone says nothing.
 !!!
-!!! Both resolutions are of the same output, so a region is compared with
-!!! itself by index. Three cases, and each damages what a person would expect:
+!!! Scan neighbours only for a rank that changed. If both ranks changed, the
+!!! lower slot handles the pair. One rank can stay fixed even when the pair
+!!! swaps, for example the middle card in a reversal of three cards.
 !!!
-!!!   - A region that **moved or resized** damages both rectangles. Where it
-!!!     was must be repainted by whatever is there current, and where it is must be
-!!!     drawn. Union rather than two marks, since `mark-damaged` would merge
-!!!     them anyway whenever they touch -- which, for a pane that moved
-!!!     slightly, is almost always.
-!!!   - A region that **went away** damages where it was. Nothing will draw
-!!!     over it otherwise, and a collapsed pane that leaves its last contents
-!!!     behind is the most visible failure this book has.
-!!!   - A region that **appeared** damages where it is.
-!!!
-!!! A region that did not move is not damaged, which is the entire point: a
-!!! split collapsing on one side of the screen must not repaint the other.
+!!! Check the same intersections without modifying the tracker when verifying
+!!! coverage. Moves and replacements are already covered in full by the caller.
+cover-crossings receives before as array of resolved-cell, after as array of resolved-cell, slot as override long, tracker as damage-tracker, checking as boolean returns boolean begin paragraph
+    value was is before at slot
+    value current is after at slot
+    when was.paint-order equals current.paint-order then
+        give true
+    end when
+
+    variable other as override long is 0
+    repeat while other is less than cell-capacity
+        value prior is before at other
+        value later is after at other
+        value compare-pair is other is greater than slot or prior.paint-order equals later.paint-order
+        when prior.placed and later.placed and compare-pair then
+            value behind is was.paint-order is less than prior.paint-order
+            value still-behind is current.paint-order is less than later.paint-order
+            when behind does not equal still-behind then
+                value overlap is intersect-rectangles with first being current.area, second being later.area
+                when not checking then
+                    evaluate mark-damaged with tracker being tracker, area being overlap
+                end when
+                when checking then
+                    value covered is damage-covers with tracker being tracker, area being overlap
+                    when not covered then
+                        give false
+                    end when
+                end when
+            end when
+        end when
+        set other to other plus 1
+    end repeat
+    give true
+end paragraph
+
+!!! A slot can be reused between frames. Save the old occupant in the
+!!! resolution so even a replacement at identical bounds and rank repaints.
+!!! Moves cover both extents, departures the old one, arrivals the new one.
 public damage-between receives before as array of resolved-cell, after as array of resolved-cell, tracker as damage-tracker begin paragraph
     variable slot as override long is 0
     repeat while slot is less than cell-capacity
@@ -48,10 +77,13 @@ public damage-between receives before as array of resolved-cell, after as array 
 
         when was.placed and current.placed then
             value unmoved is rectangles-equal with first being was.area, second being current.area
-            when not unmoved then
+            when not unmoved or was.molecule does not equal current.molecule then
                 evaluate mark-damaged with
                     tracker being tracker,
                     area being (union-rectangles with first being was.area, second being current.area)
+            otherwise
+                evaluate cover-crossings with before being before, after being after,
+                    slot being slot, tracker being tracker, checking being false
             end when
         end when
 
@@ -77,7 +109,7 @@ public damage-whole-arrangement receives page as lattice, output-area as rectang
     evaluate mark-everything with tracker being tracker, output-area being output-area
 end paragraph
 
-!!! Is every region that moved going to be redrawn?
+!!! Is every change of bounds, content or stacking covered?
 !!!
 !!! The check that damage did not under-report, asked of the two resolutions
 !!! rather than of the tracker alone, so it is a statement about this bridge
@@ -92,7 +124,7 @@ public every-change-is-covered receives before as array of resolved-cell, after 
 
         when was.placed and current.placed then
             value unmoved is rectangles-equal with first being was.area, second being current.area
-            when not unmoved then
+            when not unmoved or was.molecule does not equal current.molecule then
                 value old-covered is damage-covers with tracker being tracker, area being was.area
                 when not old-covered then
                     give false
@@ -101,6 +133,11 @@ public every-change-is-covered receives before as array of resolved-cell, after 
                 when not new-covered then
                     give false
                 end when
+            end when
+            value crossings-covered is cover-crossings with before being before, after being after,
+                slot being slot, tracker being tracker, checking being true
+            when not crossings-covered then
+                give false
             end when
         end when
 

@@ -1000,9 +1000,11 @@ Accepted [ADR 0102](../../docs/adr/0102-admit-bounded-program-semantic-manifests
 implements a shared `no_std` derivation and admission component with host
 pack/inspect commands. The bounded textual NIL profile derives console
 authority from every accepted function, retains one plain authored main intent
-and binds both to the exact edition's SHA-256. An unsigned `.re` envelope must
-match independent rederivation and an explicit workload ceiling. Its borrowed
-admission witness is a host policy result, not a live native grant.
+and binds both to the exact edition's SHA-256. The proof's unsigned `.re`
+envelope must match independent rederivation and an explicit workload ceiling.
+The suffix records a host fixture convention. Native objects have no extension
+under [ADR 0184](../../docs/adr/0184-one-root-and-tagged-files.md). The borrowed
+admission witness records a host policy result and confers no live native grant.
 
 All 25 final jobs passed on their first attempts against 608 unchanged source
 files. Host suites passed eighteen manifest, nine focused tooling, 644 default
@@ -1226,8 +1228,8 @@ TCG/KVM 96/320 MiB runs copied
 Each eighteen-record proof reports four raw calls, three returns, 120 native
 calls and 109 copy attempts (91 successes, eighteen rejections), then complete
 retirement. This measures the actual request without assigning namespace
-meaning or returning a fourth result. The 256-byte pathname capture budget introduces
-no global native path or depth limit.
+meaning or returning a fourth result. The 256-byte pathname capture budget
+applies only to this Linux compatibility proof.
 
 All 29 required/affected targets, negative provisioning and the final evidence
 audit passed. All five development images remained identical, all 482 frozen
@@ -1245,7 +1247,8 @@ through task-incarnation descriptor lifetimes, including replacement of the
 same name in another view. Open, bounded sequential read and close update local
 state only after a synchronous publication callback commits; rejection preserves
 committed state, while an unknown outcome or callback unwind revokes the service.
-Explicit per-instance budgets introduce no global path length or depth limit.
+Explicit per-instance budgets introduce no global path length or depth limit
+for the Linux adapter. Its namespace is separate from the flat native file root.
 
 The host qualification binds held libc bytes at the base library name
 and declares the observed hwcaps candidate absent within its configured view.
