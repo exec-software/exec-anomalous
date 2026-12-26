@@ -1,0 +1,34 @@
+nildata 1
+object
+  schema is "djinn.profile.copyright.v1"
+  profile is "execute-global"
+  status is "enforced"
+  holder is "Execute Software"
+  founded is 2008
+  notation is "roman"
+  mark is "(C)"
+  markPlacement is "before-the-roman-numerals"
+  reserved is "All rights reserved."
+  separator is " - "
+  spacing is "two-spaces-after-period"
+  template is "Copyright (C) {start} - {end} {holder}.  {reserved}"
+  rendered is "Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved."
+  migration is an object
+    oldRendered is "Copyright MMVIII - MMXXVI Execute Software.  All rights reserved."
+    action is "the tool rewrites every existing header to the (C) form; files missing the mark are a build failure while enforcement is on"
+  end object
+  recompute is an object
+    end is "current-year"
+    start is "fixed"
+  end object
+  appliesTo is an array
+    item is "every source file"
+    item is "license"
+    item is "notice.md"
+    item is "every generated artifact header"
+  end array
+  exemptions is an array
+    item is "vendored third-party source, which keeps its own notice"
+    item is "generated lockfiles owned by a foreign tool"
+  end array
+end object

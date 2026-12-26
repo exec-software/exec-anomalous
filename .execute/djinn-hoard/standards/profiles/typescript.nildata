@@ -1,0 +1,33 @@
+nildata 1
+object
+  schema is "djinn.profile.language.v1"
+  language is "typescript"
+  status is "draft"
+  draftReason is "written from the language decisions and the spec fixture; the prose standard is the authority"
+  document is "languages/typescript.md"
+  base is "TypeScript style guide / Prettier, modified"
+  extensions is an array
+    item is ".ts"
+    item is ".tsx"
+    item is ".js"
+    item is ".jsx"
+  end array
+  specFixture is "spec/language-spec.typescript"
+  formatting is an object
+    style is "camel-style"
+    indent is "two-spaces"
+    tabs are "forbidden"
+    wrapColumn is 100
+    longParameterList is an object
+      oneLineWhileFits is true
+      wrapEachParameterOnOwnLine is true
+      aligned is true
+    end object
+  end object
+  naming is an object
+    case is "camel"
+    contextInName is true
+    contextRule is "project-system-area-section: a name says what it belongs to before it says what it is"
+  end object
+  copyright is "every source file"
+end object

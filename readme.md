@@ -31,31 +31,40 @@ the cards into position and press **T** to switch themes.
 
 ## Boot in QEMU
 
-Use an x86-64 Linux host with Git, Bash, GNU Make, GNU binutils, rustup, and
-`qemu-system-x86_64`. The [toolchain file](rust-toolchain.toml) selects the
-Rust nightly, components, and freestanding target. The basic image and desktop
-build from this checkout without the optional submodules, Ny SDK, or a model.
+Use x86-64 Linux with Git, Python 3.11 or newer, Bash, GNU binutils, a
+host linker, rustup and `qemu-system-x86_64`. The [toolchain file](rust-toolchain.toml)
+selects the Rust nightly, components and freestanding target. The starter
+commands use the bundled Djinn executable (`libz3-4` on Ubuntu 24.04).
+They need no separate NIL SDK,
+optional submodules or model weights.
+
+The build scans the checkout with Gitleaks 8.30.1. The example installs
+it locally using `curl` and `tar`. If that version is already on `PATH`
+or selected with `GITLEAKS`, use `./setup.sh` without the flag.
 
 ```sh
 git clone https://github.com/exec-software/exec-anomalous.git
 cd exec-anomalous
-make image
-make smoke
+./setup.sh --scanner
+./djinn build
+./djinn run -- smoke
 ```
 
-The first target writes `build/anomalous.img`. The second boots it headlessly
-and checks the serial log. Look for `boot.ready` and `kernel.interrupts.ready`.
-Keep these development images off physical disks.
+[Djinn](docs/djinn.md) builds `build/anomalous.img`. The smoke test builds
+its own configuration, boots it headlessly and checks the serial log for
+`boot.ready` and `kernel.interrupts.ready`. Keep these development images off
+physical disks.
 
-On a host with a graphical display, launch the separate desktop image.
+Run `./djinn run` for an interactive QEMU boot. On a host with a graphical
+display, launch the separate desktop image with the following command.
 
 ```sh
-make workspace-run
+./djinn run -- workspace-run
 ```
 
 This builds `build/workspace-dev.img` and starts QEMU. Linux hosts try KVM
 first and fall back to software emulation. To select software emulation
-explicitly, run `ANOMALOUS_QEMU_ACCEL=tcg make workspace-run`.
+explicitly, run `ANOMALOUS_QEMU_ACCEL=tcg ./djinn run -- workspace-run`.
 
 ![Anomalous in QEMU with the dark theme and a chart open in Graphics Lab](assets/desktop/workspace.png)
 
@@ -127,8 +136,9 @@ Start with [Anomalous Dimension](https://github.com/exec-software/exec-anomalous
 the public application development kit. Each interface has a manifest that
 distinguishes tested operations from declarations.
 
-Run `make ny-vessel-smoke` separately from the host tests in `make check` to
-exercise [port and endpoint operations](docs/adr/0176-give-programs-rites-for-the-links-and-keep-the-decisions-with-people.md)
+The [Ny vessel](tools/xtask/src/ny_vessel_artifact.rs) requires its pinned
+SDK generation in `runtime/`. With that generation installed, run
+`./djinn run -- ny-vessel-smoke` to exercise [port and endpoint operations](docs/adr/0176-give-programs-rites-for-the-links-and-keep-the-decisions-with-people.md)
 in QEMU. The supervisor supplies endpoints, a bond, a purpose, and an actor
 for one inspected Ny image. The [link admission tests](docs/adr/0183-qualify-ny-link-admission.md)
 send a labelled message, retry a refused receive with the allowed purpose,
@@ -150,36 +160,49 @@ desktop in the guest requires application admission and a display provider.
 See the [native layout decision](docs/adr/0182-unpin-the-vendored-nil-toolchain-before-running-the-lattice-natively.md)
 and the separate work on [HAG device access](docs/adr/0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md).
 
-To run the layout tests on the host, set `NIL_SDK` to the absolute path of
-a compatible [NIL SDK](https://github.com/exec-software/exec-nil-framework)
-containing `nilcompiler`, `nilinterpreter`, and `nilstd/`.
+To run the standalone layout tests on the host, select an installed
+[NIL SDK](https://github.com/exec-software/exec-nil-framework)
+containing `nilcompiler`, `nilinterpreter` and `nilstd/`.
 
 ```sh
-NY_RUNTIME_DIR="$NIL_SDK" make oculus-lattice-smoke oculus-move-smoke
+export NY_RUNTIME_DIR=/absolute/path/to/sdk
+./djinn run -- oculus-lattice-smoke
+./djinn run -- oculus-move-smoke
 ```
 
 ## Development and testing
 
-Use the Make targets for guest images. For a fast host-side check of the ABI
-and ELF adapter, run the library tests directly.
+Run `./djinn test` to test the ABI, ELF adapter, kernel library and
+Rust image builder without booting a guest. Use `./djinn run -- list`
+to find a specific build or component check. The
+[Djinn guide](docs/djinn.md) explains which tests need additional inputs
+and lists [guest checks](docs/djinn.md#guest-checks) for QEMU.
 
-```sh
-cargo test -p anomalous-abi -p anomalous-elf-adapter --lib
-```
+Use `./setup.sh --tools` to install the pinned formatter and scanner.
+Run `./djinn format --check` and `./djinn scan` before sending changes.
+The [security guide](docs/djinn.md#scan-source-and-history) covers the
+scheduled checks. Build the [searchable manual](docs/djinn.md#read-the-local-manual)
+with `./djinn doc` after installing Python Markdown.
 
-The broader `make check` suite includes Oculus checks that use `runtime/`
+The full `./djinn check` suite also builds guest images, checks formatting,
+runs Clippy and exercises the standalone Oculus suites. Provision the
+[pinned Linux inputs](#pinned-linux-regression-inputs) and a compatible
+[Oculus SDK](oculus/README.md#dependencies) first. Oculus looks in `runtime/`
 by default. Set `NY_RUNTIME_DIR` to an absolute SDK path to override it.
+Use `./djinn clean` to clear Cargo output and generated images and logs at
+the top of `build/`.
 
 Ny and Matrix are the languages for new services and applications. Rust and
 assembly remain the reference for the boot path. See the
-[optional runtime guide](docs/optional-runtime.md) for the historical SDK
-requirements of [Eidolon](eidolon/README.md) and other reference tools.
+[optional runtime guide](docs/optional-runtime.md) for current and legacy
+SDK paths. The [Eidolon codec](eidolon/README.md#try-the-reference-codec)
+has a Python reference implementation you can test without an SDK.
 
 This repository includes the bootloader, kernel, core specifications, and
 [vessels](vessels/). Related projects use the `exec-anomalous-<system>`
 naming convention and can ship independently. Some tools require access to
-[optional submodules](.gitmodules). For example, initialize
-`grimoire/matrix` before running the Archon checks. See the
+[optional submodules](.gitmodules). The separate Archon checks require GNU
+Make and an initialized `grimoire/matrix` submodule. See the
 [repository layout](docs/adr/0172-adopt-the-gigarepo-layout-and-the-grimoire-term.md)
 and [application kit decision](docs/adr/0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md)
 for the division of responsibilities.
@@ -187,20 +210,20 @@ for the division of responsibilities.
 ### Android and native checks
 
 To exercise the ELF parser and the Android runtime planner on the host, run
-`cargo test -p anomalous-elf-adapter --lib --features android_image`.
+`cargo test --locked -p anomalous-elf-adapter --lib --features android_image`.
 The [Android guide](tools/android-ndk/README.md) lists the NDK and runtime
-inputs for the guest tests, including `make android-linker-smoke`.
+inputs for the guest tests, including `./djinn run -- android-linker-smoke`.
 
-`make threshold-stream-smoke` tests the BIOS loader in QEMU with temporary
+`./djinn run -- threshold-stream-smoke` tests the BIOS loader in QEMU with temporary
 images up to the [4 MiB kernel file limit](specs/system/boot.md#bios-kernel-transfer).
 It also checks that corrupted and oversized images stop before kernel entry.
 
 With the native renderer baseline fixtures provisioned,
-`make native-renderer-residency-smoke` boots a separate Antimatter image
+`./djinn run -- native-renderer-residency-smoke` boots a separate Antimatter image
 at the [3 MiB native resident limit](docs/adr/0200-expand-native-kernel-residency.md)
 and checks Matrix save and recovery across the second page table.
 
-With those same fixtures, `make native-renderer-comparison-smoke` checks
+With those same fixtures, `./djinn run -- native-renderer-comparison-smoke` checks
 the [Antimatter conversation baseline](docs/adr/0201-freeze-antimatter-conversation-comparisons.md).
 It runs the reader and a 27-step keyboard replay on fresh encrypted
 disks. The replay needs QEMU and `qemu-img` on Linux and uses two fixed
@@ -220,11 +243,11 @@ same checks apply to each selected file.
 | Interpreter | `/lib64/ld-linux-x86-64.so.2` | `ANOMALOUS_LINUX_LOADER_INTERPRETER` |
 | C library | `/lib/x86_64-linux-gnu/libc.so.6` | `ANOMALOUS_LINUX_LOADER_LIBC` |
 
-Run `make linux-loader-entry-smoke` to boot the 22 scenarios at 96 and
+Run `./djinn run -- linux-loader-entry-smoke` to boot the 22 scenarios at 96 and
 320 MiB. The [Linux true log](notebook/Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
 also shows how to trace the executable's entry and `main` under QEMU.
 
-Run `make linux-loader-echo-smoke` for eleven echo launches at each memory
+Run `./djinn run -- linux-loader-echo-smoke` for eleven echo launches at each memory
 size. The first ten stop at successive requests. The last runs through
 exit. After verifying both boots, the host prints the captured line once.
 The echo profile reads `/usr/bin/echo` by default. Set
@@ -234,7 +257,7 @@ The echo profile reads `/usr/bin/echo` by default. Set
 The [Linux echo log](notebook/Development/2026-12-21%20Linux%20Echo%20Output%20Log.md)
 covers the execution trace, stdout capture, exit and resource recovery.
 
-Run `make linux-loader-cat-smoke` for nine launches at each memory size.
+Run `./djinn run -- linux-loader-cat-smoke` for nine launches at each memory size.
 The last two copy different inputs. The host verifies both byte sequences
 and prints `Cat` once. The input files are fixed in memory. This target
 does not read from your terminal. It uses `/usr/bin/cat` by default.
@@ -247,6 +270,7 @@ for details on the binary sample, EOF and exit.
 
 ## Documentation and contributions
 
+- [Build and test with Djinn](docs/djinn.md) · [Development guide](docs/development-guide.md) · [Optional SDKs and fixtures](docs/optional-runtime.md)
 - [Vision](VISION.md) · [Architecture](specs/system/overview.md) · [Kernel](specs/system/kernel.md) · [Roadmap](docs/roadmap.md)
 - [Current state](notebook/Overview/Current%20State.md) · [Technical notebook](notebook/Index.md) · [Architecture decisions](docs/adr/README.md)
 - [Threat model](docs/threat-model.md) · [Report a vulnerability privately](SECURITY.md)

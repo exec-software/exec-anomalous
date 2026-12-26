@@ -13,39 +13,46 @@ permissions:
 jobs:
   check_and_boot:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 90
 
     steps:
       - name: Check out source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Install host tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes binutils qemu-system-x86
+          sudo apt-get install --yes binutils git python3 python3-pip python3-markdown libz3-4 qemu-system-x86
 
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
 
+      - name: Verify tools and scan the checkout
+        run: |
+          ./setup.sh --tools
+          ./djinn scan
+          ./djinn format --check
+
       - name: Check source
-        run: make check
+        run: ./djinn check
 
       - name: Boot smoke test
-        run: make smoke
+        run: ./djinn run -- smoke
 
       - name: Diagnostic fault smoke test
-        run: make fault-smoke
+        run: ./djinn run -- fault-smoke
 
       - name: Fixed circle isolation smoke test
-        run: make circle-smoke
+        run: ./djinn run -- circle-smoke
 
       - name: Bounded vessel supervision smoke test
-        run: make supervision-smoke
+        run: ./djinn run -- supervision-smoke
 
       - name: Bootstrap memory ownership smoke test
-        run: make memory-smoke
+        run: ./djinn run -- memory-smoke
 
       - name: Bootstrap shell smoke test
-        run: make shell-smoke
+        run: ./djinn run -- shell-smoke

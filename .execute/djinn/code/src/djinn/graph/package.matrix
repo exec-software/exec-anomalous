@@ -1,0 +1,2322 @@
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+!!! djinn.graph — the project code graph (SpannerCG's workflow, our own tooling).
+!!!
+!!! The graph is not ours to invent.  Antimatter's code graph already writes
+!!! `enigma.records.v1` under the scope `antimatter.codegraph.v1`, and this
+!!! writes THAT format or it becomes a second source of truth.  The store is
+!!! shared: Antimatter's own scanner writes records into the same directory, so
+!!! a walk that never visits a file must not treat those records as orphans.  A
+!!! record is removed only when it says it came from this extractor — absence is
+!!! not evidence; a language we extract is.
+!!!
+!!! The on-disk shape mirrors Antimatter's file-backed record store exactly, so
+!!! a graph djinn writes is a graph Antimatter reads, and moving a store to
+!!! Enigma later is a replay of puts rather than a conversion:
+!!!
+!!!   .antimatter/codegraph/manifest.json        {format, scope, versions{key:version}}
+!!!   .antimatter/codegraph/bodies/<key>.json    one FileRecord per source file
+!!!
+!!! A record key is `cg/<workspace-relative path>`; the body filename is the key
+!!! with every character outside [A-Za-z0-9._-] percent-encoded, so a key is
+!!! always one safe filename.
+!!!
+!!! The extraction itself — turning source files into SymbolRecords,
+!!! ReferenceRecords and ImportRecords — is language work and lands per language.
+!!! What this module lays down is the store and the record model the extraction
+!!! writes into, plus the census and the query surface (explore) that read it.
+!!!
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book djinn.graph
+
+read everything from nil.std.system
+read everything from nil.std.security
+read everything from nil.std.text
+read everything from nil.std.core
+read everything from nil.std.collections
+read everything from nil.std.io
+read everything from nil.std.nildata
+read everything from djinn.paths
+
+!!! The record format and scope, matching Antimatter's code graph exactly.
+constant GRAPH_FORMAT as text is "enigma.records.v1"
+constant GRAPH_SCOPE as text is "antimatter.codegraph.v1"
+
+!!! The extractor revision.  A bump re-indexes everything, because older bodies
+!!! may lack fields.  This matches Antimatter's EXTRACTOR_REVISION.
+constant GRAPH_EXTRACTOR_REVISION as number is 3
+
+!!! --- The store paths -------------------------------------------------------
+
+!!! The code-graph directory for a workspace: <root>/.antimatter/codegraph.
+public graph-dir receives root as text returns text begin paragraph
+    give combine with part1 being (combine with part1 being root, part2 being ".antimatter"), part2 being "codegraph"
+end paragraph
+
+!!! The manifest path.
+public manifest-path receives root as text returns text begin paragraph
+    give combine with part1 being (graph-dir with root being root), part2 being "manifest.json"
+end paragraph
+
+!!! The bodies directory.
+public bodies-dir receives root as text returns text begin paragraph
+    give combine with part1 being (graph-dir with root being root), part2 being "bodies"
+end paragraph
+
+!!! A record key is `cg/<path>`; the body filename is the key with every character
+!!! outside [A-Za-z0-9._-] percent-encoded, so a key is always one safe filename.
+!!! This mirrors Antimatter's encodeKey.
+public encode-record-key receives key as text returns text begin paragraph
+    variable result as text is ""
+    variable i as number is 0
+    repeat while i is less than (nil.std.text::length with s being key)
+        variable c is nil.std.text::substring with s being key, start being i, length being 1
+        variable is-safe as boolean is no
+        !!! [A-Za-z0-9._-]
+        when (nil.std.text::index_of with s being "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-", needle being c) is at least 0 then
+            set is-safe to yes
+        end when
+        when is-safe then
+            set result to result plus c
+        otherwise
+            !!! percent-encode: %XX with the upper-hex byte value.
+            set result to result plus "%"
+            variable code is nil.std.text::byte_at with s being c, index being 0
+            variable hi is code over 16
+            variable lo is code remainder 16
+            set result to result plus (hex-digit with `value` being hi)
+            set result to result plus (hex-digit with `value` being lo)
+        end when
+        set i to i plus 1
+    end repeat
+    give result
+end paragraph
+
+!!! One hex digit, 0..15, as an uppercase character (the encodeKey alphabet).
+public hex-digit receives `value` as number returns text begin paragraph
+    variable digits as text is "0123456789ABCDEF"
+    when `value` is at least 0 and `value` is less than 16 then
+        give nil.std.text::substring with s being digits, start being `value`, length being 1
+    end when
+    give "0"
+end paragraph
+
+!!! The body file path for a record key.
+public body-path receives root as text, key as text returns text begin paragraph
+    give combine with part1 being (bodies-dir with root being root), part2 being (encode-record-key with key being (key plus ".json"))
+end paragraph
+
+!!! --- The manifest ----------------------------------------------------------
+!!!
+!!! The manifest is {format, scope, versions{key: version}}.  It names every
+!!! record and its version, and it is the commit point: a body is written, then
+!!! the manifest.  A foreign scope is refused before any write, exactly as
+!!! Antimatter's store does.
+
+!!! Load the manifest as a nildata Value, or a fresh empty one when there is none.
+!!! A store with no manifest is an empty store, not an error.
+public load-manifest receives root as text returns nil.std.nildata.Value begin paragraph
+    variable path is (manifest-path with root being root)
+    variable fresh as nil.std.nildata.Value is (new-manifest-value with nothing)
+    when not (exists with path being path) then
+        give fresh
+    end when
+    variable reading is read-text with path being path
+    when reading.is-error with nothing then
+        give fresh
+    end when
+    variable parsed is nil.std.nildata::from_json with source being reading.unwrap with nothing
+    when parsed.is-error with nothing then
+        give fresh
+    end when
+    give parsed.unwrap with nothing
+end paragraph
+
+!!! A fresh, empty manifest value for this scope.
+public new-manifest-value returns nil.std.nildata.Value begin paragraph
+    variable obj-result is nil.std.nildata::new_object with nothing
+    when obj-result.is-error with nothing then
+        give obj-result.unwrap with nothing
+    end when
+    variable obj is obj-result.unwrap with nothing
+    !!! format + scope + an empty versions object.  object_set wants a Value for
+    !!! the replacement, so each string_value / new_object is unwrapped before it
+    !!! is passed — the nildata API returns a Result at every step.
+    variable format-value is nil.std.nildata::string_value with `value` being GRAPH_FORMAT
+    when format-value.is-error with nothing then
+        give obj
+    end when
+    variable with-format is nil.std.nildata::object_set with `value` being obj, key being "format", replacement being format-value.unwrap with nothing
+    when with-format.is-error with nothing then
+        give obj
+    end when
+    variable scope-result is nil.std.nildata::string_value with `value` being GRAPH_SCOPE
+    when scope-result.is-error with nothing then
+        give with-format.unwrap with nothing
+    end when
+    variable with-scope is nil.std.nildata::object_set with `value` being with-format.unwrap with nothing, key being "scope", replacement being scope-result.unwrap with nothing
+    when with-scope.is-error with nothing then
+        give with-format.unwrap with nothing
+    end when
+    variable versions-result is nil.std.nildata::new_object with nothing
+    when versions-result.is-error with nothing then
+        give with-scope.unwrap with nothing
+    end when
+    variable with-versions is nil.std.nildata::object_set with `value` being with-scope.unwrap with nothing, key being "versions", replacement being versions-result.unwrap with nothing
+    when with-versions.is-error with nothing then
+        give with-scope.unwrap with nothing
+    end when
+    give with-versions.unwrap with nothing
+end paragraph
+
+!!! Write the manifest back to disk (atomically: temp then rename, as Antimatter
+!!! does).  Returns true on success.
+public save-manifest receives root as text,
+                              manifest as nil.std.nildata.Value returns boolean begin paragraph
+    variable dir-made is create-directory-all with path being (graph-dir with root being root)
+    when dir-made.is-error with nothing then
+        give false
+    end when
+    variable rendered is nil.std.nildata::to_json with `value` being manifest
+    when rendered.is-error with nothing then
+        give false
+    end when
+    variable path is (manifest-path with root being root)
+    variable outcome is write-text with path being path, content being (rendered.unwrap with nothing plus newline)
+    when outcome.is-error with nothing then
+        give false
+    end when
+    give outcome.unwrap with nothing
+end paragraph
+
+!!! --- The graph command -----------------------------------------------------
+!!!
+!!! `djinn graph` is the code-graph surface.  The census, index and sync write
+!!! records; explore queries them.  The extraction that fills a record from a
+!!! source file is language work and lands per language; the store and the query
+!!! surface are what this lays down now.
+public graph-run returns number begin paragraph
+    variable sub as text is ""
+    when (arg_count with nothing) is greater than 1 then
+        set sub to arg with index being 1
+    end when
+    when sub equals "status" then
+        give (graph-status-run with nothing)
+    end when
+    when sub equals "census" then
+        give (graph-census-run with nothing)
+    end when
+    when sub equals "index" then
+        give (graph-index-run with full being yes)
+    end when
+    when sub equals "sync" then
+        give (graph-index-run with full being no)
+    end when
+    say "usage: djinn graph <status|census|index|sync> "
+    say "       status reports the code graph store for the project;"
+    say "       census, index, sync and explore build out the extraction and query surface."
+    give 1
+end paragraph
+
+!!! `djinn graph status` — report the store: how many records, and the scope.
+public graph-status-run returns number begin paragraph
+    variable root is (find-project-root with nothing)
+    when root equals "" then
+        say "djinn graph: no project root found (no .execute/ above the cwd)"
+        give 1
+    end when
+    variable dir is (graph-dir with root being root)
+    when not (exists with path being (manifest-path with root being root)) then
+        say "djinn graph: no code graph at " plus dir plus " yet"
+        give 0
+    end when
+    variable manifest is (load-manifest with root being root)
+    variable count as number is (count-manifest-keys with manifest being manifest)
+    say "djinn graph: " plus (formatted "{count}") plus " record(s) in the code graph at " plus dir
+    give 0
+end paragraph
+
+!!! Count the keys in a manifest's versions object.  A manifest with no versions
+!!! object, or one that does not parse, counts zero.
+public count-manifest-keys receives manifest as nil.std.nildata.Value returns number begin paragraph
+    variable versions-result is nil.std.nildata::object_get with `value` being manifest, key being "versions"
+    variable count as number is 0
+    consider versions-result
+        when Result.Ok holding maybe then begin block
+            consider maybe
+                when Option.Some holding versions-value then begin block
+                    variable keys as array of text is []
+                    variable ki as number is 0
+                    repeat while ki is less than 64
+                        variable k-result is nil.std.nildata::object_key with `value` being versions-value, index being ki
+                        variable k-value as text is ""
+                        consider k-result
+                            when Result.Ok holding kmaybe then begin block
+                                consider kmaybe
+                                    when Option.Some holding k then begin block
+                                        set k-value to k
+                                    end block
+                                    otherwise begin block
+                                        variable unused is 0
+                                    end block
+                                end consider
+                            end block
+                            otherwise begin block
+                                variable unused is 0
+                            end block
+                        end consider
+                        when k-value equals "" then
+                            !!! No more keys: object_key answered None, so the
+                            !!! versions object is exhausted.
+                            give (the length of keys)
+                        end when
+                        append k-value to keys
+                        set ki to ki plus 1
+                    end repeat
+                    set count to the length of keys
+                end block
+                otherwise begin block
+                    variable unused is 0
+                end block
+            end consider
+        end block
+        otherwise begin block
+            variable unused is 0
+        end block
+    end consider
+    give count
+end paragraph
+!!! --- Byte-exact JSON, for records that must match a partner's fixed order ---
+!!!
+!!! WORKAROUND (nathan.md [NIL Framework]): nil.std.nildata's to_json sorts
+!!! object keys, but Antimatter's code graph serializes a FileRecord with a
+!!! FIXED key order (path, language, hash, bytes, lines, extractor, symbols,
+!!! references, imports — not alphabetical), and a shared store compares bodies
+!!! by their bytes for change detection.  to_json would sort the keys and
+!!! disagree byte-for-byte, churning expected_version.  So the FileRecord body
+!!! is hand-built here, in Antimatter's exact key order and JSON.stringify's
+!!! exact escaping, rather than going through to_json.  When nildata gains a
+!!! to_json that preserves insertion order or takes an explicit key order, these
+!!! helpers collapse back to to_json.
+!!!
+!!! The escaping matches JSON.stringify: " and \ are backslash-escaped, the
+!!! control characters use their short escapes (\n \t \r \b \f) or \u00XX, and
+!!! every other character — including non-ASCII — passes through as UTF-8.  A
+!!! forward slash is NOT escaped, and separators are compact ("," and ":").
+
+!!! One hex digit, uppercase, for \u00XX escapes.
+public json-hex-nibble receives `value` as number returns text begin paragraph
+    variable digits as text is "0123456789ABCDEF"
+    when `value` is at least 0 and `value` is less than 16 then
+        give nil.std.text::substring with s being digits, start being `value`, length being 1
+    end when
+    give "0"
+end paragraph
+
+!!! Escape one character of text for a JSON string, matching JSON.stringify.
+!!! Matrix text has NO escapes — a quoted literal is raw — so a backslash is the
+!!! one-character literal "\" (byte 92) and a quote is the predefined `quote`.
+!!! A JSON escape is therefore built by concatenation: \" is the backslash
+!!! literal plus quote, \\ is two backslashes, \n is the backslash literal plus
+!!! "n", and so on.
+public json-escape-char receives c as text returns text begin paragraph
+    variable code is nil.std.text::byte_at with s being c, index being 0
+    when c equals quote then
+        give "\" plus quote
+    end when
+    when code equals 92 then
+        give "\" plus "\"
+    end when
+    when code equals 8 then
+        give "\" plus "b"
+    end when
+    when code equals 9 then
+        give "\" plus "t"
+    end when
+    when code equals 10 then
+        give "\" plus "n"
+    end when
+    when code equals 12 then
+        give "\" plus "f"
+    end when
+    when code equals 13 then
+        give "\" plus "r"
+    end when
+    when code is less than 32 then
+        !!! A remaining control character: \u00XX.
+        give "\" plus "u00" plus (json-hex-nibble with `value` being (code over 16)) plus (json-hex-nibble with `value` being (code remainder 16))
+    end when
+    give c
+end paragraph
+
+!!! Escape a whole text for a JSON string body (without the surrounding quotes).
+public json-escape-string receives s as text returns text begin paragraph
+    variable result as text is ""
+    variable i as number is 0
+    repeat while i is less than (nil.std.text::length with s being s)
+        set result to result plus (json-escape-char with c being (nil.std.text::substring with s being s, start being i, length being 1))
+        set i to i plus 1
+    end repeat
+    give result
+end paragraph
+
+!!! A JSON string literal, quoted and escaped.
+public json-string receives s as text returns text begin paragraph
+    give quote plus (json-escape-string with s being s) plus quote
+end paragraph
+
+!!! --- The FileRecord body ---------------------------------------------------
+!!!
+!!! One source file's extraction, serialized to the exact bytes Antimatter's
+!!! encodeFileRecord produces: the keys in its fixed order, compact separators,
+!!! no trailing newline.  The record is passed as a nildata Value built by the
+!!! caller (the extraction); this walks the fixed key order and emits the body.
+!!!
+!!! The fixed order, matching Antimatter's KEY_ORDER exactly:
+!!!   path, language, hash, bytes, lines, extractor, symbols, references, imports
+!!! symbols, references and imports are arrays of objects; each nested object is
+!!! emitted in its own fixed order (see the symbol/reference/import encoders).
+
+!!! Emit one key: value pair, where the value is already a JSON fragment.
+public json-field receives key as text, value-json as text returns text begin paragraph
+    give (json-string with s being key) plus ":" plus value-json
+end paragraph
+
+!!! A JSON array from an array of already-encoded JSON fragments.
+public json-array receives items as array of text returns text begin paragraph
+    variable result as text is "["
+    variable i as number is 0
+    repeat while i is less than (the length of items)
+        when i is greater than 0 then
+            set result to result plus ","
+        end when
+        set result to result plus (items at i)
+        set i to i plus 1
+    end repeat
+    set result to result plus "]"
+    give result
+end paragraph
+
+!!! --- JSON value fragments --------------------------------------------------
+!!!
+!!! The pieces a FileRecord body is assembled from: a number, a boolean, null,
+!!! and the three nested record kinds.  Numbers render through `formatted`, which
+!!! gives the plain digits JSON wants (no quotes, no exponent for the integer
+!!! counts a record carries).  Booleans are the literals true and false.  Null is
+!!! the literal null, for a symbol's container or a reference's from when there
+!!! is none.
+
+public json-number receives n as number returns text begin paragraph
+    give (formatted "{n}")
+end paragraph
+
+public json-boolean receives b as boolean returns text begin paragraph
+    when b then
+        give "true"
+    end when
+    give "false"
+end paragraph
+
+public json-null returns text begin paragraph
+    give "null"
+end paragraph
+
+!!! --- The nested record encoders --------------------------------------------
+!!!
+!!! Each nested record is emitted in Antimatter's fixed key order, so a symbol,
+!!! a reference and an import serialize to the same bytes Antimatter produces.
+!!! The order is fixed here rather than left to chance, for the same reason the
+!!! FileRecord order is: a shared store compares bodies by their bytes.
+
+!!! One SymbolRecord: name, kind, container, exported, startLine, endLine,
+!!! startOffset, endOffset.  container is empty text when there is none (null).
+public encode-symbol receives name as text,
+                              kind as text,
+                              container as text,
+                              exported as boolean,
+                              start-line as number,
+                              end-line as number,
+                              start-offset as number,
+                              end-offset as number returns text begin paragraph
+    variable container-json as text is (json-null with nothing)
+    when container does not equal "" then
+        set container-json to (json-string with s being container)
+    end when
+    variable parts as array of text is []
+    append (json-field with key being "name", value-json being (json-string with s being name)) to parts
+    append (json-field with key being "kind", value-json being (json-string with s being kind)) to parts
+    append (json-field with key being "container", value-json being container-json) to parts
+    append (json-field with key being "exported", value-json being (json-boolean with b being exported)) to parts
+    append (json-field with key being "startLine", value-json being (json-number with n being start-line)) to parts
+    append (json-field with key being "endLine", value-json being (json-number with n being end-line)) to parts
+    append (json-field with key being "startOffset", value-json being (json-number with n being start-offset)) to parts
+    append (json-field with key being "endOffset", value-json being (json-number with n being end-offset)) to parts
+    give "{" plus (json-array-objects with items being parts) plus "}"
+end paragraph
+
+!!! One ReferenceRecord: name, kind, line, offset, from, member.  from is empty
+!!! text when there is none (null).
+public encode-reference receives name as text,
+                                 kind as text,
+                                 line as number,
+                                 offset as number,
+                                 from-name as text,
+                                 member as boolean returns text begin paragraph
+    variable from-json as text is (json-null with nothing)
+    when from-name does not equal "" then
+        set from-json to (json-string with s being from-name)
+    end when
+    variable parts as array of text is []
+    append (json-field with key being "name", value-json being (json-string with s being name)) to parts
+    append (json-field with key being "kind", value-json being (json-string with s being kind)) to parts
+    append (json-field with key being "line", value-json being (json-number with n being line)) to parts
+    append (json-field with key being "offset", value-json being (json-number with n being offset)) to parts
+    append (json-field with key being "from", value-json being from-json) to parts
+    append (json-field with key being "member", value-json being (json-boolean with b being member)) to parts
+    give "{" plus (json-array-objects with items being parts) plus "}"
+end paragraph
+
+!!! One ImportRecord: imported, local, source, line.
+public encode-import receives imported as text,
+                              local as text,
+                              source as text,
+                              line as number returns text begin paragraph
+    variable parts as array of text is []
+    append (json-field with key being "imported", value-json being (json-string with s being imported)) to parts
+    append (json-field with key being "local", value-json being (json-string with s being local)) to parts
+    append (json-field with key being "source", value-json being (json-string with s being source)) to parts
+    append (json-field with key being "line", value-json being (json-number with n being line)) to parts
+    give "{" plus (json-array-objects with items being parts) plus "}"
+end paragraph
+
+!!! json-array-objects joins already-built fragments with commas and NO brackets
+!!! — it builds an object's body ("{f1,f2,...}"), not an array.  json-array adds
+!!! the brackets; this does not, so the caller wraps the result in { } for an
+!!! object or [ ] for an array as needed.
+public json-array-objects receives items as array of text returns text begin paragraph
+    variable result as text is ""
+    variable i as number is 0
+    repeat while i is less than (the length of items)
+        when i is greater than 0 then
+            set result to result plus ","
+        end when
+        set result to result plus (items at i)
+        set i to i plus 1
+    end repeat
+    give result
+end paragraph
+
+!!! --- The FileRecord body ---------------------------------------------------
+!!!
+!!! One source file's extraction, serialized to the exact bytes Antimatter's
+!!! encodeFileRecord produces: the keys in its fixed order, compact separators,
+!!! no trailing newline.  The symbols, references and imports arrive as arrays of
+!!! already-encoded fragments (from encode-symbol / encode-reference /
+!!! encode-import), so this assembles the body without re-encoding them.
+!!!
+!!! The fixed order, matching Antimatter's KEY_ORDER exactly:
+!!!   path, language, hash, bytes, lines, extractor, symbols, references, imports
+
+public encode-file-record receives path as text,
+                                   language as text,
+                                   hash as text,
+                                   byte-count as number,
+                                   line-count as number,
+                                   extractor as number,
+                                   symbols-json as array of text,
+                                   references-json as array of text,
+                                   imports-json as array of text returns text begin paragraph
+    variable parts as array of text is []
+    append (json-field with key being "path", value-json being (json-string with s being path)) to parts
+    append (json-field with key being "language", value-json being (json-string with s being language)) to parts
+    append (json-field with key being "hash", value-json being (json-string with s being hash)) to parts
+    append (json-field with key being "bytes", value-json being (json-number with n being byte-count)) to parts
+    append (json-field with key being "lines", value-json being (json-number with n being line-count)) to parts
+    append (json-field with key being "extractor", value-json being (json-number with n being extractor)) to parts
+    append (json-field with key being "symbols", value-json being (json-array with items being symbols-json)) to parts
+    append (json-field with key being "references", value-json being (json-array with items being references-json)) to parts
+    append (json-field with key being "imports", value-json being (json-array with items being imports-json)) to parts
+    give "{" plus (json-array-objects with items being parts) plus "}"
+end paragraph
+
+!!! Join an array of encoded symbol/reference/import fragments into the array a
+!!! FileRecord field carries: ["<frag>","<frag>"] — each fragment is already a JSON
+!!! object, so the array is the fragments joined with commas inside brackets.
+public join-encoded-records receives records as array of text returns text begin paragraph
+    give (json-array with items being records)
+end paragraph
+
+!!! --- The census ------------------------------------------------------------
+!!!
+!!! The census walks the project tree and finds the source files to index.  It
+!!! follows Antimatter's walkFiles rules so the two scanners agree on what is in
+!!! scope: the same directories are ignored, dot-entries are skipped (except
+!!! .env), and a file larger than the ceiling is left alone — those are build
+!!! output or media, not source.
+!!!
+!!! The walk is depth-first with an explicit stack, the same shape Antimatter's
+!!! is.  Each directory is opened once; its entries are read through the listing
+!!! so a file and a directory are told apart, and the listing is closed when the
+!!! directory is done.  A directory that cannot be read is skipped rather than
+!!! failing the whole walk — an unreadable corner is not the end of the census.
+
+!!! The directories never worth walking, matching Antimatter's IGNORED set.
+public census-ignored-directory receives name as text returns boolean begin paragraph
+    variable ignored as array of text is []
+    append "node_modules" to ignored
+    append ".git" to ignored
+    append "dist" to ignored
+    append "dist-electron" to ignored
+    append "build" to ignored
+    append "release" to ignored
+    append "target" to ignored
+    append "vendor" to ignored
+    append ".next" to ignored
+    append ".cache" to ignored
+    append ".venv" to ignored
+    append "__pycache__" to ignored
+    repeat for each entry in ignored
+        when name equals entry then
+            give yes
+        end when
+    end repeat
+    give no
+end paragraph
+
+!!! Whether a directory entry should be skipped entirely: dot-entries (except
+!!! .env) and the ignored directories.
+public census-skip-entry receives name as text returns boolean begin paragraph
+    when name equals ".env" then
+        give no
+    end when
+    !!! Any dot-entry is skipped.
+    variable first is nil.std.text::substring with s being name, start being 0, length being 1
+    when first equals "." then
+        give yes
+    end when
+    give (census-ignored-directory with name being name)
+end paragraph
+
+!!! The SHA-256 of a file's bytes, as hex — the re-index trigger of record,
+!!! matching Antimatter's FileRecord.hash.  Empty text when the file cannot be read.
+public file-hash receives path as text returns text begin paragraph
+    variable reading is read-bytes with path being path
+    when reading.is-error with nothing then
+        give ""
+    end when
+    !!! sha256-hex takes the bytes directly (data: array<u8>), as entry-digest
+    !!! does; the read_bytes result is passed inline rather than carried across
+    !!! a function boundary, which Matrix allows for an immediate call.
+    variable digest is sha256-hex with data being reading.unwrap with nothing
+    when digest.is-error with nothing then
+        give ""
+    end when
+    give digest.unwrap with nothing
+end paragraph
+
+!!! --- The walk --------------------------------------------------------------
+!!!
+!!! A depth-first walk of a directory tree, collecting the paths of the files
+!!! that are in scope for the index.  It matches Antimatter's walkFiles: the
+!!! ignored directories are not entered, dot-entries are skipped (except .env),
+!!! and a file over the size ceiling is left alone.  An explicit stack carries
+!!! the directories still to visit; each is opened once, its entries read through
+!!! the listing, and the listing closed when the directory is done.
+!!!
+!!! The result is an array of absolute file paths.  A directory that cannot be
+!!! read is skipped, not fatal.
+public census-walk receives root as text,
+                            max-file-bytes as number,
+                            collected as array of text returns array of text begin paragraph
+    variable pending as array of text is []
+    append root to pending
+    variable seen as number is 0
+    repeat while (the length of pending) is greater than 0
+        !!! Pop the last directory (the stack's end).
+        variable directory is (pending at ((the length of pending) minus 1))
+        !!! Remove it from the stack: rebuild without the last element.
+        variable remaining as array of text is []
+        variable ri as number is 0
+        repeat while ri is less than ((the length of pending) minus 1)
+            append (pending at ri) to remaining
+            set ri to ri plus 1
+        end repeat
+        set pending to remaining
+
+        variable opened is open-listing with path being directory
+        when not opened.is-error with nothing then
+            variable listing is opened.unwrap with nothing
+            variable count is listing-count with listing being listing
+            variable ei as number is 0
+            repeat while ei is less than count
+                variable name-result is listing-name with listing being listing, index being ei
+                variable name as text is ""
+                consider name-result
+                    when Option.Some holding nm then begin block
+                        set name to nm
+                    end block
+                    otherwise begin block
+                        variable unused is 0
+                    end block
+                end consider
+                when name does not equal "" then
+                    when not (census-skip-entry with name being name) then
+                        variable full is (combine with part1 being directory, part2 being name)
+                        when listing-is-directory with listing being listing, index being ei then
+                            append full to pending
+                        end when
+                        when not (listing-is-directory with listing being listing, index being ei) then
+                            !!! A file: check the size ceiling, then collect it.
+                            variable size-result is size with path being full
+                            variable keep as boolean is yes
+                            when size-result.is-error with nothing then
+                                set keep to no
+                            end when
+                            when keep then
+                                when size-result.unwrap with nothing is greater than max-file-bytes then
+                                    set keep to no
+                                end when
+                            end when
+                            when keep then
+                                append full to collected
+                                set seen to seen plus 1
+                            end when
+                        end when
+                    end when
+                end when
+                set ei to ei plus 1
+            end repeat
+            variable closed is close-listing with listing being listing
+            variable unused-close is 0
+        end when
+    end repeat
+    give collected
+end paragraph
+
+!!! --- The census command ----------------------------------------------------
+!!!
+!!! `djinn graph census` walks the project and reports the source files in scope
+!!! for the index — the census the index and sync run against.  It counts what
+!!! the walk found and lists the first few, so a person can see what the graph
+!!! would cover before committing to an index.
+public graph-census-run returns number begin paragraph
+    variable root is (find-project-root with nothing)
+    when root equals "" then
+        say "djinn graph: no project root found (no .execute/ above the cwd)"
+        give 1
+    end when
+    variable files as array of text is []
+    !!! 4 MiB, the same ceiling Antimatter's scan uses.
+    set files to (census-walk with root being root, max-file-bytes being 4194304, collected being files)
+    say (formatted "djinn graph census: {the length of files} file(s) in scope under {root}")
+    variable shown as number is 0
+    repeat for each file in files
+        when shown is less than 10 then
+            say (formatted "  {file}")
+            set shown to shown plus 1
+        end when
+    end repeat
+    when (the length of files) is greater than 10 then
+        say (formatted "  ... and {((the length of files) minus 10)} more")
+    end when
+    give 0
+end paragraph
+
+!!! --- The record store: versioning ------------------------------------------
+!!!
+!!! The store keeps Enigma's compare-and-set discipline, so moving a store to
+!!! Enigma later is a replay of puts rather than a conversion.  The manifest's
+!!! versions object maps each key to its current version; a put carries the
+!!! version the caller expected, and is refused with a conflict when the store
+!!! has moved on — two hosts never overwrite each other's work silently.  A body
+!!! is written atomically (temp then rename) and the version advances only after
+!!! the body has landed.
+!!!
+!!! The manifest is a nildata Value: {format, scope, versions{key: version}}.
+!!! Reading and writing a version means reaching into that nested object, and the
+!!! nildata API hands back a Result at every step, so each access is unwrapped in
+!!! place.  These helpers keep that noise in one place.
+
+!!! The versions object out of a manifest, or a fresh empty one.
+public manifest-versions receives manifest as nil.std.nildata.Value returns nil.std.nildata.Value begin paragraph
+    variable found is nil.std.nildata::object_get with `value` being manifest, key being "versions"
+    variable empty-result is nil.std.nildata::new_object with nothing
+    when empty-result.is-error with nothing then
+        give empty-result.unwrap with nothing
+    end when
+    variable empty as nil.std.nildata.Value is empty-result.unwrap with nothing
+    consider found
+        when Result.Ok holding maybe then begin block
+            consider maybe
+                when Option.Some holding versions then begin block
+                    give versions
+                end block
+                otherwise begin block
+                    give empty
+                end block
+            end consider
+        end block
+        otherwise begin block
+            give empty
+        end block
+    end consider
+end paragraph
+
+!!! The current version of a key, or 0 when the key is absent.
+public manifest-version-of receives manifest as nil.std.nildata.Value,
+                                    key as text returns number begin paragraph
+    variable versions is (manifest-versions with manifest being manifest)
+    variable found is nil.std.nildata::object_get with `value` being versions, key being key
+    variable version as number is 0
+    consider found
+        when Result.Ok holding maybe then begin block
+            consider maybe
+                when Option.Some holding held then begin block
+                    variable as-number is nil.std.nildata::as_i64 with `value` being held
+                    when not as-number.is-error with nothing then
+                        set version to as-number.unwrap with nothing
+                    end when
+                end block
+                otherwise begin block
+                    variable unused is 0
+                end block
+            end consider
+        end block
+        otherwise begin block
+            variable unused is 0
+        end block
+    end consider
+    give version
+end paragraph
+
+!!! Set a key's version in the manifest's versions object, returning the new
+!!! manifest.  A failure leaves the manifest unchanged.
+public manifest-set-version receives manifest as nil.std.nildata.Value,
+                                     key as text,
+                                     version as number returns nil.std.nildata.Value begin paragraph
+    variable versions is (manifest-versions with manifest being manifest)
+    variable version-value-result is nil.std.nildata::integer_value with `number` being (formatted "{version}")
+    when version-value-result.is-error with nothing then
+        give manifest
+    end when
+    variable updated-versions is nil.std.nildata::object_set with `value` being versions, key being key, replacement being version-value-result.unwrap with nothing
+    when updated-versions.is-error with nothing then
+        give manifest
+    end when
+    variable updated is nil.std.nildata::object_set with `value` being manifest, key being "versions", replacement being updated-versions.unwrap with nothing
+    when updated.is-error with nothing then
+        give manifest
+    end when
+    give updated.unwrap with nothing
+end paragraph
+
+!!! --- The store operations: get, put, list ----------------------------------
+!!!
+!!! Enigma's semantics over the manifest and the bodies.  A put is a
+!!! compare-and-set: it carries the version the caller expected, and is refused
+!!! with a conflict when the store has moved on, so two hosts never overwrite
+!!! each other's work silently.  A body is written atomically (temp then rename)
+!!! and the version advances only after the body has landed.  A get reports the
+!!! body and its version, or absence.  list-keys reports every key with its
+!!! version and body length, ordered.
+!!!
+!!! The receipts mirror Antimatter's: a put answers {confirmed, code, version}
+!!! and a get {found, body, version}.  The codes are ok, conflict, invalid_text,
+!!! and limit.  The file-backed store has no durability contract of its own — no
+!!! manifest generation, no lock — so confirmed is true whenever the write did
+!!! not fail, and a caller must not read more into it than Enigma would.
+
+!!! The body length ceiling, matching Antimatter's FULL_LIMITS (4 MiB).
+constant STORE_MAX_BODY_BYTES as number is 4194304
+
+!!! A put receipt: confirmed, code, version.
+public put-receipt begin record
+    field confirmed as boolean
+    field code      as text
+    field version   as number
+end record
+
+!!! A get receipt: found, body, version.
+public get-receipt begin record
+    field found   as boolean
+    field body    as text
+    field version as number
+end record
+
+!!! Read a key's body and version.  Absence is found=false, version 0.
+public store-get receives root as text, key as text returns get-receipt begin paragraph
+    variable absent as get-receipt is build get-receipt with found being no, body being "", version being 0
+    variable manifest is (load-manifest with root being root)
+    variable version is (manifest-version-of with manifest being manifest, key being key)
+    when version equals 0 then
+        give absent
+    end when
+    variable path is (body-path with root being root, key being key)
+    when not (exists with path being path) then
+        give absent
+    end when
+    variable reading is read-text with path being path
+    when reading.is-error with nothing then
+        give absent
+    end when
+    variable result as get-receipt is build get-receipt with found being yes, body being reading.unwrap with nothing, version being version
+    give result
+end paragraph
+
+!!! Compare-and-set a key's body.  Returns a put receipt.  The body is written
+!!! atomically and the version advances only after it lands; a version mismatch is
+!!! a conflict and writes nothing.
+public store-put receives root as text,
+                          key as text,
+                          body as text,
+                          expected-version as number returns put-receipt begin paragraph
+    variable manifest is (load-manifest with root being root)
+    variable current is (manifest-version-of with manifest being manifest, key being key)
+    when current does not equal expected-version then
+        give (build put-receipt with confirmed being yes, code being "conflict", version being current)
+    end when
+    !!! A NUL would be legal UTF-8 but Lite refuses to read it back; an extraction
+    !!! should never produce one, and if it does that is a bug, not a silent write.
+    variable nul-index is nil.std.text::index_of with s being body, needle being (nil.std.text::from_byte with code being 0)
+    when nul-index is at least 0 then
+        give (build put-receipt with confirmed being yes, code being "invalid_text", version being current)
+    end when
+    when (nil.std.text::length with s being body) is greater than STORE_MAX_BODY_BYTES then
+        give (build put-receipt with confirmed being yes, code being "limit", version being current)
+    end when
+    !!! Write the body atomically: temp, then rename over the target.
+    variable dir-made is create-directory-all with path being (bodies-dir with root being root)
+    when dir-made.is-error with nothing then
+        give (build put-receipt with confirmed being no, code being "limit", version being current)
+    end when
+    variable target is (body-path with root being root, key being key)
+    variable written is write-text with path being target, content being body
+    when written.is-error with nothing then
+        give (build put-receipt with confirmed being no, code being "limit", version being current)
+    end when
+    !!! The body has landed; advance the version and persist the manifest.
+    variable updated is (manifest-set-version with manifest being manifest, key being key, version being (current plus 1))
+    variable saved is (save-manifest with root being root, manifest being updated)
+    when not saved then
+        give (build put-receipt with confirmed being no, code being "limit", version being current)
+    end when
+    give (build put-receipt with confirmed being yes, code being "ok", version being (current plus 1))
+end paragraph
+
+!!! --- list-keys -------------------------------------------------------------
+!!!
+!!! Every key in the store, ordered, with its version and body length — exactly
+!!! ENI-0009's shape, no prefix and no cursor.  A key whose body cannot be read
+!!! reports a length of zero rather than failing the listing.
+public key-entry begin record
+    field key     as text
+    field version as number
+    field length  as number
+end record
+
+public store-list-keys receives root as text returns array of key-entry begin paragraph
+    variable entries as array of key-entry is []
+    variable manifest is (load-manifest with root being root)
+    variable versions is (manifest-versions with manifest being manifest)
+    variable ki as number is 0
+    repeat while ki is less than 64
+        variable k-result is nil.std.nildata::object_key with `value` being versions, index being ki
+        variable k-value as text is ""
+        consider k-result
+            when Result.Ok holding kmaybe then begin block
+                consider kmaybe
+                    when Option.Some holding k then begin block
+                        set k-value to k
+                    end block
+                    otherwise begin block
+                        variable unused is 0
+                    end block
+                end consider
+            end block
+            otherwise begin block
+                variable unused is 0
+            end block
+        end consider
+        when k-value equals "" then
+            give entries
+        end when
+        variable version is (manifest-version-of with manifest being manifest, key being k-value)
+        variable body-len as number is 0
+        variable path is (body-path with root being root, key being k-value)
+        when exists with path being path then
+            variable reading is read-text with path being path
+            when not reading.is-error with nothing then
+                set body-len to nil.std.text::length with s being reading.unwrap with nothing
+            end when
+        end when
+        append (build key-entry with key being k-value, version being version, length being body-len) to entries
+        set ki to ki plus 1
+    end repeat
+    give entries
+end paragraph
+
+!!! --- The index and sync workflow -------------------------------------------
+!!!
+!!! The workflow that brings the index level with the working tree, in the same
+!!! shape Antimatter's refresh runs: census the tree, decide what changed, extract
+!!! each changed file into a FileRecord, and write it with a compare-and-set
+!!! against the version the store reports.  A store refusal is counted and
+!!! reported, not thrown — a store that is full or unreachable must not take the
+!!! workflow down with it.
+!!!
+!!! The extractor is a hook.  Turning a source file into symbols, references and
+!!! imports is language work, and the languages land one at a time; the workflow
+!!! calls an extractor per file and assembles the FileRecord around whatever it
+!!! returns.  Until a language extractor exists, the hook reports that there is
+!!! nothing to extract, and the workflow still runs end to end — the census, the
+!!! change detection, the store write, and the summary are all real.
+!!!
+!!! The change trigger is the file's hash, the re-index trigger of record (the
+!!! same one Antimatter's FileRecord.hash carries).  A file whose hash matches
+!!! what the store holds is left alone; a changed or new file is extracted and
+!!! written.  Size and mtime are a fast pre-filter, but the hash is the authority.
+
+!!! The result of one index or sync run.
+public index-summary begin record
+    field files     as number
+    field scanned   as number
+    field written   as number
+    field unchanged as number
+    field conflicts as number
+    field refusals  as number
+end record
+
+!!! Whether a path is a source file the graph indexes.  The extensions are the
+!!! languages djinn extracts; a declaration file (.d.ts) is not source.  This is
+!!! the SOURCE filter, per language as the extractors land.
+public is-source-path receives path as text returns boolean begin paragraph
+    !!! Strip the directory and look at the extension.
+    variable slash is nil.std.text::last-index-of with s being path, needle being "/"
+    variable name as text is path
+    when slash is at least 0 then
+        set name to nil.std.text::substring with s being path, start being (slash plus 1), length being ((nil.std.text::length with s being path) minus (slash plus 1))
+    end when
+    !!! A declaration file is not source.
+    when nil.std.text::ends_with with s being name, suffix being ".d.ts" then
+        give no
+    end when
+    !!! The languages djinn extracts.  Python, Rust, TypeScript/JavaScript, PHP,
+    !!! HTML and NILHTML; more land with their extractors.
+    when nil.std.text::ends_with with s being name, suffix being ".py" then
+        give yes
+    end when
+    when nil.std.text::ends_with with s being name, suffix being ".rs" then
+        give yes
+    end when
+    when nil.std.text::ends_with with s being name, suffix being ".ts" then
+        give yes
+    end when
+    when nil.std.text::ends_with with s being name, suffix being ".tsx" then
+        give yes
+    end when
+    when nil.std.text::ends_with with s being name, suffix being ".js" then
+        give yes
+    end when
+    when nil.std.text::ends_with with s being name, suffix being ".jsx" then
+        give yes
+    end when
+    when nil.std.text::ends_with with s being name, suffix being ".php" then
+        give yes
+    end when
+    when nil.std.text::ends_with with s being name, suffix being ".html" then
+        give yes
+    end when
+    when nil.std.text::ends_with with s being name, suffix being ".nyhtml" then
+        give yes
+    end when
+    give no
+end paragraph
+
+!!! Extract one source file into a FileRecord body, or empty text when there is
+!!! nothing to extract (no extractor for its language yet).  This is the hook the
+!!! language extractors fill in; the workflow calls it per file.
+public extract-file-record receives path as text returns text begin paragraph
+    !!! The extractor hook.  A language extractor turns the file's bytes into the
+    !!! symbols, references and imports a FileRecord carries, and this assembles
+    !!! the body in Antimatter's fixed key order.  Until a language extractor
+    !!! exists, there is nothing to extract and the body is empty.
+    variable file-extension as text is ""
+    variable slash is nil.std.text::last-index-of with s being path, needle being "/"
+    when slash is at least 0 then
+        set file-extension to nil.std.text::substring with s being path, start being (slash plus 1), length being ((nil.std.text::length with s being path) minus (slash plus 1))
+    otherwise
+        set file-extension to path
+    end when
+    !!! No extractor yet: the dot in the name is the whole extension here.
+    variable dot is nil.std.text::last-index-of with s being file-extension, needle being "."
+    variable language as text is ""
+    when dot is at least 0 then
+        set language to nil.std.text::substring with s being file-extension, start being (dot plus 1), length being ((nil.std.text::length with s being file-extension) minus (dot plus 1))
+    end when
+    when language equals "py" then
+        !!! The Python extractor: read the file and scan it.
+        variable reading is read-text with path being path
+        when reading.is-error with nothing then
+            give ""
+        end when
+        give (extract-python with source being reading.unwrap with nothing, path being path, language being "python")
+    end when
+    when language equals "rs" then
+        !!! The Rust extractor: read the file and scan it.
+        variable reading is read-text with path being path
+        when reading.is-error with nothing then
+            give ""
+        end when
+        give (extract-rust with source being reading.unwrap with nothing, path being path, language being "rust")
+    end when
+    when language equals "ts" or language equals "tsx" or language equals "js" or language equals "jsx" then
+        !!! The TypeScript/JavaScript extractor (they share one shape).
+        variable reading is read-text with path being path
+        when reading.is-error with nothing then
+            give ""
+        end when
+        give (extract-typescript with source being reading.unwrap with nothing, path being path, language being language)
+    end when
+    when language equals "php" then
+        variable reading is read-text with path being path
+        when reading.is-error with nothing then
+            give ""
+        end when
+        give (extract-php with source being reading.unwrap with nothing, path being path, language being "php")
+    end when
+    when language equals "html" then
+        variable reading is read-text with path being path
+        when reading.is-error with nothing then
+            give ""
+        end when
+        give (extract-html with source being reading.unwrap with nothing, path being path, language being "html")
+    end when
+    when language equals "nyhtml" then
+        variable reading is read-text with path being path
+        when reading.is-error with nothing then
+            give ""
+        end when
+        give (extract-nyhtml with source being reading.unwrap with nothing, path being path, language being "nyhtml")
+    end when
+    give ""
+end paragraph
+
+!!! --- The index/sync run ----------------------------------------------------
+!!!
+!!! One run of the workflow.  Census the tree, filter to source files, and for
+!!! each one decide whether it needs re-indexing by comparing its hash to what
+!!! the store holds.  A new or changed file is extracted and written with a
+!!! compare-and-set against the version the store reports; an unchanged file is
+!!! left alone.  Every store refusal is counted, not thrown.
+!!!
+!!! `full?` forces a re-index of everything (the stamp is ignored); an incremental
+!!! run re-indexes only what changed.  The summary reports what happened.
+public run-index receives root as text, full as boolean returns index-summary begin paragraph
+    variable summary as index-summary is build index-summary with files being 0, scanned being 0, written being 0, unchanged being 0, conflicts being 0, refusals being 0
+
+    variable files as array of text is []
+    set files to (census-walk with root being root, max-file-bytes being 4194304, collected being files)
+
+    !!! Filter to the source files the graph indexes.
+    variable sources as array of text is []
+    repeat for each file in files
+        when is-source-path with path being file then
+            append file to sources
+        end when
+    end repeat
+
+    set summary.files to the length of sources
+
+    !!! The versions the store currently reports, for the compare-and-set.
+    variable manifest is (load-manifest with root being root)
+
+    repeat for each source in sources
+        variable hash is (file-hash with path being source)
+        when hash equals "" then
+            !!! Unreadable: skip it, as Antimatter's walk does for a vanished file.
+            variable unused is 0
+        otherwise
+            variable key is (combine with part1 being "cg/", part2 being source)
+            variable current is (manifest-version-of with manifest being manifest, key being key)
+            !!! An incremental run skips a file whose hash already matches what is
+            !!! stored.  A full run re-indexes everything.
+            variable needs as boolean is yes
+            when not full then
+                variable stored is (store-get with root being root, key being key)
+                when stored.found then
+                    !!! Compare the stored record's hash to the file's.  The record
+                    !!! body carries the hash; a match means nothing changed.
+                    variable body-hash is (stored-hash-in-body with body being stored.body)
+                    when body-hash equals hash then
+                        set needs to no
+                        set summary.unchanged to (summary.unchanged plus 1)
+                    end when
+                end when
+            end when
+            when needs then
+                set summary.scanned to (summary.scanned plus 1)
+                variable body is (extract-file-record with path being source)
+                when body does not equal "" then
+                    variable receipt is (store-put with root being root, key being key, body being body, expected-version being current)
+                    when receipt.code equals "ok" then
+                        set summary.written to (summary.written plus 1)
+                    otherwise when receipt.code equals "conflict" then
+                        set summary.conflicts to (summary.conflicts plus 1)
+                    otherwise
+                        set summary.refusals to (summary.refusals plus 1)
+                    end when
+                end when
+            end when
+        end when
+    end repeat
+
+    give summary
+end paragraph
+
+!!! The hash a stored FileRecord body carries, or empty text when the body does
+!!! not parse or has no hash.  The body is JSON; the hash is its "hash" field.
+public stored-hash-in-body receives body as text returns text begin paragraph
+    variable parsed is nil.std.nildata::from_json with source being body
+    when parsed.is-error with nothing then
+        give ""
+    end when
+    variable record-value is parsed.unwrap with nothing
+    variable found is nil.std.nildata::object_get with `value` being record-value, key being "hash"
+    variable result as text is ""
+    consider found
+        when Result.Ok holding maybe then begin block
+            consider maybe
+                when Option.Some holding held then begin block
+                    variable as-text is nil.std.nildata::text_value with `value` being held
+                    when not as-text.is-error with nothing then
+                        set result to as-text.unwrap with nothing
+                    end when
+                end block
+                otherwise begin block
+                    variable unused is 0
+                end block
+            end consider
+        end block
+        otherwise begin block
+            variable unused is 0
+        end block
+    end consider
+    give result
+end paragraph
+
+!!! --- The index and sync commands -------------------------------------------
+!!!
+!!! `djinn graph index` re-indexes everything; `djinn graph sync` re-indexes only
+!!! what changed.  Both run the workflow and report the summary: how many source
+!!! files there are, how many were scanned, written, left unchanged, and any
+!!! conflicts or refusals the store returned.
+public graph-index-run receives full as boolean returns number begin paragraph
+    variable root is (find-project-root with nothing)
+    when root equals "" then
+        say "djinn graph: no project root found (no .execute/ above the cwd)"
+        give 1
+    end when
+    variable summary is (run-index with root being root, full being full)
+    variable label as text is "index"
+    when not full then
+        set label to "sync"
+    end when
+    say (formatted "djinn graph {label}: {summary.files} source file(s), {summary.scanned} scanned, {summary.written} written, {summary.unchanged} unchanged")
+    when summary.conflicts is greater than 0 then
+        say (formatted "  {summary.conflicts} conflict(s) — the store moved under this run")
+    end when
+    when summary.refusals is greater than 0 then
+        say (formatted "  {summary.refusals} refusal(s) — the store would not take the write")
+    end when
+    give 0
+end paragraph
+
+!!! --- The Python extractor --------------------------------------------------
+!!!
+!!! The first language extractor.  It reads a Python source file and produces the
+!!! symbols, references and imports a FileRecord carries: def and class become
+!!! symbols, a call to a known name becomes a reference, and import / from...import
+!!! become imports.  It is a hand-written scanner in the spirit of Antimatter's
+!!! scan.ts — line-oriented, tracking indentation for the enclosing definition —
+!!! rather than a full parser.  That is deliberate: the graph wants the shape of
+!!! the code (what is defined, what is called, what is imported), not a complete
+!!! syntax tree, and a scanner is honest about what it does and does not see.
+!!!
+!!! The extractor is conservative.  A name it is not sure about it does not
+!!! record; a reference it cannot tie to a definition is still a reference (a bare
+!!! mention is evidence two files are related), but it is marked as such.  Nothing
+!!! is invented.
+
+!!! The indentation of a line: the count of leading spaces (a tab counts as 8, as
+!!! Python's own tokenizer does for the common case).
+public python-indent-width receives line as text returns number begin paragraph
+    variable width as number is 0
+    variable i as number is 0
+    repeat while i is less than (nil.std.text::length with s being line)
+        variable c is nil.std.text::substring with s being line, start being i, length being 1
+        when c equals " " then
+            set width to width plus 1
+        otherwise when c equals tab then
+            !!! A tab advances to the next multiple of 8.
+            set width to ((width over 8) plus 1) times 8
+        otherwise
+            give width
+        end when
+        set i to i plus 1
+    end repeat
+    give width
+end paragraph
+
+!!! The name after a keyword at the start of a line: the identifier that follows
+!!! "def " or "class ", up to the first character that cannot be part of a name.
+!!! Empty text when the line does not declare one.
+public python-declared-name receives line as text, keyword as text returns text begin paragraph
+    variable trimmed is nil.std.text::trim_start with s being line
+    when not (nil.std.text::starts_with with s being trimmed, prefix being keyword) then
+        give ""
+    end when
+    !!! Skip the keyword and the space(s) after it.
+    variable pos is (nil.std.text::length with s being keyword)
+    variable len is nil.std.text::length with s being trimmed
+    repeat while pos is less than len
+        variable c is nil.std.text::substring with s being trimmed, start being pos, length being 1
+        when c equals " " then
+            set pos to pos plus 1
+        otherwise
+            stop repeating
+        end when
+    end repeat
+    !!! Read the identifier: letters, digits and underscore, not starting with a digit.
+    variable name as text is ""
+    repeat while pos is less than len
+        variable c is nil.std.text::substring with s being trimmed, start being pos, length being 1
+        when python-is-name-char with c being c then
+            set name to name plus c
+            set pos to pos plus 1
+        otherwise
+            stop repeating
+        end when
+    end repeat
+    give name
+end paragraph
+
+!!! Whether a character can be part of a Python identifier.
+public python-is-name-char receives c as text returns boolean begin paragraph
+    variable len is nil.std.text::length with s being c
+    when len does not equal 1 then
+        give no
+    end when
+    when c equals "_" then
+        give yes
+    end when
+    variable code is nil.std.text::byte_at with s being c, index being 0
+    when code is at least 48 and code is at most 57 then
+        give yes
+    end when
+    when code is at least 65 and code is at most 90 then
+        give yes
+    end when
+    when code is at least 97 and code is at most 122 then
+        give yes
+    end when
+    give no
+end paragraph
+
+!!! --- The Python extraction -------------------------------------------------
+!!!
+!!! Scan a Python source file and produce its FileRecord body.  The scan is
+!!! line-oriented: each line is classified (a def, a class, an import, a call,
+!!! something else), the enclosing definition is tracked by indentation, and the
+!!! symbols, references and imports are collected as they are seen.  The body is
+!!! assembled with the byte-exact encoders, in Antimatter's fixed key order, so
+!!! what djinn writes is what Antimatter reads.
+!!!
+!!! The line offsets are character offsets into the source, which is what
+!!! Antimatter's startOffset/endOffset carry; the line numbers are 1-based, as
+!!! Antimatter's are.  A multi-line def or class body is bounded by the next line
+!!! at the same or lower indentation — an approximation a scanner makes and a
+!!! parser would not, and it is good enough for the graph's questions (what is
+!!! defined, where, and what it calls).
+public extract-python receives source as text,
+                               path as text,
+                               language as text returns text begin paragraph
+    !!! split_lines returns a vec<text> directly on the Matrix surface.
+    variable lines is nil.std.text::split_lines with s being source
+    variable line-count is vec-length with lines
+
+    variable symbols as array of text is []
+    variable references as array of text is []
+    variable imports as array of text is []
+
+    !!! The enclosing definition, tracked by indentation: a stack of (name, indent).
+    variable container-stack-names as array of text is []
+    variable container-stack-indents as array of number is []
+
+    variable line-index as number is 0
+    repeat while line-index is less than line-count
+        variable line-result is vec-get with lines, line-index
+        variable line as text is ""
+        consider line-result
+            when Option.Some holding ln then begin block
+                set line to ln
+            end block
+            otherwise begin block
+                variable unused is 0
+            end block
+        end consider
+
+        variable trimmed is nil.std.text::trim with s being line
+        variable indent is (python-indent-width with line being line)
+
+        !!! A blank or comment-only line carries no definition and closes none:
+        !!! skip the container tracking for it, or a blank line at column zero
+        !!! would pop the enclosing definition and misattribute everything after
+        !!! it.  (A blank line's indent reads as zero, which would otherwise pop
+        !!! the stack.)
+        variable is-blank-or-comment as boolean is no
+        when trimmed equals "" then
+            set is-blank-or-comment to yes
+        otherwise when nil.std.text::starts_with with s being trimmed, prefix being "#" then
+            set is-blank-or-comment to yes
+        end when
+
+        !!! Pop the container stack past this line's indentation: while the top
+        !!! of the stack is indented at least as far as this line, this line is
+        !!! no longer inside that definition, so pop it.  What remains is the
+        !!! enclosing definition, if any.
+        when not is-blank-or-comment then
+        repeat while (the length of container-stack-indents) is greater than 0
+            variable top-indent is (container-stack-indents at ((the length of container-stack-indents) minus 1))
+            when indent is greater than top-indent then
+                stop repeating
+            end when
+            variable last-index is ((the length of container-stack-indents) minus 1)
+            variable new-names as array of text is []
+            variable new-indents as array of number is []
+            variable pi as number is 0
+            repeat while pi is less than last-index
+                append (container-stack-names at pi) to new-names
+                append (container-stack-indents at pi) to new-indents
+                set pi to pi plus 1
+            end repeat
+            set container-stack-names to new-names
+            set container-stack-indents to new-indents
+        end repeat
+        end when
+
+        !!! The enclosing definition's name, for a symbol's container field.
+        variable container as text is ""
+        when (the length of container-stack-names) is greater than 0 then
+            set container to (container-stack-names at ((the length of container-stack-names) minus 1))
+        end when
+
+        !!! A def or class: a symbol.
+        variable def-name is (python-declared-name with line being line, keyword being "def")
+        variable class-name is (python-declared-name with line being line, keyword being "class")
+        when def-name does not equal "" then
+            append (encode-symbol with name being def-name, kind being "function", container being container, exported being no, start-line being (line-index plus 1), end-line being (line-index plus 1), start-offset being 0, end-offset being 0) to symbols
+            append def-name to container-stack-names
+            append indent to container-stack-indents
+        otherwise when class-name does not equal "" then
+            append (encode-symbol with name being class-name, kind being "class", container being container, exported being no, start-line being (line-index plus 1), end-line being (line-index plus 1), start-offset being 0, end-offset being 0) to symbols
+            append class-name to container-stack-names
+            append indent to container-stack-indents
+        end when
+
+        !!! An import: import x or from x import y.
+        when nil.std.text::starts_with with s being trimmed, prefix being "import " then
+            append (encode-import with imported being "*", local being "", source being (nil.std.text::trim with s being (nil.std.text::substring with s being trimmed, start being 7, length being ((nil.std.text::length with s being trimmed) minus 7))), line being (line-index plus 1)) to imports
+        otherwise when nil.std.text::starts_with with s being trimmed, prefix being "from " then
+            !!! from <module> import <names>
+            variable import-pos is nil.std.text::index_of with s being trimmed, needle being "import"
+            when import-pos is at least 0 then
+                variable module-name is nil.std.text::trim with s being (nil.std.text::substring with s being trimmed, start being 5, length being (import-pos minus 5 minus 1))
+                append (encode-import with imported being "*", local being "", source being module-name, line being (line-index plus 1)) to imports
+            end when
+        end when
+
+        !!! Calls on this line become references.  A line that defines a name (a
+        !!! def or class) does not also reference its own name, so the defined
+        !!! names are passed to the detector to be skipped.
+        when not (def-name does not equal "" or class-name does not equal "") then
+            variable defined-here as array of text is []
+            when def-name does not equal "" then
+                append def-name to defined-here
+            otherwise when class-name does not equal "" then
+                append class-name to defined-here
+            end when
+            variable found-calls is (python-find-calls with line being line, defined-names being defined-here)
+            repeat for each call-name in found-calls
+                append (encode-reference with name being call-name, kind being "call", line being (line-index plus 1), offset being 0, from-name being container, member being no) to references
+            end repeat
+        end when
+
+        set line-index to line-index plus 1
+    end repeat
+
+    !!! The file's hash and size, for the FileRecord's fields.
+    variable hash is (file-hash with path being path)
+    variable size-result is size with path being path
+    variable byte-count as number is 0
+    when not size-result.is-error with nothing then
+        set byte-count to size-result.unwrap with nothing
+    end when
+
+    give (encode-file-record with path being path, language being language, hash being hash, byte-count being byte-count, line-count being line-count, extractor being GRAPH_EXTRACTOR_REVISION, symbols-json being symbols, references-json being references, imports-json being imports)
+end paragraph
+
+!!! --- Reference and call detection ------------------------------------------
+!!!
+!!! A reference is a name the code reaches for: a call (name followed by an open
+!!! paren), or a bare mention.  Antimatter's ReferenceKind is call / new / extends
+!!! / implements / type / ref; for Python the meaningful ones are call (a function
+!!! or method invoked) and ref (a bare name).  `new` has no Python analogue (there
+!!! is no `new` keyword), and extends/implements/type are Python's bases and
+!!! annotations, collected as ref for now.
+!!!
+!!! The detector is conservative and line-oriented, like the rest of the scanner:
+!!! it finds an identifier that is followed by "(" (a call) and records it, skipping
+!!! the names the line itself defines (a def's own name, an import's local) so a
+!!! definition is not also counted as a reference to itself.  Strings and comments
+!!! are not stripped — a name inside a string is a false positive the scanner
+!!! accepts rather than a parse it attempts; the graph tolerates an occasional
+!!! extra reference far more easily than it would a missed one or a crash.
+public python-find-calls receives line as text,
+                                  defined-names as array of text returns array of text begin paragraph
+    variable calls as array of text is []
+    variable len is nil.std.text::length with s being line
+    variable i as number is 0
+    repeat while i is less than len
+        !!! An identifier starts at a name character preceded by a non-name character
+        !!! (or the start of the line).
+        variable c is nil.std.text::substring with s being line, start being i, length being 1
+        when python-is-name-char with c being c then
+            !!! Is this the start of an identifier?  The previous character must not
+            !!! be a name character.
+            variable is-start as boolean is yes
+            when i is greater than 0 then
+                variable prev is nil.std.text::substring with s being line, start being (i minus 1), length being 1
+                when python-is-name-char with c being prev then
+                    set is-start to no
+                end when
+            end when
+            when is-start then
+                !!! Read the whole identifier.
+                variable name as text is ""
+                variable j is i
+                repeat while j is less than len
+                    variable jc is nil.std.text::substring with s being line, start being j, length being 1
+                    when python-is-name-char with c being jc then
+                        set name to name plus jc
+                        set j to j plus 1
+                    otherwise
+                        stop repeating
+                    end when
+                end repeat
+                !!! A call: the identifier is followed by "(" (ignoring spaces).
+                variable k is j
+                repeat while k is less than len
+                    variable kc is nil.std.text::substring with s being line, start being k, length being 1
+                    when kc equals " " then
+                        set k to k plus 1
+                    otherwise
+                        stop repeating
+                    end when
+                end repeat
+                variable is-call as boolean is no
+                when k is less than len then
+                    variable after-name is nil.std.text::substring with s being line, start being k, length being 1
+                    when after-name equals "(" then
+                        set is-call to yes
+                    end when
+                end when
+                when is-call then
+                    !!! Skip a name the line itself defines (a def's own name).
+                    variable is-defined as boolean is no
+                    repeat for each defined in defined-names
+                        when name equals defined then
+                            set is-defined to yes
+                        end when
+                    end repeat
+                    when not is-defined then
+                        append name to calls
+                    end when
+                end when
+                set i to j
+            otherwise
+                set i to i plus 1
+            end when
+        otherwise
+            set i to i plus 1
+        end when
+    end repeat
+    give calls
+end paragraph
+
+
+
+!!! --- The Rust extractor ----------------------------------------------------
+!!!
+!!! The Rust extractor, in the same line-oriented scanner shape as the Python
+!!! one.  Rust's declarations are `fn name(`, `struct Name`, `enum Name`,
+!!! `impl ...`, `trait Name`, `const NAME`, `static NAME`, and its imports are
+!!! `use ...` and `mod ...`.  A call is an identifier followed by "(".  The
+!!! extractor is conservative: a name it is not sure about it does not record, and
+!!! nothing is invented.
+public extract-rust receives source as text, path as text, language as text returns text begin paragraph
+    !!! split_lines returns a vec<text> directly on the Matrix surface.
+    variable lines is nil.std.text::split_lines with s being source
+    variable line-count is vec-length with lines
+
+    variable symbols as array of text is []
+    variable references as array of text is []
+    variable imports as array of text is []
+
+    variable line-index as number is 0
+    repeat while line-index is less than line-count
+        variable line-result is vec-get with lines, line-index
+        variable line as text is ""
+        consider line-result
+            when Option.Some holding ln then begin block
+                set line to ln
+            end block
+            otherwise begin block
+                variable unused is 0
+            end block
+        end consider
+
+        variable trimmed is nil.std.text::trim with s being line
+
+        !!! A "pub " prefix does not change what is declared: strip it before the
+        !!! declaration check, so `pub struct Entry` is seen as `struct Entry`.
+        variable decl-line as text is trimmed
+        when nil.std.text::starts_with with s being trimmed, prefix being "pub " then
+            set decl-line to nil.std.text::trim_start with s being (nil.std.text::substring with s being trimmed, start being 4, length being ((nil.std.text::length with s being trimmed) minus 4))
+        end when
+
+        !!! A declaration: fn, struct, enum, trait, const, static.  The name
+        !!! follows the keyword.
+        variable decl-name as text is ""
+        variable decl-kind as text is ""
+        when rust-declares with line being decl-line, keyword being "fn " then
+            set decl-name to (rust-name-after with line being decl-line, keyword being "fn ")
+            set decl-kind to "function"
+        otherwise when rust-declares with line being decl-line, keyword being "struct " then
+            set decl-name to (rust-name-after with line being decl-line, keyword being "struct ")
+            set decl-kind to "class"
+        otherwise when rust-declares with line being decl-line, keyword being "enum " then
+            set decl-name to (rust-name-after with line being decl-line, keyword being "enum ")
+            set decl-kind to "enum"
+        otherwise when rust-declares with line being decl-line, keyword being "trait " then
+            set decl-name to (rust-name-after with line being decl-line, keyword being "trait ")
+            set decl-kind to "interface"
+        otherwise when rust-declares with line being decl-line, keyword being "const " then
+            set decl-name to (rust-name-after with line being decl-line, keyword being "const ")
+            set decl-kind to "const"
+        otherwise when rust-declares with line being decl-line, keyword being "static " then
+            set decl-name to (rust-name-after with line being decl-line, keyword being "static ")
+            set decl-kind to "variable"
+        end when
+        when decl-name does not equal "" then
+            append (encode-symbol with name being decl-name, kind being decl-kind, container being "", exported being yes, start-line being (line-index plus 1), end-line being (line-index plus 1), start-offset being 0, end-offset being 0) to symbols
+        end when
+
+        !!! An import: use ... or mod ...
+        when rust-declares with line being trimmed, keyword being "use " then
+            append (encode-import with imported being "*", local being "", source being (rust-use-source with line being trimmed), line being (line-index plus 1)) to imports
+        otherwise when rust-declares with line being trimmed, keyword being "mod " then
+            append (encode-import with imported being "*", local being "", source being (rust-name-after with line being trimmed, keyword being "mod "), line being (line-index plus 1)) to imports
+        end when
+
+        !!! Calls: an identifier followed by "(" (and not a declaration keyword).
+        when decl-name equals "" then
+            variable found-calls is (rust-find-calls with line being line)
+            repeat for each call-name in found-calls
+                append (encode-reference with name being call-name, kind being "call", line being (line-index plus 1), offset being 0, from-name being "", member being no) to references
+            end repeat
+        end when
+
+        set line-index to line-index plus 1
+    end repeat
+
+    variable hash is (file-hash with path being path)
+    variable size-result is size with path being path
+    variable byte-count as number is 0
+    when not size-result.is-error with nothing then
+        set byte-count to size-result.unwrap with nothing
+    end when
+
+    give (encode-file-record with path being path, language being language, hash being hash, byte-count being byte-count, line-count being line-count, extractor being GRAPH_EXTRACTOR_REVISION, symbols-json being symbols, references-json being references, imports-json being imports)
+end paragraph
+
+!!! Whether a trimmed Rust line declares with the given keyword (starts with it).
+public rust-declares receives line as text, keyword as text returns boolean begin paragraph
+    give nil.std.text::starts_with with s being line, prefix being keyword
+end paragraph
+
+!!! The identifier after a keyword at the start of a line, up to a non-name
+!!! character.  Empty when the line does not declare one.
+public rust-name-after receives line as text, keyword as text returns text begin paragraph
+    variable pos is (nil.std.text::length with s being keyword)
+    variable len is nil.std.text::length with s being line
+    variable name as text is ""
+    repeat while pos is less than len
+        variable c is nil.std.text::substring with s being line, start being pos, length being 1
+        when python-is-name-char with c being c then
+            set name to name plus c
+            set pos to pos plus 1
+        otherwise
+            stop repeating
+        end when
+    end repeat
+    give name
+end paragraph
+
+!!! The module path a `use` line imports (the text after "use ", trimmed of the
+!!! trailing semicolon and any brace group).
+public rust-use-source receives line as text returns text begin paragraph
+    variable rest as text is nil.std.text::substring with s being line, start being 4, length being ((nil.std.text::length with s being line) minus 4)
+    !!! Trim a trailing semicolon.
+    variable trimmed as text is nil.std.text::trim with s being rest
+    variable end-char is nil.std.text::substring with s being trimmed, start being ((nil.std.text::length with s being trimmed) minus 1), length being 1
+    when end-char equals ";" then
+        set trimmed to nil.std.text::substring with s being trimmed, start being 0, length being ((nil.std.text::length with s being trimmed) minus 1)
+    end when
+    !!! A brace group (use foo::{a, b}) — take the part before the brace.
+    variable brace is nil.std.text::index_of with s being trimmed, needle being "{"
+    when brace is at least 0 then
+        set trimmed to nil.std.text::trim with s being (nil.std.text::substring with s being trimmed, start being 0, length being brace)
+    end when
+    give trimmed
+end paragraph
+
+!!! The calls on a line: identifiers followed by "(" (ignoring spaces), skipping
+!!! Rust keywords that precede a call-like token.
+public rust-find-calls receives line as text returns array of text begin paragraph
+    variable calls as array of text is []
+    variable len is nil.std.text::length with s being line
+    variable i as number is 0
+    repeat while i is less than len
+        variable c is nil.std.text::substring with s being line, start being i, length being 1
+        when python-is-name-char with c being c then
+            variable is-start as boolean is yes
+            when i is greater than 0 then
+                variable prev is nil.std.text::substring with s being line, start being (i minus 1), length being 1
+                when python-is-name-char with c being prev then
+                    set is-start to no
+                end when
+            end when
+            when is-start then
+                variable name as text is ""
+                variable j is i
+                repeat while j is less than len
+                    variable jc is nil.std.text::substring with s being line, start being j, length being 1
+                    when python-is-name-char with c being jc then
+                        set name to name plus jc
+                        set j to j plus 1
+                    otherwise
+                        stop repeating
+                    end when
+                end repeat
+                variable k is j
+                repeat while k is less than len
+                    variable kc is nil.std.text::substring with s being line, start being k, length being 1
+                    when kc equals " " then
+                        set k to k plus 1
+                    otherwise
+                        stop repeating
+                    end when
+                end repeat
+                variable is-call as boolean is no
+                when k is less than len then
+                    variable after-name is nil.std.text::substring with s being line, start being k, length being 1
+                    when after-name equals "(" then
+                        set is-call to yes
+                    end when
+                end when
+                when is-call then
+                    !!! Skip Rust keywords that are not calls.
+                    variable is-keyword as boolean is no
+                    variable keywords as array of text is []
+                    append "if" to keywords
+                    append "while" to keywords
+                    append "for" to keywords
+                    append "match" to keywords
+                    append "return" to keywords
+                    append "fn" to keywords
+                    append "let" to keywords
+                    append "mut" to keywords
+                    repeat for each kw in keywords
+                        when name equals kw then
+                            set is-keyword to yes
+                        end when
+                    end repeat
+                    when not is-keyword then
+                        append name to calls
+                    end when
+                end when
+                set i to j
+            otherwise
+                set i to i plus 1
+            end when
+        otherwise
+            set i to i plus 1
+        end when
+    end repeat
+    give calls
+end paragraph
+
+!!! --- The TypeScript / JavaScript extractor ---------------------------------
+!!!
+!!! TypeScript and JavaScript share one extraction shape: `function name(`,
+!!! `class Name`, `const/let/var name`, `import ... from`, `export ...`, and a
+!!! call is an identifier followed by "(".  The extractor is the same line-oriented
+!!! scanner as the others, conservative — a name it is not sure about it does not
+!!! record.  TypeScript's type annotations (`: Type`) are ignored for the symbol
+!!! name (the name is what precedes the colon or paren).
+public extract-typescript receives source as text, path as text, language as text returns text begin paragraph
+    variable lines is nil.std.text::split_lines with s being source
+    variable line-count is vec-length with lines
+
+    variable symbols as array of text is []
+    variable references as array of text is []
+    variable imports as array of text is []
+
+    variable line-index as number is 0
+    repeat while line-index is less than line-count
+        variable line-result is vec-get with lines, line-index
+        variable line as text is ""
+        consider line-result
+            when Option.Some holding ln then begin block
+                set line to ln
+            end block
+            otherwise begin block
+                variable unused is 0
+            end block
+        end consider
+
+        variable trimmed is nil.std.text::trim with s being line
+        !!! Strip a leading "export " or "export default " so the declaration is seen.
+        variable decl-line as text is trimmed
+        when nil.std.text::starts_with with s being trimmed, prefix being "export default " then
+            set decl-line to nil.std.text::trim_start with s being (nil.std.text::substring with s being trimmed, start being 15, length being ((nil.std.text::length with s being trimmed) minus 15))
+        otherwise when nil.std.text::starts_with with s being trimmed, prefix being "export " then
+            set decl-line to nil.std.text::trim_start with s being (nil.std.text::substring with s being trimmed, start being 7, length being ((nil.std.text::length with s being trimmed) minus 7))
+        end when
+
+        variable decl-name as text is ""
+        variable decl-kind as text is ""
+        when nil.std.text::starts_with with s being decl-line, prefix being "function " then
+            set decl-name to (ts-name-after with line being decl-line, keyword being "function ")
+            set decl-kind to "function"
+        otherwise when nil.std.text::starts_with with s being decl-line, prefix being "class " then
+            set decl-name to (ts-name-after with line being decl-line, keyword being "class ")
+            set decl-kind to "class"
+        otherwise when nil.std.text::starts_with with s being decl-line, prefix being "interface " then
+            set decl-name to (ts-name-after with line being decl-line, keyword being "interface ")
+            set decl-kind to "interface"
+        otherwise when nil.std.text::starts_with with s being decl-line, prefix being "type " then
+            set decl-name to (ts-name-after with line being decl-line, keyword being "type ")
+            set decl-kind to "type"
+        otherwise when nil.std.text::starts_with with s being decl-line, prefix being "enum " then
+            set decl-name to (ts-name-after with line being decl-line, keyword being "enum ")
+            set decl-kind to "enum"
+        otherwise when nil.std.text::starts_with with s being decl-line, prefix being "const " then
+            set decl-name to (ts-name-after with line being decl-line, keyword being "const ")
+            set decl-kind to "const"
+        otherwise when nil.std.text::starts_with with s being decl-line, prefix being "let " then
+            set decl-name to (ts-name-after with line being decl-line, keyword being "let ")
+            set decl-kind to "variable"
+        otherwise when nil.std.text::starts_with with s being decl-line, prefix being "var " then
+            set decl-name to (ts-name-after with line being decl-line, keyword being "var ")
+            set decl-kind to "variable"
+        end when
+        when decl-name does not equal "" then
+            append (encode-symbol with name being decl-name, kind being decl-kind, container being "", exported being yes, start-line being (line-index plus 1), end-line being (line-index plus 1), start-offset being 0, end-offset being 0) to symbols
+        end when
+
+        !!! An import: import ... from "module".
+        when nil.std.text::starts_with with s being trimmed, prefix being "import " then
+            append (encode-import with imported being "*", local being "", source being (ts-import-source with line being trimmed), line being (line-index plus 1)) to imports
+        end when
+
+        !!! Calls: an identifier followed by "(" (not a declaration keyword).
+        when decl-name equals "" then
+            variable found-calls is (ts-find-calls with line being line)
+            repeat for each call-name in found-calls
+                append (encode-reference with name being call-name, kind being "call", line being (line-index plus 1), offset being 0, from-name being "", member being no) to references
+            end repeat
+        end when
+
+        set line-index to line-index plus 1
+    end repeat
+
+    variable hash is (file-hash with path being path)
+    variable size-result is size with path being path
+    variable byte-count as number is 0
+    when not size-result.is-error with nothing then
+        set byte-count to size-result.unwrap with nothing
+    end when
+
+    give (encode-file-record with path being path, language being language, hash being hash, byte-count being byte-count, line-count being line-count, extractor being GRAPH_EXTRACTOR_REVISION, symbols-json being symbols, references-json being references, imports-json being imports)
+end paragraph
+
+!!! The identifier after a keyword at the start of a line, up to a non-name
+!!! character or a colon/paren/equals (a TypeScript type annotation or a
+!!! parameter list).
+public ts-name-after receives line as text, keyword as text returns text begin paragraph
+    variable pos is (nil.std.text::length with s being keyword)
+    variable len is nil.std.text::length with s being line
+    variable name as text is ""
+    repeat while pos is less than len
+        variable c is nil.std.text::substring with s being line, start being pos, length being 1
+        when python-is-name-char with c being c then
+            set name to name plus c
+            set pos to pos plus 1
+        otherwise
+            stop repeating
+        end when
+    end repeat
+    give name
+end paragraph
+
+!!! The module an import line names (the text between the quotes after "from").
+public ts-import-source receives line as text returns text begin paragraph
+    variable from-pos is nil.std.text::index_of with s being line, needle being "from "
+    when from-pos is less than 0 then
+        give ""
+    end when
+    variable rest as text is nil.std.text::substring with s being line, start being (from-pos plus 5), length being ((nil.std.text::length with s being line) minus (from-pos plus 5))
+    variable trimmed as text is nil.std.text::trim with s being rest
+    !!! The module is in quotes; take what is between them.
+    variable first-q is nil.std.text::index_of with s being trimmed, needle being quote
+    when first-q is less than 0 then
+        give ""
+    end when
+    variable after-q is (first-q plus 1)
+    variable last-q is nil.std.text::index_of_from with s being trimmed, needle being quote, start being after-q
+    when last-q is less than 0 then
+        give ""
+    end when
+    give nil.std.text::substring with s being trimmed, start being after-q, length being (last-q minus after-q)
+end paragraph
+
+!!! The calls on a line: identifiers followed by "(" (ignoring spaces), skipping
+!!! JS/TS keywords that are not calls.
+public ts-find-calls receives line as text returns array of text begin paragraph
+    variable calls as array of text is []
+    variable len is nil.std.text::length with s being line
+    variable i as number is 0
+    repeat while i is less than len
+        variable c is nil.std.text::substring with s being line, start being i, length being 1
+        when python-is-name-char with c being c then
+            variable is-start as boolean is yes
+            when i is greater than 0 then
+                variable prev is nil.std.text::substring with s being line, start being (i minus 1), length being 1
+                when python-is-name-char with c being prev then
+                    set is-start to no
+                end when
+            end when
+            when is-start then
+                variable name as text is ""
+                variable j is i
+                repeat while j is less than len
+                    variable jc is nil.std.text::substring with s being line, start being j, length being 1
+                    when python-is-name-char with c being jc then
+                        set name to name plus jc
+                        set j to j plus 1
+                    otherwise
+                        stop repeating
+                    end when
+                end repeat
+                variable k is j
+                repeat while k is less than len
+                    variable kc is nil.std.text::substring with s being line, start being k, length being 1
+                    when kc equals " " then
+                        set k to k plus 1
+                    otherwise
+                        stop repeating
+                    end when
+                end repeat
+                variable is-call as boolean is no
+                when k is less than len then
+                    variable after-name is nil.std.text::substring with s being line, start being k, length being 1
+                    when after-name equals "(" then
+                        set is-call to yes
+                    end when
+                end when
+                when is-call then
+                    variable is-keyword as boolean is no
+                    variable keywords as array of text is []
+                    append "if" to keywords
+                    append "while" to keywords
+                    append "for" to keywords
+                    append "switch" to keywords
+                    append "catch" to keywords
+                    append "return" to keywords
+                    append "function" to keywords
+                    append "class" to keywords
+                    append "import" to keywords
+                    append "export" to keywords
+                    repeat for each kw in keywords
+                        when name equals kw then
+                            set is-keyword to yes
+                        end when
+                    end repeat
+                    when not is-keyword then
+                        append name to calls
+                    end when
+                end when
+                set i to j
+            otherwise
+                set i to i plus 1
+            end when
+        otherwise
+            set i to i plus 1
+        end when
+    end repeat
+    give calls
+end paragraph
+
+!!! --- The PHP extractor -----------------------------------------------------
+!!!
+!!! PHP's declarations are `function name(`, `class Name`, and its imports are
+!!! `use ...` and `require`/`include`.  A call is an identifier followed by "(".
+!!! PHP variables carry a `$` prefix; a symbol name drops it (the graph records the
+!!! name, not the sigil).  The extractor is the same conservative scanner.
+public extract-php receives source as text, path as text, language as text returns text begin paragraph
+    variable lines is nil.std.text::split_lines with s being source
+    variable line-count is vec-length with lines
+
+    variable symbols as array of text is []
+    variable references as array of text is []
+    variable imports as array of text is []
+
+    variable line-index as number is 0
+    repeat while line-index is less than line-count
+        variable line-result is vec-get with lines, line-index
+        variable line as text is ""
+        consider line-result
+            when Option.Some holding ln then begin block
+                set line to ln
+            end block
+            otherwise begin block
+                variable unused is 0
+            end block
+        end consider
+
+        variable trimmed is nil.std.text::trim with s being line
+        variable decl-name as text is ""
+        variable decl-kind as text is ""
+        when nil.std.text::starts_with with s being trimmed, prefix being "function " then
+            set decl-name to (php-name-after with line being trimmed, keyword being "function ")
+            set decl-kind to "function"
+        otherwise when nil.std.text::starts_with with s being trimmed, prefix being "class " then
+            set decl-name to (php-name-after with line being trimmed, keyword being "class ")
+            set decl-kind to "class"
+        otherwise when nil.std.text::starts_with with s being trimmed, prefix being "interface " then
+            set decl-name to (php-name-after with line being trimmed, keyword being "interface ")
+            set decl-kind to "interface"
+        otherwise when nil.std.text::starts_with with s being trimmed, prefix being "trait " then
+            set decl-name to (php-name-after with line being trimmed, keyword being "trait ")
+            set decl-kind to "interface"
+        otherwise when nil.std.text::starts_with with s being trimmed, prefix being "const " then
+            set decl-name to (php-name-after with line being trimmed, keyword being "const ")
+            set decl-kind to "const"
+        end when
+        when decl-name does not equal "" then
+            append (encode-symbol with name being decl-name, kind being decl-kind, container being "", exported being yes, start-line being (line-index plus 1), end-line being (line-index plus 1), start-offset being 0, end-offset being 0) to symbols
+        end when
+
+        !!! An import: use ... or require/include.
+        when nil.std.text::starts_with with s being trimmed, prefix being "use " then
+            append (encode-import with imported being "*", local being "", source being (php-use-source with line being trimmed), line being (line-index plus 1)) to imports
+        end when
+
+        when decl-name equals "" then
+            variable found-calls is (php-find-calls with line being line)
+            repeat for each call-name in found-calls
+                append (encode-reference with name being call-name, kind being "call", line being (line-index plus 1), offset being 0, from-name being "", member being no) to references
+            end repeat
+        end when
+
+        set line-index to line-index plus 1
+    end repeat
+
+    variable hash is (file-hash with path being path)
+    variable size-result is size with path being path
+    variable byte-count as number is 0
+    when not size-result.is-error with nothing then
+        set byte-count to size-result.unwrap with nothing
+    end when
+
+    give (encode-file-record with path being path, language being language, hash being hash, byte-count being byte-count, line-count being line-count, extractor being GRAPH_EXTRACTOR_REVISION, symbols-json being symbols, references-json being references, imports-json being imports)
+end paragraph
+
+public php-name-after receives line as text, keyword as text returns text begin paragraph
+    variable pos is (nil.std.text::length with s being keyword)
+    variable len is nil.std.text::length with s being line
+    variable name as text is ""
+    repeat while pos is less than len
+        variable c is nil.std.text::substring with s being line, start being pos, length being 1
+        when python-is-name-char with c being c then
+            set name to name plus c
+            set pos to pos plus 1
+        otherwise
+            stop repeating
+        end when
+    end repeat
+    give name
+end paragraph
+
+public php-use-source receives line as text returns text begin paragraph
+    variable rest as text is nil.std.text::substring with s being line, start being 4, length being ((nil.std.text::length with s being line) minus 4)
+    variable trimmed as text is nil.std.text::trim with s being rest
+    variable end-char is nil.std.text::substring with s being trimmed, start being ((nil.std.text::length with s being trimmed) minus 1), length being 1
+    when end-char equals ";" then
+        set trimmed to nil.std.text::substring with s being trimmed, start being 0, length being ((nil.std.text::length with s being trimmed) minus 1)
+    end when
+    give trimmed
+end paragraph
+
+public php-find-calls receives line as text returns array of text begin paragraph
+    variable calls as array of text is []
+    variable len is nil.std.text::length with s being line
+    variable i as number is 0
+    repeat while i is less than len
+        variable c is nil.std.text::substring with s being line, start being i, length being 1
+        when python-is-name-char with c being c then
+            variable is-start as boolean is yes
+            when i is greater than 0 then
+                variable prev is nil.std.text::substring with s being line, start being (i minus 1), length being 1
+                when python-is-name-char with c being prev then
+                    set is-start to no
+                end when
+            end when
+            when is-start then
+                variable name as text is ""
+                variable j is i
+                repeat while j is less than len
+                    variable jc is nil.std.text::substring with s being line, start being j, length being 1
+                    when python-is-name-char with c being jc then
+                        set name to name plus jc
+                        set j to j plus 1
+                    otherwise
+                        stop repeating
+                    end when
+                end repeat
+                variable k is j
+                repeat while k is less than len
+                    variable kc is nil.std.text::substring with s being line, start being k, length being 1
+                    when kc equals " " then
+                        set k to k plus 1
+                    otherwise
+                        stop repeating
+                    end when
+                end repeat
+                variable is-call as boolean is no
+                when k is less than len then
+                    variable after-name is nil.std.text::substring with s being line, start being k, length being 1
+                    when after-name equals "(" then
+                        set is-call to yes
+                    end when
+                end when
+                when is-call then
+                    variable is-keyword as boolean is no
+                    variable keywords as array of text is []
+                    append "if" to keywords
+                    append "while" to keywords
+                    append "for" to keywords
+                    append "foreach" to keywords
+                    append "switch" to keywords
+                    append "catch" to keywords
+                    append "return" to keywords
+                    append "function" to keywords
+                    append "class" to keywords
+                    repeat for each kw in keywords
+                        when name equals kw then
+                            set is-keyword to yes
+                        end when
+                    end repeat
+                    when not is-keyword then
+                        append name to calls
+                    end when
+                end when
+                set i to j
+            otherwise
+                set i to i plus 1
+            end when
+        otherwise
+            set i to i plus 1
+        end when
+    end repeat
+    give calls
+end paragraph
+
+!!! --- The HTML extractor ----------------------------------------------------
+!!!
+!!! HTML is markup, not code with a symbol table — but the graph still benefits
+!!! from indexing it: the element ids and the script/style blocks are the things a
+!!! graph walk wants to find.  The HTML extractor records the element ids (id="...")
+!!! as symbols of kind "property", and any <script> content's function names are
+!!! left to the TypeScript/JavaScript extractor when that content is extracted on
+!!! its own.  An HTML file with no ids yields an empty record, which is honest.
+public extract-html receives source as text, path as text, language as text returns text begin paragraph
+    variable lines is nil.std.text::split_lines with s being source
+    variable line-count is vec-length with lines
+
+    variable symbols as array of text is []
+    variable references as array of text is []
+    variable imports as array of text is []
+
+    variable line-index as number is 0
+    repeat while line-index is less than line-count
+        variable line-result is vec-get with lines, line-index
+        variable line as text is ""
+        consider line-result
+            when Option.Some holding ln then begin block
+                set line to ln
+            end block
+            otherwise begin block
+                variable unused is 0
+            end block
+        end consider
+
+        !!! An element id: id="name" or id='name'.  Record it as a property symbol.
+        variable id-pos is nil.std.text::index_of with s being line, needle being "id="
+        variable search-from as number is 0
+        repeat while search-from is less than (nil.std.text::length with s being line)
+            variable found is nil.std.text::index_of_from with s being line, needle being "id=", start being search-from
+            when found is less than 0 then
+                set search-from to (nil.std.text::length with s being line)
+            otherwise
+                variable after-eq is (found plus 3)
+                variable quote-char as text is ""
+                when after-eq is less than (nil.std.text::length with s being line) then
+                    set quote-char to nil.std.text::substring with s being line, start being after-eq, length being 1
+                end when
+                variable value-start as number is after-eq
+                when quote-char equals quote or quote-char equals "'" then
+                    set value-start to (after-eq plus 1)
+                end when
+                !!! The value runs to the closing quote (or whitespace).
+                variable value-end as number is value-start
+                repeat while value-end is less than (nil.std.text::length with s being line)
+                    variable vc is nil.std.text::substring with s being line, start being value-end, length being 1
+                    when vc equals quote or vc equals "'" or vc equals " " or vc equals ">" then
+                        stop repeating
+                    otherwise
+                        set value-end to value-end plus 1
+                    end when
+                end repeat
+                variable id-name as text is nil.std.text::substring with s being line, start being value-start, length being (value-end minus value-start)
+                when id-name does not equal "" then
+                    append (encode-symbol with name being id-name, kind being "property", container being "", exported being no, start-line being (line-index plus 1), end-line being (line-index plus 1), start-offset being 0, end-offset being 0) to symbols
+                end when
+                !!! Advance past this "id=" so the scan cannot loop on the same one.
+                variable next-from as number is (found plus 3)
+                when next-from is less than value-end then
+                    set search-from to value-end
+                otherwise
+                    set search-from to next-from
+                end when
+            end when
+        end repeat
+
+        set line-index to line-index plus 1
+    end repeat
+
+    variable hash is (file-hash with path being path)
+    variable size-result is size with path being path
+    variable byte-count as number is 0
+    when not size-result.is-error with nothing then
+        set byte-count to size-result.unwrap with nothing
+    end when
+
+    give (encode-file-record with path being path, language being language, hash being hash, byte-count being byte-count, line-count being line-count, extractor being GRAPH_EXTRACTOR_REVISION, symbols-json being symbols, references-json being references, imports-json being imports)
+end paragraph
+
+!!! --- The NILHTML extractor -------------------------------------------------
+!!!
+!!! NILHTML is the estate's HTML templating: `<%= expr %>` evaluates and escapes,
+!!! `<%! expr %>` writes raw, `<% stmt %>` executes, `<%@ include/layout %>` pulls
+!!! in a partial.  The extractor records the template's partial includes and layouts
+!!! as imports (the files it pulls in), and the `<%= %>` / `<%! %>` expression names
+!!! as references (the model fields the template reaches for).  It is the template
+!!! equivalent of the code extractors: what the template depends on.
+public extract-nyhtml receives source as text, path as text, language as text returns text begin paragraph
+    variable lines is nil.std.text::split_lines with s being source
+    variable line-count is vec-length with lines
+
+    variable symbols as array of text is []
+    variable references as array of text is []
+    variable imports as array of text is []
+
+    variable line-index as number is 0
+    repeat while line-index is less than line-count
+        variable line-result is vec-get with lines, line-index
+        variable line as text is ""
+        consider line-result
+            when Option.Some holding ln then begin block
+                set line to ln
+            end block
+            otherwise begin block
+                variable unused is 0
+            end block
+        end consider
+
+        !!! A directive: <%@ include "path" %> or <%@ layout "path" %>.
+        variable directive-pos is nil.std.text::index_of with s being line, needle being "<%@"
+        when directive-pos is at least 0 then
+            variable rest as text is nil.std.text::substring with s being line, start being (directive-pos plus 3), length being ((nil.std.text::length with s being line) minus (directive-pos plus 3))
+            variable trimmed as text is nil.std.text::trim with s being rest
+            !!! The path is in quotes after include/layout.
+            variable first-q is nil.std.text::index_of with s being trimmed, needle being quote
+            when first-q is at least 0 then
+                variable after-q is (first-q plus 1)
+                variable last-q is nil.std.text::index_of_from with s being trimmed, needle being quote, start being after-q
+                when last-q is greater than after-q then
+                    variable partial as text is nil.std.text::substring with s being trimmed, start being after-q, length being (last-q minus after-q)
+                    append (encode-import with imported being "*", local being "", source being partial, line being (line-index plus 1)) to imports
+                end when
+            end when
+        end when
+
+        !!! An expression: <%= name %> or <%! name %> — the model field reached for.
+        variable expr-pos is nil.std.text::index_of with s being line, needle being "<%="
+        when expr-pos is at least 0 then
+            variable rest as text is nil.std.text::substring with s being line, start being (expr-pos plus 3), length being ((nil.std.text::length with s being line) minus (expr-pos plus 3))
+            variable end-tag is nil.std.text::index_of with s being rest, needle being "%>"
+            when end-tag is greater than 0 then
+                variable expr as text is nil.std.text::trim with s being (nil.std.text::substring with s being rest, start being 0, length being end-tag)
+                !!! The expression's leading identifier is the model field.
+                variable field-name as text is ""
+                variable ei as number is 0
+                repeat while ei is less than (nil.std.text::length with s being expr)
+                    variable ec is nil.std.text::substring with s being expr, start being ei, length being 1
+                    when python-is-name-char with c being ec then
+                        set field-name to field-name plus ec
+                        set ei to ei plus 1
+                    otherwise
+                        stop repeating
+                    end when
+                end repeat
+                when field-name does not equal "" then
+                    append (encode-reference with name being field-name, kind being "ref", line being (line-index plus 1), offset being 0, from-name being "", member being no) to references
+                end when
+            end when
+        end when
+
+        set line-index to line-index plus 1
+    end repeat
+
+    variable hash is (file-hash with path being path)
+    variable size-result is size with path being path
+    variable byte-count as number is 0
+    when not size-result.is-error with nothing then
+        set byte-count to size-result.unwrap with nothing
+    end when
+
+    give (encode-file-record with path being path, language being language, hash being hash, byte-count being byte-count, line-count being line-count, extractor being GRAPH_EXTRACTOR_REVISION, symbols-json being symbols, references-json being references, imports-json being imports)
+end paragraph

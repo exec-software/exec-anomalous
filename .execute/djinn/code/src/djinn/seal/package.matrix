@@ -1,0 +1,493 @@
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+!!! djinn.seal — the warehouse key unlock layer (ADR 0005).
+!!!
+!!! The warehouse root key lives in the vault, wrapped by a passphrase.  This
+!!! module is the only thing that touches it: it turns a passphrase into the key
+!!! that unwraps the root key, unwraps it, verifies it, and derives the
+!!! per-database keys the warehouse encrypts with.  The root key never leaves
+!!! this module's memory and is never written back to disk.
+!!!
+!!! The key hierarchy (ADR 0005):
+!!!
+!!!   passphrase --PBKDF2--> unwrap key --ChaCha20-Poly1305--> root key
+!!!   root key --HKDF("warehouse/" + db)--> per-database key
+!!!
+!!! The vault file holds the wrapped root key and the parameters needed to
+!!! unwrap it — salt, iteration count, nonce — plus a verifier that confirms a
+!!! candidate passphrase without revealing the root key.  It holds no plaintext
+!!! key, the same discipline as the dashboard's shared password.
+!!!
+!!! Everything here is hex text in and hex text out.  Matrix cannot carry an Ny
+!!! byte vector across a function boundary, so the cryptography is reached
+!!! through the hex interfaces nil.std.security provides (kdf-*, and
+!!! chacha20-poly1305-*-hex); the byte-level work stays in verified Ny.  A
+!!! function reports failure by returning the empty text.
+!!!
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book djinn.seal
+
+read everything from nil.std.system
+read everything from nil.std.security
+read everything from nil.std.text
+read everything from nil.std.core
+read everything from nil.std.collections
+read everything from nil.std.io
+read everything from djinn.paths
+read everything from djinn.vault
+
+!!! The PBKDF2 iteration count for the unwrap key.
+!!!
+!!! This is bounded by the runtime, not by a security ideal.  djinn ships as an
+!!! embedded-VM bundle (dir.* has no native lowering, so the tool cannot run
+!!! natively), and the pure-Ny PBKDF2 runs in that interpreted VM at roughly two
+!!! milliseconds per iteration.  A count copied from guidance written for a
+!!! compiled implementation — 210,000 — would make a single unlock take about
+!!! seven minutes, which is unusable.  Ten thousand rounds cost about twenty
+!!! seconds: slow enough that an offline guess against a stolen vault is
+!!! expensive, fast enough that a once-per-session unlock is not a punishment.
+!!!
+!!! The iteration count is the least of the defenses here.  The vault file lives
+!!! in exec-corp-vault at mode 700 and is never committed, and the passphrase
+!!! carries its own entropy; PBKDF2 only slows a guess that has already cleared
+!!! those.  If the VM ever gains a native route for this, or a bytes-returning
+!!! SHA-256 intrinsic lands that makes the inner loop cheap, the count can rise —
+!!! but raising it means re-wrapping every root key, so it is not a free dial.
+constant SEAL_PBKDF2_ITERATIONS as number is 10000
+
+!!! The length of the root key and the per-database keys, in bytes.  256 bits.
+constant SEAL_KEY_BYTES as number is 32
+
+!!! The length of the AEAD nonce, in bytes.  ChaCha20-Poly1305 uses 96 bits.
+constant SEAL_NONCE_BYTES as number is 12
+
+!!! The schema id of the vault file, so a reader can refuse a file it does not
+!!! understand rather than misread one.
+constant SEAL_VAULT_SCHEMA as text is "djinn.seal.vault.v1"
+
+!!! --- The unwrap key --------------------------------------------------------
+
+!!! Derive the unwrap key from a passphrase and a salt (both hex).  Returns the
+!!! unwrap key as hex, or "" when the inputs are not valid hex.  This is the
+!!! second factor: the vault file alone does not yield the root key.
+public derive-unwrap-key receives passphrase-hex as text,
+                                  salt-hex as text returns text begin paragraph
+    variable derived is kdf-pbkdf2-sha256-hex with passphrase-hex being passphrase-hex, salt-hex being salt-hex, iterations being SEAL_PBKDF2_ITERATIONS, key-length being SEAL_KEY_BYTES
+    when derived.is-error with nothing then
+        give ""
+    end when
+    give derived.unwrap with nothing
+end paragraph
+
+!!! --- Wrapping and unwrapping the root key ----------------------------------
+
+!!! Wrap a root key (hex) under an unwrap key (hex) with a nonce (hex), using
+!!! ChaCha20-Poly1305.  Returns the ciphertext-with-tag as hex, or "" on failure.
+!!! The root key is the plaintext; it is encrypted, never stored in the clear.
+public wrap-root-key receives root-key-hex as text,
+                              unwrap-key-hex as text,
+                              nonce-hex as text returns text begin paragraph
+    variable wrapped is chacha20-poly1305-encrypt-hex with key-hex being unwrap-key-hex, nonce-hex being nonce-hex, aad-hex being "", plaintext-hex being root-key-hex
+    when wrapped.is-error with nothing then
+        give ""
+    end when
+    give wrapped.unwrap with nothing
+end paragraph
+
+!!! Unwrap a root key (hex) under an unwrap key (hex) with a nonce (hex).  Returns
+!!! the root key as hex, or "" when the tag does not verify — which means the
+!!! passphrase was wrong, or the vault was altered.
+public unwrap-root-key receives wrapped-hex as text,
+                                unwrap-key-hex as text,
+                                nonce-hex as text returns text begin paragraph
+    variable root is chacha20-poly1305-decrypt-hex with key-hex being unwrap-key-hex, nonce-hex being nonce-hex, aad-hex being "", ciphertext-hex being wrapped-hex
+    when root.is-error with nothing then
+        give ""
+    end when
+    give root.unwrap with nothing
+end paragraph
+
+!!! --- Per-database keys -----------------------------------------------------
+
+!!! Derive a per-database key from the root key (hex) and a database id (text).
+!!! HKDF-SHA256 over the label "warehouse/" + database-id.  The root key never
+!!! encrypts a database directly; it only seeds the per-database key, so losing one
+!!! database key compromises one database and not the root.
+public derive-database-key receives root-key-hex as text,
+                                    database-id as text returns text begin paragraph
+    variable label is ("warehouse/" plus database-id)
+    variable label-hex is (hex-encode with data being (vec-from with elements being (to-bytes with s being label)))
+    variable salt-hex is (hex-encode with data being (vec-from with elements being (to-bytes with s being database-id)))
+    variable derived is kdf-hkdf-hex with salt-hex being salt-hex, ikm-hex being root-key-hex, info-hex being label-hex, length being SEAL_KEY_BYTES
+    when derived.is-error with nothing then
+        give ""
+    end when
+    give derived.unwrap with nothing
+end paragraph
+
+!!! --- The verifier ----------------------------------------------------------
+
+!!! A verifier confirms a candidate passphrase without revealing the root key:
+!!! it is the SHA-256 of the unwrap key, stored in the vault.  Unlocking derives
+!!! the unwrap key from the passphrase and compares; a match means the passphrase
+!!! is right and the vault is intact.  This is the dashboard's salt-and-verifier
+!!! pattern applied to the key hierarchy.
+public compute-verifier receives unwrap-key-hex as text returns text begin paragraph
+    variable hashed is sha256-hex with data being (to-bytes with s being unwrap-key-hex)
+    when hashed.is-error with nothing then
+        give ""
+    end when
+    give hashed.unwrap with nothing
+end paragraph
+
+!!! Does a candidate unwrap key match the stored verifier?  The verifier is a
+!!! SHA-256 and the comparison is of two fixed-length hex strings; the expensive
+!!! part is the PBKDF2 derivation, which happens regardless of the outcome.
+public verifier-matches receives candidate-hex as text,
+                                 stored-hex as text returns boolean begin paragraph
+    when candidate-hex equals stored-hex then
+        give true
+    end when
+    give false
+end paragraph
+!!! --- The seal command ------------------------------------------------------
+!!!
+!!! `djinn seal <file>` seals a file into the vault.  The file's bytes are read,
+!!! the vault key is derived from the root key, and the vault stores the sealed
+!!! entry under the file's name (the envelope encryption and the content-address
+!!! binding are djinn.vault's; this command drives them).
+!!!
+!!! The root key comes from the DJINN_ROOT_KEY environment variable for now.
+!!! The interactive unlock — a passphrase unwrapping the vault's sealed root key
+!!! — is the next layer; until it lands, the root key is supplied from outside
+!!! so the sealing path can be exercised end to end.
+public seal-run returns number begin paragraph
+    when (arg_count with nothing) is less than 2 then
+        say "usage: djinn seal <file> [--vault <dir>] [--name <name>]"
+        say "       the root key comes from DJINN_ROOT_KEY, or a passphrase unlock"
+        give 1
+    end when
+
+    !!! arg 0 is the command name; the file is the next argument.
+    variable file-path is (arg with index being 1)
+    when not (exists with path being file-path) then
+        say ("djinn seal: no such file: " plus file-path)
+        give 1
+    end when
+
+    !!! The vault directory: --vault <dir> if given, else the project's runtime
+    !!! warehouse-adjacent vault area.
+    variable vault-dir as text is ""
+    variable i as number is 2
+    repeat while i is less than (arg_count with nothing)
+        when (arg with index being i) equals "--vault" then
+            value next-i is i plus 1
+            when next-i is less than (arg_count with nothing) then
+                set vault-dir to (arg with index being next-i)
+                set i to next-i
+            end when
+        end when
+        set i to i plus 1
+    end repeat
+    when vault-dir equals "" then
+        set vault-dir to (combine with part1 being (get-current-directory with nothing), part2 being ".execute/djinn-runtime/vault")
+    end when
+
+    !!! The entry name: --name <name> if given, else the file's own name.
+    variable entry-name as text is ""
+    variable j as number is 2
+    repeat while j is less than (arg_count with nothing)
+        when (arg with index being j) equals "--name" then
+            value next-j is j plus 1
+            when next-j is less than (arg_count with nothing) then
+                set entry-name to (arg with index being next-j)
+                set j to next-j
+            end when
+        end when
+        set j to j plus 1
+    end repeat
+    when entry-name equals "" then
+        set entry-name to file-path
+    end when
+
+    !!! The root key.  Two sources, in order of preference:
+    !!!   1. DJINN_ROOT_KEY in the environment — for CI and scripting, where a
+    !!!      passphrase prompt is not wanted and the key is supplied out of band.
+    !!!   2. the interactive unlock — `djinn vault unlock`'s path: a passphrase
+    !!!      read from the console unwraps the vault's sealed root key.  This is
+    !!!      the normal human path and the one ADR 0005 describes.
+    variable root-key-hex as text is ""
+    variable root-key-result is get-environment-variable with name being "DJINN_ROOT_KEY"
+    consider root-key-result
+        when Option.Some holding rk then begin block
+            set root-key-hex to rk
+        end block
+        otherwise
+            variable unused is 0
+    end consider
+    when root-key-hex equals "" then
+        say "enter the vault passphrase to unlock the root key:"
+        variable passphrase is read-line with nothing
+        set root-key-hex to (vault-unlock with vault-dir being vault-dir, passphrase being passphrase)
+        when root-key-hex equals "" then
+            say "djinn seal: the passphrase did not unlock the vault"
+            give 1
+        end when
+    end when
+
+    !!! Derive the vault key and seal the file.
+    variable vault-key is (derive-vault-key with root-key-hex being root-key-hex, vault-id being "default")
+    when vault-key equals "" then
+        say "djinn seal: could not derive the vault key from the root key"
+        give 1
+    end when
+
+    variable file-bytes is read-bytes with path being file-path
+    when file-bytes.is-error with nothing then
+        say ("djinn seal: cannot read " plus file-path)
+        give 1
+    end when
+
+    !!! WORKAROUND (nathan.md [NIL Framework]): read_bytes returns an array<u8>,
+    !!! and Matrix cannot carry a byte vector across a function boundary, so the
+    !!! file is hex-encoded here to reach the hex-taking vault interface.  When
+    !!! Matrix can carry a byte vector, this round trip goes away.
+    variable payload-hex is (hex-encode with data being vec-from with elements being file-bytes.unwrap with nothing)
+
+    variable stored is (store-entry with vault-dir being vault-dir, name being entry-name, payload-hex being payload-hex, vault-key-hex being vault-key)
+    when stored.name equals "" then
+        say "djinn seal: sealing the entry failed"
+        give 1
+    end when
+
+    say ("sealed " plus entry-name plus " into the vault at " plus vault-dir)
+    give 0
+end paragraph
+
+!!! --- The vault's sealed root key -------------------------------------------
+!!!
+!!! ADR 0005: the root key lives in the vault, wrapped by a passphrase.  The
+!!! vault holds the wrapped root key and the parameters needed to unwrap it —
+!!! the PBKDF2 salt, the iteration count, the ChaCha20-Poly1305 nonce — plus a
+!!! verifier that confirms a candidate passphrase without revealing the root
+!!! key.  It holds no plaintext key.
+!!!
+!!! The metadata is a small line-based file beside the vault's entries, in the
+!!! same spirit as the vault index: one key=value per line.  It is runtime
+!!! state, not canon, so it does not need the declared-form language.
+
+!!! The sealed root key: everything needed to unwrap it, and nothing that
+!!! reveals it.
+public sealed-root-key begin record
+    field salt-hex     as text
+    field iterations   as number
+    field nonce-hex    as text
+    field wrapped-hex  as text
+    field verifier-hex as text
+end record
+
+!!! The path of the vault's sealed root key metadata.
+public root-key-path receives vault-dir as text returns text begin paragraph
+    give combine with part1 being vault-dir, part2 being "root-key.txt"
+end paragraph
+
+!!! Write the sealed root key metadata.  Returns true on success.
+public save-root-key receives vault-dir as text,
+                              sealed as sealed-root-key returns boolean begin paragraph
+    variable made is create-directory-all with path being vault-dir
+    when made.is-error with nothing then
+        give false
+    end when
+    variable path is (root-key-path with vault-dir being vault-dir)
+    variable content is ""
+    set content to content plus ("salt=" plus sealed.salt-hex) plus newline
+    set content to content plus ("iterations=" plus (formatted "{sealed.iterations}")) plus newline
+    set content to content plus ("nonce=" plus sealed.nonce-hex) plus newline
+    set content to content plus ("wrapped=" plus sealed.wrapped-hex) plus newline
+    set content to content plus ("verifier=" plus sealed.verifier-hex)
+    variable outcome is write-text with path being path, content being content
+    when outcome.is-error with nothing then
+        give false
+    end when
+    give outcome.unwrap with nothing
+end paragraph
+
+!!! Read the sealed root key metadata, or an empty record when there is none.
+public load-root-key receives vault-dir as text returns sealed-root-key begin paragraph
+    variable empty as sealed-root-key is build sealed-root-key with salt-hex being "", iterations being 0, nonce-hex being "", wrapped-hex being "", verifier-hex being ""
+    variable path is (root-key-path with vault-dir being vault-dir)
+    when not (exists with path being path) then
+        give empty
+    end when
+    variable reading is read-text with path being path
+    when reading.is-error with nothing then
+        give empty
+    end when
+    variable content is reading.unwrap with nothing
+    variable result as sealed-root-key is empty
+    variable lines is (djinn.vault::split-lines with content being content)
+    repeat for each line in lines
+        when line does not equal "" then
+            variable eq is nil.std.text::index_of with s being line, needle being "="
+            when eq is greater than 0 then
+                variable key is nil.std.text::substring with s being line, start being 0, length being eq
+                variable val-start is eq plus 1
+                variable val is nil.std.text::substring with s being line, start being val-start, length being (nil.std.text::length with s being line) minus val-start
+                when key equals "salt" then
+                    set result.salt-hex to val
+                end when
+                when key equals "nonce" then
+                    set result.nonce-hex to val
+                end when
+                when key equals "wrapped" then
+                    set result.wrapped-hex to val
+                end when
+                when key equals "verifier" then
+                    set result.verifier-hex to val
+                end when
+            end when
+        end when
+    end repeat
+    give result
+end paragraph
+
+!!! --- Vault init and unlock -------------------------------------------------
+!!!
+!!! `djinn vault init` creates the vault's sealed root key: a fresh random root
+!!! key, wrapped under a key derived from a passphrase (PBKDF2 over a fresh
+!!! salt), with a verifier that confirms the passphrase without revealing the
+!!! root key.  `djinn vault unlock` does the reverse — it derives the unwrap key
+!!! from the passphrase, unwraps the root key, and checks the verifier.
+!!!
+!!! The passphrase is read from the console.  read_line does not mask input, so
+!!! the passphrase is visible as it is typed; that is a known limitation of the
+!!! console route and is noted for the language to address (a masked read).
+
+!!! Generate a fresh random root key and seal it into the vault under a
+!!! passphrase.  Returns true on success.
+public vault-init receives vault-dir as text, passphrase as text returns boolean begin paragraph
+    !!! A fresh random root key, salt, and nonce.
+    variable root-result is random-hex with byte-count being SEAL_KEY_BYTES
+    when root-result.is-error with nothing then
+        give false
+    end when
+    variable root-key-hex is root-result.unwrap with nothing
+
+    variable salt-result is random-hex with byte-count being 16
+    when salt-result.is-error with nothing then
+        give false
+    end when
+    variable salt-hex is salt-result.unwrap with nothing
+
+    variable nonce-result is random-hex with byte-count being SEAL_NONCE_BYTES
+    when nonce-result.is-error with nothing then
+        give false
+    end when
+    variable nonce-hex is nonce-result.unwrap with nothing
+
+    !!! The passphrase as hex (so the KDF's hex interface takes it), the unwrap
+    !!! key, the wrapped root key, and the verifier.
+    variable pass-hex is (hex-encode with data being vec-from with elements being (to-bytes with s being passphrase))
+    variable unwrap-key is (derive-unwrap-key with passphrase-hex being pass-hex, salt-hex being salt-hex)
+    when unwrap-key equals "" then
+        give false
+    end when
+    variable wrapped is (wrap-root-key with root-key-hex being root-key-hex, unwrap-key-hex being unwrap-key, nonce-hex being nonce-hex)
+    when wrapped equals "" then
+        give false
+    end when
+    variable verifier is (compute-verifier with unwrap-key-hex being unwrap-key)
+    when verifier equals "" then
+        give false
+    end when
+
+    variable sealed as sealed-root-key is build sealed-root-key with salt-hex being salt-hex, iterations being SEAL_PBKDF2_ITERATIONS, nonce-hex being nonce-hex, wrapped-hex being wrapped, verifier-hex being verifier
+    give (save-root-key with vault-dir being vault-dir, sealed being sealed)
+end paragraph
+
+!!! Unlock the vault: derive the unwrap key from the passphrase, unwrap the root
+!!! key, and check the verifier.  Returns the root key as hex, or "" when the
+!!! passphrase is wrong, the vault is missing, or the verifier does not match.
+public vault-unlock receives vault-dir as text, passphrase as text returns text begin paragraph
+    variable sealed is (load-root-key with vault-dir being vault-dir)
+    when sealed.wrapped-hex equals "" then
+        give ""
+    end when
+    variable pass-hex is (hex-encode with data being vec-from with elements being (to-bytes with s being passphrase))
+    variable unwrap-key is (derive-unwrap-key with passphrase-hex being pass-hex, salt-hex being sealed.salt-hex)
+    when unwrap-key equals "" then
+        give ""
+    end when
+    !!! The verifier confirms the passphrase before the root key is handed back.
+    variable candidate is (compute-verifier with unwrap-key-hex being unwrap-key)
+    when not (verifier-matches with candidate-hex being candidate, stored-hex being sealed.verifier-hex) then
+        give ""
+    end when
+    give (unwrap-root-key with wrapped-hex being sealed.wrapped-hex, unwrap-key-hex being unwrap-key, nonce-hex being sealed.nonce-hex)
+end paragraph
+
+!!! --- The vault command's init and unlock -----------------------------------
+!!!
+!!! `djinn vault init` and `djinn vault unlock` drive vault-init and
+!!! vault-unlock above, reading the passphrase from the console.  They live here
+!!! rather than in djinn.vault because djinn.vault cannot import djinn.seal (the
+!!! dependency would cycle: seal imports vault), and these commands need the key
+!!! hierarchy that lives in seal.
+!!!
+!!! The vault directory: --vault <dir> if given, else the project's runtime vault
+!!! area.  arg 0 is the command name, arg 1 the subcommand (init / unlock), and
+!!! the flags follow.
+
+!!! The vault directory from the args, or the default.
+public vault-dir-from-args returns text begin paragraph
+    variable vault-dir as text is ""
+    variable i as number is 2
+    repeat while i is less than (arg_count with nothing)
+        when (arg with index being i) equals "--vault" then
+            value next-i is i plus 1
+            when next-i is less than (arg_count with nothing) then
+                set vault-dir to (arg with index being next-i)
+                set i to next-i
+            end when
+        end when
+        set i to i plus 1
+    end repeat
+    when vault-dir equals "" then
+        set vault-dir to (combine with part1 being (get-current-directory with nothing), part2 being ".execute/djinn-runtime/vault")
+    end when
+    give vault-dir
+end paragraph
+
+!!! `djinn vault init` — seal a fresh root key under a passphrase read from the
+!!! console.
+public vault-init-run returns number begin paragraph
+    variable vault-dir is (vault-dir-from-args with nothing)
+    say "enter a passphrase to seal the vault's root key:"
+    variable passphrase is read-line with nothing
+    when passphrase equals "" then
+        say "djinn vault: an empty passphrase was refused"
+        give 1
+    end when
+    when not (vault-init with vault-dir being vault-dir, passphrase being passphrase) then
+        say "djinn vault: could not seal the root key"
+        give 1
+    end when
+    say ("the vault is sealed at " plus vault-dir)
+    give 0
+end paragraph
+
+!!! `djinn vault unlock` — derive the root key from a passphrase read from the
+!!! console, and report whether it unlocked.
+public vault-unlock-run returns number begin paragraph
+    variable vault-dir is (vault-dir-from-args with nothing)
+    say "enter the vault passphrase:"
+    variable passphrase is read-line with nothing
+    variable root-key is (vault-unlock with vault-dir being vault-dir, passphrase being passphrase)
+    when root-key equals "" then
+        say "djinn vault: the passphrase did not unlock the vault"
+        give 1
+    end when
+    say "the vault is unlocked"
+    give 0
+end paragraph
