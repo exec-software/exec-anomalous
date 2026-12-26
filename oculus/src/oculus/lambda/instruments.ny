@@ -105,7 +105,7 @@ pub struct presenter_result
     quit: bool
 end struct
 
-fn place_sample(desk: Desktop, names: vec<text>) -> (Desktop, vec<text>)
+pub fn place_sample(desk: Desktop, names: vec<text>) -> (Desktop, vec<text>)
     let (clock, first) = desktop_input(desk, names, desk_clock, 0, 0)
     if clock.reason != "" then return (clock, first) end if
     let (geometry, second) = desktop_input(clock, first, desk_geometry, 0, 0)
