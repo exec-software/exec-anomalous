@@ -1,9 +1,13 @@
 # Workspace application launcher
 
+This document covers the bounded workspace fixture. The
+[Lambda desktop specification](lambda-desktop.md) describes the native desktop
+direction.
+
 The workspace launcher is a popup in the existing userspace desktop service.
 It opens six public built-ins:
 Welcome, System Inspector, Activity, Appearance, Graphics Lab and Editor Lab. It consumes
-no window slot. General process launch, Reliquary `.re` loading and native
+no window slot. General process launch, Reliquary loading and native
 Antimatter remain separate implementation gates.
 
 ## Canonical state and commands

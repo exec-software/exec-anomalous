@@ -12,7 +12,7 @@ read everything from ny.lang.core
 
 public key-code begin choice
     when Unmapped
-    when Escape
+    when `Escape`
     when Return
     when Space
     when Tab-key

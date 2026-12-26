@@ -1,0 +1,190 @@
+!!! oculus/lattice/lattice-smoke.mat
+!!! What the lattice must be true of, proved rather than asserted.
+!!!
+!!! The property worth proving is **exact tiling**: the children of a split
+!!! cover their parent with no gap and no overlap, at every depth, for shares
+!!! that do not divide evenly into the pixels available. That is the thing
+!!! integer basis points plus a remainder for the last child exist to deliver,
+!!! and it is invisible when it is wrong -- a column of panes that stops four
+!!! pixels short of the bottom of the screen is the kind of fault nobody ever
+!!! traces back to arithmetic.
+!!!
+!!! An odd output size and a three-way uneven split are chosen on purpose. A
+!!! 1365-wide surface split three ways cannot be shared evenly, so a resolver
+!!! that rounded each child independently would leave a seam here and would
+!!! pass on any round number.
+
+book oculus.lattice.lattice-smoke
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.fraction
+read everything from oculus.lattice.resolve
+
+!!! An empty slot, so a table starts in a state that means nothing.
+dead-cell returns cell begin paragraph
+    give build cell with
+        live being false,
+        kind being cell-kind.Mount,
+        direction being split-direction.Row,
+        parent being no-cell,
+        first-child being no-cell,
+        next-sibling being no-cell,
+        share being (build fraction with basis being whole-fraction),
+        place being (whole-spot with nothing),
+        molecule being no-cell
+end paragraph
+
+main returns number begin paragraph
+    !!! Grown rather than sized: an owned fixed buffer carries scalars only,
+    !!! so a table of records is a dynamic array filled to the capacity the
+    !!! model declares. The capacity is still the ceiling -- it is enforced by
+    !!! the resolver's walk, not by the storage.
+    variable cells as array of cell is []
+    variable slot as override long is 0
+    repeat while slot is less than cell-capacity
+        append (dead-cell with nothing) to cells
+        set slot to slot plus 1
+    end repeat
+
+    !!! A row of three across the top-level, uneven on purpose: a half and two
+    !!! quarters, which in basis points is 5000, 2500 and 2500.
+    set cells at 0 to build cell with
+        live being true,
+        kind being cell-kind.Split,
+        direction being split-direction.Row,
+        parent being no-cell,
+        first-child being 1,
+        next-sibling being no-cell,
+        share being (build fraction with basis being whole-fraction),
+        place being (whole-spot with nothing),
+        molecule being no-cell
+    set cells at 1 to build cell with
+        live being true,
+        kind being cell-kind.Mount,
+        direction being split-direction.Row,
+        parent being 0,
+        first-child being no-cell,
+        next-sibling being 2,
+        share being (build fraction with basis being 5000),
+        place being (whole-spot with nothing),
+        molecule being 11
+    !!! The middle child is itself a split, stacked, so the proof covers
+    !!! nesting and both axes rather than one row of leaves.
+    set cells at 2 to build cell with
+        live being true,
+        kind being cell-kind.Split,
+        direction being split-direction.Column,
+        parent being 0,
+        first-child being 4,
+        next-sibling being 3,
+        share being (build fraction with basis being 2500),
+        place being (whole-spot with nothing),
+        molecule being no-cell
+    set cells at 3 to build cell with
+        live being true,
+        kind being cell-kind.Free,
+        direction being split-direction.Row,
+        parent being 0,
+        first-child being no-cell,
+        next-sibling being no-cell,
+        share being (build fraction with basis being 2500),
+        place being (whole-spot with nothing),
+        molecule being no-cell
+    !!! Three uneven rows inside the middle column: a third and two thirds of
+    !!! the remainder, which does not divide evenly either.
+    set cells at 4 to build cell with
+        live being true,
+        kind being cell-kind.Mount,
+        direction being split-direction.Row,
+        parent being 2,
+        first-child being no-cell,
+        next-sibling being 5,
+        share being (build fraction with basis being 3333),
+        place being (whole-spot with nothing),
+        molecule being 12
+    set cells at 5 to build cell with
+        live being true,
+        kind being cell-kind.Mount,
+        direction being split-direction.Row,
+        parent being 2,
+        first-child being no-cell,
+        next-sibling being no-cell,
+        share being (build fraction with basis being 6667),
+        place being (whole-spot with nothing),
+        molecule being 13
+    value page is build lattice with cells being cells, used being 6
+
+    !!! Deliberately odd in both axes.
+    value output-area is rectangle-at with left being 0, top being 0, width being 1365, height being 769
+    variable places as array of resolved-cell is blank-places with nothing
+    value placed-count is resolve-lattice with page being page, output-area being output-area, places being places
+
+    when placed-count equals 6 then
+        say "every live region resolved"
+    otherwise
+        say "FAILED: not every region resolved"
+    end when
+
+    !!! The row must tile the output exactly across.
+    value left-pane is places at 1
+    value middle-pane is places at 2
+    value right-pane is places at 3
+    value row-covered is left-pane.area.width plus middle-pane.area.width plus right-pane.area.width
+    when row-covered equals 1365 then
+        say "the row tiles its output exactly"
+    otherwise
+        say "FAILED: the row leaves a seam or overlaps"
+    end when
+
+    !!! And must be adjacent, which is the other half of tiling: the same total
+    !!! could be reached by three rectangles sitting on top of each other.
+    value left-edge-meets is left-pane.area.origin.x plus left-pane.area.width
+    value middle-edge-meets is middle-pane.area.origin.x plus middle-pane.area.width
+    when left-edge-meets equals middle-pane.area.origin.x and middle-edge-meets equals right-pane.area.origin.x then
+        say "the row's panes are adjacent"
+    otherwise
+        say "FAILED: the row's panes are not adjacent"
+    end when
+
+    !!! The nested column must tile its own parent, not the output.
+    value upper is places at 4
+    value lower is places at 5
+    value column-covered is upper.area.height plus lower.area.height
+    when column-covered equals middle-pane.area.height then
+        say "the nested column tiles its parent exactly"
+    otherwise
+        say "FAILED: the nested column does not tile its parent"
+    end when
+
+    !!! A nested region sits inside its parent horizontally, since a column
+    !!! divides height and inherits width.
+    when upper.area.width equals middle-pane.area.width and upper.area.origin.x equals middle-pane.area.origin.x then
+        say "the nested column inherits its parent's width"
+    otherwise
+        say "FAILED: the nested column escaped its parent"
+    end when
+
+    !!! Full height everywhere along the row, since a row divides width only.
+    when left-pane.area.height equals 769 and right-pane.area.height equals 769 then
+        say "the row's panes take the full height"
+    otherwise
+        say "FAILED: the row's panes do not take the full height"
+    end when
+
+    !!! On 1367 columns, half and a quarter truncate separately to 683 and
+    !!! 341. The shared boundary is floor(1367 * 0.75) = 1025, not 1024.
+    value wider is rectangle-at with left being 9, top being 1, width being 1367, height being 769
+    evaluate resolve-lattice with page being page, output-area being wider, places being places
+    value third is places at 3
+    when third.area.origin.x equals 1034 and third.area.width equals 342 then
+        say "a split uses the same cumulative boundary as Lambda"
+    otherwise
+        say "FAILED: truncating split widths separately shifted the divider"
+    end when
+
+    say "oculus lattice smoke passed"
+    give 0
+end paragraph

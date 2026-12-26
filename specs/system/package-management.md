@@ -6,12 +6,13 @@ the same inspectable transaction semantics.
 
 This is a proposed design, not implemented code.
 
-The selected Reliquary extension is **`.re`**, under accepted
-[ADR 0061](../../docs/adr/0061-select-re-extension-and-path-policy.md). The suffix does
-not select authority or bypass content validation. Native artifact and future
-filesystem contracts must avoid fixed global path-length/depth limits; bounded
-transport and resource budgets remain explicit and must never silently truncate
-paths. The format encoding and loader remain unimplemented.
+Under [ADR 0184](../../docs/adr/0184-one-root-and-tagged-files.md), native
+Reliquaries live in the single file root and have no extension. Admission
+validates the artifact against its canon. A package plan identifies the
+scoped object and version, and activation rechecks authority. Repository
+filenames and foreign adapter paths follow their own conventions. Transport
+and resource budgets must never silently truncate names. The package format
+encoding and loader remain unimplemented.
 
 ## Core model
 

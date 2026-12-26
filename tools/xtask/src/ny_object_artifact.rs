@@ -1295,6 +1295,7 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         "anomalous_ny_probe",
         "Ny Anomalous probe:",
         "incompatible nyruntime ABI",
+        "incompatible nilruntime ABI",
     ] {
         if symbols.contains(marker)
             || bytes
@@ -1345,7 +1346,7 @@ mod tests {
         let section_names = names.map(&mut intern);
         let main_name = intern("main");
         let import_names = imports.map(&mut intern);
-        let mut symtab = vec![0; 12 * 24];
+        let mut symtab = vec![0; (5 + imports.len()) * 24];
         for (index, section) in [(1, 2), (2, 6), (3, 5)] {
             symtab[index * 24 + 4] = 3;
             put16(&mut symtab, index * 24 + 6, section);
@@ -1358,8 +1359,8 @@ mod tests {
             put32(&mut symtab, (i + 5) * 24, name);
             symtab[(i + 5) * 24 + 4] = 0x10;
         }
-        let mut relocations = vec![0; 7 * 24];
-        for i in 0..7 {
+        let mut relocations = vec![0; imports.len() * 24];
+        for i in 0..imports.len() {
             put64(&mut relocations, i * 24, (i * 4) as u64);
             put64(&mut relocations, i * 24 + 8, ((i as u64 + 5) << 32) | 4);
             put64(&mut relocations, i * 24 + 16, (-4i64) as u64);
@@ -1456,7 +1457,7 @@ mod tests {
         let valid = object_fixture();
         let inspected = inspect_object(&valid).unwrap();
         assert_eq!(inspected.text.len(), 64);
-        assert_eq!(inspected.relocated.len(), 7);
+        assert_eq!(inspected.relocated.len(), imports.len());
         let reloc = section_offset(&valid, 3);
         let sym = section_offset(&valid, 10);
         for (at, value) in [
@@ -1733,5 +1734,6 @@ mod tests {
         assert!(verify_absent("x86_64_ny_object_payload_start R 1000", b"").is_err());
         assert!(verify_absent("", context_message).is_err());
         assert!(verify_absent("", abi_message).is_err());
+        assert!(verify_absent("", b"incompatible nyruntime ABI").is_err());
     }
 }

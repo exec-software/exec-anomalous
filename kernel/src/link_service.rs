@@ -42,6 +42,8 @@ pub(crate) struct link_outcome {
     pub(crate) because: &'static str,
     /// A declared port's reference, for `port_declare`. Nothing for the other two.
     pub(crate) port: Option<port_id>,
+    /// The decoded intent on a receive, including a refused one. Zero on other operations.
+    pub(crate) purpose: u32,
 }
 
 impl link_outcome {
@@ -50,6 +52,7 @@ impl link_outcome {
             status: rite_status::denied,
             because,
             port: None,
+            purpose: 0,
         }
     }
 
@@ -58,6 +61,7 @@ impl link_outcome {
             status: rite_status::bad_payload,
             because,
             port: None,
+            purpose: 0,
         }
     }
 
@@ -66,6 +70,7 @@ impl link_outcome {
             status: rite_status::ok,
             because,
             port: None,
+            purpose: 0,
         }
     }
 }
@@ -97,6 +102,7 @@ impl link_tables {
         &mut self,
         tasks: &task_table,
         caller: task_identity,
+        provisioned_origin: endpoint_id,
         payload: &[u8],
     ) -> link_outcome {
         let Some(declaration) = read_declaration(payload) else {
@@ -110,11 +116,15 @@ impl link_tables {
         else {
             return link_outcome::malformed("that is not an endpoint identity");
         };
+        // The host reserves this endpoint for this caller. A slot alone does not
+        // identify it after the endpoint has been withdrawn and reused.
+        if endpoint != provisioned_origin {
+            return link_outcome::refused("the requested endpoint is not this program's export");
+        }
         // The program is the circle the task runs in, never a field the caller wrote.
-        let Ok(snapshot) = tasks.snapshot(caller) else {
+        if tasks.snapshot(caller).is_err() {
             return link_outcome::refused("the caller is not a live task");
-        };
-        let _ = snapshot;
+        }
         match self
             .ports
             .declare(&self.exposures, caller.circle(), endpoint, declaration.tags)
@@ -123,6 +133,7 @@ impl link_tables {
                 status: rite_status::ok,
                 because: "within what this program was admitted to offer",
                 port: Some(port),
+                purpose: 0,
             },
             Err(_) => link_outcome::refused(
                 "this program may not offer that: see its exposure, which it did not write",
@@ -200,7 +211,7 @@ impl link_tables {
         caller: task_identity,
         reference: sigil_reference,
         payload: &[u8],
-    ) -> (link_outcome, Option<[u8; 32]>) {
+    ) -> (link_outcome, Option<ipc_payload>) {
         let Some(request) = read_request(payload) else {
             return (
                 link_outcome::malformed("a purposed request is not what arrived"),
@@ -219,7 +230,6 @@ impl link_tables {
                 None,
             );
         };
-        let mut delivered = None;
         let result = ipc.receive_authorized_with(
             tasks,
             sigils,
@@ -231,18 +241,14 @@ impl link_tables {
                 purpose: request.purpose,
             },
             |_| true,
-            |message| {
-                let mut bytes = [0u8; 32];
-                let source = message.payload().as_bytes();
-                let length = source.len().min(bytes.len());
-                bytes[..length].copy_from_slice(&source[..length]);
-                delivered = Some(bytes);
-            },
+            |_| {},
         );
-        match result {
-            Ok(_) => (
+        // Carry the bounded payload itself through to the reply, including its
+        // actual length. Padding cannot distinguish an empty value from a NUL.
+        let (mut outcome, delivery) = match result {
+            Ok(message) => (
                 link_outcome::ok("a person said this classification may be used for this"),
-                delivered,
+                Some(*message.payload()),
             ),
             // The message is still in the queue: see `receive_authorized_with`.
             Err(ipc_authorized_error::unusable(_)) => (
@@ -253,7 +259,9 @@ impl link_tables {
                 None,
             ),
             Err(_) => (link_outcome::refused("there was nothing to take"), None),
-        }
+        };
+        outcome.purpose = request.purpose;
+        (outcome, delivery)
     }
 
     /// What the host grants at bring-up, until a person's surface exists to grant it (ADR 0176).
@@ -438,7 +446,12 @@ mod tests {
         let caller = running_task(&mut circles, &mut tasks, circle);
         let mut tables = link_tables::new();
 
-        let outcome = tables.declare_port(&tasks, caller, &declaration_bytes(endpoint(1), 0));
+        let outcome = tables.declare_port(
+            &tasks,
+            caller,
+            endpoint(1),
+            &declaration_bytes(endpoint(1), 0),
+        );
         assert_eq!(outcome.status, rite_status::denied);
         assert!(outcome.port.is_none());
         assert_eq!(tables.ports.live(), 0);
@@ -458,12 +471,22 @@ mod tests {
         // Under-declaring is the dangerous direction and is refused.
         assert_eq!(
             tables
-                .declare_port(&tasks, caller, &declaration_bytes(endpoint(1), 0))
+                .declare_port(
+                    &tasks,
+                    caller,
+                    endpoint(1),
+                    &declaration_bytes(endpoint(1), 0)
+                )
                 .status,
             rite_status::denied
         );
 
-        let allowed = tables.declare_port(&tasks, caller, &declaration_bytes(endpoint(1), 0b01));
+        let allowed = tables.declare_port(
+            &tasks,
+            caller,
+            endpoint(1),
+            &declaration_bytes(endpoint(1), 0b01),
+        );
         assert_eq!(allowed.status, rite_status::ok);
         let port = allowed.port.expect("a declared port comes back");
         assert_eq!(tables.ports.emit(port).expect("emits").tags(), 0b01);
@@ -471,10 +494,38 @@ mod tests {
         // One port was all it was admitted to.
         assert_eq!(
             tables
-                .declare_port(&tasks, caller, &declaration_bytes(endpoint(1), 0b01))
+                .declare_port(
+                    &tasks,
+                    caller,
+                    endpoint(1),
+                    &declaration_bytes(endpoint(1), 0b01)
+                )
                 .status,
             rite_status::denied
         );
+    }
+
+    #[test]
+    fn only_the_provisioned_endpoint_incarnation_can_consume_the_port_budget() {
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let circle = circles.create().expect("circle");
+        let caller = running_task(&mut circles, &mut tasks, circle);
+        let mut tables = link_tables::new();
+        tables.admit_at_bring_up(circle, 1, 1).expect("admission");
+        let origin = endpoint(1);
+        for other in [
+            endpoint(0),
+            endpoint_id::try_from_parts(1, 2).expect("next generation"),
+        ] {
+            let result = tables.declare_port(&tasks, caller, origin, &declaration_bytes(other, 1));
+            assert_eq!(result.status, rite_status::denied);
+            assert_eq!(result.port, None);
+            assert_eq!(tables.ports.live(), 0);
+        }
+        let approved = tables.declare_port(&tasks, caller, origin, &declaration_bytes(origin, 1));
+        assert_eq!(approved.status, rite_status::ok);
+        assert_eq!(tables.ports.live(), 1);
     }
 
     /// The circle comes from the task, so a payload cannot aim a declaration at somebody else.
@@ -496,7 +547,12 @@ mod tests {
 
         assert_eq!(
             tables
-                .declare_port(&tasks, outsider, &declaration_bytes(endpoint(1), 0))
+                .declare_port(
+                    &tasks,
+                    outsider,
+                    endpoint(1),
+                    &declaration_bytes(endpoint(1), 0)
+                )
                 .status,
             rite_status::denied,
             "the exposure belongs to the other circle, and this caller is not in it"
@@ -521,7 +577,12 @@ mod tests {
             .admit_at_bring_up(owner_circle, 0, 1)
             .expect("admitted");
         let declared = tables
-            .declare_port(&tasks, owner, &declaration_bytes(endpoint(1), 0))
+            .declare_port(
+                &tasks,
+                owner,
+                endpoint(1),
+                &declaration_bytes(endpoint(1), 0),
+            )
             .port
             .expect("declared");
 
@@ -543,7 +604,9 @@ mod tests {
 
         let good = declaration_bytes(endpoint(1), 0);
         assert_eq!(
-            tables.declare_port(&tasks, caller, &good).status,
+            tables
+                .declare_port(&tasks, caller, endpoint(1), &good)
+                .status,
             rite_status::ok
         );
 
@@ -553,7 +616,9 @@ mod tests {
             let mut body = good;
             body[mutate] ^= 0xff;
             assert_eq!(
-                tables.declare_port(&tasks, caller, &body).status,
+                tables
+                    .declare_port(&tasks, caller, endpoint(1), &body)
+                    .status,
                 rite_status::bad_payload,
                 "byte {mutate} is part of what says this is a declaration"
             );
@@ -561,12 +626,16 @@ mod tests {
         let mut zero_generation = good;
         zero_generation[16..24].copy_from_slice(&0u64.to_le_bytes());
         assert_eq!(
-            tables.declare_port(&tasks, caller, &zero_generation).status,
+            tables
+                .declare_port(&tasks, caller, endpoint(1), &zero_generation)
+                .status,
             rite_status::bad_payload,
             "a zero generation is not an identity, so it cannot be zeroed into one"
         );
         assert_eq!(
-            tables.declare_port(&tasks, caller, &good[..31]).status,
+            tables
+                .declare_port(&tasks, caller, endpoint(1), &good[..31])
+                .status,
             rite_status::bad_payload
         );
     }
@@ -612,7 +681,7 @@ mod tests {
         // Link 1 and 2: the program declares where its values leave by, and as what.
         let origin = endpoint_id::try_from_parts(destination.slot() + 1, 1).expect("origin");
         let port = tables
-            .declare_port(&tasks, sender, &declaration_bytes(origin, 0b01))
+            .declare_port(&tasks, sender, origin, &declaration_bytes(origin, 0b01))
             .port
             .expect("declared within its exposure");
 
@@ -663,6 +732,7 @@ mod tests {
         let (refused, nothing) =
             tables.receive(&mut ipc, &tasks, &sigils, sender, reference, &asking);
         assert_eq!(refused.status, rite_status::denied);
+        assert_eq!(refused.purpose, 7);
         assert!(nothing.is_none());
 
         // And now somebody says so. The value is still there to be taken.
@@ -672,7 +742,7 @@ mod tests {
         assert_eq!(allowed.status, rite_status::ok, "{}", allowed.because);
         let bytes = delivered.expect("the value a refusal did not destroy");
         assert_eq!(
-            &bytes[..5],
+            bytes.as_bytes(),
             b"hello",
             "the refused purpose cost the caller a retry and not the data"
         );

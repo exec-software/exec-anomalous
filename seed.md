@@ -110,12 +110,9 @@ Done in this session (marked ✓):
    cross-debugging. No code yet — implementation is a later owner session;
    it is not yet an Anomalous submodule (wires in at `linux/a2eruntime/`
    when code exists).
-4. ✓ **CONTRIBUTORS.md** added to all repos (Anomalous main, effigy,
-   matrix, a2eruntime) with the updated list: original contributors
-   *Nathan Young, Eli Young, Elizabeth Young, Evie Young*; special thanks
-   *George Gilbert, Ryan Nierman*; plus the Execute family-owned-and-
-   operated line (cribaal About-page wording). Each new repo also got a
-   compact CONTRIBUTING.md.
+4. ✓ Added contributor lists to Anomalous, Effigy, Matrix and A2E Runtime.
+   See [Contributors](CONTRIBUTORS.md) for the current Anomalous credits.
+   Each new repository also received a contribution guide.
 5. **Deferred on purpose:** building the Effigy reference oracle — instead a
    `seed.md` was placed in the codec repo to get it ready for later. Oracle
    = golden encode vectors (opaque RGBA8, one zstd tile) + deterministic

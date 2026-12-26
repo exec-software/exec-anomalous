@@ -1,0 +1,54 @@
+!!! The pane a vessel would paint, checked against arithmetic rather than
+!!! against a number somebody wrote down twice.
+book oculus.lattice.pane-smoke
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.lattice.fraction
+read everything from oculus.lattice.pane
+
+public main returns override long begin paragraph
+    value pane is leading-pane with nothing
+    value spot is pane.origin
+
+    !!! The leading pane starts where the screen does.
+    when spot.x equals 0 and spot.y equals 0 then
+        say "the leading pane sits at the origin"
+    otherwise
+        say "FAILED: the leading pane is not at the origin"
+    end when
+
+    !!! Its height is the screen's: a row splits across, not down.
+    when pane.height equals layout-screen-height then
+        say "a row split leaves the height alone"
+    otherwise
+        say "FAILED: a row split changed the height"
+    end when
+
+    !!! And its width is the share of the screen. Computed here the same way
+    !!! `share-of-region` computes it, from the constants rather than from the
+    !!! answer, so resolution and the fraction arithmetic are required to agree
+    !!! even if both move.
+    value expected is fraction-of-extent with
+        share being layout-leading-share,
+        extent being layout-screen-width
+    when pane.width equals expected then
+        say formatted "the leading pane is {pane.width} columns, which is the share of the screen"
+    otherwise
+        say formatted "FAILED: the leading pane is {pane.width} columns, not the {expected} its share gives"
+    end when
+
+    !!! Then the figure itself, pinned once, because the check above moves with
+    !!! the implementation and this one does not. 50 at 3,500 basis points is
+    !!! 17.5 columns: truncation gives 17 and rounding gives 18, so this is the
+    !!! assertion that tells those two apart. A pane that rounded up would
+    !!! overlap its neighbour by a column.
+    when pane.width equals 17 then
+        say "the share truncates rather than rounds"
+    otherwise
+        say "FAILED: the share did not truncate"
+    end when
+
+    say "oculus pane smoke passed"
+    give 0
+end paragraph

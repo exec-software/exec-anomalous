@@ -1,8 +1,13 @@
 !!! oculus/compositor/smoke.mat
 !!! Smoke test for the compositor.
 !!!
-!!! Exercises: creating compositor state, building a frame, and verifying
-!!! that the frame has the expected dimensions and revision.
+!!! Exercises damage tracking: accumulating regions, merging overlapping ones,
+!!! the conservative collapse when the capacity is reached, and clearing.
+!!!
+!!! It used to build a frame and check that the fields it had just written held
+!!! the values it wrote. That proves a record constructor works. Every check
+!!! below instead asks the tracker something whose answer was not supplied as
+!!! an argument -- which is the difference between a test and a restatement.
 
 book oculus.compositor.smoke
 
@@ -10,64 +15,131 @@ read everything from ny.lang.core
 read everything from oculus.window.geometry
 read everything from oculus.window.viewport
 read everything from oculus.compositor.surface
+read everything from oculus.compositor.clipping
 read everything from oculus.compositor.damage
 read everything from oculus.compositor.output
 read everything from oculus.compositor.frame
 read everything from oculus.compositor.compositor
 
+square receives left as override long, top as override long, side as override long returns rectangle begin paragraph
+    value corner is build point with x being left, y being top
+    give build rectangle with origin being corner, width being side, height being side
+end paragraph
+
 main returns number begin paragraph
-    !!! Create a viewport with scaling.
     value vp is build viewport with physical-width being 1920, physical-height being 1080, logical-width being 1200, logical-height being 675, scale-x being 1.6, scale-y being 1.6
-    
-    !!! Create a surface from viewport dimensions.
     value surf is build surface with width being vp.logical-width, height being vp.logical-height, pixel-format being "RGBA8888"
-    
-    !!! Create damage tracking.
-    value damage is build damage-tracker with has-damage being false
-    
-    !!! Create a display output.
     value origin is build point with x being 0, y being 0
     value display is build display-output with id being 0, surface being surf, position being origin, label being "Primary", enabled being true
-    
-    !!! Verify the output is enabled.
-    when display.enabled is at least 1 then
-        say "output enabled"
+    value whole-output is build rectangle with origin being origin, width being surf.width, height being surf.height
+
+    variable tracker as damage-tracker is fresh-tracker with nothing
+
+    !!! A fresh tracker is clean. Nothing was supplied to say so.
+    when not (tracker-is-dirty with tracker being tracker) then
+        say "a fresh tracker is clean"
     otherwise
-        say "output enable failed"
+        say "FAILED: a fresh tracker reported damage"
     end when
-    
-    !!! Create a frame from the surface.
-    value frame is build frame with revision being 0, surface being surf, damage being damage, output-id being 0, is-dirty being true
-    
-    !!! Verify the frame dimensions match the viewport.
-    when frame.surface.width is at least 1200 then
-        say "frame width is correct"
+
+    !!! An empty rectangle damages nothing, and must not consume a slot.
+    evaluate mark-damaged with tracker being tracker, area being (empty-rectangle with nothing)
+    when tracker.count equals 0 then
+        say "an empty rectangle damages nothing"
     otherwise
-        say "frame width failed"
+        say "FAILED: an empty rectangle was recorded as damage"
     end when
-    
-    when frame.surface.height is at least 675 then
-        say "frame height is correct"
+
+    !!! Two regions far apart stay two regions.
+    evaluate mark-damaged with tracker being tracker, area being (square with left being 0, top being 0, side being 100)
+    evaluate mark-damaged with tracker being tracker, area being (square with left being 500, top being 500, side being 100)
+    when tracker.count equals 2 then
+        say "separate regions are tracked separately"
     otherwise
-        say "frame height failed"
+        say "FAILED: separate regions were not tracked separately"
     end when
-    
-    !!! Verify the frame is marked dirty (needs rendering).
-    when frame.is-dirty is at least 1 then
-        say "frame is dirty"
+
+    when tracker-is-dirty with tracker being tracker then
+        say "a marked tracker is dirty"
     otherwise
-        say "frame dirty check failed"
+        say "FAILED: a marked tracker reported clean"
     end when
-    
-    !!! Create compositor state.
+
+    !!! Area is the sum of both squares: ten thousand each.
+    value two-squares is damaged-area with tracker being tracker
+    when two-squares equals 20000 then
+        say "damaged area sums the regions"
+    otherwise
+        say "FAILED: damaged area is wrong"
+    end when
+
+    !!! A region overlapping one already tracked merges into it rather than
+    !!! becoming a third, so the shared pixels are not drawn twice.
+    evaluate mark-damaged with tracker being tracker, area being (square with left being 50, top being 50, side being 100)
+    when tracker.count equals 2 then
+        say "an overlapping region merges"
+    otherwise
+        say "FAILED: an overlapping region did not merge"
+    end when
+
+    !!! The merge covers both, which is the point of merging.
+    value merged-covers is damage-covers with tracker being tracker, area being (square with left being 0, top being 0, side being 100)
+    when merged-covers then
+        say "the merge still covers what it absorbed"
+    otherwise
+        say "FAILED: merging lost the region it absorbed"
+    end when
+
+    !!! Past the capacity everything collapses to one region. It must still
+    !!! cover what was tracked before -- over-reporting is the trade, under-
+    !!! reporting is the fault.
+    value early is square with left being 500, top being 500, side being 100
+    variable spread as override long is 0
+    repeat while spread is less than damage-capacity plus 4
+        evaluate mark-damaged with
+            tracker being tracker,
+            area being (square with left being spread times 60, top being 900, side being 20)
+        set spread to spread plus 1
+    end repeat
+    when tracker.count is at most damage-capacity then
+        say "damage never exceeds its capacity"
+    otherwise
+        say "FAILED: damage exceeded its capacity"
+    end when
+
+    value survived is damage-covers with tracker being tracker, area being early
+    when survived then
+        say "a collapsed list still covers what it held"
+    otherwise
+        say "FAILED: collapsing the damage list dropped a region"
+    end when
+
+    !!! Clearing returns it to clean.
+    evaluate clear-damage with tracker being tracker
+    when not (tracker-is-dirty with tracker being tracker) then
+        say "clearing returns the tracker to clean"
+    otherwise
+        say "FAILED: a cleared tracker still reported damage"
+    end when
+
+    !!! A whole-output redraw is one region covering the output.
+    evaluate mark-everything with tracker being tracker, output-area being whole-output
+    value covers-all is damage-covers with tracker being tracker, area being whole-output
+    when tracker.count equals 1 and covers-all then
+        say "a whole-output redraw is one region covering it"
+    otherwise
+        say "FAILED: a whole-output redraw does not cover the output"
+    end when
+
+    !!! The frame and compositor records still build over the new tracker.
+    value frame is build frame with revision being 0, surface being surf, damage being tracker, output-id being display.id, is-dirty being true
     value comp is build compositor-state with frame-revision being 0, is-dirty being true
-    
-    !!! Verify compositor is dirty on creation.
-    when comp.is-dirty is at least 1 then
-        say "compositor is dirty"
+    when frame.surface.width equals 1200 and comp.frame-revision equals 0 then
+        say "a frame composes over the tracker"
     otherwise
-        say "compositor dirty failed"
+        say "FAILED: a frame does not compose over the tracker"
     end when
-    
+
+    say "oculus compositor smoke passed"
     give 0
 end paragraph
