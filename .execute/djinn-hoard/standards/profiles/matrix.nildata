@@ -1,0 +1,75 @@
+nildata 1
+object
+  schema is "djinn.profile.language.v1"
+  language is "matrix"
+  status is "draft"
+  draftReason is "analysis/ is not annotated; written from the language decisions and the spec fixture (spec/language-spec.matrix)"
+  document is "languages/matrix.md"
+  extensions is an array
+    item is ".matrix"
+  end array
+  specFixture is "spec/language-spec.matrix"
+  formatting is an object
+    style is "blocky"
+    styleReason is "Matrix is met to look blocky: the code is a typeset block and columns align"
+    indent is "two-spaces"
+    tabs are "forbidden"
+    longParameterList is an object
+      oneLineWhileFits is true
+      wrapEachParameterOnOwnLine is true
+      wrapIndent is "one-level"
+      aligned is true
+      alignClause is "being"
+    end object
+    columnsAlign is true
+    columnTargets is an array
+      item is "record-fields"
+      item is "choice-variants"
+      item is "consecutive-similar-statements"
+    end array
+    blockClosers is an array
+      item is "end paragraph"
+      item is "end record"
+      item is "end choice"
+      item is "end class"
+      item is "end contract"
+      item is "end implementation"
+      item is "end extension"
+      item is "end when"
+      item is "end repeat"
+      item is "end consider"
+      item is "end switch"
+      item is "end attempt"
+      item is "end block"
+      item is "end query"
+      item is "end test"
+    end array
+  end object
+  naming is an object
+    case is "hyphenated-lowercase"
+    contextInName is true
+    contextRule is "project-system-area-section: a name says what it belongs to before it says what it is"
+    booksCarryContext is true
+    hyphenNeverFollowedByDigit is true
+  end object
+  comments is an object
+    line is "!!!"
+    block is "aligned-comment-run"
+    statesWhy is true
+  end object
+  visibility is an object
+    exported is "public"
+    private is "no-modifier-private-to-book"
+    thirdVisibility is "none"
+  end object
+  errors is an object
+    exceptional is an array
+      item is "attempt"
+      item is "caught"
+      item is "recover"
+      item is "raise"
+    end array
+    faultTypeNaming is "named-for-the-failure"
+  end object
+  copyright is "every source file"
+end object

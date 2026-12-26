@@ -65,7 +65,9 @@ with `nyinterpreter`. Six Python differential tests establish:
 - structured rejection of short raw data, zero and overflowing runs, an
   unknown mode, a trailing byte, and a temporal mode in a key frame.
 
-Run the evidence from `eidolon/` with `make check-ny` after `make sdk`, or set
+To reproduce this evidence from the repository root, follow the
+[historical SDK setup](../../../../../eidolon/README.md#shared-ny-runtime)
+and run `./djinn run -- eidolon-check-ny`. Alternatively, set
 `NY_COMPILER`, `NY_INTERPRETER`, and `NY_STDLIB` to one checked Ny build and
 source tree when developing the two repositories together. Explicit overrides
 fail closed when missing or unusable, and the harness prints the resolved tool
@@ -195,7 +197,8 @@ with an argv vector. LLVM JIT invokes the same program through
 application arguments. The standalone route first emits inspectable textual
 NIL, lowers it with `nyassembler` to `build/ny/eidolon-cli.o`, and links that
 ELF relocatable with the SDK runtime through `nylinker` to
-`build/ny/eidolon`. `make ny-native-cli` produces both artifacts; invoking the
+`build/ny/eidolon`. Run `./djinn run -- eidolon-ny-native-cli` from the
+repository root to produce both artifacts under `eidolon/`. Invoking the
 executable without a command reaches the CLI and returns its documented usage
 exit status 64.
 

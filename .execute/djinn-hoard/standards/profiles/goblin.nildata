@@ -1,0 +1,67 @@
+nildata 1
+object
+  schema is "djinn.profile.language.v1"
+  language is "goblin"
+  status is "draft"
+  draftReason is "analysis/ is not annotated; read out of the implemented grammar and ADR 0002"
+  document is "languages/goblin.md"
+  extensions is an array
+    item is ".goblin"
+  end array
+  grammar is "exec-nil-framework/goblin/docs/grammar.ebnf"
+  surfaceDecision is "execute/docs/adr/0002-goblin-keeps-canticles-surface.md"
+  identifiers is an object
+    case is "snake"
+    pattern is "[a-z_][a-z0-9_]*"
+    ascii is true
+    capitalIsError is true
+  end object
+  arguments is an object
+    named is "required"
+    solePositional is true
+    solePositionalRule is "one positional argument, and only when it is the only argument"
+    duplicateLabelIsError is true
+    trailingCommaAllowed is true
+  end object
+  strings is an object
+    interpolation is "none"
+    commandSubstitution is "none"
+    globbing is "none"
+    reparse is "none"
+    unknownEscapeIsError is true
+    escapes is an array
+      item is "backslash"
+      item is "quote"
+      item is "n"
+      item is "r"
+      item is "t"
+      item is "unicode-braced-hex"
+      item is "nul-in-byte-literal-only"
+    end array
+  end object
+  authority is an object
+    clause is "with"
+    clauseOptional is false
+    emptyClauseAllowed is true
+    observationForm is "invoke"
+    changeForms is an array
+      item is "preview"
+      item is "commit"
+    end array
+    declarationBlock is "requires"
+    declarationMayAcquire is false
+  end object
+  comments is an object
+    line is "//"
+    block is "none"
+  end object
+  terminators is an array
+    item is "newline"
+    item is "semicolon"
+  end array
+  diagnostics is an object
+    register is "prose"
+    unprintableBytesEchoed is false
+  end object
+  copyright is "every source file"
+end object

@@ -12,7 +12,7 @@ and reached `getpid`. The caller received no process ID. The API 35
 program was mapped but never reached `0x40004600`, its own entry point.
 
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Decision](../../docs/adr/0230-install-the-android-linker-thread-pointer.md) ·
+[Decision](../../docs/adr/0231-install-the-android-linker-thread-pointer.md) ·
 [Previous first-call measurement](2026-12-26%20Android%20Linker%20Log.md)
 
 ## Two launches per boot

@@ -1,4 +1,4 @@
-# ADR 0230 — Install the Android linker's temporary thread pointer
+# ADR 0231 — Install the Android linker's temporary thread pointer
 
 - Status — Accepted for the pinned Android 16 x86-64 test
 - Date — 2026-12-26

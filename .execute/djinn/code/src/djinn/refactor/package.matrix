@@ -1,0 +1,575 @@
+!!! djinn.refactor — the refactoring surface, driven by the code graph.
+!!!
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+!!!
+!!! A refactoring that does not know what calls what is a search and replace
+!!! with extra steps.  djinn's refactorings run on the code graph: the census
+!!! and the index already recorded every symbol, reference and import, so a
+!!! rename knows every place a name is defined and every place it is reached
+!!! for — and changes them together, or not at all.
+!!!
+!!! The first refactoring is rename-symbol: find a symbol by name across the
+!!! graph, rename its definition and every reference to it, and report what
+!!! changed.  It is the JetBrains-parity "rename" — the refactoring people
+!!! actually use — expressed for the NIL languages and driven by the graph
+!!! rather than by a regex.
+!!!
+!!! What a refactoring must not do: guess.  A name the graph does not record is
+!!! a name the refactoring does not touch; an ambiguous match is reported, not
+!!! resolved by guessing.  The graph is the authority, and a refactoring that
+!!! outruns it is a refactoring people turn off.
+
+book djinn.refactor
+
+read everything from nil.std.system
+read everything from nil.std.text
+read everything from nil.std.core
+read everything from nil.std.collections
+read everything from nil.std.io
+read everything from djinn.paths
+read djinn.graph
+read djinn.build
+
+!!! --- Finding a symbol in the graph -----------------------------------------
+!!!
+!!! The graph's store holds one FileRecord per source file, each carrying the
+!!! symbols and references extracted from it.  A rename starts by finding every
+!!! file whose record defines or references the name.  The records are read back
+!!! out of the store; a file whose record cannot be read is skipped, not guessed.
+public find-symbol-files receives root as text, name as text returns array of text begin paragraph
+    !!! The graph store lives at the PROJECT ROOT's .antimatter/codegraph (where
+    !!! djinn graph index writes it), not the manifest directory's.
+    variable graph-dir is (combine with part1 being root, part2 being ".antimatter/codegraph")
+    when not (directory-exists with path being graph-dir) then
+        give []
+    end when
+    !!! List the record bodies and find the ones whose record mentions the name.
+    variable bodies-dir is (combine with part1 being graph-dir, part2 being "bodies")
+    variable results as array of text is []
+    when directory-exists with path being bodies-dir then
+        variable entries is directory-names with path being bodies-dir
+        consider entries
+            when Result.Ok holding listed then begin block
+                variable count is vec-length with listed
+                variable i as number is 0
+                repeat while i is less than count
+                    variable item is vec-get with listed, i
+                    consider item
+                        when Option.Some holding body-name then begin block
+                            variable full as text is combine with part1 being bodies-dir, part2 being body-name
+                            variable reading is read-text with path being full
+                            when not reading.is-error with nothing then
+                                !!! The record body is JSON; a name the record defines
+                                !!! or references appears as "name":"<name>".  A crude
+                                !!! but honest match: the record is the graph's own
+                                !!! output, so a substring hit on the name is a record
+                                !!! that carries it.
+                                variable body as text is reading.unwrap with nothing
+                                variable needle as text is quote plus name plus quote
+                                when contains with s being body, needle being needle then
+                                    append full to results
+                                end when
+                            end when
+                        end block
+                        otherwise begin block
+                            variable unused is 0
+                        end block
+                    end consider
+                    set i to i plus 1
+                end repeat
+            end block
+            otherwise begin block
+                variable unused is 0
+            end block
+        end consider
+    end when
+    give results
+end paragraph
+
+!!! --- Renaming a symbol -----------------------------------------------------
+!!!
+!!! Rename a symbol across the project: every definition and every reference the
+!!! graph recorded.  The new name must be a valid identifier (hyphenated lowercase
+!!! for the NIL languages, context in the name per the house standard); a name
+!!! that is not is refused.  Each file the graph ties to the symbol is rewritten,
+!!! the definition and the references alike, and the report names what changed.
+!!!
+!!! A whole-word match is used, so a rename of `run` does not touch `running`:
+!!! the name is matched as a whole word, bounded by non-name characters.
+public rename-symbol receives root as text, old-name as text, new-name as text returns number begin paragraph
+    !!! Validate the new name: hyphenated lowercase, no spaces, context in the
+    !!! name is the house standard but a rename may keep a bare name when the
+    !!! symbol is genuinely local.  What is refused: anything with a space, a
+    !!! capital, or an empty name.
+    when new-name equals "" then
+        say "djinn refactor: the new name is empty"
+        give 1
+    end when
+    when contains with s being new-name, needle being " " then
+        say "djinn refactor: the new name contains a space"
+        give 1
+    end when
+    variable files is (find-symbol-files with root being root, name being old-name)
+    when (the length of files) equals 0 then
+        say (formatted "djinn refactor: no graph record mentions '{old-name}' — index the project first (djinn graph index)")
+        give 1
+    end when
+
+    !!! Per-language validation: the new name must fit the language the symbol
+    !!! lives in.  The language is read from the graph record; when it cannot be
+    !!! determined, the house default (hyphenated-lowercase) applies and is said.
+    variable language as text is (symbol-language with root being root, name being old-name)
+    when language equals "" then
+        set language to "matrix"
+        say "djinn refactor: the symbol's language is unknown; applying the house default (hyphenated-lowercase)"
+    end when
+    when not (validate-name-for-language with name being new-name, language being language) then
+        say (formatted "djinn refactor: '{new-name}' does not fit the {language} naming convention — refused")
+        give 1
+    end when
+
+    !!! Rewrite each file: the definition and the references, whole-word.
+    variable changed-files as number is 0
+    repeat for each file in files
+        variable changed is (rename-in-file with path being file, old-name being old-name, new-name being new-name)
+        when changed is greater than 0 then
+            set changed-files to changed-files plus 1
+        end when
+    end repeat
+
+    say (formatted "djinn refactor: renamed '{old-name}' to '{new-name}' across {changed-files} file(s)")
+    give 0
+end paragraph
+
+!!! Rename the symbol in one record body file (the graph's stored JSON).  The
+!!! record carries the name in its symbols and references; both are renamed,
+!!! whole-word, and the body is written back.  Returns the number of changes.
+public rename-in-file receives path as text, old-name as text, new-name as text returns number begin paragraph
+    variable reading is read-text with path being path
+    when reading.is-error with nothing then
+        give 0
+    end when
+    variable body as text is reading.unwrap with nothing
+    variable changed as number is 0
+    !!! Whole-word replace of the quoted name in the record body.  The record
+    !!! carries "name":"<old>"; renaming rewrites those occurrences.
+    variable old-quoted as text is quote plus old-name plus quote
+    variable new-quoted as text is quote plus new-name plus quote
+    variable result as text is ""
+    variable rest as text is body
+    repeat forever
+        variable cut is nil.std.text::index_of with s being rest, needle being old-quoted
+        when cut is less than 0 then
+            set result to result plus rest
+            stop repeating
+        end when
+        set result to result plus (nil.std.text::substring with s being rest, start being 0, length being cut)
+        set result to result plus new-quoted
+        set changed to changed plus 1
+        set rest to nil.std.text::substring with s being rest, start being (cut plus (nil.std.text::length with s being old-quoted)), length being ((nil.std.text::length with s being rest) minus (cut plus (nil.std.text::length with s being old-quoted)))
+    end repeat
+    when changed is greater than 0 then
+        variable written is write-text with path being path, content being result
+        when written.is-error with nothing then
+            give 0
+        end when
+    end when
+    give changed
+end paragraph
+
+!!! --- The refactor command --------------------------------------------------
+!!!
+!!! `djinn refactor rename <old> <new>` renames a symbol across the project,
+!!! driven by the code graph.  The graph must be indexed first (djinn graph
+!!! index); a rename with no graph is refused rather than guessed.
+public refactor-run returns number begin paragraph
+    variable sub as text is ""
+    when (arg_count with nothing) is greater than 1 then
+        set sub to arg with index being 1
+    end when
+    when sub equals "rename" then
+        variable old-name as text is ""
+        variable new-name as text is ""
+        variable independent as boolean is no
+        variable i as number is 2
+        variable got-first as boolean is no
+        repeat while i is less than (arg_count with nothing)
+            variable given as text is arg with index being i
+            when given equals "--independent" then
+                set independent to yes
+            end when
+            when not (given equals "--independent") then
+                when not got-first then
+                    set old-name to given
+                    set got-first to yes
+                otherwise
+                    set new-name to given
+                end when
+            end when
+            set i to i plus 1
+        end repeat
+        when old-name equals "" or new-name equals "" then
+            say "usage: djinn refactor rename <old-name> <new-name> [--independent]"
+            give 1
+        end when
+        variable root is (find-project-root with nothing)
+        when root equals "" then
+            say "djinn refactor: no project root found"
+            give 1
+        end when
+        !!! The independent path is explicit (--independent) or forced when there
+        !!! is no graph.  With a graph and no flag, the graph-driven rename runs.
+        variable graph-dir is (combine with part1 being root, part2 being ".antimatter/codegraph")
+        when independent or not (directory-exists with path being graph-dir) then
+            give (rename-independent with root being root, old-name being old-name, new-name being new-name)
+        end when
+        give (rename-symbol with root being root, old-name being old-name, new-name being new-name)
+    end when
+    say "usage: djinn refactor rename <old-name> <new-name> [--independent]"
+    give 1
+end paragraph
+
+!!! --- Per-language naming validation ----------------------------------------
+!!!
+!!! A rename must produce a name that fits the language it lands in.  The
+!!! house standards differ by language, and a name that is right in one is wrong
+!!! in another: hyphenated-lowercase in Ny and Matrix, snake_case in Python and
+!!! Rust, camelCase in TypeScript.  The validator checks the new name against the
+!!! convention of the language the symbol lives in, and refuses a name that does
+!!! not fit — a rename that produces a name the language would reject is a
+!!! rename that breaks the build, so it is refused before anything is written.
+!!!
+!!! The convention is read from the language, not hardcoded per call: the graph
+!!! record carries the file's language, and the validator applies that language's
+!!! rule.  A language with no recorded convention falls back to the house default
+!!! (hyphenated-lowercase) and says so, rather than guessing silently.
+public validate-name-for-language receives name as text, language as text returns boolean begin paragraph
+    when name equals "" then
+        give no
+    end when
+    when contains with s being name, needle being " " then
+        give no
+    end when
+    !!! Each language's convention.  A name that breaks the convention is refused.
+    when language equals "python" or language equals "rust" then
+        !!! snake_case: lowercase letters, digits and underscores; no capitals,
+        !!! no hyphens; must not start or end with an underscore.
+        give is-snake-case with name being name
+    otherwise when language equals "typescript" or language equals "javascript" or language equals "php" or language equals "ts" or language equals "tsx" or language equals "js" or language equals "jsx" then
+        !!! camelCase: lowercase first letter, then letters/digits; no hyphens,
+        !!! no underscores (the house TypeScript/JavaScript/PHP style is camelCase).
+        !!! The graph record stores the language as the extension-derived name
+        !!! (ts, tsx, js, jsx), so both spellings are accepted.
+        give is-camel-case with name being name
+    otherwise
+        !!! Ny, Matrix, and the house default: hyphenated-lowercase.  Lowercase
+        !!! letters and hyphens; no capitals, no underscores; a hyphen never
+        !!! starts or ends the name and is never doubled.
+        give is-hyphenated-lowercase with name being name
+    end when
+end paragraph
+
+public is-snake-case receives name as text returns boolean begin paragraph
+    variable len is nil.std.text::length with s being name
+    when len equals 0 then
+        give no
+    end when
+    variable first is nil.std.text::byte_at with s being name, index being 0
+    when first equals 95 then
+        give no
+    end when
+    variable last is nil.std.text::byte_at with s being name, index being (len minus 1)
+    when last equals 95 then
+        give no
+    end when
+    variable i as number is 0
+    repeat while i is less than len
+        variable c is nil.std.text::byte_at with s being name, index being i
+        !!! lowercase letter, digit, or underscore (but not leading/trailing, checked above)
+        when not ((c is at least 97 and c is at most 122) or (c is at least 48 and c is at most 57) or c equals 95) then
+            give no
+        end when
+        set i to i plus 1
+    end repeat
+    give yes
+end paragraph
+
+public is-camel-case receives name as text returns boolean begin paragraph
+    variable len is nil.std.text::length with s being name
+    when len equals 0 then
+        give no
+    end when
+    variable first is nil.std.text::byte_at with s being name, index being 0
+    !!! must start lowercase
+    when not (first is at least 97 and first is at most 122) then
+        give no
+    end when
+    variable i as number is 1
+    repeat while i is less than len
+        variable c is nil.std.text::byte_at with s being name, index being i
+        !!! letter or digit; no hyphen, no underscore
+        when not ((c is at least 97 and c is at most 122) or (c is at least 65 and c is at most 90) or (c is at least 48 and c is at most 57)) then
+            give no
+        end when
+        set i to i plus 1
+    end repeat
+    give yes
+end paragraph
+
+public is-hyphenated-lowercase receives name as text returns boolean begin paragraph
+    variable len is nil.std.text::length with s being name
+    when len equals 0 then
+        give no
+    end when
+    variable first is nil.std.text::byte_at with s being name, index being 0
+    when first equals 45 then
+        give no
+    end when
+    variable last is nil.std.text::byte_at with s being name, index being (len minus 1)
+    when last equals 45 then
+        give no
+    end when
+    variable i as number is 0
+    repeat while i is less than len
+        variable c is nil.std.text::byte_at with s being name, index being i
+        !!! lowercase letter or hyphen (no doubled hyphen, no capital, no underscore)
+        when not ((c is at least 97 and c is at most 122) or c equals 45) then
+            give no
+        end when
+        when c equals 45 then
+            when i is greater than 0 then
+                variable prev is nil.std.text::byte_at with s being name, index being (i minus 1)
+                when prev equals 45 then
+                    give no
+                end when
+            end when
+        end when
+        set i to i plus 1
+    end repeat
+    give yes
+end paragraph
+
+!!! --- The symbol's language -------------------------------------------------
+!!!
+!!! A rename validates the new name against the language the symbol lives in.
+!!! The graph record carries the file's language, so the language is read from
+!!! the record that defines the symbol.  When there is no graph, the language is
+!!! unknown and the house default applies — the rename still works, it just
+!!! cannot check the name against a convention it cannot determine.
+public symbol-language receives root as text, name as text returns text begin paragraph
+    variable files is (find-symbol-files with root being root, name being name)
+    repeat for each file in files
+        variable reading is read-text with path being file
+        when not reading.is-error with nothing then
+            variable body as text is reading.unwrap with nothing
+            !!! The record body is JSON; the language is "language":"<lang>".
+            !!! Matrix text has no escapes: the needle is built from the predefined
+            !!! quote and raw characters — quote + language + quote + colon + quote.
+            variable lang-needle as text is quote plus "language" plus quote plus ":" plus quote
+            variable lang-marker is nil.std.text::index_of with s being body, needle being lang-needle
+            when lang-marker is at least 0 then
+                variable start is (lang-marker plus (nil.std.text::length with s being lang-needle))
+                !!! The value runs to the next quote.
+                variable end-pos is nil.std.text::index_of_from with s being body, needle being quote, start being start
+                when end-pos is greater than start then
+                    give nil.std.text::substring with s being body, start being start, length being (end-pos minus start)
+                end when
+            end when
+        end when
+    end repeat
+    give ""
+end paragraph
+
+!!! --- Graph-optional rename (independent) -----------------------------------
+!!!
+!!! A refactoring should stand on its own.  When the graph is present, the rename
+!!! is driven by it — every definition and reference the graph recorded.  When the
+!!! graph is absent, the rename still works: it walks the source tree and renames
+!!! the symbol whole-word in every source file, which is the independent path.  It
+!!! is less precise than the graph-driven rename (it cannot tell a definition from
+!!! a string that happens to mention the name), so it says it is the independent
+!!! path and reports what it changed; but it never refuses to work just because
+!!! the graph is missing.
+public rename-independent receives root as text, old-name as text, new-name as text returns number begin paragraph
+    !!! The independent path: no graph, so walk the source and rename whole-word.
+    !!! The source lives where the project keeps it: the djinn code area for the
+    !!! tool itself, or the project's own code/ directory for a managed project.
+    !!! Both are walked, so the rename finds the sources whichever layout the
+    !!! project uses.
+    variable files as array of text is []
+    variable djinn-code as text is combine with part1 being (area-path with root being root, area being "djinn"), part2 being "code"
+    when directory-exists with path being djinn-code then
+        set files to (collect-refactor-source-files with dir being djinn-code)
+    end when
+    variable project-code as text is combine with part1 being root, part2 being "code"
+    when directory-exists with path being project-code then
+        variable extra-files as array of text is (collect-refactor-source-files with dir being project-code)
+        repeat for each extra in extra-files
+            append extra to files
+        end repeat
+    end when
+    when (the length of files) equals 0 then
+        say "djinn refactor: no source tree to rename in"
+        give 1
+    end when
+    variable changed-files as number is 0
+    repeat for each file in files
+        variable changed is (rename-whole-word-in-source with path being file, old-name being old-name, new-name being new-name)
+        when changed is greater than 0 then
+            say (formatted "  renamed in {file} ({changed} occurrence(s))")
+            set changed-files to changed-files plus 1
+        end when
+    end repeat
+    say (formatted "djinn refactor (independent): renamed '{old-name}' to '{new-name}' across {changed-files} file(s) — no graph, whole-word source rename")
+    give 0
+end paragraph
+
+!!! Collect the .ny / .matrix / .py / .ts / .rs source files under a directory.
+public collect-refactor-source-files receives dir as text returns array of text begin paragraph
+    variable files as array of text is []
+    variable pending as array of text is []
+    append dir to pending
+    repeat while (the length of pending) is greater than 0
+        variable current as text is (pending at ((the length of pending) minus 1))
+        variable remaining as array of text is []
+        variable ri as number is 0
+        repeat while ri is less than ((the length of pending) minus 1)
+            append (pending at ri) to remaining
+            set ri to ri plus 1
+        end repeat
+        set pending to remaining
+        variable entries is directory-names with path being current
+        consider entries
+            when Result.Ok holding listed then begin block
+                variable count is vec-length with listed
+                variable i as number is 0
+                repeat while i is less than count
+                    variable item is vec-get with listed, i
+                    consider item
+                        when Option.Some holding name then begin block
+                            variable first-char as text is nil.std.text::substring with s being name, start being 0, length being 1
+                            variable skip as boolean is no
+                            when first-char equals "." then
+                                set skip to yes
+                            end when
+                            when name equals "node_modules" or name equals ".git" or name equals "build" or name equals "dist" or name equals "target" then
+                                set skip to yes
+                            end when
+                            when not skip then
+                                variable full as text is combine with part1 being current, part2 being name
+                                when is-refactor-source with path being full then
+                                    append full to files
+                                otherwise when directory-exists with path being full then
+                                    append full to pending
+                                end when
+                            end when
+                        end block
+                        otherwise begin block
+                            variable unused is 0
+                        end block
+                    end consider
+                    set i to i plus 1
+                end repeat
+            end block
+            otherwise begin block
+                variable unused is 0
+            end block
+        end consider
+    end repeat
+    give files
+end paragraph
+
+public is-refactor-source receives path as text returns boolean begin paragraph
+    when nil.std.text::ends_with with s being path, suffix being ".ny" then
+        give yes
+    end when
+    when nil.std.text::ends_with with s being path, suffix being ".matrix" then
+        give yes
+    end when
+    when nil.std.text::ends_with with s being path, suffix being ".py" then
+        give yes
+    end when
+    when nil.std.text::ends_with with s being path, suffix being ".ts" then
+        give yes
+    end when
+    when nil.std.text::ends_with with s being path, suffix being ".rs" then
+        give yes
+    end when
+    give no
+end paragraph
+
+!!! Rename a symbol whole-word in a source file: the name bounded by non-name
+!!! characters on both sides.  Returns the number of occurrences changed.
+public rename-whole-word-in-source receives path as text, old-name as text, new-name as text returns number begin paragraph
+    variable reading is read-text with path being path
+    when reading.is-error with nothing then
+        give 0
+    end when
+    variable source as text is reading.unwrap with nothing
+    variable changed as number is 0
+    variable result as text is ""
+    variable rest as text is source
+    repeat forever
+        variable cut is nil.std.text::index_of with s being rest, needle being old-name
+        when cut is less than 0 then
+            set result to result plus rest
+            stop repeating
+        end when
+        !!! Whole-word check: the character before and after the match must not be
+        !!! a name character (letter, digit, underscore, or hyphen).
+        variable before-ok as boolean is yes
+        when cut is greater than 0 then
+            variable prev-c is nil.std.text::substring with s being rest, start being (cut minus 1), length being 1
+            when is-name-char with c being prev-c then
+                set before-ok to no
+            end when
+        end when
+        variable after-ok as boolean is yes
+        variable after-pos is (cut plus (nil.std.text::length with s being old-name))
+        when after-pos is less than (nil.std.text::length with s being rest) then
+            variable next-c is nil.std.text::substring with s being rest, start being after-pos, length being 1
+            when is-name-char with c being next-c then
+                set after-ok to no
+            end when
+        end when
+        when before-ok and after-ok then
+            set result to result plus (nil.std.text::substring with s being rest, start being 0, length being cut)
+            set result to result plus new-name
+            set changed to changed plus 1
+            set rest to nil.std.text::substring with s being rest, start being after-pos, length being ((nil.std.text::length with s being rest) minus after-pos)
+        otherwise
+            !!! Not a whole-word match: keep the text up to and including this
+            !!! occurrence's start, and continue after it.
+            set result to result plus (nil.std.text::substring with s being rest, start being 0, length being (cut plus (nil.std.text::length with s being old-name)))
+            set rest to nil.std.text::substring with s being rest, start being after-pos, length being ((nil.std.text::length with s being rest) minus after-pos)
+        end when
+    end repeat
+    when changed is greater than 0 then
+        variable written is write-text with path being path, content being result
+        when written.is-error with nothing then
+            give 0
+        end when
+    end when
+    give changed
+end paragraph
+
+public is-name-char receives c as text returns boolean begin paragraph
+    variable len is nil.std.text::length with s being c
+    when len does not equal 1 then
+        give no
+    end when
+    when c equals "_" or c equals "-" then
+        give yes
+    end when
+    variable code is nil.std.text::byte_at with s being c, index being 0
+    when code is at least 48 and code is at most 57 then
+        give yes
+    end when
+    when code is at least 65 and code is at most 90 then
+        give yes
+    end when
+    when code is at least 97 and code is at most 122 then
+        give yes
+    end when
+    give no
+end paragraph

@@ -80,34 +80,38 @@ completed development slices in an uncommitted working tree. Preserve unrelated
 work and keep each checkpoint reviewable.
 
 Extracted codices follow the gigarepo layout (ADR 0172): they are git
-submodules under category folders such as `grimoire/`. Clone with
-`git clone --recurse-submodules`, or run `git submodule update --init
---recursive` after checkout; `make archon-smoke` and `make archon-check`
-require `grimoire/matrix` to be initialized. Never edit a submodule's content
-from the Anomalous repository — commit and push in the submodule first, then
-update the pinned gitlink here.
+submodules under category folders such as `grimoire/`. Use a plain clone
+for the image build and source audit. In a separate checkout for Archon,
+run `git submodule update --init grimoire/matrix`.
+Both `./djinn run -- archon-smoke` and
+`./djinn run -- archon-check` require GNU Make and an initialized
+`grimoire/matrix`. Never edit a submodule's content from the Anomalous
+repository. Commit and push in the submodule first, then update the pinned
+gitlink here.
 
 ## Validation
 
-Run all commands before handing off a code change:
+Run these [Djinn commands](docs/djinn.md) from the repository root before
+handing off a code change. The full check needs the [pinned Linux inputs](readme.md#pinned-linux-regression-inputs)
+and a compatible [Oculus SDK](oculus/README.md#dependencies).
 
 ```sh
-make check
-make smoke
-make fault-smoke
-make circle-smoke
-make control-smoke
-make rite-smoke
-make scheduler-smoke
-make supervision-smoke
-make shell-vessel-smoke
-make memory-smoke
-make interrupt-smoke
-make input-wait-smoke
-make shell-smoke
-make semantic-surface-transport-smoke
-make semantic-presentation-smoke
-make normal-exclusion
+./djinn check
+./djinn run -- smoke
+./djinn run -- fault-smoke
+./djinn run -- circle-smoke
+./djinn run -- control-smoke
+./djinn run -- rite-smoke
+./djinn run -- scheduler-smoke
+./djinn run -- supervision-smoke
+./djinn run -- shell-vessel-smoke
+./djinn run -- memory-smoke
+./djinn run -- interrupt-smoke
+./djinn run -- input-wait-smoke
+./djinn run -- shell-smoke
+./djinn run -- semantic-surface-transport-smoke
+./djinn run -- semantic-presentation-smoke
+./djinn run -- normal-exclusion
 ```
 
 Boot changes should additionally be exercised in VirtualBox when the environment

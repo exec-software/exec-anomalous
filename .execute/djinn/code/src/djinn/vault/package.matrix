@@ -1,0 +1,440 @@
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+!!! djinn.vault — the sealed store: encrypted files and directories at rest.
+!!!
+!!! `djinn seal` seals a file or directory into the vault; `djinn vault`
+!!! inspects and manages it.  The vault is where encrypted data lives in a
+!!! public tree looking like ordinary operating files, with the devs holding the
+!!! key to decrypt what is private (the hoard layout's Enigma stripe).
+!!!
+!!! The vault rests on the two layers beneath it:
+!!!
+!!!   djinn.seal       the key hierarchy: passphrase -> unwrap key -> root key
+!!!   djinn.warehouse  the envelope: a per-entry key wrapped by a store key,
+!!!                    the payload sealed with ChaCha20-Poly1305
+!!!
+!!! The vault derives its own store key from the root key the same way the
+!!! warehouse derives a per-database key — HKDF-SHA256 over a "vault/" label —
+!!! so the root key never encrypts a vault entry directly.  Each sealed entry
+!!! then goes through the warehouse envelope: a fresh per-entry key, wrapped
+!!! under the vault key, the payload sealed with it.  An entry that leaks
+!!! compromises that entry and not the vault.
+!!!
+!!! Everything is hex text in and hex text out, because Matrix cannot carry an
+!!! Ny byte vector across a function boundary; the byte-level cryptography is
+!!! reached through the hex interfaces nil.std.security provides, so the crypto
+!!! stays in verified Ny.  A function reports failure by returning the empty
+!!! text or false.
+!!!
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book djinn.vault
+
+read everything from nil.std.system
+read everything from nil.std.security
+read everything from nil.std.text
+read everything from nil.std.core
+read everything from nil.std.collections
+read everything from nil.std.io
+read everything from djinn.paths
+read everything from djinn.warehouse
+
+!!! The label the vault's store key is derived under.  Distinct from the
+!!! warehouse's "warehouse/" label so a vault key and a warehouse key never
+!!! collide even from the same root key.
+constant VAULT_KEY_LABEL as text is "vault/"
+
+!!! A sealed vault entry: the warehouse envelope's three pieces plus the
+!!! entry's content-address, which the AEAD binds in so a sealed entry cannot be
+!!! swapped for another's.
+public sealed-entry begin record
+    field wrapped-key as text
+    field nonce       as text
+    field ciphertext  as text
+    field digest      as text
+end record
+
+!!! --- The vault key ---------------------------------------------------------
+
+!!! Derive the vault's store key from the root key.  HKDF-SHA256 over
+!!! "vault/" + the vault id, the same construction the warehouse uses for a
+!!! per-database key.  The root key never encrypts a vault entry directly; it
+!!! only seeds the vault key.
+public derive-vault-key receives root-key-hex as text, vault-id as text returns text begin paragraph
+    variable label is (VAULT_KEY_LABEL plus vault-id)
+    variable label-hex is (hex-encode with data being (vec-from with elements being (to-bytes with s being label)))
+    variable salt-hex is (hex-encode with data being (vec-from with elements being (to-bytes with s being vault-id)))
+    variable derived is kdf-hkdf-hex with salt-hex being salt-hex, ikm-hex being root-key-hex, info-hex being label-hex, length being 32
+    when derived.is-error with nothing then
+        give ""
+    end when
+    give derived.unwrap with nothing
+end paragraph
+
+!!! --- Sealing and opening a vault entry -------------------------------------
+!!!
+!!! A vault entry is a file or directory's bytes, sealed with the warehouse
+!!! envelope under the vault key.  The entry's content-address (the SHA-256 of
+!!! its plaintext, hex) is bound in as additional authenticated data, so a
+!!! sealed entry cannot be swapped for another's and read as this one — the same
+!!! guarantee the warehouse gives a shard.
+
+!!! The hex SHA-256 of a payload given as hex, which is the entry's content-address.
+public entry-digest receives payload-hex as text returns text begin paragraph
+    variable decoded is kdf-hex-decode with hex-text being payload-hex
+    when decoded.is-error with nothing then
+        give ""
+    end when
+    variable hashed is sha256-hex with data being decoded.unwrap with nothing
+    when hashed.is-error with nothing then
+        give ""
+    end when
+    give hashed.unwrap with nothing
+end paragraph
+
+!!! Seal a vault entry: its bytes (hex), under the vault key, with its
+!!! content-address bound in.  Returns the sealed entry — the wrapped per-entry
+!!! key, the nonce, and the ciphertext — or an empty sealed entry on failure.
+public seal-entry receives payload-hex as text,
+                           vault-key-hex as text returns sealed-entry begin paragraph
+    variable result as sealed-entry is build sealed-entry with wrapped-key being "", nonce being "", ciphertext being "", digest being ""
+
+    variable digest is (entry-digest with payload-hex being payload-hex)
+    when digest equals "" then
+        give result
+    end when
+
+    variable sealed is (seal-shard with payload-hex being payload-hex, database-key-hex being vault-key-hex, digest-hex being digest)
+    when sealed.wrapped-key equals "" then
+        give result
+    end when
+
+    set result.wrapped-key to sealed.wrapped-key
+    set result.nonce to sealed.nonce
+    set result.ciphertext to sealed.ciphertext
+    set result.digest to digest
+    give result
+end paragraph
+
+!!! Open a vault entry: unwrap the per-entry key under the vault key, decrypt
+!!! the payload, verifying the bound content-address.  Returns the payload as
+!!! hex, or "" when any layer fails.
+public open-entry receives entry as sealed-entry, vault-key-hex as text returns text begin paragraph
+    give (open-shard with sealed being (build sealed-shard with wrapped-key being entry.wrapped-key, nonce being entry.nonce, ciphertext being entry.ciphertext), database-key-hex being vault-key-hex, digest-hex being entry.digest)
+end paragraph
+
+!!! --- The vault command -----------------------------------------------------
+!!!
+!!! `djinn vault` inspects and manages the sealed vault.  The key derivation and
+!!! the per-entry sealing above are the foundation; reading and writing the
+!!! vault's index and entries on disk — listing what is sealed, verifying an
+!!! entry against its content-address, removing one — is the next layer over
+!!! this foundation.
+!!! The vault directory from the args (--vault <dir>), or the project default.
+!!! arg 0 is the command name, arg 1 the subcommand, flags follow.
+public vault-dir-from-args returns text begin paragraph
+    variable vault-dir as text is ""
+    variable i as number is 2
+    repeat while i is less than (arg_count with nothing)
+        when (arg with index being i) equals "--vault" then
+            value next-i is i plus 1
+            when next-i is less than (arg_count with nothing) then
+                set vault-dir to (arg with index being next-i)
+                set i to next-i
+            end when
+        end when
+        set i to i plus 1
+    end repeat
+    when vault-dir equals "" then
+        set vault-dir to (combine with part1 being (get-current-directory with nothing), part2 being ".execute/djinn-runtime/vault")
+    end when
+    give vault-dir
+end paragraph
+
+!!! `djinn vault list` — enumerate the sealed entries.  Listing reads the index
+!!! only; it never decrypts, so it needs no key and reveals nothing about the
+!!! contents — just the names and content-addresses of what is sealed.
+public vault-list-run returns number begin paragraph
+    variable vault-dir is (vault-dir-from-args with nothing)
+    variable entries is (load-entries with vault-dir being vault-dir)
+    when (the length of entries) equals 0 then
+        say "the vault at " plus vault-dir plus " holds no sealed entries"
+        give 0
+    end when
+    say (formatted "the vault at {vault-dir} holds {the length of entries} sealed entry(ies):")
+    repeat for each entry in entries
+        say (formatted "  {entry.name}  ({entry.digest})")
+    end repeat
+    give 0
+end paragraph
+
+public vault-run returns number begin paragraph
+    variable sub as text is ""
+    when (arg_count with nothing) is greater than 1 then
+        set sub to arg with index being 1
+    end when
+    when sub equals "list" then
+        give (vault-list-run with nothing)
+    end when
+    say "usage: djinn vault <init|unlock|list> [--vault <dir>]"
+    say "       init and unlock seal and open the vault's root key (djinn seal drives them);"
+    say "       list enumerates the sealed entries (names and content-addresses only)."
+    give 1
+end paragraph
+!!! --- The vault index -------------------------------------------------------
+!!!
+!!! The vault is a directory: an index naming every sealed entry, and an
+!!! entries/ folder holding each entry's ciphertext.
+!!!
+!!!   <vault-dir>/index.txt                  the manifest: one entry per line
+!!!   <vault-dir>/entries/<digest>.sealed    each entry's ciphertext
+!!!
+!!! The index is a simple line-based manifest — name, digest, wrapped key,
+!!! nonce and ciphertext path, separated by a pipe.  It is not a nildata
+!!! document; see the WORKAROUND note below for why.  The ciphertext lives in
+!!! its own file named by the entry's content-address, so a swapped or damaged
+!!! file is caught when the entry is opened and its content-address rechecked.
+
+!!! An index record: one sealed entry, named, with the pieces needed to open it.
+public vault-entry-record begin record
+    field name            as text
+    field digest          as text
+    field wrapped-key     as text
+    field nonce           as text
+    field ciphertext-path as text
+end record
+
+!!! The path of the vault's index.
+public index-path receives vault-dir as text returns text begin paragraph
+    give combine with part1 being vault-dir, part2 being "index.txt"
+end paragraph
+
+!!! The folder holding the sealed entries.
+public entries-dir receives vault-dir as text returns text begin paragraph
+    give combine with part1 being vault-dir, part2 being "entries"
+end paragraph
+
+!!! The path of one entry's ciphertext, named by its content-address.
+public entry-path receives vault-dir as text, digest as text returns text begin paragraph
+    variable dir is (entries-dir with vault-dir being vault-dir)
+    variable name is (digest plus ".sealed")
+    give combine with part1 being dir, part2 being name
+end paragraph
+
+!!! --- Splitting, over a type Matrix owns ------------------------------------
+!!!
+!!! WORKAROUND (nathan.md [NIL Framework]): nil.std.text's split and
+!!! split_lines return a vec<text>, and a Matrix paragraph cannot index or
+!!! measure an Ny generic — so they are unusable here.  This splitter is
+!!! re-implemented over `array of text`, the type Matrix owns, the same way
+!!! nil-web's text.scan does it.  When Matrix gains a way to walk a vec<text>,
+!!! this can go back to the stdlib.
+public split-on receives input as text, separator as text returns array of text begin paragraph
+    variable parts as array of text is []
+    value width is nil.std.text::length with s being separator
+    when width is less than 1 then
+        append input to parts
+        give parts
+    end when
+    variable rest as text is input
+    repeat forever
+        value cut is nil.std.text::index_of with s being rest, needle being separator
+        when cut is less than 0 then
+            append rest to parts
+            stop repeating
+        end when
+        append (nil.std.text::substring with s being rest, start being 0, length being cut) to parts
+        value after is cut plus width
+        value remaining is (nil.std.text::length with s being rest) minus after
+        set rest to nil.std.text::substring with s being rest, start being after, length being remaining
+    end repeat
+    give parts
+end paragraph
+
+!!! Split a whole index into its non-empty lines.  Same workaround as split-on:
+!!! split_lines returns a vec<text>, which Matrix cannot walk.
+public split-lines receives content as text returns array of text begin paragraph
+    give (split-on with input being content, separator being newline)
+end paragraph
+
+!!! --- The line format -------------------------------------------------------
+
+!!! One entry as a single line: name|digest|wrapped-key|nonce|ciphertext-path.
+public format-entry-line receives entry as vault-entry-record returns text begin paragraph
+    give (entry.name plus "|") plus (entry.digest plus "|") plus (entry.wrapped-key plus "|") plus (entry.nonce plus "|") plus entry.ciphertext-path
+end paragraph
+
+!!! One line back into a record.  A malformed line yields an empty record (name
+!!! empty), which the caller skips.
+public parse-entry-line receives line as text returns vault-entry-record begin paragraph
+    variable empty as vault-entry-record is build vault-entry-record with name being "", digest being "", wrapped-key being "", nonce being "", ciphertext-path being ""
+    variable parts is (split-on with input being line, separator being "|")
+    when (the length of parts) is less than 5 then
+        give empty
+    end when
+    variable result as vault-entry-record is build vault-entry-record with name being (parts at 0), digest being (parts at 1), wrapped-key being (parts at 2), nonce being (parts at 3), ciphertext-path being (parts at 4)
+    give result
+end paragraph
+
+!!! --- Reading and writing the index -----------------------------------------
+
+!!! Read the index into an array of records.  A vault with no index, or one that
+!!! cannot be read, is an empty vault — an empty array, not an error.
+public load-entries receives vault-dir as text returns array of vault-entry-record begin paragraph
+    variable entries as array of vault-entry-record is []
+    variable path is (index-path with vault-dir being vault-dir)
+    when not (exists with path being path) then
+        give entries
+    end when
+    variable reading is read-text with path being path
+    when reading.is-error with nothing then
+        give entries
+    end when
+    variable content is reading.unwrap with nothing
+    variable lines is (split-lines with content being content)
+    repeat for each line in lines
+        when line does not equal "" then
+            variable entry is (parse-entry-line with line being line)
+            when entry.name does not equal "" then
+                append entry to entries
+            end when
+        end when
+    end repeat
+    give entries
+end paragraph
+
+!!! Write the index from an array of records.  Returns true on success.
+public save-entries receives vault-dir as text,
+                             entries as array of vault-entry-record returns boolean begin paragraph
+    variable made is create-directory-all with path being vault-dir
+    when made.is-error with nothing then
+        give false
+    end when
+    variable content is ""
+    repeat for each entry in entries
+        set content to content plus (format-entry-line with entry being entry) plus newline
+    end repeat
+    variable path is (index-path with vault-dir being vault-dir)
+    variable outcome is write-text with path being path, content being content
+    when outcome.is-error with nothing then
+        give false
+    end when
+    give outcome.unwrap with nothing
+end paragraph
+
+!!! --- Storing and loading an entry ------------------------------------------
+!!!
+!!! Store seals a payload into the vault under a name: the ciphertext goes to
+!!! its content-addressed file, and the index gains a line naming it.  Load
+!!! finds the entry by name, reads its ciphertext, opens it under the vault key,
+!!! and rechecks the content-address — so a damaged or swapped file is caught,
+!!! not returned as if it were the entry.
+
+!!! Seal a payload and store it in the vault under a name.  Returns the index
+!!! record for the stored entry, or an empty record on failure.
+public store-entry receives vault-dir as text,
+                            name as text,
+                            payload-hex as text,
+                            vault-key-hex as text returns vault-entry-record begin paragraph
+    variable result as vault-entry-record is build vault-entry-record with name being "", digest being "", wrapped-key being "", nonce being "", ciphertext-path being ""
+
+    variable digest is (entry-digest with payload-hex being payload-hex)
+    when digest equals "" then
+        give result
+    end when
+
+    variable entry is (seal-entry with payload-hex being payload-hex, vault-key-hex being vault-key-hex)
+    when entry.wrapped-key equals "" then
+        give result
+    end when
+
+    !!! Write the ciphertext to its content-addressed file.
+    variable dir-made is create-directory-all with path being (entries-dir with vault-dir being vault-dir)
+    when dir-made.is-error with nothing then
+        give result
+    end when
+    variable ct-path is (entry-path with vault-dir being vault-dir, digest being digest)
+    variable ct-bytes is (kdf-hex-decode with hex-text being entry.ciphertext)
+    when ct-bytes.is-error with nothing then
+        give result
+    end when
+    variable written is write-bytes-atomic with path being ct-path, content being ct-bytes.unwrap with nothing, replace being true
+    when written.is-error with nothing then
+        give result
+    end when
+
+    !!! Record it in the index and save.
+    variable new-entry as vault-entry-record is build vault-entry-record with name being name, digest being digest, wrapped-key being entry.wrapped-key, nonce being entry.nonce, ciphertext-path being ct-path
+    variable entries is (load-entries with vault-dir being vault-dir)
+    append new-entry to entries
+    when not (save-entries with vault-dir being vault-dir, entries being entries) then
+        give result
+    end when
+
+    set result.name to name
+    set result.digest to digest
+    set result.wrapped-key to entry.wrapped-key
+    set result.nonce to entry.nonce
+    set result.ciphertext-path to ct-path
+    give result
+end paragraph
+
+!!! Find a stored entry by name, or an empty record when there is none.
+public find-entry receives vault-dir as text,
+                           name as text returns vault-entry-record begin paragraph
+    variable empty as vault-entry-record is build vault-entry-record with name being "", digest being "", wrapped-key being "", nonce being "", ciphertext-path being ""
+    variable entries is (load-entries with vault-dir being vault-dir)
+    repeat for each entry in entries
+        when entry.name equals name then
+            give entry
+        end when
+    end repeat
+    give empty
+end paragraph
+
+!!! Load and open a stored entry by name.  Returns the payload as hex, or "" when
+!!! the entry is missing, the vault key is wrong, or the content-address does not
+!!! match — a damaged or swapped entry is refused, not returned.
+public load-entry receives vault-dir as text,
+                           name as text,
+                           vault-key-hex as text returns text begin paragraph
+    variable entry is (find-entry with vault-dir being vault-dir, name being name)
+    when entry.name equals "" then
+        give ""
+    end when
+    !!! The ciphertext path is recomputed from the entry's digest, exactly as
+    !!! store-entry wrote it, rather than trusted from the index.  A tampered
+    !!! index could otherwise point an entry at an arbitrary file; the AEAD would
+    !!! still refuse to decrypt it, but recomputing the path means djinn never
+    !!! even opens a file the vault did not write (least privilege, and no
+    !!! file-existence oracle against the wider filesystem).
+    variable ct-path is (entry-path with vault-dir being vault-dir, digest being entry.digest)
+    variable reading is read-bytes with path being ct-path
+    when reading.is-error with nothing then
+        give ""
+    end when
+    !!! WORKAROUND (nathan.md [NIL Framework]): read_bytes returns an array<u8>,
+    !!! and Matrix cannot carry a byte vector across a function boundary, so the
+    !!! ciphertext is hex-encoded here to reach the hex decrypt interface.  When
+    !!! Matrix can carry a byte vector, this round trip goes away.
+    variable ciphertext-hex is (hex-encode with data being vec-from with elements being reading.unwrap with nothing)
+    variable sealed as sealed-entry is build sealed-entry with wrapped-key being entry.wrapped-key, nonce being entry.nonce, ciphertext being ciphertext-hex, digest being entry.digest
+    give (open-entry with entry being sealed, vault-key-hex being vault-key-hex)
+end paragraph
+
+!!! Verify a stored entry: open it and confirm the payload's content-address still
+!!! matches what the index names.  Returns true when the entry is intact.
+public verify-entry receives vault-dir as text,
+                             name as text,
+                             vault-key-hex as text returns boolean begin paragraph
+    variable payload-hex is (load-entry with vault-dir being vault-dir, name being name, vault-key-hex being vault-key-hex)
+    when payload-hex equals "" then
+        give false
+    end when
+    variable entry is (find-entry with vault-dir being vault-dir, name being name)
+    variable recomputed is (entry-digest with payload-hex being payload-hex)
+    when recomputed equals entry.digest then
+        give true
+    end when
+    give false
+end paragraph

@@ -1,35 +1,88 @@
 # Optional language runtime and reference inputs
 
-The public home for Ny and Matrix is the
-[NIL framework](https://github.com/exec-software/exec-nil-framework).
-Anomalous's optional language experiments currently retain a historical SDK
-contract with `nycompiler`, `nyinterpreter`, `nyassembler`, and `nylinker` plus
-`nystd/` and `nylib/`. The current public NIL SDK uses different command names
-and layout. Compatibility with it is not qualified here; copying or renaming
-binaries is not sufficient evidence of compatibility.
+The Rust boot image, the fast host tests and Eidolon's Python reference
+codec run without a separate language SDK. Start with the
+[Djinn guide](djinn.md). Install additional tools for the specific target
+you want to run.
 
-The current Rust kernel, Threshold boot loader, and Python Eidolon reference
-remain available independently. Ny is the official future language direction;
-privileged migration still requires the accepted contracts and validation gates.
-Oculus and Archon are scaffolds. They do not replace the Rust desktop or provide
-production security scanning.
+## Choose an installed SDK
 
-## Historical SDK route
-
-If you maintain a compatible source checkout implementing the documented legacy
-SDK builder contract, select it explicitly:
+Standalone [Oculus](../oculus/README.md#dependencies) and
+[Eidolon](../eidolon/README.md#shared-ny-runtime) actions look in
+`runtime/` at the Anomalous root. To use an existing
+[NIL Framework](https://github.com/exec-software/exec-nil-framework)
+installation without replacing that directory, set `NY_RUNTIME_DIR` to
+its absolute path. The directory should contain the executables directly.
 
 ```sh
-NY_REPO_DIR=/path/to/compatible-sdk-source ./scripts/refresh-ny-runtime.sh
+export NY_RUNTIME_DIR=/absolute/path/to/sdk
+./djinn run -- oculus-lattice-smoke
+./djinn run -- eidolon-check-ny
 ```
 
-The script invokes that trusted checkout's `scripts/build-sdk.sh` and validator.
-It defaults to clean source and running the toolchain tests. An explicit
-`NY_ALLOW_DIRTY_SOURCE=ON` requests a development SDK and must be reported as such.
-Generated `runtime/` and `.runtime/` directories are ignored and never published.
-No sibling checkout is selected automatically. Until a public-NIL adapter is
-implemented and qualified, the historical route is optional research tooling,
-not a complete public installation path.
+The [component adapter](../.execute/djinn/code/scripts/anomalous_components.py)
+prefers the NIL names. If a file is absent it also recognizes the
+corresponding legacy Ny name. A broken link or invalid explicit override
+is an error. Use a complete SDK from one generation, especially for the
+native Eidolon tests.
+
+| Override | Preferred path inside the SDK | Legacy path |
+| --- | --- | --- |
+| `NY_COMPILER` | `nilcompiler` | `nycompiler` |
+| `NY_INTERPRETER` | `nilinterpreter` | `nyinterpreter` |
+| `NY_ASSEMBLER` | `nilassembler` | `nyassembler` |
+| `NY_LINKER` | `nillinker` | `nylinker` |
+| `NY_STDLIB` | `nilstd/` | `nystd/` |
+| `NY_RUNTIME` | `nillib/native/libnilruntime.a` or `nillib/native/libnil.a` | `nylib/native/libnyruntime.a` |
+
+Use absolute paths for overrides. Relative paths are resolved from the
+component's working directory, `oculus/` or `eidolon/`. The interpreter
+and compiler are enough for the standalone Oculus suites with their
+standard library. Eidolon's native checks also need LLVM support, the
+assembler, linker, matching native archive and SDK manifest. The
+[native test](../eidolon/tests/test_ny_native_cli.py) verifies the
+manifest and the files it names.
+
+## Refresh the shared runtime
+
+If you already have a compatible SDK, use the directory override above.
+To build and replace the shared `runtime/` instead, choose a trusted source
+checkout explicitly. The refresh executes that checkout's own builder and
+validator. Run from the Anomalous root.
+
+```sh
+NY_REPO_DIR=/absolute/path/to/exec-nil-framework ./djinn run -- eidolon-sdk
+```
+
+[The refresh script](../scripts/refresh-ny-runtime.sh) asks the builder
+to publish a generation under `.runtime/store/` and activate it through
+`.runtime/sdk`. It checks the resolved location, copies that generation to
+a staging directory, verifies the installed tools and compiled modules,
+and runs the SDK validator against the selected source revision. Only then
+does it replace `runtime/`. Both directories are ignored by Git.
+
+The refresh defaults to a clean source tree with toolchain tests enabled.
+`NY_BUILD_DIR` selects the build directory. `NY_RUN_TESTS=OFF` skips the
+builder's test suite and `NY_ALLOW_DIRTY_SOURCE=ON` requests a development
+build. Record these choices when reporting results. The refresh checks
+for NIL tool names, `nilstd/`, `nillib/`, documentation, a manifest and a
+freestanding archive. Legacy tool lookup for an **installed** SDK does
+not imply that a historical builder can satisfy this contract.
+
+## Other SDK consumers
+
+- The [Djinn rebuild script](../.execute/djinn/code/scripts/build.sh)
+  reads `NIL_SDK`. It accepts an installed SDK or a built framework tree
+  with `build/bin/nilcompiler` and `nilstd/src/`.
+- The [Oculus host tests](../oculus/README.md#dependencies) use
+  `NIL_SDK` or `.runtime/oculus-host/`. They need a compatible installed
+  host SDK and separate Lambda sources. The interactive display and
+  WebView examples have additional dependencies in that guide.
+- The [Ny object](../tools/xtask/src/ny_object_artifact.rs) and
+  [Ny vessel](../tools/xtask/src/ny_vessel_artifact.rs) checks pin
+  distinct toolchain generations. A successful host test with an SDK
+  selected through `NY_RUNTIME_DIR` does not change those pins.
+  Check the required generation before replacing a working `runtime/`.
 
 ## External application comparisons
 
@@ -37,12 +90,11 @@ not a complete public installation path.
 `scripts/native-document-reference.cjs` compare bounded contracts against a
 separately installed [Antimatter checkout](https://github.com/exec-software/exec-antimatter).
 Pass its path explicitly as their first argument. They load that checkout's
-build dependencies and selected source; run them only against a trusted source
-version. They are optional comparison harnesses, not part of Threshold boot.
-Recorded historical comparisons do not guarantee that the latest Antimatter
-source still satisfies an earlier reference contract.
+build dependencies and selected source. Run them only against a trusted source
+version. Threshold boots independently of these comparisons. A newer
+Antimatter checkout may have changed since a recorded comparison.
 
-Linux-loader proofs likewise need the exact externally provisioned files and
-hashes recorded in their proof configuration. No host executable, system
-library, SDK, model weight, or generated guest image is included in this source
-release. See the development guide and each runner's validation contract.
+Linux loader tests need the exact [executables and libraries](../readme.md#pinned-linux-regression-inputs)
+recorded in the proof configuration. Provision these inputs separately.
+The bundled Djinn executable does not include language SDKs, external
+fixtures or model weights.

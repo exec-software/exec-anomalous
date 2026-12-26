@@ -235,7 +235,8 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0227 — Qualify freestanding Antimatter sidebar loading](0227-qualify-freestanding-antimatter-sidebar-loading.md) — Accepted standalone profile 59 with measured workspaces and staged replies.
 - [0228 — Qualify native Antimatter sidebar loading](0228-qualify-native-antimatter-sidebar-loading.md) — Accepted default-off guest proof for sidebar, desktop, appearance and setup in one session.
 - [0229 — Qualify bounded Antimatter renderer replies](0229-qualify-bounded-antimatter-renderer-replies.md) — Accepted default-off version-3 session with exact-length replies and a 2,048-byte desktop and sidebar limit.
-- [0230 — Install the Android linker's temporary thread pointer](0230-install-the-android-linker-thread-pointer.md) — Verify stack ownership and one FS update, then hold the real `getpid` request.
+- [0230 — Use Djinn for Anomalous builds](0230-use-djinn-for-anomalous-builds.md) — Accepted the Matrix command line and Python host adapter while retaining Cargo and the existing boot and artifact checks.
+- [0231 — Install the Android linker's temporary thread pointer](0231-install-the-android-linker-thread-pointer.md) — Verify stack ownership and one FS update, then hold the real `getpid` request.
 
 ### Decision numbers in earlier branches
 
