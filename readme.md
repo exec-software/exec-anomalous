@@ -1,0 +1,175 @@
+# Anomalous
+
+Anomalous is an x86-64 operating system from [Execute Software](https://executesoftware.com)
+for people and software agents. Its desktop and automation APIs are designed
+around a shared view of system state. A person and an agent should be able to
+inspect the same actions and understand why the system allowed or refused a
+request.
+
+The **pre-alpha** build boots in QEMU. You can explore the native desktop,
+switch workspaces, and return to the kernel shell. Use a virtual machine for
+development and keep sensitive data off the guest. General application support,
+remote agent access, and production security are still in development.
+
+![Anomalous in QEMU with the dark theme and a chart open in Graphics Lab](assets/desktop/workspace.png)
+
+## Boot in QEMU
+
+Use an x86-64 Linux host with Git, Bash, GNU Make, GNU binutils, rustup, and
+`qemu-system-x86_64`. The [toolchain file](rust-toolchain.toml) selects the
+Rust nightly, components, and freestanding target. The basic image and desktop
+build from this checkout without the optional submodules, Ny SDK, or a model.
+
+```sh
+git clone https://github.com/exec-software/exec-anomalous.git
+cd exec-anomalous
+make image
+make smoke
+```
+
+The first target writes `build/anomalous.img`. The second boots it headlessly
+and checks the serial log. Look for `boot.ready` and `kernel.interrupts.ready`.
+Keep these development images off physical disks.
+
+On a host with a graphical display, launch the separate desktop image.
+
+```sh
+make workspace-run
+```
+
+This builds `build/workspace-dev.img` and starts QEMU. Linux hosts try KVM
+first and fall back to software emulation. To select software emulation
+explicitly, run `ANOMALOUS_QEMU_ACCEL=tcg make workspace-run`.
+
+| Try this | Keys |
+| --- | --- |
+| Open the application launcher | **F1**, then arrow keys and **Enter** |
+| Reproduce the screenshot from a fresh session | **F2** for Graphics Lab, **F3** for the chart, **C** for the dark theme |
+| Change the layout or switch workspaces | **T** to cycle layouts, **1** or **2** to switch |
+| Return to the shell from the desktop | **Esc** outside the editor or menu, then type `desktop` to start a fresh session |
+
+Close QEMU to stop the guest. The [development guide](docs/development-guide.md)
+covers mouse controls, the in-memory editor, additional boot tests, and the
+optional VirtualBox workflow.
+
+## Design goals
+
+A person can ask an agent to act on their behalf and then step away. The
+[authorization model](docs/adr/0175-enforce-authority-at-every-link-of-a-transaction.md)
+distinguishes the caller, the action, and whether someone is present.
+The kernel checks permissions as data moves between components.
+
+Applications are designed to expose individual operations that a person,
+another program, or an agent can combine in a workflow. The aim is to let
+people find the same resource through several tags and searches while keeping
+its identity and history intact. The [storage specification](specs/system/filesystem.md)
+describes the proposed filesystem and recovery model.
+
+## How the system fits together
+
+- [Threshold](boot/) loads the [Rust kernel](kernel/) from a BIOS disk image.
+  The kernel tests exercise memory ownership, interrupts, task isolation,
+  preemption, and recovery after a fault.
+- A [workspace service](vessels/anomalous-workspace-service/) owns the window
+  state and draws the desktop in software. The applications in the launcher
+  are built into this service and share a process.
+- The [control ABI](crates/anomalous-abi/) defines the messages used to
+  inspect state and request operations. The [session router](crates/anomalous-session-router/)
+  and [desktop service](crates/anomalous-desktop-service/) exercise routing
+  and presentation on the host.
+- The [NIL executor](crates/anomalous-program-executor/) runs selected programs
+  on the host. A separate [native test program](vessels/anomalous-ny-vessel/)
+  combines Ny and Matrix to exercise console I/O, drawing, and failure
+  handling with a [pinned toolchain](tools/xtask/src/ny_vessel_artifact.rs).
+  General native execution has [additional requirements](specs/system/execution-readiness.md).
+- The [Linux loader tests](docs/roadmap.md) exercise individual steps in
+  starting a pinned ELF interpreter. The guest cannot yet run general Linux
+  applications.
+
+In Anomalous terminology, a **vessel** is a supervised user-space service,
+a **rite** describes an operation, and a **sigil** represents scoped authority.
+See the [glossary](docs/nomenclature.md) for the full vocabulary.
+
+## Build applications and desktop components
+
+Start with [Anomalous Dimension](https://github.com/exec-software/exec-anomalous-dimension),
+the public application development kit. Each interface has a manifest that
+distinguishes tested operations from declarations. For example, the kernel
+implements [port and endpoint operations](docs/adr/0176-give-programs-rites-for-the-links-and-keep-the-decisions-with-people.md),
+but the native test program still lacks the host setup needed to exercise
+that path end to end.
+
+The [Oculus windowing layer](oculus/src/oculus/lattice/) models the layout
+proposed for [Lambda](docs/adr/0178-make-the-lattice-the-windowing-model-and-keep-the-compositor.md).
+Its Matrix tests cover splitting a region, placing panes, and dragging a pane
+between tiled and free layouts. The desktop shown above still uses the Rust
+workspace service. [Native layout integration](docs/adr/0182-unpin-the-vendored-nil-toolchain-before-running-the-lattice-natively.md)
+and [HAG device access](docs/adr/0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md)
+are separate development efforts.
+
+To run the layout tests on the host, set `NIL_SDK` to the absolute path of
+a compatible [NIL SDK](https://github.com/exec-software/exec-nil-framework)
+containing `nilcompiler`, `nilinterpreter`, and `nilstd/`.
+
+```sh
+NY_RUNTIME_DIR="$NIL_SDK" make oculus-lattice-smoke oculus-move-smoke
+```
+
+## Development and testing
+
+Use the Make targets for guest images. For a fast host-side check of the ABI
+and ELF adapter, run the library tests directly.
+
+```sh
+cargo test -p anomalous-abi -p anomalous-elf-adapter --lib
+```
+
+The broader `make check` suite includes Oculus checks that use `runtime/`
+by default. Set `NY_RUNTIME_DIR` to an absolute SDK path to override it.
+The Linux loader tests also require binaries that match recorded hashes.
+After a host upgrade, use these variables to select retained copies. The
+same checks apply to each selected file.
+
+| Host input | Default path | Override |
+| --- | --- | --- |
+| Program | `/usr/bin/true` | `ANOMALOUS_LINUX_LOADER_PROGRAM` |
+| Interpreter | `/lib64/ld-linux-x86-64.so.2` | `ANOMALOUS_LINUX_LOADER_INTERPRETER` |
+| C library | `/lib/x86_64-linux-gnu/libc.so.6` | `ANOMALOUS_LINUX_LOADER_LIBC` |
+
+Ny and Matrix are the languages for new services and applications. Rust and
+assembly remain the reference for the boot path. See the
+[optional runtime guide](docs/optional-runtime.md) for the historical SDK
+requirements of [Eidolon](eidolon/README.md) and other reference tools.
+
+This repository includes the bootloader, kernel, core specifications, and
+[vessels](vessels/). Related projects use the `exec-anomalous-<system>`
+naming convention and can ship independently. Some tools require access to
+[optional submodules](.gitmodules). For example, initialize
+`grimoire/matrix` before running the Archon checks. See the
+[repository layout](docs/adr/0172-adopt-the-gigarepo-layout-and-the-grimoire-term.md)
+and [application kit decision](docs/adr/0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md)
+for the division of responsibilities.
+
+## Documentation and contributions
+
+- [Vision](VISION.md) · [Architecture](specs/system/overview.md) · [Kernel](specs/system/kernel.md) · [Roadmap](docs/roadmap.md)
+- [Current state](notebook/Overview/Current%20State.md) · [Technical notebook](notebook/Index.md) · [Architecture decisions](docs/adr/README.md)
+- [Threat model](docs/threat-model.md) · [Report a vulnerability privately](SECURITY.md)
+- [Contributing](CONTRIBUTING.md) · [Agent guide](AGENTS.md) · [Contributors](CONTRIBUTORS.md)
+
+Include the relevant native test alongside unit tests for hardware changes.
+Support compatibility, security, and performance claims with measurements.
+
+Created by [Nathan Young](AUTHORS.md). The [repository version](VERSION)
+tracks rolling releases independently of the Cargo component versions.
+
+## License and support
+
+Copyright (C) 2008 - 2026 Execute Software. Anomalous is available under
+the [MIT License](LICENSE).
+
+[Support development on Ko-fi](https://ko-fi.com/execsoftware) or contact
+[Execute Software](mailto:admin@executesoftware.com) about enterprise licensing
+and support. Certification, warranties, indemnity, managed distribution, and
+lifecycle commitments require a separate agreement. Donations and enterprise
+terms leave the MIT rights intact.
