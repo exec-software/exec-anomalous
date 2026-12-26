@@ -31,7 +31,7 @@ def inspect(kind, *arguments, reject=False):
                 f'expected {kind} rejection for {arguments}: {result.stderr}')
         if kind == 'process':
             require(not os.path.lexists(arguments[-1]), 'rejected plan published an output')
-        return
+        return result.stderr
     require(result.returncode == 0, result.stderr)
     report = json.loads(result.stdout if kind == 'image' else
                         (arguments[-1] / 'report.json').read_text())
@@ -77,6 +77,21 @@ def check_process(directory, program, runtime, invalid):
         ranges.extend(tuple(load['mapped']) for load in image['loads'])
     check_disjoint(ranges)
     check_stack(report, read_bounded(output / 'stack.bin', 65536), random.read_bytes(), guest_path)
+
+    # One byte over the residual budget must fail before reading the sparse
+    # file or interpreting any library metadata.
+    budget = 512 * 1024 * 1024 - sum(path.stat().st_size for path in inputs[:3])
+    oversized = directory / 'oversized'
+    with oversized.open('xb') as stream:
+        stream.truncate(budget + 1)
+    reason = inspect('process', *inputs[:3], oversized, random, directory / 'rejected', reject=True)
+    require(f'{budget}-byte inspection budget' in reason, 'aggregate input limit')
+    ld_node, c_node, dl_node = report['runtime']
+    require(ld_node == {'soname': 'ld-android.so', 'needed': []}
+            and c_node['soname'] == 'libc.so'
+            and sorted(c_node['needed']) == ['ld-android.so', 'libdl.so']
+            and dl_node == {'soname': 'libdl.so', 'needed': ['ld-android.so']},
+            'Bionic runtime dependency graph')
 
     # Reject an otherwise usable ELF in the wrong role and a changed linker
     # SONAME even when the file still has the expected basename.

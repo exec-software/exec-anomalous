@@ -71,7 +71,14 @@ pub(super) fn inspect_process(args: Vec<OsString>) -> Result<(), String> {
     let random: [u8; 16] = read_bounded(Path::new(random), 16)?
         .try_into()
         .map_err(|_| "random input must contain exactly 16 bytes")?;
-    let read = |path: &OsString| read_bounded(Path::new(path), inspection_limits.image_bytes);
+    // These four borrows stay live through validation and publication. Charge
+    // bytes actually read to one budget, even if a file grew after stat.
+    let mut remaining = inspection_limits.image_bytes;
+    let mut read = |path: &OsString| -> Result<Vec<u8>, String> {
+        let bytes = read_bounded(Path::new(path), remaining)?;
+        remaining -= bytes.len() as u64;
+        Ok(bytes)
+    };
     let main_bytes = read(program)?;
     let (main, tags) = inspect(&main_bytes, role::program)?;
     let loader_bytes = read(linker)?;
