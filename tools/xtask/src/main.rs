@@ -17088,7 +17088,7 @@ Usage:\n\
   cargo xtask smoke-linux-loader-cat boot and verify pinned cat at two RAM sizes\n\
   cargo xtask verify-linux-loader-cat-transcript LOG verify cat against its retained artifacts\n\
   cargo xtask build-android-linker build the Android 16 linker observation image\n\
-  cargo xtask smoke-android-linker verify the first Android linker call at two RAM sizes\n\
+  cargo xtask smoke-android-linker verify Android linker TLS setup through getpid at two RAM sizes\n\
   cargo xtask verify-android-linker-transcript LOG verify a run against retained Android inputs\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\

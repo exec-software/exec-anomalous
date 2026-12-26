@@ -3,7 +3,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Bounded userspace loader policy or a single-request Android observer.
+//! Bounded userspace loader policy for the pinned Linux and Android inputs.
 //! Native source reads and staged caller copyout publish Linux results through
 //! exact delayed acknowledgement; unsupported operations retire the caller.
 
@@ -423,12 +423,74 @@ fn consume_file_source(sequence: u64) {
     check_source_canaries(0);
 }
 
-// The Android observer can inspect exactly one invocation. The host checks
-// the complete measured register tuple. No FS update or result is proposed.
+// This is the temporary block built by the pinned x86-64 Bionic linker
+// before relocation. Only this userspace profile knows its private layout.
+#[cfg(android_observer)]
+fn android_thread_pointer(first: invocation) -> invocation {
+    use anomalous_veil_protocol::{caller_fs_stage_operation, caller_read_operation};
+
+    let sequence = first.sequence();
+    let base = first.arguments()[1];
+    let expect = |record: call_record, status: native_status, value: u64| {
+        assert_eq!(
+            (record.status, record.value, record.auxiliary),
+            (status as u64, value, 0)
+        );
+    };
+
+    // A mapped program page cannot serve as a writable stack TCB.
+    expect(
+        call(
+            caller_fs_stage_operation,
+            [sequence, 0x4000_0000, 0, 0, 0, 0],
+        ),
+        native_status::invalid,
+        0,
+    );
+    let mut block = [0u64; 9];
+    let length = core::mem::size_of_val(&block) as u64;
+    expect(
+        call(
+            caller_read_operation,
+            [sequence, base, block.as_mut_ptr() as u64, length, 0, 0],
+        ),
+        native_status::ok,
+        length,
+    );
+    assert_eq!(
+        [block[0], block[1], block[8]],
+        [base, 0x6019_d088, 0x6001_5058]
+    );
+    let staged = call(caller_fs_stage_operation, [sequence, base, 0, 0, 0, 0]);
+    let token = staged.value;
+    expect(staged, native_status::ok, sequence);
+
+    let reply = |ticket| {
+        call(
+            complete_operation,
+            [
+                sequence,
+                0,
+                completion_action::return_to_caller as u64,
+                ticket,
+                0,
+                0,
+            ],
+        )
+    };
+    // The wrong token must leave the real proposal pending. The exact
+    // completion returns here only after the caller's next SYSCALL.
+    expect(reply(token + 1), native_status::invalid, 0);
+    expect(reply(token), native_status::ok, sequence);
+    let second = request();
+    assert_eq!((second.sequence(), second.number()), (2, 39)); // getpid
+    second
+}
+
 #[cfg(android_observer)]
 #[unsafe(no_mangle)]
-extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
-    assert!(matches!(role, 1 | 2) && reserved == 0);
+extern "C" fn anomalous_linux_veil_run(role: u64, scenario: u64) -> ! {
+    assert!(matches!(role, 1 | 2) && scenario <= 1);
     // SAFETY: The initialized canary follows the inert 128-byte prefix.
     assert_eq!(
         unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) },
@@ -439,16 +501,17 @@ extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
         panic!("native peer exit returned");
     }
     let first = request();
-    let [operation, address, ..] = first.arguments();
-    assert_eq!(
-        (first.sequence(), first.number(), operation),
-        (1, 158, 0x1002)
-    );
-    assert!((0x7fff_0000_0000..0x7fff_0001_0000).contains(&address));
+    assert_eq!((first.sequence(), first.number()), (1, 158));
+    assert_eq!(first.arguments(), [0x1002, 0x7fff_0000_fe28, 0, 0, 0, 0]);
+    let held = if scenario == 0 {
+        first
+    } else {
+        android_thread_pointer(first)
+    };
     call(
         complete_operation,
         [
-            first.sequence(),
+            held.sequence(),
             0,
             completion_action::retire_caller as u64,
             0,

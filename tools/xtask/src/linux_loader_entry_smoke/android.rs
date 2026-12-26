@@ -1,18 +1,19 @@
-//! First call from the measured Android 16 x86-64 linker. Neither a reply nor
-//! a return to the suspended caller is admissible in this observation.
+//! Verify both Android linker lifetimes. Keep this in the existing Rust xtask
+//! oracle so both profiles use identical boot, SYSCALL and saved-frame checks.
 use super::*;
 use anomalous_veil_protocol::invocation;
 
 const ready: &str = "kernel.android_linker_test.ready";
 const boundary: &str = "kernel.android_linker_test.boundary";
 const held: &str = "kernel.android_linker_test.held";
+const fs_reply: &str = "kernel.android_linker_test.fs_reply";
 const passed: &str = "kernel.android_linker_test.passed";
 
 // Properties of the pinned image and stack. Offset 0xd8 locates Bionic's
 // temporary stack-backed thread control block.
 const entry_rsp: u64 = stack_end - 0x100;
-const syscall: u64 = 0x600b_d455;
-const arguments: [u64; 6] = [0x1002, entry_rsp - 0xd8, 0, 0, 0, 0];
+const tcb: u64 = entry_rsp - 0xd8;
+const arguments: [u64; 6] = [0x1002, tcb, 0, 0, 0, 0];
 
 fn fields(
     record: &structured_record,
@@ -45,25 +46,21 @@ pub(super) fn verify(
     if transcript.len() > android_transcript_limit {
         return Err("Android linker transcript exceeds 16 KiB".into());
     }
-    let mut lines = transcript.lines().map(str::trim).filter(|s| !s.is_empty());
-    let mut records = Vec::with_capacity(12);
-    for event in events[..8]
-        .iter()
-        .copied()
-        .chain([ready, boundary, held, passed])
-    {
+    let mut lines = transcript.lines().filter(|s| !s.trim().is_empty());
+    let mut next = |event: &str| -> Result<structured_record, String> {
         let line = lines.next().ok_or_else(|| format!("missing {event}"))?;
         if line.len() > 4096 {
             return Err(format!("{event} exceeds 4096 bytes"));
         }
-        let record = json_parser::new(line).parse_record()?;
+        let record = json_parser::new(line.trim()).parse_record()?;
         require_string(&record, event, "event", event)?;
-        records.push(record);
-    }
-    if lines.next().is_some() {
-        return Err("unexpected output after Android linker retirement".into());
-    }
-    validate_scheduler_boot_records(&records[..8])?;
+        Ok(record)
+    };
+    let boot = events[..8]
+        .iter()
+        .map(|e| next(e))
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_scheduler_boot_records(&boot)?;
     if source.len() as u64 != plan[2]
         || linux_loader_entry_artifact::fnv64(source) != plan[3]
         || plan[4..6] != [0x6004_4000, entry_rsp]
@@ -71,13 +68,58 @@ pub(super) fn verify(
     {
         return Err("Android source or launch geometry differs from the retained plan".into());
     }
-    let launch = &records[8];
+    let mut vendor = None;
+    for scenario in 0..=1 {
+        let launch = next(ready)?;
+        let cpu = verify_launch(&launch, scenario, plan)?;
+        if vendor
+            .replace(cpu.to_owned())
+            .is_some_and(|prior| prior != cpu)
+        {
+            return Err("Android CPU vendor changed across lifetimes".into());
+        }
+        // The kernel emits raw boundaries before the independent reply and
+        // retirement witnesses. Only lifetime 1 may return from ARCH_SET_FS.
+        let set_fs = next(boundary)?;
+        let terminal = if scenario == 0 {
+            set_fs
+        } else {
+            let getpid = next(boundary)?;
+            verify_call(&set_fs, &next(fs_reply)?, scenario, 1, plan, source)?;
+            getpid
+        };
+        verify_call(
+            &terminal,
+            &next(held)?,
+            scenario,
+            scenario + 1,
+            plan,
+            source,
+        )?;
+        verify_retirement(&next(passed)?, scenario)?;
+    }
+    if lines.next().is_some() {
+        return Err("unexpected output after Android linker retirement".into());
+    }
+    Ok(run_evidence {
+        stdout: None,
+        total_frames: required_number(&boot[4], events[4], "total_frames")?,
+        free_frames: required_number(&boot[4], events[4], "free_frames")?,
+        unavailable_frames: required_number(&boot[4], events[4], "unavailable_frames")?,
+    })
+}
+
+fn verify_launch<'a>(
+    launch: &'a structured_record,
+    scenario: u64,
+    plan: &[u64; plan_word_count],
+) -> Result<&'a str, String> {
     fields(
         launch,
         ready,
         &[
-            ("scenario", 0),
-            ("incarnation", 1),
+            ("scenario", scenario),
+            ("incarnation", scenario + 1),
             ("caller_task", 1),
             ("caller_generation", 1),
             ("veil_task", 3),
@@ -102,19 +144,36 @@ pub(super) fn verify(
     )?;
     require_string(launch, ready, "source_kind", "privileged_fw_cfg")?;
     require_string(launch, ready, "policy", "userspace")?;
-    if !["GenuineIntel", "AuthenticAMD", "HygonGenuine"]
-        .contains(&required_string(launch, ready, "cpu")?)
-    {
+    let cpu = required_string(launch, ready, "cpu")?;
+    if !["GenuineIntel", "AuthenticAMD", "HygonGenuine"].contains(&cpu) {
         return Err("unqualified Android linker CPU vendor".into());
     }
-    let call = &records[9];
+    Ok(cpu)
+}
+
+fn verify_call(
+    call: &structured_record,
+    evidence: &structured_record,
+    scenario: u64,
+    sequence: u64,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+) -> Result<(), String> {
+    // On a zero return, arch_prctl's cmpq $-0xfff,%rax sets CF, PF and AF.
+    // The next call loads only EAX. Even getpid's unused arguments survive.
+    let (number, syscall, r11, fs_base) = match sequence {
+        1 => (158, 0x600b_d455, 0x246, 0),
+        2 => (39, 0x600b_c015, 0x217, tcb),
+        _ => return Err("unexpected Android linker call".into()),
+    };
+    let committed = scenario == 1 && sequence == 1;
     fields(
         call,
         boundary,
         &[
-            ("scenario", 0),
-            ("sequence", 1),
-            ("number", 158),
+            ("scenario", scenario),
+            ("sequence", sequence),
+            ("number", number),
             ("arg0", arguments[0]),
             ("arg1", arguments[1]),
             ("arg2", arguments[2]),
@@ -125,34 +184,35 @@ pub(super) fn verify(
             ("syscall_instruction", syscall),
             ("stack_pointer", entry_rsp - 0x438),
             ("rcx", syscall + 2),
-            ("r11", 0x246),
-            ("fs_base", 0),
+            ("r11", r11),
+            ("fs_base", fs_base),
             ("result_bits", 0),
         ],
         &[
-            ("returned_to_caller", false),
+            ("returned_to_caller", committed),
             ("linux_exit_observed", false),
             ("syscall_bytes_verified", true),
         ],
         &[],
     )?;
     verify_boundary_hardware(call, plan, source)?;
-    let pending = &records[10];
-    fields(
-        pending,
-        held,
-        &[("scenario", 0), ("sequence", 1)],
-        &[("pending_preserved", true)],
-        &["request_hex", "frame_before_hex", "frame_after_hex"],
-    )?;
-    let request = invocation::new(1, 158, arguments).map_err(|_| "invalid Android request")?;
-    let expected: String = request
-        .encode()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    require_string(pending, held, "request_hex", &expected)?;
-    let frame = reply_frame(pending, "frame_before_hex")?;
+    let event = if committed {
+        verify_fs_reply(evidence)?;
+        fs_reply
+    } else {
+        fields(
+            evidence,
+            held,
+            &[("scenario", scenario), ("sequence", sequence)],
+            &[("pending_preserved", true)],
+            &["request_hex", "frame_before_hex", "frame_after_hex"],
+        )?;
+        held
+    };
+    let request =
+        invocation::new(sequence, number, arguments).map_err(|_| "invalid Android request")?;
+    require_string(evidence, event, "request_hex", &hex(request.encode()))?;
+    let mut frame = reply_frame(evidence, "frame_before_hex")?;
     verify_frame_boundary(&frame, call)?;
     // RBX, RBP and R12..R15 are not in the public syscall tuple. Verify
     // these separately so editing both frame copies cannot hide a change.
@@ -165,19 +225,89 @@ pub(super) fn verify(
         0,
         arguments[1],
         entry_rsp + 0x20,
-    ] || frame != reply_frame(pending, "frame_after_hex")?
-    {
-        return Err("Android caller frame changed while held".into());
+    ] {
+        return Err("Android saved registers differ from linker startup".into());
     }
+    if committed {
+        frame[0] = 0;
+    }
+    if frame != reply_frame(evidence, "frame_after_hex")? {
+        return Err(format!(
+            "{event} changed the caller frame outside the permitted result"
+        ));
+    }
+    Ok(())
+}
+
+fn hex(bytes: impl IntoIterator<Item = u8>) -> String {
+    bytes
+        .into_iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn verify_fs_reply(reply: &structured_record) -> Result<(), String> {
     fields(
-        &records[11],
+        reply,
+        fs_reply,
+        &[
+            ("scenario", 1),
+            ("sequence", 1),
+            ("stage_token", 1),
+            ("result_bits", 0),
+            ("fs_before", 0),
+            ("fs_after", tcb),
+            ("retired_fs", tcb),
+            ("rejected_base", 0x4000_0000),
+            ("stage_attempts", 2),
+            ("stage_rejections", 1),
+            ("rejected_token", 2),
+            ("completion_rejections", 1),
+            ("zero_task_entries", 0b110), // Peer and Veil both entered with FS zero.
+            ("read_sequence", 1),
+            ("read_address", tcb),
+            ("read_bytes", 72),
+        ],
+        &[
+            ("readback_verified", true),
+            ("copy_cleared", true),
+            ("witness_revalidated", true),
+            ("refusals_preserved", true),
+            ("stage_cleared", true),
+        ],
+        &[
+            "request_hex",
+            "frame_before_hex",
+            "frame_after_hex",
+            "correlation_hex",
+            "next_correlation_hex",
+            "stack_hex",
+        ],
+    )?;
+    let words = |field, values: &[u64]| {
+        let expected = hex(values.iter().flat_map(|word| word.to_le_bytes()));
+        require_string(reply, fs_reply, field, &expected)
+    };
+    // Scheduler generation 2 starts with a fresh pair of handoff tickets.
+    words("correlation_hex", &[2, 0, 1, 2])?;
+    words("next_correlation_hex", &[2, 0, 3, 4])?;
+    // Bionic stores self, main_thread and zero_dtv at offsets 0, 8 and 64.
+    words(
+        "stack_hex",
+        &[tcb, 0x6019_d088, 0, 0, 0, 0, 0, 0, 0x6001_5058],
+    )
+}
+
+fn verify_retirement(record: &structured_record, scenario: u64) -> Result<(), String> {
+    fields(
+        record,
         passed,
         &[
-            ("scenario", 0),
-            ("raw_calls", 1),
-            ("caller_returns", 0),
-            ("native_calls", 5),
-            ("last_committed_sequence", 0),
+            ("scenario", scenario),
+            ("raw_calls", scenario + 1),
+            ("caller_returns", scenario),
+            ("native_calls", if scenario == 0 { 5 } else { 11 }),
+            ("last_committed_sequence", scenario),
             ("retired_tasks", 3),
             ("data_pages", 980),
             ("table_frames", 28),
@@ -192,13 +322,7 @@ pub(super) fn verify(
             ("resources_restored", true),
         ],
         &[],
-    )?;
-    Ok(run_evidence {
-        stdout: None,
-        total_frames: required_number(&records[4], events[4], "total_frames")?,
-        free_frames: required_number(&records[4], events[4], "free_frames")?,
-        unavailable_frames: required_number(&records[4], events[4], "unavailable_frames")?,
-    })
+    )
 }
 
 #[cfg(test)]
@@ -206,106 +330,107 @@ mod tests {
     use super::super::tests::{fixture as linux_fixture, frame_hex};
     use super::*;
 
-    fn fixture() -> (String, [u64; plan_word_count], Vec<u8>) {
-        // A synthetic, uniquely initialized SYSCALL site keeps the oracle
-        // test independent of both the Android SDK and retained artifacts.
-        let source = vec![0x0f, 0x05, 0x90];
-        let hash = linux_loader_entry_artifact::fnv64(&source);
-        let mut plan = [0; plan_word_count];
-        plan[2..6].copy_from_slice(&[3, hash, 0x6004_4000, entry_rsp]);
-        plan[12..16].copy_from_slice(&[0x4000_4600, 0x4000_0040, 0x6000_0000, 0x4000_d000]);
-        plan[43..46].copy_from_slice(&[syscall, 0, 3]);
-        plan[72..74].copy_from_slice(&[syscall, syscall + 3]);
-        let boot = linux_fixture()
-            .0
-            .lines()
-            .take(8)
-            .collect::<Vec<_>>()
-            .join("\n");
-        let frame = frame_hex(&[
-            158,
-            entry_rsp - 0x60,
-            syscall + 2,
+    fn witness(seq: u64, number: u64, ip: u64, flags: u64, after: u64) -> String {
+        // Encode a separate wire fixture, independent of invocation::encode.
+        let request = hex([
+            0x0050_0001_5256_4e41,
+            seq,
+            number,
+            0x1002,
+            0x7fff_0000_fe28,
             0,
-            entry_rsp - 0x410,
-            arguments[1],
+            0,
+            0,
+            0,
+            0,
+        ]
+        .into_iter()
+        .flat_map(u64::to_le_bytes));
+        let mut frame = [
+            number,
+            0x7fff_0000_fea0,
+            ip,
+            0,
+            0x7fff_0000_faf0,
+            0x7fff_0000_fe28,
             0x1002,
             0,
             0,
             0,
-            0x246,
+            flags,
             0,
             0,
-            arguments[1],
-            entry_rsp + 0x20,
+            0x7fff_0000_fe28,
+            0x7fff_0000_ff20,
             0x100,
             0,
-            syscall + 2,
+            ip,
             0x33,
-            0x246,
-            entry_rsp - 0x438,
+            flags,
+            0x7fff_0000_fac8,
             0x2b,
-        ]);
-        let request: String = invocation::new(1, 158, arguments)
-            .unwrap()
-            .encode()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        let log = format!(
-            r#"{boot}
-{{"schema":1,"event":"{ready}","level":"info","scenario":0,"incarnation":1,"caller_task":1,"caller_generation":1,"veil_task":3,"veil_generation":1,"tasks":3,"regions":9,"user_pages":438,"source_bytes":3,"source_fnv64":{hash},"file_source_bytes":0,"file_source_fnv64":0,"file_source_pages":0,"initial_rip":{},"initial_rsp":{entry_rsp},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"GenuineIntel"}}
-{{"schema":1,"event":"{boundary}","level":"info","scenario":0,"sequence":1,"number":158,"arg0":4098,"arg1":{},"arg2":0,"arg3":0,"arg4":0,"arg5":0,"instruction_pointer":{},"syscall_instruction":{syscall},"stack_pointer":{},"rcx":{},"r11":582,"fs_base":0,"result_bits":0,"returned_to_caller":false,"linux_exit_observed":false,"syscall_bytes_verified":true}}
-{{"schema":1,"event":"{held}","level":"info","scenario":0,"sequence":1,"request_hex":"{request}","frame_before_hex":"{frame}","frame_after_hex":"{frame}","pending_preserved":true}}
-{{"schema":1,"event":"{passed}","level":"info","scenario":0,"raw_calls":1,"caller_returns":0,"native_calls":5,"last_committed_sequence":0,"retired_tasks":3,"data_pages":980,"table_frames":28,"leases":22,"peer_survived":true,"request_cleared":true,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true}}"#,
-            plan[4],
-            plan[12],
-            plan[13],
-            plan[14],
-            plan[15],
-            arguments[1],
-            syscall + 2,
-            entry_rsp - 0x438,
-            syscall + 2
-        );
-        (log, plan, source)
+        ];
+        let before = frame_hex(&frame);
+        frame[0] = after;
+        format!(
+            r#""request_hex":"{request}","frame_before_hex":"{before}","frame_after_hex":"{}""#,
+            frame_hex(&frame)
+        )
+    }
+
+    fn fixture() -> (String, [u64; plan_word_count], Vec<u8>) {
+        // Two disjoint initialized SYSCALL sites, no SDK dependency.
+        let source = vec![0x0f, 0x05, 0x90, 0x0f, 0x05, 0x90];
+        let hash = linux_loader_entry_artifact::fnv64(&source);
+        let mut plan = [0; plan_word_count];
+        plan[2..6].copy_from_slice(&[6, hash, 0x6004_4000, 0x7fff_0000_ff00]);
+        plan[12..16].copy_from_slice(&[0x4000_4600, 0x4000_0040, 0x6000_0000, 0x4000_d000]);
+        plan[43..49].copy_from_slice(&[0x600b_c015, 0, 3, 0x600b_d455, 3, 3]);
+        plan[72..74].copy_from_slice(&[0x600b_c015, 0x600b_d458]);
+        let mut lines = linux_fixture()
+            .0
+            .lines()
+            .take(8)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        for (scenario, incarnation, calls) in [(0, 1, 5), (1, 2, 11)] {
+            lines.push(format!(
+                r#"{{"schema":1,"event":"{ready}","level":"info","scenario":{scenario},"incarnation":{incarnation},"caller_task":1,"caller_generation":1,"veil_task":3,"veil_generation":1,"tasks":3,"regions":9,"user_pages":438,"source_bytes":6,"source_fnv64":{hash},"file_source_bytes":0,"file_source_fnv64":0,"file_source_pages":0,"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"GenuineIntel"}}"#,
+                plan[4], plan[5], plan[12], plan[13], plan[14], plan[15],
+            ));
+            lines.push(format!(
+                r#"{{"schema":1,"event":"{boundary}","level":"info","scenario":{scenario},"sequence":1,"number":158,"arg0":4098,"arg1":140733193453096,"arg2":0,"arg3":0,"arg4":0,"arg5":0,"instruction_pointer":1611387991,"syscall_instruction":1611387989,"stack_pointer":140733193452232,"rcx":1611387991,"r11":582,"fs_base":0,"result_bits":0,"returned_to_caller":{},"linux_exit_observed":false,"syscall_bytes_verified":true}}"#,
+                scenario == 1,
+            ));
+            let pending = if scenario == 0 {
+                witness(1, 158, 0x600b_d457, 0x246, 158)
+            } else {
+                lines.push(format!(
+                    r#"{{"schema":1,"event":"{boundary}","level":"info","scenario":1,"sequence":2,"number":39,"arg0":4098,"arg1":140733193453096,"arg2":0,"arg3":0,"arg4":0,"arg5":0,"instruction_pointer":{},"syscall_instruction":{},"stack_pointer":140733193452232,"rcx":{},"r11":535,"fs_base":140733193453096,"result_bits":0,"returned_to_caller":false,"linux_exit_observed":false,"syscall_bytes_verified":true}}"#,
+                    0x600b_c017, 0x600b_c015, 0x600b_c017,
+                ));
+                lines.push(format!(
+                    r#"{{"schema":1,"event":"{fs_reply}","level":"info","scenario":1,"sequence":1,"stage_token":1,"result_bits":0,"fs_before":0,"fs_after":140733193453096,"retired_fs":140733193453096,"rejected_base":1073741824,"stage_attempts":2,"stage_rejections":1,"rejected_token":2,"completion_rejections":1,"zero_task_entries":6,{},"correlation_hex":"0200000000000000000000000000000001000000000000000200000000000000","next_correlation_hex":"0200000000000000000000000000000003000000000000000400000000000000","read_sequence":1,"read_address":140733193453096,"read_bytes":72,"readback_verified":true,"copy_cleared":true,"stack_hex":"28fe0000ff7f000088d0196000000000{}5850016000000000","witness_revalidated":true,"refusals_preserved":true,"stage_cleared":true}}"#,
+                    witness(1, 158, 0x600b_d457, 0x246, 0), "00".repeat(48),
+                ));
+                witness(2, 39, 0x600b_c017, 0x217, 39)
+            };
+            lines.push(format!(
+                r#"{{"schema":1,"event":"{held}","level":"info","scenario":{scenario},"sequence":{incarnation},{pending},"pending_preserved":true}}"#,
+            ));
+            lines.push(format!(
+                r#"{{"schema":1,"event":"{passed}","level":"info","scenario":{scenario},"raw_calls":{incarnation},"caller_returns":{scenario},"native_calls":{calls},"last_committed_sequence":{scenario},"retired_tasks":3,"data_pages":980,"table_frames":28,"leases":22,"peer_survived":true,"request_cleared":true,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true}}"#,
+            ));
+        }
+        (lines.join("\n"), plan, source)
     }
 
     #[test]
-    fn only_one_unchanged_call_and_complete_retirement_are_admissible() {
+    fn both_lifetimes_must_retire_in_order_with_no_extra_reply() {
         let (log, plan, source) = fixture();
         verify(&log, &plan, &source).unwrap();
-        for (old, new) in [
-            ("android_linker_test.ready", "linux_loader_entry_test.ready"),
-            (r#""veil_task":3"#, r#""veil_task":1"#),
-            (r#""file_source_pages":0"#, r#""file_source_pages":1"#),
-            (r#""arg0":4098"#, r#""arg0":4099"#),
-            (r#""arg4":0"#, r#""arg4":1"#),
-            (r#""number":158"#, r#""number":39"#),
-            (r#""fs_base":0"#, r#""fs_base":1"#),
-            (
-                r#""returned_to_caller":false"#,
-                r#""returned_to_caller":true"#,
-            ),
-            (
-                r#""last_committed_sequence":0"#,
-                r#""last_committed_sequence":1"#,
-            ),
-            (r#""leases":22"#, r#""leases":23"#),
-            (
-                r#""resources_restored":true"#,
-                r#""resources_restored":false"#,
-            ),
-            (r#""cpu_restored":true"#, r#""cpu_restored":true,"extra":0"#),
-            ("a0fe0000ff7f0000", "b0fe0000ff7f0000"),
-        ] {
-            assert!(log.contains(old));
-            assert!(
-                verify(&log.replace(old, new), &plan, &source).is_err(),
-                "{old}"
-            );
-        }
         let lines = log.lines().collect::<Vec<_>>();
+        assert!(verify(&lines[..12].join("\n"), &plan, &source).is_err());
         for index in 0..lines.len() {
             let mut changed = lines.clone();
             changed.remove(index);
@@ -313,33 +438,98 @@ mod tests {
             changed.insert(index, lines[index]);
             changed.insert(index, lines[index]);
             assert!(verify(&changed.join("\n"), &plan, &source).is_err());
+            if index > 0 {
+                let mut changed = lines.clone();
+                changed.swap(index - 1, index);
+                assert!(verify(&changed.join("\n"), &plan, &source).is_err());
+            }
         }
         assert!(verify(&" ".repeat(android_transcript_limit + 1), &plan, &source).is_err());
+        assert!(verify(&format!("{log}\n{}", lines[15]), &plan, &source).is_err());
     }
 
     #[test]
-    fn request_registers_and_executable_site_are_independently_bound() {
-        let (log, mut plan, mut source) = fixture();
-        for (field, bytes) in [
-            ("request_hex", 80),
-            ("frame_before_hex", 176),
-            ("frame_after_hex", 176),
-        ] {
-            let prefix = format!(r#""{field}":""#);
-            let start = log.find(&prefix).unwrap() + prefix.len();
-            for index in (start..start + 2 * bytes).step_by(2) {
-                let mut changed = log.clone().into_bytes();
-                changed[index] = if changed[index] == b'0' { b'1' } else { b'0' };
-                assert!(
-                    verify(std::str::from_utf8(&changed).unwrap(), &plan, &source).is_err(),
-                    "{field} at {index}"
+    fn calls_tickets_peer_isolation_and_cleanup_are_bound_to_their_lifetime() {
+        let (log, plan, source) = fixture();
+        let lines = log.lines().collect::<Vec<_>>();
+        let rejects = |index: usize, old: &str, new: &str| {
+            let mut variant = lines.clone();
+            let changed = variant[index].replace(old, new);
+            assert_ne!(changed, variant[index], "fixture needs {old}");
+            variant[index] = &changed;
+            assert!(
+                verify(&variant.join("\n"), &plan, &source).is_err(),
+                "{index} {old}"
+            );
+        };
+        // Change one scalar on just one lifetime, including all rejection,
+        // isolation and teardown evidence. Test packet bytes separately.
+        for (index, line) in lines.iter().enumerate().skip(8) {
+            for (key, value) in json_parser::new(line).parse_record().unwrap() {
+                let (old, new) = match value {
+                    json_scalar::number(n) => {
+                        let changed = n.parse::<u64>().unwrap() ^ 1;
+                        (n, changed.to_string())
+                    }
+                    json_scalar::boolean(b) => (b.to_string(), (!b).to_string()),
+                    json_scalar::string(_) if key.ends_with("_hex") => continue,
+                    json_scalar::string(s) => (format!(r#""{s}""#), r#""other""#.into()),
+                    json_scalar::null => panic!("unexpected null in {key}"),
+                };
+                rejects(
+                    index,
+                    &format!(r#""{key}":{old}"#),
+                    &format!(r#""{key}":{new}"#),
                 );
             }
+            rejects(index, r#""schema":1"#, r#""schema":1,"extra":0"#);
         }
-        let prior = plan[3].to_string();
-        source[1] = 0x90;
-        plan[3] = linux_loader_entry_artifact::fnv64(&source);
-        let changed = log.replace(&prior, &plan[3].to_string());
-        assert!(verify(&changed, &plan, &source).is_err());
+        // A different qualified CPU, stale ticket, no-op commit and matching
+        // changes to both nonvolatile frame copies must also be caught.
+        rejects(12, "GenuineIntel", "AuthenticAMD");
+        rejects(15, r#""rejected_token":2"#, r#""rejected_token":1"#);
+        rejects(15, r#""frame_after_hex":"00"#, r#""frame_after_hex":"9e"#);
+        for index in [10, 15, 16] {
+            rejects(index, "a0fe0000ff7f0000", "b0fe0000ff7f0000");
+        }
+    }
+
+    #[test]
+    fn each_byte_of_requests_frames_correlations_and_tcb_is_checked() {
+        let (log, plan, source) = fixture();
+        for (field, bytes, count) in [
+            ("request_hex", 80, 3),
+            ("frame_before_hex", 176, 3),
+            ("frame_after_hex", 176, 3),
+            ("correlation_hex", 32, 1),
+            ("next_correlation_hex", 32, 1),
+            ("stack_hex", 72, 1),
+        ] {
+            let prefix = format!(r#""{field}":""#);
+            assert_eq!(log.matches(&prefix).count(), count);
+            for (offset, _) in log.match_indices(&prefix) {
+                let start = offset + prefix.len();
+                for index in (start..start + 2 * bytes).step_by(2) {
+                    let mut changed = log.clone().into_bytes();
+                    changed[index] = if changed[index] == b'0' { b'1' } else { b'0' };
+                    assert!(
+                        verify(std::str::from_utf8(&changed).unwrap(), &plan, &source).is_err(),
+                        "{field} at {index}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn both_syscall_sites_require_real_initialized_instructions() {
+        for offset in [1, 4] {
+            let (log, mut plan, mut source) = fixture();
+            let prior = plan[3].to_string();
+            source[offset] = 0x90;
+            plan[3] = linux_loader_entry_artifact::fnv64(&source);
+            let changed = log.replace(&prior, &plan[3].to_string());
+            assert!(verify(&changed, &plan, &source).is_err());
+        }
     }
 }
