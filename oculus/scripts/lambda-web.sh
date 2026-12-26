@@ -13,7 +13,7 @@ web=${NILWEB_SRC:-../../exec-nil-framework-web/src}
 provider=${NILWEBVIEW_PROVIDER:-"$(realpath "$sdk")/libnilwebview.so"}
 case "$provider" in /*) ;; *) echo "Expected an absolute NILWEBVIEW_PROVIDER" >&2; exit 2 ;; esac
 for path in "$provider" "$sdk/nilcompiler" "$sdk/nilassembler" "$sdk/nillinker" \
-        "$webview/nilwebview/package.matrix" "$web/nilweb/template/render.matrix" \
+        "$webview/nilwebview/mount.matrix" "$web/nilweb/template/render.matrix" \
         "$kit/code/anomalous.html/open.ny" \
         "$antimatter/scripts/serve.sh" "${ANTIMATTER_RENDERER_DIR:-"$antimatter/dist"}/index.html"; do
     if [ ! -f "$path" ]; then echo "Missing $path. See oculus/README.md" >&2; exit 1; fi
@@ -87,6 +87,7 @@ run_smoke() {
     cat "$scratch/result"
     [ "$status" -eq 0 ] || return "$status"
     grep -Fxq 'Lambda mounted and the same-origin bridge replied' "$scratch/result"
+    grep -Fxq 'Lambda resized in its native slot and retained the same document' "$scratch/result"
 }
 if [ "$mode" = smoke ]; then
     run_smoke "$sdk/nilinterpreter" --no-ai "$scratch/view.nil" -- "$provider" "$port" smoke
