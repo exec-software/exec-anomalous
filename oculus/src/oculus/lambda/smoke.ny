@@ -7,9 +7,12 @@ import lambda.lattice.document
 import lambda.lattice.operation
 import lambda.host.permission
 import lambda.surface.desktop
+import lambda.surface.reactor
+import lambda.surface.launcher
 import oculus.window.geometry
 import oculus.compositor.clipping
 import oculus.compositor.damage
+import oculus.lattice.cell
 import oculus.lattice.resolve
 import oculus.lattice.painting
 import oculus.lambda.core
@@ -187,6 +190,113 @@ fn check_cancel() -> i32
         and damage_covers(instrument_damage(preview, back), area))
 end fn
 
+fn check_search() -> i32
+    let (desk, names) = new_desktop()
+    let ui = new_launcher(desk)
+    let bounds = rectangle_at(17, 9, 1280, 800)
+    let away = point { x: -1, y: -1 }
+    let blank = describe_instruments(desk, names, ui, bounds, away, 30, 0, false)
+    let opened = instrument_input(desk, names, blank, desk_press, 657, 41)
+    let shelf = describe_instruments(opened.desk, opened.names, ui, bounds, away, 30, 0, false)
+    let mut errors = expect("the Reactor opens over the same Core with both shipped packages",
+        shows(blank, "Reactor") and not blank.menu.visible and shelf.menu.visible
+        and shows(shelf, "Time") and shows(shelf, "Workspace") and opened.desk.page.revision == 0
+        and damage_covers(instrument_damage(blank, shelf), bounds))
+    let stale = instrument_input(desk, names, blank, desk_press, 1194, 41)
+    let typed = reactor_action(desk, names, shelf, reactor_type, 99)
+    let c = describe_instruments(typed.desk, typed.names, ui, bounds, away, 30, 0, false)
+    let ignored = reactor_action(desk, names, shelf, reactor_enter, 0)
+    let typed_again = reactor_action(desk, names, c, reactor_type, 97)
+    let ca = describe_instruments(typed_again.desk, typed_again.names, ui, bounds, away, 30, 0, false)
+    errors = errors + expect("search owns input and stale rows cannot activate at the same page revision",
+        not stale.quit and ignored.desk.page.revision == 0 and shelf.menu.query == ""
+        and c.menu.query == "c" and shows(ca, "ca") and shows(ca, "Calendar")
+        and reactor_row(ca.menu, 0) == desk_calendar and damage_covers(instrument_damage(c, ca), bounds))
+    let placed = reactor_action(desk, names, ca, reactor_enter, 0)
+    let jan = describe_instruments(placed.desk, placed.names, ui, bounds, away, 30, 0, false)
+    errors = errors + expect("Enter places the selected Calendar through two permitted operations",
+        not jan.menu.visible and shows(jan, "January") and shows(jan, "1970")
+        and card_count(placed.desk.page) == 1 and edge(jan.kinds, 0) == desk_calendar
+        and ledger_permitted(placed.desk.policy) == 2 and check(placed.desk.page))
+    if errors != 0 then return errors end if
+    let feb = describe_instruments(placed.desk, placed.names, ui, bounds, away, 31, 0, false)
+    let next = describe_instruments(placed.desk, placed.names, ui, bounds, away, 31, 1, false)
+    let missing = describe_core(placed.desk, placed.names, bounds, away, 0, false)
+    let calendar = feb.core.places[0].area
+    let dirty = instrument_damage(jan, feb)
+    errors = errors + expect("a UTC day change repaints Calendar and a seconds-only tick leaves it alone",
+        shows(jan, "January") and shows(feb, "February") and shows(missing, "Date unavailable")
+        and damage_covers(dirty, calendar) and damaged_area(dirty) == calendar.width * calendar.height
+        and instrument_damage(feb, next).count == 0)
+    let reopened = reactor_action(placed.desk, placed.names, feb, reactor_open, 0)
+    let modal = describe_instruments(reopened.desk, reopened.names, ui, bounds, away, 31, 0, false)
+    let closed = instrument_input(reopened.desk, reopened.names, modal, desk_press, 1194, 41)
+    errors = errors + expect("dismissing the Reactor over Quit never activates the covered control",
+        not closed.quit and not ui.menu.visible and closed.desk.page.revision == 2)
+    return errors
+end fn
+
+fn check_package() -> i32
+    let (desk, names) = new_desktop()
+    let ui = new_launcher(desk)
+    let bounds = rectangle_at(17, 9, 1280, 800)
+    let row = point { x: 465, y: 309 }
+    let drop = point { x: 785, y: 553 }
+    let blank = describe_instruments(desk, names, ui, bounds, row, 30, 0, false)
+    let opened = reactor_action(desk, names, blank, reactor_open, 0)
+    let shelf = describe_instruments(opened.desk, opened.names, ui, bounds, row, 30, 0, false)
+    let press = instrument_input(desk, names, shelf, desk_press, row.x, row.y)
+    let held = describe_instruments(press.desk, press.names, ui, bounds, row, 30, 0, false)
+    let moved = instrument_input(press.desk, press.names, held, desk_move, drop.x, drop.y)
+    let preview = describe_instruments(moved.desk, moved.names, ui, bounds, drop, 30, 0, false)
+    let later = describe_instruments(moved.desk, moved.names, ui, bounds, point { x: 800, y: 560 }, 30, 0, false)
+    let mut errors = expect("dragging Time previews both pieces without editing the page",
+        preview.dragging and shows(preview, "Clock") and shows(preview, "Calendar")
+        and card_count(moved.desk.page) == 0 and ledger_length(moved.desk.policy) == 0
+        and damage_covers(instrument_damage(held, preview), bounds)
+        and damage_covers(instrument_damage(preview, later), bounds)
+        and instrument_damage(preview, preview).count == 0)
+    let placed = instrument_input(moved.desk, moved.names, preview, desk_release, drop.x, drop.y)
+    let done = describe_instruments(placed.desk, placed.names, ui, bounds, drop, 30, 0, false)
+    let replay = instrument_input(placed.desk, placed.names, preview, desk_release, drop.x, drop.y)
+    errors = errors + expect("one package drop places both instruments in order exactly once",
+        not done.menu.visible and not done.dragging and card_count(placed.desk.page) == 2
+        and replay.desk.page.revision == 4 and ledger_permitted(placed.desk.policy) == 4
+        and edge(done.kinds, 0) == desk_clock and edge(done.kinds, 1) == desk_calendar
+        and value_at(placed.desk.page.card_x, 0) == 230 and value_at(placed.desk.page.card_x, 1) == 590
+        and check(placed.desk.page) and damage_covers(instrument_damage(preview, done), bounds))
+    return errors
+end fn
+
+fn check_capacity() -> i32
+    let (blank, initial) = new_desktop()
+    let mut desk = blank
+    let mut names = initial
+    let mut slot = 0
+    while slot < cell_capacity - 1
+        let (placed, table) = desktop_input(desk, names, desk_stats, 0, 0)
+        desk = placed
+        names = table
+        slot = slot + 1
+    end while
+    let ui = new_launcher(desk)
+    let bounds = rectangle_at(17, 9, 1280, 800)
+    let away = point { x: -1, y: -1 }
+    let before = describe_instruments(desk, names, ui, bounds, away, 0, 0, false)
+    let opened = reactor_action(desk, names, before, reactor_open, 0)
+    let shelf = describe_instruments(opened.desk, opened.names, ui, bounds, away, 0, 0, false)
+    let detail = reactor_action(desk, names, shelf, reactor_choose, 1)
+    let picker = describe_instruments(detail.desk, detail.names, ui, bounds, away, 0, 0, false)
+    let original_names = vec_length(names)
+    let refused = reactor_action(desk, names, picker, reactor_choose, 2)
+    let after = project_core(refused.desk, bounds)
+    return expect("one remaining slot refuses the whole Workspace pair and retains the decision ledger",
+        picker.menu.detail == reactor_workspace and refused.desk.reason != "" and after.refusal == ""
+        and card_count(refused.desk.page) == slot and after.revision == before.core.revision
+        and vec_length(refused.names) == original_names
+        and ledger_length(refused.desk.policy) == ledger_length(desk.policy) + 4)
+end fn
+
 fn main() -> i32
     let (desk, initial) = new_desktop()
     let bounds = rectangle_at(17, 9, 1365, 769)
@@ -254,7 +364,8 @@ fn main() -> i32
         damaged_area(core_damage(final_frame, other)) == 1024 * 768)
     let invalid = project_core(grown, empty_rectangle())
     errors = errors + expect("empty outputs refuse input", invalid.refusal != "" and core_card_at(invalid, 0, 0) == -1)
-    errors = errors + check_instruments() + check_cancel()
+    errors = errors + check_instruments() + check_cancel() + check_search() + check_package()
+    errors = errors + check_capacity()
     if errors != 0 then return 1 end if
     println("oculus lambda smoke passed")
     return 0

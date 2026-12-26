@@ -247,8 +247,9 @@ move-smoke: build/move-smoke.nil
 LAMBDA_DIR ?= ../../exec-lambda
 NIL_SDK ?= ../.runtime/oculus-host
 lambda_sources := $(addprefix $(LAMBDA_DIR)/src/,lattice/document.ny lattice/operation.ny \
-    host/permission.ny host/surface.ny surface/layout.ny surface/scene.ny surface/chrome.ny \
-    surface/desktop.ny surface/instruments.ny) \
+    host/permission.ny host/surface.ny host/catalogue.ny \
+    surface/layout.ny surface/scene.ny surface/chrome.ny surface/desktop.ny \
+    surface/calendar.ny surface/instruments.ny surface/reactor.ny surface/launcher.ny surface/reactor_view.ny) \
     src/oculus/lambda/core.ny src/oculus/lambda/instruments.ny src/oculus/lambda/smoke.ny
 
 .PHONY: lambda-smoke
