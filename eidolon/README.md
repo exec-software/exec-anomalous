@@ -1,10 +1,10 @@
 # Eidolon
 
-Eidolon is an experimental lossless framebuffer-trace codec for Anomalous. It
-is a real workload for bringing Ny to production readiness: exact byte layout,
-checked arithmetic, bitwise CRC32C, tile prediction, temporal state, file I/O,
-pointers, native compilation, and eventually constrained SIMD assembly all
-have observable correctness criteria here.
+Eidolon records a sequence of framebuffer images as a lossless trace.
+Use it to compare guest output frame by frame or check that the Python
+and Ny codecs recover identical pixels. The draft format exercises byte
+layout, checked arithmetic, CRC32C, tile prediction, temporal state, file
+I/O, pointers and native compilation.
 
 The dependency-free Python implementation remains the independent reference
 oracle. Ny now implements the complete bounded draft-1 data path:
@@ -13,11 +13,10 @@ oracle. Ny now implements the complete bounded draft-1 data path:
 acceptance-limit authority, and `src/cli.ny` connects bounded regular-file
 reads and atomic output to real process arguments. The sources compile without
 `--no-typecheck`. One oracle corpus validates the complete CLI through textual
-and binary NIL under `nyinterpreter`, LLVM JIT, LLVM AOT, and a standalone
-textual-NIL-to-`nyassembler`-to-`nylinker` executable.
+and binary NIL, LLVM JIT, LLVM AOT and a native executable assembled
+from textual NIL.
 
-This is a complete bounded portable milestone, not yet the final product
-codec. The implementation still uses checked `i32` values as logical octets
+The current implementation uses checked `i32` values as logical octets
 inside the codec, with exact `array<u8>` conversion at file boundaries. The
 shared profile caps each frame, payload, container, and total decoded output at
 1 MiB. Public codec entry points have guarded early preflights for impossible
@@ -25,10 +24,10 @@ geometry, payload capacity, and minimum tile-header claims, and the public PPM
 parser rejects an oversized input extent before scanning its octets. Source
 order places those guards before later pointer scans and explicit result
 allocation. One-element low-allocation inputs exercise the guarded status
-paths; these tests are not allocator telemetry. The experimental API removes the former
+paths. These tests do not measure allocations. The experimental API removes the former
 public `format::max_*` constants and centralizes their values in `limits.ny`;
 the callable `format::maximum_*()` accessors remain. These are logical-byte
-acceptance limits, not RSS limits: generic VM values and transient arrays make
+acceptance limits. Generic VM values and transient arrays make
 current memory use much larger. The profile still accepts one 640-by-480 RGB8
 frame with default tiles. Strict P6 parsing
 uses the exact raster length to distinguish a CR separator followed by a
@@ -43,134 +42,124 @@ Threshold or the kernel, and no current Anomalous boot path parses the format.
 
 ## Runtime compatibility
 
-The commands below retain a historical SDK contract. See
-[optional runtime requirements](../docs/optional-runtime.md) before running them.
-Compatibility with the current public NIL framework is not qualified. The
-language sources are preserved for research and porting; no SDK is bundled.
+The Python codec runs with the standard library alone. Djinn prefers an
+installed NIL SDK for the Ny implementation and also recognizes older Ny
+tool names. See [shared runtime selection](#shared-ny-runtime).
 
 ## Try the reference codec
 
-QEMU's monitor can produce binary P6 PPM screenshots with `screendump`. Given a
-sequence of equally sized screenshots:
+Run `./setup.sh` once in the Anomalous root, then run these commands from
+that directory on x86-64 Linux with Python 3.11 or newer. The example
+creates two small P6 PPM frames and checks the decoded bytes. Djinn runs
+the codec in `eidolon/`, so the example passes absolute file paths.
 
 ```sh
-cd eidolon
-make test-reference
-python3 -m reference.cli encode trace.eidolon frame-000.ppm frame-001.ppm
-python3 -m reference.cli inspect trace.eidolon
-python3 -m reference.cli decode trace.eidolon decoded-frames
-cmp frame-000.ppm decoded-frames/frame-000000.ppm
+./djinn run -- eidolon-test-reference
+frames=$(mktemp -d)
+printf 'P6\n2 1\n255\n\377\000\000\000\377\000' > "$frames/first.ppm"
+printf 'P6\n2 1\n255\n\377\000\000\000\000\377' > "$frames/second.ppm"
+./djinn run -- eidolon-encode "$frames/trace.eidolon" "$frames/first.ppm" "$frames/second.ppm"
+./djinn run -- eidolon-inspect "$frames/trace.eidolon"
+./djinn run -- eidolon-decode "$frames/trace.eidolon" "$frames/decoded"
+cmp "$frames/first.ppm" "$frames/decoded/frame-000000.ppm"
+cmp "$frames/second.ppm" "$frames/decoded/frame-000001.ppm"
 ```
 
-Encoding is deterministic for identical pixels, geometry, timing, tile size,
-and keyframe interval. Decoding checks every header, length, mode, CRC, resource
-budget, frame index, and trailing byte before returning a trace. See the
-[draft format](../specs/formats/codecs/framebuffer-trace/eidolon/format-draft-1.md) and
-[security and privacy contract](../specs/formats/codecs/framebuffer-trace/eidolon/security-and-privacy.md).
+The inspector reports two frames. Both `cmp` commands should exit silently.
+Use a fresh destination for each decode. To try your own captures, use
+equally sized P6 images that fit the total decoded-byte limit. A single
+1024 × 768 RGB frame already exceeds the 1 MiB profile.
 
-Refresh the project SDK before running the Ny or complete test suites, then
-exercise the Ny oracle comparison as well:
+You can also use `python3 -m eidolon.reference.cli` from the repository
+root with the same `encode`, `inspect` and `decode` arguments. Encoding
+is deterministic for identical pixels, geometry, timing, tile size and
+keyframe interval. Decoding checks every header, length, mode, CRC,
+resource budget, frame index and trailing byte. See the
+[draft format](../specs/formats/codecs/framebuffer-trace/eidolon/format-draft-1.md)
+and [security and privacy contract](../specs/formats/codecs/framebuffer-trace/eidolon/security-and-privacy.md).
+
+## Check the Ny implementation
+
+Select a complete, LLVM-enabled SDK. For the shared installation in this
+checkout, use `export NY_RUNTIME_DIR="$PWD/runtime"`. For an external SDK,
+run the following commands.
 
 ```sh
-make sdk
-make check-ny
-make check-ny-native
-make test
+export NY_RUNTIME_DIR=/absolute/path/to/sdk
+./djinn run -- eidolon-check-ny
+./djinn run -- eidolon-check-ny-native
+./djinn run -- eidolon-test
 ```
 
-The current checkpoint passes `make test` **61/61**, `make check-ny` **26/26**,
-and `make check-ny-native` **6/6**. The harness invokes the SDK tools directly.
-It never uses Python to produce a result attributed to Ny; Python only computes
-independent expected bytes and checks the Ny transcript and artifacts. Native
-tests report skipped only when `nycompiler` explicitly identifies an
-LLVM-disabled build.
+The first command selects the Ny tests. The second focuses on JIT, AOT
+and the linked CLI. The last runs the entire suite, including the Python
+reference. `./djinn run -- eidolon-check` adds explicit Ny checks and
+validates Python and runtime-script syntax. Check for skipped tests
+before treating a run as evidence of LLVM support.
 
-Build both inspectable Ny CLI routes and invoke either artifact directly:
+The [September 2026 checkpoint](../specs/formats/codecs/framebuffer-trace/eidolon/ny-feature-ledger.md#complete-toolchain-and-cli-gate-passed-2026-09-13)
+recorded 61 full tests, 26 Ny tests and six native tests. During the Djinn
+migration, a development NIL SDK with LLVM enabled passed 65 full tests,
+including 35 reference and 30 Ny tests. The eight native checks are a
+subset of the suite. That SDK recorded a modified source tree based on
+`241eb762e106079f3ac362f879c7a86d737948af`. These results apply to that
+development build.
+
+### Run the Ny CLI
+
+Keep the same `frames` directory and SDK selection. This example uses
+the modern interpreter name. A legacy installation uses `nyinterpreter`.
 
 ```sh
-make ny-cli
-sdk/nyinterpreter --no-ai build/ny/eidolon-cli.text.nil -- \
-    encode trace.eidolon frame-000.ppm frame-001.ppm
-sdk/nyinterpreter --no-ai build/ny/eidolon-cli.binary.nil -- \
-    inspect trace.eidolon
-sdk/nyinterpreter --no-ai build/ny/eidolon-cli.binary.nil -- \
-    decode-frame trace.eidolon 1 frame-000001.ppm
+./djinn run -- eidolon-ny-cli
+"$NY_RUNTIME_DIR/nilinterpreter" --no-ai eidolon/build/ny/eidolon-cli.text.nil -- \
+    encode "$frames/ny.eidolon" "$frames/first.ppm" "$frames/second.ppm"
+"$NY_RUNTIME_DIR/nilinterpreter" --no-ai eidolon/build/ny/eidolon-cli.binary.nil -- \
+    inspect "$frames/ny.eidolon"
+"$NY_RUNTIME_DIR/nilinterpreter" --no-ai eidolon/build/ny/eidolon-cli.binary.nil -- \
+    decode-frame "$frames/ny.eidolon" 1 "$frames/ny-second.ppm"
+cmp "$frames/second.ppm" "$frames/ny-second.ppm"
 ```
 
-Build the standalone native CLI from inspectable textual NIL and invoke the
-resulting artifact directly:
+Build the native CLI and inspect the same trace.
 
 ```sh
-make ny-native-cli
-build/ny/eidolon inspect trace.eidolon
+./djinn run -- eidolon-ny-native-cli
+eidolon/build/ny/eidolon inspect "$frames/ny.eidolon"
 ```
 
-`make ny-native-cli` lowers `build/ny/eidolon-cli.text.nil` with
-`nyassembler`, then links the host object and SDK runtime with `nylinker`.
-Binary NIL v1 remains a valid `nyinterpreter` input, but it intentionally is not
-an assembler input for Eidolon: that format does not serialize the struct and
-enum schemas needed for safe native lowering. The assembler fails closed
-instead of inventing layouts. Textual NIL is the lossless standalone route.
+Djinn assembles `eidolon/build/ny/eidolon-cli.text.nil` with `nilassembler`
+and links the object and SDK runtime with `nillinker`. The interpreter
+also accepts binary NIL. The assembler uses the textual form because
+binary NIL v1 omits struct and enum schemas needed for native lowering.
 
 `encode` validates every input before atomically replacing one output
-container. `inspect` is read-only. `decode-frame` validates the complete trace
-before atomically publishing one requested canonical P6 file and refuses any
-pre-existing output entry. Selecting one output per invocation is intentional:
-Ny does not yet expose the directory transaction needed to promise all-or-none
-publication of many PPM files.
+container. `inspect` reads the trace without modifying it. `decode-frame`
+validates the complete trace before atomically publishing one canonical
+P6 file and refuses an existing output entry. The Ny CLI emits one file
+per invocation because the current API lacks a directory transaction
+for publishing an entire sequence at once.
 
 ## Shared Ny runtime
 
-Eidolon compiles and runs Ny through Anomalous's single, project-wide runtime at
-the repository root, `runtime/`. The same runtime is shared by every
-sub-project, including `oculus/`, so Matrix and Ny sources build against one
-compiler and one standard library.
+The [SDK selection guide](../docs/optional-runtime.md#choose-an-installed-sdk)
+lists the executable and library paths used by both Eidolon and standalone
+Oculus. The modern layout has `nilcompiler`, `nilinterpreter`, `nilassembler`
+and `nillinker` at the SDK root, with `nilstd/` and `nillib/`. Legacy
+installations use `nycompiler`, `nyinterpreter`, `nyassembler`, `nylinker`,
+`nystd/` and `nylib/`. The native CLI tests check the tool and runtime
+digests in `manifest.json`. Keep all paths in the same SDK generation.
 
-Select a compatible historical SDK source checkout explicitly:
-
-```sh
-NY_REPO_DIR=/path/to/compatible-sdk-source make sdk
-```
-
-`make sdk` runs `../scripts/refresh-ny-runtime.sh`. The builder stages an
-immutable generation under `.runtime/store/versions/`, activates it through the
-builder's managed symlink at `.runtime/sdk`, then copies the resolved generation
-into a real `runtime/` directory so no sub-project depends on a symlink into
-another checkout. `runtime/` and `.runtime/` are both ignored by Git.
-
-Historical validation used a marked development SDK. The refresh helper now
-requires explicit source selection and defaults to clean source. Its manifest
-records source identity, dirty state, and file digests; a development SDK is not
-a language release declaration.
-
-Override the checkout with
-`NY_REPO_DIR=/path/to/compatible-sdk-source make sdk`, and set
-`NY_RUN_TESTS=OFF` to skip the Ny test suite for a faster development rebuild.
-
-The activated runtime contract is exact:
-
-```text
-runtime/
-├── nycompiler
-├── nyinterpreter
-├── nyassembler
-├── nylinker
-├── nylsp
-├── nydebugger
-├── nyschema
-├── nyagent
-├── nylib/          compiled standard-library .nil modules
-├── nystd/          standard-library .ny source
-├── docs/           compiled HTML documentation
-├── manifest.json
-└── LICENSE
-```
-
-There is no `bin/` directory and no retired runtime compatibility alias. Runtime
-creation is strict: if any standard-library source fails checked compilation, no
-incomplete generation becomes active.
+To build a replacement for the repository's shared `runtime/`, follow
+[the refresh instructions](../docs/optional-runtime.md#refresh-the-shared-runtime).
+`./djinn run -- eidolon-sdk` runs the selected source checkout's builder
+and validator through [the refresh script](../scripts/refresh-ny-runtime.sh).
+Use `NY_RUNTIME_DIR` instead when testing a second installation alongside
+a pinned guest toolchain.
 
 ## Milestones
+
+These checkpoints describe the original Ny implementation and SDK.
 
 1. Keep the Python oracle and golden vector deterministic and hostile-input
    tested. **Active and checked.**
