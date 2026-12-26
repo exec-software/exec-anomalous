@@ -22,18 +22,24 @@ An architectural proposal should state:
 
 ## Development loop
 
+Run [Djinn](docs/djinn.md) from the repository root on x86-64 Linux with
+Git and Python 3.11 or newer. See the [build guide](docs/development-guide.md#build-and-boot)
+for the Rust toolchain and VM requirements. Start with `./djinn test` for
+host tests. Before the full check, provision the [pinned Linux inputs](readme.md#pinned-linux-regression-inputs)
+and a compatible [Oculus SDK](oculus/README.md#dependencies).
+
 ~~~sh
-make check
-make smoke
-make fault-smoke
-make circle-smoke
-make memory-smoke
-make interrupt-smoke
-make shell-smoke
-make normal-exclusion
+./djinn check
+./djinn run -- smoke
+./djinn run -- fault-smoke
+./djinn run -- circle-smoke
+./djinn run -- memory-smoke
+./djinn run -- interrupt-smoke
+./djinn run -- shell-smoke
+./djinn run -- normal-exclusion
 ~~~
 
-Boot changes should also be exercised with make virtualbox and include the
+Boot changes should also be exercised with `./djinn run -- virtualbox` and include the
 relevant COM1 event transcript in the pull request.
 
 Keep pull requests reviewable. Tests belong at component boundaries, and
@@ -51,8 +57,10 @@ Execute Software and community contributors are recognized in
 community section when submitting a contribution.
 
 Keep workstation paths, private service names, credentials, and unredacted
-runtime captures outside the repository. Scan the tracked/non-ignored tree,
-staged changes, and reachable Git history before publication:
+runtime captures outside the repository. Use `./djinn scan` before publication in a checkout
+with uninitialized submodules. It checks the working tree, staged changes,
+reachable Git history and the reviewed submodule pins. To keep detailed
+reports in a private directory, invoke the scanner directly.
 
 ```sh
 python3 tools/audit_secrets.py --scanner /path/to/gitleaks \

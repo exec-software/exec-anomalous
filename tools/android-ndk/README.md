@@ -1,15 +1,15 @@
 # Android x86-64 checks
 
 Use a Linux x86-64 host with the [Anomalous build prerequisites](../../readme.md),
-Python 3, GNU binutils and an [Android NDK](https://developer.android.com/ndk/guides/other_build_systems)
+Python 3.11 or newer, GNU binutils and an [Android NDK](https://developer.android.com/ndk/guides/other_build_systems)
 that ships the x86-64 API 35 compiler. Run from the repository root.
 The recorded build used NDK `30.0.16248370`. An ordinary Anomalous build
 needs no Android SDK.
 
 ```sh
 export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/30.0.16248370"
-make android-ndk-guest-smoke
-make android-ndk-inspect
+./djinn run -- android-ndk-guest-smoke
+./djinn run -- android-ndk-inspect
 ```
 
 ## What runs in Anomalous
@@ -47,7 +47,7 @@ runtime=/apex/com.android.runtime
 adb -s "$serial" pull "$runtime/bin/linker64" "$ANOMALOUS_ANDROID_RUNTIME/"
 adb -s "$serial" pull "$runtime/lib64/bionic/libc.so" "$ANOMALOUS_ANDROID_RUNTIME/"
 adb -s "$serial" pull "$runtime/lib64/bionic/libdl.so" "$ANOMALOUS_ANDROID_RUNTIME/"
-make android-ndk-inspect
+./djinn run -- android-ndk-inspect
 ```
 
 The four ELF files share one 512 MiB input budget. The test independently
@@ -90,14 +90,14 @@ the build. The test never searches the host for a replacement.
 
 ```sh
 export ANOMALOUS_ANDROID_PROGRAM="$work/anomalous-hello"
-make android-linker-smoke
+./djinn run -- android-linker-smoke
 cargo xtask verify-android-linker-transcript build/qemu_android_linker_96M.log
 cargo xtask verify-android-linker-transcript build/qemu_android_linker_320M.log
 ```
 
 The smoke target inspects the normal image, builds the dedicated image
 and supplies `build/android-linker/source.bin` through QEMU's `fw_cfg`.
-Use `make android-linker-image` to build just the image and its inputs.
+Use `./djinn run -- android-linker-image` to build just the image and its inputs.
 The disk image alone lacks the program and interpreter. Keep the local
 `build/android-linker/` directory for the verification commands. They
 reconstruct the launch from retained files without access to the SDK.
