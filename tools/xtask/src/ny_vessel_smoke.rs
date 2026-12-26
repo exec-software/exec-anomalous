@@ -14,6 +14,8 @@
 //! and exercises the permission checks on a single bonded message. A denied
 //! receive must preserve the queue head until a permitted purpose consumes it.
 //! With the same rights but no attendance, the send must leave the queue empty.
+//! With attendance intact, withdrawing the send right after declaration must
+//! also leave it empty. The transcript must show exactly when the grant changed.
 //! Keep these checks in the existing Rust xtask so both live QEMU output and
 //! retained transcripts are interpreted by the same verifier.
 use super::*;
@@ -53,14 +55,16 @@ const expected_fill_height: u64 = 3;
 const expected_fill_bytes: u64 = expected_fill_width * expected_fill_height * 3;
 const expected_drawing_exit_code: u64 = 44;
 const expected_linking_exit_code: u64 = 43;
-const expected_unattended_exit_code: u64 = 22;
+const expected_denied_send_exit_code: u64 = 22;
 
 // These are the exact grants for this fixture, independent of the kernel's
 // construction of each channel. Adding rights must change both sides explicitly.
 const speaking_grant: u64 = 45;
 const linking_grant: u64 = 1796;
+const send_right: u64 = 512;
+const remaining_grant: u64 = linking_grant & !send_right;
 
-const expected_events: [&str; 41] = [
+const expected_events: [&str; 48] = [
     "boot.kernel.enter",
     "kernel.fault_path.ready",
     "boot.omen.accepted",
@@ -106,6 +110,14 @@ const expected_events: [&str; 41] = [
     "kernel.ny_vessel.task.entered",
     "kernel.ny_vessel.link",
     "kernel.ny_vessel.link",
+    "kernel.ny_vessel.link",
+    "kernel.ny_vessel.exited",
+    "kernel.ny_vessel.released",
+    // The attended run loses only the send right between declaration and send.
+    "kernel.ny_vessel.task.entered",
+    "kernel.ny_vessel.link",
+    "kernel.ny_vessel.link",
+    "kernel.ny_vessel.revoked",
     "kernel.ny_vessel.link",
     "kernel.ny_vessel.exited",
     "kernel.ny_vessel.released",
@@ -185,7 +197,9 @@ pub(super) fn smoke() -> Result<(), String> {
          area refused as a value Ny could test. The linking run rejected a port \
          missing its required label, sent a bonded message and preserved it across \
          a denied receive until purpose 7 consumed its five bytes. With the same rights \
-         and no attendance the send was denied and the queue stayed empty."
+         and no attendance the send was denied and the queue stayed empty. The \
+         final run stayed attended, lost its send right after declaration and \
+         observed a denied send with an empty queue."
     );
     Ok(())
 }
@@ -260,6 +274,7 @@ fn verify_records(transcript: &str) -> Result<(), String> {
         (22, "drawing", 20),
         (26, "linking", linking_grant),
         (34, "unattended", linking_grant),
+        (40, "revoked", linking_grant),
     ] {
         let entered = &records[index];
         let event = expected_events[index];
@@ -455,6 +470,20 @@ fn verify_records(transcript: &str) -> Result<(), String> {
     require_number(drew, event, "pixel_bytes", expected_fill_bytes)?;
     require_bool(drew, event, "every_pixel_matched", true)?;
 
+    // Revocation is a host action between calls, so it consumes no rite
+    // sequence number. The next call must report the reduced grant.
+    let revoked = &records[43];
+    let event = expected_events[43];
+    require_control_header(
+        revoked,
+        event,
+        &["run", "after_sequence", "withdrawn", "remaining"],
+    )?;
+    require_string(revoked, event, "run", "revoked")?;
+    require_number(revoked, event, "after_sequence", 2)?;
+    require_number(revoked, event, "withdrawn", send_right)?;
+    require_number(revoked, event, "remaining", remaining_grant)?;
+
     // Depth is measured after each call. A denied receive returns no bytes
     // and leaves the queued message available for the permitted retry.
     for (index, sequence, operation, status, depth, bytes, purpose) in [
@@ -466,6 +495,9 @@ fn verify_records(transcript: &str) -> Result<(), String> {
         (35, 1, "port_declare", "denied", 0, 0, 0),
         (36, 2, "port_declare", "ok", 0, 24, 0),
         (37, 3, "endpoint_send", "denied", 0, 0, 0),
+        (41, 1, "port_declare", "denied", 0, 0, 0),
+        (42, 2, "port_declare", "ok", 0, 24, 0),
+        (44, 3, "endpoint_send", "denied", 0, 0, 0),
     ] {
         let record = &records[index];
         let event = expected_events[index];
@@ -484,10 +516,12 @@ fn verify_records(transcript: &str) -> Result<(), String> {
                 "grant",
             ],
         )?;
-        let (run, attended) = if index < 35 {
-            ("linking", true)
-        } else {
-            ("unattended", false)
+        let (run, attended, grant) = match index {
+            27..=31 => ("linking", true, linking_grant),
+            35..=37 => ("unattended", false, linking_grant),
+            41 | 42 => ("revoked", true, linking_grant),
+            44 => ("revoked", true, remaining_grant),
+            _ => return Err(format!("unexpected link record index {index}")),
         };
         require_string(record, event, "run", run)?;
         require_bool(record, event, "attended", attended)?;
@@ -497,7 +531,7 @@ fn verify_records(transcript: &str) -> Result<(), String> {
         require_number(record, event, "depth", depth)?;
         require_number(record, event, "bytes", bytes)?;
         require_number(record, event, "purpose", purpose)?;
-        require_number(record, event, "grant", linking_grant)?;
+        require_number(record, event, "grant", grant)?;
     }
 
     for (index, run, sequence, code, returned) in [
@@ -506,7 +540,8 @@ fn verify_records(transcript: &str) -> Result<(), String> {
         (20, "failing", 2, expected_failure_exit_code, false),
         (24, "drawing", 2, expected_drawing_exit_code, true),
         (32, "linking", 6, expected_linking_exit_code, true),
-        (38, "unattended", 4, expected_unattended_exit_code, true),
+        (38, "unattended", 4, expected_denied_send_exit_code, true),
+        (45, "revoked", 4, expected_denied_send_exit_code, true),
     ] {
         let exited = &records[index];
         let event = expected_events[index];
@@ -523,7 +558,7 @@ fn verify_records(transcript: &str) -> Result<(), String> {
     }
 
     // A run must return to the original boot accounting, even on failure.
-    for index in [17, 21, 25, 33, 39] {
+    for index in [17, 21, 25, 33, 39, 46] {
         let released = &records[index];
         let event = expected_events[index];
         require_control_header(
@@ -559,8 +594,8 @@ fn verify_records(transcript: &str) -> Result<(), String> {
         }
     }
 
-    let passed = &records[40];
-    let event = expected_events[40];
+    let passed = &records[47];
+    let event = expected_events[47];
     require_control_header(
         passed,
         event,
@@ -570,6 +605,7 @@ fn verify_records(transcript: &str) -> Result<(), String> {
             "calls",
             "commits",
             "denials",
+            "revocations",
             "console_writes",
             "deliveries",
             "link_deliveries",
@@ -581,11 +617,12 @@ fn verify_records(transcript: &str) -> Result<(), String> {
         ],
     )?;
     for (field, expected) in [
-        ("runs", 5),
+        ("runs", 6),
         ("peer_tasks", 1),
-        ("calls", 22),
-        ("commits", 18),
-        ("denials", 4),
+        ("calls", 26),
+        ("commits", 20),
+        ("denials", 6),
+        ("revocations", 1),
         ("console_writes", 5),
         ("deliveries", 1),
         ("link_deliveries", 1),
@@ -648,12 +685,19 @@ mod tests {
             r#"{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"unattended","attended":false,"sequence":3,"operation":"endpoint_send","status":"denied","depth":0,"bytes":0,"purpose":0,"grant":1796}"#,
             r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":4,"status":"ok","run":"unattended","code":22,"returned_from_ny":true}"#,
             released,
-            r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":5,"peer_tasks":1,"calls":22,"commits":18,"console_writes":5,"deliveries":1,"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":4,"link_deliveries":1}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.task.entered","level":"info","origin":"user","run":"revoked","mappings":3,"code_permissions":"user_rx","writable_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"revoked","attended":true,"sequence":1,"operation":"port_declare","status":"denied","depth":0,"bytes":0,"purpose":0,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"revoked","attended":true,"sequence":2,"operation":"port_declare","status":"ok","depth":0,"bytes":24,"purpose":0,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.revoked","level":"info","run":"revoked","after_sequence":2,"withdrawn":512,"remaining":1284}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"revoked","attended":true,"sequence":3,"operation":"endpoint_send","status":"denied","depth":0,"bytes":0,"purpose":0,"grant":1284}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":4,"status":"ok","run":"revoked","code":22,"returned_from_ny":true}"#,
+            released,
+            r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":6,"peer_tasks":1,"calls":26,"commits":20,"console_writes":5,"deliveries":1,"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#,
         ]
     }
 
     #[test]
-    fn accepts_all_five_runs_and_serial_line_endings() {
+    fn accepts_all_six_runs_and_serial_line_endings() {
         let records = fixture();
         verify_transcript(&records.join("\n")).unwrap();
         verify_transcript(&records.join("\r\n")).unwrap();
@@ -698,7 +742,19 @@ mod tests {
             (37, r#""attended":false"#, r#""attended":true"#),
             (37, r#""status":"denied""#, r#""status":"ok""#),
             (37, r#""depth":0"#, r#""depth":1"#),
-            (40, r#""denials":4"#, r#""denials":2"#),
+            (40, r#""grant":1796"#, r#""grant":1284"#),
+            (41, r#""attended":true"#, r#""attended":false"#),
+            (42, r#""grant":1796"#, r#""grant":1284"#),
+            (43, r#""after_sequence":2"#, r#""after_sequence":3"#),
+            (43, r#""withdrawn":512"#, r#""withdrawn":256"#),
+            (43, r#""remaining":1284"#, r#""remaining":1796"#),
+            (44, r#""grant":1284"#, r#""grant":1796"#),
+            (44, r#""attended":true"#, r#""attended":false"#),
+            (44, r#""status":"denied""#, r#""status":"ok""#),
+            (44, r#""depth":0"#, r#""depth":1"#),
+            (45, r#""code":22"#, r#""code":43"#),
+            (47, r#""denials":6"#, r#""denials":4"#),
+            (47, r#""revocations":1"#, r#""revocations":0"#),
         ] {
             let changed = records[index].replace(original, replacement);
             assert_ne!(changed, records[index], "ineffective mutation at {index}");
@@ -709,6 +765,32 @@ mod tests {
                 "accepted {index} {replacement}"
             );
         }
+    }
+
+    #[test]
+    fn rejects_a_missing_or_late_revocation_even_when_the_send_was_denied() {
+        let mut records = fixture();
+        let withdrawal = records.remove(43);
+        assert!(verify_transcript(&records.join("\n")).is_err());
+        records.insert(44, withdrawal);
+        assert!(verify_transcript(&records.join("\n")).is_err());
+    }
+
+    #[test]
+    fn rejects_a_successful_send_after_revocation_even_with_matching_totals() {
+        let mut records = fixture();
+        let sent = records[44].replace(
+            r#""status":"denied","depth":0"#,
+            r#""status":"ok","depth":1"#,
+        );
+        let totals = records[47]
+            .replace(r#""commits":20"#, r#""commits":21"#)
+            .replace(r#""denials":6"#, r#""denials":5"#);
+        assert_ne!(sent, records[44]);
+        assert_ne!(totals, records[47]);
+        records[44] = &sent;
+        records[47] = &totals;
+        assert!(verify_transcript(&records.join("\n")).is_err());
     }
 
     #[test]

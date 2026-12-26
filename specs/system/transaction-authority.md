@@ -254,9 +254,22 @@ about a call that was otherwise ready to proceed.
 
 Existing host grants are attended by definition. The
 [Ny vessel test](../../docs/adr/0183-qualify-ny-link-admission.md) also issues
-two agent grants with identical rights and consequence classes. The supervisor
+three agent grants with identical initial rights and consequence classes. The supervisor
 sets attendance before entry. The unattended send is refused before the
 kernel copies the send body or enqueues a value.
+
+### Withdrawal between calls
+
+The [live withdrawal test](../../docs/adr/0186-withdraw-rights-between-rites.md)
+keeps the third agent attended. After the port opens, the supervisor removes
+the send bit on the idle channel. Only the exact running task generation and
+circle can match. All requested bits must still be held. Keep the grant,
+sequence, pending state and ledger unchanged on a failed withdrawal. A
+successful withdrawal takes effect before the next assessment. It cannot
+restore a right. Pending operations must settle before a retry.
+
+The third send fails the rights check before any actor decision. The
+channel still assigns it a sequence. The task retains its exit right.
 
 ### The ledger
 

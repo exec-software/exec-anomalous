@@ -189,3 +189,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0183 — Qualify link admission in the Ny vessel](0183-qualify-ny-link-admission.md) — Accepted for the fixed QEMU fixture. The ordinary image excludes this supervisor.
 - [0184 — One root and tagged files](0184-one-root-and-tagged-files.md) — Accepted native storage direction. Files have stable identities, tags, explicit visibility and no extensions. Folders are saved views.
 - [0185 — Compose the Uniscreen from desks](0185-compose-the-uniscreen-from-desks.md) — Accepted desktop direction. One canvas, tabbed desks, contextual UNIBAR, configurable drawer, system inlays and shared shapes.
+- [0186 — Withdraw rights between supervised rites](0186-withdraw-rights-between-rites.md) — Accepted for the kernel channel and supervised Ny guest.

@@ -39,8 +39,8 @@ folders can show the same object without duplicating it.
 
 ## What is actually proven
 
-These run as bounded proofs against the real kernel, in QEMU, on every change.
-Each is a `make` target; `make check` runs the full set.
+Run the QEMU boot targets alongside `make check`. The latter checks host
+tests, images and static analysis. It does not boot the Ny guest.
 
 - **Boot.** Threshold, the project's own x86-64 boot loader, brings a BIOS disk
   image up into the kernel. No GRUB.
@@ -49,10 +49,11 @@ Each is a `make` target; `make check` runs the full set.
   containment, and supervised replacement of a running component.
 - **Authority.** Capability-oriented circles and rites, with exposure, bond and
   purpose tables enforced on the IPC path. In `make ny-vessel-smoke` the same
-  Ny image sends and receives a labelled message, retries a denied purpose,
-  and observes its send refused when the supervisor withholds attendance.
-  [ADR 0183](docs/adr/0183-qualify-ny-link-admission.md) describes the five
-  checks and the limits of this test.
+  Ny image sends and receives a labelled message and retries a denied purpose.
+  A second launch is refused a send while unattended. A third stays attended
+  and loses only its send right after opening the port. See
+  [link admission](docs/adr/0183-qualify-ny-link-admission.md) and
+  [live withdrawal](docs/adr/0186-withdraw-rights-between-rites.md).
 - **Language.** Ny and Matrix programs compile and run as real vessels,
   including an object-level proof that checks the generated startup, the
   computation, failure containment and cleanup against a pinned toolchain.
