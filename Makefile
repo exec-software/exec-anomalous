@@ -338,9 +338,71 @@ workspace-editor-smoke:
 workspace-virtualbox: workspace-image
 	ANOMALOUS_VM_MODE=workspace ./scripts/run-virtualbox.sh
 
-.PHONY: oculus-smoke
+# Oculus, the windowing layer: written in Matrix, built and proved by its own
+# Makefile, and reachable from here so that the root is the one place a
+# contributor has to know about.
+#
+# Each of these was unreachable from the repository root until 2026-12-23. The
+# layer had seven proofs, `oculus-smoke` exposed the hello-world one, and the
+# other six could be run only by knowing to change directory -- while all seven
+# were in fact failing, because the Ny toolchain rename left `oculus/Makefile`
+# looking for binaries that no longer exist. A proof nothing runs is a proof
+# that has stopped being one.
+.PHONY: oculus-smoke oculus-scene-smoke oculus-manager-smoke
+.PHONY: oculus-compositor-smoke oculus-input-smoke oculus-appearance-smoke
+.PHONY: oculus-session-smoke oculus-lattice-smoke oculus-arrange-smoke oculus-present-smoke oculus-stage-smoke oculus-pointing-smoke oculus-painting-smoke oculus-pane-smoke oculus-free-smoke oculus-move-smoke oculus-arrange-smoke oculus-all-smoke
 oculus-smoke:
 	$(MAKE) -C oculus smoke
+
+oculus-scene-smoke:
+	$(MAKE) -C oculus scene-smoke
+
+oculus-manager-smoke:
+	$(MAKE) -C oculus manager-smoke
+
+oculus-compositor-smoke:
+	$(MAKE) -C oculus compositor-smoke
+
+oculus-input-smoke:
+	$(MAKE) -C oculus input-smoke
+
+oculus-appearance-smoke:
+	$(MAKE) -C oculus appearance-smoke
+
+oculus-session-smoke:
+	$(MAKE) -C oculus session-smoke
+
+oculus-lattice-smoke:
+	$(MAKE) -C oculus lattice-smoke
+
+oculus-arrange-smoke:
+	$(MAKE) -C oculus arrange-smoke
+
+oculus-present-smoke:
+	$(MAKE) -C oculus present-smoke
+
+oculus-stage-smoke:
+	$(MAKE) -C oculus stage-smoke
+
+oculus-pointing-smoke:
+	$(MAKE) -C oculus pointing-smoke
+
+oculus-painting-smoke:
+	$(MAKE) -C oculus painting-smoke
+
+oculus-pane-smoke:
+	$(MAKE) -C oculus pane-smoke
+
+oculus-free-smoke:
+	$(MAKE) -C oculus free-smoke
+
+oculus-move-smoke:
+	$(MAKE) -C oculus move-smoke
+
+# The whole windowing layer in one target, which is what `check` runs.
+oculus-all-smoke: oculus-smoke oculus-scene-smoke oculus-manager-smoke \
+	oculus-compositor-smoke oculus-input-smoke oculus-appearance-smoke \
+	oculus-session-smoke oculus-lattice-smoke
 
 .PHONY: archon-smoke archon-check
 archon-smoke:
@@ -745,6 +807,7 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_dispatcher_test,workspace_dev -- -D warnings
 	bash -n scripts/run-virtualbox.sh
 	python3 -B -m unittest discover -s scripts -p test_virtualbox_proof.py
+	$(MAKE) oculus-all-smoke
 
 clean:
 	cargo clean

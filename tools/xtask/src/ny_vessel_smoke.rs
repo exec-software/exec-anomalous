@@ -45,8 +45,15 @@ const expected_failure_message_bytes: u64 = 64;
 /// image's own, stated in the vessel's binding.
 const expected_peer_bytes: u64 = 33;
 const expected_peer_exit_code: u64 = 55;
+/// What the drawing run paints. One patch, because the cutting of a larger
+/// region into patches is proven pixel by pixel in `oculus.lattice.painting`
+/// and does not need a vessel to prove it again.
+const expected_fill_width: u64 = 16;
+const expected_fill_height: u64 = 3;
+const expected_fill_bytes: u64 = expected_fill_width * expected_fill_height * 3;
+const expected_drawing_exit_code: u64 = 44;
 
-const expected_events: [&str; 23] = [
+const expected_events: [&str; 27] = [
     "boot.kernel.enter",
     "kernel.fault_path.ready",
     "boot.omen.accepted",
@@ -72,6 +79,13 @@ const expected_events: [&str; 23] = [
     // The failing run, from the same image.
     "kernel.ny_vessel.task.entered",
     "kernel.ny_vessel.failure.reported",
+    "kernel.ny_vessel.exited",
+    "kernel.ny_vessel.released",
+    // The drawing run, which is the one that reaches the display rite. Last of
+    // the three, so a failure in it cannot be something an earlier run left
+    // behind.
+    "kernel.ny_vessel.task.entered",
+    "kernel.ny_vessel.drew",
     "kernel.ny_vessel.exited",
     "kernel.ny_vessel.released",
     "kernel.ny_vessel.passed",
@@ -143,7 +157,11 @@ pub(super) fn smoke() -> Result<(), String> {
          spoke the runtime's {expected_failure_message_bytes}-byte failure as a rite, \
          and exited {expected_failure_exit_code} instead of spinning; a second task \
          in its own address space spoke {expected_peer_bytes} bytes and exited \
-         {expected_peer_exit_code} while the vessel was parked"
+         {expected_peer_exit_code} while the vessel was parked. Then the same image \
+         asked the kernel to paint: a {expected_fill_width} by {expected_fill_height} \
+         rectangle filled with one colour, {expected_fill_bytes} bytes of RGB8 through \
+         the display rite, every pixel checked as it arrived, and a rectangle with no \
+         area refused as a value Ny could test rather than a trap"
     );
     Ok(())
 }
@@ -203,10 +221,15 @@ fn verify_records(transcript: &str) -> Result<(), String> {
     let ready = &records[7];
     require_string(ready, expected_events[7], "arch", "x86_64")?;
     require_number(ready, expected_events[7], "vector", 243)?;
-    // The shell minimum plus the semantic-session read and the yield the two
-    // further operations need: 0b101111. No wider than the three operations
-    // require.
-    require_number(ready, expected_events[7], "grant", 47)?;
+    // The shell minimum plus the semantic-session read, the yield, and the
+    // display update the drawing run needs: 0b111111. No wider than the
+    // operations the vessel actually issues.
+    //
+    // This number moving is the guard working. Adding the display right widens
+    // what the vessel may do, and widening it should be a line somebody wrote
+    // rather than a consequence of adding a stub -- a vessel whose authority
+    // grows quietly is one nobody is measuring.
+    require_number(ready, expected_events[7], "grant", 63)?;
     require_number(ready, expected_events[7], "operations", 3)?;
     require_number(ready, expected_events[7], "entry", 0x0000_6000_0000_1000)?;
     let image_bytes = required_number(ready, expected_events[7], "image_bytes")?;
@@ -380,16 +403,34 @@ fn verify_records(transcript: &str) -> Result<(), String> {
         }
     }
 
-    let passed = &records[22];
-    require_number(passed, expected_events[22], "runs", 2)?;
-    require_number(passed, expected_events[22], "peer_tasks", 1)?;
-    require_number(passed, expected_events[22], "calls", 10)?;
-    require_number(passed, expected_events[22], "commits", 10)?;
-    require_number(passed, expected_events[22], "console_writes", 5)?;
-    require_number(passed, expected_events[22], "deliveries", 1)?;
-    require_number(passed, expected_events[22], "yields", 1)?;
-    require_number(passed, expected_events[22], "ny_failures", 1)?;
-    require_string(passed, expected_events[22], "issued_by", "ny")?;
-    require_boolean(passed, expected_events[22], "terminal", true)?;
+    // The drawing run's own exit, checked like the others: 44 is the value Ny
+    // returns only after its fill drew the expected byte count and its
+    // impossible rectangle came back refused.
+    let drew = &records[23];
+    require_number(
+        drew,
+        expected_events[23],
+        "pixel_bytes",
+        expected_fill_bytes,
+    )?;
+    require_boolean(drew, expected_events[23], "every_pixel_matched", true)?;
+    let drawing_exit = &records[24];
+    require_number(
+        drawing_exit,
+        expected_events[24],
+        "code",
+        expected_drawing_exit_code,
+    )?;
+    let passed = &records[26];
+    require_number(passed, expected_events[26], "runs", 3)?;
+    require_number(passed, expected_events[26], "peer_tasks", 1)?;
+    require_number(passed, expected_events[26], "calls", 12)?;
+    require_number(passed, expected_events[26], "commits", 12)?;
+    require_number(passed, expected_events[26], "console_writes", 5)?;
+    require_number(passed, expected_events[26], "deliveries", 1)?;
+    require_number(passed, expected_events[26], "yields", 1)?;
+    require_number(passed, expected_events[26], "ny_failures", 1)?;
+    require_string(passed, expected_events[26], "issued_by", "ny")?;
+    require_boolean(passed, expected_events[26], "terminal", true)?;
     Ok(())
 }

@@ -1,0 +1,215 @@
+!!! oculus/lattice/pointing-smoke.mat
+!!! A click must land where the person aimed it.
+!!!
+!!! Four properties, and each is a bug somebody has shipped:
+!!!
+!!!   - The **deepest** region wins, not the first. Every point inside a child
+!!!     is also inside every ancestor, so a walk that answers its first match
+!!!     answers the root for every click on the surface.
+!!!   - Panes that share an edge **partition** it. The boundary column belongs
+!!!     to exactly one of them, rather than to both or to neither.
+!!!   - A staged molecule **takes every click**. The arrangement beneath it is
+!!!     not visible and must not be pointed at, or a click lands on a pane
+!!!     hidden behind a full-screen window.
+!!!   - An event handed to an atom is **rebased** into its region. An atom is
+!!!     drawn at its own origin and knows nothing about where its region sits,
+!!!     so a surface coordinate works until the first pane that is not at the
+!!!     top left.
+
+book oculus.lattice.pointing-smoke
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
+read everything from oculus.input.event
+read everything from oculus.input.pointer
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.fraction
+read everything from oculus.lattice.resolve
+read everything from oculus.lattice.arrange
+read everything from oculus.lattice.stage
+read everything from oculus.lattice.matter
+read everything from oculus.lattice.pointing
+
+blank-places returns array of resolved-cell begin paragraph
+    variable places as array of resolved-cell is []
+    variable slot as override long is 0
+    repeat while slot is less than cell-capacity
+        append (build resolved-cell with
+            cell being slot,
+            area being (empty-rectangle with nothing),
+            placed being false) to places
+        set slot to slot plus 1
+    end repeat
+    give places
+end paragraph
+
+main returns number begin paragraph
+    !!! Atoms and molecules first, since the point of pointing is to land on
+    !!! one and they have to exist to be landed on.
+    variable world as matter is empty-matter with nothing
+    value left-molecule is form-molecule with world being world, way being bond-arrangement.Beside
+    value right-molecule is form-molecule with world being world, way being bond-arrangement.Stacked
+
+    when left-molecule does not equal right-molecule then
+        say "two molecules have two identities"
+    otherwise
+        say "FAILED: two molecules share an identity"
+    end when
+
+    value clock-one is bond-atom with world being world, into-molecule being left-molecule, atom being 7
+    value clock-two is bond-atom with world being world, into-molecule being left-molecule, atom being 7
+    when clock-one does not equal clock-two then
+        say "the same atom bonded twice has two instances"
+    otherwise
+        say "FAILED: two appearances of one atom share an instance"
+    end when
+
+    when (atoms-bonded with world being world, which being left-molecule) equals 2 then
+        say "a molecule counts what is bonded into it"
+    otherwise
+        say "FAILED: a molecule miscounts what is bonded into it"
+    end when
+
+    value lone is bond-atom with world being world, into-molecule being right-molecule, atom being 9
+    when is-lone-atom with world being world, which being right-molecule then
+        say "a molecule of one atom is a lone atom"
+    otherwise
+        say "FAILED: a molecule of one atom is not recognised as lone"
+    end when
+
+    when not (is-lone-atom with world being world, which being left-molecule) then
+        say "a molecule of two atoms is not a lone atom"
+    otherwise
+        say "FAILED: a molecule of two atoms was called lone"
+    end when
+
+    !!! An arrangement: the surface divided left and right, a molecule in each.
+    value output-area is rectangle-at with left being 0, top being 0, width being 1000, height being 600
+    variable page as lattice is empty-lattice with nothing
+    value right-cell is divide-cell with page being page, target being 0, way being split-direction.Row
+
+    value kept is page.cells at 1
+    set page.cells at 1 to build cell with
+        live being true, kind being cell-kind.Mount, direction being split-direction.Row,
+        parent being kept.parent, first-child being kept.first-child,
+        next-sibling being kept.next-sibling, share being kept.share,
+        place being kept.place,
+        molecule being left-molecule
+    value added is page.cells at right-cell
+    set page.cells at right-cell to build cell with
+        live being true, kind being cell-kind.Mount, direction being split-direction.Row,
+        parent being added.parent, first-child being added.first-child,
+        next-sibling being added.next-sibling, share being added.share,
+        place being added.place,
+        molecule being right-molecule
+
+    variable places as array of resolved-cell is blank-places with nothing
+    evaluate resolve-lattice with page being page, output-area being output-area, places being places
+
+    !!! A point in the left half is inside the root as well. The deeper region
+    !!! must win, or every click answers the root.
+    value in-left is build point with x being 100, y being 100
+    value left-region is region-under with places being places, where being in-left
+    when left-region equals 1 then
+        say "the deepest region under the pointer wins"
+    otherwise
+        say "FAILED: a click answered an ancestor instead of the pane"
+    end when
+
+    value on-left is molecule-under with page being page, places being places, where being in-left
+    when on-left equals left-molecule then
+        say "a click lands on the molecule in that pane"
+    otherwise
+        say "FAILED: a click landed on the wrong molecule"
+    end when
+
+    value in-right is build point with x being 900, y being 100
+    value on-right is molecule-under with page being page, places being places, where being in-right
+    when on-right equals right-molecule then
+        say "a click on the other pane lands on the other molecule"
+    otherwise
+        say "FAILED: both panes answer the same molecule"
+    end when
+
+    !!! The shared edge belongs to exactly one pane. The left half is 500 wide,
+    !!! so x=499 is the last column of the left and x=500 the first of the
+    !!! right.
+    value last-of-left is build point with x being 499, y being 300
+    value first-of-right is build point with x being 500, y being 300
+    value edge-left is molecule-under with page being page, places being places, where being last-of-left
+    value edge-right is molecule-under with page being page, places being places, where being first-of-right
+    when edge-left equals left-molecule and edge-right equals right-molecule then
+        say "panes sharing an edge partition it"
+    otherwise
+        say "FAILED: the boundary column belongs to the wrong pane"
+    end when
+
+    !!! Off the surface is nothing, not the nearest thing.
+    value off-surface is build point with x being 5000, y being 5000
+    value nothing-there is molecule-under with page being page, places being places, where being off-surface
+    when nothing-there equals no-cell then
+        say "a point off the surface is on nothing"
+    otherwise
+        say "FAILED: a point off the surface found a molecule"
+    end when
+
+    !!! Hovering is answered from the arrangement rather than asserted.
+    value hovering is pointer-moved-to with page being page, places being places, where being in-left, buttons being 0
+    when hovering.is-hovering-window then
+        say "the pointer knows it is over something"
+    otherwise
+        say "FAILED: the pointer over a pane reports hovering nothing"
+    end when
+
+    value adrift is pointer-moved-to with page being page, places being places, where being off-surface, buttons being 0
+    when not adrift.is-hovering-window then
+        say "the pointer knows when it is over nothing"
+    otherwise
+        say "FAILED: the pointer off the surface reports hovering something"
+    end when
+
+    !!! A staged molecule takes every click, wherever the arrangement put
+    !!! things underneath it.
+    variable staged as stage is stage-cell with page being page, target being right-cell, way being stage-mode.Solo
+    value through-the-stage is molecule-pointed-at with
+        page being page, places being places, staged being staged,
+        output-area being output-area, where being in-left
+    when through-the-stage equals right-molecule then
+        say "a staged molecule takes a click aimed at the pane behind it"
+    otherwise
+        say "FAILED: a click reached a pane hidden behind the stage"
+    end when
+
+    !!! With nothing staged the arrangement answers again.
+    variable unstaged as stage is no-stage with nothing
+    value back-to-arrangement is molecule-pointed-at with
+        page being page, places being places, staged being unstaged,
+        output-area being output-area, where being in-left
+    when back-to-arrangement equals left-molecule then
+        say "with nothing staged the arrangement answers"
+    otherwise
+        say "FAILED: leaving the stage did not return clicks to the panes"
+    end when
+
+    !!! An event is rebased into the region it landed in.
+    value landed-right is build pointer-event with
+        position being in-right, button-mask being 1, is-moved being false, timestamp being 99
+    value rebased is event-within-region with
+        places being places, region being right-cell, happening being landed-right
+    value right-area is places at right-cell
+    when rebased.position.x equals (900 minus right-area.area.origin.x) then
+        say "an event is rebased into its region"
+    otherwise
+        say "FAILED: an event was handed over in surface coordinates"
+    end when
+
+    when rebased.button-mask equals 1 and rebased.timestamp equals 99 then
+        say "rebasing keeps everything else about the event"
+    otherwise
+        say "FAILED: rebasing lost part of the event"
+    end when
+
+    say "oculus pointing smoke passed"
+    give 0
+end paragraph

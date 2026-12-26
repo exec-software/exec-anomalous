@@ -65,6 +65,12 @@
 .set rite_operation_port_declare, 9
 .set rite_operation_endpoint_send, 10
 .set rite_operation_endpoint_receive, 11
+# Drawing. The rite carries a rectangle and its pixels, which is a damage
+# region -- exactly what oculus.lattice.present produces and
+# oculus.lattice.painting cuts to fit. Until this stub existed the kernel could
+# draw and a Ny vessel could not ask it to: display_update was proven by a Rust
+# vessel and had no Ny path at all.
+.set rite_operation_display_update, 5
 
 .set rite_payload_none, 0
 .set rite_payload_utf8_text, 1
@@ -76,6 +82,7 @@
 .set rite_payload_purposed_request, 13
 .set rite_payload_port_reference, 14
 .set rite_payload_purposed_delivery, 15
+.set rite_payload_display_patch, 5
 
 .set rite_right_console_write, 0x01
 .set rite_right_task_exit, 0x04
@@ -84,6 +91,7 @@
 .set rite_right_port_declare, 0x100
 .set rite_right_endpoint_send, 0x200
 .set rite_right_endpoint_receive, 0x400
+.set rite_right_display_update, 0x10
 
 .set rite_status_ok, 0
 
@@ -155,6 +163,32 @@
 .set vessel_exit_trace, 0x4e59564553534c32
 .set vessel_input_trace, 0x4e59564553534c33
 .set vessel_yield_trace, 0x4e59564553534c34
+.set vessel_display_trace, 0x4e59564553534c35
+
+# rite_display_patch_v1, field by field. Read out of the real struct bytes
+# rather than from its declaration order -- the fields are private, so a
+# transmute of a constructed patch is the only honest way to learn the layout,
+# and guessing at it would be a silent corruption rather than a build error.
+.set display_patch_structure_size, 0
+.set display_patch_version, 2
+.set display_patch_flags, 4
+.set display_patch_x, 8
+.set display_patch_y, 12
+.set display_patch_width, 16
+.set display_patch_height, 20
+.set display_patch_row_bytes, 24
+.set display_patch_pixel_format, 28
+.set display_patch_reserved, 30
+.set display_patch_pixel_byte_length, 32
+.set display_patch_reserved_2, 36
+.set display_patch_header_size, 40
+# RGB8, tightly packed, three bytes a pixel.
+.set display_patch_pixel_format_rgb8, 1
+.set display_patch_version_1, 1
+# The payload cap less the header. Mirrored from anomalous-abi's
+# rite_display_patch_pixel_capacity; oculus.lattice.painting mirrors the pixel
+# count derived from it, and both drift together or not at all.
+.set display_patch_pixel_capacity, 4016
 
 # Every GPR but R15 is zero at the gate, so the dispatcher validates a
 # complete frame rather than trusting ambient register state.
@@ -269,6 +303,190 @@ anomalous_ny_vessel_console_return:
     popq %rbx
     retq
 .size anomalous_rite_console_write, . - anomalous_rite_console_write
+
+# long anomalous_rite_display_fill(long x, long y, long width, long height,
+#                                  long colour)
+#
+# Drawing, from Ny. The rite takes a rectangle and the pixels that fill it --
+# a damage region, which is what the lattice already computes.
+#
+# Until this existed the kernel could draw and a Ny vessel could not ask it to.
+# display_update was proven by a Rust vessel and had no Ny path, so the whole
+# Matrix side of the windowing layer could resolve an arrangement, work out
+# what changed and cut it into rite-sized pieces, and then had nothing to hand
+# them to.
+#
+# Everything is checked here that can be checked here, because a refusal from
+# the kernel arrives per patch. A frame is hundreds of patches, so one bad
+# field does not fail a frame -- it draws most of one and leaves a hole, which
+# is far harder to attribute than a refusal at the first call.
+#
+# The colour is 0x00RRGGBB and the body is filled with it here, rather than
+# taken from the caller as a buffer of pixels. That is a real limit and it is
+# deliberate: no array has ever crossed @interop in this tree, only i64 and
+# text, so a pixel buffer would mean inventing an array ABI in assembly as a
+# side effect of wanting to draw -- and Ny has no idiomatic way to build
+# arbitrary bytes as a text either, which would have made a pixels-as-text
+# entry unreachable from Ny while looking perfectly reachable. A flat fill is
+# narrower, and it is the shape most repaints actually are: a cleared pane, a
+# window background, the flat chrome behind everything else.
+#
+# The general path, where a caller hands over pixels it computed, needs that
+# array interop ABI, and it needs it decided rather than guessed. Recorded as
+# owed in ADR 0179 instead of half-built here.
+#
+# Returns the number of pixel bytes submitted, or -1 if the request was
+# malformed. A refusal is a value Ny can test.
+.global anomalous_rite_display_fill
+.type anomalous_rite_display_fill, @function
+anomalous_rite_display_fill:
+    pushq %rbx
+    pushq %rbp
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    # Align to 16 before the calls below, as the console stub does.
+    pushq %rax
+
+    movq %r8, %r12
+
+    # A rectangle with no area draws nothing and is a caller error rather than
+    # a no-op: the planner never produces one, so receiving one means the
+    # caller is not the planner.
+    testq %rdx, %rdx
+    jle .Lvessel_display_refused
+    testq %rcx, %rcx
+    jle .Lvessel_display_refused
+    # Negative or out-of-range coordinates cannot be expressed in the header's
+    # unsigned 32-bit fields.
+    testq %rdi, %rdi
+    js .Lvessel_display_refused
+    testq %rsi, %rsi
+    js .Lvessel_display_refused
+    # Does it fit the header's unsigned 32-bit field? Tested by the high word
+    # rather than by comparison: 0xffffffff is not a signed 32-bit immediate,
+    # so cmpq cannot carry it, and narrowing the bound to 0x7fffffff to make it
+    # fit would refuse half the representable range for the assembler's
+    # convenience.
+    movq %rdi, %rax
+    shrq $32, %rax
+    jnz .Lvessel_display_refused
+    movq %rsi, %rax
+    shrq $32, %rax
+    jnz .Lvessel_display_refused
+
+    movq %rdi, %rbx
+    movq %rsi, %rbp
+    movq %rdx, %r13
+    movq %rcx, %r14
+
+    # row_bytes = width * 3, and the body is row_bytes * height. Both are
+    # bounded by the capacity check that follows, so neither can overflow 32
+    # bits by the time it is stored.
+    movq %r13, %rax
+    imulq $3, %rax, %rax
+    cmpq $display_patch_pixel_capacity, %rax
+    ja .Lvessel_display_refused
+    movq %rax, anomalous_ny_vessel_row_bytes(%rip)
+    imulq %r14, %rax
+    cmpq $display_patch_pixel_capacity, %rax
+    ja .Lvessel_display_refused
+    movq %rax, anomalous_ny_vessel_body_length(%rip)
+
+    # Only the low 24 bits of the colour mean anything; a caller passing more
+    # has misunderstood the format, and silently masking it would hide that.
+    movq %r12, %rax
+    shrq $24, %rax
+    jnz .Lvessel_display_refused
+
+    # Write the body. Three bytes a pixel, most significant first, so the
+    # colour reads the way it is written: 0xff0000 is red.
+    movabsq $vessel_mailbox_address, %r15
+    leaq rite_payload + display_patch_header_size(%r15), %rdi
+    movq anomalous_ny_vessel_body_length(%rip), %rcx
+.Lvessel_fill_pixel:
+    movq %r12, %rax
+    shrq $16, %rax
+    movb %al, (%rdi)
+    movq %r12, %rax
+    shrq $8, %rax
+    movb %al, 1(%rdi)
+    movb %r12b, 2(%rdi)
+    addq $3, %rdi
+    subq $3, %rcx
+    jnz .Lvessel_fill_pixel
+
+    movabsq $vessel_mailbox_address, %r15
+    # The patch header, in the layout the kernel reads.
+    movw $display_patch_header_size, rite_payload + display_patch_structure_size(%r15)
+    movw $display_patch_version_1, rite_payload + display_patch_version(%r15)
+    movl $0, rite_payload + display_patch_flags(%r15)
+    movl %ebx, rite_payload + display_patch_x(%r15)
+    movl %ebp, rite_payload + display_patch_y(%r15)
+    movl %r13d, rite_payload + display_patch_width(%r15)
+    movl %r14d, rite_payload + display_patch_height(%r15)
+    movq anomalous_ny_vessel_row_bytes(%rip), %rax
+    movl %eax, rite_payload + display_patch_row_bytes(%r15)
+    movw $display_patch_pixel_format_rgb8, rite_payload + display_patch_pixel_format(%r15)
+    movw $0, rite_payload + display_patch_reserved(%r15)
+    movq anomalous_ny_vessel_body_length(%rip), %rax
+    movl %eax, rite_payload + display_patch_pixel_byte_length(%r15)
+    movl $0, rite_payload + display_patch_reserved_2(%r15)
+
+    # The call itself. payload_size counts the header and the body together.
+    movq anomalous_ny_vessel_body_length(%rip), %rcx
+    addq $display_patch_header_size, %rcx
+    movw $rite_call_size, rite_call_header_size(%r15)
+    movw $rite_operation_display_update, rite_call_operation(%r15)
+    movw $rite_payload_display_patch, rite_call_payload_kind(%r15)
+    movw $0, rite_call_reserved(%r15)
+    movq $rite_right_display_update, rite_call_rights_present(%r15)
+    movl %ecx, rite_call_payload_size(%r15)
+    movl %ecx, rite_call_payload_limit(%r15)
+    movabsq $vessel_display_trace, %rax
+    movq %rax, rite_call_trace_id(%r15)
+    movq %rax, rite_call_trace_id + 8(%r15)
+    vessel_submit
+.global anomalous_ny_vessel_fill_return
+anomalous_ny_vessel_fill_return:
+    vessel_validate_reply rite_status_ok, vessel_display_trace
+    # Read back from the vessel's own cell: submission cleared every register
+    # that could have carried it.
+    movq anomalous_ny_vessel_body_length(%rip), %rax
+    movq %rax, %rbx
+    popq %rax
+    movq %rbx, %rax
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbp
+    popq %rbx
+    retq
+# A malformed request answers rather than traps, which is the one place this
+# binding differs from its other stubs. The console stub treats a bad argument
+# as a binding bug and executes ud2, and that is right for it: there is one
+# caller and a bad length there means the stub itself is wrong.
+#
+# Geometry is not like that. A rectangle arrives from a layout that was
+# computed, and the interesting case -- a region that resolved to nothing --
+# is a thing a correct caller can produce. A vessel that cannot tell "I asked
+# for something impossible" from "the machine stopped" cannot do anything
+# sensible about the first, so the refusal is a value, as link 1's is.
+.Lvessel_display_refused:
+    # Discard the alignment qword; every refusal above happens after the
+    # prologue and before anything else touches the stack.
+    popq %rax
+    movq $-1, %rax
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbp
+    popq %rbx
+    retq
+.size anomalous_rite_display_fill, . - anomalous_rite_display_fill
 
 # long anomalous_rite_port_declare(long endpoint_slot, long tags)
 #
@@ -749,6 +967,16 @@ anomalous_ny_vessel_status:
     .zero 8
 .global anomalous_ny_vessel_length
 anomalous_ny_vessel_length:
+    .zero 8
+# The display stub's two derived sizes. They live here rather than in registers
+# because vessel_submit clears every register before the gate, so anything the
+# return path needs must survive outside them -- the same reason the console
+# stub keeps its committed length in a cell.
+.global anomalous_ny_vessel_row_bytes
+anomalous_ny_vessel_row_bytes:
+    .zero 8
+.global anomalous_ny_vessel_body_length
+anomalous_ny_vessel_body_length:
     .zero 8
 .global anomalous_ny_vessel_line_length
 anomalous_ny_vessel_line_length:
