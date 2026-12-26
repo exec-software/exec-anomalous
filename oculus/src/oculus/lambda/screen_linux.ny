@@ -270,7 +270,7 @@ fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: Mon
                 v.pointer_y = event.y
                 screen_pointer(screen, event.pointer, event.x, event.y)
                 dirty = true
-            else if event.key != 0 and fresh_key(held, event, screen.access.visible) then
+            else if event.key != 0 and fresh_key(held, event, screen.access.visible or screen.panel == "review") then
                 screen_key(screen, event.key, event.shifted)
                 dirty = true
             end if
