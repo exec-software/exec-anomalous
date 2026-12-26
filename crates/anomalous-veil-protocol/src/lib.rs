@@ -19,6 +19,33 @@ pub mod loader_anonymous_policy;
 #[cfg(feature = "linux-loader-policy")]
 pub mod loader_tid_policy;
 
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_robust_list_policy;
+
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_rseq_policy;
+
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_relro_policy;
+
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_prlimit_policy;
+
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_exit_policy;
+
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_getrandom_policy;
+
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_clock_policy;
+
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_stdout_policy;
+
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_cat_policy;
+
 #[cfg(feature = "read-only-files")]
 pub mod file_service;
 
@@ -33,6 +60,12 @@ pub mod anonymous_mapping;
 
 #[cfg(feature = "source-mapping")]
 pub mod exit_word_stage;
+
+#[cfg(feature = "source-mapping")]
+pub mod robust_list_stage;
+
+#[cfg(feature = "source-mapping")]
+pub mod readonly_stage;
 
 #[cfg(feature = "source-mapping")]
 pub mod source_mapping_lifetime;
@@ -51,6 +84,9 @@ pub const query_operation: u64 = 17;
 pub const caller_read_operation: u64 = 18;
 pub const stage_operation: u64 = 19;
 pub const complete_operation: u64 = 20;
+/// Read one monotonic sample for the pending caller. The request carries its
+/// sequence and five zero words. Success returns that sequence and nanoseconds.
+pub const caller_monotonic_operation: u64 = 41;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum wire_error {

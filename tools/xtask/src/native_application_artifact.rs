@@ -7,6 +7,7 @@ const data_base: u64 = 0x800000;
 const image_limit: u64 = 8 * 4096;
 // Independent five-page bound for the measured native manifest loader.
 // Legacy application/runtime entry points retain their eight-page allowance.
+#[cfg(test)]
 const manifest_image_limit: u64 = 5 * 4096;
 const data_limit: u64 = 2 * 4096;
 const fault_alias: &str = "x86_64_native_application_user_fault_instruction";
@@ -190,19 +191,13 @@ pub(super) fn inspect_native_runtime_image(
     )
 }
 
-/// Explicit five-page profile for the separate native manifest loader.
-/// It preserves the private zeroed RW and ordinary CPU contracts.
+/// Scoped RX extent for a named sealed-package vessel profile.
 pub(super) fn inspect_native_manifest_image(
     bytes: &[u8],
     elf: &parsed_elf64,
+    code_limit: u64,
 ) -> Result<Vec<u8>, String> {
-    inspect_image_profile(
-        bytes,
-        elf,
-        None,
-        rodata_metadata::merge_strings,
-        manifest_image_limit,
-    )
+    inspect_image_profile(bytes, elf, None, rodata_metadata::merge_strings, code_limit)
 }
 
 #[derive(Clone, Copy)]
@@ -395,16 +390,9 @@ pub(super) fn inspect_native_manifest_instructions(
     image: &[u8],
     text_size: u64,
     fault: u64,
+    code_limit: u64,
 ) -> Result<(), String> {
-    inspect_instruction_profile(
-        disassembly,
-        image,
-        text_size,
-        fault,
-        None,
-        None,
-        manifest_image_limit,
-    )
+    inspect_instruction_profile(disassembly, image, text_size, fault, None, None, code_limit)
 }
 
 pub(super) fn inspect_linux_instructions(
@@ -1180,7 +1168,9 @@ mod tests {
         elf.section_headers[2].offset = rw_offset;
         elf.section_headers[3].offset = rw_offset + 128;
         assert_eq!(
-            inspect_native_manifest_image(&bytes, &elf).unwrap().len(),
+            inspect_native_manifest_image(&bytes, &elf, manifest_image_limit)
+                .unwrap()
+                .len(),
             20480
         );
         assert!(inspect_image(&bytes, &elf).is_ok());
@@ -1189,12 +1179,12 @@ mod tests {
         for (index, size) in [(0, 20481), (1, 8193)] {
             let mut changed = elf.clone();
             changed.program_headers[index].memory_size = size;
-            assert!(inspect_native_manifest_image(&bytes, &changed).is_err());
+            assert!(inspect_native_manifest_image(&bytes, &changed, manifest_image_limit).is_err());
         }
         for index in [0, 1] {
             let mut changed = elf.clone();
             changed.program_headers[index].flags = 7;
-            assert!(inspect_native_manifest_image(&bytes, &changed).is_err());
+            assert!(inspect_native_manifest_image(&bytes, &changed, manifest_image_limit).is_err());
         }
         let mut legacy = elf.clone();
         let mut legacy_bytes = bytes.clone();
@@ -1207,9 +1197,11 @@ mod tests {
         legacy.section_headers[3].offset = 0x9080;
         assert!(inspect_image(&legacy_bytes, &legacy).is_ok());
         assert!(inspect_native_runtime_image(&legacy_bytes, &legacy).is_ok());
-        assert!(inspect_native_manifest_image(&legacy_bytes, &legacy).is_err());
+        assert!(
+            inspect_native_manifest_image(&legacy_bytes, &legacy, manifest_image_limit).is_err()
+        );
         bytes[rw_offset as usize] = 1;
-        assert!(inspect_native_manifest_image(&bytes, &elf).is_err());
+        assert!(inspect_native_manifest_image(&bytes, &elf, manifest_image_limit).is_err());
     }
 
     fn instructions() -> (Vec<u8>, String) {
@@ -1288,7 +1280,16 @@ mod tests {
             listing.push_str(&format!("{:x}:\t90\tnop\n", 0x400000 + bytes.len()));
             bytes.push(0x90);
         }
-        assert!(inspect_native_manifest_instructions(&listing, &bytes, 20480, 0x40000b).is_ok());
+        assert!(
+            inspect_native_manifest_instructions(
+                &listing,
+                &bytes,
+                20480,
+                0x40000b,
+                manifest_image_limit
+            )
+            .is_ok()
+        );
         assert!(inspect_instructions(&listing, &bytes, 20480, 0x40000b).is_ok());
         for (old, new) in [
             ("movdqu", "vmovdqu"),
@@ -1300,14 +1301,24 @@ mod tests {
                     &listing.replace(old, new),
                     &bytes,
                     20480,
-                    0x40000b
+                    0x40000b,
+                    manifest_image_limit,
                 )
                 .is_err()
             );
         }
         listing.push_str("405000:\t90\tnop\n");
         bytes.push(0x90);
-        assert!(inspect_native_manifest_instructions(&listing, &bytes, 20481, 0x40000b).is_err());
+        assert!(
+            inspect_native_manifest_instructions(
+                &listing,
+                &bytes,
+                20481,
+                0x40000b,
+                manifest_image_limit
+            )
+            .is_err()
+        );
         assert!(inspect_instructions(&listing, &bytes, 20481, 0x40000b).is_ok());
     }
 

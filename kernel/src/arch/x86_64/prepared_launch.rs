@@ -43,18 +43,11 @@ enum launch_phase {
 struct multi_region_profile {
     mapping_count: u16,
     stack_region: usize,
-    #[cfg(any(test, feature = "source_mapping_execute_test"))]
-    controlled_source: bool,
+    source: source_launch_profile,
 }
 
-/// Trusted controller selection, never decoded from source or executable bytes.
-#[cfg(any(test, feature = "owned_source_test"))]
-#[derive(Clone, Copy)]
-pub(super) enum source_launch_profile {
-    multi_region,
-    #[cfg(any(test, feature = "source_mapping_execute_test"))]
-    controlled_execute,
-}
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+pub(super) use super::multi_region_plan::source_launch_profile;
 
 /// No fallible Drop: retain this value and its allocator/access/lifecycle tables
 /// after any failure until explicit cancellation succeeds or the proof halts.
@@ -192,14 +185,12 @@ impl prepared_launch {
         launch.multi_region = Some(multi_region_profile {
             mapping_count,
             stack_region,
-            #[cfg(any(test, feature = "source_mapping_execute_test"))]
-            controlled_source: false,
+            source: source_launch_profile::multi_region,
         });
         launch
     }
 
-    /// Preserve nine-region ownership while explicitly selecting either the
-    /// existing disjoint-code proof or the exact controlled single-code caller.
+    /// Retain the controller's choice for independent pre-allocation checks.
     #[cfg(any(test, feature = "owned_source_test"))]
     pub(super) fn new_source(
         mapping: staged_mapping,
@@ -207,16 +198,9 @@ impl prepared_launch {
         stack_region: usize,
         profile: source_launch_profile,
     ) -> Self {
-        let launch = Self::new_multi_region(mapping, admission, stack_region);
-        match profile {
-            source_launch_profile::multi_region => launch,
-            #[cfg(any(test, feature = "source_mapping_execute_test"))]
-            source_launch_profile::controlled_execute => {
-                let mut launch = launch;
-                launch.multi_region.as_mut().unwrap().controlled_source = true;
-                launch
-            }
-        }
+        let mut launch = Self::new_multi_region(mapping, admission, stack_region);
+        launch.multi_region.as_mut().unwrap().source = profile;
+        launch
     }
 
     #[cfg(feature = "owned_source_test")]
@@ -345,7 +329,12 @@ impl prepared_launch {
     /// The caller must retain complete privileged residency and access, borrow
     /// this mapping through every active root/continuation, and restore and
     /// withdraw them before ending that borrow. It may validate or activate the
-    /// mapping but must not replace, rebuild, clean, or change its payload.
+    /// mapping. The loader may also reduce the executable and interpreter
+    /// prefixes under distinct exclusive replies. Restore them in reverse
+    /// order only after irrevocable caller retirement. Every change requires
+    /// an independent active root, authenticated leases and
+    /// translation invalidation. No replacement, rebuild, cleanup or payload
+    /// change is permitted through this borrow.
     pub(super) unsafe fn committed_mapping_mut(
         &mut self,
     ) -> Result<&mut staged_mapping, launch_error> {
@@ -579,16 +568,33 @@ impl prepared_launch {
             && !mixed_workspace;
         #[cfg(not(any(test, feature = "native_manifest_test")))]
         let manifest_loader = false;
+        #[cfg(feature = "native_execution_test")]
+        let execution = self.arena_base.is_some()
+            && self.arena_kind == Some(super::arena_profile::arena_profile::execution)
+            && !workspace
+            && !mixed_workspace;
+        #[cfg(not(feature = "native_execution_test"))]
+        let execution = false;
+        #[cfg(feature = "native_setup_test")]
+        let setup = self.arena_base.is_some()
+            && self.arena_kind.is_some_and(|profile| {
+                profile.is_setup() && self.expected_code_pages == profile.code_pages()
+            })
+            && !workspace
+            && !mixed_workspace;
+        #[cfg(not(feature = "native_setup_test"))]
+        let setup = false;
         if !(matches!(self.expected_code_pages, 1 | 8)
             || (program && self.expected_code_pages == 2)
             || (manifest_loader && self.expected_code_pages == 5)
+            || setup
             || ((workspace || mixed_workspace) && self.expected_code_pages == 32))
             || plan.regions().count() != usize::from(self.mapping_count())
             || self.mapping.residency().is_none()
         {
             return Err(launch_error::invalid_profile);
         }
-        if manifest_loader
+        if (manifest_loader || execution || setup)
             && self.admission.bounds().initial_stack_pointer()
                 != super::mapping_plan::user_address_limit - 2 * page_size
         {
@@ -680,9 +686,10 @@ impl prepared_launch {
                     .map(|region| region.extent().start())
                     .ne([0x400000, 0x800000, base, stack_base])
                 || plan.reservations().count() != 5
-                || !plan
-                    .reservations()
-                    .any(|reservation| reservation.start() == 0 && reservation.page_count() == 512)
+                || !plan.reservations().any(|reservation| {
+                    reservation.start() == 0
+                        && reservation.page_count() == profile.low_reserved_pages()
+                })
                 || ![
                     base - page_size,
                     base + arena_pages * page_size,
@@ -752,7 +759,7 @@ impl prepared_launch {
             .ok_or(launch_error::invalid_profile)?;
         if profile.mapping_count != 9
             || plan.regions().count() != usize::from(profile.mapping_count)
-            || plan.data_pages() > 128
+            || !profile.source.accepts_pages(plan.data_pages())
             || residency.table_count() > 32
             || plan.regions().any(|region| {
                 let permissions = region.permissions();
@@ -794,9 +801,9 @@ impl prepared_launch {
         #[cfg(not(any(test, feature = "source_mapping_execute_test")))]
         let require_multiple = true;
         #[cfg(any(test, feature = "source_mapping_execute_test"))]
-        let require_multiple = !profile.controlled_source;
+        let require_multiple = profile.source != source_launch_profile::controlled_execute;
         #[cfg(any(test, feature = "source_mapping_execute_test"))]
-        if profile.controlled_source
+        if !require_multiple
             && !super::controlled_source_plan::matches(plan, self.admission, profile.stack_region)
         {
             return Err(launch_error::invalid_profile);
@@ -1491,6 +1498,50 @@ mod tests {
             }
         }
         true
+    }
+
+    #[test]
+    fn android_linker_rechecks_the_selected_budget_before_allocation() {
+        use super::super::{linux_loader_plan, owned_source_plan};
+        let bytes = linux_loader_plan::android_fixture();
+        let decoded = linux_loader_plan::native_plan::decode_android(&bytes).unwrap();
+        let android = source_launch_profile::android_linker;
+        for profile in [
+            android,
+            source_launch_profile::multi_region,
+            source_launch_profile::controlled_execute,
+        ] {
+            let (plan, admission) = owned_source_plan::validate_input_for(
+                &decoded.input(),
+                decoded.source_length,
+                android,
+            )
+            .unwrap();
+            assert_eq!(plan.data_pages(), 438);
+            assert_eq!(plan.tables().len(), 8);
+            let residency = resident_plan::new_with_ancestry(
+                &plan,
+                &[resident_request {
+                    virtual_address: 0x100000,
+                    page_count: 1,
+                    permissions: page_permissions { user: false, ..rx },
+                }],
+                frame_count as u64 * page_size
+                    | paging::present
+                    | paging::writable
+                    | paging::no_execute,
+                32,
+            )
+            .unwrap();
+            assert_eq!(residency.table_count(), 10);
+            let mapping = staged_mapping::new_resident(plan, residency).unwrap();
+            let owner = prepared_launch::new_source(mapping, admission, 8, profile);
+            if profile == android {
+                assert_eq!(owner.validate_profile(), Ok(()));
+            } else {
+                assert_eq!(owner.validate_profile(), Err(launch_error::invalid_profile));
+            }
+        }
     }
 
     #[test]
@@ -2414,6 +2465,7 @@ mod tests {
         base: u64,
         widths: [u64; 3],
         arena_permissions: page_permissions,
+        low_pages: u64,
         guarded: bool,
     ) -> staged_mapping {
         let [code_pages, arena_pages, stack_pages] = widths;
@@ -2432,7 +2484,7 @@ mod tests {
             },
         );
         let guards = [
-            (0, 512),
+            (0, low_pages),
             (loader_stack - page_size, 1),
             (stack_top, 1),
             (base - page_size, 1),
@@ -2456,7 +2508,7 @@ mod tests {
     }
 
     fn manifest_loader_owner(base: u64) -> prepared_launch {
-        let mapping = manifest_loader_mapping(base, [5, 32, 8], rw, true);
+        let mapping = manifest_loader_mapping(base, [5, 32, 8], rw, 1024, true);
         let admission =
             user_entry_plan::new(mapping.plan(), 0, 5 * page_size, code_base, 3, stack_top)
                 .unwrap();
@@ -2707,7 +2759,7 @@ mod tests {
 
     #[test]
     fn manifest_loader_refuses_wrong_geometry_and_unselected_wide_profiles_before_allocation() {
-        for variant in 0..22 {
+        for variant in 0..23 {
             let mut ledger = [0; frame_count / 4];
             let mut allocator = allocator(&mut ledger);
             let initial = allocator.accounting();
@@ -2735,9 +2787,12 @@ mod tests {
                 9 => rx,
                 _ => rw,
             };
-            let mapping = manifest_loader_mapping(base, widths, permissions, variant != 10);
+            // A stale one-PT exclusion must fail even with a small kernel.
+            let low_pages = if variant == 22 { 512 } else { 1024 };
+            let mapping =
+                manifest_loader_mapping(base, widths, permissions, low_pages, variant != 10);
             let admission = if variant == 21 {
-                let wider = manifest_loader_mapping(base, [6, 32, 8], rw, true);
+                let wider = manifest_loader_mapping(base, [6, 32, 8], rw, 1024, true);
                 user_entry_plan::new(wider.plan(), 0, 5 * page_size + 1, code_base, 3, stack_top)
                     .unwrap()
             } else {

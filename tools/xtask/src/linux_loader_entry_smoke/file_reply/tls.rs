@@ -93,7 +93,7 @@ pub(super) fn verify(
     )?;
     require_number(boundary, events[9], "fs_base", 0)?;
     require_number(resumed, events[9], "fs_base", fs_base)?;
-    require_bool(resumed, events[9], "returned_to_caller", scenario == 15)?;
+    require_bool(resumed, events[9], "returned_to_caller", scenario >= 15)?;
     check(
         decode_hex(record, event, "request_hex", request_size)? == request.encode(),
         "FS staging packet differs from the actual captured request",

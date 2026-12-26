@@ -41,7 +41,7 @@ pub(super) fn verify_boundary(
     if (plan[72]..plan[73]).contains(&instruction) {
         return verify_boundary_hardware(record, plan, source);
     }
-    // This alternative is used only after the execute reply in scenarios 8/9/10.
+    // The interpreter may run code from libc after its execute reply.
     // Its execute event and sealed reply are mandatory in the exact transcript.
     let returned = required_number(record, events[9], "instruction_pointer")?;
     let stack = required_number(record, events[9], "stack_pointer")?;
@@ -210,10 +210,7 @@ pub(super) fn verify(record: &structured_record, flow: &flow, file: &[u8]) -> Re
         "execute epoch is empty",
     )?;
     check(
-        matches!(
-            (flow.raw_calls(), flow.replies.len()),
-            (13, 12) | (14, 13) | (15, 14) | (16, 15) | (17, 16) | (18, 17) | (19, 18) | (20, 19)
-        ),
+        flow.pending_after(12),
         "execute lifetime lacks its sealed reply and later unreplied boundary",
     )?;
     verify_mapping_return(mapping_boundary(flow)?)?;

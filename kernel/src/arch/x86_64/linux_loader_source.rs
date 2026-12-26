@@ -24,12 +24,24 @@ use super::physical_access::bootstrap_physical_access;
 use crate::memory::physical::frame_allocator;
 
 #[cfg(any(test, feature = "linux_loader_entry_test"))]
-#[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
+#[cfg_attr(
+    any(
+        feature = "source_mapping_execute_test",
+        feature = "android_linker_test"
+    ),
+    allow(dead_code)
+)]
 pub(super) const source_byte_limit: u64 = 512 * 1024;
 const directory_capacity: u32 = 128;
 
 #[cfg(any(test, feature = "linux_loader_entry_test"))]
-#[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
+#[cfg_attr(
+    any(
+        feature = "source_mapping_execute_test",
+        feature = "android_linker_test"
+    ),
+    allow(dead_code)
+)]
 const file_name: &[u8] = b"opt/anomalous-linux-source";
 const fnv_offset: u64 = 0xcbf29ce484222325;
 const fnv_prime: u64 = 0x100000001b3;
@@ -127,7 +139,13 @@ impl source_controller {
     ///
     /// Import requires explicit privileged provisioning authority.
     #[cfg(any(test, feature = "linux_loader_entry_test"))]
-    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
+    #[cfg_attr(
+        any(
+            feature = "source_mapping_execute_test",
+            feature = "android_linker_test"
+        ),
+        allow(dead_code)
+    )]
     pub(super) fn new(
         grant: u64,
         expected_length: u64,
@@ -139,6 +157,22 @@ impl source_controller {
             expected_fnv64,
             file_name,
             source_byte_limit,
+        )
+    }
+
+    /// The separate firmware item and budget apply only to the Android caller.
+    #[cfg(any(test, feature = "android_linker_test"))]
+    pub(super) fn new_android(
+        grant: u64,
+        expected_length: u64,
+        expected_fnv64: u64,
+    ) -> Result<Self, source_load_error> {
+        Self::new_configured(
+            grant,
+            expected_length,
+            expected_fnv64,
+            b"opt/anomalous-android-source",
+            super::owned_source_plan::android_source_limit,
         )
     }
 
@@ -456,6 +490,11 @@ unsafe fn transfer(
 trait firmware_ports {
     fn select(&mut self, selector: u16);
     fn read_byte(&mut self) -> u8;
+    fn read_bytes(&mut self, output: &mut [u8]) {
+        for byte in output {
+            *byte = self.read_byte();
+        }
+    }
 }
 
 struct hardware_ports;
@@ -476,6 +515,22 @@ impl firmware_ports for hardware_ports {
             options(nomem, nostack, preserves_flags));
         }
         byte
+    }
+    #[cfg(feature = "native_renderer_preferences_test")]
+    fn read_bytes(&mut self, output: &mut [u8]) {
+        // SAFETY: The exclusive firmware stream has already checked the full
+        // transfer length. Read exactly that many consecutive bytes from the
+        // data port into this writable kernel buffer. DF is clear on return.
+        unsafe {
+            asm!(
+                "cld",
+                "rep insb",
+                in("dx") 0x511u16,
+                inout("rdi") output.as_mut_ptr() => _,
+                inout("rcx") output.len() => _,
+                options(nostack),
+            );
+        }
     }
 }
 
@@ -549,6 +604,228 @@ impl directory_scan {
     }
 }
 
+/// Read the proof controller's optional exact Unix-millisecond sample. A
+/// missing item selects cold reopen; malformed input fails admission.
+///
+/// # Safety
+/// The sole BSP owns read-only fw_cfg with interrupts and NMI excluded.
+#[cfg(all(
+    feature = "native_setup_completion_test",
+    not(feature = "native_setup_bridge_test")
+))]
+pub(super) unsafe fn setup_completion_clock() -> Result<Option<i64>, source_load_error> {
+    if super::interrupts::interrupts_enabled() {
+        return Err(source_load_error::interrupts_enabled);
+    }
+    let mut ports = hardware_ports;
+    let mut stream =
+        match firmware_stream::open(&mut ports, 8, b"opt/anomalous-setup-completion-clock", 8) {
+            Ok(stream) => stream,
+            Err(source_load_error::missing_entry) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+    let mut sample = [0; 8];
+    stream.read(&mut ports, &mut sample)?;
+    Ok(Some(i64::from_le_bytes(sample)))
+}
+
+/// Check provisioning before assigning a task an optional renderer edition.
+#[cfg(feature = "native_renderer_preferences_test")]
+pub(super) fn renderer_edition_supplied(
+    length: u64,
+    name: &'static [u8],
+) -> Result<bool, source_load_error> {
+    if super::interrupts::interrupts_enabled() {
+        return Err(source_load_error::interrupts_enabled);
+    }
+    match firmware_stream::open(&mut hardware_ports, length, name, length) {
+        Ok(_) => Ok(true),
+        Err(source_load_error::missing_entry) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// The two independently captured appearance inputs accepted by this proof.
+/// The missing firmware item represents an absent state file.
+#[cfg(feature = "native_renderer_preferences_test")]
+pub(super) const appearance_snapshot_bytes: usize = 263;
+
+#[cfg(feature = "native_renderer_preferences_test")]
+pub(super) fn appearance_snapshot(
+    output: &mut [u8; appearance_snapshot_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    if super::interrupts::interrupts_enabled() {
+        return Err(source_load_error::interrupts_enabled);
+    }
+    let mut ports = hardware_ports;
+    let name = b"opt/anomalous-renderer-appearance-state";
+    let limit = appearance_snapshot_bytes as u64;
+    let (mut stream, length, expected) = match firmware_stream::open(&mut ports, limit, name, limit)
+    {
+        Ok(stream) => (stream, appearance_snapshot_bytes, 0xe8e20a23c4c04bdb),
+        Err(source_load_error::missing_entry) => return Ok(None),
+        Err(source_load_error::size) => (
+            firmware_stream::open(&mut ports, 1, name, limit)?,
+            1,
+            0xaf63f64c860218ba,
+        ),
+        Err(error) => return Err(error),
+    };
+    let bytes = &mut output[..length];
+    stream.read(&mut ports, bytes)?;
+    if hash_bytes(fnv_offset, bytes) != expected {
+        bytes.fill(0);
+        return Err(source_load_error::hash);
+    }
+    Ok(Some(length))
+}
+
+#[cfg(feature = "native_renderer_desktop_test")]
+pub(super) fn desktop_snapshot(
+    output: &mut [u8; anomalous_native_runtime::desktop_state_read_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    if super::interrupts::interrupts_enabled() {
+        return Err(source_load_error::interrupts_enabled);
+    }
+    read_desktop_snapshot(&mut hardware_ports, output)
+}
+
+#[cfg(feature = "native_renderer_desktop_test")]
+fn read_desktop_snapshot(
+    ports: &mut impl firmware_ports,
+    output: &mut [u8; anomalous_native_runtime::desktop_state_read_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    const name: &[u8] = b"opt/anomalous-desktop-state";
+    // Keep each accepted, provisioned input exact, including the two limits.
+    // A present zero-byte entry is a different state from an omitted entry.
+    const snapshots: [(usize, u64); 5] = [
+        (365, 0xd8d7c2bb19d05811),
+        (1, 0xaf63f64c860218ba),
+        (235, 0x8a28044d18ce26f1),
+        (4072, 0x1e35a278a64223c9),
+        (0, fnv_offset),
+    ];
+    read_pinned_snapshot(ports, output, name, &snapshots)
+}
+
+#[cfg(feature = "native_renderer_sidebar_test")]
+pub(super) fn sidebar_snapshot(
+    output: &mut [u8; anomalous_native_runtime::sidebar_state_read_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    if super::interrupts::interrupts_enabled() {
+        return Err(source_load_error::interrupts_enabled);
+    }
+    read_sidebar_snapshot(&mut hardware_ports, output)
+}
+
+#[cfg(feature = "native_renderer_sidebar_test")]
+fn read_sidebar_snapshot(
+    ports: &mut impl firmware_ports,
+    output: &mut [u8; anomalous_native_runtime::sidebar_state_read_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    const name: &[u8] = b"opt/anomalous-sidebar-state";
+    // Distinct documents can share a length, including the two 512-byte
+    // response examples and the saved and unsupported-version inputs.
+    const snapshots: [(usize, u64); 13] = [
+        (454, 0x9c6298855bad96cc),
+        (454, 0xbcc8bf019e24085d),
+        (492, 0xf2b61be42f8b945c),
+        (492, 0xff739176e03e902f),
+        (1, 0xaf63f64c860218ba),
+        (460, 0xf1f84e77c1b7f864),
+        (369, 0x9d7ab7dd83e2ea40),
+        (455, 0x195c7d2edcaa26f4),
+        (493, 0x0f2f830bd12017e4),
+        (694, 0x0663129cec023eef),
+        (2028, 0x47be21aba8536098),
+        (2029, 0x32238672c5e5628c),
+        (0, fnv_offset),
+    ];
+    read_pinned_snapshot(ports, output, name, &snapshots)
+}
+
+#[cfg(feature = "native_renderer_conversation_test")]
+pub(super) fn conversation_snapshot(
+    output: &mut [u8; anomalous_native_runtime::conversation_state_read_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    if super::interrupts::interrupts_enabled() {
+        return Err(source_load_error::interrupts_enabled);
+    }
+    read_conversation_snapshot(&mut hardware_ports, output)
+}
+
+#[cfg(feature = "native_renderer_conversation_test")]
+fn read_conversation_snapshot(
+    ports: &mut impl firmware_ports,
+    output: &mut [u8; anomalous_native_runtime::conversation_state_read_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    const name: &[u8] = b"opt/anomalous-conversation-state";
+    // Keep equal extents together. This proof admits only the captured
+    // conversation inputs, including distinct full-page and same-size states.
+    const snapshots: [(usize, u64); 27] = [
+        (0, fnv_offset),            // empty
+        (1, 0xaf63f64c860218ba),    // malformed
+        (89, 0x0d29f2ba17db0656),   // wrong-threads
+        (105, 0xb5a0726832e44092),  // opaque-child
+        (181, 0xa0abc0fc823fab22),  // single
+        (406, 0xfc1ad6e1e6c5f8f3),  // without-revision
+        (419, 0x745fe47088f120ef),  // pair
+        (419, 0x3181c0f26c878cf4),  // unsupported
+        (419, 0x5ec3c46feb94e66f),  // wrong-drafts
+        (419, 0x098884cf7c60ae6f),  // wrong-pinned
+        (420, 0xa52310c52b8b161e),  // revision-negative
+        (434, 0x48f1ebc0bb520c62),  // revision-over
+        (434, 0x264316a030e68011),  // revision-upper
+        (470, 0x41ceb4ba5f189785),  // unicode
+        (488, 0x049c0fab56d35c1a),  // ui-unicode
+        (491, 0xf5dd35999b26bfd6),  // boundary-512
+        (492, 0xc40af80855ccce03),  // boundary-513
+        (637, 0x51ef83b080599659),  // whitespace
+        (658, 0xbdc28c4f5e7f500a),  // four
+        (750, 0x2e18aadbd02336d6),  // duplicate-id
+        (1189, 0xd0a563fba716b7d1), // messages
+        (1697, 0xe2c060257e754a9e), // tour
+        (2027, 0x245855aa019c4dd6), // boundary-2048
+        (2027, 0x441605deb948d3ff), // ui-2048
+        (2028, 0x34d073e66f8d1803), // boundary-2049
+        (4096, 0x08df07c5cb45dcef), // boundary-4117
+        (4096, 0xba834883200998e2), // padded-2048
+    ];
+    read_pinned_snapshot(ports, output, name, &snapshots)
+}
+
+#[cfg(feature = "native_renderer_desktop_test")]
+fn read_pinned_snapshot(
+    ports: &mut impl firmware_ports,
+    output: &mut [u8],
+    name: &'static [u8],
+    snapshots: &[(usize, u64)],
+) -> Result<Option<usize>, source_load_error> {
+    let mut previous = None;
+    for &(length, _) in snapshots {
+        if previous == Some(length) {
+            continue;
+        }
+        previous = Some(length);
+        let mut stream = match firmware_stream::open_exact(ports, length as u64, name) {
+            Ok(stream) => stream,
+            Err(source_load_error::missing_entry) => return Ok(None),
+            Err(source_load_error::size) => continue,
+            Err(error) => return Err(error),
+        };
+        let bytes = output.get_mut(..length).ok_or(source_load_error::size)?;
+        if length != 0 {
+            stream.read(ports, bytes)?;
+        }
+        if !snapshots.contains(&(length, hash_bytes(fnv_offset, bytes))) {
+            bytes.fill(0);
+            return Err(source_load_error::hash);
+        }
+        return Ok(Some(length));
+    }
+    Err(source_load_error::size)
+}
+
 struct firmware_stream {
     remaining: u64,
 }
@@ -560,6 +837,16 @@ impl firmware_stream {
         byte_limit: u64,
     ) -> Result<Self, source_load_error> {
         validate_input(1, expected_length, name, byte_limit)?;
+        Self::open_exact(ports, expected_length, name)
+    }
+
+    // Renderer snapshot rosters can provision an exact empty
+    // item. General sources still validate their nonempty extent first.
+    fn open_exact(
+        ports: &mut impl firmware_ports,
+        expected_length: u64,
+        name: &'static [u8],
+    ) -> Result<Self, source_load_error> {
         ports.select(0);
         if read_array::<4>(ports) != *b"QEMU" {
             return Err(source_load_error::signature);
@@ -591,9 +878,7 @@ impl firmware_stream {
         {
             return Err(source_load_error::chunk);
         }
-        for byte in output.iter_mut() {
-            *byte = ports.read_byte();
-        }
+        ports.read_bytes(output);
         self.remaining -= output.len() as u64;
         Ok(())
     }
@@ -662,6 +947,160 @@ mod tests {
             self.offset += 1;
             self.reads += 1;
             byte
+        }
+    }
+
+    #[cfg(feature = "native_renderer_desktop_test")]
+    #[test]
+    fn desktop_snapshot_distinguishes_absence_empty_and_wrong_scope() {
+        let desktop = b"opt/anomalous-desktop-state";
+        let appearance = b"opt/anomalous-renderer-appearance-state";
+        let mut output = [0; anomalous_native_runtime::desktop_state_read_bytes];
+
+        let mut wrong_scope = ports::new(&[entry(appearance, 0x31, 1)], b"{");
+        assert_eq!(
+            read_desktop_snapshot(&mut wrong_scope, &mut output),
+            Ok(None)
+        );
+        assert!(!wrong_scope.selections.contains(&0x31));
+        assert!(output.iter().all(|byte| *byte == 0));
+
+        let mut empty = ports::new(&[entry(desktop, 0x31, 0)], b"");
+        assert_eq!(read_desktop_snapshot(&mut empty, &mut output), Ok(Some(0)));
+
+        let mut malformed = ports::new(&[entry(desktop, 0x31, 1)], b"{");
+        assert_eq!(
+            read_desktop_snapshot(&mut malformed, &mut output),
+            Ok(Some(1))
+        );
+        assert_eq!(output[0], b'{');
+
+        let mut tampered = ports::new(&[entry(desktop, 0x31, 1)], b"}");
+        assert_eq!(
+            read_desktop_snapshot(&mut tampered, &mut output),
+            Err(source_load_error::hash)
+        );
+        assert!(output.iter().all(|byte| *byte == 0));
+
+        let mut wrong_extent = ports::new(&[entry(desktop, 0x31, 2)], b"{}");
+        assert_eq!(
+            read_desktop_snapshot(&mut wrong_extent, &mut output),
+            Err(source_load_error::size)
+        );
+        assert!(!wrong_extent.selections.contains(&0x31));
+    }
+
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    #[test]
+    fn sidebar_reads_only_its_own_pinned_snapshot() {
+        let sidebar = b"opt/anomalous-sidebar-state";
+        let desktop = b"opt/anomalous-desktop-state";
+        let mut output = [0; anomalous_native_runtime::sidebar_state_read_bytes];
+        let mut missing = ports::new(&[entry(desktop, 0x31, 1)], b"{");
+        assert_eq!(read_sidebar_snapshot(&mut missing, &mut output), Ok(None));
+        assert!(!missing.selections.contains(&0x31));
+
+        let mut empty = ports::new(&[entry(sidebar, 0x31, 0)], b"");
+        assert_eq!(read_sidebar_snapshot(&mut empty, &mut output), Ok(Some(0)));
+        let mut malformed = ports::new(&[entry(sidebar, 0x31, 1)], b"{");
+        assert_eq!(read_desktop_snapshot(&mut malformed, &mut output), Ok(None));
+        assert!(!malformed.selections.contains(&0x31));
+        assert_eq!(
+            read_sidebar_snapshot(&mut malformed, &mut output),
+            Ok(Some(1))
+        );
+        assert_eq!(output[0], b'{');
+
+        for length in [454, 694, 2028, 2029] {
+            let mut tampered =
+                ports::new(&[entry(sidebar, 0x31, length)], &vec![1; length as usize]);
+            assert_eq!(
+                read_sidebar_snapshot(&mut tampered, &mut output),
+                Err(source_load_error::hash)
+            );
+            assert!(output.iter().all(|byte| *byte == 0));
+        }
+        for length in [2, 2027, 2030, 4097] {
+            let mut wrong_extent = ports::new(&[entry(sidebar, 0x31, length)], b"");
+            assert_eq!(
+                read_sidebar_snapshot(&mut wrong_extent, &mut output),
+                Err(source_load_error::size)
+            );
+            assert!(!wrong_extent.selections.contains(&0x31));
+        }
+        let mut repeated = ports::new(&[entry(sidebar, 0x31, 1), entry(sidebar, 0x32, 1)], b"{");
+        assert_eq!(
+            read_sidebar_snapshot(&mut repeated, &mut output),
+            Err(source_load_error::duplicate_entry)
+        );
+        assert!(!repeated.selections.contains(&0x31));
+    }
+
+    #[cfg(feature = "native_renderer_conversation_test")]
+    #[test]
+    fn conversation_reads_only_the_pinned_document_and_preserves_absence() {
+        let name = b"opt/anomalous-conversation-state";
+        let mut output = [0; anomalous_native_runtime::conversation_state_read_bytes];
+        let mut unrelated = ports::new(&[entry(b"opt/anomalous-sidebar-state", 0x31, 1)], b"{");
+        assert_eq!(
+            read_conversation_snapshot(&mut unrelated, &mut output),
+            Ok(None)
+        );
+        assert!(!unrelated.selections.contains(&0x31));
+        for bytes in [b"".as_slice(), b"{"] {
+            let mut source = ports::new(&[entry(name, 0x31, bytes.len() as u32)], bytes);
+            assert_eq!(read_sidebar_snapshot(&mut source, &mut output), Ok(None));
+            assert!(!source.selections.contains(&0x31));
+            assert_eq!(
+                read_conversation_snapshot(&mut source, &mut output),
+                Ok(Some(bytes.len()))
+            );
+            assert_eq!(&output[..bytes.len()], bytes);
+        }
+        for length in [1, 419, 2027, 4096] {
+            let mut source = ports::new(&[entry(name, 0x31, length)], &vec![1; length as usize]);
+            assert_eq!(
+                read_conversation_snapshot(&mut source, &mut output),
+                Err(source_load_error::hash)
+            );
+            assert!(output.iter().all(|byte| *byte == 0));
+        }
+        for length in [2, 4095, 4097] {
+            let mut source = ports::new(&[entry(name, 0x31, length)], b"");
+            assert_eq!(
+                read_conversation_snapshot(&mut source, &mut output),
+                Err(source_load_error::size)
+            );
+            assert!(!source.selections.contains(&0x31));
+        }
+        let mut repeated = ports::new(&[entry(name, 0x31, 1), entry(name, 0x32, 1)], b"{");
+        assert_eq!(
+            read_conversation_snapshot(&mut repeated, &mut output),
+            Err(source_load_error::duplicate_entry)
+        );
+        assert!(!repeated.selections.contains(&0x31));
+    }
+
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    #[test]
+    fn same_length_snapshots_allow_each_pinned_digest_and_read_once() {
+        let name = b"opt/anomalous-sidebar-state";
+        let roster = [
+            (1, hash_bytes(fnv_offset, b"a")),
+            (1, hash_bytes(fnv_offset, b"b")),
+        ];
+        for byte in [b'a', b'b', b'c'] {
+            let mut input = ports::new(&[entry(name, 0x31, 1)], &[byte]);
+            let mut output = [0];
+            let result = read_pinned_snapshot(&mut input, &mut output, name, &roster);
+            if byte == b'c' {
+                assert_eq!(result, Err(source_load_error::hash));
+                assert_eq!(output, [0]);
+            } else {
+                assert_eq!(result, Ok(Some(1)));
+                assert_eq!(output, [byte]);
+            }
+            assert_eq!(input.selections, [0, 1, 0x19, 0x31]);
         }
     }
 
@@ -792,6 +1231,30 @@ mod tests {
             Some(source_load_error::duplicate_entry)
         );
         assert_eq!(ports.selections, [0, 1, 0x19]);
+    }
+
+    #[test]
+    fn android_source_uses_a_separate_item_and_bounded_budget() {
+        let limit = 2 * 1024 * 1024;
+        let source = source_controller::new_android(1, limit, 17).unwrap();
+        assert_eq!(source.name, b"opt/anomalous-android-source");
+        assert_eq!(
+            source.budget,
+            source_budget {
+                max_bytes: limit,
+                max_pages: 512
+            }
+        );
+        for length in [0, limit + 1, u64::MAX] {
+            assert_eq!(
+                source_controller::new_android(1, length, 17).err(),
+                Some(source_load_error::invalid_input)
+            );
+        }
+        assert_eq!(
+            source_controller::new(1, 2_068_648, 17).err(),
+            Some(source_load_error::invalid_input)
+        );
     }
 
     #[test]

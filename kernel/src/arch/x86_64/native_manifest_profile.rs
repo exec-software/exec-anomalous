@@ -99,8 +99,12 @@ pub(super) fn emit(
     let mut serial = serial_port::com1();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.native_manifest_test.ready","level":"info","vendor":"{}","tasks":1,"scenarios":10,"code_pages":{},"descriptor_bytes":256,"arena_bytes":131072,"stack_bytes":32768,"mappings":4,"data_frames":{},"table_frames":9,"leases":6,"free_frames":{},"edition_mapped":false}}"#,
-        vendor, program_code_pages, expected_data_frames, initial.free
+        r#"{{"schema":1,"event":"kernel.native_manifest_test.ready","level":"info","vendor":"{}","tasks":1,"scenarios":10,"code_pages":{},"descriptor_bytes":256,"arena_bytes":131072,"stack_bytes":32768,"mappings":4,"data_frames":{},"table_frames":{},"leases":6,"free_frames":{},"edition_mapped":false}}"#,
+        vendor,
+        program_code_pages,
+        expected_data_frames,
+        expected_table_frames(),
+        initial.free
     );
     let mut total_zeroed = 0;
     let mut total_writes = 0;

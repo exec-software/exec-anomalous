@@ -929,7 +929,7 @@ fn text_width(text: &str, scale: usize) -> usize {
         .saturating_sub(scale)
 }
 
-fn glyph(character: char) -> [u8; 7] {
+pub(crate) fn glyph(character: char) -> [u8; 7] {
     match character {
         'A' => [
             0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,

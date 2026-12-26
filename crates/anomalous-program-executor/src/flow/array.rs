@@ -59,9 +59,32 @@ impl descriptor {
     }
 }
 
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+const descriptor_slots: usize = 2048;
+#[cfg(all(
+    target_os = "none",
+    feature = "native_desktop_preferences",
+    not(feature = "native_conversation_save")
+))]
+const descriptor_slots: usize = super::maximum_desktop_arrays;
+const element_slots: usize = if cfg!(any(
+    not(target_os = "none"),
+    feature = "native_conversation_save"
+)) {
+    4608
+} else {
+    maximum_array_elements
+};
+#[cfg(all(target_os = "none", not(feature = "native_desktop_preferences")))]
+const descriptor_slots: usize = maximum_arrays;
+
 pub(super) struct array_arena<'a> {
-    descriptors: [Option<descriptor>; maximum_arrays],
-    elements: [value<'a>; maximum_array_elements],
+    descriptors: [Option<descriptor>; descriptor_slots],
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    descriptor_limit: usize,
+    elements: [value<'a>; element_slots],
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    element_limit: usize,
     used: usize,
     count: usize,
 }
@@ -69,8 +92,12 @@ pub(super) struct array_arena<'a> {
 impl<'a> array_arena<'a> {
     pub(super) const fn new() -> Self {
         Self {
-            descriptors: [None; maximum_arrays],
-            elements: [value::integer(0); maximum_array_elements],
+            descriptors: [None; descriptor_slots],
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+            descriptor_limit: maximum_arrays,
+            elements: [value::integer(0); element_slots],
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            element_limit: maximum_array_elements,
             used: 0,
             count: 0,
         }
@@ -79,8 +106,27 @@ impl<'a> array_arena<'a> {
     pub(super) fn clear(&mut self) {
         self.descriptors.fill(None);
         self.elements.fill(value::integer(0));
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        {
+            self.element_limit = maximum_array_elements;
+        }
         self.used = 0;
         self.count = 0;
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+        {
+            self.descriptor_limit = maximum_arrays;
+        }
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    pub(super) fn use_preference_capacity(&mut self) {
+        self.descriptor_limit = super::maximum_desktop_arrays;
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    pub(super) fn enable_conversation_save(&mut self) {
+        self.descriptor_limit = descriptor_slots;
+        self.element_limit = element_slots;
     }
 
     pub(super) fn allocate(
@@ -144,15 +190,23 @@ impl<'a> array_arena<'a> {
     }
 
     fn end_after(&self, charge: usize) -> Result<usize, error> {
+        #[cfg(all(target_os = "none", not(feature = "native_conversation_save")))]
+        let limit = maximum_array_elements;
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        let limit = self.element_limit;
         self.used
             .checked_add(charge)
-            .filter(|end| *end <= maximum_array_elements)
+            .filter(|end| *end <= limit)
             .ok_or(error::array_limit)
     }
 
     fn reserve(&mut self, length: usize, storage: storage_kind) -> Result<array_handle, error> {
         let end = self.end_after(length)?;
-        if self.count == maximum_arrays {
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+        let limit = self.descriptor_limit;
+        #[cfg(all(target_os = "none", not(feature = "native_desktop_preferences")))]
+        let limit = maximum_arrays;
+        if self.count >= limit {
             return Err(error::array_limit);
         }
         self.descriptors[self.count] = Some(descriptor {
@@ -266,9 +320,10 @@ impl<'a> array_arena<'a> {
         // Moving an extent charges every new cell. Keep the descriptor identity
         // and finish the capacity check before modifying either extent.
         if !at_tail {
-            let old = descriptor.start..old_end;
-            self.elements.copy_within(old.clone(), self.used);
-            self.elements[old].fill(value::integer(0));
+            let (committed, available) = self.elements.split_at_mut(self.used);
+            let old = &mut committed[descriptor.start..old_end];
+            available[..descriptor.length].copy_from_slice(old);
+            old.fill(value::integer(0));
             descriptor.start = self.used;
         }
         self.elements[end - 1] = item;
@@ -662,6 +717,54 @@ end function
         assert_eq!(number(&arena, fresh, 1), 0);
         arena.clear();
         assert!(arena.is_clear());
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn preference_descriptor_capacity_is_local_to_one_execution() {
+        let mut arrays = array_arena::new();
+        for limit in [
+            maximum_arrays,
+            super::super::maximum_desktop_arrays,
+            descriptor_slots,
+            maximum_arrays,
+        ] {
+            if limit == descriptor_slots {
+                arrays.enable_conversation_save();
+            } else if limit == super::super::maximum_desktop_arrays {
+                arrays.use_preference_capacity();
+            }
+            for _ in 0..limit {
+                arrays.allocate(&[], kind::text).unwrap();
+            }
+            assert!(matches!(
+                arrays.allocate(&[], kind::text),
+                Err(error::array_limit)
+            ));
+            assert_eq!(arrays.used, 0);
+            arrays.clear();
+            assert!(arrays.is_clear());
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn conversation_save_element_capacity_is_local_to_one_execution() {
+        let mut arrays = array_arena::new();
+        for limit in [
+            maximum_array_elements,
+            element_slots,
+            maximum_array_elements,
+        ] {
+            if limit == element_slots {
+                arrays.enable_conversation_save();
+            }
+            arrays.allocate_buffer(limit as i64).unwrap();
+            assert!(matches!(arrays.allocate_buffer(1), Err(error::array_limit)));
+            assert_eq!((arrays.count, arrays.used), (1, limit));
+            arrays.clear();
+            assert!(arrays.is_clear());
+        }
     }
 
     #[test]

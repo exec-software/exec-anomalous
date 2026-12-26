@@ -178,6 +178,21 @@ pub(super) fn validate_loader_anonymous_copy_binding(
     validate_profile_copy_binding::<11>(retained, bounds, tasks, circles, scheduler, identity)
 }
 
+#[cfg(all(
+    feature = "linux_loader_entry_test",
+    not(feature = "source_mapping_execute_test")
+))]
+pub(super) fn validate_loader_heap_copy_binding(
+    retained: task_identity,
+    bounds: task_bounds,
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    identity: task_identity,
+) -> Result<(), user_copy_error> {
+    validate_profile_copy_binding::<12>(retained, bounds, tasks, circles, scheduler, identity)
+}
+
 /// The retained native-arena owner selects this exact four-mapping profile.
 /// A user descriptor or an observed circle count must never select it.
 #[cfg(any(
@@ -348,6 +363,28 @@ pub(super) fn validate_loader_anonymous_suspended_copy_binding(
     authorization: &scheduler_call_authorization,
 ) -> Result<(), user_copy_error> {
     validate_loader_profile_suspended_copy_binding::<11>(
+        retained_caller,
+        retained_veil,
+        tasks,
+        circles,
+        scheduler,
+        authorization,
+    )
+}
+
+#[cfg(all(
+    feature = "linux_loader_entry_test",
+    not(feature = "source_mapping_execute_test")
+))]
+pub(super) fn validate_loader_heap_suspended_copy_binding(
+    retained_caller: (task_identity, task_bounds),
+    retained_veil: (task_identity, task_bounds),
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    authorization: &scheduler_call_authorization,
+) -> Result<(), user_copy_error> {
+    validate_loader_profile_suspended_copy_binding::<12>(
         retained_caller,
         retained_veil,
         tasks,
@@ -1355,6 +1392,93 @@ mod tests {
                     }
                 );
             }
+        }
+    }
+
+    #[cfg(all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    ))]
+    #[test]
+    fn heap_copy_tracks_exact_caller_mappings_and_keeps_the_veil_at_three() {
+        let (mut tasks, mut circles, mut scheduler, [caller, _, veil], bounds) =
+            live_group_with_circles(circle_table::new_loader_heap_runtime());
+        let kind = circle_child_kind::mapping;
+        circles.attach_children(caller.circle(), kind, 7).unwrap();
+        let (mut pending, mut waiting) = (None, None);
+        for expected in [10, 11, 12, 11, 10] {
+            let count = circles
+                .snapshot(caller.circle())
+                .unwrap()
+                .children()
+                .mappings();
+            if count < expected {
+                circles.attach_child(caller.circle(), kind).unwrap();
+            } else if count > expected {
+                circles.detach_child(caller.circle(), kind).unwrap();
+            }
+            for profile in [10, 11, 12] {
+                let validate = match profile {
+                    10 => validate_loader_mapping_copy_binding,
+                    11 => validate_loader_anonymous_copy_binding,
+                    _ => validate_loader_heap_copy_binding,
+                };
+                assert_eq!(
+                    validate(caller, bounds, &tasks, &circles, &scheduler, caller),
+                    if profile == expected {
+                        Ok(())
+                    } else {
+                        Err(user_copy_error::circle_binding)
+                    },
+                );
+            }
+
+            scheduler
+                .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+                .unwrap()
+                .commit();
+            let authorization = pending.as_ref().unwrap();
+            for profile in [10, 11, 12] {
+                let validate = match profile {
+                    10 => validate_loader_mapping_suspended_copy_binding,
+                    11 => validate_loader_anonymous_suspended_copy_binding,
+                    _ => validate_loader_heap_suspended_copy_binding,
+                };
+                assert_eq!(
+                    validate(
+                        (caller, bounds),
+                        (veil, bounds),
+                        &tasks,
+                        &circles,
+                        &scheduler,
+                        authorization
+                    ),
+                    if profile == expected {
+                        Ok(())
+                    } else {
+                        Err(user_copy_error::circle_binding)
+                    },
+                );
+            }
+            if expected == 12 {
+                circles.attach_child(veil.circle(), kind).unwrap();
+                assert_eq!(
+                    validate_loader_heap_suspended_copy_binding(
+                        (caller, bounds),
+                        (veil, bounds),
+                        &tasks,
+                        &circles,
+                        &scheduler,
+                        authorization,
+                    ),
+                    Err(user_copy_error::circle_binding)
+                );
+                circles.detach_child(veil.circle(), kind).unwrap();
+            }
+            scheduler
+                .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+                .unwrap()
+                .commit();
         }
     }
 

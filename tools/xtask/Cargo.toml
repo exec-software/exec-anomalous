@@ -11,7 +11,9 @@ publish = false
 anomalous-document-protocol.workspace = true
 anomalous-native-runtime.workspace = true
 anomalous-program-manifest.workspace = true
-anomalous-elf-adapter = { workspace = true, features = ["linux_image"] }
+anomalous-program-flow.workspace = true
+anomalous-program-executor = { path = "../../crates/anomalous-program-executor" }
+anomalous-elf-adapter = { workspace = true, features = ["linux_image", "android_image"] }
 anomalous-abi.workspace = true
 anomalous-veil-protocol = { workspace = true, features = ["linux-loader-policy", "read-only-files", "source-read"] }
 anomalous-editor-contract = { path = "../../crates/anomalous-editor-contract" }

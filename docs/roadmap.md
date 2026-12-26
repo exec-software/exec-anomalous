@@ -4,14 +4,16 @@ Anomalous advances when a capability has evidence, not when a date arrives.
 Each milestone must preserve boot diagnostics, document its invariants and
 failure modes, and expose equivalent truth to human and machine clients.
 
-## Current selected sequence — native Antimatter Next, then Linux ELF
+## Current work — Linux ELF against the native Antimatter baseline
 
 **Product Milestone 1 is Antimatter Next running, rendering and receiving
 input inside Anomalous through the native ABI and NIL.**
 [ADR 0131](adr/0131-prioritize-native-antimatter-next.md) defines the native
-milestone and subsequent comparison with its Linux ELF build. Qualify the
-native interpreter, connect the actual application and renderer, and test a
-workspace edit and save through native services.
+milestone and subsequent comparison with its Linux ELF build.
+[ADR 0201](adr/0201-freeze-antimatter-conversation-comparisons.md) freezes
+the native reader and editable conversation replay. Use those workloads
+for comparisons as Linux support grows. Full workspace integration remains
+open.
 
 ### Desktop and file model
 
@@ -27,11 +29,11 @@ Check that a single file can appear in several virtual folders, that sorting
 changes only the view, and that showing hidden files preserves every access
 check. Host builds and foreign adapters keep their own naming conventions.
 
-### Paused Linux ELF work
+### Linux ELF loader
 
-The [pause checkpoint](../notebook/Overview/Current%20State.md#paused-linux-elf-checkpoint--task-id-registration)
-records the branch, commit and first pending request. The numbered milestones
-farther below retain historical names.
+The [earlier checkpoint](../notebook/Overview/Current%20State.md#paused-linux-elf-checkpoint--task-id-registration)
+preserves the loader state before the native work. The current proof starts
+from the public tree that includes the conversation baseline.
 
 [ADR 0074](adr/0074-plan-linux-images-and-initial-stacks.md) established host
 image and startup planning; accepted
@@ -75,9 +77,40 @@ interpreter writes to the new allocation and reaches the thread-pointer
 request. [ADR 0129](adr/0129-return-the-pinned-linux-loader-set-fs.md)
 commits the sequence-18 FS update and observes `set_tid_address` under
 that new base. [ADR 0130](adr/0130-return-the-pinned-linux-loader-tid.md)
-returns the namespace TID at sequence 19 and captures the pending
-`set_robust_list` invocation. Further syscall handling, dynamic linking,
-main `true` entry, Linux exit, and Electron/Antimatter execution remain open.
+returns the namespace TID at sequence 19.
+[ADR 0202](adr/0202-register-the-pinned-linux-loader-robust-list.md)
+returns zero for `set_robust_list` at sequence 20.
+[ADR 0203](adr/0203-return-unavailable-for-the-loader-rseq-probe.md)
+returns `-ENOSYS` for `rseq` at sequence 21.
+[ADR 0204](adr/0204-protect-the-relocated-libc-pages.md)
+makes four relocated libc pages read-only at sequence 22.
+[ADR 0205](adr/0205-protect-the-launched-linux-images.md)
+protects one executable page at sequence 23 and two interpreter pages at
+sequence 24. [ADR 0206](adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md)
+answers libc's stack-limit query at sequence 25. The unchanged `true`
+executable reaches its entry point and `main`. The supervisor accepts
+`exit_group(0)` at sequence 26. The
+[guest log](../notebook/Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
+records the execution trace and how to reproduce it.
+
+[ADR 0207](adr/0207-sample-monotonic-time-for-linux-echo.md)
+adds a second unchanged executable. The
+[echo launch](../notebook/Development/2026-12-21%20Linux%20Echo%20Startup%20Log.md)
+reaches `main`, takes the unavailable entropy path and completes two
+clock reads. [ADR 0208](adr/0208-preserve-the-linux-echo-break-on-refused-growth.md)
+answers the second heap query and refuses the observed extension.
+[ADR 0209](adr/0209-back-the-linux-echo-allocation.md) gives the caller
+a 1 MiB anonymous mapping at sequence 31. The
+[seventh launch](../notebook/Development/2026-12-21%20Linux%20Echo%20Mapping%20Log.md)
+records writes to that memory and stops at `fstat(1, …)`.
+[ADR 0210](adr/0210-capture-linux-echo-output-and-exit.md) answers that
+query in later launches. The [final launch](../notebook/Development/2026-12-21%20Linux%20Echo%20Output%20Log.md)
+writes `Anomalous\n`, closes descriptors 1 and 2 and reaches
+`exit_group(0)` at call 36.
+[ADR 0211](adr/0211-copy-linux-standard-input-through-cat.md) adds
+a read-only stdin file. The [cat launches](../notebook/Development/2026-12-25%20Linux%20Cat%20Input%20Log.md)
+copy binary and text input through the caller heap, observe EOF and
+exit at call 41.
 Foreign syscall and ELF policy remain in userspace.
 Windows and macOS follow the Linux baseline.
 
@@ -345,10 +378,12 @@ boundaries and the source evidence. The next gates are:
 3. Qualify the native NIL interpreter and connect Antimatter Next's runtime
    and desktop provider to the native services. Compare window, input and
    open/edit/save/relaunch behavior with its Linux host build.
-4. Resume the pinned Linux loader at request 20. Follow the unchanged
-   interpreter through the remaining startup services to a small-program
-   exit. Qualify the services needed by the Antimatter Next Linux bundle,
-   then compare its behavior in the guest with the native application.
+4. Preserve the silent `true` exit, the `echo` capture and both `cat`
+   copies as Linux regressions. Keep the earlier allocation and pending-call
+   cases. Next, exercise multiple nonempty reads before EOF and check
+   that each write uses the current bytes and count. Qualify the services
+   needed by the Antimatter Next Linux bundle, then compare its behavior
+   in the guest with the native application.
    Windows and macOS, Reliquary framing, inference and HAG acceleration
    follow separately.
 

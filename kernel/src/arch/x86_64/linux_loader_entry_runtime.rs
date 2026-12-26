@@ -1,4 +1,4 @@
-//! Supervised unchanged interpreter file-service replies and dependent containment.
+//! Supervised interpreter entry, observation, file service and dependent containment.
 //! ELF interpretation and Linux operation policy remain outside this module.
 use super::application_cpu::{self, x86_64_application_enter, x86_64_application_resume_kernel};
 use super::linux_loader_plan::native_plan;
@@ -10,6 +10,7 @@ use super::owned_execution::{
     loader_mapping_context, loader_mapping_observation, owned_execution_group, tls_bases_are_zero,
     user_stack_top,
 };
+use super::prepared_launch::source_launch_profile;
 use super::scheduler_test::scheduler_frame;
 use super::{descriptors, exceptions, interrupts, linux_syscall, paging, task_tls};
 use crate::circle::circle_table;
@@ -30,9 +31,63 @@ use anomalous_veil_protocol::{native_status, source_mapping::source_mapping_requ
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
-const boundary_capacity: usize = 32;
+#[cfg(feature = "android_linker_test")]
+#[path = "linux_loader_entry_runtime/android.rs"]
+mod android;
+const android_profile: bool = cfg!(feature = "android_linker_test") && !command_profile;
+#[cfg(feature = "android_linker_test")]
+const launch_profile: source_launch_profile = if android_profile {
+    source_launch_profile::android_linker
+} else {
+    source_launch_profile::multi_region
+};
+#[cfg(not(feature = "android_linker_test"))]
+const launch_profile: source_launch_profile = source_launch_profile::multi_region;
+const event_profile: &str = if android_profile {
+    "android_linker_test"
+} else {
+    "linux_loader_entry_test"
+};
+
+// One slot per invocation, including the final suspended successor.
+const boundary_capacity: usize = if echo_profile {
+    super::linux_loader_reply::echo_last_call as usize
+} else if cat_profile {
+    super::linux_loader_reply::cat_last_call as usize
+} else {
+    32
+};
+const echo_profile: bool = cfg!(feature = "linux_loader_echo_test");
+const cat_profile: bool = cfg!(feature = "linux_loader_cat_test") && !echo_profile;
+// Both command-line programs exercise the nonblocking entropy fallback.
+const command_profile: bool = echo_profile || cat_profile;
+const stack_scenario: u64 = 21;
+// Cat replays the entire common startup in each launch. Its first stop
+// is the first request after inspecting both standard descriptors.
+const first_scenario: u64 = if cat_profile {
+    29
+} else if echo_profile {
+    stack_scenario
+} else {
+    0
+};
+const last_scenario: u64 = if echo_profile {
+    31
+} else if cat_profile {
+    37
+} else {
+    stack_scenario
+};
+
+// Cat repeats the final lifetime with a shorter file. Both copies must exit.
+// Earlier supervised stops must leave their last invocation unanswered.
+fn expects_process_exit(scenario: u64) -> bool {
+    scenario == last_scenario || (cat_profile && scenario == last_scenario - 1)
+}
+
+const file_deliveries: usize = 4;
 const service_report_address: u64 = 0x8010d0;
-static next_service_incarnation: AtomicU64 = AtomicU64::new(1);
+static next_service_incarnation: AtomicU64 = AtomicU64::new(first_scenario + 1);
 const completion_status: u64 = 0x4c45;
 const file_binding_offset: usize = 136;
 const file_report_address: u64 = 0x8000b0;
@@ -59,11 +114,19 @@ unsafe extern "C" {
     static x86_64_linux_loader_entry_payload_end: u8;
     static x86_64_linux_loader_entry_data_start: u8;
     static x86_64_linux_loader_entry_data_end: u8;
-    static x86_64_linux_loader_entry_stage_fault: u8;
-    static x86_64_linux_loader_entry_unknown_fault: u8;
     static kernel_rodata_start: u8;
     static kernel_rodata_end: u8;
 }
+#[cfg(any(
+    not(feature = "android_linker_test"),
+    feature = "linux_loader_echo_test",
+    feature = "linux_loader_cat_test"
+))]
+unsafe extern "C" {
+    static x86_64_linux_loader_entry_stage_fault: u8;
+    static x86_64_linux_loader_entry_unknown_fault: u8;
+}
+
 macro_rules! address {
     ($symbol:ident) => {{
         let result: u64;
@@ -135,6 +198,14 @@ struct file_copy_observation {
     ordered: bool,
     report: [u8; 32],
 }
+// The largest journaled delivery for cat is the 832-byte ELF header read.
+// Native callers can still request a full page via the independent read gate.
+const delivery_capacity: usize = if cat_profile {
+    832
+} else {
+    caller_read_capacity
+};
+
 // These proof journals never move through bootstrap return values.
 struct delivery_observation {
     probe_address: u64,
@@ -149,9 +220,9 @@ struct delivery_observation {
     completion_rejections: u64,
     committed: bool,
     staged: bool,
-    bytes: [u8; caller_read_capacity],
-    before: [u8; caller_read_capacity],
-    after: [u8; caller_read_capacity],
+    bytes: [u8; delivery_capacity],
+    before: [u8; delivery_capacity],
+    after: [u8; delivery_capacity],
 }
 impl delivery_observation {
     fn is_pristine(&self) -> bool {
@@ -196,9 +267,17 @@ use anonymous_reply::anonymous_observation;
 #[path = "linux_loader_entry_runtime/fs_reply.rs"]
 mod fs_reply;
 use fs_reply::fs_observation;
-#[path = "linux_loader_entry_runtime/tid_reply.rs"]
-mod tid_reply;
-use tid_reply::tid_observation;
+#[path = "linux_loader_entry_runtime/process_exit.rs"]
+mod process_exit;
+#[path = "linux_loader_entry_runtime/registration.rs"]
+mod registration;
+#[path = "linux_loader_entry_runtime/relro.rs"]
+mod relro;
+#[path = "linux_loader_entry_runtime/stack_output.rs"]
+mod stack_output;
+#[path = "linux_loader_entry_runtime/stdout.rs"]
+mod stdout;
+use registration::{head_observation, target, tid_observation};
 
 struct runtime {
     circles: circle_table,
@@ -218,10 +297,16 @@ struct runtime {
     mapping_zero: zero_observation,
     close: close_observation,
     anonymous: anonymous_observation,
+    heap: anonymous_observation,
     fs: fs_observation,
     tid: tid_observation,
+    head: head_observation,
+    relro: relro::observations,
+    readonly_images: relro::images,
     execute_bytes: [u8; 96],
-    file_binding: source_binding,
+    // Present only in the Linux file-service runtime. Android admission
+    // rejects all service operations before dispatch to their handlers.
+    file_binding: Option<source_binding>,
     file_copy: file_copy_observation,
     file_proof_complete: bool,
     scenario: u64,
@@ -236,10 +321,13 @@ struct runtime {
     mapping_sequence: u64,
     mapping_observation: loader_mapping_observation,
     mapping_readback: [u8; 4096],
-    // Four bounded copyouts per proof lifetime; never moved through the stack.
-    deliveries: [delivery_observation; 4],
+    // After descriptor close only actual stack deliveries consume journals.
+    deliveries: [delivery_observation; file_deliveries + stack_output::delivery_count],
+    stack_output: stack_output::observation,
+    stdout: stdout::stream,
+    process_exit: Option<process_exit::receipt>,
     delivery_index: usize,
-    stage_bytes: [u8; caller_read_capacity],
+    stage_bytes: [u8; delivery_capacity],
     service_report: [u8; 80],
     fault_vector: u64,
     fault_ip: u64,
@@ -299,6 +387,11 @@ fn linked_span(start: u64, end: u64, limit: u64) -> &'static [u8] {
 }
 
 impl runtime {
+    fn require_file_binding(&self) -> source_binding {
+        self.file_binding
+            .unwrap_or_else(|| fail("loader_file_binding_missing"))
+    }
+
     fn frame_owned(&self, frame: *const scheduler_frame) -> bool {
         self.selected < 3
             && self.execution.frame_owned(self.selected, frame)
@@ -458,7 +551,7 @@ impl runtime {
     fn copy_file_source(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
         let read = match source_request::decode(
             self.sequence,
-            self.file_binding,
+            self.require_file_binding(),
             [
                 value.destination_index,
                 value.source_index,
@@ -479,6 +572,9 @@ impl runtime {
             let Some(candidate) = self.delivery_candidate() else {
                 return (4, 0, 0);
             };
+            if candidate >= file_deliveries {
+                return (4, 0, 0);
+            }
             delivery_index = candidate;
             if self.deliveries[delivery_index].source_reads != 0
                 || self.deliveries[delivery_index].probe_length != 0
@@ -552,9 +648,9 @@ impl runtime {
             return (0, read.length as u64, 0);
         }
         let expected_length = if self.file_copy.delivered_bytes == 0 {
-            self.file_binding.length().min(17)
+            self.require_file_binding().length().min(17)
         } else {
-            self.file_binding
+            self.require_file_binding()
                 .length()
                 .saturating_sub(self.file_copy.delivered_bytes)
                 .min(caller_read_capacity as u64)
@@ -592,15 +688,16 @@ impl runtime {
                     .unwrap(),
             )
         };
-        let chunks =
-            1 + (self.file_binding.length() - self.file_binding.length().min(17)).div_ceil(4096);
+        let chunks = 1
+            + (self.require_file_binding().length() - self.require_file_binding().length().min(17))
+                .div_ceil(4096);
         if &self.file_copy.report[..8] != b"ANFSR001"
-            || word(8) != self.file_binding.length()
-            || word(16) != self.file_binding.fnv64()
+            || word(8) != self.require_file_binding().length()
+            || word(16) != self.require_file_binding().fnv64()
             || word(24) != chunks
             || !self.file_copy.ordered
-            || self.file_copy.delivered_bytes != self.file_binding.length()
-            || self.file_copy.delivered_fnv64 != self.file_binding.fnv64()
+            || self.file_copy.delivered_bytes != self.require_file_binding().length()
+            || self.file_copy.delivered_fnv64 != self.require_file_binding().fnv64()
             || self.file_copy.successes != chunks
             || self.file_copy.rejections != 10
             || self.file_copy.attempts != chunks + 10
@@ -865,7 +962,7 @@ impl runtime {
         let invocation = self.request;
         let request = source_mapping_request::decode(
             sequence,
-            self.file_binding,
+            self.require_file_binding(),
             [
                 value.destination_index,
                 value.source_index,
@@ -881,6 +978,7 @@ impl runtime {
                 Err(native_status::invalid)
             }
             Ok(request) => {
+                let binding = self.require_file_binding();
                 let reader = self
                     .file_source
                     .as_ref()
@@ -902,7 +1000,7 @@ impl runtime {
                                 circles: &self.circles,
                                 scheduler: &self.scheduler,
                                 authorization: self.pending.as_ref().unwrap(),
-                                binding: self.file_binding,
+                                binding,
                             },
                             request,
                             &reader,
@@ -1043,13 +1141,16 @@ impl runtime {
         let Some(candidate) = self.delivery_candidate() else {
             return (4, 0, 0);
         };
+        if candidate >= file_deliveries && !self.stack_stage_allowed(candidate, &value) {
+            return (4, 0, 0);
+        }
         if self.deliveries[candidate].probe_length == 0 {
             // Diagnostic admission uses only the actual sealed current caller,
             // never the intentionally invalid sequence supplied by the probe.
             // Retain the witness before the first attempted stage, not after.
             let Some(length) = usize::try_from(value.register_10)
                 .ok()
-                .filter(|length| (1..=caller_read_capacity).contains(length))
+                .filter(|length| (1..=delivery_capacity).contains(length))
             else {
                 return (4, 0, 0);
             };
@@ -1134,7 +1235,7 @@ impl runtime {
             || self.deliveries[self.delivery_index].staged
             || self.deliveries[self.delivery_index].length != 0
             || value.source_index != 3
-            || !(1..=caller_read_capacity as u64).contains(&value.register_10)
+            || !(1..=delivery_capacity as u64).contains(&value.register_10)
             || value.register_9 != 0
         {
             return (4, 0, 0);
@@ -1226,25 +1327,52 @@ impl runtime {
         // SAFETY: The native dispatcher authenticated this owned service frame;
         // the copied argument classifies evidence and never grants authority.
         let requested_sequence = unsafe { (*frame).destination_index };
-        let readonly_replay =
-            matches!(self.scenario, 10..=15) && self.sequence == 14 && requested_sequence == 13;
-        let writable_replay =
-            matches!(self.scenario, 11..=15) && self.sequence == 15 && requested_sequence == 14;
-        let zero_replay =
-            matches!(self.scenario, 12..=15) && self.sequence == 16 && requested_sequence == 15;
-        if self.scenario == 15 && self.sequence >= tid_reply::sequence {
+        let readonly_replay = matches!(self.scenario, 10..=last_scenario)
+            && self.sequence == 14
+            && requested_sequence == 13;
+        let writable_replay = matches!(self.scenario, 11..=last_scenario)
+            && self.sequence == 15
+            && requested_sequence == 14;
+        let zero_replay = matches!(self.scenario, 12..=last_scenario)
+            && self.sequence == 16
+            && requested_sequence == 15;
+        if let Some(output) = stack_output::target::at(self.scenario, self.sequence) {
+            if self.delivery_index < output.delivery() {
+                self.stack_output.journal_mut(output).early_rejections += 1;
+            }
+        } else if stdout::active(self.scenario, self.sequence) {
+            // Stream refusal counts belong to the pending capture.
+        } else if self.scenario >= 20 && self.sequence >= relro::interpreter_sequence {
+            self.relro.interpreter.completion_rejections += 1;
+        } else if self.scenario >= 19 && self.sequence >= relro::executable_sequence {
+            self.relro.executable.completion_rejections += 1;
+        } else if self.scenario >= 18 && self.sequence >= relro::sequence {
+            self.relro.private.completion_rejections += 1;
+        } else if self.scenario >= 16 && self.sequence >= head_observation::sequence {
+            self.head.completion_rejections += 1;
+        } else if self.scenario >= 15 && self.sequence >= tid_observation::sequence {
             self.tid.completion_rejections += 1;
-        } else if matches!(self.scenario, 14 | 15) && self.sequence >= fs_reply::sequence {
+        } else if matches!(self.scenario, 14..=last_scenario) && self.sequence >= fs_reply::sequence
+        {
             self.record_fs_completion_rejection();
-        } else if matches!(self.scenario, 13..=15) && self.sequence >= anonymous_reply::sequence {
+        } else if matches!(self.scenario, 13..=last_scenario)
+            && self.sequence >= anonymous_reply::sequence
+        {
             self.anonymous.completion_rejections += 1;
-        } else if matches!(self.scenario, 12..=15) && self.sequence >= 16 && !zero_replay {
+        } else if matches!(self.scenario, 12..=last_scenario) && self.sequence >= 16 && !zero_replay
+        {
             self.close.rejections += 1;
-        } else if matches!(self.scenario, 11..=15) && self.sequence >= 15 && !writable_replay {
+        } else if matches!(self.scenario, 11..=last_scenario)
+            && self.sequence >= 15
+            && !writable_replay
+        {
             self.mapping_zero.completion_rejections += 1;
-        } else if matches!(self.scenario, 10..=15) && self.sequence >= 14 && !readonly_replay {
+        } else if matches!(self.scenario, 10..=last_scenario)
+            && self.sequence >= 14
+            && !readonly_replay
+        {
             self.mapping_write.completion_rejections += 1;
-        } else if matches!(self.scenario, 9..=15) && self.sequence >= 13 {
+        } else if matches!(self.scenario, 9..=last_scenario) && self.sequence >= 13 {
             self.retained_reply.rejections += 1;
         } else if self.mapping_execute.ready.is_some() {
             self.mapping_execute.resume_rejections += 1;
@@ -1273,7 +1401,9 @@ impl runtime {
     ) -> *mut scheduler_frame {
         let staged = self.deliveries[self.delivery_index].staged
             || self.fs.update.is_pending()
-            || self.tid.needs_token();
+            || self.tid.needs_token()
+            || self.head.needs_token()
+            || self.relro.needs_token();
         if !self.authenticated_request(value.destination_index)
             || !matches!(value.data, 0 | 2)
             || value.register_8 != 0
@@ -1292,19 +1422,24 @@ impl runtime {
         if frame_words(before) != self.reply_frames[index][0] {
             fail("loader_reply_pending_frame");
         }
+        #[cfg(feature = "android_linker_test")]
+        if android_profile {
+            return android::retire(self, value, caller_frame, before);
+        }
+        let binding = self.require_file_binding();
         // Creation, execute and write completions consume distinct one-use owners.
         // Staged file delivery cannot be mixed with a permission transaction.
         let execute_reply = value.data == 0
-            && matches!(self.scenario, 8..=15)
+            && matches!(self.scenario, 8..=last_scenario)
             && self.sequence == 12
             && self.mapping_execute.ready.is_some();
         let retained_reply = value.data == 0
-            && matches!(self.scenario, 9..=15)
+            && matches!(self.scenario, 9..=last_scenario)
             && self.sequence == 13
             && self.mapping_execute.terminal_allowed(self.sequence)
             && !self.retained_reply.committed;
         let write_reply =
-            value.data == 0 && matches!(self.scenario, 10..=15) && self.sequence == 14;
+            value.data == 0 && matches!(self.scenario, 10..=last_scenario) && self.sequence == 14;
         if write_reply
             && (!self.write_history_valid()
                 || self.mapping_write.committed
@@ -1315,7 +1450,8 @@ impl runtime {
         {
             return self.completion_rejected(frame);
         }
-        let zero_reply = value.data == 0 && matches!(self.scenario, 11..=15) && self.sequence == 15;
+        let zero_reply =
+            value.data == 0 && matches!(self.scenario, 11..=last_scenario) && self.sequence == 15;
         if zero_reply
             && (!self.zero_history_valid()
                 || self.mapping_zero.committed
@@ -1327,16 +1463,37 @@ impl runtime {
             return self.completion_rejected(frame);
         }
         let close_reply =
-            value.data == 0 && matches!(self.scenario, 12..=15) && self.sequence == 16;
+            value.data == 0 && matches!(self.scenario, 12..=last_scenario) && self.sequence == 16;
         let anonymous_reply = value.data == 0
-            && matches!(self.scenario, 13..=15)
+            && matches!(self.scenario, 13..=last_scenario)
             && self.sequence == anonymous_reply::sequence;
+        let heap_reply = value.data == 0
+            && anonymous_reply::heap_scenario(self.scenario)
+            && self.sequence == anonymous_reply::heap_sequence;
         let fs_reply = value.data == 0
-            && matches!(self.scenario, 14 | 15)
+            && matches!(self.scenario, 14..=last_scenario)
             && self.sequence == fs_reply::sequence;
         let tid_reply =
-            value.data == 0 && self.scenario == 15 && self.sequence == tid_reply::sequence;
-        if matches!(self.scenario, 12..=15)
+            value.data == 0 && self.scenario >= 15 && self.sequence == tid_observation::sequence;
+        let head_reply =
+            value.data == 0 && self.scenario >= 16 && self.sequence == head_observation::sequence;
+        let unavailable_reply = value.data == 0
+            && self.scenario >= 17
+            && self.sequence == registration::unavailable_sequence;
+        let output = stack_output::target::at(self.scenario, self.sequence);
+        let stack_reply = value.data == 0 && output.is_some();
+        let scalar_reply =
+            value.data == 0 && stack_output::scalar::at(self.scenario, self.sequence).is_some();
+        let stdout_reply = value.data == 0 && stdout::active(self.scenario, self.sequence);
+        let stream_finish = value.data == 0 && stdout::finishing(self.scenario, self.sequence);
+        let capture = if stdout_reply && !staged {
+            self.prepare_stdout(value.source_index)
+        } else {
+            None
+        };
+        let readonly_target = relro::target_for(self.scenario, self.sequence);
+        let readonly_reply = value.data == 0 && readonly_target.is_some();
+        if matches!(self.scenario, 12..=last_scenario)
             && self.sequence >= 16
             && if close_reply {
                 !self.inspect_close_reply(value.source_index)
@@ -1345,12 +1502,35 @@ impl runtime {
             } else if fs_reply {
                 !self.inspect_fs_reply(value.source_index)
             } else if tid_reply {
-                !self.inspect_tid_reply(value.source_index)
+                value.source_index == 0
+                    || u32::try_from(value.source_index).is_err()
+                    || !tid_observation::inspect(self)
+            } else if stdout_reply {
+                capture.is_none()
+            } else if stream_finish {
+                staged || !self.inspect_stream_finish(value.source_index)
+            } else if heap_reply {
+                staged || !self.inspect_heap_reply(value.source_index)
+            } else if scalar_reply {
+                staged || !self.inspect_startup_scalar(value.source_index)
+            } else if stack_reply {
+                !self.inspect_stack_output(output.unwrap(), value.source_index)
+            } else if readonly_reply {
+                !self.inspect_readonly_reply(readonly_target.unwrap(), value.source_index)
+            } else if unavailable_reply {
+                staged || !self.inspect_unavailable_reply(value.source_index)
+            } else if head_reply {
+                value.source_index != 0 || !head_observation::inspect(self)
             } else {
                 value.data != 2
-                    || value.source_index != (-38i64) as u64
-                    || if self.scenario == 15 {
-                        !self.tid.terminal_allowed(self.sequence)
+                    || value.source_index
+                        != if expects_process_exit(self.scenario) {
+                            0
+                        } else {
+                            (-38i64) as u64
+                        }
+                    || if self.scenario >= 15 {
+                        !self.registration_terminal_allowed()
                     } else if self.scenario == 14 {
                         !self.fs.terminal_allowed(self.sequence)
                     } else if self.scenario == 13 {
@@ -1369,7 +1549,9 @@ impl runtime {
             || close_reply
             || anonymous_reply
             || fs_reply
-            || tid_reply)
+            || tid_reply
+            || head_reply
+            || readonly_reply)
             && self.deliveries[self.delivery_index].staged
         {
             return self.completion_rejected(frame);
@@ -1379,7 +1561,7 @@ impl runtime {
                 tasks: &self.tasks,
                 scheduler: &self.scheduler,
                 authorization: self.pending.as_ref().unwrap(),
-                binding: self.file_binding,
+                binding,
                 sequence: self.sequence,
                 incarnation: self.incarnation,
             };
@@ -1406,15 +1588,23 @@ impl runtime {
             && !zero_reply
             && !close_reply
             && !anonymous_reply
+            && !heap_reply
             && !fs_reply
             && !tid_reply
+            && !head_reply
+            && !unavailable_reply
+            && !scalar_reply
+            && !readonly_reply
+            && !stack_reply
+            && !stdout_reply
+            && !stream_finish
             && (self.mapping_preparations != 0 || self.execution.has_loader_mapping())
         {
             let context = super::owned_execution::loader_mapping_lifetime::lifetime_context {
                 tasks: &self.tasks,
                 scheduler: &self.scheduler,
                 authorization: self.pending.as_ref().unwrap(),
-                binding: self.file_binding,
+                binding,
                 sequence: self.sequence,
                 incarnation: self.incarnation,
             };
@@ -1439,8 +1629,8 @@ impl runtime {
             if value.data == 2
                 && self.execution.has_loader_mapping()
                 && (!self.execution.loader_mapping_resumed()
-                    || if self.scenario == 15 {
-                        !self.tid.terminal_allowed(self.sequence)
+                    || if self.scenario >= 15 {
+                        !self.registration_terminal_allowed()
                     } else if self.scenario == 14 {
                         !self.fs.terminal_allowed(self.sequence)
                     } else if self.scenario == 13 {
@@ -1463,8 +1653,13 @@ impl runtime {
             }
             None
         };
+        let exit = if value.data == 2 && expects_process_exit(self.scenario) {
+            Some(process_exit::receipt::capture(self, value))
+        } else {
+            None
+        };
         if value.data == 2 {
-            if !self.file_proof_complete || !matches!(self.scenario, 0 | 8..=15) {
+            if !self.file_proof_complete || !matches!(self.scenario, 0 | 8..=last_scenario) {
                 fail("loader_terminal_phase");
             }
             self.capture_service_report();
@@ -1473,14 +1668,26 @@ impl runtime {
             {
                 fail("loader_close_terminal_report");
             }
-            if matches!(self.scenario, 13..=15) {
-                self.capture_anonymous_copy();
+            if matches!(self.scenario, 13..=last_scenario) {
+                self.capture_anonymous_copy(false);
+                if self.heap.committed {
+                    self.capture_anonymous_copy(true);
+                }
             }
-            if matches!(self.scenario, 14 | 15) {
+            if matches!(self.scenario, 14..=last_scenario) {
                 self.capture_fs_terminal();
             }
-            if self.scenario == 15 {
-                self.retire_tid_registration();
+            if self.scenario >= 18 {
+                self.retire_readonly(relro::target::private);
+            }
+            if self.scenario >= 19 {
+                self.retire_readonly(relro::target::executable);
+            }
+            if self.scenario >= 20 {
+                self.retire_readonly(relro::target::interpreter);
+            }
+            if self.scenario >= 15 {
+                self.retire_registrations();
             }
             if !self.clear_native_buffer(true) {
                 fail("loader_native_buffer_retained");
@@ -1509,8 +1716,28 @@ impl runtime {
             || prepared.transition().context() != scheduler_context::saved
             || (close_reply && !self.close.prepared_matches(prepared.authorization()))
             || (anonymous_reply && !self.anonymous.prepared_matches(prepared.authorization()))
+            || (heap_reply && !self.heap.prepared_matches(prepared.authorization()))
             || (fs_reply && !self.fs.prepared_matches(prepared.authorization()))
             || (tid_reply && !self.tid.prepared_matches(prepared.authorization()))
+            || (head_reply && !self.head.prepared_matches(prepared.authorization()))
+            || (stack_reply
+                && !self
+                    .stack_output
+                    .journal(output.unwrap())
+                    .prepared_matches(prepared.authorization()))
+            || capture
+                .as_ref()
+                .is_some_and(|record| !record.matches(prepared.authorization()))
+            || exit
+                .as_ref()
+                .is_some_and(|receipt| !receipt.matches(prepared.authorization()))
+            || (readonly_reply
+                && !self
+                    .relro
+                    .get(readonly_target.unwrap())
+                    .matches(prepared.authorization()))
+            || ((unavailable_reply || scalar_reply || stream_finish)
+                && prepared.authorization().correlation_words() != self.reply_correlations[index])
         {
             fail("loader_reply_task");
         }
@@ -1526,17 +1753,47 @@ impl runtime {
                     &mut self.deliveries[self.delivery_index].after[..length],
                 )
                 .unwrap_or_else(|_| fail("loader_copyout_commit"));
+            if self.deliveries[self.delivery_index].after[..length] != self.stage_bytes[..length] {
+                fail("loader_copyout_readback");
+            }
         }
         // The complete destination readback uses the same admission. No new
         // fallible authority operation follows its first write.
-        if tid_reply {
-            tid_reply::commit(
+        if readonly_reply {
+            let target = readonly_target.unwrap();
+            let observed = self.relro.get_mut(target);
+            observed.after = Some(
+                memory::with_frame_allocator(|allocator| {
+                    self.execution.complete_loader_readonly(
+                        allocator,
+                        prepared,
+                        &self.circles,
+                        binding,
+                        self.incarnation,
+                        observed.before(),
+                        self.readonly_images.buffer(target),
+                        &mut self.copy_scratch,
+                    )
+                })
+                .unwrap_or_else(|error| fail(error.reason()))
+                .unwrap_or_else(|_| fail("loader_readonly_commit")),
+            );
+        } else if head_reply {
+            self.head.commit(
                 &mut self.execution,
                 &self.circles,
                 prepared,
-                self.file_binding,
+                binding,
                 self.incarnation,
-                &mut self.tid,
+                value.source_index,
+            );
+        } else if tid_reply {
+            self.tid.commit(
+                &mut self.execution,
+                &self.circles,
+                prepared,
+                binding,
+                self.incarnation,
                 value.source_index,
             );
         } else if fs_reply {
@@ -1545,20 +1802,24 @@ impl runtime {
                 &self.circles,
                 &mut self.tls,
                 prepared,
-                self.file_binding,
+                binding,
                 self.incarnation,
                 &mut self.fs,
             );
-        } else if anonymous_reply {
+        } else if anonymous_reply || heap_reply {
             anonymous_reply::commit(
                 &mut self.execution,
                 &mut self.circles,
                 prepared,
-                self.file_binding,
+                binding,
                 self.incarnation,
                 &self.mapping_zero.ready,
                 (&mut self.copy_scratch, &mut self.mapping_readback),
-                &mut self.anonymous,
+                if heap_reply {
+                    &mut self.heap
+                } else {
+                    &mut self.anonymous
+                },
             );
         } else if zero_reply {
             let request = self.mapping_zero.request.unwrap();
@@ -1568,7 +1829,7 @@ impl runtime {
                         allocator,
                         prepared,
                         &self.circles,
-                        self.file_binding,
+                        binding,
                         self.sequence,
                         self.incarnation,
                         request,
@@ -1587,7 +1848,7 @@ impl runtime {
                         allocator,
                         prepared,
                         &self.circles,
-                        self.file_binding,
+                        binding,
                         self.sequence,
                         self.incarnation,
                         request,
@@ -1605,7 +1866,7 @@ impl runtime {
                         allocator,
                         prepared,
                         &self.circles,
-                        self.file_binding,
+                        binding,
                         self.sequence,
                         self.incarnation,
                         value.source_index,
@@ -1635,6 +1896,12 @@ impl runtime {
         } else {
             prepared.commit();
         }
+        // Only the successful prepared reply can publish the stream.
+        if let Some(receipt) = capture {
+            self.stdout.committed = Some(receipt);
+        } else if stream_finish {
+            self.stdout.finish_steps += 1;
+        }
         self.boundaries[index].result_bits = value.source_index;
         self.sequence = 0;
         self.request.fill(0);
@@ -1647,6 +1914,8 @@ impl runtime {
                     && !write_reply
                     && !zero_reply
                     && !anonymous_reply
+                    && !heap_reply
+                    && !readonly_reply
                 {
                     (*caller_frame).accumulator = value.source_index;
                 }
@@ -1675,6 +1944,9 @@ impl runtime {
             self.caller_returns += 1;
             return self.select(0);
         }
+        self.retire_pair(exit)
+    }
+    fn retire_pair(&mut self, exit: Option<process_exit::receipt>) -> *mut scheduler_frame {
         self.scheduler
             .retire_waiting_veil(&mut self.tasks, &mut self.waiting)
             .unwrap_or_else(|_| fail("loader_retire_veil"));
@@ -1687,6 +1959,9 @@ impl runtime {
         if next.dispatch().task() != self.identities[1] {
             fail("loader_retire_peer");
         }
+        // Publish the terminal receipt only after both participants retired
+        // and the independent peer was selected. No frame returns to the caller.
+        self.process_exit = exit;
         self.select(1)
     }
     fn finish(&mut self) -> u64 {
@@ -1712,6 +1987,55 @@ impl runtime {
     }
 }
 
+// Drop the large constructor temporaries before preparing any address space.
+// The resident mapping check requires 16 KiB of bootstrap stack headroom.
+#[inline(never)]
+unsafe fn initialize_owners(
+    pointer: *mut runtime,
+    plan: &native_plan,
+    scenario: u64,
+    file_binding: Option<source_binding>,
+) {
+    // SAFETY: initialize has reserved the aligned storage exclusively. Write
+    // each owner in place before activation or forming a runtime reference.
+    unsafe {
+        ptr::addr_of_mut!((*pointer).circles).write(if anonymous_reply::heap_scenario(scenario) {
+            circle_table::new_loader_heap_runtime()
+        } else if matches!(scenario, 13..=last_scenario) {
+            circle_table::new_loader_anonymous_runtime()
+        } else {
+            circle_table::new_loader_runtime()
+        });
+        ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
+        ptr::addr_of_mut!((*pointer).scheduler).write(scheduler_table::new(3).unwrap());
+        ptr::addr_of_mut!((*pointer).execution).write(owned_execution_group::new());
+        ptr::addr_of_mut!((*pointer).cpu).write(application_cpu::cpu_session_group::new());
+        ptr::addr_of_mut!((*pointer).tls).write(task_tls::session_group::new());
+        #[cfg(feature = "android_linker_test")]
+        let source = if android_profile {
+            source_controller::new_android
+        } else {
+            source_controller::new
+        };
+        #[cfg(not(feature = "android_linker_test"))]
+        let source = source_controller::new;
+        ptr::addr_of_mut!((*pointer).source).write(
+            source(0x4c450001, plan.source_length, plan.source_fnv64)
+                .unwrap_or_else(|e| fail(e.as_str())),
+        );
+        ptr::addr_of_mut!((*pointer).file_source).write(file_binding.map(|binding| {
+            source_controller::new_configured(
+                binding.grant(),
+                binding.length(),
+                binding.fnv64(),
+                file_source_name,
+                file_source_limit,
+            )
+            .unwrap_or_else(|e| fail(e.as_str()))
+        }));
+    }
+}
+
 #[inline(never)]
 fn initialize(
     allocator: &mut frame_allocator<'_>,
@@ -1732,40 +2056,22 @@ fn initialize(
         address!(x86_64_linux_loader_entry_data_end),
         8192,
     );
-    let file_binding = source_binding::decode(
-        native_rw
-            .get(file_binding_offset..file_binding_offset + 32)
-            .unwrap_or_else(|| fail("loader_file_binding_extent")),
-    )
-    .unwrap_or_else(|_| fail("loader_file_binding"));
+    let binding_bytes = native_rw
+        .get(file_binding_offset..file_binding_offset + 32)
+        .unwrap_or_else(|| fail("loader_file_binding_extent"));
+    let file_binding = if android_profile {
+        if binding_bytes != [0; 32] || native_rw[..128] != [0; 128] {
+            fail("android_observer_binding");
+        }
+        None
+    } else {
+        Some(source_binding::decode(binding_bytes).unwrap_or_else(|_| fail("loader_file_binding")))
+    };
     // SAFETY: Exclusive BSS; every field is initialized before a runtime
     // reference exists. Address-sensitive CPU/launch owners stay fixed after
     // activation; ready source ownership may move without any reader or alias.
     unsafe {
-        ptr::addr_of_mut!((*pointer).circles).write(if matches!(scenario, 13..=15) {
-            circle_table::new_loader_anonymous_runtime()
-        } else {
-            circle_table::new_loader_runtime()
-        });
-        ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
-        ptr::addr_of_mut!((*pointer).scheduler).write(scheduler_table::new(3).unwrap());
-        ptr::addr_of_mut!((*pointer).execution).write(owned_execution_group::new());
-        ptr::addr_of_mut!((*pointer).cpu).write(application_cpu::cpu_session_group::new());
-        ptr::addr_of_mut!((*pointer).tls).write(task_tls::session_group::new());
-        ptr::addr_of_mut!((*pointer).source).write(
-            source_controller::new(0x4c450001, plan.source_length, plan.source_fnv64)
-                .unwrap_or_else(|e| fail(e.as_str())),
-        );
-        ptr::addr_of_mut!((*pointer).file_source).write(Some(
-            source_controller::new_configured(
-                file_binding.grant(),
-                file_binding.length(),
-                file_binding.fnv64(),
-                file_source_name,
-                file_source_limit,
-            )
-            .unwrap_or_else(|e| fail(e.as_str())),
-        ));
+        initialize_owners(pointer, plan, scenario, file_binding);
         ptr::addr_of_mut!((*pointer).mapping_lifetime).write(lifetime_observation::default());
         ptr::addr_of_mut!((*pointer).mapping_creation).write(None);
         ptr::addr_of_mut!((*pointer).mapping_execute).write(execute_observation::default());
@@ -1774,8 +2080,15 @@ fn initialize(
         ptr::addr_of_mut!((*pointer).mapping_zero).write(zero_observation::default());
         ptr::addr_of_mut!((*pointer).close).write(close_observation::default());
         ptr::addr_of_mut!((*pointer).anonymous).write(anonymous_observation::default());
+        ptr::addr_of_mut!((*pointer).heap).write(anonymous_observation::default());
         ptr::addr_of_mut!((*pointer).fs).write(fs_observation::default());
         ptr::addr_of_mut!((*pointer).tid).write(tid_observation::default());
+        ptr::addr_of_mut!((*pointer).head).write(head_observation::default());
+        ptr::addr_of_mut!((*pointer).relro).write(relro::observations::new(
+            plan.regions[3].virtual_address,
+            plan.regions[7].virtual_address,
+        ));
+        ptr::write_bytes(ptr::addr_of_mut!((*pointer).readonly_images), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).execute_bytes), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).reply_correlations), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).fault_frame), 0, 1);
@@ -1818,6 +2131,9 @@ fn initialize(
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).mapping_readback), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).deliveries), 0, 1);
         ptr::addr_of_mut!((*pointer).delivery_index).write(0);
+        ptr::addr_of_mut!((*pointer).process_exit).write(None);
+        ptr::addr_of_mut!((*pointer).stack_output).write(stack_output::observation::new(plan));
+        ptr::addr_of_mut!((*pointer).stdout).write(stdout::stream::default());
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).stage_bytes), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).service_report), 0, 1);
         ptr::addr_of_mut!((*pointer).fault_vector).write(0);
@@ -1853,16 +2169,14 @@ fn initialize(
         let cpu = &mut *ptr::addr_of_mut!((*pointer).cpu);
         cpu.prepare_linux().unwrap_or_else(|e| fail(e));
         let source = &mut *ptr::addr_of_mut!((*pointer).source);
-        let file_source = (&mut *ptr::addr_of_mut!((*pointer).file_source))
-            .as_mut()
-            .unwrap();
+        let file_source = &mut *ptr::addr_of_mut!((*pointer).file_source);
         if let Err(error) = source.import(allocator) {
             source
                 .finish(allocator)
                 .unwrap_or_else(|e| fail(e.as_str()));
-            file_source
-                .finish(allocator)
-                .unwrap_or_else(|e| fail(e.as_str()));
+            if let Some(file) = file_source.as_mut() {
+                file.finish(allocator).unwrap_or_else(|e| fail(e.as_str()));
+            }
             if !cpu.finish() {
                 fail("loader_import_cpu_restore");
             }
@@ -1875,24 +2189,29 @@ fn initialize(
         {
             fail("loader_source_binding");
         }
-        if let Err(error) = file_source.import(allocator) {
-            file_source
-                .finish(allocator)
-                .unwrap_or_else(|e| fail(e.as_str()));
-            source
-                .finish(allocator)
-                .unwrap_or_else(|e| fail(e.as_str()));
-            if !cpu.finish() {
-                fail("loader_file_import_cpu_restore");
+        if let Some(file_binding) = file_binding {
+            let file_source = file_source
+                .as_mut()
+                .unwrap_or_else(|| fail("loader_source_missing"));
+            if let Err(error) = file_source.import(allocator) {
+                file_source
+                    .finish(allocator)
+                    .unwrap_or_else(|e| fail(e.as_str()));
+                source
+                    .finish(allocator)
+                    .unwrap_or_else(|e| fail(e.as_str()));
+                if !cpu.finish() {
+                    fail("loader_file_import_cpu_restore");
+                }
+                fail(error.as_str());
             }
-            fail(error.as_str());
-        }
-        if !file_source.is_ready()
-            || file_source.length() != file_binding.length()
-            || file_source.observed_fnv64() != file_binding.fnv64()
-            || file_source.chunks() != file_binding.length().div_ceil(4096)
-        {
-            fail("loader_file_source_binding");
+            if !file_source.is_ready()
+                || file_source.length() != file_binding.length()
+                || file_source.observed_fnv64() != file_binding.fnv64()
+                || file_source.chunks() != file_binding.length().div_ceil(4096)
+            {
+                fail("loader_file_source_binding");
+            }
         }
         let execution = &mut *ptr::addr_of_mut!((*pointer).execution);
         let circles = &mut *ptr::addr_of_mut!((*pointer).circles);
@@ -1904,19 +2223,15 @@ fn initialize(
             (native_rx.as_ptr() as u64, native_rx.len() as u64),
             (native_rw.as_ptr() as u64, native_rw.len() as u64),
         );
-        if let Err(error) = execution.prepare_loader_entry(
-            allocator,
-            circles,
-            super::prepared_launch::source_launch_profile::multi_region,
-            image,
-            [native; 2],
-        ) {
+        if let Err(error) =
+            execution.prepare_loader_entry(allocator, circles, launch_profile, image, [native; 2])
+        {
             execution
                 .finish(allocator, tasks, circles)
                 .unwrap_or_else(|e| fail(e));
-            file_source
-                .finish(allocator)
-                .unwrap_or_else(|e| fail(e.as_str()));
+            if let Some(file) = file_source.as_mut() {
+                file.finish(allocator).unwrap_or_else(|e| fail(e.as_str()));
+            }
             source
                 .finish(allocator)
                 .unwrap_or_else(|e| fail(e.as_str()));
@@ -1925,10 +2240,12 @@ fn initialize(
             }
             fail(error);
         }
-        for index in 1..3 {
-            execution
-                .write_data(index, 0, index as u64)
-                .unwrap_or_else(|e| fail(e));
+        if !android_profile {
+            for index in 1..3 {
+                execution
+                    .write_data(index, 0, index as u64)
+                    .unwrap_or_else(|e| fail(e));
+            }
         }
         let identities = core::array::from_fn(|index| {
             execution
@@ -1960,25 +2277,41 @@ fn prepare_lifetime(
     }
     // SAFETY: All retained owners are initialized at their final BSS addresses.
     unsafe { state.execution.activate(allocator) }.unwrap_or_else(|e| fail(e));
-    let source_pages =
-        (plan.source_length.div_ceil(4096) + state.file_binding.length().div_ceil(4096)) as usize;
+    let source_pages = (plan.source_length.div_ceil(4096)
+        + state
+            .file_binding
+            .map_or(0, |binding| binding.length().div_ceil(4096))) as usize;
     let live = allocator.accounting();
-    // What this proof owns while it is live, pinned exactly. The data figure
-    // tracks what the two installed images map, so it moves when the host's
-    // packages do; the rest are structural. The measured values are reported
-    // before failing, because a pin that only refuses makes the next reviewer
-    // rediscover them from a QEMU run before they can judge the change.
-    let expected_free_consumed = 145 + source_pages;
-    let expected_data_owned = initial.data_owned + 117 + source_pages;
-    if live.free.checked_add(expected_free_consumed) != Some(initial.free)
+    // Pin the caller independently of the measured allocator delta. All
+    // profiles use the same 36 companion pages and 28 page-table frames.
+    let leases = if android_profile { 22 } else { 23 };
+    let caller_pages = if android_profile {
+        launch_profile.page_budget() as usize
+    } else if echo_profile {
+        84
+    } else if cat_profile {
+        85
+    } else {
+        81
+    };
+    let owned_data = caller_pages + 36 + source_pages;
+    let expected_free_consumed = owned_data + 28;
+    let expected_data_owned = initial.data_owned + owned_data;
+    if plan
+        .regions
+        .iter()
+        .map(|region| region.page_count)
+        .sum::<u64>()
+        != caller_pages as u64
+        || live.free.checked_add(expected_free_consumed) != Some(initial.free)
         || live.data_owned != expected_data_owned
         || live.table_owned != initial.table_owned + 28
-        || live.active_leases != initial.active_leases + 23
-        || live.bound_leases != initial.bound_leases + 23
+        || live.active_leases != initial.active_leases + leases
+        || live.bound_leases != initial.bound_leases + leases
     {
         let _ = writeln!(
             serial_port::com1(),
-            r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.ownership","level":"error","source_pages":{},"free_consumed":{},"free_consumed_pinned":{},"data_owned":{},"data_owned_pinned":{},"table_owned":{},"table_owned_pinned":{},"active_leases":{},"active_leases_pinned":{},"bound_leases":{},"bound_leases_pinned":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.{event_profile}.ownership","level":"error","source_pages":{},"free_consumed":{},"free_consumed_pinned":{},"data_owned":{},"data_owned_pinned":{},"table_owned":{},"table_owned_pinned":{},"active_leases":{},"active_leases_pinned":{},"bound_leases":{},"bound_leases_pinned":{}}}"#,
             source_pages,
             initial.free.saturating_sub(live.free),
             expected_free_consumed,
@@ -1987,9 +2320,9 @@ fn prepare_lifetime(
             live.table_owned.saturating_sub(initial.table_owned),
             28,
             live.active_leases.saturating_sub(initial.active_leases),
-            23,
+            leases,
             live.bound_leases.saturating_sub(initial.bound_leases),
-            23
+            leases
         );
         fail("loader_live_ownership");
     }
@@ -2041,7 +2374,9 @@ fn enter_lifetime() -> bool {
         // SAFETY: Rearm the existing PIT cadence only once, after the first
         // preparation. Later cleaned lifetimes retain the running cadence;
         // all fresh owners and CPU state are ready before IRET enables IRQs.
-        if state.scenario == 0 && !unsafe { interrupts::rearm_multi_region_timer_before_entry() } {
+        if state.scenario == first_scenario
+            && !unsafe { interrupts::rearm_multi_region_timer_before_entry() }
+        {
             fail("loader_timer_rearm");
         }
         state.stage(frame);
@@ -2082,9 +2417,42 @@ fn enter_lifetime() -> bool {
     }
     // SAFETY: Terminal bootstrap continuation retains all task mappings.
     unsafe { state.tls.finish() }.unwrap_or_else(|e| fail(e.reason()));
+    if !state.tls.storage_is_cleared()
+        || state.terminal != [true; 3]
+        || state.pending.is_some()
+        || state.waiting.is_some()
+        || state.sequence != 0
+        || state.request.iter().any(|b| *b != 0)
+        || !state.copy.is_clear()
+        || !state.scratch_is_clear()
+        || state.entry_budget.total() != state.returns
+    {
+        fail("loader_continuation");
+    }
+    if android_profile {
+        state.raw_calls == 1
+            && state.caller_returns == 0
+            && state.last_committed == 0
+            && state.next_sequence == 2
+            && state.calls == 5
+            && state.started == [true; 3]
+            && state.fault_vector == 0
+            && state.boundaries[0].fs_base == 0
+            && state.terminal_frames[0] == state.reply_frames[0][0]
+            && state.terminal_frames[1] == state.terminal_frames[0]
+            && state.file_binding.is_none()
+            && state.file_source.is_none()
+            && !state.execution.has_loader_mapping()
+            && state.process_exit.is_none()
+    } else {
+        linux_qualified(state)
+    }
+}
+
+fn linux_qualified(state: &runtime) -> bool {
     let scenario = state.scenario;
-    let mapping_scenario = matches!(scenario, 0 | 7 | 8..=15);
-    let qualified = !(state.raw_calls != state.caller_returns + 1
+    let mapping_scenario = matches!(scenario, 0 | 7..=last_scenario);
+    !(state.raw_calls != state.caller_returns + 1
         || state.raw_calls > boundary_capacity as u64
         || state.next_sequence != state.raw_calls + 1
         || !state.file_proof_complete
@@ -2101,8 +2469,13 @@ fn enter_lifetime() -> bool {
         || !state.mapping_zero.qualified(scenario)
         || !state.close.qualified(state)
         || !state.anonymous.qualified(state)
+        || !state.heap.heap_qualified(state)
         || !state.fs.qualified(state)
-        || !state.tid.qualified(state)
+        || !state.registrations_qualified()
+        || !state.readonly_qualified()
+        || !state.stack_output_qualified()
+        || !state.stdout_qualified()
+        || state.process_exit.is_some() != expects_process_exit(scenario)
         || state.execute_bytes != [0; 96]
         || state.execution.has_loader_mapping() != mapping_scenario
         || state.execution.loader_mapping_resumed() != mapping_scenario
@@ -2114,7 +2487,7 @@ fn enter_lifetime() -> bool {
             } else if matches!(scenario, 5 | 6) {
                 2
             } else {
-                3
+                stack_output::target::last_delivery(scenario)
             }
         || state.stage_bytes.iter().any(|byte| *byte != 0)
         || state.deliveries[..=state.delivery_index]
@@ -2136,23 +2509,15 @@ fn enter_lifetime() -> bool {
                     || delivery.committed
                         != !(index == state.delivery_index && matches!(scenario, 1 | 3 | 5))
             })
-        || state.fault_vector != if matches!(scenario, 0 | 8..=15) { 0 } else { 6 }
-        || state.expected_fault != !matches!(scenario, 0 | 8..=15)
+        || state.fault_vector
+            != if matches!(scenario, 0 | 8..=last_scenario) {
+                0
+            } else {
+                6
+            }
+        || state.expected_fault != !matches!(scenario, 0 | 8..=last_scenario)
         || !state.native_buffer_cleared
-        || state.started != [true; 3]);
-    if !state.tls.storage_is_cleared()
-        || state.terminal != [true; 3]
-        || state.pending.is_some()
-        || state.waiting.is_some()
-        || state.sequence != 0
-        || state.request.iter().any(|b| *b != 0)
-        || !state.copy.is_clear()
-        || !state.scratch_is_clear()
-        || state.entry_budget.total() != state.returns
-    {
-        fail("loader_continuation");
-    }
-    qualified
+        || state.started != [true; 3])
 }
 
 #[inline(never)]
@@ -2161,21 +2526,24 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
     // state and dispatch withdrawal were verified. This is a fresh allocator
     // borrow and all retained BSS owners remain at their original addresses.
     let state = unsafe { &mut *storage.0.get().cast::<runtime>() };
-    state.finish_anonymous(allocator);
-    state.inspect_execute_terminal(allocator);
-    state.inspect_write_terminal(allocator);
-    state.inspect_zero_terminal(allocator);
-    // SAFETY: Bootstrap continuation proves all tasks and translations are
-    // quiescent before runtime leases or the execution alias may be released.
-    if state.execution.has_loader_mapping() {
-        let observation = unsafe {
-            state.execution.release_loader_mapping_storage(
-                allocator,
-                &mut state.circles,
-                &mut state.file_source,
-            )
-        };
-        state.mapping_lifetime.terminal_release(observation);
+    if !android_profile {
+        state.finish_anonymous(allocator);
+        state.inspect_execute_terminal(allocator);
+        state.inspect_write_terminal(allocator);
+        state.inspect_zero_terminal(allocator);
+        state.withdraw_launch_readonly(allocator);
+        // SAFETY: Bootstrap continuation proves all tasks and translations are
+        // quiescent before runtime leases or the execution alias may be released.
+        if state.execution.has_loader_mapping() {
+            let observation = unsafe {
+                state.execution.release_loader_mapping_storage(
+                    allocator,
+                    &mut state.circles,
+                    &mut state.file_source,
+                )
+            };
+            state.mapping_lifetime.terminal_release(observation);
+        }
     }
     for id in state.identities {
         if !state
@@ -2196,14 +2564,9 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
             .finish(allocator, &mut state.tasks, &mut state.circles)
     }
     .unwrap_or_else(|e| fail(e));
-    unsafe {
-        state
-            .file_source
-            .as_mut()
-            .unwrap_or_else(|| fail("loader_source_missing"))
-            .finish(allocator)
+    if let Some(file) = state.file_source.as_mut() {
+        unsafe { file.finish(allocator) }.unwrap_or_else(|e| fail(e.as_str()));
     }
-    .unwrap_or_else(|e| fail(e.as_str()));
     unsafe { state.source.finish(allocator) }.unwrap_or_else(|e| fail(e.as_str()));
     let scheduler = state
         .scheduler
@@ -2211,10 +2574,11 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
         .unwrap_or_else(|_| fail("loader_final_scheduler"));
     if allocator.accounting() != initial
         || !state.source.is_released()
-        || !state
+        || state.file_source.is_none() != android_profile
+        || state
             .file_source
             .as_ref()
-            .is_some_and(source_controller::is_released)
+            .is_some_and(|file| !file.is_released())
         || state.circles.accounting() != circle_table::new().accounting()
         || state.tasks.active_count() != 0
         || state.tasks.attached_context_count() != 0
@@ -2291,6 +2655,7 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
     if state.selected != 0
         || state.sequence != 0
         || state.pending.is_some()
+        || (android_profile && state.raw_calls != 0)
         || state.raw_calls >= boundary_capacity as u64
         || state.raw_calls != state.caller_returns
         || !state.copy.is_clear()
@@ -2391,6 +2756,60 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
+        } else if stdout::finishing(state.scenario, state.last_committed) {
+            if !state.stream_finish_successor() {
+                fail("loader_stream_finish_next");
+            }
+        } else if cat_profile && state.last_committed == stack_output::read_sequence {
+            if !state.input_read_successor() {
+                fail("loader_input_read_next");
+            }
+        } else if cat_profile && state.last_committed == stack_output::input_stat_sequence {
+            if !state.input_stat_successor() {
+                fail("loader_input_stat_next");
+            }
+        } else if stdout::active(state.scenario, state.last_committed) {
+            if !state.stdout_successor() {
+                fail("loader_stdout_next");
+            }
+        } else if state.last_committed == stack_output::stat_sequence {
+            if !state.stat_successor() {
+                fail("loader_stat_next");
+            }
+        } else if state.last_committed == anonymous_reply::heap_sequence {
+            state
+                .heap
+                .observe_next(sequence, state.reply_correlations[sequence as usize - 1]);
+            if !state.heap_successor() {
+                fail("loader_heap_next");
+            }
+        } else if stack_output::scalar::at(state.scenario, state.last_committed).is_some() {
+            if !state.startup_scalar_successor() {
+                fail("loader_startup_scalar_next");
+            }
+        } else if state.last_committed >= stack_output::clock_sequence {
+            if !state.clock_successor() {
+                fail("loader_clock_next");
+            }
+        } else if state.scenario >= 21 && state.last_committed == stack_output::sequence {
+            if !state.stack_output_successor() {
+                fail("loader_stack_output_next");
+            }
+        } else if let Some(target) = relro::target_for(state.scenario, state.last_committed) {
+            if !state.readonly_successor(target) {
+                fail("loader_readonly_next");
+            }
+        } else if state.scenario >= 17 && state.last_committed == registration::unavailable_sequence
+        {
+            if !state.unavailable_successor() {
+                fail("loader_unavailable_next");
+            }
+        } else if state.head.committed() {
+            state.head.observe_next(
+                sequence,
+                state.reply_correlations[sequence as usize - 1],
+                state.boundaries[sequence as usize - 1].fs_base,
+            );
         } else if state.tid.committed() {
             state.tid.observe_next(
                 sequence,
@@ -2442,6 +2861,10 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
     }
     state.record_synchronous_entry();
     state.calls += 1;
+    #[cfg(feature = "android_linker_test")]
+    if android_profile {
+        android::check_operation(state, value);
+    }
     let mut reply = (0, 0, 0);
     let selected = match value.accumulator {
         0 => {
@@ -2484,6 +2907,10 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
                     &state.request,
                 )
                 .unwrap_or_else(|_| fail("loader_request_copy"));
+            #[cfg(feature = "android_linker_test")]
+            if android_profile {
+                android::check_delivery(state, value.destination_index);
+            }
             reply = (0, state.sequence, 80);
             frame
         }
@@ -2546,7 +2973,45 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         anomalous_veil_protocol::exit_word_stage::caller_exit_word_stage_operation
             if state.selected == 2 && state.started[2] =>
         {
-            reply = state.tid_stage_call(value);
+            reply = if state.scenario >= 15 && state.fs.terminal_allowed(state.sequence) {
+                tid_observation::stage(state, value)
+            } else {
+                (native_status::invalid as u64, 0, 0)
+            };
+            frame
+        }
+        anomalous_veil_protocol::robust_list_stage::caller_robust_list_stage_operation
+            if state.selected == 2 && state.started[2] =>
+        {
+            reply = if state.scenario >= 16 && state.tid.terminal_allowed(state.sequence) {
+                head_observation::stage(state, value)
+            } else {
+                (native_status::invalid as u64, 0, 0)
+            };
+            frame
+        }
+        anomalous_veil_protocol::readonly_stage::caller_readonly_stage_operation
+            if state.selected == 2 && state.started[2] =>
+        {
+            reply = state.readonly_stage(relro::target::private, value);
+            frame
+        }
+        anomalous_veil_protocol::readonly_stage::caller_executable_readonly_stage_operation
+            if state.selected == 2 && state.started[2] =>
+        {
+            reply = state.readonly_stage(relro::target::executable, value);
+            frame
+        }
+        anomalous_veil_protocol::readonly_stage::caller_interpreter_readonly_stage_operation
+            if state.selected == 2 && state.started[2] =>
+        {
+            reply = state.readonly_stage(relro::target::interpreter, value);
+            frame
+        }
+        anomalous_veil_protocol::caller_monotonic_operation
+            if command_profile && state.selected == 2 && state.started[2] =>
+        {
+            reply = state.read_monotonic(value);
             frame
         }
         5 if state.selected == 1 && state.started[1] && state.terminal[0] && state.terminal[2] => {
@@ -2607,7 +3072,13 @@ pub(super) fn fault(
     state.fault_cr2 = snapshot.fault_address.unwrap_or(0);
     // SAFETY: Provenance above authenticated the complete retained frame.
     state.fault_frame = frame_words(unsafe { ptr::read(frame.cast::<scheduler_frame>()) });
-    if state.selected == 2 && state.authenticated_request(state.sequence) {
+    let observer_fault = state.selected == 2 && state.authenticated_request(state.sequence);
+    #[cfg(any(
+        not(feature = "android_linker_test"),
+        feature = "linux_loader_echo_test",
+        feature = "linux_loader_cat_test"
+    ))]
+    if observer_fault {
         let pending_sequence = state.sequence;
         let pending_correlation = state.pending.as_ref().unwrap().correlation_words();
         let pending_request = state.request;
@@ -2699,9 +3170,9 @@ pub(super) fn fault(
                         && state.execution.has_loader_mapping()
                         && state.execution.loader_mapping_resumed()
                         && state.mapping_lifetime.qualified(7)
-                        && state.delivery_index == 3
-                        && state
-                            .deliveries
+                        && state.delivery_index == file_deliveries - 1
+                        && state.deliveries[file_deliveries].is_pristine()
+                        && state.deliveries[..file_deliveries]
                             .iter()
                             .all(|delivery| delivery.committed && !delivery.staged)
                         && report(2) == 12
@@ -2748,6 +3219,8 @@ pub(super) fn fault(
         {
             fail("loader_post_resume_fault_effect");
         }
+    }
+    if observer_fault {
         state.archive_pending();
         state.stage_clear();
         state.clear_scratch();
@@ -2845,16 +3318,29 @@ pub(super) fn run() -> ! {
         address!(x86_64_linux_loader_entry_plan_end),
         super::linux_loader_plan::encoded_size as u64,
     );
+    #[cfg(feature = "android_linker_test")]
+    let decode = if android_profile {
+        native_plan::decode_android
+    } else {
+        native_plan::decode
+    };
+    #[cfg(not(feature = "android_linker_test"))]
+    let decode = native_plan::decode;
     // SAFETY: Sole one-shot bootstrap initialization before owner publication.
     let plan = unsafe {
         plan_storage
             .0
             .get()
             .cast::<native_plan>()
-            .write(native_plan::decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
+            .write(decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    for scenario in 0..16 {
+    let stop = if android_profile {
+        first_scenario
+    } else {
+        last_scenario
+    };
+    for scenario in first_scenario..=stop {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
             prepare_lifetime(allocator, plan, initial, scenario);
@@ -2864,7 +3350,7 @@ pub(super) fn run() -> ! {
         let qualified = enter_lifetime();
         memory::with_frame_allocator(|allocator| finish_lifetime(allocator, initial))
             .unwrap_or_else(|e| fail(e.reason()));
-        emit_observation(plan, qualified);
+        emit_observation(plan, qualified, initial);
         if !qualified {
             fail("loader_unqualified_run_after_cleanup");
         }
@@ -2887,14 +3373,14 @@ fn emit_frame(serial: &mut serial_port, words: &[u64; 22]) {
         emit_hex(serial, &word.to_le_bytes());
     }
 }
-fn emit_observation(plan: &native_plan, qualified: bool) {
+fn emit_observation(plan: &native_plan, qualified: bool, _initial: frame_accounting) {
     // SAFETY: Each fully cleaned lifetime has withdrawn active dispatch. Emit
     // from retained BSS before the next initialization can overwrite journals.
     // Failed qualification emits diagnostic observations too, but can never
     // emit the passed event; the caller stops before starting another lifetime.
     let state = unsafe { &mut *storage.0.get().cast::<runtime>() };
     let scenario = state.scenario;
-    let binding = &state.file_binding;
+    let binding = state.file_binding;
     // Reported from the plan this proof actually mapped rather than as a
     // literal. It follows the installed images, so a host whose packages have
     // moved changes it, and a number written here by hand would have to be
@@ -2903,7 +3389,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
     let mut serial = serial_port::com1();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.ready","level":"info","scenario":{},"incarnation":{},"caller_task":{},"caller_generation":{},"veil_task":{},"veil_generation":{},"tasks":3,"regions":9,"user_pages":{},"source_bytes":{},"source_fnv64":{},"file_source_bytes":{},"file_source_fnv64":{},"file_source_pages":{},"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"{}"}}"#,
+        r#"{{"schema":1,"event":"kernel.{event_profile}.ready","level":"info","scenario":{},"incarnation":{},"caller_task":{},"caller_generation":{},"veil_task":{},"veil_generation":{},"tasks":3,"regions":9,"user_pages":{},"source_bytes":{},"source_fnv64":{},"file_source_bytes":{},"file_source_fnv64":{},"file_source_pages":{},"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"{}"}}"#,
         scenario,
         state.incarnation,
         state.identities[0].task().slot() + 1,
@@ -2913,9 +3399,9 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         user_pages,
         plan.source_length,
         plan.source_fnv64,
-        binding.length(),
-        binding.fnv64(),
-        binding.length().div_ceil(4096),
+        binding.map_or(0, source_binding::length),
+        binding.map_or(0, source_binding::fnv64),
+        binding.map_or(0, |binding| binding.length().div_ceil(4096)),
         plan.entry,
         plan.stack_pointer,
         plan.reported_main_entry,
@@ -2928,7 +3414,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         let boundary = &state.boundaries[index];
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.boundary","level":"info","scenario":{},"sequence":{},"number":{},"arg0":{},"arg1":{},"arg2":{},"arg3":{},"arg4":{},"arg5":{},"instruction_pointer":{},"syscall_instruction":{},"stack_pointer":{},"rcx":{},"r11":{},"fs_base":{},"result_bits":{},"returned_to_caller":{},"linux_exit_observed":false,"syscall_bytes_verified":true}}"#,
+            r#"{{"schema":1,"event":"kernel.{event_profile}.boundary","level":"info","scenario":{},"sequence":{},"number":{},"arg0":{},"arg1":{},"arg2":{},"arg3":{},"arg4":{},"arg5":{},"instruction_pointer":{},"syscall_instruction":{},"stack_pointer":{},"rcx":{},"r11":{},"fs_base":{},"result_bits":{},"returned_to_caller":{},"linux_exit_observed":{},"syscall_bytes_verified":true}}"#,
             scenario,
             boundary.sequence,
             boundary.number,
@@ -2945,7 +3431,11 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
             boundary.r11,
             boundary.fs_base,
             boundary.result_bits,
-            index < state.caller_returns as usize
+            index < state.caller_returns as usize,
+            state
+                .process_exit
+                .as_ref()
+                .is_some_and(|receipt| receipt.sequence == boundary.sequence)
         );
         if index < state.caller_returns as usize {
             let copy = &state.path_copies[index];
@@ -2957,14 +3447,20 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
             emit_frame(&mut serial, &state.reply_frames[index][0]);
             let _ = write!(serial, r#"","frame_after_hex":""#);
             emit_frame(&mut serial, &state.reply_frames[index][1]);
-            if (matches!(scenario, 8..=15) && matches!(boundary.sequence, 11..=15))
-                || (matches!(scenario, 9..=15) && boundary.sequence == 13)
-                || (matches!(scenario, 10..=15) && boundary.sequence == 14)
-                || (matches!(scenario, 11..=15) && boundary.sequence == 15)
-                || (matches!(scenario, 12..=15) && boundary.sequence == 16)
-                || (matches!(scenario, 13..=15) && boundary.sequence == anonymous_reply::sequence)
-                || (matches!(scenario, 14 | 15) && boundary.sequence == fs_reply::sequence)
-                || (scenario == 15 && boundary.sequence == tid_reply::sequence)
+            if (matches!(scenario, 8..=last_scenario) && matches!(boundary.sequence, 11..=15))
+                || (matches!(scenario, 9..=last_scenario) && boundary.sequence == 13)
+                || (matches!(scenario, 10..=last_scenario) && boundary.sequence == 14)
+                || (matches!(scenario, 11..=last_scenario) && boundary.sequence == 15)
+                || (matches!(scenario, 12..=last_scenario) && boundary.sequence == 16)
+                || (matches!(scenario, 13..=last_scenario)
+                    && boundary.sequence == anonymous_reply::sequence)
+                || (matches!(scenario, 14..=last_scenario)
+                    && boundary.sequence == fs_reply::sequence)
+                || (scenario >= 15 && boundary.sequence == tid_observation::sequence)
+                || (scenario >= 16 && boundary.sequence == head_observation::sequence)
+                || (scenario >= 17 && boundary.sequence == registration::unavailable_sequence)
+                || relro::target_for(scenario, boundary.sequence).is_some()
+                || (scenario >= stack_scenario && boundary.sequence >= stack_output::sequence)
             {
                 let _ = write!(serial, r#"","correlation_hex":""#);
                 for word in &state.reply_correlations[index] {
@@ -2980,6 +3476,12 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
             let _ = writeln!(serial, r#"","committed":true}}"#);
         }
     }
+    #[cfg(feature = "android_linker_test")]
+    if android_profile {
+        android::emit(state, qualified, _initial, &mut serial);
+        return;
+    }
+    let binding = binding.unwrap_or_else(|| fail("loader_source_missing"));
     if let Some(terminal) = state
         .raw_calls
         .checked_sub(1)
@@ -3024,7 +3526,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         word(16),
         word(24)
     );
-    for delivery in &state.deliveries[..=state.delivery_index] {
+    for delivery in &state.deliveries[..=state.delivery_index.min(file_deliveries - 1)] {
         let length = delivery.length;
         let _ = write!(
             serial,
@@ -3104,14 +3606,20 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
     close_reply::emit(state, &mut serial);
     anonymous_reply::emit(state, &mut serial);
     fs_reply::emit(state, &mut serial);
-    tid_reply::emit(state, &mut serial);
+    registration::emit(state, &mut serial);
+    relro::emit(state, &mut serial);
+    stack_output::emit_startup(state, &mut serial);
+    anonymous_reply::emit_heap(state, &mut serial);
+    stack_output::emit_stat(state, &mut serial);
+    stdout::emit(state, &mut serial);
+    process_exit::emit(state, &mut serial);
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.containment","level":"info","scenario":{},"fault_vector":{},"fault_instruction_pointer":{},"pending_sequence":{},"last_committed_sequence":{},"expected_fault":{},"peer_survived":true}}"#,
         scenario,
         state.fault_vector,
         state.fault_ip,
-        if matches!(scenario, 0 | 8..=15) {
+        if matches!(scenario, 0 | 8..=last_scenario) {
             state.raw_calls
         } else {
             state.fault_sequence
@@ -3181,7 +3689,7 @@ pub(super) fn fail(reason: &'static str) -> ! {
     interrupts::disable_external_interrupts();
     let _ = writeln!(
         serial_port::com1(),
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.failed","level":"fatal","reason":"{reason}"}}"#
+        r#"{{"schema":1,"event":"kernel.{event_profile}.failed","level":"fatal","reason":"{reason}"}}"#
     );
     super::qemu_exit_failure();
     super::halt_forever()

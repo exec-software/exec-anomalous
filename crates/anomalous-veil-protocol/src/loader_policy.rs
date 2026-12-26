@@ -1,4 +1,4 @@
-//! Private userspace policy for two explicitly declared absent namespace paths
+//! Private userspace policy for the launch break, two declared absent paths
 //! and bounded observation of a later live pathname without a namespace answer.
 //! The record is personality state, not mapping or filesystem authority. Native
 //! copied reads authenticate the suspended caller separately from this policy.
@@ -63,6 +63,62 @@ impl startup_policy {
     pub const fn initial_break(self) -> u64 {
         self.initial_break
     }
+}
+
+/// Echo's second brk(0) follows two acknowledged monotonic reads. No
+/// break change is admitted between launch and this query. Only the first
+/// argument belongs to brk, and a nonzero address requests a mutation.
+pub fn echo_break_query(
+    policy: startup_policy,
+    request: invocation,
+    acknowledged: u64,
+) -> Option<u64> {
+    unchanged_break(policy, request, acknowledged, 29, 0x4000_a000, 0)
+}
+
+/// The 33 requested pages have no backing. A refused raw Linux brk
+/// returns the current break. Libc handles the comparison and errno.
+/// https://man7.org/linux/man-pages/man2/brk.2.html
+pub fn refuse_echo_break_growth(
+    policy: startup_policy,
+    request: invocation,
+    acknowledged: u64,
+) -> Option<u64> {
+    unchanged_break(policy, request, acknowledged, 30, 0x4000_a000, 0x4002_b000)
+}
+
+/// The one-argument cat launch has a larger data extent than echo.
+pub fn cat_break_query(
+    policy: startup_policy,
+    request: invocation,
+    acknowledged: u64,
+) -> Option<u64> {
+    unchanged_break(policy, request, acknowledged, 29, 0x4000_b000, 0)
+}
+
+/// Keep the launch break when cat's libc asks for another 33 pages.
+pub fn refuse_cat_break_growth(
+    policy: startup_policy,
+    request: invocation,
+    acknowledged: u64,
+) -> Option<u64> {
+    unchanged_break(policy, request, acknowledged, 30, 0x4000_b000, 0x4002_c000)
+}
+
+fn unchanged_break(
+    policy: startup_policy,
+    request: invocation,
+    acknowledged: u64,
+    sequence: u64,
+    initial_break: u64,
+    address: u64,
+) -> Option<u64> {
+    (policy.initial_break() == initial_break
+        && request.sequence() == sequence
+        && acknowledged == sequence - 1
+        && request.number() == 12
+        && request.arguments()[0] == address)
+        .then_some(policy.initial_break())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -228,6 +284,118 @@ mod tests {
 
     fn request(address: u64, mode: u64) -> invocation {
         invocation::new(2, 21, [address, mode, 13, 17, 19, 23]).unwrap()
+    }
+
+    #[test]
+    fn cat_query_and_refusal_preserve_the_larger_launch_break() {
+        let cat = startup_policy::decode(&record(2, 0x4000_b000), 2).unwrap();
+        let echo = startup_policy::decode(&record(2, 0x4000_a000), 2).unwrap();
+        for (seq, target, answer) in [
+            (29, 0, cat_break_query as fn(_, _, _) -> _),
+            (30, 0x4002_c000, refuse_cat_break_growth),
+        ] {
+            let request = |n, number, address| {
+                invocation::new(n, number, [address, u64::MAX, 0, 1, 0x21000, 0]).unwrap()
+            };
+            let query = request(seq, 12, target);
+            assert_eq!(answer(cat, query, seq - 1), Some(0x4000_b000));
+            assert_eq!(answer(echo, query, seq - 1), None);
+            for (n, number, address, ack) in [
+                (seq, 12, target, seq),
+                (seq, 12, target, seq - 2),
+                (seq, 12, target, (1 << 32) | (seq - 1)),
+                (seq + 1, 12, target, seq),
+                (seq | (1 << 32), 12, target, seq - 1),
+                (seq, 12 | (1 << 32), target, seq - 1),
+                (seq, 12, 0x4002_b000, seq - 1),
+                (seq, 12, target + 1, seq - 1),
+                (seq, 12, target | (1 << 32), seq - 1),
+            ] {
+                assert_eq!(answer(cat, request(n, number, address), ack), None);
+            }
+        }
+    }
+
+    #[test]
+    fn echo_query_returns_the_launch_break_after_the_second_clock_reply() {
+        let launch = startup_policy::decode(&record(2, 0x4000_a000), 2).unwrap();
+        for arguments in [
+            [0, 0x1_0020_4b20, 0x1_0020_4b20, 1, 0x2_1000, 0],
+            [0, u64::MAX, 0, 0, 0, u64::MAX],
+        ] {
+            let query = invocation::new(29, 12, arguments).unwrap();
+            assert_eq!(
+                echo_break_query(launch, query, 28),
+                Some(launch.initial_break())
+            );
+            assert_eq!(echo_break_query(policy(), query, 28), None);
+        }
+    }
+
+    #[test]
+    fn echo_query_rejects_break_changes_and_wrong_full_width_requests() {
+        let launch = startup_policy::decode(&record(2, 0x4000_a000), 2).unwrap();
+        for (seq, number, address, acknowledged) in [
+            (1, 12, 0, 0),
+            (28, 12, 0, 27),
+            (30, 12, 0, 29),
+            ((1 << 32) | 29, 12, 0, 28),
+            (29, 12, 0, 27),
+            (29, 12, 0, 29),
+            (29, 12, 0, (1 << 32) | 28),
+            (29, 228, 0, 28),
+            (29, (1 << 32) | 12, 0, 28),
+            (29, 12, 1, 28),
+            (29, 12, launch.initial_break(), 28),
+            (29, 12, launch.initial_break() + 4096, 28),
+            (29, 12, 1 << 32, 28),
+            (29, 12, u64::MAX, 28),
+        ] {
+            let query = invocation::new(seq, number, [address, 0, 0, 0, 0, 0]).unwrap();
+            assert_eq!(echo_break_query(launch, query, acknowledged), None);
+        }
+    }
+
+    #[test]
+    fn refused_echo_growth_preserves_the_query_result_and_ignores_unused_words() {
+        let launch = startup_policy::decode(&record(2, 0x4000_a000), 2).unwrap();
+        let query = invocation::new(29, 12, [0; 6]).unwrap();
+        let previous = echo_break_query(launch, query, 28).unwrap();
+        let requested = previous + 33 * 4096;
+        for arguments in [
+            [requested, 0x1_0020_4b20, 0x1_0020_bd70, 1, 0x2_1000, 0],
+            [requested, u64::MAX, 0, 0, 0, u64::MAX],
+        ] {
+            let growth = invocation::new(30, 12, arguments).unwrap();
+            assert_eq!(refuse_echo_break_growth(launch, growth, 29), Some(previous));
+            assert_eq!(refuse_echo_break_growth(policy(), growth, 29), None);
+            assert_eq!(echo_break_query(launch, growth, 29), None);
+        }
+    }
+
+    #[test]
+    fn growth_refusal_requires_the_exact_echo_target_and_predecessor() {
+        let launch = startup_policy::decode(&record(2, 0x4000_a000), 2).unwrap();
+        let target = 0x4002_b000;
+        for (seq, number, address, acknowledged) in [
+            (29, 12, target, 28),
+            (31, 12, target, 30),
+            ((1 << 32) | 30, 12, target, 29),
+            (30, 12, target, 28),
+            (30, 12, target, 30),
+            (30, 12, target, (1 << 32) | 29),
+            (30, 9, target, 29),
+            (30, (1 << 32) | 12, target, 29),
+            (30, 12, 0, 29),
+            (30, 12, launch.initial_break() - 4096, 29),
+            (30, 12, launch.initial_break(), 29),
+            (30, 12, target - 1, 29),
+            (30, 12, target + 1, 29),
+            (30, 12, (1 << 32) | target, 29),
+        ] {
+            let growth = invocation::new(seq, number, [address, 0, 0, 0, 0, 0]).unwrap();
+            assert_eq!(refuse_echo_break_growth(launch, growth, acknowledged), None);
+        }
     }
 
     #[test]

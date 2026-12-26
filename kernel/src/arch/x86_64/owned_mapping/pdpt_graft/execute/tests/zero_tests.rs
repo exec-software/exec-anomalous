@@ -6,6 +6,11 @@ use crate::arch::x86_64::owned_source::source_memory;
 use anomalous_veil_protocol::source_mapping_write::source_mapping_write_request;
 use anomalous_veil_protocol::source_mapping_zero::source_mapping_zero_request;
 
+mod readonly_tests;
+
+const caller_pair: u64 = 0x4000_5000;
+const interpreter: u64 = 0x6003_6000;
+const stack_start: u64 = 0x7fff_0000_0000;
 const original_pages: u64 = 520;
 const virtual_pages: u64 = 531;
 const first_write: u64 = 512;
@@ -154,9 +159,9 @@ fn requests() -> (
 
 fn exercise_zero(
     run: impl FnOnce(
+        &mut staged_mapping,
         &staged_mapping,
-        &staged_mapping,
-        &frame_allocator<'_>,
+        &mut frame_allocator<'_>,
         &mut memory,
         &mut pdpt_graft,
         &zero_backing_leases,
@@ -166,7 +171,47 @@ fn exercise_zero(
     let mut allocator = allocator(&mut ledger);
     let baseline = allocator.accounting();
     let mut memory = memory::new();
-    let mut caller = owner(original_base, 1, 0);
+    let mut caller = staged_mapping::new(
+        mapping_plan::new(
+            &[
+                mapping_request {
+                    virtual_address: original_base,
+                    page_count: 1,
+                    permissions: read_only,
+                },
+                mapping_request {
+                    virtual_address: caller_pair,
+                    page_count: 2,
+                    permissions: page_permissions {
+                        writable: true,
+                        ..read_only
+                    },
+                },
+                mapping_request {
+                    virtual_address: interpreter,
+                    page_count: 4,
+                    permissions: page_permissions {
+                        writable: true,
+                        ..read_only
+                    },
+                },
+                mapping_request {
+                    virtual_address: stack_start,
+                    page_count: 16,
+                    permissions: page_permissions {
+                        writable: true,
+                        ..read_only
+                    },
+                },
+            ],
+            &[],
+            mapping_budget {
+                data_pages: 23,
+                table_frames: 10,
+            },
+        )
+        .unwrap(),
+    );
     let mut candidate = owner(window_base, original_pages, virtual_pages - original_pages);
     let (retained, execute, write, zero) = requests();
     // SAFETY: This isolated fixture models scheduler/source and invalidation
@@ -174,6 +219,9 @@ fn exercise_zero(
     unsafe {
         caller.build(&mut allocator, &mut memory).unwrap();
         caller.hardware_used = true;
+        let original_tree = caller
+            .verified_inactive_fingerprint(&allocator, &mut memory)
+            .unwrap();
         candidate.build(&mut allocator, &mut memory).unwrap();
         let mut graft =
             pdpt_graft::prepare(&caller, &candidate, zero_end, &allocator, &mut memory).unwrap();
@@ -346,9 +394,9 @@ fn exercise_zero(
             )
             .unwrap();
         run(
-            &caller,
+            &mut caller,
             &candidate,
-            &allocator,
+            &mut allocator,
             &mut memory,
             &mut graft,
             &backing,
@@ -363,6 +411,10 @@ fn exercise_zero(
         );
         finish(&caller, &candidate, &mut memory, &mut graft);
         assert_eq!(
+            caller.verified_inactive_fingerprint(&allocator, &mut memory),
+            Ok(original_tree)
+        );
+        assert_eq!(
             backing.cleanup_after_withdrawal(&candidate, &graft, &mut allocator, &mut memory),
             Err(zero_backing_error::invalid_phase)
         );
@@ -375,6 +427,7 @@ fn exercise_zero(
     assert_eq!(allocator.accounting(), baseline);
 }
 
+#[cfg(feature = "source_mapping_zero_test")]
 #[test]
 fn zero_replacement_fences_ready_and_routes_old_fresh_and_formerly_absent_pages() {
     exercise_zero(|caller, candidate, allocator, memory, graft, backing| {
@@ -510,6 +563,7 @@ fn zero_replacement_fences_ready_and_routes_old_fresh_and_formerly_absent_pages(
     });
 }
 
+#[cfg(feature = "source_mapping_zero_test")]
 #[test]
 fn zero_each_uncertain_store_checks_exact_prefix_and_terminal_leaf() {
     for position in 0..zero_pages as usize {
@@ -578,6 +632,7 @@ fn zero_each_uncertain_store_checks_exact_prefix_and_terminal_leaf() {
     }
 }
 
+#[cfg(feature = "source_mapping_zero_test")]
 #[test]
 fn zero_uncertain_parent_publication_retains_fresh_leaves_until_terminal_scrub() {
     for failure in [

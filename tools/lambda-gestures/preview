@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Open a nested demo using a local Lambda Linux build."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+from experiment import provider
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--desktop", type=Path, required=True, help="Lambda Linux build directory")
+parser.add_argument("--experiment", action="store_true", help="try a temporary display build")
+for flag in ("native", "dark", "once"):
+    parser.add_argument("--" + flag, action="store_true")
+args = parser.parse_args()
+desktop = args.desktop.resolve()
+command = [desktop / "lambda.native"] if args.native else [desktop / "lambda", "--memory-mode=safe", "--"]
+if not os.access(command[0], os.X_OK):
+    parser.error(f"Missing executable {command[0]}")
+with tempfile.TemporaryDirectory() as tmp:
+    plugin = desktop / "linux-nested.so"
+    if args.experiment:
+        if not os.environ.get("DISPLAY_ROOT"):
+            parser.error("Set DISPLAY_ROOT to the NIL display checkout")
+        root = Path(tmp) / "candidate"
+        provider(Path(os.environ["DISPLAY_ROOT"]), root, True)
+        plugin = root / "run/linux-nested.so"
+    if not plugin.is_file():
+        parser.error(f"Missing nested provider {plugin}")
+    command.extend([plugin, "--demo"])
+    if args.dark:
+        command.append("--dark")
+    if args.once:
+        command.append("--once")
+    os.environ.pop("ND_CAPTURE_PNG", None)
+    sys.exit(subprocess.call(command, env=dict(os.environ, SDL_APP_NAME="Lambda")))

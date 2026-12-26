@@ -1,4 +1,4 @@
-//! Iterative host-only execution of the separately admitted control-flow profile.
+//! Iterative execution of separately admitted control-flow profiles.
 //! Storage is caller-owned, fixed-capacity and scrubbed at both ends of a run.
 
 use super::{
@@ -6,9 +6,16 @@ use super::{
     publish_decoded_console, statistics,
 };
 #[cfg(not(target_os = "none"))]
-use super::{clock_request, entropy_provider, monotonic_clock, sleep_request, time_provider};
-use anomalous_program_flow::{admitted_program, kind, maximum_global_slots, operation, program};
+use super::{
+    clock_request, entropy_provider, file_provider, file_scope, monotonic_clock, sleep_request,
+    time_provider,
+};
 #[cfg(not(target_os = "none"))]
+use anomalous_program_flow::file_time_form;
+use anomalous_program_flow::{admitted_program, kind, maximum_global_slots, operation, program};
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+use anomalous_program_flow::{preference_kind, preference_response};
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
 use anomalous_program_manifest::authority;
 
 mod array;
@@ -17,6 +24,10 @@ use array::{array_arena, array_handle};
 mod entropy;
 #[cfg(not(target_os = "none"))]
 pub use entropy::{maximum_entropy_bytes, maximum_entropy_requests};
+#[cfg(not(target_os = "none"))]
+mod file;
+#[cfg(not(target_os = "none"))]
+pub use file::{maximum_file_requests, maximum_file_total_write_bytes, maximum_file_write_bytes};
 mod record;
 use record::{record_arena, record_handle};
 mod enumeration;
@@ -26,12 +37,20 @@ mod fault;
 mod float_console;
 #[cfg(not(target_os = "none"))]
 mod memory;
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "native_setup"))]
 mod nildata;
 mod text;
 mod typed_scalar;
 use text::{text_arena, text_span};
 
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+pub const maximum_conversation_save_steps: usize =
+    anomalous_native_runtime::execution_report::save_fuel as usize;
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+pub const maximum_conversation_save_patch_bytes: usize =
+    anomalous_native_runtime::renderer_bridge::selected_body_bytes;
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+pub const maximum_conversation_save_bytes: usize = maximum_conversation_save_patch_bytes - 21;
 pub const maximum_steps: usize = 65536;
 pub const maximum_frames: usize = 16;
 pub const maximum_values: usize = 256;
@@ -41,10 +60,120 @@ pub const maximum_locals: usize = 128;
 pub const maximum_text_bytes: usize = 65536;
 /// Array and buffer descriptors and backing cells are charged for the run.
 pub const maximum_arrays: usize = 128;
+/// The desktop and sidebar queries share this descriptor capacity for
+/// short-lived NILData results. The element limit stays fixed.
+#[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+pub const maximum_desktop_arrays: usize = 192;
 pub const maximum_array_elements: usize = 1024;
 /// Mutable records retain descriptors and typed fields for one run.
 pub const maximum_records: usize = 128;
 pub const maximum_record_fields: usize = 1024;
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+pub const maximum_setup_state_bytes: usize = 4096;
+
+/// A single authorized setup service request for this running edition.
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+pub struct setup_state_request {
+    edition_identity: [u8; 32],
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+impl setup_state_request {
+    pub const fn edition_identity(&self) -> [u8; 32] {
+        self.edition_identity
+    }
+
+    pub const fn sequence(&self) -> usize {
+        1
+    }
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+pub trait setup_state_provider {
+    /// Return the full snapshot, including a zero-length snapshot, or None
+    /// when the launch's state is absent.
+    fn read(
+        &mut self,
+        request: setup_state_request,
+        destination: &mut [u8],
+    ) -> Result<Option<usize>, super::service_error>;
+}
+
+/// The provider distinguishes rejected work from possible publication.
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum setup_commit_error {
+    refused,
+    outcome_unknown,
+}
+
+/// Effects for one scoped setup completion. The caller provisions the object.
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+pub trait setup_completion_provider: setup_state_provider {
+    /// Return signed milliseconds since the Unix epoch.
+    fn read_wall_clock(
+        &mut self,
+        request: setup_state_request,
+    ) -> Result<i64, super::service_error>;
+
+    /// Acknowledge after the full replacement is durable. Report an uncertain
+    /// outcome when publication may have happened without durable confirmation.
+    fn commit(
+        &mut self,
+        request: setup_state_request,
+        bytes: &[u8],
+    ) -> Result<(), setup_commit_error>;
+}
+
+/// Preference reads and renderer replies use independent fixed size bounds.
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+pub const maximum_preference_state_bytes: usize = if cfg!(feature = "native_renderer_baseline") {
+    anomalous_native_runtime::renderer_bridge::maximum_baseline_body_bytes
+} else {
+    4096
+};
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+pub const maximum_preference_output_bytes: usize = 512;
+/// Per-execution instruction ceiling for the read-only conversation query.
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+pub const maximum_conversation_steps: usize = 4096;
+/// Maximum complete reply from a version-3 conversation query.
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+pub const maximum_conversation_output_bytes: usize =
+    anomalous_native_runtime::renderer_bridge::maximum_extended_body_bytes;
+
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+pub struct preference_state_request {
+    edition_identity: [u8; 32],
+    preference: preference_kind,
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+impl preference_state_request {
+    pub const fn edition_identity(&self) -> [u8; 32] {
+        self.edition_identity
+    }
+
+    pub const fn preference(&self) -> preference_kind {
+        self.preference
+    }
+
+    pub const fn sequence(&self) -> usize {
+        1
+    }
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+pub trait preference_state_provider {
+    /// Return a complete present snapshot (including length zero) or absence.
+    fn read(
+        &mut self,
+        request: preference_state_request,
+        destination: &mut [u8],
+    ) -> Result<Option<usize>, super::service_error>;
+}
+
 /// Program-owned scalar allocation descriptors are charged for a full run.
 #[cfg(not(target_os = "none"))]
 pub const maximum_memory_allocations: usize = 128;
@@ -100,24 +229,52 @@ impl Default for limits {
 
 pub(crate) struct services<'a, S> {
     pub(crate) sink: &'a mut S,
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    conversation_inputs: Option<[&'a [u8]; 2]>,
     #[cfg(not(target_os = "none"))]
     clock: Option<&'a mut dyn monotonic_clock>,
     #[cfg(not(target_os = "none"))]
     time: Option<&'a mut dyn time_provider>,
     #[cfg(not(target_os = "none"))]
     entropy: Option<&'a mut dyn entropy_provider>,
+    #[cfg(not(target_os = "none"))]
+    file: Option<file::scoped_provider<'a>>,
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+    setup_state: Option<&'a mut dyn setup_state_provider>,
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    setup_completion: Option<&'a mut dyn setup_completion_provider>,
+    #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+    preference_state: Option<&'a mut dyn preference_state_provider>,
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    extended_preference_arrays: bool,
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    preference_output_limit: usize,
 }
 
 impl<'a, S> services<'a, S> {
     pub(crate) fn console(sink: &'a mut S) -> Self {
         Self {
             sink,
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            conversation_inputs: None,
             #[cfg(not(target_os = "none"))]
             clock: None,
             #[cfg(not(target_os = "none"))]
             time: None,
             #[cfg(not(target_os = "none"))]
             entropy: None,
+            #[cfg(not(target_os = "none"))]
+            file: None,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+            setup_state: None,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            setup_completion: None,
+            #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+            preference_state: None,
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+            extended_preference_arrays: false,
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+            preference_output_limit: maximum_preference_output_bytes,
         }
     }
 
@@ -141,6 +298,18 @@ impl<'a, S> services<'a, S> {
     pub(crate) fn entropy(sink: &'a mut S, entropy: &'a mut impl entropy_provider) -> Self {
         Self {
             entropy: Some(entropy),
+            ..Self::console(sink)
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    pub(crate) fn file(
+        sink: &'a mut S,
+        scope: file_scope<'a>,
+        file: &'a mut impl file_provider,
+    ) -> Self {
+        Self {
+            file: Some((scope, file)),
             ..Self::console(sink)
         }
     }
@@ -201,7 +370,7 @@ pub struct execution_workspace<'a> {
     stats: statistics,
     line: usize,
     text: text_arena,
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
     nildata: nildata::workspace,
     #[cfg(not(target_os = "none"))]
     memory: memory::arena,
@@ -235,7 +404,7 @@ impl<'a> execution_workspace<'a> {
             },
             line: 0,
             text: text_arena::new(),
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
             nildata: nildata::workspace::new(),
             #[cfg(not(target_os = "none"))]
             memory: memory::arena::new(),
@@ -259,7 +428,7 @@ impl<'a> execution_workspace<'a> {
         self.stats = statistics::default();
         self.line = 0;
         self.text.clear();
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
         self.nildata.clear();
         #[cfg(not(target_os = "none"))]
         self.memory.clear();
@@ -539,11 +708,65 @@ impl<'a> execution_workspace<'a> {
         budget: limits,
         services: services<'_, impl console_sink>,
     ) -> Result<i64, error> {
-        if budget.instructions > maximum_steps
+        let step_limit = maximum_steps;
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        let step_limit = if services.conversation_inputs.is_some() {
+            self.nildata.enable_conversation_save();
+            self.records.enable_conversation_save();
+            self.arrays.enable_conversation_save();
+            maximum_conversation_save_steps
+        } else {
+            step_limit
+        };
+        if budget.instructions > step_limit
             || budget.frames > maximum_frames
             || budget.output_bytes > maximum_output_bytes
         {
             return Err(error::invalid_limits);
+        }
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+        let sidebar = granted & authority::sidebar_state_read != 0;
+        // Enforce profile bounds even when the caller chooses a generic entry.
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+        let conversation = granted & authority::conversation_state_read != 0;
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+        if conversation {
+            if granted != (authority::console_write | authority::conversation_state_read) {
+                return Err(error::authority);
+            }
+            if budget.instructions > maximum_conversation_steps
+                || budget.output_bytes > services.preference_output_limit
+            {
+                return Err(error::invalid_limits);
+            }
+            // No generic entry may emit anything before encountering the
+            // first scoped read or supply an unrelated provider in its place.
+            if services.preference_state.is_none() {
+                return Err(error::service);
+            }
+        }
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+        let bounded_preference_output = granted & authority::desktop_state_read != 0;
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+        let bounded_preference_output = bounded_preference_output || sidebar;
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+        if bounded_preference_output && budget.output_bytes > services.preference_output_limit {
+            return Err(error::invalid_limits);
+        }
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+        if services.extended_preference_arrays {
+            self.arrays.use_preference_capacity();
+        }
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        let mut inputs = services.conversation_inputs.into_iter().flatten();
+        #[cfg(feature = "native_renderer_baseline")]
+        let renderer_output = services.conversation_inputs.is_some()
+            || (conversation
+                && services.preference_output_limit
+                    == anomalous_native_runtime::renderer_bridge::maximum_baseline_body_bytes);
+        #[cfg(feature = "native_renderer_baseline")]
+        if renderer_output {
+            self.text.enable_renderer_capacity();
         }
         self.call(program, program.main(), 0, budget, None)?;
         let services {
@@ -554,6 +777,15 @@ impl<'a> execution_workspace<'a> {
             mut time,
             #[cfg(not(target_os = "none"))]
             entropy,
+            #[cfg(not(target_os = "none"))]
+            file,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+            mut setup_state,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            mut setup_completion,
+            #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+            mut preference_state,
+            ..
         } = services;
         #[cfg(not(target_os = "none"))]
         let (mut clock_reads, mut last_clock_sample) = (0, None);
@@ -561,6 +793,17 @@ impl<'a> execution_workspace<'a> {
         let (mut time_requests, mut slept_milliseconds) = (0, 0);
         #[cfg(not(target_os = "none"))]
         let mut entropy = entropy::draws::new(entropy, identity);
+        #[cfg(not(target_os = "none"))]
+        let mut file = file::requests::new(file, identity);
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+        let (mut setup_read_attempted, mut setup_clock_attempted, mut setup_commit_attempted) =
+            (false, false, false);
+        #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+        let mut appearance_default_initialized = false;
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+        let mut desktop_default_initialized = false;
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+        let mut sidebar_default_initialized = false;
         loop {
             let current = self.current()?;
             let function = program
@@ -591,8 +834,12 @@ impl<'a> execution_workspace<'a> {
             let next = self.pc + 1;
             match instruction.operation {
                 operation::integer(number) => self.push(value::integer(number))?,
-                #[cfg(not(target_os = "none"))]
-                operation::fault_bool_argument(flag) => self.push(value::boolean(flag))?,
+                #[cfg(any(
+                    not(target_os = "none"),
+                    feature = "native_setup_completion",
+                    feature = "native_desktop_preferences"
+                ))]
+                operation::boolean_literal(flag) => self.push(value::boolean(flag))?,
                 operation::float(bits) => self.push(value::float(bits))?,
                 operation::scalar_cast(target) => {
                     let item = self.pop()?;
@@ -643,6 +890,17 @@ impl<'a> execution_workspace<'a> {
                 operation::text_from_byte => {
                     let number = self.integer()?;
                     let span = self.text.byte(number)?;
+                    self.push(value::computed_text(span))?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+                operation::desktop_char_code => {
+                    let item = self.pop()?;
+                    self.push(value::integer(self.text.desktop_char_code(item)?))?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+                operation::desktop_char_from_code => {
+                    let number = self.integer()?;
+                    let span = self.text.desktop_char_from_code(number)?;
                     self.push(value::computed_text(span))?;
                 }
                 #[cfg(not(target_os = "none"))]
@@ -720,12 +978,12 @@ impl<'a> execution_workspace<'a> {
                     self.push(payload)?;
                 }
                 operation::convert_try_to_i64 { layout } => {
-                    #[cfg(target_os = "none")]
+                    #[cfg(all(target_os = "none", not(feature = "native_desktop_preferences")))]
                     {
                         let _ = layout;
                         return Err(error::invalid_state);
                     }
-                    #[cfg(not(target_os = "none"))]
+                    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
                     {
                         let item = self.pop()?;
                         // Admission proves the ordered Result<i64,text> layout.
@@ -748,6 +1006,25 @@ impl<'a> execution_workspace<'a> {
                     }
                     let argument = self.integer()?;
                     let (variant, payload) = entropy.request(form, argument, &mut self.text)?;
+                    self.push(value::enumeration(enum_value::new(
+                        program,
+                        layout,
+                        variant,
+                        Some(payload),
+                    )?))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::file_time { form, layout } => {
+                    if granted & authority::file_time == 0 {
+                        return Err(error::authority);
+                    }
+                    let contents = if form == file_time_form::write_text {
+                        Some(self.pop()?)
+                    } else {
+                        None
+                    };
+                    let path = self.pop()?;
+                    let (variant, payload) = file.request(form, path, contents, &mut self.text)?;
                     self.push(value::enumeration(enum_value::new(
                         program,
                         layout,
@@ -902,10 +1179,19 @@ impl<'a> execution_workspace<'a> {
                         continue;
                     }
                 }
-                operation::nildata_request => {
-                    #[cfg(target_os = "none")]
-                    return Err(error::invalid_state);
-                    #[cfg(not(target_os = "none"))]
+                operation::nildata_request {
+                    boolean,
+                    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+                    desktop,
+                    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                    completion,
+                } => {
+                    #[cfg(all(target_os = "none", not(feature = "native_setup")))]
+                    {
+                        let _ = boolean;
+                        return Err(error::invalid_state);
+                    }
+                    #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
                     {
                         let index = self.integer()?;
                         let argument = self.pop()?;
@@ -916,12 +1202,186 @@ impl<'a> execution_workspace<'a> {
                             source,
                             argument,
                             index,
+                            boolean,
+                            #[cfg(any(
+                                not(target_os = "none"),
+                                feature = "native_desktop_preferences"
+                            ))]
+                            desktop,
+                            #[cfg(any(
+                                not(target_os = "none"),
+                                feature = "native_sidebar_preferences"
+                            ))]
+                            sidebar,
+                            #[cfg(any(
+                                not(target_os = "none"),
+                                feature = "native_conversation_preferences"
+                            ))]
+                            conversation,
                         };
-                        let handle =
-                            self.nildata
-                                .request(arguments, &mut self.text, &mut self.arrays)?;
+                        let handle = self.nildata.request(
+                            arguments,
+                            &mut self.text,
+                            &mut self.arrays,
+                            #[cfg(any(
+                                not(target_os = "none"),
+                                feature = "native_setup_completion"
+                            ))]
+                            completion,
+                        )?;
                         self.push(value::array(handle))?;
                     }
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+                operation::setup_state_read { layout } => {
+                    if granted & authority::setup_state_read == 0 {
+                        return Err(error::authority);
+                    }
+                    if self.depth == maximum_values {
+                        return Err(error::stack_limit);
+                    }
+                    // Consume the configured provider before dispatch so a
+                    // second call cannot produce another effect in this task.
+                    #[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+                    let snapshot = {
+                        let provider = setup_state.take().ok_or(error::service)?;
+                        read_setup_state(provider, identity, &mut self.text)?
+                    };
+                    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                    let snapshot = if let Some(provider) = setup_state.take() {
+                        read_setup_state(provider, identity, &mut self.text)
+                    } else {
+                        let provider = setup_completion
+                            .as_deref_mut()
+                            .filter(|_| !setup_read_attempted)
+                            .ok_or(error::service)?;
+                        setup_read_attempted = true;
+                        read_setup_state(provider, identity, &mut self.text)
+                    }?;
+                    let payload = snapshot.map(value::computed_text);
+                    let name = if payload.is_some() { "Some" } else { "None" };
+                    self.push(setup_variant(program, layout, name, payload)?)?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+                operation::preference_read { layout, preference } => {
+                    if granted & preference.required_service() == 0 {
+                        return Err(error::authority);
+                    }
+                    if self.depth == maximum_values {
+                        return Err(error::stack_limit);
+                    }
+                    let provider = preference_state.take().ok_or(error::service)?;
+                    let snapshot = read_preference_state(
+                        provider,
+                        preference_state_request {
+                            edition_identity: identity,
+                            preference,
+                        },
+                        &mut self.text,
+                    )?;
+                    let payload = snapshot.map(value::computed_text);
+                    let name = if payload.is_some() { "Some" } else { "None" };
+                    self.push(setup_variant(program, layout, name, payload)?)?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+                operation::initialize_appearance_default => {
+                    if !matches!(self.pop()?, value::text(_)) {
+                        return Err(error::invalid_state);
+                    }
+                    appearance_default_initialized = true;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+                operation::load_appearance_default(index) => {
+                    if !appearance_default_initialized {
+                        return Err(error::global_uninitialized);
+                    }
+                    let text = program
+                        .constants()
+                        .get(index)
+                        .ok_or(error::invalid_state)?
+                        .escaped;
+                    self.push(value::text(text))?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+                operation::initialize_desktop_default => {
+                    if !matches!(self.pop()?, value::text(_)) {
+                        return Err(error::invalid_state);
+                    }
+                    desktop_default_initialized = true;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+                operation::load_desktop_default(index) => {
+                    if !desktop_default_initialized {
+                        return Err(error::global_uninitialized);
+                    }
+                    let text = program
+                        .constants()
+                        .get(index)
+                        .ok_or(error::invalid_state)?
+                        .escaped;
+                    self.push(value::text(text))?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+                operation::initialize_sidebar_default => {
+                    if !matches!(self.pop()?, value::text(_)) {
+                        return Err(error::invalid_state);
+                    }
+                    sidebar_default_initialized = true;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+                operation::load_sidebar_default(index) => {
+                    if !sidebar_default_initialized {
+                        return Err(error::global_uninitialized);
+                    }
+                    let text = program
+                        .constants()
+                        .get(index)
+                        .ok_or(error::invalid_state)?
+                        .escaped;
+                    self.push(value::text(text))?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                operation::setup_clock_read => {
+                    if granted & authority::wall_clock_read == 0 {
+                        return Err(error::authority);
+                    }
+                    if self.depth == maximum_values {
+                        return Err(error::stack_limit);
+                    }
+                    let provider = setup_completion
+                        .as_deref_mut()
+                        .filter(|_| !setup_clock_attempted)
+                        .ok_or(error::service)?;
+                    setup_clock_attempted = true;
+                    let sample = provider
+                        .read_wall_clock(setup_state_request {
+                            edition_identity: identity,
+                        })
+                        .map_err(|_| error::service)?;
+                    self.push(value::integer(sample))?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                operation::setup_state_write { layout } => {
+                    if granted & authority::setup_state_write == 0 {
+                        return Err(error::authority);
+                    }
+                    let provider = setup_completion
+                        .as_deref_mut()
+                        .filter(|_| !setup_commit_attempted)
+                        .ok_or(error::service)?;
+                    let contents = self.pop()?;
+                    setup_commit_attempted = true;
+                    let (name, payload) =
+                        match commit_setup_state(provider, identity, contents, &self.text)? {
+                            Ok(()) => ("Ok", value::boolean(true)),
+                            Err(setup_commit_error::refused) => {
+                                ("Error", value::text("setup state write refused"))
+                            }
+                            Err(setup_commit_error::outcome_unknown) => {
+                                return Err(error::setup_commit_unknown);
+                            }
+                        };
+                    self.push(setup_variant(program, layout, name, Some(payload))?)?;
                 }
                 operation::array_len => {
                     let value::array(handle) = self.pop()? else {
@@ -1091,6 +1551,17 @@ impl<'a> execution_workspace<'a> {
                     let pointer = self.owned_pointer()?;
                     self.memory.write_pointer(pointer, item)?;
                 }
+                #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+                operation::desktop_truth_load(index) => {
+                    // A nested short-circuit expression can join a comparison
+                    // result and a Boolean literal before the next logical store.
+                    let flag = match self.current()?.locals.get(index).copied().flatten() {
+                        Some(value::boolean(flag)) => flag,
+                        Some(value::integer(number)) => number != 0,
+                        _ => return Err(error::invalid_state),
+                    };
+                    self.push(value::boolean(flag))?;
+                }
                 operation::load(index) => {
                     let item = self
                         .current()?
@@ -1133,6 +1604,18 @@ impl<'a> execution_workspace<'a> {
                     let left = self.integer()?;
                     self.push(value::integer(binary(opcode, width, left, right)?))?;
                 }
+                #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+                operation::conversation_input => {
+                    let bytes = inputs.next().ok_or(error::service)?;
+                    let span = self.text.copy_bytes(bytes)?;
+                    self.push(value::computed_text(span))?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+                operation::less_than_boolean => {
+                    let right = self.integer()?;
+                    let left = self.integer()?;
+                    self.push(value::boolean(left < right))?;
+                }
                 operation::compare(opcode) => {
                     let right = self.integer()?;
                     let left = self.integer()?;
@@ -1143,6 +1626,20 @@ impl<'a> execution_workspace<'a> {
                         "CMP_LE" => left <= right,
                         "CMP_GT" => left > right,
                         "CMP_GE" => left >= right,
+                        _ => return Err(error::invalid_state),
+                    };
+                    self.push(value::integer(i64::from(result)))?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+                operation::desktop_text_order(opcode) => {
+                    let right = self.pop()?;
+                    let left = self.pop()?;
+                    let order = self.text.desktop_order(left, right)?;
+                    let result = match opcode {
+                        "CMP_LT" => order.is_lt(),
+                        "CMP_LE" => order.is_le(),
+                        "CMP_GT" => order.is_gt(),
+                        "CMP_GE" => order.is_ge(),
                         _ => return Err(error::invalid_state),
                     };
                     self.push(value::integer(i64::from(result)))?;
@@ -1341,6 +1838,17 @@ impl<'a> execution_workspace<'a> {
                         }
                         #[cfg(not(target_os = "none"))]
                         value::memory(_) => return Err(error::invalid_state),
+                        #[cfg(feature = "native_renderer_baseline")]
+                        value::computed_text(span) if renderer_output && !newline => {
+                            super::publish_renderer_output(
+                                self.text.bytes(span)?,
+                                identity,
+                                granted,
+                                budget.output_bytes,
+                                &mut self.stats,
+                                sink,
+                            )?;
+                        }
                         value::computed_text(span) => publish_decoded_console(
                             self.text.bytes(span)?,
                             newline,
@@ -1447,6 +1955,7 @@ fn value_kind(value: value<'_>) -> kind {
 /// Execute only a validated control-flow witness.
 /// A reached clock read returns a service refusal through this entry.
 /// A valid entropy draw reports the NIL source-unavailable error.
+/// A file request reports the NIL provider-unavailable error.
 /// Every outcome clears the internal frame/value storage. Earlier acknowledged
 /// sink effects remain committed, and failed requests stop dispatch.
 pub fn execute<'a>(
@@ -1523,7 +2032,341 @@ pub fn execute_with_entropy<'a>(
     )
 }
 
-// Both public entry points require their own unforgeable witness. Keep this
+/// Execute an admitted host witness with its caller-scoped file provider.
+#[cfg(not(target_os = "none"))]
+pub fn execute_with_file<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    scope: file_scope<'_>,
+    file: &mut impl file_provider,
+) -> execution {
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services::file(sink, scope, file),
+    )
+}
+
+/// Execute a validated witness with an explicit setup snapshot provider.
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+pub fn execute_with_setup_state<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    provider: &mut impl setup_state_provider,
+) -> execution {
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            setup_state: Some(provider),
+            ..services::console(sink)
+        },
+    )
+}
+
+/// Execute a validated completion edition with its scoped providers.
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+pub fn execute_with_setup_completion<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    provider: &mut impl setup_completion_provider,
+) -> execution {
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            setup_completion: Some(provider),
+            ..services::console(sink)
+        },
+    )
+}
+
+/// Execute an extended desktop, sidebar or conversation query.
+/// Conversation reads retain the ordinary array capacity.
+#[cfg(any(
+    not(target_os = "none"),
+    feature = "native_sidebar_preferences",
+    feature = "native_conversation_preferences"
+))]
+pub fn execute_with_extended_preference_state<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    provider: &mut impl preference_state_provider,
+) -> execution {
+    let extended_preference_arrays = match admitted.profile() {
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+        preference_response::desktop::derivation_profile
+        | preference_response::sidebar::derivation_profile => true,
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+        preference_response::conversation::derivation_profile => false,
+        _ => {
+            return execution {
+                outcome: Err(error::authority),
+                statistics: statistics::default(),
+                edition_identity: admitted.identity(),
+                line: 0,
+            };
+        }
+    };
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            preference_state: Some(provider),
+            extended_preference_arrays,
+            preference_output_limit:
+                anomalous_native_runtime::renderer_bridge::maximum_extended_body_bytes,
+            ..services::console(sink)
+        },
+    )
+}
+
+/// Reconcile two caller-owned UTF-8 documents with the pinned Matrix edition.
+/// No ambient input or publication service is available. Exit 0 yields a
+/// candidate document, exit 42 a diagnostic. Only the caller may commit.
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+pub fn execute_conversation_save<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    current: Option<&[u8]>,
+    patch: &[u8],
+) -> execution {
+    let failure = |reason| execution {
+        outcome: Err(reason),
+        statistics: statistics::default(),
+        edition_identity: admitted.identity(),
+        line: 0,
+    };
+    if admitted.profile() != preference_response::conversation_save::derivation_profile
+        || admitted.granted_services() != authority::console_write
+    {
+        return failure(error::authority);
+    }
+    if current.is_some_and(|data| data.is_empty() || data.len() > maximum_conversation_save_bytes)
+        || patch.len() > maximum_conversation_save_patch_bytes
+        || budget.output_bytes > maximum_conversation_save_bytes
+    {
+        return failure(error::invalid_limits);
+    }
+    let inputs = [current.unwrap_or_default(), patch];
+    if inputs
+        .iter()
+        .any(|bytes| bytes.contains(&0) || core::str::from_utf8(bytes).is_err())
+    {
+        return failure(error::service);
+    }
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            conversation_inputs: Some(inputs),
+            ..services::console(sink)
+        },
+    )
+}
+
+/// Execute the profile-60 reader with the negotiated reply capacity. The
+/// provider may return a reconciled proposal. NIL has no storage write grant.
+#[cfg(feature = "native_renderer_persistence")]
+pub fn execute_with_persistence_state<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    provider: &mut impl preference_state_provider,
+) -> execution {
+    if admitted.profile() != preference_response::conversation::derivation_profile {
+        return execution {
+            outcome: Err(error::authority),
+            statistics: statistics::default(),
+            edition_identity: admitted.identity(),
+            line: 0,
+        };
+    }
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            preference_state: Some(provider),
+            preference_output_limit: anomalous_native_runtime::renderer_bridge::selected_body_bytes,
+            ..services::console(sink)
+        },
+    )
+}
+
+/// Execute an admitted read-only renderer preference query with its object
+/// provider and its own output bound.
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+pub fn execute_with_preference_state<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    provider: &mut impl preference_state_provider,
+) -> execution {
+    let accepted = admitted.profile() == preference_response::appearance::derivation_profile;
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    let extended_preference_arrays =
+        admitted.profile() == preference_response::desktop::derivation_profile;
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+    let extended_preference_arrays = extended_preference_arrays
+        || admitted.profile() == preference_response::sidebar::derivation_profile;
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    let accepted = accepted || extended_preference_arrays;
+    if !accepted {
+        return execution {
+            outcome: Err(error::authority),
+            statistics: statistics::default(),
+            edition_identity: admitted.identity(),
+            line: 0,
+        };
+    }
+    if budget.output_bytes > maximum_preference_output_bytes {
+        return execution {
+            outcome: Err(error::invalid_limits),
+            statistics: statistics::default(),
+            edition_identity: admitted.identity(),
+            line: 0,
+        };
+    }
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            preference_state: Some(provider),
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+            extended_preference_arrays,
+            ..services::console(sink)
+        },
+    )
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+fn setup_variant<'a>(
+    program: &program<'a>,
+    layout: u8,
+    name: &str,
+    payload: Option<value<'a>>,
+) -> Result<value<'a>, error> {
+    let variant = program
+        .enum_layouts()
+        .get(usize::from(layout))
+        .and_then(|item| item.variants().iter().position(|item| item.name == name))
+        .ok_or(error::invalid_state)? as u8;
+    enum_value::new(program, layout, variant, payload).map(value::enumeration)
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+fn commit_setup_state(
+    provider: &mut dyn setup_completion_provider,
+    edition_identity: [u8; 32],
+    contents: value<'_>,
+    text: &text_arena,
+) -> Result<Result<(), setup_commit_error>, error> {
+    let length = text.length(contents)?;
+    if length > maximum_setup_state_bytes {
+        return Ok(Err(setup_commit_error::refused));
+    }
+    let mut scratch = [0; maximum_setup_state_bytes];
+    let bytes = match contents {
+        value::computed_text(span) => text.bytes(span)?,
+        value::text(literal) => {
+            let mut cursor = 0;
+            super::decode_text(literal, |part| {
+                let end = cursor + part.len();
+                scratch
+                    .get_mut(cursor..end)
+                    .ok_or(error::invalid_state)?
+                    .copy_from_slice(part);
+                cursor = end;
+                Ok(())
+            })?;
+            if cursor != length {
+                return Err(error::invalid_state);
+            }
+            &scratch[..length]
+        }
+        _ => return Err(error::invalid_state),
+    };
+    Ok(provider.commit(setup_state_request { edition_identity }, bytes))
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+fn read_setup_state(
+    provider: &mut dyn setup_state_provider,
+    edition_identity: [u8; 32],
+    text: &mut text_arena,
+) -> Result<Option<text_span>, error> {
+    let mut bytes = [0; maximum_setup_state_bytes];
+    let length = provider
+        .read(setup_state_request { edition_identity }, &mut bytes)
+        .map_err(|_| error::service)?;
+    length
+        .map(|length| {
+            let raw = bytes.get(..length).ok_or(error::service)?;
+            // NIL's file adapter preserves bytes. The consuming JSON parser
+            // owns encoding validation and its typed malformed-state result.
+            text.copy_bytes(raw)
+        })
+        .transpose()
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+fn read_preference_state(
+    provider: &mut dyn preference_state_provider,
+    request: preference_state_request,
+    text: &mut text_arena,
+) -> Result<Option<text_span>, error> {
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+    let conversation = request.preference() == preference_kind::conversation;
+    let mut bytes = [0; maximum_preference_state_bytes];
+    let length = provider
+        .read(request, &mut bytes)
+        .map_err(|_| error::service)?;
+    length
+        .map(|length| {
+            let raw = bytes.get(..length).ok_or(error::service)?;
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+            if conversation && core::str::from_utf8(raw).is_err() {
+                return Err(error::service);
+            }
+            text.copy_bytes(raw)
+        })
+        .transpose()
+}
+
+// Public entry points require their own unforgeable witness. Keep this
 // plan-taking implementation private to the crate: a plan is not admission.
 pub(crate) fn execute_checked<'a>(
     program: &program<'a>,

@@ -21,7 +21,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
         && !features.contains(&"veil_application_test")
         && !features.contains(&"shared_veil_test")
         && !features.contains(&"linux_tls_test")
-        && !features.contains(&"linux_loader_entry_test")
+        && !linux_loader_entry_smoke::requested(features)
         && !features.contains(&"linux_application_test")
         && native_application_smoke::selected(
             &features
@@ -31,6 +31,17 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     *value != feature
                         && *value != "native_program_test"
                         && *value != "native_manifest_test"
+                        && *value != native_execution_smoke::feature
+                        && *value != native_setup_smoke::feature
+                        && *value != native_setup_state_smoke::feature
+                        && *value != native_setup_completion_smoke::feature
+                        && *value != native_setup_bridge_smoke::feature
+                        && *value != native_setup_bridge_smoke::preferences::feature
+                        && *value != native_setup_bridge_smoke::desktop::feature
+                        && *value != native_setup_bridge_smoke::sidebar::feature
+                        && *value != native_setup_bridge_smoke::conversation::feature
+                        && *value != native_setup_bridge_smoke::baseline::feature
+                        && *value != native_setup_bridge_smoke::persistence::feature
                         && *value != native_runtime_smoke::feature
                         && *value != native_durable_smoke::feature
                         && *value != native_durable_failure_smoke::feature

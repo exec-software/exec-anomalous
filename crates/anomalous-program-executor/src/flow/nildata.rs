@@ -1,5 +1,5 @@
-//! Bounded host implementation of the JSON operations used by the NILData
-//! chat decoder. Scratch is run-local and replies occupy ordinary arenas.
+//! Bounded implementation of selected NILData JSON operations. Scratch is
+//! run-local and replies occupy ordinary execution arenas.
 
 use super::{
     array_arena, array_handle, error, kind, maximum_text_bytes, text_arena, text_span, value,
@@ -116,6 +116,12 @@ enum reply {
     literal(&'static [u8]),
     canonical(u16),
     decoded(span),
+    #[cfg(any(
+        not(target_os = "none"),
+        feature = "native_setup_completion",
+        feature = "native_desktop_preferences"
+    ))]
+    quoted(span),
     size(usize),
 }
 
@@ -124,9 +130,18 @@ pub(super) struct arguments<'a> {
     pub(super) source: value<'a>,
     pub(super) argument: value<'a>,
     pub(super) index: i64,
+    pub(super) boolean: bool,
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    pub(super) desktop: bool,
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+    pub(super) sidebar: bool,
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+    pub(super) conversation: bool,
 }
 
 pub(super) struct workspace {
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    conversation_save: bool,
     input: [u8; maximum_text_bytes],
     nodes: [node; maximum_nodes],
     budget: work,
@@ -135,6 +150,8 @@ pub(super) struct workspace {
 impl workspace {
     pub(super) const fn new() -> Self {
         Self {
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            conversation_save: false,
             input: [0; maximum_text_bytes],
             nodes: [node::empty(); maximum_nodes],
             budget: work(maximum_work),
@@ -142,9 +159,19 @@ impl workspace {
     }
 
     pub(super) fn clear(&mut self) {
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        {
+            self.conversation_save = false;
+        }
         self.input.fill(0);
         self.nodes.fill(node::empty());
         self.budget = work(maximum_work);
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    pub(super) fn enable_conversation_save(&mut self) {
+        self.conversation_save = true;
+        self.budget = work(16 * maximum_work);
     }
 
     pub(super) fn request<'a>(
@@ -152,8 +179,14 @@ impl workspace {
         arguments: arguments<'a>,
         text: &mut text_arena,
         arrays: &mut array_arena<'a>,
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))] completion: bool,
     ) -> Result<array_handle, error> {
-        let result = self.read_reply(arguments, text);
+        let result = self.read_reply(
+            arguments,
+            text,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            completion,
+        );
         let start = text.used;
         let mut writer = writer {
             output: &mut text.storage[start..],
@@ -201,6 +234,7 @@ impl workspace {
         &mut self,
         arguments: arguments<'_>,
         text: &text_arena,
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))] completion: bool,
     ) -> Result<reply, failure> {
         let mut end = 0;
         let source = self.stage(text, arguments.source, &mut end)?;
@@ -213,8 +247,88 @@ impl workspace {
             )
             .into());
         }
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+        let structured_content = completion;
+        #[cfg(all(
+            target_os = "none",
+            not(feature = "native_setup_completion"),
+            feature = "native_desktop_preferences"
+        ))]
+        let structured_content = false;
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+        let structured_content = structured_content || arguments.desktop;
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        let structured_content = structured_content || self.conversation_save;
+        #[cfg(any(
+            not(target_os = "none"),
+            feature = "native_setup_completion",
+            feature = "native_desktop_preferences"
+        ))]
+        let serialized_text = structured_content;
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+        let serialized_text = serialized_text || arguments.sidebar;
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+        let numeric_text = arguments.desktop;
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        let numeric_text = numeric_text || self.conversation_save;
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+        let numeric_text = numeric_text || arguments.sidebar;
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+        if arguments.conversation {
+            // Loading reads the snapshot as a whole. The release constructs
+            // an integer fallback for revision, but never edits the document.
+            match operation.bytes(&self.input) {
+                b"integer" => return self.construct(argument, false),
+                b"from_json" | b"to_json" | b"number" | b"kind" | b"null" | b"get" | b"has" => {}
+                _ => return Err(error::nildata_operation.into()),
+            }
+        }
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+        let numeric_text = numeric_text || arguments.conversation;
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+        let serialized_text = serialized_text || arguments.conversation;
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        if self.conversation_save {
+            match operation.bytes(&self.input) {
+                b"integer" => return self.construct(argument, false),
+                b"object" => return Ok(reply::literal(b"{}")),
+                b"array" => return Ok(reply::literal(b"[]")),
+                b"append" => return self.append_element(source, argument),
+                b"from_json" | b"to_json" | b"number" | b"kind" | b"null" | b"get" | b"has"
+                | b"text" | b"size" | b"at" | b"string" | b"set" | b"erase_key" => {}
+                _ => return Err(error::nildata_operation.into()),
+            }
+        }
         match operation.bytes(&self.input) {
             b"null" => return Ok(reply::literal(b"null")),
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+            b"object" if arguments.desktop => return Ok(reply::literal(b"{}")),
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+            b"array" if arguments.desktop => return Ok(reply::literal(b"[]")),
+            #[cfg(any(
+                not(target_os = "none"),
+                feature = "native_setup_completion",
+                feature = "native_desktop_preferences"
+            ))]
+            b"string" if serialized_text => {
+                require(
+                    core::str::from_utf8(argument.bytes(&self.input)).is_ok(),
+                    "JSON requires valid UTF-8",
+                )?;
+                return Ok(reply::quoted(argument));
+            }
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            b"integer" | b"flag" if completion => {
+                return self.construct(argument, operation.bytes(&self.input) == b"flag");
+            }
+            #[cfg(any(
+                not(target_os = "none"),
+                feature = "native_setup_completion",
+                feature = "native_desktop_preferences"
+            ))]
+            b"set" if structured_content => return self.set_member(source, argument),
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+            b"append" if arguments.desktop => return self.append_element(source, argument),
             b"load"
             | b"legacy"
             | b"import_legacy_compiler"
@@ -236,8 +350,52 @@ impl workspace {
         )?;
         let root = self.nodes[0];
         match operation.bytes(&self.input) {
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            b"erase_key" if self.conversation_save => {
+                require(root.kind == json_kind::object, "expected object")?;
+                require(
+                    core::str::from_utf8(argument.bytes(&self.input)).is_ok(),
+                    "JSON requires valid UTF-8",
+                )?;
+                let removed = self.find_member(root, argument)?;
+                if removed != none {
+                    let next = self.nodes[usize::from(removed)].next;
+                    if root.child == removed {
+                        self.nodes[0].child = next;
+                    } else {
+                        let mut previous = root.child;
+                        while self.nodes[usize::from(previous)].next != removed {
+                            self.budget.charge(1)?;
+                            previous = self.nodes[usize::from(previous)].next;
+                        }
+                        self.nodes[usize::from(previous)].next = next;
+                    }
+                    self.nodes[0].count -= 1;
+                }
+                Ok(reply::canonical(0))
+            }
             b"from_json" => Ok(reply::canonical(0)),
+            #[cfg(any(
+                not(target_os = "none"),
+                feature = "native_setup_completion",
+                feature = "native_desktop_preferences"
+            ))]
+            b"to_json" if serialized_text => Ok(reply::canonical(0)),
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+            b"number" if numeric_text => {
+                require(
+                    matches!(root.kind, json_kind::integer | json_kind::decimal),
+                    "expected number",
+                )?;
+                Ok(reply::decoded(root.text))
+            }
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+            b"key" if arguments.desktop => self.object_key(root, arguments.index),
             b"kind" => Ok(reply::literal(root.kind.name())),
+            b"boolean" if arguments.boolean => {
+                require(root.kind == json_kind::boolean, "expected boolean")?;
+                Ok(reply::decoded(root.text))
+            }
             b"text" => {
                 require(root.kind == json_kind::text, "expected text")?;
                 require(
@@ -287,6 +445,186 @@ impl workspace {
             b"to_json" | b"dump" | b"number" | b"boolean" | b"erase_key" | b"replace"
             | b"erase_at" | b"key" | b"set" | b"append" => Err(error::nildata_operation.into()),
             _ => Err(diagnostic::plain("unknown NILData operation").into()),
+        }
+    }
+
+    #[cfg(any(
+        not(target_os = "none"),
+        feature = "native_setup_completion",
+        feature = "native_conversation_preferences"
+    ))]
+    fn construct(&mut self, argument: span, flag: bool) -> Result<reply, failure> {
+        json::parser::parse_at(
+            &mut self.input[..argument.end],
+            argument.start,
+            &mut self.nodes,
+            0,
+            &mut self.budget,
+        )?;
+        let parsed = self.nodes[0];
+        let exact = parsed.text.start == argument.start && parsed.text.end == argument.end;
+        if flag {
+            require(parsed.kind == json_kind::boolean, "expected true or false")?;
+            require(exact, "boolean constructor requires exactly true or false")?;
+        } else {
+            require(
+                matches!(parsed.kind, json_kind::integer | json_kind::decimal),
+                "expected JSON number",
+            )?;
+            require(
+                parsed.kind == json_kind::integer,
+                "integer cannot contain a fraction or exponent",
+            )?;
+            require(exact, "number constructor requires one exact number lexeme")?;
+        }
+        Ok(reply::canonical(0))
+    }
+
+    #[cfg(any(
+        not(target_os = "none"),
+        feature = "native_setup_completion",
+        feature = "native_desktop_preferences"
+    ))]
+    fn set_member(&mut self, source: span, argument: span) -> Result<reply, failure> {
+        let node_count = json::parser::parse_at(
+            &mut self.input[..source.end],
+            0,
+            &mut self.nodes,
+            0,
+            &mut self.budget,
+        )?;
+        let root = self.nodes[0];
+        require(root.kind == json_kind::object, "expected object")?;
+        json::parser::parse_at(
+            &mut self.input[..argument.end],
+            argument.start,
+            &mut self.nodes,
+            node_count,
+            &mut self.budget,
+        )?;
+        let pair = self.nodes[node_count];
+        require(pair.kind == json_kind::array, "expected [key, value] pair")?;
+        require(pair.count == 2, "set requires [key, value]")?;
+        let key = self.nodes[usize::from(pair.child)];
+        require(key.kind == json_kind::text, "expected text member name")?;
+        let value = key.next;
+        let key_bytes = key.text.bytes(&self.input);
+        let mut before = none;
+        let mut next = root.child;
+        let mut inserted = true;
+        while next != none {
+            let item = self.nodes[usize::from(next)];
+            let candidate = item.key.bytes(&self.input);
+            self.budget
+                .charge(candidate.len().min(key_bytes.len()) + 1)?;
+            match candidate.cmp(key_bytes) {
+                core::cmp::Ordering::Less => {
+                    before = next;
+                    next = item.next;
+                }
+                core::cmp::Ordering::Equal => {
+                    next = item.next;
+                    inserted = false;
+                    break;
+                }
+                core::cmp::Ordering::Greater => break,
+            }
+        }
+        self.nodes[0].count += usize::from(inserted);
+        self.nodes[usize::from(value)].key = key.text;
+        self.nodes[usize::from(value)].next = next;
+        if before == none {
+            self.nodes[0].child = value;
+        } else {
+            self.nodes[usize::from(before)].next = value;
+        }
+        Ok(reply::canonical(0))
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    fn object_key(&mut self, root: node, index: i64) -> Result<reply, failure> {
+        require(root.kind == json_kind::object, "expected object")?;
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        require(index < root.count, "object key index out of range")?;
+        self.budget.charge(index)?;
+        let mut next = root.child;
+        for _ in 0..index {
+            next = self.nodes[usize::from(next)].next;
+        }
+        let key = self.nodes[usize::from(next)].key;
+        require(
+            !key.bytes(&self.input).contains(&0),
+            "text containing NUL cannot be extracted; use its JSON representation",
+        )?;
+        Ok(reply::decoded(key))
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    fn append_element(&mut self, source: span, argument: span) -> Result<reply, failure> {
+        let node_count = json::parser::parse_at(
+            &mut self.input[..source.end],
+            0,
+            &mut self.nodes,
+            0,
+            &mut self.budget,
+        )?;
+        let root = self.nodes[0];
+        require(root.kind == json_kind::array, "expected array")?;
+        json::parser::parse_at(
+            &mut self.input[..argument.end],
+            argument.start,
+            &mut self.nodes,
+            node_count,
+            &mut self.budget,
+        )?;
+        let element = node_count as u16;
+        self.check_append_depth(element)?;
+        let mut tail = root.child;
+        if tail == none {
+            self.nodes[0].child = element;
+        } else {
+            loop {
+                self.budget.charge(1)?;
+                let next = self.nodes[usize::from(tail)].next;
+                if next == none {
+                    break;
+                }
+                tail = next;
+            }
+            self.nodes[usize::from(tail)].next = element;
+        }
+        self.nodes[0].count += 1;
+        Ok(reply::canonical(0))
+    }
+
+    /// The argument was parsed as a complete document. Attaching it to the
+    /// array adds one level, so reject that extra level before serialization.
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    fn check_append_depth(&mut self, mut next: u16) -> Result<(), failure> {
+        let mut siblings = [none; json::maximum_depth];
+        let mut depth = 0;
+        loop {
+            if next == none {
+                if depth == 0 {
+                    return Ok(());
+                }
+                depth -= 1;
+                next = siblings[depth];
+                continue;
+            }
+            self.budget.charge(1)?;
+            require(
+                depth < json::maximum_depth,
+                "NILData nesting exceeds 32 levels",
+            )?;
+            let item = self.nodes[usize::from(next)];
+            if item.child == none {
+                next = item.next;
+            } else {
+                siblings[depth] = item.next;
+                depth += 1;
+                next = item.child;
+            }
         }
     }
 
@@ -378,6 +716,12 @@ impl writer<'_> {
         match reply {
             reply::literal(bytes) => self.append(bytes),
             reply::decoded(span) => self.append(span.bytes(input)),
+            #[cfg(any(
+                not(target_os = "none"),
+                feature = "native_setup_completion",
+                feature = "native_desktop_preferences"
+            ))]
+            reply::quoted(span) => self.quote(span.bytes(input)),
             reply::size(number) => self.append(decimal(number, &mut [0; 20])),
             reply::canonical(index) => self.canonical(index, input, nodes),
         }
@@ -554,12 +898,19 @@ mod tests {
             source: value::text(r#"["abc"]"#),
             argument: value::text(""),
             index: 0,
+            boolean: false,
+            #[cfg(not(target_os = "none"))]
+            desktop: false,
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+            sidebar: false,
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+            conversation: false,
         };
 
         text.used = maximum_text_bytes - 2;
         text.storage[text.used - 1] = 42;
         assert!(matches!(
-            requests.request(request(), &mut text, &mut arrays),
+            requests.request(request(), &mut text, &mut arrays, false),
             Err(error::text_limit)
         ));
         assert_eq!(text.used, maximum_text_bytes - 2);
@@ -572,7 +923,7 @@ mod tests {
             arrays.allocate(&[], kind::text).unwrap();
         }
         assert!(matches!(
-            requests.request(request(), &mut text, &mut arrays),
+            requests.request(request(), &mut text, &mut arrays, false),
             Err(error::array_limit)
         ));
         assert_eq!(text.used, 0);
@@ -595,13 +946,24 @@ mod tests {
             source: value::computed_text(text_span::new(0, source_bytes)),
             argument: value::text(""),
             index: 0,
+            boolean: false,
+            #[cfg(not(target_os = "none"))]
+            desktop: false,
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+            sidebar: false,
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+            conversation: false,
         };
-        let first = requests.request(request(), &mut text, &mut arrays).unwrap();
+        let first = requests
+            .request(request(), &mut text, &mut arrays, false)
+            .unwrap();
         for _ in 1..21 {
-            requests.request(request(), &mut text, &mut arrays).unwrap();
+            requests
+                .request(request(), &mut text, &mut arrays, false)
+                .unwrap();
         }
         assert!(matches!(
-            requests.request(request(), &mut text, &mut arrays),
+            requests.request(request(), &mut text, &mut arrays, false),
             Err(error::nildata_limit)
         ));
         assert_eq!(text.used, source_bytes + 21 * b"text".len());
@@ -614,6 +976,506 @@ mod tests {
         assert_eq!(requests.budget.0, maximum_work);
         assert!(requests.input.iter().all(|byte| *byte == 0));
         assert!(requests.nodes.iter().all(|node| node.child == none));
-        requests.request(request(), &mut text, &mut arrays).unwrap();
+        requests
+            .request(request(), &mut text, &mut arrays, false)
+            .unwrap();
+    }
+
+    #[test]
+    fn boolean_replies_require_the_setup_profile() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        let request = |source, boolean| arguments {
+            operation: value::text("boolean"),
+            source: value::text(source),
+            argument: value::text(""),
+            index: 0,
+            boolean,
+            #[cfg(not(target_os = "none"))]
+            desktop: false,
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+            sidebar: false,
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+            conversation: false,
+        };
+
+        assert!(matches!(
+            requests.request(request("true", false), &mut text, &mut arrays, false),
+            Err(error::nildata_operation)
+        ));
+        assert!(arrays.is_clear());
+        assert_eq!(text.used, 0);
+
+        for (source, expected) in [(" true ", b"true".as_slice()), ("false", b"false")] {
+            let reply = requests
+                .request(request(source, true), &mut text, &mut arrays, false)
+                .unwrap();
+            assert!(matches!(arrays.get(reply, 0), Ok(value::text(""))));
+            assert!(matches!(
+                arrays.get(reply, 1),
+                Ok(value::computed_text(span)) if text.bytes(span) == Ok(expected)
+            ));
+        }
+
+        let reply = requests
+            .request(request(r#"\"true\""#, true), &mut text, &mut arrays, false)
+            .unwrap();
+        assert!(matches!(
+            arrays.get(reply, 0),
+            Ok(value::computed_text(span)) if text.bytes(span) == Ok(&b"expected boolean"[..])
+        ));
+        assert!(matches!(arrays.get(reply, 1), Ok(value::text(""))));
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn desktop_arguments<'a>(
+        operation: &'a str,
+        source: &'a str,
+        argument: &'a str,
+        index: i64,
+    ) -> arguments<'a> {
+        arguments {
+            operation: value::text(operation),
+            source: value::text(source),
+            argument: value::text(argument),
+            index,
+            boolean: false,
+            desktop: true,
+            sidebar: false,
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+            conversation: false,
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn assert_reply(
+        arrays: &array_arena,
+        text: &text_arena,
+        reply: array_handle,
+        expected_error: &str,
+        expected_reply: &str,
+    ) {
+        for (index, expected) in [expected_error, expected_reply].into_iter().enumerate() {
+            match arrays.get(reply, index as i64).unwrap() {
+                value::text("") => assert_eq!(expected, ""),
+                value::computed_text(span) => assert_eq!(text.bytes(span), Ok(expected.as_bytes())),
+                _ => panic!("invalid NILData reply"),
+            }
+        }
+    }
+
+    #[test]
+    fn conversation_save_removes_only_the_requested_key_and_resets_access() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        let erase = |key| arguments {
+            desktop: false,
+            ..desktop_arguments("erase_key", r#"{\"z\":3,\"middle\":[2],\"a\":1}"#, key, 0)
+        };
+        requests.enable_conversation_save();
+        for (key, expected) in [
+            ("a", r#"{"middle":[2],"z":3}"#),
+            ("middle", r#"{"a":1,"z":3}"#),
+            ("z", r#"{"a":1,"middle":[2]}"#),
+            ("absent", r#"{"a":1,"middle":[2],"z":3}"#),
+        ] {
+            let reply = requests
+                .request(erase(key), &mut text, &mut arrays, false)
+                .unwrap();
+            assert_reply(&arrays, &text, reply, "", expected);
+        }
+        requests.clear();
+        assert!(matches!(
+            requests.request(erase("a"), &mut text, &mut arrays, false),
+            Err(error::nildata_operation)
+        ));
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn sidebar_quotes_and_serializes_with_read_only_nildata_operations() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        for (operation, source, argument, expected) in [
+            ("string", "", r#"é\t\"x\""#, r#""é\u0009\"x\"""#),
+            (
+                "to_json",
+                r#"{"z":null,"a":2e+02}"#,
+                "",
+                r#"{"a":2e+02,"z":null}"#,
+            ),
+            ("number", " -1.2300E+4 ", "", "-1.2300E+4"),
+        ] {
+            let request = arguments {
+                desktop: false,
+                sidebar: true,
+                ..desktop_arguments(operation, source, argument, 0)
+            };
+            let reply = requests
+                .request(request, &mut text, &mut arrays, false)
+                .unwrap();
+            assert_reply(&arrays, &text, reply, "", expected);
+        }
+        for operation in ["array", "object", "set", "append", "key", "integer", "flag"] {
+            let request = arguments {
+                desktop: false,
+                sidebar: true,
+                ..desktop_arguments(operation, "{}", "", 0)
+            };
+            assert!(matches!(
+                requests.request(request, &mut text, &mut arrays, false),
+                Err(error::nildata_operation)
+            ));
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn conversation_uses_only_snapshot_operations_and_exact_revision_numbers() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        let request = |operation, source, argument| arguments {
+            desktop: false,
+            conversation: true,
+            ..desktop_arguments(operation, source, argument, 0)
+        };
+        for (operation, source, argument, message, expected) in [
+            ("from_json", " { } ", "", "", "{}"),
+            ("to_json", r#"{"z":1,"a":[]}"#, "", "", r#"{"a":[],"z":1}"#),
+            ("integer", "", "0", "", "0"),
+            (
+                "integer",
+                "",
+                "1.0",
+                "integer cannot contain a fraction or exponent",
+                "",
+            ),
+            ("number", "9007199254740990", "", "", "9007199254740990"),
+            ("null", "", "", "", "null"),
+            ("kind", "[]", "", "", "array"),
+            ("has", "{}", "revision", "", "false"),
+            ("get", r#"{"revision":0}"#, "revision", "", "0"),
+        ] {
+            let reply = requests
+                .request(
+                    request(operation, source, argument),
+                    &mut text,
+                    &mut arrays,
+                    false,
+                )
+                .unwrap();
+            assert_reply(&arrays, &text, reply, message, expected);
+        }
+        for operation in [
+            "set",
+            "append",
+            "object",
+            "array",
+            "flag",
+            "string",
+            "key",
+            "at",
+            "size",
+            "boolean",
+            "text",
+            "erase_key",
+            "load",
+        ] {
+            assert!(
+                matches!(
+                    requests.request(request(operation, "{}", ""), &mut text, &mut arrays, false),
+                    Err(error::nildata_operation)
+                ),
+                "{operation}"
+            );
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn desktop_operations_preserve_sdk_values_and_diagnostics() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        for (operation, source, argument, index, expected_error, expected_reply) in [
+            ("object", "not JSON", "[invalid", 0, "", "{}"),
+            ("array", "not JSON", "[invalid", 0, "", "[]"),
+            ("number", " -1.2300E+4 ", "", 0, "", "-1.2300E+4"),
+            ("number", " true ", "", 0, "expected number", ""),
+            ("key", r#"{"z":false,"a":5,"é":null}"#, "", 0, "", "a"),
+            ("key", r#"{"z":false,"a":5,"é":null}"#, "", 2, "", "é"),
+            (
+                "key",
+                r#"{"a":1}"#,
+                "",
+                -1,
+                "object key index out of range",
+                "",
+            ),
+            (
+                "key",
+                r#"{"a":1}"#,
+                "",
+                1,
+                "object key index out of range",
+                "",
+            ),
+            ("key", "[]", "", 0, "expected object", ""),
+            (
+                "key",
+                r#"{"\\u0000":1}"#,
+                "",
+                0,
+                "text containing NUL cannot be extracted; use its JSON representation",
+                "",
+            ),
+            ("append", "[]", "null", 0, "", "[null]"),
+            (
+                "append",
+                r#"[1.00, "a"]"#,
+                r#"{"z":true,"a":[2]}"#,
+                0,
+                "",
+                r#"[1.00,"a",{"a":[2],"z":true}]"#,
+            ),
+            ("append", "{}", "[invalid", 0, "expected array", ""),
+            (
+                "append",
+                "[]",
+                "[1,]",
+                0,
+                "expected JSON value at JSON byte 3",
+                "",
+            ),
+            (
+                "set",
+                r#"{"a":1,"z":0}"#,
+                r#"["z",[ "x" ]]"#,
+                0,
+                "",
+                r#"{"a":1,"z":["x"]}"#,
+            ),
+            (
+                "to_json",
+                r#"{"z":null,"a":2e+02}"#,
+                "",
+                0,
+                "",
+                r#"{"a":2e+02,"z":null}"#,
+            ),
+        ] {
+            let reply = requests
+                .request(
+                    desktop_arguments(operation, source, argument, index),
+                    &mut text,
+                    &mut arrays,
+                    false,
+                )
+                .unwrap();
+            assert_reply(&arrays, &text, reply, expected_error, expected_reply);
+        }
+        for operation in [
+            "object", "array", "number", "key", "append", "string", "set", "to_json",
+        ] {
+            let request = arguments {
+                desktop: false,
+                ..desktop_arguments(operation, "{}", "", 0)
+            };
+            assert!(matches!(
+                requests.request(request, &mut text, &mut arrays, false),
+                Err(error::nildata_operation)
+            ));
+        }
+        for operation in ["integer", "flag", "decimal"] {
+            assert!(matches!(
+                requests.request(
+                    desktop_arguments(operation, "", "1", 0),
+                    &mut text,
+                    &mut arrays,
+                    false
+                ),
+                Err(error::nildata_operation)
+            ));
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn desktop_append_bounds_nodes_and_added_nesting() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let width = json::maximum_depth + 1;
+        let mut nested = [b']'; 2 * (json::maximum_depth + 1)];
+        nested[..width].fill(b'[');
+        let parsed_at_limit = core::str::from_utf8(&nested).unwrap();
+        let nesting_limit = &parsed_at_limit[1..parsed_at_limit.len() - 1];
+        let mut arrays = array_arena::new();
+        let reply = requests
+            .request(
+                desktop_arguments("append", "[]", nesting_limit, 0),
+                &mut text,
+                &mut arrays,
+                false,
+            )
+            .unwrap();
+        assert_reply(&arrays, &text, reply, "", parsed_at_limit);
+        let reply = requests
+            .request(
+                desktop_arguments("append", "[]", parsed_at_limit, 0),
+                &mut text,
+                &mut arrays,
+                false,
+            )
+            .unwrap();
+        assert_reply(
+            &arrays,
+            &text,
+            reply,
+            "NILData nesting exceeds 32 levels",
+            "",
+        );
+
+        let mut wide = [b'0'; 2 * maximum_nodes - 1];
+        wide[0] = b'[';
+        wide[wide.len() - 1] = b']';
+        for separator in wide[2..2 * maximum_nodes - 2].iter_mut().step_by(2) {
+            *separator = b',';
+        }
+        let oversized = core::str::from_utf8(&wide).unwrap();
+        let mut arrays = array_arena::new();
+        let used = text.used;
+        assert!(matches!(
+            requests.request(
+                desktop_arguments("append", oversized, "null", 0),
+                &mut text,
+                &mut arrays,
+                false
+            ),
+            Err(error::nildata_limit)
+        ));
+        assert_eq!(text.used, used);
+        assert!(arrays.is_clear());
+    }
+
+    #[test]
+    fn completion_preserves_constructor_lexemes_and_ordered_object_members() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        for (operation, source, argument, error_text, expected) in [
+            ("integer", "invalid", "-0", "", "-0"),
+            (
+                "integer",
+                "invalid",
+                "1.00",
+                "integer cannot contain a fraction or exponent",
+                "",
+            ),
+            (
+                "integer",
+                "",
+                " 42",
+                "number constructor requires one exact number lexeme",
+                "",
+            ),
+            ("flag", "invalid", "false", "", "false"),
+            (
+                "flag",
+                "invalid",
+                " true ",
+                "boolean constructor requires exactly true or false",
+                "",
+            ),
+            ("string", "invalid", "café\n", "", r#""café\u000a""#),
+            (
+                "set",
+                r#"{"z":true,"a":{"old":1}}"#,
+                r#"["a",{"new":[1,null]}]"#,
+                "",
+                r#"{"a":{"new":[1,null]},"z":true}"#,
+            ),
+            (
+                "set",
+                r#"{"z":true,"a":1}"#,
+                r#"["m",false]"#,
+                "",
+                r#"{"a":1,"m":false,"z":true}"#,
+            ),
+            ("set", "{}", "[1]", "set requires [key, value]", ""),
+            (
+                "set",
+                "{}",
+                r#"["a",]"#,
+                "expected JSON value at JSON byte 5",
+                "",
+            ),
+            (
+                "to_json",
+                r#" {"z":true, "a": [ 1.00 ]} "#,
+                "",
+                "",
+                r#"{"a":[1.00],"z":true}"#,
+            ),
+        ] {
+            let request = || arguments {
+                operation: value::text(operation),
+                source: value::text(source),
+                argument: value::text(argument),
+                index: 0,
+                boolean: true,
+                #[cfg(not(target_os = "none"))]
+                desktop: false,
+                #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+                sidebar: false,
+                #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+                conversation: false,
+            };
+            let reply = requests
+                .request(request(), &mut text, &mut arrays, true)
+                .unwrap();
+            for (index, expected) in [error_text, expected].into_iter().enumerate() {
+                let item = arrays.get(reply, index as i64).unwrap();
+                match item {
+                    value::text("") => assert_eq!(expected, ""),
+                    value::computed_text(span) => {
+                        assert_eq!(text.bytes(span), Ok(expected.as_bytes()))
+                    }
+                    _ => panic!("invalid NILData response"),
+                }
+            }
+        }
+        for operation in ["integer", "flag", "string", "set", "to_json"] {
+            assert!(matches!(
+                requests.request(
+                    arguments {
+                        operation: value::text(operation),
+                        source: value::text("{}"),
+                        argument: value::text(""),
+                        index: 0,
+                        boolean: true,
+                        #[cfg(not(target_os = "none"))]
+                        desktop: false,
+                        #[cfg(any(
+                            not(target_os = "none"),
+                            feature = "native_sidebar_preferences"
+                        ))]
+                        sidebar: false,
+                        #[cfg(any(
+                            not(target_os = "none"),
+                            feature = "native_conversation_preferences"
+                        ))]
+                        conversation: false,
+                    },
+                    &mut text,
+                    &mut arrays,
+                    false,
+                ),
+                Err(error::nildata_operation)
+            ));
+        }
     }
 }

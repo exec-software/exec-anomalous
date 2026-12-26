@@ -37,7 +37,7 @@ impl write_observation {
     }
 
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if matches!(scenario, 10..=15) {
+        if matches!(scenario, 10..=last_scenario) {
             self.committed
                 && self.request.is_some_and(|request| request.sequence() == 14)
                 && self.ready.creation_sequence == 11
@@ -80,7 +80,7 @@ impl runtime {
         };
         let readonly = &self.retained_reply.owner;
         let correlation = pending.correlation_words();
-        matches!(self.scenario, 10..=15)
+        matches!(self.scenario, 10..=last_scenario)
             && self.sequence == 14
             && self.raw_calls == 14
             && self.last_committed == 13
@@ -95,7 +95,7 @@ impl runtime {
             && request.base() == execute.base
             && request.byte_length() == execute.byte_length
             && request.source_offset() == execute.source_offset
-            && request.binding() == self.file_binding
+            && request.binding() == self.require_file_binding()
             && request.handle().incarnation() == self.incarnation
             && readonly.sequence == 13
             && readonly.correlation == self.reply_correlations[12]
@@ -173,12 +173,12 @@ impl runtime {
             copied.map_err(|_| native_status::bad_copy)?;
             let retained_context = source_mapping_retained_context::new(
                 self.mapping_creation.ok_or(native_status::invalid)?,
-                self.file_binding,
+                self.require_file_binding(),
                 source_mapping_handle::new(1, self.incarnation)?,
             )?;
             let request = source_mapping_write_request::decode(
                 sequence,
-                self.file_binding,
+                self.require_file_binding(),
                 retained_context,
                 self.mapping_execute.request.ok_or(native_status::invalid)?,
                 words,
@@ -232,7 +232,7 @@ fn emit_words(serial: &mut serial_port, words: &[u64]) {
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.scenario, 10..=15) || state.fault_vector != 0 {
+    if !matches!(state.scenario, 10..=last_scenario) || state.fault_vector != 0 {
         return;
     }
     let value = &state.mapping_write;
@@ -260,10 +260,10 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         || ready.initialized_bytes != request.byte_length()
         || ready.initialized_source_fnv64 != ready.initialized_destination_fnv64
         || ready.page_count != request.page_count()
-        || ready.verified_bytes != state.file_binding.length()
-        || ready.immutable_bytes != state.file_binding.length()
+        || ready.verified_bytes != state.require_file_binding().length()
+        || ready.immutable_bytes != state.require_file_binding().length()
         || ready.mutable_bytes != 0
-        || ready.source_fnv64 != state.file_binding.fnv64()
+        || ready.source_fnv64 != state.require_file_binding().fnv64()
         || terminal.creation_sequence != ready.creation_sequence
         || terminal.execute_sequence != ready.execute_sequence
         || terminal.sequence != ready.sequence

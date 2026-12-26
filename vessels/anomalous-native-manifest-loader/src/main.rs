@@ -4,15 +4,54 @@
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
 //! Read one external immutable package and admit its semantic manifest in
-//! userspace. This loader does not interpret or execute the admitted edition.
-//! A fixed console marker proves an accepted console witness reached the helper;
-//! it is a loader diagnostic, never the edition's authored output.
+//! userspace. The admission vessel reports its witness and the separately
+//! enabled execution vessel runs admitted programs against task-bound services.
 
+#[cfg(not(feature = "native_setup_state"))]
+use anomalous_native_runtime::program_descriptor;
+#[cfg(all(
+    feature = "native_setup_bridge",
+    not(feature = "native_renderer_preferences")
+))]
+use anomalous_native_runtime::setup_bridge_launch;
+#[cfg(all(
+    feature = "native_setup_completion",
+    not(feature = "native_setup_bridge")
+))]
+use anomalous_native_runtime::setup_completion_launch;
+#[cfg(all(
+    feature = "native_setup_state",
+    not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
+))]
+use anomalous_native_runtime::setup_state_launch;
+#[cfg(feature = "native_setup_state")]
+use anomalous_native_runtime::setup_state_read_bytes;
+#[cfg(not(feature = "native_setup_bridge"))]
+use anomalous_native_runtime::{console_error, console_transport};
+#[cfg(not(feature = "native_execution"))]
+use anomalous_native_runtime::{console_writer, service};
 use anomalous_native_runtime::{
-    console_error, console_transport, console_writer, edition_error, edition_reader,
-    edition_receipt, edition_transport, manifest_report as wire, maximum_read_bytes,
-    program_descriptor, program_startup_size, program_status, service,
+    edition_error, edition_reader, edition_receipt, edition_transport, manifest_report as wire,
+    maximum_read_bytes, program_startup_size, program_status,
 };
+#[cfg(all(
+    feature = "native_setup_completion",
+    not(feature = "native_setup_bridge")
+))]
+use anomalous_program_flow::setup_response::completion::maximum_image_bytes;
+#[cfg(all(feature = "native_setup", not(feature = "native_setup_state")))]
+use anomalous_program_flow::setup_response::maximum_image_bytes;
+#[cfg(any(
+    feature = "native_setup_bridge",
+    all(
+        feature = "native_setup_state",
+        not(feature = "native_setup_completion")
+    )
+))]
+use anomalous_program_flow::setup_response::state::maximum_image_bytes;
+#[cfg(all(feature = "native_execution", not(feature = "native_setup")))]
+use anomalous_program_manifest::maximum_image_bytes;
+#[cfg(not(feature = "native_execution"))]
 use anomalous_program_manifest::{admit, admitted_edition, authority, error, maximum_image_bytes};
 use core::{
     arch::{asm, global_asm},
@@ -21,6 +60,23 @@ use core::{
 };
 
 global_asm!(include_str!("entry.S"), options(att_syntax));
+
+#[cfg(feature = "native_execution")]
+mod native_execution;
+#[cfg(feature = "native_setup_bridge")]
+mod native_setup_bridge;
+#[cfg(all(
+    feature = "native_setup_completion",
+    not(feature = "native_setup_bridge")
+))]
+mod native_setup_completion;
+#[cfg(all(
+    feature = "native_setup_state",
+    not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
+))]
+mod native_setup_state;
+#[cfg(feature = "native_setup")]
+mod setup_storage;
 
 #[repr(C)]
 struct call_record {
@@ -94,10 +150,12 @@ impl edition_transport for native_edition {
     }
 }
 
+#[cfg(not(feature = "native_setup_bridge"))]
 struct native_console<'a> {
     scratch: &'a mut [u8],
 }
 
+#[cfg(not(feature = "native_setup_bridge"))]
 impl console_transport for native_console<'_> {
     fn write(&mut self, channel: u64, bytes: &[u8], sequence: u64) -> Result<usize, console_error> {
         if bytes.len() > self.scratch.len() {
@@ -131,6 +189,7 @@ fn put_u64(report: &mut [u8], offset: usize, value: u64) {
     report[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
 }
 
+#[cfg(not(feature = "native_execution"))]
 fn begin_report(report: &mut [u8], ceiling: u64, image_length: usize, reads: u64, bytes: u64) {
     assert_eq!(report.len(), wire::report_bytes);
     report.fill(0);
@@ -147,6 +206,7 @@ fn begin_report(report: &mut [u8], ceiling: u64, image_length: usize, reads: u64
 
 /// Only a complete admission witness can reach this publication helper.
 /// Its image remains immutably borrowed throughout the marker and report.
+#[cfg(not(feature = "native_execution"))]
 fn accepted(
     witness: &admitted_edition<'_>,
     startup: &program_descriptor,
@@ -185,6 +245,7 @@ fn accepted(
     report[wire::offset::intent..wire::offset::intent + intent.len()].copy_from_slice(intent);
 }
 
+#[cfg(not(feature = "native_execution"))]
 fn refused(report: &mut [u8], failure: error) {
     let reason = match failure {
         error::edition => wire::reason::edition,
@@ -216,20 +277,88 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
     // SAFETY: Startup admits this exact private, initialized ANPG span. Copy
     // it once; subsequent service and policy decisions use only the snapshot.
     unsafe { ptr::copy_nonoverlapping(pointer, descriptor_bytes.as_mut_ptr(), length) };
+    #[cfg(all(
+        feature = "native_setup_bridge",
+        not(feature = "native_renderer_preferences")
+    ))]
+    let state_launch = setup_bridge_launch::decode(&descriptor_bytes).unwrap();
+    #[cfg(feature = "native_renderer_preferences")]
+    let renderer_launch = native_setup_bridge::launch::decode(&descriptor_bytes);
+    #[cfg(feature = "native_renderer_preferences")]
+    let startup = *renderer_launch.program();
+    #[cfg(all(
+        feature = "native_setup_completion",
+        not(feature = "native_setup_bridge")
+    ))]
+    let state_launch = setup_completion_launch::decode(&descriptor_bytes).unwrap();
+    #[cfg(all(
+        feature = "native_setup_state",
+        not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
+    ))]
+    let state_launch = setup_state_launch::decode(&descriptor_bytes).unwrap();
+    #[cfg(all(
+        feature = "native_setup_state",
+        not(feature = "native_renderer_preferences")
+    ))]
+    let startup = *state_launch.program();
+    #[cfg(not(feature = "native_setup_state"))]
     let startup = program_descriptor::decode(&descriptor_bytes).unwrap();
+    #[cfg(not(feature = "native_execution"))]
     assert_eq!(
         startup.granted_services(),
         service::file_read | service::console_write
     );
+    #[cfg(not(feature = "native_execution"))]
     let ceiling = match startup.arguments() {
         b"ceiling=0" => 0,
         b"ceiling=1" => authority::console_write,
         _ => panic!("manifest ceiling argument"),
     };
+    #[cfg(all(
+        feature = "native_execution",
+        not(feature = "native_renderer_preferences")
+    ))]
+    let policy = native_execution::policy::from_startup(
+        &startup,
+        #[cfg(all(
+            feature = "native_setup_state",
+            not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
+        ))]
+        state_launch.state().is_some(),
+        #[cfg(any(feature = "native_setup_completion", feature = "native_setup_bridge"))]
+        state_launch.granted_services(),
+    );
+    #[cfg(feature = "native_renderer_preferences")]
+    let policy = native_execution::policy::from_renderer(
+        &startup,
+        renderer_launch.granted_services(),
+        renderer_launch.route(),
+    );
+    #[cfg(feature = "native_renderer_desktop")]
+    let image_limit = match renderer_launch.route() {
+        native_setup_bridge::route::desktop => {
+            anomalous_program_flow::preference_response::desktop::maximum_image_bytes
+        }
+        #[cfg(feature = "native_renderer_sidebar")]
+        native_setup_bridge::route::sidebar => {
+            anomalous_program_flow::preference_response::sidebar::maximum_image_bytes
+        }
+        #[cfg(feature = "native_renderer_conversation")]
+        native_setup_bridge::route::conversation => {
+            anomalous_program_flow::preference_response::conversation::maximum_image_bytes
+        }
+        #[cfg(feature = "native_renderer_baseline")]
+        native_setup_bridge::route::save => {
+            anomalous_program_flow::preference_response::conversation_save::maximum_image_bytes
+        }
+        _ => maximum_image_bytes,
+    };
+    #[cfg(not(feature = "native_renderer_desktop"))]
+    let image_limit = maximum_image_bytes;
     let image_length = usize::try_from(startup.edition_length()).unwrap();
-    assert!((1..=maximum_image_bytes).contains(&image_length));
+    assert!((1..=image_limit).contains(&image_length));
     let arena_length = usize::try_from(startup.arena_length()).unwrap();
-    assert!(arena_length >= wire::package_offset + maximum_image_bytes);
+    assert!(arena_length >= wire::package_offset + image_limit);
     // SAFETY: The kernel retains the exact descriptor-named private RW+NX
     // arena. Sole task entry creates this unique borrow once. The report page
     // and package are split into disjoint slices; none escape terminal exit.
@@ -240,9 +369,29 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         // the fresh-storage check observable before any service publication.
         assert_eq!(unsafe { ptr::read_volatile(byte) }, 0);
     }
-    let (report_page, package_storage) = storage.split_at_mut(wire::package_offset);
+    let package_offset = if cfg!(feature = "native_renderer_baseline") {
+        5 * 4096
+    } else {
+        wire::package_offset
+    };
+    let (report_page, package_storage) = storage.split_at_mut(package_offset);
+    #[cfg(feature = "native_setup_state")]
+    let transfer = if cfg!(feature = "native_renderer_baseline") {
+        anomalous_native_runtime::renderer_bridge::maximum_baseline_body_bytes
+    } else {
+        setup_state_read_bytes
+    };
+    #[cfg(feature = "native_setup_state")]
+    let (package_storage, state_scratch) =
+        package_storage.split_at_mut(package_storage.len() - transfer);
     let (report_storage, scratch) = report_page.split_at_mut(wire::console_scratch_offset);
+    #[cfg(not(feature = "native_execution"))]
     let report = &mut report_storage[..wire::report_bytes];
+    #[cfg(feature = "native_execution")]
+    let report = &mut report_storage[..native_execution::report_bytes];
+    #[cfg(feature = "native_setup")]
+    let (package_storage, workspace_storage) =
+        package_storage.split_at_mut(image_length.next_multiple_of(setup_storage::alignment));
     let image = &mut package_storage[..image_length];
     let mut reader = edition_reader::new(
         startup.edition().unwrap(),
@@ -256,19 +405,64 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         offset += chunk.len() as u64;
     }
     assert_eq!(reader.bytes_read(), image_length as u64);
-    begin_report(
-        report,
-        ceiling,
-        image_length,
-        reader.reads(),
-        reader.bytes_read(),
-    );
     // Complete transport precedes hashing/derivation, and the admitted witness
     // borrows this immutable snapshot until all dependent actions finish.
-    match admit(image, ceiling) {
-        Ok(witness) => accepted(&witness, &startup, report, scratch),
-        Err(failure) => refused(report, failure),
+    #[cfg(not(feature = "native_execution"))]
+    {
+        begin_report(
+            report,
+            ceiling,
+            image_length,
+            reader.reads(),
+            reader.bytes_read(),
+        );
+        match admit(image, ceiling) {
+            Ok(witness) => accepted(&witness, &startup, report, scratch),
+            Err(failure) => refused(report, failure),
+        }
     }
+    #[cfg(feature = "native_execution")]
+    native_execution::run(
+        image,
+        #[cfg(not(feature = "native_setup_bridge"))]
+        &startup,
+        policy,
+        report,
+        scratch,
+        (reader.reads(), reader.bytes_read()),
+        #[cfg(feature = "native_setup")]
+        setup_storage::arenas {
+            workspaces: workspace_storage,
+            #[cfg(all(
+                feature = "native_setup_bridge",
+                not(feature = "native_renderer_preferences")
+            ))]
+            state: native_setup_bridge::transport {
+                scope: state_launch.state(),
+                grants: state_launch.granted_services(),
+                scratch: state_scratch,
+            },
+            #[cfg(feature = "native_renderer_preferences")]
+            state: renderer_launch.transport(state_scratch),
+            #[cfg(all(
+                feature = "native_setup_completion",
+                not(feature = "native_setup_bridge")
+            ))]
+            state: native_setup_completion::transport {
+                grant: state_launch.state(),
+                services: state_launch.granted_services(),
+                scratch: state_scratch,
+            },
+            #[cfg(all(
+                feature = "native_setup_state",
+                not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
+            ))]
+            state: native_setup_state::transport {
+                grant: state_launch.state(),
+                scratch: state_scratch,
+            },
+        },
+    );
     // The fixed diagnostic remains in the private arena for the terminal gate
     // to copy. Opcode5 revokes services; it cannot return into this task.
     call(5, 0, 0, 0, 0, 0);

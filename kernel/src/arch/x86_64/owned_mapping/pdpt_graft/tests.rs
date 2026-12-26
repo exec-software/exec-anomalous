@@ -171,6 +171,42 @@ unsafe fn release_pair(
 }
 
 #[test]
+fn upper_table_masks_do_not_skip_live_absent_entries() {
+    let mut ledger = vec![0; frames];
+    let mut allocator = allocator(&mut ledger);
+    let mut memory = model_memory::new();
+    let mut caller = owner(original_base, 1, read_only, 0);
+    // SAFETY: The isolated model owns every table. Its root stays inactive.
+    unsafe {
+        caller.build(&mut allocator, &mut memory).unwrap();
+        for (index, node) in caller.plan.tables().iter().enumerate() {
+            if node.level() == table_level::leaf {
+                continue;
+            }
+            let table = caller.table_address(index).unwrap();
+            for slot in [63, 64, entries_per_table - 1] {
+                assert_eq!(memory.get(table, slot), 0);
+                memory.set(table, slot, accessed);
+                memory.reads.clear();
+                assert_eq!(
+                    verify_caller_tree(&caller, &mut memory, &[]),
+                    Err(graft_error::mapping(mapping_error::entry_mismatch))
+                );
+                assert_eq!(memory.reads.len(), index * entries_per_table + slot + 1);
+                memory.set(table, slot, 0);
+            }
+        }
+        memory.reads.clear();
+        assert_eq!(
+            verify_caller_tree(&caller, &mut memory, &[]),
+            Ok(caller.root_address().unwrap())
+        );
+        assert_eq!(memory.reads.len(), caller.table_count() * entries_per_table);
+        caller.cleanup(&mut allocator, &mut memory).unwrap();
+    }
+}
+
+#[test]
 fn exact_edge_composes_copy_and_restores_tree_before_cleanup() {
     let mut ledger = vec![0; frames];
     let mut allocator = allocator(&mut ledger);

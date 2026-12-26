@@ -39,6 +39,32 @@ native_runtime_test = ["native_application_test", "dep:anomalous-native-runtime"
 native_program_test = ["native_runtime_test"]
 # A separately measured manifest-admission loader; does not select the delivery client.
 native_manifest_test = ["native_runtime_test"]
+# Execute an admitted profile-1 edition in a separate native proof vessel.
+native_execution_test = ["native_manifest_test"]
+# Execute the bounded compiler-produced Antimatter setup witness.
+native_setup_test = ["native_execution_test"]
+# Bind the admitted setup program to one retained, read-only snapshot.
+native_setup_state_test = ["native_setup_test"]
+native_setup_completion_test = ["native_setup_state_test"]
+native_setup_bridge_test = ["native_setup_state_test"]
+native_renderer_preferences_test = ["native_setup_bridge_test"]
+native_renderer_desktop_test = [
+    "native_renderer_preferences_test",
+    "anomalous-native-runtime/native_renderer_desktop",
+]
+native_renderer_sidebar_test = [
+    "native_renderer_desktop_test",
+    "anomalous-native-runtime/native_renderer_sidebar",
+]
+native_renderer_conversation_test = [
+    "native_renderer_sidebar_test",
+    "anomalous-native-runtime/native_renderer_conversation",
+]
+native_renderer_baseline_test = ["native_renderer_persistence_test", "anomalous-native-runtime/native_renderer_baseline"]
+native_renderer_persistence_test = [
+    "native_renderer_conversation_test",
+    "anomalous-native-runtime/native_renderer_persistence",
+]
 native_durable_test = ["native_document_test"]
 native_repeated_editor_test = ["native_durable_test"]
 native_durable_failure_test = ["native_durable_test"]
@@ -52,6 +78,9 @@ linux_application_test = ["elf_application_test"]
 shared_veil_test = ["veil_application_test"]
 linux_tls_test = ["veil_application_test"]
 linux_loader_entry_test = ["linux_tls_test", "owned_source_test", "anomalous-veil-protocol/source-mapping"]
+android_linker_test = ["linux_loader_entry_test"]
+linux_loader_echo_test = ["linux_loader_entry_test"]
+linux_loader_cat_test = ["linux_loader_entry_test"]
 source_mapping_execute_test = ["linux_loader_entry_test"]
 source_mapping_write_test = ["source_mapping_execute_test"]
 source_mapping_zero_test = ["source_mapping_write_test"]

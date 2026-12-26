@@ -11,7 +11,10 @@ use super::mapping_plan::{mapping_plan, table_frame_capacity, table_level};
 use super::paging::{self, no_execute, page_permissions, page_size, present, writable};
 
 pub(super) const resident_capacity: usize = 8;
-pub(super) const resident_limit: u64 = 2 * 1024 * 1024;
+pub(super) const resident_leaf_span: u64 = paging::entries_per_table as u64 * page_size;
+pub(super) const resident_limit: u64 = 2 * resident_leaf_span;
+// At most one low PDPT, one PD and two PTs. Prefixes here are only 0 or 1.
+type resident_tables = [Option<(table_level, u8)>; 4];
 pub(super) const resident_alias_slot: usize = 288;
 pub(super) const resident_alias_base: u64 = 0xffff_9000_0000_0000;
 const accessed: u64 = 1 << 5;
@@ -67,10 +70,8 @@ pub(super) struct resident_plan {
     alias_entry: u64,
     table_count: usize,
     table_budget: usize,
-    // None preserves the original shared-low-branch profile. The opt-in
-    // profile appends only missing supervisor ancestors, in parent-first order.
-    #[cfg(any(test, feature = "owned_multi_region_test"))]
-    additional_tables: Option<[Option<table_level>; 3]>,
+    complete_ancestry: bool,
+    additional_tables: resident_tables,
 }
 
 impl resident_plan {
@@ -80,19 +81,12 @@ impl resident_plan {
         borrowed_alias_entry: u64,
         table_budget: usize,
     ) -> Result<Self, resident_error> {
-        Self::new_profile(
-            user,
-            requests,
-            borrowed_alias_entry,
-            table_budget,
-            #[cfg(any(test, feature = "owned_multi_region_test"))]
-            false,
-        )
+        Self::new_profile(user, requests, borrowed_alias_entry, table_budget, false)
     }
 
     /// Explicitly admit a user tree which need not share the low resident
-    /// ancestry. Existing user table indexes stay unchanged; missing prefix-zero
-    /// PDPT, PD and PT nodes are appended in that order. This is still geometry,
+    /// ancestry. Append missing low ancestors before the required supervisor
+    /// leaf tables, preserving every user index. This is still geometry,
     /// not ownership of the resident pages or the borrowed physical alias.
     #[cfg(any(test, feature = "owned_multi_region_test"))]
     pub(super) fn new_with_ancestry(
@@ -109,7 +103,7 @@ impl resident_plan {
         requests: &[resident_request],
         borrowed_alias_entry: u64,
         table_budget: usize,
-        #[cfg(any(test, feature = "owned_multi_region_test"))] complete_ancestry: bool,
+        complete_ancestry: bool,
     ) -> Result<Self, resident_error> {
         if requests.is_empty() {
             return Err(resident_error::empty);
@@ -129,28 +123,14 @@ impl resident_plan {
         {
             return Err(resident_error::invalid_alias);
         }
-        #[cfg(any(test, feature = "owned_multi_region_test"))]
-        let additional_tables = complete_ancestry.then(|| missing_ancestry(user));
-        #[cfg(any(test, feature = "owned_multi_region_test"))]
-        let extra_count = additional_tables
-            .as_ref()
-            .map_or(1, |tables| tables.iter().flatten().count());
-        #[cfg(not(any(test, feature = "owned_multi_region_test")))]
-        let extra_count = 1;
-        let table_count = user
-            .tables()
-            .len()
-            .checked_add(extra_count)
-            .ok_or(resident_error::table_budget_exhausted)?;
         let mut plan = Self {
             regions: [None; resident_capacity],
             alias_entry,
-            table_count,
+            table_count: 0,
             table_budget,
-            #[cfg(any(test, feature = "owned_multi_region_test"))]
-            additional_tables,
+            complete_ancestry,
+            additional_tables: [None; 4],
         };
-        plan.validate_user_plan(user)?;
         for (index, request) in requests.iter().enumerate() {
             let start = request.virtual_address;
             let end = request
@@ -179,54 +159,70 @@ impl resident_plan {
         }
         plan.regions[..requests.len()]
             .sort_unstable_by_key(|region| region.map(|range| range.start));
+        plan.additional_tables = plan.required_tables(user)?;
+        plan.table_count = plan.checked_table_count(user)?;
         Ok(plan)
     }
 
-    /// Recheck compatibility when the resident profile is attached to an owner.
-    pub(super) fn validate_user_plan(&self, user: &mapping_plan) -> Result<(), resident_error> {
+    // No PT is shared with user leaves. A small profile keeps its original
+    // 2 MiB exclusion. Touching the upper PT reserves the whole second span,
+    // including any holes between sections.
+    fn required_tables(&self, user: &mapping_plan) -> Result<resident_tables, resident_error> {
+        let upper = self.regions().any(|region| region.end > resident_leaf_span);
+        let user_floor = if upper {
+            resident_limit
+        } else {
+            resident_leaf_span
+        };
         if user
             .regions()
-            .any(|region| region.extent().start() < resident_limit)
+            .any(|region| region.extent().start() < user_floor)
         {
             return Err(resident_error::user_collision);
         }
-        #[cfg(any(test, feature = "owned_multi_region_test"))]
-        let complete_ancestry = self.additional_tables.is_some();
-        #[cfg(not(any(test, feature = "owned_multi_region_test")))]
-        let complete_ancestry = false;
-        if !complete_ancestry {
-            for level in [table_level::directory_pointer, table_level::directory] {
-                if !user
-                    .tables()
-                    .iter()
-                    .any(|node| node.level() == level && node.prefix() == 0)
-                {
+
+        let mut tables = [None; 4];
+        let mut count = 0;
+        for level in [table_level::directory_pointer, table_level::directory] {
+            if !user
+                .tables()
+                .iter()
+                .any(|node| node.level() == level && node.prefix() == 0)
+            {
+                if !self.complete_ancestry {
                     return Err(resident_error::missing_low_branch);
                 }
+                tables[count] = Some((level, 0));
+                count += 1;
             }
         }
-        #[cfg(any(test, feature = "owned_multi_region_test"))]
-        let extra_count = if let Some(tables) = &self.additional_tables {
-            // A same-sized but differently rooted user tree cannot silently
-            // reuse a resident plan with different supplemental ancestors.
-            if *tables != missing_ancestry(user) {
-                return Err(resident_error::changed_table_count);
-            }
-            tables.iter().flatten().count()
-        } else {
-            1
-        };
-        #[cfg(not(any(test, feature = "owned_multi_region_test")))]
-        let extra_count = 1;
-        let count = user
-            .tables()
-            .len()
-            .checked_add(extra_count)
-            .ok_or(resident_error::table_budget_exhausted)?;
-        if count > self.table_budget || count > table_frame_capacity {
+        if self
+            .regions()
+            .any(|region| region.start < resident_leaf_span)
+        {
+            tables[count] = Some((table_level::leaf, 0));
+            count += 1;
+        }
+        if upper {
+            tables[count] = Some((table_level::leaf, 1));
+        }
+        Ok(tables)
+    }
+
+    fn checked_table_count(&self, user: &mapping_plan) -> Result<usize, resident_error> {
+        let total = user.tables().len() + self.additional_tables.iter().flatten().count();
+        if total > self.table_budget || total > table_frame_capacity {
             return Err(resident_error::table_budget_exhausted);
         }
-        if count != self.table_count {
+        Ok(total)
+    }
+
+    /// Recheck both shape and budget when attaching to a user tree. Two
+    /// equally sized trees need not share the same low ancestors.
+    pub(super) fn validate_user_plan(&self, user: &mapping_plan) -> Result<(), resident_error> {
+        if self.required_tables(user)? != self.additional_tables
+            || self.checked_table_count(user)? != self.table_count
+        {
             return Err(resident_error::changed_table_count);
         }
         Ok(())
@@ -248,41 +244,12 @@ impl resident_plan {
         self.table_count
     }
 
-    #[cfg(any(test, feature = "owned_multi_region_test"))]
-    pub(super) const fn completes_ancestry(&self) -> bool {
-        self.additional_tables.is_some()
-    }
-
-    /// Index is relative to the end of the unchanged user table list. Every
-    /// appended node describes prefix zero and is exclusively supervisor-owned.
-    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    /// Index relative to the end of the unchanged user table list.
     pub(super) fn additional_table(&self, index: usize) -> Option<(table_level, u64)> {
         self.additional_tables
-            .as_ref()?
             .get(index)?
-            .map(|level| (level, 0))
+            .map(|(level, prefix)| (level, u64::from(prefix)))
     }
-}
-
-#[cfg(any(test, feature = "owned_multi_region_test"))]
-fn missing_ancestry(user: &mapping_plan) -> [Option<table_level>; 3] {
-    let mut result = [None; 3];
-    let mut count = 0;
-    for level in [
-        table_level::directory_pointer,
-        table_level::directory,
-        table_level::leaf,
-    ] {
-        if !user
-            .tables()
-            .iter()
-            .any(|node| node.level() == level && node.prefix() == 0)
-        {
-            result[count] = Some(level);
-            count += 1;
-        }
-    }
-    result
 }
 
 #[cfg(test)]
@@ -357,6 +324,72 @@ mod tests {
         );
         assert_eq!(regions.next().unwrap().start(), 0x110000);
         assert!(regions.next().is_none());
+    }
+
+    #[test]
+    fn crossing_a_leaf_boundary_charges_only_the_second_table_and_excludes_its_gaps() {
+        let first = request(0x1ff000, 1, read_execute);
+        let last = request(0x3ff000, 1, read_write);
+        let profile = resident_plan::new(&user(0x200000, 1), &[first], alias, 5).unwrap();
+        assert_eq!(profile.additional_table(0), Some((table_level::leaf, 0)));
+        assert_eq!(profile.additional_table(1), None);
+
+        let both = [last, first];
+        let application = user(0x400000, 1);
+        assert_eq!(
+            resident_plan::new(&application, &both, alias, 5),
+            Err(resident_error::table_budget_exhausted)
+        );
+        let profile = resident_plan::new(&application, &both, alias, 6).unwrap();
+        assert_eq!(profile.table_count(), 6);
+        assert_eq!(profile.additional_table(0), Some((table_level::leaf, 0)));
+        assert_eq!(profile.additional_table(1), Some((table_level::leaf, 1)));
+        assert_eq!(profile.additional_table(2), None);
+        for address in [0x200000, 0x300000, 0x3ff000] {
+            let colliding = user(address, 1);
+            assert_eq!(
+                profile.validate_user_plan(&colliding),
+                Err(resident_error::user_collision)
+            );
+            assert_eq!(
+                resident_plan::new_with_ancestry(&colliding, &both, alias, 6),
+                Err(resident_error::user_collision)
+            );
+        }
+    }
+
+    #[test]
+    fn both_leaves_follow_missing_ancestors_and_respect_the_combined_capacity() {
+        let crossing = [request(0x1ff000, 2, read_write)];
+        let high = user(1 << 39, 1);
+        let profile = resident_plan::new_with_ancestry(&high, &crossing, alias, 8).unwrap();
+        for (index, descriptor) in [
+            (table_level::directory_pointer, 0),
+            (table_level::directory, 0),
+            (table_level::leaf, 0),
+            (table_level::leaf, 1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(profile.additional_table(index), Some(descriptor));
+        }
+        assert_eq!(profile.table_count(), 8);
+        assert_eq!(
+            resident_plan::new_with_ancestry(&high, &crossing, alias, 7),
+            Err(resident_error::table_budget_exhausted)
+        );
+        let exact = user(0x400000, 27 * 512);
+        assert_eq!(
+            resident_plan::new(&exact, &crossing, alias, 32)
+                .unwrap()
+                .table_count(),
+            32
+        );
+        assert_eq!(
+            resident_plan::new(&user(0x400000, 28 * 512), &crossing, alias, 32),
+            Err(resident_error::table_budget_exhausted)
+        );
     }
 
     #[test]

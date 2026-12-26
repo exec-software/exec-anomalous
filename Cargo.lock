@@ -135,7 +135,10 @@ dependencies = [
 name = "anomalous-native-manifest-loader"
 version = "0.1.0"
 dependencies = [
+ "anomalous-document-protocol",
  "anomalous-native-runtime",
+ "anomalous-program-executor",
+ "anomalous-program-flow",
  "anomalous-program-manifest",
 ]
 
@@ -291,6 +294,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "desktop-preferences-probe"
+version = "0.1.0"
+dependencies = [
+ "anomalous-program-executor",
+ "anomalous-program-flow",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -365,6 +376,8 @@ dependencies = [
  "anomalous-editor-contract",
  "anomalous-elf-adapter",
  "anomalous-native-runtime",
+ "anomalous-program-executor",
+ "anomalous-program-flow",
  "anomalous-program-manifest",
  "anomalous-veil-protocol",
  "anomalous-window-surface",

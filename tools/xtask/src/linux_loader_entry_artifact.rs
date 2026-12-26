@@ -1,33 +1,115 @@
 //! Host-generated inert native plan for unchanged main/interpreter source bytes.
 //! The external provisioning blob is data, never an execution or ownership grant.
 use super::*;
-use anomalous_elf_adapter::{linux_image, linux_startup};
+use anomalous_elf_adapter::{android_image, linux_image, linux_startup};
+
+mod android;
+pub(super) const android_source_name: &str = "opt/anomalous-android-source";
+pub(super) const android_source_limit: usize = 2 * 1024 * 1024;
 
 pub(super) const plan_magic: u64 = u64::from_le_bytes(*b"ANLEPLN1");
 pub(super) const plan_word_count: usize = 74;
 pub(super) const source_limit: usize = 512 * 1024;
 pub(super) const program_bias: u64 = 0x4000_0000;
 pub(super) const interpreter_bias: u64 = 0x6000_0000;
-/// Pages the two installed images and the stack map between them. This one
-/// moves when the host's packages do -- 7 for the main image, 58 for the
-/// loader and 16 for the stack as of the re-pin below -- so it is named here
-/// and used by both the live check and the synthetic fixture, rather than
-/// written twice and discovered to disagree by a failing test.
-pub(super) const mapped_page_total: u64 = 81;
+/// The original true fixture and its synthetic verification plans.
+#[cfg(test)]
+pub(super) const mapped_page_total: u64 = program_profile::true_program.page_total();
 pub(super) const stack_start: u64 = 0x7fff_0000_0000;
 pub(super) const stack_end: u64 = stack_start + 65536;
-// The two host binaries this proof reads, pinned so a changed input is
-// reviewed rather than absorbed. They are provisioning, not authority: the
-// proof is inert and executes neither file, and the hashes travel into the
-// recorded evidence so a reader can see exactly which bytes were planned
-// against.
-//
-// Re-pinned 2026-11-09 for Ubuntu's coreutils 9.4-3ubuntu6.3 and libc6
-// 2.39-0ubuntu8.9 on this build host, after `dpkg --verify` reported both
-// files identical to their package manifests. The previous pair dated from
-// before those packages were updated, and the fixture refused -- which is
-// what it is for.
-const program_hash: &str = "8a63c98320173f79e263115e10cefc170155e47d1fd4b5a70e4429d2699cae28";
+// All three coreutils 9.4-3ubuntu6.3 inputs match the Ubuntu package manifest.
+// The interpreter and libc remain at the reviewed 2.39-0ubuntu8.9 versions.
+// A configured path selects a retained copy, never a different guest profile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum program_profile {
+    true_program,
+    echo,
+    cat,
+    android,
+}
+
+struct program_facts {
+    path_variable: &'static str,
+    argv: &'static [&'static str],
+    filename: &'static str,
+    hash: &'static str,
+    veil_feature: &'static str,
+    entry: u64,
+    pages: u64,
+}
+
+impl program_profile {
+    const fn facts(self) -> program_facts {
+        match self {
+            Self::android => android::program,
+            Self::true_program => program_facts {
+                path_variable: "ANOMALOUS_LINUX_LOADER_PROGRAM",
+                argv: &["/usr/bin/true"],
+                filename: "true.elf",
+                hash: "8a63c98320173f79e263115e10cefc170155e47d1fd4b5a70e4429d2699cae28",
+                veil_feature: "loader-entry",
+                entry: 0x4000_19f0,
+                pages: 7,
+            },
+            Self::echo => program_facts {
+                path_variable: "ANOMALOUS_LINUX_LOADER_ECHO",
+                argv: &["/usr/bin/echo", "Anomalous"],
+                filename: "echo.elf",
+                hash: "5c63567e30e1e9c99aabecc1b87a3780b3c134e3854de88c4ed48bedab736bf7",
+                veil_feature: "loader-echo",
+                entry: 0x4000_3010,
+                pages: 10,
+            },
+            Self::cat => program_facts {
+                path_variable: "ANOMALOUS_LINUX_LOADER_CAT",
+                argv: &["/usr/bin/cat"],
+                filename: "cat.elf",
+                hash: "0d5c6788b9e87eb2f6672ae7dd1fb1fc9e4d13b930d988f28e4c040ff5b79c19",
+                veil_feature: "loader-cat",
+                entry: 0x4000_3ac0,
+                pages: 11,
+            },
+        }
+    }
+
+    fn accepts_hashes(self, program: &str, interpreter: &str) -> bool {
+        let expected = if self == Self::android {
+            android::linker_hash
+        } else {
+            interpreter_hash
+        };
+        program == self.facts().hash && interpreter == expected
+    }
+
+    fn source_budget(self) -> usize {
+        if self == Self::android {
+            android_source_limit
+        } else {
+            source_limit
+        }
+    }
+
+    const fn linker_pages(self) -> u64 {
+        match self {
+            Self::android => 418,
+            _ => 58,
+        }
+    }
+
+    pub(super) const fn page_total(self) -> u64 {
+        self.facts().pages + self.linker_pages() + 16
+    }
+
+    pub(super) const fn directory(self) -> &'static str {
+        match self {
+            Self::true_program => "linux-loader-entry",
+            Self::echo => "linux-loader-echo",
+            Self::cat => "linux-loader-cat",
+            Self::android => "android-linker",
+        }
+    }
+}
+
 const interpreter_hash: &str = "c20a2dc8917c755f02b94049356320fe1f62ac7d9f8994731f807d9df39302da";
 pub(super) const file_source_limit: usize = 8 * 1024 * 1024;
 pub(super) const file_source_grant: u64 = 0x4c45_0002;
@@ -51,10 +133,11 @@ const budget: linux_image::limits = linux_image::limits {
 };
 
 pub(super) struct artifact {
+    profile: program_profile,
     pub(super) object: PathBuf,
     blobs: [Vec<u8>; 3],
     fault: u64,
-    file_faults: [u64; 2],
+    file_faults: Option<[u64; 2]>,
 }
 
 fn file_fault_sites(symbols: &str, rx: &[u8]) -> Result<[u64; 2], String> {
@@ -78,8 +161,14 @@ fn file_fault_sites(symbols: &str, rx: &[u8]) -> Result<[u64; 2], String> {
     Ok(sites)
 }
 
-pub(super) fn retained_file_faults(root: &Path) -> Result<[u64; 2], String> {
-    let output = root.join("build/linux-loader-entry");
+pub(super) fn retained_file_faults_for(
+    root: &Path,
+    profile: program_profile,
+) -> Result<[u64; 2], String> {
+    if profile == program_profile::android {
+        return Err("the Android linker boundary has no file service".into());
+    }
+    let output = root.join("build").join(profile.directory());
     let path = output.join("native.elf");
     let native =
         elf_application_artifact::inspect_vessel(root, &path, "anomalous_linux_veil", true)?;
@@ -172,8 +261,14 @@ fn install_file_binding(data: &mut [u8], bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn retained_file_source(root: &Path) -> Result<Vec<u8>, String> {
-    let output = root.join("build/linux-loader-entry");
+pub(super) fn retained_file_source_for(
+    root: &Path,
+    profile: program_profile,
+) -> Result<Vec<u8>, String> {
+    if profile == program_profile::android {
+        return Err("the Android linker boundary has no file service".into());
+    }
+    let output = root.join("build").join(profile.directory());
     let file = held_bytes(&output.join("file-source.bin"), file_source_limit)?;
     if sha256(&file)? != file_source_hash {
         return Err("retained file source differs from its pinned SHA-256".into());
@@ -260,20 +355,80 @@ fn retained_random(output: &Path) -> Result<[u8; 16], String> {
     Ok(random)
 }
 
-fn process(program: &[u8], interpreter: &[u8], random: &[u8; 16]) -> Result<process_plan, String> {
-    let main = linux_image::image::parse(program, budget)
-        .and_then(|image| image.plan(program_bias, linux_image::image_role::executable))
-        .map_err(|error| format!("main Linux image: {error:?}"))?;
-    let loader = linux_image::image::parse(interpreter, budget)
-        .and_then(|image| image.plan(interpreter_bias, linux_image::image_role::executable))
-        .map_err(|error| format!("interpreter Linux image: {error:?}"))?;
+fn launch_stack(
+    profile: program_profile,
+    image: linux_startup::image_facts,
+    random: &[u8; 16],
+) -> Result<(Vec<u8>, linux_startup::startup_layout), String> {
+    let auxiliary = [
+        (11, 1000),
+        (12, 1000),
+        (13, 1000),
+        (14, 1000),
+        (23, 0),
+        (17, 100),
+        (16, 0),
+        (26, 0),
+    ]
+    .map(|(kind, value)| linux_startup::auxiliary_entry {
+        kind,
+        value: linux_startup::auxiliary_value::scalar(value),
+    });
+    let argv = profile
+        .facts()
+        .argv
+        .iter()
+        .map(|arg| arg.as_bytes())
+        .collect::<Vec<_>>();
+    let context = linux_startup::startup_context {
+        image,
+        stack: linux_startup::stack_range {
+            base: stack_start,
+            end: stack_end,
+        },
+        argv: &argv,
+        envp: &[],
+        auxiliary: if profile == program_profile::android {
+            &[]
+        } else {
+            &auxiliary
+        },
+        random,
+        execfn: argv[0],
+    };
+    let mut stack = vec![0; (stack_end - stack_start) as usize];
+    let layout = linux_startup::build(&context, &mut stack)
+        .map_err(|error| format!("Linux startup template: {error:?}"))?;
+    Ok((stack, layout))
+}
+
+fn process(
+    profile: program_profile,
+    program: &[u8],
+    interpreter: &[u8],
+    random: &[u8; 16],
+) -> Result<process_plan, String> {
+    let facts = profile.facts();
+    let (main, loader, path, linker_entry, header_count) = if profile == program_profile::android {
+        let (main, _) = android_process::inspect(program, android_image::role::program)?;
+        let (loader, _) = android_process::inspect(interpreter, android_image::role::linker)?;
+        (main, loader, android_image::interpreter, 0x6004_4000, 11)
+    } else {
+        let main = linux_image::image::parse(program, budget)
+            .and_then(|image| image.plan(program_bias, linux_image::image_role::executable))
+            .map_err(|error| format!("main Linux image: {error:?}"))?;
+        let loader = linux_image::image::parse(interpreter, budget)
+            .and_then(|image| image.plan(interpreter_bias, linux_image::image_role::executable))
+            .map_err(|error| format!("interpreter Linux image: {error:?}"))?;
+        (main, loader, "/lib64/ld-linux-x86-64.so.2", 0x6001_f540, 13)
+    };
     // The shape this proof plans against: two position-independent images, the
     // main one naming the loader as its interpreter, neither carrying TLS.
     // These are what make the plan meaningful at all, so a change here is not
     // a re-pin -- it is a different kind of input.
     if main.elf_type() != linux_image::elf_type::shared
         || loader.elf_type() != linux_image::elf_type::shared
-        || main.interp() != Some(b"/lib64/ld-linux-x86-64.so.2".as_slice())
+        || main.interp() != Some(path.as_bytes())
         || main.dynamic().is_none()
         || loader.dynamic().is_none()
         || loader.interp().is_some()
@@ -282,30 +437,26 @@ fn process(program: &[u8], interpreter: &[u8], random: &[u8; 16]) -> Result<proc
     {
         return Err("installed inputs are not the two-image shape this plan assumes".into());
     }
-    // And the measurements, which do move when the host's packages do. The
-    // mismatch is reported with both numbers: a pin that only says "differs"
-    // makes the reviewer rediscover the installed values before they can
-    // judge whether the change is ordinary, which is the opposite of the
-    // explicit review it is asking for.
-    //
-    // Re-pinned 2026-11-09 with the hashes above, and cross-checked against
-    // `readelf` rather than taken from the parser alone: /usr/bin/true enters
-    // at 0x19f0 with 13 program headers and 4 LOADs, and the loader enters at
-    // 0x1f540 with 4 LOADs, both still position-independent.
+    // Independently reviewed with readelf. Keep the original and installed
+    // measurements together in any refusal so changed inputs can be audited.
     let measured: [(&str, u64, u64); 7] = [
         ("main loads", 4, main.loads().count() as u64),
         ("loader loads", 4, loader.loads().count() as u64),
-        ("main mapped pages", 7, main.mapped_pages()),
-        ("loader mapped pages", 58, loader.mapped_pages()),
-        ("main entry", 0x4000_19f0, main.entry().unwrap_or_default()),
+        ("main mapped pages", facts.pages, main.mapped_pages()),
+        (
+            "loader mapped pages",
+            profile.linker_pages(),
+            loader.mapped_pages(),
+        ),
+        ("main entry", facts.entry, main.entry().unwrap_or_default()),
         (
             "loader entry",
-            0x6001_f540,
+            linker_entry,
             loader.entry().unwrap_or_default(),
         ),
         (
             "main program headers",
-            13,
+            header_count,
             main.program_header_count() as u64,
         ),
     ];
@@ -324,43 +475,11 @@ fn process(program: &[u8], interpreter: &[u8], random: &[u8; 16]) -> Result<proc
             main.phdr_address().unwrap_or_default()
         ));
     }
-    let auxiliary = [
-        (11, 1000),
-        (12, 1000),
-        (13, 1000),
-        (14, 1000),
-        (23, 0),
-        (17, 100),
-        (16, 0),
-        (26, 0),
-    ]
-    .map(|(kind, value)| linux_startup::auxiliary_entry {
-        kind,
-        value: linux_startup::auxiliary_value::scalar(value),
-    });
-    let argv: &[&[u8]] = &[b"/usr/bin/true"];
-    let context = linux_startup::startup_context {
-        image: linux_startup::image_facts {
-            program_headers: main.phdr_address().ok_or("main PHDR missing")?,
-            program_header_entry_size: linux_image::program_header_size,
-            program_header_count: 14,
-            entry: main.entry().ok_or("main entry missing")?,
-            interpreter_base: Some(interpreter_bias),
-            page_size: 4096,
-        },
-        stack: linux_startup::stack_range {
-            base: stack_start,
-            end: stack_end,
-        },
-        argv,
-        envp: &[],
-        auxiliary: &auxiliary,
+    let (stack, layout) = launch_stack(
+        profile,
+        linux_process::startup_image_facts(main, loader)?,
         random,
-        execfn: argv[0],
-    };
-    let mut stack = vec![0; (stack_end - stack_start) as usize];
-    let layout = linux_startup::build(&context, &mut stack)
-        .map_err(|error| format!("Linux startup template: {error:?}"))?;
+    )?;
     let initial_source_bytes = program
         .len()
         .checked_add(interpreter.len())
@@ -368,8 +487,8 @@ fn process(program: &[u8], interpreter: &[u8], random: &[u8; 16]) -> Result<proc
     let total = initial_source_bytes
         .checked_add(layout.used_bytes)
         .ok_or("source size overflow")?;
-    if total > source_limit {
-        return Err("loader source exceeds explicit512KiB import budget".into());
+    if total > profile.source_budget() {
+        return Err("loader source exceeds the selected import budget".into());
     }
     let mut source = Vec::with_capacity(total);
     source.extend_from_slice(program);
@@ -446,21 +565,29 @@ fn process(program: &[u8], interpreter: &[u8], random: &[u8; 16]) -> Result<proc
     for (slot, record) in words[70..74].chunks_exact_mut(2).zip(executable) {
         slot.copy_from_slice(&record);
     }
-    validate_plan(&words, &source)?;
-    Ok(process_plan {
+    validate_plan(&words, &source, profile)?;
+    let result = process_plan {
         words,
         source,
         stack,
         stack_used: layout.used_bytes,
-    })
+    };
+    if profile == program_profile::android {
+        android::validate_plan(&result)?;
+    }
+    Ok(result)
 }
 
-fn validate_plan(words: &[u64; plan_word_count], source: &[u8]) -> Result<(), String> {
+fn validate_plan(
+    words: &[u64; plan_word_count],
+    source: &[u8],
+    profile: program_profile,
+) -> Result<(), String> {
     let fail = || "inert native plan failed exact bounds/permission validation".to_string();
     if words[0] != plan_magic
         || words[1] != 1
         || source.is_empty()
-        || source.len() > source_limit
+        || source.len() > profile.source_budget()
         || words[2] != source.len() as u64
         || words[3] != fnv64(source)
         || words[6..10] != [9, 9, 2, 8]
@@ -495,9 +622,10 @@ fn validate_plan(words: &[u64; plan_word_count], source: &[u8]) -> Result<(), St
     }
     // Unlike the structural checks around it, the total moves when the host's
     // packages do, so it reports both numbers rather than only refusing.
-    if pages != mapped_page_total {
+    let expected_pages = profile.page_total();
+    if pages != expected_pages {
         return Err(format!(
-            "inert native plan maps {pages} pages, not the pinned {mapped_page_total}; the \
+            "inert native plan maps {pages} pages, not the pinned {expected_pages}; the \
              installed images changed and the profile above needs reviewing with it"
         ));
     }
@@ -548,18 +676,24 @@ fn validate_plan(words: &[u64; plan_word_count], source: &[u8]) -> Result<(), St
     Ok(())
 }
 
-pub(super) fn retained_plan(root: &Path) -> Result<([u64; plan_word_count], Vec<u8>), String> {
-    let output = root.join("build/linux-loader-entry");
-    let program = held_bytes(&output.join("true.elf"), source_limit)?;
-    let interpreter = held_bytes(&output.join("interpreter.elf"), source_limit)?;
-    if sha256(&program)? != program_hash || sha256(&interpreter)? != interpreter_hash {
+pub(super) fn retained_plan_for(
+    root: &Path,
+    profile: program_profile,
+) -> Result<([u64; plan_word_count], Vec<u8>), String> {
+    let output = root.join("build").join(profile.directory());
+    let program = held_bytes(
+        &output.join(profile.facts().filename),
+        profile.source_budget(),
+    )?;
+    let interpreter = held_bytes(&output.join("interpreter.elf"), profile.source_budget())?;
+    if !profile.accepts_hashes(&sha256(&program)?, &sha256(&interpreter)?) {
         return Err("retained loader input hashes changed".into());
     }
     let random: [u8; 16] = held_bytes(&output.join("random.bin"), 16)?
         .try_into()
         .map_err(|_| "retained random input is not16 bytes")?;
-    let expected = process(&program, &interpreter, &random)?;
-    let source = held_bytes(&output.join("source.bin"), source_limit)?;
+    let expected = process(profile, &program, &interpreter, &random)?;
+    let source = held_bytes(&output.join("source.bin"), profile.source_budget())?;
     let encoded = held_bytes(&output.join("plan.bin"), plan_word_count * 8)?;
     let expected_encoded = expected
         .words
@@ -574,6 +708,10 @@ pub(super) fn retained_plan(root: &Path) -> Result<([u64; plan_word_count], Vec<
             "retained plan/source/stack differ from independently rebuilt inert facts".into(),
         );
     }
+    if profile == program_profile::android {
+        android::verify_retained(root, &output, &expected)?;
+        return Ok((expected.words, source));
+    }
     let data = held_bytes(&output.join("data.bin"), 8192)?;
     let policy = data
         .get(..policy_size)
@@ -586,52 +724,72 @@ pub(super) fn retained_plan(root: &Path) -> Result<([u64; plan_word_count], Vec<
 }
 
 pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, String> {
-    let output = build.join("linux-loader-entry");
+    package_for(root, build, program_profile::true_program)
+}
+
+pub(super) fn package_for(
+    root: &Path,
+    build: &Path,
+    profile: program_profile,
+) -> Result<artifact, String> {
+    let facts = profile.facts();
+    let output = build.join(profile.directory());
     fs::create_dir_all(&output).map_err(|e| e.to_string())?;
     let output = fs::canonicalize(output).map_err(|e| e.to_string())?;
     // Explicit retained inputs keep the same proof reproducible after host
     // package upgrades. Selection never relaxes the reviewed byte identities.
-    let configured_program = env::var_os("ANOMALOUS_LINUX_LOADER_PROGRAM")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/usr/bin/true"));
-    let configured_interpreter = env::var_os("ANOMALOUS_LINUX_LOADER_INTERPRETER")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/lib64/ld-linux-x86-64.so.2"));
-    let program = held_bytes(&configured_program, source_limit)?;
-    let interpreter = held_bytes(&configured_interpreter, source_limit)?;
-    if sha256(&program)? != program_hash || sha256(&interpreter)? != interpreter_hash {
-        return Err(
-            "configured true/interpreter hashes changed; review new inputs explicitly".into(),
-        );
+    let (configured_program, configured_interpreter) = if profile == program_profile::android {
+        android::paths()?
+    } else {
+        let configured_program = env::var_os(facts.path_variable)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(facts.argv[0]));
+        let configured_interpreter = env::var_os("ANOMALOUS_LINUX_LOADER_INTERPRETER")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/lib64/ld-linux-x86-64.so.2"));
+        (configured_program, configured_interpreter)
+    };
+    let program = held_bytes(&configured_program, profile.source_budget())?;
+    let interpreter = held_bytes(&configured_interpreter, profile.source_budget())?;
+    if !profile.accepts_hashes(&sha256(&program)?, &sha256(&interpreter)?) {
+        return Err(format!(
+            "configured {}/interpreter hashes changed; review new inputs explicitly",
+            facts.argv[0]
+        ));
     }
-    let configured_file = env::var_os("ANOMALOUS_LINUX_LOADER_LIBC")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/lib/x86_64-linux-gnu/libc.so.6"));
-    let file_source = held_bytes(&configured_file, file_source_limit)?;
-    if sha256(&file_source)? != file_source_hash {
-        return Err("configured libc hash changed; review new input explicitly".into());
-    }
-    let random = retained_random(&output)?;
-    let process = process(&program, &interpreter, &random)?;
+    let (random, file_source) = if profile == program_profile::android {
+        fs::write(output.join("random.bin"), android::random).map_err(|e| e.to_string())?;
+        (android::random, None)
+    } else {
+        let configured_file = env::var_os("ANOMALOUS_LINUX_LOADER_LIBC")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/lib/x86_64-linux-gnu/libc.so.6"));
+        let file_source = held_bytes(&configured_file, file_source_limit)?;
+        if sha256(&file_source)? != file_source_hash {
+            return Err("configured libc hash changed; review new input explicitly".into());
+        }
+        fs::write(output.join("file-source.bin"), &file_source).map_err(|e| e.to_string())?;
+        (retained_random(&output)?, Some(file_source))
+    };
+    let process = process(profile, &program, &interpreter, &random)?;
     let plan = process
         .words
         .iter()
         .flat_map(|word| word.to_le_bytes())
         .collect::<Vec<_>>();
     for (name, bytes) in [
-        ("true.elf", &program),
+        (facts.filename, &program),
         ("interpreter.elf", &interpreter),
         ("source.bin", &process.source),
         ("stack.bin", &process.stack),
         ("plan.bin", &plan),
-        ("file-source.bin", &file_source),
     ] {
         fs::write(output.join(name), bytes).map_err(|e| e.to_string())?;
     }
     elf_application_artifact::build_vessel(
         root,
         "anomalous-linux-veil",
-        Some("loader-entry"),
+        Some(facts.veil_feature),
         None,
     )?;
     let native_path = elf_application_artifact::retain_vessel(
@@ -642,36 +800,44 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     )?;
     let mut native =
         elf_application_artifact::inspect_vessel(root, &native_path, "anomalous_linux_veil", true)?;
-    let native_symbols = native_application_artifact::listing(root, &native_path)?;
-    let file_faults = file_fault_sites(&native_symbols, &native.rx)?;
-    for (suffix, expected) in [
-        ("file_source_binding_start", 0x800088),
-        ("file_source_binding_end", 0x8000a8),
-        ("file_source_report_start", 0x8000b0),
-        ("file_source_report_end", 0x8000d0),
-        ("file_source_buffer_start", 0x8000d0),
-        ("file_source_buffer_end", 0x8010d0),
-        ("file_service_report_start", 0x8010d0),
-        ("file_service_report_end", 0x801120),
-    ] {
-        if symbol_u64_from_listing(&native_symbols, &format!("anomalous_linux_veil_{suffix}"))?
-            != expected
-        {
-            return Err("native file binding/buffer/report deployment geometry changed".into());
+    let file_faults = if let Some(file_source) = &file_source {
+        let native_symbols = native_application_artifact::listing(root, &native_path)?;
+        let file_faults = file_fault_sites(&native_symbols, &native.rx)?;
+        for (suffix, expected) in [
+            ("file_source_binding_start", 0x800088),
+            ("file_source_binding_end", 0x8000a8),
+            ("file_source_report_start", 0x8000b0),
+            ("file_source_report_end", 0x8000d0),
+            ("file_source_buffer_start", 0x8000d0),
+            ("file_source_buffer_end", 0x8010d0),
+            ("file_service_report_start", 0x8010d0),
+            ("file_service_report_end", 0x801120),
+        ] {
+            if symbol_u64_from_listing(&native_symbols, &format!("anomalous_linux_veil_{suffix}"))?
+                != expected
+            {
+                return Err("native file binding/buffer/report deployment geometry changed".into());
+            }
         }
-    }
-    // Inspect the original ELF first, then populate only its reserved deployment
-    // data prefix. The original canary and every later initialized byte survive.
-    install_policy(&mut native.rw, process.words[15])?;
-    install_file_binding(&mut native.rw, &file_source)?;
-    validate_policy(&native.rw[..policy_size], process.words[15])?;
-    fs::write(output.join("policy.bin"), &native.rw[..policy_size]).map_err(|e| e.to_string())?;
-    fs::write(
-        output.join("file-binding.bin"),
-        &native.rw[file_binding_offset..],
-    )
-    .map_err(|e| e.to_string())?;
+        // Inspect the original ELF first, then populate only its reserved deployment
+        // data prefix. The original canary and every later initialized byte survive.
+        install_policy(&mut native.rw, process.words[15])?;
+        install_file_binding(&mut native.rw, file_source)?;
+        validate_policy(&native.rw[..policy_size], process.words[15])?;
+        fs::write(output.join("policy.bin"), &native.rw[..policy_size])
+            .map_err(|e| e.to_string())?;
+        fs::write(
+            output.join("file-binding.bin"),
+            &native.rw[file_binding_offset..],
+        )
+        .map_err(|e| e.to_string())?;
+        Some(file_faults)
+    } else {
+        android::validate_native(root, &native_path, &native.rw)?;
+        None
+    };
     let artifact = artifact {
+        profile,
         object: output.join("payload.o"),
         blobs: [plan, native.rx, native.rw],
         fault: native.fault,
@@ -688,7 +854,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     ));
     for (name, address) in ["stage_fault", "unknown_fault"]
         .into_iter()
-        .zip(artifact.file_faults)
+        .zip(artifact.file_faults.into_iter().flatten())
     {
         assembly.push_str(&format!(
             ".global {prefix}_{name}\n.set {prefix}_{name}, 0x{address:x}\n"
@@ -706,14 +872,25 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
             "payload.S".into(),
         ],
     )?;
+    let Some(file_source) = file_source else {
+        let bytes = held_bytes(&native_path, android_source_limit)?;
+        fs::write(
+            output.join("report.json"),
+            android::report(&process, &bytes)?,
+        )
+        .map_err(|e| e.to_string())?;
+        return Ok(artifact);
+    };
     let numbers = process
         .words
         .iter()
         .map(u64::to_string)
         .collect::<Vec<_>>()
         .join(",");
+    let program_hash = facts.hash;
+    let argv = facts.argv;
     let report = format!(
-        "{{\"scope\":\"host-generated-inert-native-loader-plan\",\"executed\":false,\"admitted\":false,\"plan_words\":[{numbers}],\"program_sha256\":\"{program_hash}\",\"interpreter_sha256\":\"{interpreter_hash}\",\"source_sha256\":\"{}\",\"plan_sha256\":\"{}\",\"random_sha256\":\"{}\",\"stack_used\":{},\"policy_magic\":\"ANLPOL03\",\"policy_version\":3,\"policy_bytes\":128,\"policy_initial_break\":{},\"policy_sha256\":\"{}\",\"policy_scope\":\"userspace initial break and declared absent paths only; no heap or general filesystem authority\",\"policy_namespace_kind\":1,\"policy_absent_path\":\"/etc/ld.so.preload\",\"policy_path_bytes\":18,\"policy_cache_absent_path\":\"/etc/ld.so.cache\",\"policy_cache_path_bytes\":16,\"policy_read_budget\":256,\"initial_rdx\":0,\"argv\":[\"/usr/bin/true\"],\"envp\":[],\"uid\":1000,\"euid\":1000,\"gid\":1000,\"egid\":1000,\"secure\":0,\"clktck\":100,\"hwcap\":0,\"hwcap2\":0,\"identity_policy\":\"explicit unprivileged Linux personality IDs; no host credential inference\",\"clock_policy\":\"personality accounting unit100; no clock syscall supplied\",\"cpu_policy\":\"conservative auxv; guest gates OSXSAVE,FSGSBASE,CET,PKE,PKS off; no vDSO\",\"source_trust\":\"trusted host provisioning; FNV64 is integrity bookkeeping, not authentication\"}}\n",
+        "{{\"scope\":\"host-generated-inert-native-loader-plan\",\"executed\":false,\"admitted\":false,\"plan_words\":[{numbers}],\"program_sha256\":\"{program_hash}\",\"interpreter_sha256\":\"{interpreter_hash}\",\"source_sha256\":\"{}\",\"plan_sha256\":\"{}\",\"random_sha256\":\"{}\",\"stack_used\":{},\"policy_magic\":\"ANLPOL03\",\"policy_version\":3,\"policy_bytes\":128,\"policy_initial_break\":{},\"policy_sha256\":\"{}\",\"policy_scope\":\"userspace initial break and declared absent paths only; no heap or general filesystem authority\",\"policy_namespace_kind\":1,\"policy_absent_path\":\"/etc/ld.so.preload\",\"policy_path_bytes\":18,\"policy_cache_absent_path\":\"/etc/ld.so.cache\",\"policy_cache_path_bytes\":16,\"policy_read_budget\":256,\"initial_rdx\":0,\"argv\":{argv:?},\"envp\":[],\"uid\":1000,\"euid\":1000,\"gid\":1000,\"egid\":1000,\"secure\":0,\"clktck\":100,\"hwcap\":0,\"hwcap2\":0,\"identity_policy\":\"explicit unprivileged Linux personality IDs; no host credential inference\",\"clock_policy\":\"personality accounting unit100; no clock syscall supplied\",\"cpu_policy\":\"conservative auxv; guest gates OSXSAVE,FSGSBASE,CET,PKE,PKS off; no vDSO\",\"source_trust\":\"trusted host provisioning; FNV64 is integrity bookkeeping, not authentication\"}}\n",
         sha256(&process.source)?,
         sha256(&artifact.blobs[0])?,
         sha256(&random)?,
@@ -737,21 +914,37 @@ pub(super) fn inspect_image(root: &Path, path: &Path, artifact: &artifact) -> Re
     if artifact.blobs[0].len() != plan_word_count * 8 {
         return Err("loader linked plan has an invalid length".into());
     }
-    let initial_break = u64::from_le_bytes(
-        artifact.blobs[0][15 * 8..16 * 8]
-            .try_into()
-            .map_err(|_| "loader initial break word is incomplete")?,
-    );
-    validate_policy(
-        artifact.blobs[2]
-            .get(..policy_size)
-            .ok_or("loader linked native data lacks its policy prefix")?,
-        initial_break,
-    )?;
-    let file_source = retained_file_source(root)?;
-    if artifact.blobs[2].get(file_binding_offset..) != Some(file_binding(&file_source)?.as_slice())
-    {
-        return Err("linked file source binding differs from retained provisioning".into());
+    if artifact.profile == program_profile::android {
+        let (words, _) = retained_plan_for(root, artifact.profile)?;
+        let output = root.join("build").join(artifact.profile.directory());
+        if artifact.file_faults.is_some()
+            || words
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .ne(artifact.blobs[0].iter().copied())
+            || held_bytes(&output.join("payload.bin"), 32768)? != artifact.blobs[1]
+            || held_bytes(&output.join("data.bin"), 8192)? != artifact.blobs[2]
+        {
+            return Err("linked Android artifact differs from the retained deployment".into());
+        }
+    } else {
+        let initial_break = u64::from_le_bytes(
+            artifact.blobs[0][15 * 8..16 * 8]
+                .try_into()
+                .map_err(|_| "loader initial break word is incomplete")?,
+        );
+        validate_policy(
+            artifact.blobs[2]
+                .get(..policy_size)
+                .ok_or("loader linked native data lacks its policy prefix")?,
+            initial_break,
+        )?;
+        let file_source = retained_file_source_for(root, artifact.profile)?;
+        if artifact.blobs[2].get(file_binding_offset..)
+            != Some(file_binding(&file_source)?.as_slice())
+        {
+            return Err("linked file source binding differs from retained provisioning".into());
+        }
     }
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     let elf = parse_elf64(&bytes)?;
@@ -816,7 +1009,7 @@ pub(super) fn inspect_image(root: &Path, path: &Path, artifact: &artifact) -> Re
     }
     for (name, address) in ["stage_fault", "unknown_fault"]
         .into_iter()
-        .zip(artifact.file_faults)
+        .zip(artifact.file_faults.into_iter().flatten())
     {
         if native_durable_artifact::exact_symbol(&symbols, &format!("{prefix}_{name}"), 'A')?
             != address
@@ -829,6 +1022,13 @@ pub(super) fn inspect_image(root: &Path, path: &Path, artifact: &artifact) -> Re
 
 pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     if symbols.contains("linux_loader_entry")
+        || symbols.contains("android_linker_test")
+        || bytes
+            .windows(android_source_name.len())
+            .any(|value| value == android_source_name.as_bytes())
+        || bytes
+            .windows(b"kernel.android_linker_test".len())
+            .any(|value| value == b"kernel.android_linker_test")
         || bytes.windows(8).any(|value| value == b"ANLEPLN1")
         || bytes
             .windows(8)
@@ -848,6 +1048,95 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn program_profiles_cannot_substitute_each_others_images_or_plans() {
+        use program_profile::{cat, echo, true_program};
+        let profiles = [true_program, echo, cat, program_profile::android];
+        for (profile, pages) in profiles.into_iter().zip([81, 84, 85, 438]) {
+            let facts = profile.facts();
+            let selected = if profile == program_profile::android {
+                assert!(!profile.accepts_hashes(facts.hash, interpreter_hash));
+                assert_eq!(profile.source_budget(), 2 * 1024 * 1024);
+                android::linker_hash
+            } else {
+                assert!(!profile.accepts_hashes(facts.hash, android::linker_hash));
+                assert_eq!(profile.source_budget(), 512 * 1024);
+                interpreter_hash
+            };
+            assert!(profile.accepts_hashes(facts.hash, selected));
+            assert!(!profile.accepts_hashes(facts.hash, file_source_hash));
+            assert!(!profile.accepts_hashes(interpreter_hash, facts.hash));
+            assert_eq!(profile.page_total(), pages);
+
+            let (mut plan, source) = fixture();
+            // Adjust the roomy synthetic RX region to the expected page count.
+            // Shift the two later regions to preserve disjointness when
+            // modeling the larger Bionic executable mapping.
+            let extra = pages - mapped_page_total;
+            plan[16 + 5 * 3 + 1] += extra;
+            for i in [6, 7] {
+                plan[16 + i * 3] += extra * 4096;
+                plan[43 + i * 3] += extra * 4096;
+            }
+            validate_plan(&plan, &source, profile).unwrap();
+            for other in profiles.into_iter().filter(|other| *other != profile) {
+                assert_ne!(profile.directory(), other.directory());
+                assert_ne!(facts.filename, other.facts().filename);
+                assert_ne!(facts.path_variable, other.facts().path_variable);
+                assert_ne!(facts.veil_feature, other.facts().veil_feature);
+                assert!(!other.accepts_hashes(facts.hash, selected));
+                assert!(validate_plan(&plan, &source, other).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn startup_arguments_and_entry_are_specific_to_the_pinned_program() {
+        use program_profile::{cat, echo, true_program};
+        let cases: [(_, u64, u64, &[&[u8]]); 3] = [
+            (
+                true_program,
+                0x4000_19f0,
+                0x7fff_0000_fea0,
+                &[b"/usr/bin/true"],
+            ),
+            (
+                echo,
+                0x4000_3010,
+                0x7fff_0000_fe90,
+                &[b"/usr/bin/echo", b"Anomalous"],
+            ),
+            (cat, 0x4000_3ac0, 0x7fff_0000_fea0, &[b"/usr/bin/cat"]),
+        ];
+        for (profile, entry, rsp, expected) in cases {
+            let facts = profile.facts();
+            let image = linux_startup::image_facts {
+                program_headers: 0x4000_0040,
+                program_header_entry_size: 56,
+                program_header_count: 13,
+                entry: facts.entry,
+                interpreter_base: Some(interpreter_bias),
+                page_size: 4096,
+            };
+            let (stack, layout) = launch_stack(profile, image, &[0x35; 16]).unwrap();
+            assert_eq!(layout.stack_pointer, rsp);
+            let bytes = |address: u64| &stack[(address - stack_start) as usize..];
+            let word = |address| u64::from_le_bytes(bytes(address)[..8].try_into().unwrap());
+            let string = |address| bytes(address).split(|b| *b == 0).next().unwrap();
+            assert_eq!(word(rsp), expected.len() as u64);
+            for (i, argument) in expected.iter().enumerate() {
+                assert_eq!(string(word(rsp + 8 + 8 * i as u64)), *argument);
+            }
+            assert_eq!(word(layout.envp_address - 8), 0);
+            assert_eq!(word(layout.envp_address), 0);
+            let aux = layout.auxiliary_address;
+            assert_eq!((word(aux + 80), word(aux + 88)), (9, entry));
+            assert_eq!(word(aux + 112), 31);
+            assert_eq!(string(word(aux + 120)), expected[0]);
+            assert_eq!(bytes(layout.random_address), &[0x35; 16]);
+        }
+    }
 
     #[test]
     fn file_faults_require_distinct_initialized_exact_ud2_symbols() {
@@ -917,7 +1206,7 @@ mod tests {
     #[test]
     fn plan_rejects_overflow_aliases_permissions_and_uninitialized_entries() {
         let (valid, source) = fixture();
-        validate_plan(&valid, &source).unwrap();
+        validate_plan(&valid, &source, program_profile::true_program).unwrap();
         for (index, value) in [
             (0, 0),
             (1, 2),
@@ -943,13 +1232,13 @@ mod tests {
             let mut changed = valid;
             changed[index] = value;
             assert!(
-                validate_plan(&changed, &source).is_err(),
+                validate_plan(&changed, &source, program_profile::true_program).is_err(),
                 "accepted changed word{index}"
             );
         }
         let mut changed = source.clone();
         changed[0] ^= 1;
-        assert!(validate_plan(&valid, &changed).is_err());
+        assert!(validate_plan(&valid, &changed, program_profile::true_program).is_err());
     }
 
     #[test]
@@ -1100,5 +1389,7 @@ mod tests {
         assert!(verify_absent("", b"ANFSB001").is_err());
         assert!(verify_absent("", b"ANFSR001").is_err());
         assert!(verify_absent("", b"kernel.linux_loader_entry_test.ready").is_err());
+        assert!(verify_absent("", b"kernel.android_linker_test.ready").is_err());
+        assert!(verify_absent("", b"opt/anomalous-android-source").is_err());
     }
 }

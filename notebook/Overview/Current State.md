@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-12-03
+date: 2026-12-26
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -8,7 +8,150 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current integration — Antimatter Next on the native ABI
+## Current Android checkpoint — Bionic reaches its first syscall
+
+`make android-linker-smoke` runs the pinned Android 16 `linker64` with
+the normal API 35 x86-64 PIE mapped in the guest. The first call is
+`arch_prctl(ARCH_SET_FS, 0x7fff0000fe28)` at both RAM sizes. The observer
+retires the caller without installing FS. The next step is to validate
+the temporary stack-backed thread control block and resume to `getpid`.
+The 21-byte output and successful program exit were measured only on Android.
+
+Keep `make android-ndk-guest-smoke` for the freestanding NDK entry and
+Rust editor comparison. Use `make android-ndk-inspect` for the separate
+four-image process plan.
+
+Keep Linux as a regression while Android leads the next work. macOS,
+iOS and Windows follow in order. Start macOS with Darwin and Windows
+with Wine. Follow the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit)
+and keep the Apple feasibility review and Linux multi-read case open.
+
+[ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·
+[Run the checks](../../tools/android-ndk/README.md) ·
+[Linker log](../Development/2026-12-26%20Android%20Linker%20Log.md)
+
+## Current Linux ELF checkpoint — cat copies standard input and exits
+
+The unchanged `/usr/bin/cat` copies a 13-byte binary input and a
+four-byte text input in separate launches. Both runs see EOF on the
+next read, close stdin, stdout and stderr and exit with status zero
+at call 41. Run `make linux-loader-cat-smoke` with the
+[pinned inputs](../../readme.md) to check both samples at 96 and
+320 MiB and display the captured `Cat` line. The file is fixed for
+each launch. A useful next test is a second nonempty read with a
+different length before EOF.
+
+[ADR 0211](../../docs/adr/0211-copy-linux-standard-input-through-cat.md) ·
+[Guest log](../Development/2026-12-25%20Linux%20Cat%20Input%20Log.md)
+
+## Previous Linux ELF checkpoint — echo writes its line and exits
+
+The unchanged `/usr/bin/echo Anomalous` writes `Anomalous\n` from a
+private heap, closes stdout and stderr, then calls `exit_group(0)`.
+The final launch receives 35 replies. The supervisor accepts exit at
+call 36 and restores resources. Run `make linux-loader-echo-smoke`
+with the [pinned inputs](../../readme.md) to see the captured line
+after both guest sizes pass. The separate `true` test covers silent
+exit. A useful next comparison is a program that reads a known input
+and copies it to stdout.
+[ADR 0210](../../docs/adr/0210-capture-linux-echo-output-and-exit.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Echo%20Output%20Log.md)
+
+## Previous Linux ELF checkpoint — echo inspects standard output
+
+The seventh launch of the unchanged `/usr/bin/echo Anomalous` receives
+a private 1 MiB mapping after libc's attempt to grow the break fails.
+The guest verifies all 256 pages start at zero and observes libc writing
+to the first page. Call 32 asks for metadata on descriptor 1. The guest
+leaves that call pending and releases the new mapping before the live
+thread storage. Echo has yet to write output or exit.
+[ADR 0209](../../docs/adr/0209-back-the-linux-echo-allocation.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Echo%20Mapping%20Log.md)
+
+## Previous Linux ELF checkpoint — echo reaches the fallback allocation
+
+The unchanged `/usr/bin/echo Anomalous` now runs six clean launches. The
+last answers 30 requests. Libc queries the break and then asks to grow
+it by 33 pages. Both replies preserve the original `0x4000a000`. At
+call 31 libc asks for a private 1 MiB anonymous mapping. That request
+remains pending. Next, qualify real backing and retirement for an
+allocation, then follow the caller through output and exit.
+[ADR 0208](../../docs/adr/0208-preserve-the-linux-echo-break-on-refused-growth.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Echo%20Break%20Log.md)
+
+## Previous Linux ELF checkpoint — echo reaches the heap query
+
+The second unchanged executable, `/usr/bin/echo Anomalous`, reaches
+`main` in four clean launches. The last receives 28 replies, including
+an unavailable entropy result and two monotonic clock reads. The same
+stack buffer holds both results in order. Call 29 is `brk(0)` in libc.
+Next, return the process break and follow the allocation path through
+verified stdout and exit. The existing `true` exit test stays separate.
+[ADR 0207](../../docs/adr/0207-sample-monotonic-time-for-linux-echo.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Echo%20Startup%20Log.md)
+
+## Previous Linux ELF checkpoint — the pinned true program exits successfully
+
+Scenario 21 reaches the unchanged `/usr/bin/true` entry point and `main`.
+Libc receives two 64 KiB limits for the original stack at sequence 25.
+Its next call is `exit_group(0)`. The supervisor retires the caller with
+25 completed replies. The next comparison should include a second
+unchanged program with observable output and a checked exit status.
+[ADR 0206](../../docs/adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
+
+## Previous Linux ELF checkpoint — all three RELRO requests returned
+
+The interpreter received zero for the executable and interpreter
+protections after the earlier libc protection. Scenario 19 retains the
+stop at request 24. Scenario 20 reaches request 25 in libc, a read-only
+`prlimit64` query for `RLIMIT_STACK`. Continue with the held stack-limit
+reply and its caller output buffer. Entry into `true` and Linux exit
+remain open.
+[ADR 0205](../../docs/adr/0205-protect-the-launched-linux-images.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Loader%20Launch%20RELRO%20Log.md)
+
+## Previous Linux ELF checkpoint — libc RELRO applied
+
+The pinned `/usr/bin/true` interpreter has received 22 replies. It made
+four relocated libc pages read-only and kept both adjacent pages writable.
+Continue at request 23, `mprotect(0x40005000, 4096, PROT_READ)`. This
+page belongs to the original executable mapping. The supervisor retires
+the caller with that request pending, before the executable's entry point.
+[ADR 0204](../../docs/adr/0204-protect-the-relocated-libc-pages.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Loader%20Libc%20RELRO%20Log.md)
+
+## Previous Linux ELF checkpoint — libc protection request
+
+The interpreter handled the unavailable `rseq` service and requested
+`mprotect(0x100200000, 16384, PROT_READ)` with FS at `0x140001180`.
+Scenario 17 retains the pending request at sequence 22.
+[ADR 0203](../../docs/adr/0203-return-unavailable-for-the-loader-rseq-probe.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Loader%20Rseq%20Log.md)
+
+## Previous Linux ELF checkpoint — robust-list registration
+
+After `set_robust_list` returned zero, the interpreter issued syscall 334
+at `0x60014ff4`. Scenario 16 still stops at that pending request.
+[ADR 0202](../../docs/adr/0202-register-the-pinned-linux-loader-robust-list.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Loader%20Robust%20List%20Log.md)
+
+## Native conversation baseline for Linux ELF
+
+Use the original reader plus the fixed two-turn replay as the native
+baseline. Both QEMU engines matched on the ordinary kernel and the
+three-page replay also matched at the full 3 MiB resident limit.
+The stock Linux service returned the same 25 successful replies.
+Its HTTP errors have different bodies. Keep the transport check
+separate from exact application parity.
+
+The [previous loader checkpoint](#paused-linux-elf-checkpoint--task-id-registration)
+records the branch before native work resumed. The current Linux proof
+includes the frozen native comparison.
+[ADR 0201](../../docs/adr/0201-freeze-antimatter-conversation-comparisons.md) ·
+[Comparison log](../Development/2026-12-21%20Antimatter%20Comparison%20Baseline%20Log.md)
+
+## Native integration — Antimatter Next on the native ABI
 
 [ADR 0131](../../docs/adr/0131-prioritize-native-antimatter-next.md)
 selects Antimatter Next as the first native application milestone. Build the
@@ -28,6 +171,235 @@ Matrix after yielding, then submits the reply through the native console
 rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
+
+The shared Antimatter Next `setup:get` code runs against a task-scoped
+`setup.json` snapshot in the profile-55 guest. One admitted edition matches
+the Linux first-run and saved-state responses byte for byte. Empty and
+malformed snapshots return the application error, and either missing grant
+stops admission before execution. The full service and renderer still need
+native application startup, persistent state and platform bindings.
+[ADR 0217](../../docs/adr/0217-qualify-scoped-native-antimatter-setup-state.md) ·
+[Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Setup%20State%20Log.md)
+
+The renderer's `setup:complete` code runs in the profile-56 guest with a
+scoped durable setup object. It reproduces the Linux response and saved
+bytes for first-run and saved-pending state. A fresh guest recovers the
+same object from the disposable disk without taking another timestamp or
+changing the disk. Renderer hosting and persistent workspace operations
+remain integration work.
+[ADR 0219](../../docs/adr/0219-qualify-durable-native-antimatter-setup.md) ·
+[Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Setup%20Durable%20Log.md)
+
+The default-off renderer bridge now answers repeated `setup:get`
+queries in one negotiated session. An isolated relay connected the pinned
+Linux WebView to the Anomalous guest and verified both first-run and
+previously saved setup. The guest returns each correlated body after task
+retirement, and the setup disk stays intact. Guest WebView hosting and
+the remaining startup routes are open.
+[ADR 0221](../../docs/adr/0221-qualify-native-antimatter-renderer-sessions.md) ·
+[Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Renderer%20Session%20Log.md)
+
+The first version-2 image serves `appearance:get` and `setup:get` in
+one Anomalous guest session. The guest runs the profile-57 appearance
+handler with its own read-only snapshot and returns the default or saved
+settings byte for byte. Its 64 KiB edition limit excludes `desktop:get`.
+Native WebView hosting and writable appearance settings remain open.
+[ADR 0222](../../docs/adr/0222-qualify-native-antimatter-appearance-queries.md) ·
+[Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Appearance%20Log.md)
+
+The complete scoped `desktop:get` program runs on the host under
+profile 58 and matches the pinned Linux replies for default, saved and
+malformed state. Two larger requests exposed limits on execution
+steps and reply size.
+[ADR 0223](../../docs/adr/0223-qualify-host-antimatter-desktop-preferences.md) ·
+[Qualification log](../Development/2026-12-16%20Antimatter%20Desktop%20Preferences%20Log.md)
+
+The freestanding profile-58 libraries reproduce all 25 host outcomes in
+an isolated Linux process. The maximum edition, transfer pages and
+workspaces fit the 320-page guest arena.
+[ADR 0224](../../docs/adr/0224-qualify-freestanding-antimatter-desktop-preferences.md) ·
+[Qualification log](../Development/2026-12-16%20Freestanding%20Antimatter%20Desktop%20Log.md)
+
+The desktop image now serves `desktop:get`, `appearance:get` and
+`setup:get` in one Anomalous guest session. The original Linux WebView
+received all three replies with both default and saved settings on
+TCG and KVM. Only setup accesses the disk. Each preference query gets
+its own snapshot grant. Linux still hosts the UI and the other routes.
+[ADR 0225](../../docs/adr/0225-qualify-native-antimatter-desktop-queries.md) ·
+[Qualification log](../Development/2026-12-16%20Native%20Antimatter%20Desktop%20Log.md)
+
+The unmodified WebView now also displays projects from `sidebar:load`
+running on the host NIL runtime under profile 59. Six isolated launches
+combined this response with the three guest methods. Two valid Linux
+replies exceeded 512 bytes and the bounded runtime refused both.
+[ADR 0226](../../docs/adr/0226-qualify-host-antimatter-sidebar-loading.md) ·
+[Qualification log](../Development/2026-12-16%20Antimatter%20Sidebar%20Log.md)
+
+The freestanding sidebar program now fits the guest arena with 108,384
+bytes to spare. The original Linux WebView displayed a three-level
+project tree from a 512-byte reply and accepted project selection.
+This qualification used a separate Linux process for sidebar execution.
+[ADR 0227](../../docs/adr/0227-qualify-freestanding-antimatter-sidebar-loading.md) ·
+[Qualification log](../Development/2026-12-16%20Freestanding%20Antimatter%20Sidebar%20Log.md)
+
+The version-2 guest handles `sidebar:load` with its own read-only
+snapshot. The unmodified WebView received all four methods on TCG and
+KVM with both default and saved state. The guest returns no body for
+malformed documents, invalid trees or replies above 512 bytes. Linux
+still hosts the UI and the remaining application services. The timed
+WebView smoke exits after setup, so use a normal window to check sidebar
+delivery.
+[ADR 0228](../../docs/adr/0228-qualify-native-antimatter-sidebar-loading.md) ·
+[Qualification log](../Development/2026-12-16%20Native%20Antimatter%20Sidebar%20Log.md)
+
+The same four-method guest now accepts an explicit version-3 open.
+Desktop and sidebar replies can reach 2,048 bytes. The stock Linux
+WebView received the full payload on both emulators and displayed a
+five-project tree in a separate selection test. The guest rejected
+oversized responses without losing the session.
+[ADR 0229](../../docs/adr/0229-qualify-bounded-antimatter-renderer-replies.md) ·
+[Qualification log](../Development/2026-12-20%20Antimatter%20Renderer%20Replies%20Log.md)
+
+The stock WebView displayed a sample conversation loaded by the host
+NIL runtime under profile 60. The guest supplied setup, appearance,
+desktop and sidebar replies in the same window. The conversation
+reader has one scoped read and no save authority. Linux still hosts
+the window and saves to a temporary profile in the offline preview.
+[ADR 0187](../../docs/adr/0187-qualify-host-antimatter-conversation-loading.md) ·
+[Qualification log](../Development/2026-12-20%20Antimatter%20Conversation%20Loading%20Log.md)
+
+The freestanding conversation reader now fits the native arena with
+26,464 bytes free even when reserving the largest desktop package.
+The stock WebView switched between two pinned chats and restored a
+saved draft. This standalone check runs on Linux.
+[ADR 0188](../../docs/adr/0188-qualify-freestanding-antimatter-conversation-loading.md) ·
+[Qualification log](../Development/2026-12-20%20Freestanding%20Antimatter%20Conversation%20Loading%20Log.md)
+
+The five-method proof image serves setup, appearance, desktop,
+sidebar and conversation reads in one version-3 session. The unmodified
+Linux WebView displayed both pinned chats and a draft even when the
+Linux profile started without any chats. The guest reads one pinned
+snapshot. Linux still handles the window and temporary saves. Adding a
+second chat to a full reply grew the next response to 2,287 bytes.
+That boundary motivated the version-4 read and save checks.
+[ADR 0189](../../docs/adr/0189-qualify-native-antimatter-conversation-loading.md) ·
+[Qualification log](../Development/2026-12-20%20Native%20Antimatter%20Conversation%20Loading%20Log.md)
+
+In the version-4 proof, Anomalous also saves conversation changes.
+The stock WebView switched between two pinned chats. A fresh window,
+guest and temporary Linux profile recovered the last selection and
+its draft from the same private disk. Native Rust reconciles the
+update, then the profile-60 NIL reader checks the result before the
+controller commits it. The 3,072-byte reply budget leaves 3,051 bytes
+for state. The Linux window host, workspace access, inference and
+the full Matrix save handler remain outside the native proof.
+[ADR 0190](../../docs/adr/0190-qualify-native-antimatter-conversation-persistence.md) ·
+[Qualification log](../Development/2026-12-20%20Native%20Antimatter%20Conversation%20Persistence%20Log.md)
+
+Use version 5 as the conversation baseline for ELF. The guest executes
+Matrix reconciliation, validates the exact candidate with the NIL reader
+and presents a keyboard-navigable, read-only view. The preview encrypts
+the disk and leaves version-4 media alone. KVM and TCG matched on the
+four application exchanges, navigation frames and cold-reopened logical
+disk. The separate interactive test saved and reopened a local model
+reply. Linux still hosts the editable WebView, model and disposable
+workspace. Keep the full guest application milestone open.
+[ADR 0191](../../docs/adr/0191-qualify-the-native-antimatter-elf-baseline.md) ·
+[Reproduction and observations](../Development/2026-12-20%20Native%20Antimatter%20ELF%20Baseline%20Log.md)
+
+The optional version-5 draft editor now accepts keyboard input inside
+Anomalous. Use F2 to edit a selected chat, Enter to save and Esc to
+discard. The guest checks the resulting text through a separate NIL
+reader and recovers the saved revision on cold boot. The reader
+comparison still matches ADR 0191. The guest editor accepts a single
+line of printable US ASCII and cannot send messages.
+[ADR 0192](../../docs/adr/0192-edit-antimatter-drafts-from-the-guest-keyboard.md) ·
+[Editing log](../Development/2026-12-20%20Native%20Antimatter%20Draft%20Editing%20Log.md)
+
+Use `--chat` for local messages in existing chats. F2 opens the composer.
+Enter still saves a draft. Ctrl+Enter appends one user message, consumes
+only that draft and makes the posted chat active across boots. Both
+QEMU engines recovered the resulting conversations on a cold boot.
+No model is connected to this guest action.
+[ADR 0193](../../docs/adr/0193-post-local-antimatter-messages.md) ·
+[Local messages log](../Development/2026-12-21%20Native%20Antimatter%20Local%20Messages%20Log.md)
+
+Use `--inference` with the pinned local runtime and model for assistant
+replies. Ctrl+Enter commits the user message before the Linux host runs
+Qwen3-0.6B. The guest accepts one correlated text response and verifies
+a second Matrix update. A two-turn exchange survived encrypted cold
+boot and loaded unchanged in Linux Antimatter Next. A production
+guest model service, the full WebView and workspace are still open.
+[ADR 0194](../../docs/adr/0194-correlate-local-model-replies-with-native-posts.md) ·
+[Local inference log](../Development/2026-12-21%20Native%20Antimatter%20Local%20Inference%20Log.md)
+
+Use `--stream` with the same runtime, model and encrypted profile to see
+live assistant text. Esc stops a pending reply. The guest discards the
+preview and keeps the user post. The Linux launcher now reuses one
+private Qwen3 worker for successful turns. The guest's completed
+transcript matches the whole-answer and Linux comparison runs.
+[ADR 0195](../../docs/adr/0195-stream-native-assistant-previews.md) ·
+[Streaming log](../Development/2026-12-21%20Native%20Antimatter%20Streaming%20Log.md)
+
+Use `--session` to create a chat with Ctrl+N and rename it with F3.
+The guest keeps drafts and message history across multiple turns in
+one QEMU window. A profile created by the earlier inference preview
+reached revision 16 after creation, rename, streaming, cancellation
+and a follow-up. The stock Linux renderer retained all four chats
+through two automatic saves when each had messages or draft text. It
+removed an unpinned empty chat in a separate comparison.
+[ADR 0196](../../docs/adr/0196-renew-native-antimatter-sessions.md) ·
+[Session log](../Development/2026-12-21%20Native%20Antimatter%20Sessions%20Log.md)
+
+Use `--history` for 25 independent pages on the same encrypted disk.
+F7 and F8 switch pages while idle. Page 1 keeps the old conversations
+and opens first. After saving on another page, keep using this mode.
+The guest saved and reopened 26,467 bytes across three pages. A
+separate read-only test loaded 25 full documents totaling 409,075 bytes.
+The Linux renderer matched two independent documents through load and
+autosave. Each document still has to fit within one page.
+[ADR 0197](../../docs/adr/0197-page-native-antimatter-history.md) ·
+[History log](../Development/2026-12-21%20Native%20Antimatter%20History%20Log.md)
+
+Use `--threads` to continue a local chat across those pages. F9 carries
+recent messages and a saved draft to a fresh higher page. Older segments
+stay readable with F7 and F8. A guest conversation exceeded the single
+document limit and reopened across three pages on both KVM and TCG.
+A fresh Qwen3 worker answered a follow-up from the carried context
+after a cold start. Model execution remains on Linux.
+[ADR 0198](../../docs/adr/0198-continue-native-antimatter-threads.md) ·
+[Continuation log](../Development/2026-12-21%20Native%20Antimatter%20Continuation%20Log.md)
+
+Threshold streams kernel files up to 4 MiB through one 32 KiB BIOS
+buffer. The original Antimatter kernel used 852 KiB with BSS and had
+172 KiB of space left in its first supervisor page table.
+[ADR 0199](../../docs/adr/0199-stream-threshold-kernel.md) ·
+[Boot log](../Development/2026-12-21%20Threshold%20Kernel%20Streaming%20Log.md)
+
+Native manifest kernels can now occupy 3 MiB with BSS. The first
+application page stays at 4 MiB. Antimatter uses 392 KiB on disk and
+860 KiB with BSS, leaving 2,212 KiB for growth. Both KVM and TCG ran
+the full-size test image through Matrix save, cold reopen and a
+conversation follow-up. The ordinary image still uses ten table
+frames. Crossing the first supervisor table adds one more frame
+within the existing lease.
+[ADR 0200](../../docs/adr/0200-expand-native-kernel-residency.md) ·
+[Residency log](../Development/2026-12-21%20Native%20Kernel%20Residency%20Log.md)
+
+The default-off native interpreter runs admitted profile-1 console and
+arithmetic editions in the guest. It verifies exact output and both
+zero and nonzero NIL results, checks fuel and ceiling failures, and
+restores task and allocator state. Antimatter Next remains the target
+for qualifying the application's required language and native services.
+[ADR 0215](../../docs/adr/0215-run-an-admitted-nil-edition-in-a-native-task.md) ·
+[Qualification log](../Development/2026-12-15%20Native%20NIL%20Execution%20Log.md)
+
+Host profile 53 matches all 45 raw Matrix execution invocations
+across 38 roots. It finishes the host execution corpus with
+`file-time.matrix` and an explicit single-file provider. All 45
+unchanged editions require authored entry intent for packaged admission.
+[ADR 0214](../../docs/adr/0214-qualify-bounded-nil-file-time.md) ·
+[Qualification log](../Development/2026-12-15%20NIL%20Bundled%20File%20Time%20Log.md)
 
 Host profile 52 runs unchanged `entropy.matrix` using a bounded host
 entropy provider and verified SDK Result wrappers. Raw Matrix
@@ -255,7 +627,7 @@ See the [Choice Record Fields Log](../Development/2026-12-02%20Choice%20Record%2
 
 ## Paused Linux ELF checkpoint — task ID registration
 
-Resume the Linux backend from `codex/linux-loader-tid-reply` at
+The Linux backend checkpoint on `codex/linux-loader-tid-reply` is
 `92599dcdf9720e95fe0031102ce71abbc8e5275c`. The pinned
 `/usr/bin/true` interpreter has received 19 replies. Request 20 is
 x86-64 syscall 273, `set_robust_list(0x140001460, 24)`, at

@@ -11,14 +11,14 @@ use std::process::{Command, Stdio};
 use anomalous_elf_adapter::linux_image::{self, byte_range, elf_type, image_role, load_plan};
 use anomalous_elf_adapter::linux_startup;
 
-const inspection_limits: linux_image::limits = linux_image::limits {
+pub(super) const inspection_limits: linux_image::limits = linux_image::limits {
     image_bytes: 512 * 1024 * 1024,
     program_headers: 128,
     load_segments: 32,
     mapped_pages: 131072,
 };
-const program_bias: u64 = 0x4000_0000;
-const interpreter_bias: u64 = 0x6000_0000;
+pub(super) const program_bias: u64 = 0x4000_0000;
+pub(super) const interpreter_bias: u64 = 0x6000_0000;
 const stack_base: u64 = 0x7fff_0000_0000;
 const stack_bytes: usize = 64 * 1024;
 
@@ -79,46 +79,17 @@ pub fn inspect_process(arguments: Vec<OsString>) -> Result<(), String> {
             image_role::executable,
         )
         .map_err(|error| format!("interpreter layout rejected: {error:?}"))?;
-    validate_pair(main, loader)?;
-    let entry = main.entry().ok_or("program has no entry")?;
-    let initial_rip = loader.entry().ok_or("interpreter has no entry")?;
-    let stack_range = linux_startup::stack_range {
-        base: stack_base,
-        end: stack_base + stack_bytes as u64,
-    };
-    let argv = [program_path.as_os_str().as_encoded_bytes()];
-    let context = linux_startup::startup_context {
-        image: linux_startup::image_facts {
-            program_headers: main
-                .phdr_address()
-                .ok_or("program headers are not loaded; cannot emit AT_PHDR")?,
-            program_header_entry_size: linux_image::program_header_size,
-            program_header_count: main
-                .program_header_count()
-                .try_into()
-                .map_err(|_| "too many program headers")?,
-            entry,
-            interpreter_base: Some(loader.load_bias()),
-            page_size: linux_image::page_size,
-        },
-        stack: stack_range,
-        argv: &argv,
-        envp: &[],
-        auxiliary: &[],
+    let (stack, startup) = review_stack(
+        main,
+        loader,
+        &[],
         random,
-        execfn: argv[0],
-    };
-    let mut stack = vec![0; stack_bytes];
-    let layout = linux_startup::build(&context, &mut stack)
-        .map_err(|error| format!("initial stack rejected: {error:?}"))?;
+        program_path.as_os_str().as_encoded_bytes(),
+    )?;
     let report = format!(
-        "{{\"scope\":\"host-only-inert-linux-process-plan\",\"executed\":false,\"admitted\":false,\"profile\":\"explicit-layout-empty-env-core-auxv\",\"program\":{},\"interpreter\":{},\"initial_rip\":{initial_rip},\"initial_rdx\":0,\"initial_rsp\":{},\"stack\":{{\"base\":{stack_base},\"end\":{},\"bytes\":{stack_bytes},\"sha256\":{}}},\"argv_hex\":[{}],\"envp_hex\":[],\"requirements\":[\"interpreter identity and namespace policy\",\"owned image mapping and executable interval set\",\"CPU and GNU property policy\",\"TLS and Linux syscall environment\",\"dynamic linker and library execution\",\"truthful additional auxv identity and capability facts\"],\"random_source\":\"caller-supplied; entropy quality not attested\"}}\n",
+        "{{\"scope\":\"host-only-inert-linux-process-plan\",\"executed\":false,\"admitted\":false,\"profile\":\"explicit-layout-empty-env-core-auxv\",\"program\":{},\"interpreter\":{},{startup},\"requirements\":[\"interpreter identity and namespace policy\",\"owned image mapping and executable interval set\",\"CPU and GNU property policy\",\"TLS and Linux syscall environment\",\"dynamic linker and library execution\",\"truthful additional auxv identity and capability facts\"],\"random_source\":\"caller-supplied; entropy quality not attested\"}}\n",
         image_report(program_path, main)?,
         image_report(interpreter_path, loader)?,
-        layout.stack_pointer,
-        stack_range.end,
-        quoted(&sha256(&stack)?),
-        quoted(&hex(argv[0])),
     );
     // All semantic validation and hashing precedes publication. create_dir refuses
     // an existing destination (including a symlink), preserving earlier evidence.
@@ -130,7 +101,70 @@ pub fn inspect_process(arguments: Vec<OsString>) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_pair(main: load_plan<'_>, loader: load_plan<'_>) -> Result<(), String> {
+/// Share the inert core auxv and range checks across Linux and Android. The
+/// caller supplies the guest filename and every planned library explicitly.
+pub(super) fn review_stack<'a>(
+    main: load_plan<'a>,
+    loader: load_plan<'a>,
+    libraries: &[load_plan<'a>],
+    random: &[u8; 16],
+    execfn: &[u8],
+) -> Result<(Vec<u8>, String), String> {
+    validate_pair(main, loader, libraries)?;
+    let initial_rip = loader.entry().ok_or("interpreter has no entry")?;
+    let stack_range = linux_startup::stack_range {
+        base: stack_base,
+        end: stack_base + stack_bytes as u64,
+    };
+    let argv = [execfn];
+    let context = linux_startup::startup_context {
+        image: startup_image_facts(main, loader)?,
+        stack: stack_range,
+        argv: &argv,
+        envp: &[],
+        auxiliary: &[],
+        random,
+        execfn: argv[0],
+    };
+    let mut stack = vec![0; stack_bytes];
+    let layout = linux_startup::build(&context, &mut stack)
+        .map_err(|error| format!("initial stack rejected: {error:?}"))?;
+    let startup = format!(
+        "\"initial_rip\":{initial_rip},\"initial_rdx\":0,\"initial_rsp\":{},\"stack\":{{\"base\":{stack_base},\"end\":{},\"bytes\":{stack_bytes},\"sha256\":{}}},\"argv_hex\":[{}],\"envp_hex\":[]",
+        layout.stack_pointer,
+        stack_range.end,
+        quoted(&sha256(&stack)?),
+        quoted(&hex(argv[0])),
+    );
+    Ok((stack, startup))
+}
+
+/// Both the inspection report and the runnable loader must advertise the
+/// program header table actually present in the main image.
+pub(super) fn startup_image_facts(
+    main: load_plan<'_>,
+    loader: load_plan<'_>,
+) -> Result<linux_startup::image_facts, String> {
+    Ok(linux_startup::image_facts {
+        program_headers: main
+            .phdr_address()
+            .ok_or("program headers are not loaded; cannot emit AT_PHDR")?,
+        program_header_entry_size: linux_image::program_header_size,
+        program_header_count: main
+            .program_header_count()
+            .try_into()
+            .map_err(|_| "too many program headers")?,
+        entry: main.entry().ok_or("program has no entry")?,
+        interpreter_base: Some(loader.load_bias()),
+        page_size: linux_image::page_size,
+    })
+}
+
+fn validate_pair<'a>(
+    main: load_plan<'a>,
+    loader: load_plan<'a>,
+    libraries: &[load_plan<'a>],
+) -> Result<(), String> {
     if main.interp().is_none() || main.dynamic().is_none() {
         return Err(
             "process review profile requires a dynamically linked program with PT_INTERP".into(),
@@ -140,7 +174,7 @@ fn validate_pair(main: load_plan<'_>, loader: load_plan<'_>) -> Result<(), Strin
         return Err("interpreter must have PT_DYNAMIC and no nested PT_INTERP".into());
     }
     let mut ranges = Vec::new();
-    for plan in [main, loader] {
+    for plan in [main, loader].iter().chain(libraries) {
         ranges.extend(
             plan.loads()
                 .map(|segment| (segment.mapped().start(), segment.mapped().end())),
@@ -160,14 +194,14 @@ fn disjoint(ranges: &[(u64, u64)]) -> Result<(), String> {
         }
         for &(other_start, other_end) in &ranges[..index] {
             if other_start != other_end && start < other_end && other_start < end {
-                return Err("program, interpreter, and stack mappings overlap".into());
+                return Err("image or stack mappings overlap".into());
             }
         }
     }
     Ok(())
 }
 
-fn publish(output: &Path, report: &[u8], stack: &[u8]) -> Result<(), String> {
+pub(super) fn publish(output: &Path, report: &[u8], stack: &[u8]) -> Result<(), String> {
     fs::create_dir(output).map_err(|error| {
         format!(
             "create new evidence directory {}: {error}",
@@ -186,7 +220,7 @@ fn publish(output: &Path, report: &[u8], stack: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn image_report(path: &Path, plan: load_plan<'_>) -> Result<String, String> {
+pub(super) fn image_report(path: &Path, plan: load_plan<'_>) -> Result<String, String> {
     let loads = plan.loads().map(|segment| format!(
         "{{\"flags\":{},\"file\":{},\"memory\":{},\"initialized\":{},\"zero_tail\":{},\"mapped\":{},\"copy_file\":{},\"copy_destination\":{},\"zero_fill\":{}}}",
         segment.flags(), range_json(segment.file()), range_json(segment.memory()), range_json(segment.initialized()),
@@ -244,7 +278,7 @@ fn parse_bias(value: &OsString) -> Result<u64, String> {
     })
 }
 
-fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+pub(super) fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let file = File::open(path).map_err(|error| format!("open {}: {error}", path.display()))?;
     let metadata = file
         .metadata()
@@ -304,7 +338,7 @@ fn hex(bytes: &[u8]) -> String {
     output
 }
 
-fn quoted(value: &str) -> String {
+pub(super) fn quoted(value: &str) -> String {
     let mut output = String::from("\"");
     for character in value.chars() {
         match character {
@@ -323,6 +357,50 @@ fn quoted(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_uses_the_main_program_header_table_including_non_load_entries() {
+        // Each image has a single RX LOAD followed by PT_NULL entries. Use
+        // different table sizes to catch a loader count or a stale constant.
+        fn image(count: u16) -> [u8; 4096] {
+            let mut bytes = [0u8; 4096];
+            bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+            for (offset, value) in [(16, 3), (18, 62), (52, 64), (54, 56), (56, count)] {
+                bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+            }
+            for (offset, value) in [(20, 1u32), (64, 1), (68, 5)] {
+                bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            for (offset, value) in [
+                (24, 2048u64),
+                (32, 64),
+                (96, 4096),
+                (104, 4096),
+                (112, 4096),
+            ] {
+                bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+            }
+            bytes
+        }
+        fn plan(bytes: &[u8], bias: u64) -> load_plan<'_> {
+            linux_image::image::parse(bytes, inspection_limits)
+                .unwrap()
+                .plan(bias, image_role::executable)
+                .unwrap()
+        }
+        let loader = image(7);
+        for count in [2, 13, 15] {
+            let main = image(count);
+            let facts =
+                startup_image_facts(plan(&main, program_bias), plan(&loader, interpreter_bias))
+                    .unwrap();
+            assert_eq!(facts.program_header_count, count);
+            assert_eq!(facts.program_headers, program_bias + 64);
+            assert_eq!(facts.program_header_entry_size, 56);
+            assert_eq!(facts.entry, program_bias + 2048);
+            assert_eq!(facts.interpreter_base, Some(interpreter_bias));
+        }
+    }
 
     #[test]
     fn process_ranges_reject_cross_image_aliases_and_allow_adjacent_or_empty_ranges() {

@@ -26,6 +26,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
         && !features.contains(&"native_relaunch_test")
         && !features.contains(&"elf_relaunch_test")
+        && !linux_loader_entry_smoke::requested(features)
         && !features.iter().any(|value| {
             matches!(
                 *value,
@@ -33,7 +34,6 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "veil_application_test"
                     | "shared_veil_test"
                     | "linux_tls_test"
-                    | "linux_loader_entry_test"
                     | "source_mapping_execute_test"
                     | "source_mapping_write_test"
                     | "source_mapping_zero_test"
@@ -55,6 +55,17 @@ pub(super) fn selected(features: &[&str]) -> bool {
                             | "native_runtime_test"
                             | "native_program_test"
                             | "native_manifest_test"
+                            | native_execution_smoke::feature
+                            | native_setup_smoke::feature
+                            | native_setup_state_smoke::feature
+                            | native_setup_completion_smoke::feature
+                            | native_setup_bridge_smoke::feature
+                            | native_setup_bridge_smoke::preferences::feature
+                            | native_setup_bridge_smoke::desktop::feature
+                            | native_setup_bridge_smoke::sidebar::feature
+                            | native_setup_bridge_smoke::conversation::feature
+                            | native_setup_bridge_smoke::baseline::feature
+                            | native_setup_bridge_smoke::persistence::feature
                     )
                 })
                 .chain(core::iter::once(native_application_smoke::feature))

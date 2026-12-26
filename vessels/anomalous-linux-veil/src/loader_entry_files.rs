@@ -12,12 +12,57 @@ use anomalous_veil_protocol::file_service::{
     immutable_file_source, namespace, namespace_entry, publication, publication_result,
     source_error,
 };
+use anomalous_veil_protocol::readonly_stage::{
+    caller_executable_readonly_stage_operation, caller_interpreter_readonly_stage_operation,
+    caller_readonly_stage_operation,
+};
+use anomalous_veil_protocol::robust_list_stage::caller_robust_list_stage_operation;
 use anomalous_veil_protocol::{caller_fs_stage_operation, stage_operation};
+#[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
+use anomalous_veil_protocol::{
+    caller_monotonic_operation, loader_clock_policy, loader_getrandom_policy,
+};
 use anomalous_veil_protocol::{
     linux_tls_policy, loader_anonymous_policy, loader_execute_policy, loader_mapping_policy,
-    loader_readonly_policy, loader_tid_policy, loader_writable_policy, loader_zero_policy,
-    source_mapping, source_mapping_execute, source_mapping_lifetime, source_mapping_write,
-    source_mapping_zero,
+    loader_readonly_policy, loader_relro_policy, loader_robust_list_policy, loader_rseq_policy,
+    loader_tid_policy, loader_writable_policy, loader_zero_policy, source_mapping,
+    source_mapping_execute, source_mapping_lifetime, source_mapping_write, source_mapping_zero,
+};
+#[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+use anomalous_veil_protocol::{
+    loader_cat_policy::{self, input_file},
+    loader_clock_policy::cat_monotonic_destination as monotonic_destination,
+    loader_exit_policy::cat_exit_group as exit_group,
+    loader_policy::{
+        cat_break_query as break_query, refuse_cat_break_growth as refuse_break_growth,
+    },
+    loader_prlimit_policy::stack_limit,
+    loader_relro_policy::protect_cat_executable as protect_executable,
+    loader_stdout_policy::cat_stdout_stat as stdout_stat,
+};
+#[cfg(feature = "loader-echo")]
+use anomalous_veil_protocol::{
+    loader_clock_policy::monotonic_destination,
+    loader_exit_policy::echo_exit_group as exit_group,
+    loader_policy::{
+        echo_break_query as break_query, refuse_echo_break_growth as refuse_break_growth,
+    },
+    loader_prlimit_policy::echo_stack_limit as stack_limit,
+    loader_relro_policy::protect_echo_executable as protect_executable,
+    loader_stdout_policy::{self, stdout_stat},
+};
+#[cfg(not(any(feature = "loader-echo", feature = "loader-cat")))]
+use anomalous_veil_protocol::{
+    loader_exit_policy::exit_group, loader_prlimit_policy::stack_limit,
+    loader_relro_policy::protect_executable,
+};
+
+// The cat launch opens exactly one library. Standard streams are
+// independent of this file service, including the regular file on fd 0.
+const library_slots: usize = if cfg!(all(feature = "loader-cat", not(feature = "loader-echo"))) {
+    1
+} else {
+    2
 };
 
 const context_operation: u64 = 24;
@@ -62,26 +107,22 @@ struct caller_context {
 
 impl caller_context {
     fn query(sequence: u64) -> Self {
-        let mut bytes = [0; context_size];
-        let reply = call(
+        // The native packet is exactly ten little-endian words. Receive it
+        // in the final storage so no second 80-byte buffer is needed.
+        let mut words = [0u64; context_size / 8];
+        expect_native_reply(
             context_operation,
             [
                 sequence,
-                bytes.as_mut_ptr() as u64,
+                words.as_mut_ptr() as u64,
                 context_size as u64,
                 0,
                 0,
                 0,
             ],
+            (0, sequence, context_size as u64),
         );
-        assert_eq!(
-            (reply.status, reply.value, reply.auxiliary),
-            (0, sequence, context_size as u64)
-        );
-        let mut words = [0; 10];
-        for (word, bytes) in words.iter_mut().zip(bytes.chunks_exact(8)) {
-            *word = u64::from_le_bytes(bytes.try_into().unwrap());
-        }
+        let words = words.map(u64::from_le);
         assert_eq!(words[0].to_le_bytes(), *b"ANFCTX01");
         assert_eq!(words[1], sequence);
         assert!(words[2..9].iter().all(|word| *word != 0));
@@ -168,7 +209,7 @@ fn write_report(words: [u64; 10]) {
 }
 
 fn report(
-    service: &file_service<'_, 2, native_source>,
+    service: &file_service<'_, library_slots, native_source>,
     owner: client_identity,
     handle: Option<descriptor_handle>,
     mode: u64,
@@ -254,30 +295,60 @@ fn capture_path(
     Err(read_error::unsupported)
 }
 
-fn stage_probes(sequence: u64, destination: u64, source: u64, length: u64) {
-    for (arguments, expected) in [
-        ([0, 3, destination, length, source, 0], 4),
-        ([sequence - 1, 3, destination, length, source, 0], 4),
-        ([sequence, 0, destination, length, source, 0], 4),
-        ([sequence, 3, destination, 0, source, 0], 4),
-        ([sequence, 3, destination, 4097, source, 0], 4),
-        ([sequence, 3, destination, length, source, 1], 4),
-        ([sequence, 3, destination, length, u64::MAX, 0], 3),
-        ([sequence, 3, u64::MAX, length, source, 0], 3),
-    ] {
-        expect_native_reply(stage_operation, arguments, (expected, 0, 0));
+// Change exactly one field per refusal and keep the valid call intact.
+#[inline(never)]
+fn gate_refusals(operation: u64, valid: [u64; 6], probes: &[(usize, u64, native_status)]) {
+    for &(field, value, status) in probes {
+        let mut arguments = valid;
+        arguments[field] = value;
+        expect_native_reply(operation, arguments, (status as u64, 0, 0));
     }
 }
 
+fn stage_probes(arguments: [u64; 6]) {
+    gate_refusals(
+        stage_operation,
+        arguments,
+        &[
+            (0, 0, native_status::invalid),
+            (0, arguments[0] - 1, native_status::invalid),
+            (1, 0, native_status::invalid),
+            (3, 0, native_status::invalid),
+            (3, 4097, native_status::invalid),
+            (5, 1, native_status::invalid),
+            (4, u64::MAX, native_status::bad_copy),
+            (2, u64::MAX, native_status::bad_copy),
+        ],
+    );
+}
+
 fn completion_probes(sequence: u64, result: u64) {
-    for arguments in [
-        [sequence - 1, result, 0, sequence, 0, 0],
-        [sequence, result, 0, 0, 0, 0],
-        [sequence, result, 0, sequence, 1, 0],
-        [sequence, result, 2, sequence, 0, 0],
-    ] {
-        expect_native_reply(complete_operation, arguments, (4, 0, 0));
+    gate_refusals(
+        complete_operation,
+        [sequence, result, 0, sequence, 0, 0],
+        &[
+            (0, sequence - 1, native_status::invalid),
+            (3, 0, native_status::invalid),
+            (4, 1, native_status::invalid),
+            (2, 2, native_status::invalid),
+        ],
+    );
+}
+
+// Every delivery has its own journal. Qualify its rejected stages and
+// completions independently, including the query after descriptor close.
+#[inline(never)]
+fn stage_copyout(sequence: u64, destination: u64, bytes: &[u8], result: u64) -> bool {
+    let source = bytes.as_ptr() as u64;
+    let length = bytes.len() as u64;
+    let arguments = [sequence, 3, destination, length, source, 0];
+    stage_probes(arguments);
+    let staged = call(stage_operation, arguments);
+    if (staged.status, staged.value, staged.auxiliary) != (0, sequence, length) {
+        return false;
     }
+    completion_probes(sequence, result);
+    true
 }
 
 fn metadata_admission_probes(sequence: u64, source: u64) {
@@ -315,30 +386,9 @@ impl file_delivery<'_> {
             }
             return reply;
         }
-        // Every delivery has its own journal, even when the syscall class
-        // repeats. Qualify its rejected stages and completions independently.
-        stage_probes(
-            self.sequence,
-            self.destination,
-            bytes.as_ptr() as u64,
-            bytes.len() as u64,
-        );
-        let staged = call(
-            stage_operation,
-            [
-                self.sequence,
-                3,
-                self.destination,
-                bytes.len() as u64,
-                bytes.as_ptr() as u64,
-                0,
-            ],
-        );
-        if (staged.status, staged.value, staged.auxiliary) != (0, self.sequence, bytes.len() as u64)
-        {
+        if !stage_copyout(self.sequence, self.destination, bytes, self.result) {
             return publication_result::unknown;
         }
-        completion_probes(self.sequence, self.result);
         if self.stage_fault {
             expected_fault(*self.before);
         }
@@ -366,17 +416,13 @@ fn encode_stat(metadata: file_metadata, bytes: &mut [u8]) -> bool {
     // timestamps, padding and reserved words. This is userspace proof policy,
     // not host metadata, a credential mapping or physical storage accounting.
     bytes.fill(0);
-    for (offset, value) in [
-        (0, 1u64),                                  // logical library volume
-        (8, metadata.object()),                     // retained immutable file identity
-        (16, 1),                                    // exactly one configured name
-        (48, metadata.byte_length()),               // representable signed Linux size
-        (56, 4096),                                 // preferred I/O size policy
-        (64, metadata.byte_length().div_ceil(512)), // nonsparse logical blocks
-    ] {
-        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    bytes[0..8].copy_from_slice(&1u64.to_le_bytes()); // logical library volume
+    bytes[8..16].copy_from_slice(&metadata.object().to_le_bytes());
+    bytes[16..24].copy_from_slice(&1u64.to_le_bytes()); // one configured name
     bytes[24..28].copy_from_slice(&0o100444u32.to_le_bytes());
+    bytes[48..56].copy_from_slice(&metadata.byte_length().to_le_bytes());
+    bytes[56..64].copy_from_slice(&4096u64.to_le_bytes()); // preferred I/O size
+    bytes[64..72].copy_from_slice(&metadata.byte_length().div_ceil(512).to_le_bytes());
     // uid/gid/rdev are the namespace's synthetic zero values. Linux stat has
     // no version field; the service still retains and publishes that identity.
     true
@@ -384,32 +430,28 @@ fn encode_stat(metadata: file_metadata, bytes: &mut [u8]) -> bool {
 
 fn mapping_preparation_probes(request: source_mapping::source_mapping_request) {
     let arguments = request.arguments();
-    for (index, value, status) in [
-        (0, request.sequence() - 1, native_status::invalid),
-        (1, request.grant() ^ 1, native_status::denied),
-        (5, request.permissions() | 2, native_status::invalid),
-        (2, request.base() + 1, native_status::invalid),
-        (3, u64::MAX, native_status::invalid),
-        (
-            3,
-            source_mapping::page_limit * source_mapping::page_size + 1,
-            native_status::invalid,
-        ),
-        (
-            4,
-            request.populated_byte_length() ^ 1,
-            native_status::invalid,
-        ),
-        (2, 0x6000_0000, native_status::invalid),
-    ] {
-        let mut invalid = arguments;
-        invalid[index] = value;
-        expect_native_reply(
-            source_mapping::source_mapping_operation,
-            invalid,
-            (status as u64, 0, 0),
-        );
-    }
+    gate_refusals(
+        source_mapping::source_mapping_operation,
+        arguments,
+        &[
+            (0, request.sequence() - 1, native_status::invalid),
+            (1, request.grant() ^ 1, native_status::denied),
+            (5, request.permissions() | 2, native_status::invalid),
+            (2, request.base() + 1, native_status::invalid),
+            (3, u64::MAX, native_status::invalid),
+            (
+                3,
+                source_mapping::page_limit * source_mapping::page_size + 1,
+                native_status::invalid,
+            ),
+            (
+                4,
+                request.populated_byte_length() ^ 1,
+                native_status::invalid,
+            ),
+            (2, 0x6000_0000, native_status::invalid),
+        ],
+    );
     expect_native_reply(
         source_mapping::source_mapping_operation,
         arguments,
@@ -430,7 +472,7 @@ fn mapping_preparation_probes(request: source_mapping::source_mapping_request) {
 }
 
 #[inline(never)]
-fn expect_native_reply(operation: u64, arguments: [u64; 6], expected: (u64, u64, u64)) {
+pub(super) fn expect_native_reply(operation: u64, arguments: [u64; 6], expected: (u64, u64, u64)) {
     let reply = call(operation, arguments);
     assert_eq!((reply.status, reply.value, reply.auxiliary), expected);
 }
@@ -568,16 +610,14 @@ fn readonly_completion_probes(sequence: u64, creation: u64, execute: u64, result
     // keeps the ordinary completion's reserved words clear.
     mapping_completion_refusal(creation, result);
     mapping_completion_refusal(execute, result);
-    for arguments in [
-        [sequence, result, 0, sequence, 0, 0],
-        [sequence, result, 0, 0, 1, 0],
-    ] {
-        expect_native_reply(
-            complete_operation,
-            arguments,
-            (native_status::invalid as u64, 0, 0),
-        );
-    }
+    gate_refusals(
+        complete_operation,
+        [sequence, result, 0, 0, 0, 0],
+        &[
+            (3, sequence, native_status::invalid),
+            (4, 1, native_status::invalid),
+        ],
+    );
 }
 
 fn mapping_call(
@@ -638,7 +678,7 @@ struct mapping_boundary {
 }
 
 struct mapping_file<'a, 'source> {
-    service: &'a file_service<'source, 2, native_source>,
+    service: &'a file_service<'source, library_slots, native_source>,
     owner: client_identity,
     handle: descriptor_handle,
     snapshot: file_snapshot<'source, native_source>,
@@ -684,37 +724,26 @@ fn stage_mapping(mapping: &staged_mapping, sequence: u64) {
     let length = source_mapping_write::write_byte_count as u64;
     let arguments = [sequence, address, length, 0, 0, 0];
     let words = &mapping.words;
+    // Each probe changes one gate word, except the zero mapping's
+    // reserved packet word. Start each from the exact admitted arguments.
     let mut malformed = *words;
-    let mut malformed_arguments = arguments;
-    if mapping.operation == source_mapping_zero::source_mapping_zero_operation {
-        malformed[9] = 1;
-    } else {
-        malformed_arguments[3] = 1;
-    }
-    for (packet, arguments, status) in [
-        (
-            words,
-            [sequence - 1, address, length, 0, 0, 0],
-            native_status::invalid,
-        ),
-        (
-            words,
-            [sequence, address, length - 1, 0, 0, 0],
-            native_status::invalid,
-        ),
-        (&malformed, malformed_arguments, native_status::invalid),
-        (
-            words,
-            [sequence, 0x802000, length, 0, 0, 0],
-            native_status::bad_copy,
-        ),
-        (
-            words,
-            [sequence, source_boundary_witness, length, 0, 0, 0],
-            native_status::bad_copy,
-        ),
+    let (packet, reserved) =
+        if mapping.operation == source_mapping_zero::source_mapping_zero_operation {
+            malformed[9] = 1;
+            (&malformed, 0)
+        } else {
+            (words, 1)
+        };
+    for (packet, field, value, status) in [
+        (words, 0, sequence - 1, native_status::invalid),
+        (words, 2, length - 1, native_status::invalid),
+        (packet, 3, reserved, native_status::invalid),
+        (words, 1, 0x802000, native_status::bad_copy),
+        (words, 1, source_boundary_witness, native_status::bad_copy),
     ] {
-        let reply = mapping_call(mapping.operation, packet, arguments);
+        let mut probe = arguments;
+        probe[field] = value;
+        let reply = mapping_call(mapping.operation, packet, probe);
         assert_eq!(
             (reply.status, reply.value, reply.auxiliary),
             (status as u64, 0, 0)
@@ -775,14 +804,15 @@ fn complete_staged_mapping(
 }
 
 #[inline(never)]
-fn acknowledge_mapping_reply(
+fn acknowledge_closed_reply(
     sequence: u64,
     result: u64,
     token: u64,
+    length: u64,
     context: &caller_context,
 ) -> (invocation, caller_context) {
     assert!(caller_context::query(sequence) == *context);
-    commit_scalar_reply(sequence, result, token);
+    assert!(complete(sequence, result, token, length) == publication_result::committed);
     next_mapping_invocation(sequence, context)
 }
 
@@ -811,7 +841,7 @@ fn complete_anonymous_mapping(
         (native_status::invalid as u64, 0, 0),
     );
     mapping_completion_refusal(sequence, base + source_mapping::page_size);
-    acknowledge_mapping_reply(sequence, base, 0, context)
+    acknowledge_closed_reply(sequence, base, 0, 0, context)
 }
 
 #[inline(never)]
@@ -837,40 +867,207 @@ fn complete_address_stage(
     stage_address_probe(operation, sequence, address, (0, sequence, 0));
     stage_address_probe(operation, sequence, address, invalid);
     mapping_completion_refusal(sequence, result);
-    acknowledge_mapping_reply(sequence, result, sequence, context)
+    acknowledge_closed_reply(sequence, result, sequence, 0, context)
+}
+
+#[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
+#[inline(never)]
+fn read_monotonic(sequence: u64) -> [u8; 16] {
+    let invalid = (native_status::invalid as u64, 0, 0);
+    let arguments = [sequence, 0, 0, 0, 0, 0];
+    expect_native_reply(
+        caller_monotonic_operation,
+        [sequence - 1, 0, 0, 0, 0, 0],
+        invalid,
+    );
+    expect_native_reply(
+        caller_monotonic_operation,
+        [sequence, 1, 0, 0, 0, 0],
+        invalid,
+    );
+    let sample = call(caller_monotonic_operation, arguments);
+    let bytes =
+        loader_clock_policy::timespec(sequence, sample.status, sample.value, sample.auxiliary)
+            .unwrap();
+    expect_native_reply(caller_monotonic_operation, arguments, invalid);
+    bytes
 }
 
 #[inline(never)]
-fn complete_initial_fs(
+fn complete_stack_output(
+    sequence: u64,
+    context: &caller_context,
+    destination: u64,
+    bytes: &[u8],
+) -> (invocation, caller_context) {
+    mapping_completion_refusal(sequence, 0);
+    assert!(stage_copyout(sequence, destination, bytes, 0));
+    acknowledge_closed_reply(sequence, 0, sequence, bytes.len() as u64, context)
+}
+
+#[inline(never)]
+fn complete_after_close(
     current: invocation,
     context: &caller_context,
+    _policy: startup_policy,
+    _mode: u64,
 ) -> (invocation, caller_context) {
+    #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+    let input = if _mode == last_scenario {
+        input_file::short
+    } else {
+        input_file::binary
+    };
     let sequence = current.sequence();
-    let base = 0x1_4000_1180;
-    assert!(
-        sequence == 18
-            && context.words[9] == 17
-            && linux_tls_policy::set_fs_base(current) == Some(base)
-    );
-    complete_address_stage(caller_fs_stage_operation, sequence, base, 0, context)
-}
-
-#[inline(never)]
-fn complete_initial_tid(current: invocation, context: &caller_context) -> invocation {
-    let address = loader_tid_policy::set_tid_address(current, context.words[9]).unwrap();
-    complete_address_stage(
-        caller_exit_word_stage_operation,
-        current.sequence(),
-        address,
-        loader_tid_policy::initial_task_id,
-        context,
-    )
-    .0
+    let acknowledged = context.words[9];
+    let (operation, address, result) = match sequence {
+        17 => return complete_anonymous_mapping(current, context),
+        18 => {
+            let base = 0x1_4000_1180;
+            assert!(acknowledged == 17 && linux_tls_policy::set_fs_base(current) == Some(base));
+            (caller_fs_stage_operation, base, 0)
+        }
+        19 => (
+            caller_exit_word_stage_operation,
+            loader_tid_policy::set_tid_address(current, acknowledged).unwrap(),
+            loader_tid_policy::initial_task_id,
+        ),
+        20 => (
+            caller_robust_list_stage_operation,
+            loader_robust_list_policy::set_robust_list(current, acknowledged).unwrap(),
+            0,
+        ),
+        21 => {
+            // No registration or writes. Let the loader select its fallback.
+            let result = loader_rseq_policy::unsupported_rseq(current, acknowledged).unwrap();
+            return acknowledge_closed_reply(sequence, result, 0, 0, context);
+        }
+        22 => (
+            caller_readonly_stage_operation,
+            loader_relro_policy::protect_readonly(current, acknowledged).unwrap(),
+            0,
+        ),
+        23 => (
+            caller_executable_readonly_stage_operation,
+            protect_executable(current, acknowledged).unwrap(),
+            0,
+        ),
+        24 => (
+            caller_interpreter_readonly_stage_operation,
+            loader_relro_policy::protect_interpreter(current, acknowledged).unwrap(),
+            0,
+        ),
+        25 => {
+            let (destination, bytes) = stack_limit(current, acknowledged).unwrap();
+            return complete_stack_output(sequence, context, destination, bytes);
+        }
+        #[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
+        26 => {
+            let result =
+                loader_getrandom_policy::unsupported_getrandom(current, acknowledged).unwrap();
+            return acknowledge_closed_reply(sequence, result, 0, 0, context);
+        }
+        #[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
+        27 | 28 => {
+            let destination = monotonic_destination(current, acknowledged).unwrap();
+            let bytes = read_monotonic(sequence);
+            return complete_stack_output(sequence, context, destination, &bytes);
+        }
+        #[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
+        29 | 30 => {
+            let result = if sequence == 29 {
+                break_query(_policy, current, acknowledged)
+            } else {
+                refuse_break_growth(_policy, current, acknowledged)
+            };
+            return acknowledge_closed_reply(sequence, result.unwrap(), 0, 0, context);
+        }
+        #[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
+        31 => {
+            let base =
+                loader_anonymous_policy::fallback_heap_mapping(current, acknowledged).unwrap();
+            return acknowledge_closed_reply(sequence, base, 0, 0, context);
+        }
+        #[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
+        32 => {
+            let (destination, bytes) = stdout_stat(current, acknowledged).unwrap();
+            return complete_stack_output(sequence, context, destination, bytes);
+        }
+        #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+        33 => {
+            let (destination, bytes) = input.stat(current, acknowledged).unwrap();
+            return complete_stack_output(sequence, context, destination, bytes);
+        }
+        #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+        34 => {
+            let result = loader_cat_policy::sequential_advice(current, acknowledged).unwrap();
+            return acknowledge_closed_reply(sequence, result, 0, 0, context);
+        }
+        #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+        35 | 37 => {
+            let (destination, bytes) = input.read(current, acknowledged).unwrap();
+            if bytes.is_empty() {
+                return acknowledge_closed_reply(sequence, 0, 0, 0, context);
+            }
+            let count = bytes.len() as u64;
+            mapping_completion_refusal(sequence, count);
+            assert!(stage_copyout(sequence, destination, bytes, count));
+            return acknowledge_closed_reply(sequence, count, sequence, count, context);
+        }
+        #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+        36 => {
+            let (source, length) = input.write(current, acknowledged).unwrap();
+            let count = length as u64;
+            mapping_completion_refusal(sequence, count);
+            let mut captured = [0; loader_cat_policy::capacity];
+            for (index, byte) in captured[..length].iter_mut().enumerate() {
+                *byte = caller_byte(sequence, source + index as u64).unwrap();
+            }
+            let before = captured;
+            mapping_completion_refusal(sequence, count - 1);
+            for (actual, expected) in captured[..length].iter().zip(before) {
+                // SAFETY: The private initialized copy stays live and
+                // exclusively held across the rejected completion.
+                assert_eq!(unsafe { ptr::read_volatile(actual) }, expected);
+            }
+            return acknowledge_closed_reply(sequence, count, 0, 0, context);
+        }
+        #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+        38..=40 => {
+            assert!(loader_cat_policy::close_stream(current, acknowledged));
+            return acknowledge_closed_reply(sequence, 0, 0, 0, context);
+        }
+        #[cfg(feature = "loader-echo")]
+        33 => {
+            let source = loader_stdout_policy::stdout_write(current, acknowledged).unwrap();
+            mapping_completion_refusal(sequence, loader_stdout_policy::write_bytes as u64);
+            let captured = loader_stdout_policy::capture_stdout(source, |address| {
+                caller_byte(sequence, address)
+            })
+            .unwrap();
+            let count = captured.len() as u64;
+            let before = captured;
+            mapping_completion_refusal(sequence, count - 1);
+            for (actual, expected) in captured.iter().zip(before) {
+                // SAFETY: This initialized private buffer remains live and
+                // exclusively owned across the rejected completion.
+                assert_eq!(unsafe { ptr::read_volatile(actual) }, expected);
+            }
+            return acknowledge_closed_reply(sequence, count, 0, 0, context);
+        }
+        #[cfg(feature = "loader-echo")]
+        34 | 35 => {
+            assert!(loader_stdout_policy::close_stream(current, acknowledged));
+            return acknowledge_closed_reply(sequence, 0, 0, 0, context);
+        }
+        _ => unreachable!(),
+    };
+    complete_address_stage(operation, sequence, address, result, context)
 }
 
 #[inline(never)]
 fn publish_closed_report(
-    service: &file_service<'_, 2, native_source>,
+    service: &file_service<'_, library_slots, native_source>,
     owner: client_identity,
     mode: u64,
     sequence: u64,
@@ -884,17 +1081,18 @@ fn publish_closed_report(
 
 #[inline(never)]
 fn close_mapping_file(
-    service: &mut file_service<'_, 2, native_source>,
+    service: &mut file_service<'_, library_slots, native_source>,
     owner: client_identity,
     handle: descriptor_handle,
     snapshot: file_snapshot<'_, native_source>,
     before: &mapping_boundary,
+    policy: startup_policy,
 ) -> ! {
     let sequence = before.request.sequence();
     let fd = before.request.arguments()[0] as u32;
     let mode = before.report[1];
     assert!(
-        matches!(mode, 12..=15)
+        matches!(mode, 12..=last_scenario)
             && sequence == 16
             && before.request.number() == 3
             && fd == 3
@@ -904,7 +1102,7 @@ fn close_mapping_file(
             && before.context.words[9] == 15
             && before.report[2..] == [16, 15, 10, 1, 3, 1, 832, 0]
     );
-    let verify_open = |service: &file_service<'_, 2, native_source>| {
+    let verify_open = |service: &file_service<'_, library_slots, native_source>| {
         mapping_file {
             service,
             owner,
@@ -937,20 +1135,19 @@ fn close_mapping_file(
     ));
     let (mut next, mut context) = next_mapping_invocation(sequence, &before.context);
     publish_closed_report(service, owner, mode, next.sequence(), sequence);
-    if mode >= 13 {
-        let mapping_sequence = next.sequence();
-        (next, context) = complete_anonymous_mapping(next, &context);
-        publish_closed_report(service, owner, mode, next.sequence(), mapping_sequence);
-        if mode >= 14 {
-            let fs_sequence = next.sequence();
-            (next, context) = complete_initial_fs(next, &context);
-            publish_closed_report(service, owner, mode, next.sequence(), fs_sequence);
-            if mode == 15 {
-                let tid_sequence = next.sequence();
-                next = complete_initial_tid(next, &context);
-                publish_closed_report(service, owner, mode, next.sequence(), tid_sequence);
-            }
-        }
+    // Each later scenario acknowledges one more actual invocation after
+    // descriptor close. Preserve the closed report at every boundary.
+    // The final cat lifetime replays the same calls with a shorter input.
+    let stop = mode.min(first_exit_scenario);
+    for _ in 13..=stop {
+        let acknowledged = next.sequence();
+        (next, context) = complete_after_close(next, &context, policy, mode);
+        publish_closed_report(service, owner, mode, next.sequence(), acknowledged);
+    }
+    // Earlier scenarios retire with the successor still pending.
+    if mode >= first_exit_scenario {
+        let exit = exit_group(next, context.words[9]).expect("unexpected loader exit");
+        retire_with(next.sequence(), exit);
     }
     retire(next.sequence());
 }
@@ -960,6 +1157,7 @@ pub(super) fn run(
     path: &mut [u8; loader_policy::pathname_read_budget],
     first_path_length: usize,
     mode: u64,
+    policy: startup_policy,
 ) -> ! {
     let initial = caller_context::query(current.sequence());
     assert_eq!(initial.words[9], 3);
@@ -973,8 +1171,8 @@ pub(super) fn run(
     let entries = [namespace_entry::new(library_name, snapshot).expect("invalid library entry")];
     let namespace =
         namespace::new(library_prefix, &entries).expect("invalid complete library scope");
-    // This proof explicitly reserves integer0..2; it supplies no stdio service.
-    let mut service = file_service::<2, native_source>::new(owner, initial.words[8], 3)
+    // The library service reserves 0..=2. Standard streams are separate.
+    let mut service = file_service::<library_slots, native_source>::new(owner, initial.words[8], 3)
         .expect("invalid service identity");
     let mut handle = None;
     let mut acknowledged = initial.words[9];
@@ -1254,7 +1452,7 @@ pub(super) fn run(
             _ => {
                 let before = report(&service, owner, handle, mode, sequence, acknowledged);
                 write_report(before);
-                if matches!(mode, 0 | 7..=15)
+                if matches!(mode, 0 | 7..=last_scenario)
                     && let Some(mapping) = handle.and_then(|selected| {
                         loader_mapping_policy::first_file_mapping(
                             current,
@@ -1282,9 +1480,9 @@ pub(super) fn run(
                     (current, _) = next_mapping_invocation(acknowledged, &initial);
                     resumed_mapping_refusal_probes(mapping, mapping_handle, current.sequence());
                     // The original scenarios stop at this new boundary.
-                    // Scenarios 8 through 15 select the observed Linux RX request.
+                    // Scenarios from 8 onward select the observed Linux RX request.
                     let after = file.next_report(current.sequence(), acknowledged, &before);
-                    if matches!(mode, 8..=15) {
+                    if matches!(mode, 8..=last_scenario) {
                         let retained =
                             source_mapping_execute::source_mapping_retained_context::new(
                                 mapping,
@@ -1321,7 +1519,7 @@ pub(super) fn run(
                         acknowledged = current.sequence();
                         (current, context) = next_mapping_invocation(acknowledged, &initial);
                         let next = file.next_report(current.sequence(), acknowledged, &before);
-                        if matches!(mode, 9..=15) {
+                        if matches!(mode, 9..=last_scenario) {
                             assert_eq!(acknowledged, execute.sequence());
                             // Retain the actual RO invocation across its delayed
                             // acknowledgement, before request() replaces current.
@@ -1360,7 +1558,7 @@ pub(super) fn run(
                             let terminal =
                                 file.next_report(current.sequence(), acknowledged, &before);
                             check_mapping_scratch();
-                            if matches!(mode, 10..=15) {
+                            if matches!(mode, 10..=last_scenario) {
                                 let writable_invocation = current;
                                 let writable_history =
                                     loader_writable_policy::writable_mapping_history::new(
@@ -1400,7 +1598,7 @@ pub(super) fn run(
                                         bytes: writable.byte_length(),
                                     },
                                 );
-                                if matches!(mode, 11..=15) {
+                                if matches!(mode, 11..=last_scenario) {
                                     let zero = loader_zero_policy::zero_backed_mapping(
                                         after_write.request,
                                         retained,
@@ -1438,7 +1636,7 @@ pub(super) fn run(
                                             bytes: zero.rounded_byte_length(),
                                         },
                                     );
-                                    if matches!(mode, 12..=15) {
+                                    if matches!(mode, 12..=last_scenario) {
                                         let selected = file.handle;
                                         close_mapping_file(
                                             &mut service,
@@ -1446,6 +1644,7 @@ pub(super) fn run(
                                             selected,
                                             snapshot,
                                             &after_zero,
+                                            policy,
                                         );
                                     }
                                     // The next actual invocation remains pending.

@@ -94,11 +94,12 @@ use core::panic::PanicInfo;
 use core::ptr;
 
 // Make the automated smoke image cross stage 2's 32 KiB disk-read boundary.
-// The full Linux loader proof already crosses that boundary with its actual
-// kernel and embedded interpreter plan. Keep the probe in the controlled
-// source-mapping builds, which select their own workload.
+// The full Linux loader and the native renderer baseline each cross it
+// with their embedded workload alone. Keep the synthetic probe for the
+// smaller images, including the controlled source-mapping proofs.
 #[cfg(all(
     feature = "smoke_test",
+    not(feature = "native_renderer_baseline_test"),
     any(
         not(feature = "linux_loader_entry_test"),
         feature = "source_mapping_execute_test"
@@ -625,3 +626,7 @@ fn panic(info: &PanicInfo<'_>) -> ! {
     arch::qemu_exit_failure();
     arch::halt_forever()
 }
+
+#[cfg(all(test, feature = "native_renderer_baseline_test"))]
+#[path = "arch/x86_64/native_renderer_window.rs"]
+mod renderer_window_test;

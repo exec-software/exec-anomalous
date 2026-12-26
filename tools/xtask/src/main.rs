@@ -14,8 +14,11 @@ use anomalous_desktop_transport::{
     retained_host_transaction_fixture, surface_snapshot_v1_byte_count,
 };
 
+mod android_process;
 mod application_profile_smoke;
+mod conversation_preferences_proof;
 mod desktop_dev;
+mod desktop_preferences_proof;
 mod dispatcher_smoke;
 mod elf_application_artifact;
 mod elf_application_smoke;
@@ -41,6 +44,7 @@ mod native_durable_failure_artifact;
 mod native_durable_failure_smoke;
 mod native_durable_smoke;
 mod native_editor_workspace;
+mod native_execution_smoke;
 mod native_interactive_smoke;
 mod native_manifest_artifact;
 mod native_manifest_smoke;
@@ -51,6 +55,10 @@ mod native_relaunch_smoke;
 mod native_repeated_smoke;
 mod native_runtime_artifact;
 mod native_runtime_smoke;
+mod native_setup_bridge_smoke;
+mod native_setup_completion_smoke;
+mod native_setup_smoke;
+mod native_setup_state_smoke;
 mod ny_object_artifact;
 mod ny_object_smoke;
 mod ny_vessel_artifact;
@@ -61,8 +69,11 @@ mod owned_source_smoke;
 mod owned_tls_smoke;
 mod owned_workspace;
 mod owned_workspace_cpu;
+mod preference_proof;
 mod program_manifest;
+mod setup_completion_proof;
 mod shared_veil_smoke;
+mod sidebar_preferences_proof;
 mod source_execute_artifact;
 mod source_execute_smoke;
 mod source_write_artifact;
@@ -86,7 +97,8 @@ const manifest_sector_size: usize = sector_size as usize;
 const stage_2_load_address: u32 = 0x0001_0000;
 const maximum_stage_2_sectors: u32 = 127;
 const kernel_staging_address: u32 = 0x0003_0000;
-const kernel_staging_capacity: u32 = 0x0006_0000;
+const maximum_kernel_file_size: u32 = 4 * 1024 * 1024;
+const owned_resident_limit: u32 = 0x0040_0000;
 const kernel_load_address: u32 = 0x0010_0000;
 const maximum_kernel_memory_size: u32 = 0x0400_0000;
 const fnv_offset_basis: u32 = 0x811c_9dc5;
@@ -833,6 +845,17 @@ const all_kernel_features: &[&str] = &[
     native_application_smoke::feature,
     native_runtime_smoke::feature,
     native_manifest_smoke::feature,
+    native_execution_smoke::feature,
+    native_setup_smoke::feature,
+    native_setup_state_smoke::feature,
+    native_setup_completion_smoke::feature,
+    native_setup_bridge_smoke::feature,
+    native_setup_bridge_smoke::preferences::feature,
+    native_setup_bridge_smoke::desktop::feature,
+    native_setup_bridge_smoke::sidebar::feature,
+    native_setup_bridge_smoke::conversation::feature,
+    native_setup_bridge_smoke::baseline::feature,
+    native_setup_bridge_smoke::persistence::feature,
     native_program_smoke::feature,
     native_durable_smoke::feature,
     native_durable_failure_smoke::feature,
@@ -848,6 +871,9 @@ const all_kernel_features: &[&str] = &[
     shared_veil_smoke::feature,
     linux_tls_smoke::feature,
     linux_loader_entry_smoke::feature,
+    linux_loader_entry_smoke::echo_feature,
+    linux_loader_entry_smoke::cat_feature,
+    linux_loader_entry_smoke::android_feature,
     source_execute_smoke::feature,
     source_write_smoke::feature,
     source_zero_smoke::feature,
@@ -1547,6 +1573,7 @@ struct supervised_renderer_inspection {
 
 struct built_image {
     path: PathBuf,
+    manifest: threshold_manifest,
     supervised_renderer: Option<supervised_renderer_artifact>,
     semantic_surface: Option<semantic_surface_artifacts>,
 }
@@ -2309,6 +2336,12 @@ fn run() -> Result<(), String> {
                 .ok_or("ceiling must be none or console_write")?;
             return program_manifest::inspect(Path::new(&input), ceiling);
         }
+        Some("android-image-inspect") => {
+            return android_process::inspect_image(env::args_os().skip(2).collect());
+        }
+        Some("android-process-inspect") => {
+            return android_process::inspect_process(env::args_os().skip(2).collect());
+        }
         Some("linux-image-inspect") => {
             return linux_process::inspect_image(env::args_os().skip(2).collect());
         }
@@ -2561,6 +2594,222 @@ fn run() -> Result<(), String> {
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             native_runtime_smoke::verify_transcript(&transcript)
         }
+        Some("native-setup-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_setup_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("build-native-setup") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_smoke::build().map(|_| ())
+        }
+        Some("smoke-native-setup") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_smoke::smoke()
+        }
+        Some("verify-native-setup-log") => {
+            let path = arguments
+                .next()
+                .ok_or("verify-native-setup-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            native_setup_smoke::verify_transcript(&transcript)
+        }
+        Some("conversation-preferences-proof") => {
+            reject_extra_arguments(arguments)?;
+            conversation_preferences_proof::run(false)
+        }
+        Some("conversation-preferences-freestanding-proof") => {
+            reject_extra_arguments(arguments)?;
+            conversation_preferences_proof::run(true)
+        }
+        Some("sidebar-preferences-proof") => {
+            reject_extra_arguments(arguments)?;
+            sidebar_preferences_proof::run(false)
+        }
+        Some("sidebar-preferences-freestanding-proof") => {
+            reject_extra_arguments(arguments)?;
+            sidebar_preferences_proof::run(true)
+        }
+        Some("desktop-preferences-proof") => {
+            reject_extra_arguments(arguments)?;
+            desktop_preferences_proof::run(false)
+        }
+        Some("desktop-preferences-freestanding-proof") => {
+            reject_extra_arguments(arguments)?;
+            desktop_preferences_proof::run(true)
+        }
+        Some("setup-completion-proof") => {
+            reject_extra_arguments(arguments)?;
+            setup_completion_proof::run()
+        }
+        Some("native-renderer-baseline-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_renderer_baseline_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-renderer-baseline") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::baseline::build().map(|_| ())
+        }
+        Some("smoke-native-renderer-baseline") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::baseline::smoke(false)
+        }
+        Some("smoke-native-renderer-residency") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::baseline::smoke(true)
+        }
+        Some("native-renderer-persistence-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_renderer_persistence_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-renderer-persistence") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::persistence::build().map(|_| ())
+        }
+        Some("smoke-native-renderer-persistence") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::persistence::smoke()
+        }
+        Some("native-renderer-conversation-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_renderer_conversation_image(
+                &root,
+                &root.join("build"),
+            )
+            .map(|_| ())
+        }
+        Some("build-native-renderer-conversation") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::conversation::build().map(|_| ())
+        }
+        Some("smoke-native-renderer-conversation") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::conversation::smoke()
+        }
+        Some("native-renderer-sidebar-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_renderer_sidebar_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-renderer-sidebar") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::sidebar::build().map(|_| ())
+        }
+        Some("smoke-native-renderer-replies") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::sidebar::smoke_replies()
+        }
+        Some("smoke-native-renderer-sidebar") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::sidebar::smoke()
+        }
+        Some("native-renderer-desktop-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_renderer_desktop_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-renderer-desktop") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::desktop::build().map(|_| ())
+        }
+        Some("smoke-native-renderer-desktop") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::desktop::smoke()
+        }
+        Some("native-renderer-preferences-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_renderer_preferences_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-renderer-preferences") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::preferences::build().map(|_| ())
+        }
+        Some("smoke-native-renderer-preferences") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::preferences::smoke()
+        }
+        Some("native-setup-bridge-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_setup_bridge_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-setup-bridge") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::build().map(|_| ())
+        }
+        Some("smoke-native-setup-bridge") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::smoke()
+        }
+        Some("native-setup-completion-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_setup_completion_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-setup-completion") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_completion_smoke::build().map(|_| ())
+        }
+        Some("smoke-native-setup-completion") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_completion_smoke::smoke()
+        }
+        Some("native-setup-state-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_setup_state_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-setup-state") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_state_smoke::build().map(|_| ())
+        }
+        Some("smoke-native-setup-state") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_state_smoke::smoke()
+        }
+        Some("verify-native-setup-state-log") => {
+            let path = arguments
+                .next()
+                .ok_or("verify-native-setup-state-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            native_setup_state_smoke::verify_transcript(&transcript)
+        }
+        Some("native-execution-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_execution_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-execution") => {
+            reject_extra_arguments(arguments)?;
+            native_execution_smoke::build().map(|_| ())
+        }
+        Some("smoke-native-execution") => {
+            reject_extra_arguments(arguments)?;
+            native_execution_smoke::smoke()
+        }
+        Some("verify-native-execution-log") => {
+            let path = arguments
+                .next()
+                .ok_or("verify-native-execution-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            native_execution_smoke::verify_transcript(&transcript).map(|_| ())
+        }
         Some("native-manifest-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -2676,11 +2925,16 @@ fn run() -> Result<(), String> {
         }
         Some("build-linux-loader-entry" | "linux-loader-entry-image") => {
             reject_extra_arguments(arguments)?;
-            linux_loader_entry_smoke::build().map(|_| ())
+            linux_loader_entry_smoke::build(
+                linux_loader_entry_artifact::program_profile::true_program,
+            )
+            .map(|_| ())
         }
         Some("smoke-linux-loader-entry" | "linux-loader-entry-smoke") => {
             reject_extra_arguments(arguments)?;
-            linux_loader_entry_smoke::smoke()
+            linux_loader_entry_smoke::smoke(
+                linux_loader_entry_artifact::program_profile::true_program,
+            )
         }
         Some("verify-linux-loader-entry-log" | "verify-linux-loader-entry-transcript") => {
             let path = arguments
@@ -2692,7 +2946,82 @@ fn run() -> Result<(), String> {
                 &path,
                 linux_loader_entry_smoke::transcript_byte_limit,
             )?;
-            linux_loader_entry_smoke::verify_transcript(&transcript)
+            linux_loader_entry_smoke::verify_transcript(
+                &transcript,
+                linux_loader_entry_artifact::program_profile::true_program,
+            )
+        }
+        Some("build-linux-loader-echo" | "linux-loader-echo-image") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::build(linux_loader_entry_artifact::program_profile::echo)
+                .map(|_| ())
+        }
+        Some("smoke-linux-loader-echo" | "linux-loader-echo-smoke") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::smoke(linux_loader_entry_artifact::program_profile::echo)
+        }
+        Some("verify-linux-loader-echo-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-linux-loader-echo-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = read_bounded_optional_utf8_file(
+                &path,
+                linux_loader_entry_smoke::transcript_byte_limit,
+            )?;
+            linux_loader_entry_smoke::verify_transcript(
+                &transcript,
+                linux_loader_entry_artifact::program_profile::echo,
+            )
+        }
+        Some("build-linux-loader-cat" | "linux-loader-cat-image") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::build(linux_loader_entry_artifact::program_profile::cat)
+                .map(|_| ())
+        }
+        Some("smoke-linux-loader-cat" | "linux-loader-cat-smoke") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::smoke(linux_loader_entry_artifact::program_profile::cat)
+        }
+        Some("verify-linux-loader-cat-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-linux-loader-cat-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = read_bounded_optional_utf8_file(
+                &path,
+                linux_loader_entry_smoke::transcript_byte_limit,
+            )?;
+            linux_loader_entry_smoke::verify_transcript(
+                &transcript,
+                linux_loader_entry_artifact::program_profile::cat,
+            )
+        }
+        Some("build-android-linker" | "android-linker-image") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::build(linux_loader_entry_artifact::program_profile::android)
+                .map(|_| ())
+        }
+        Some("smoke-android-linker" | "android-linker-smoke") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::smoke(linux_loader_entry_artifact::program_profile::android)
+        }
+        Some("verify-android-linker-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-android-linker-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = read_bounded_optional_utf8_file(
+                &path,
+                linux_loader_entry_smoke::android_transcript_limit,
+            )?;
+            linux_loader_entry_smoke::verify_transcript(
+                &transcript,
+                linux_loader_entry_artifact::program_profile::android,
+            )
         }
         Some("linux-tls-inspect") => {
             reject_extra_arguments(arguments)?;
@@ -3475,6 +3804,57 @@ fn build_semantic_presentation_image(
 
 fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     let mut expanded = features.to_vec();
+    if expanded.contains(&native_setup_bridge_smoke::baseline::feature)
+        && !expanded.contains(&native_setup_bridge_smoke::persistence::feature)
+    {
+        expanded.push(native_setup_bridge_smoke::persistence::feature);
+    }
+    if expanded.contains(&native_setup_bridge_smoke::persistence::feature)
+        && !expanded.contains(&native_setup_bridge_smoke::conversation::feature)
+    {
+        expanded.push(native_setup_bridge_smoke::conversation::feature);
+    }
+    if expanded.contains(&native_setup_bridge_smoke::conversation::feature)
+        && !expanded.contains(&native_setup_bridge_smoke::sidebar::feature)
+    {
+        expanded.push(native_setup_bridge_smoke::sidebar::feature);
+    }
+    if expanded.contains(&native_setup_bridge_smoke::sidebar::feature)
+        && !expanded.contains(&native_setup_bridge_smoke::desktop::feature)
+    {
+        expanded.push(native_setup_bridge_smoke::desktop::feature);
+    }
+    if expanded.contains(&native_setup_bridge_smoke::desktop::feature)
+        && !expanded.contains(&native_setup_bridge_smoke::preferences::feature)
+    {
+        expanded.push(native_setup_bridge_smoke::preferences::feature);
+    }
+    if expanded.contains(&native_setup_bridge_smoke::preferences::feature)
+        && !expanded.contains(&native_setup_bridge_smoke::feature)
+    {
+        expanded.push(native_setup_bridge_smoke::feature);
+    }
+    if (expanded.contains(&native_setup_completion_smoke::feature)
+        || expanded.contains(&native_setup_bridge_smoke::feature))
+        && !expanded.contains(&native_setup_state_smoke::feature)
+    {
+        expanded.push(native_setup_state_smoke::feature);
+    }
+    if expanded.contains(&native_setup_state_smoke::feature)
+        && !expanded.contains(&native_setup_smoke::feature)
+    {
+        expanded.push(native_setup_smoke::feature);
+    }
+    if expanded.contains(&native_setup_smoke::feature)
+        && !expanded.contains(&native_execution_smoke::feature)
+    {
+        expanded.push(native_execution_smoke::feature);
+    }
+    if expanded.contains(&native_execution_smoke::feature)
+        && !expanded.contains(&native_manifest_smoke::feature)
+    {
+        expanded.push(native_manifest_smoke::feature);
+    }
     if expanded.contains(&source_zero_smoke::feature)
         && !expanded.contains(&source_write_smoke::feature)
     {
@@ -3488,7 +3868,10 @@ fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     // Cargo enables the retained-loader machinery for the controlled execute
     // proof. Give payload selectors the same dependency view so lower proof
     // payloads remain excluded even when only the new feature is requested.
-    if expanded.contains(&source_execute_smoke::feature)
+    if (expanded.contains(&source_execute_smoke::feature)
+        || expanded.contains(&linux_loader_entry_smoke::echo_feature)
+        || expanded.contains(&linux_loader_entry_smoke::cat_feature)
+        || expanded.contains(&linux_loader_entry_smoke::android_feature))
         && !expanded.contains(&linux_loader_entry_smoke::feature)
     {
         expanded.push(linux_loader_entry_smoke::feature);
@@ -3500,6 +3883,21 @@ fn build_image_with_context(
     kernel_features: &[&str],
     semantic_presentation_host: Option<&semantic_presentation_host_run>,
 ) -> Result<built_image, String> {
+    build_image_with_layout(kernel_features, semantic_presentation_host, None)
+}
+
+// Only the dedicated renderer proof may move the real read-only payload,
+// data and BSS to the top of the admitted supervisor range.
+fn build_image_with_layout(
+    kernel_features: &[&str],
+    semantic_presentation_host: Option<&semantic_presentation_host_run>,
+    resident_padding: Option<u32>,
+) -> Result<built_image, String> {
+    if resident_padding.is_some()
+        && kernel_features != [native_setup_bridge_smoke::baseline::feature]
+    {
+        return Err("resident padding requires the native renderer baseline".into());
+    }
     let expanded_features = build_feature_dependencies(kernel_features);
     let kernel_features = expanded_features.as_slice();
     let root = repository_root()?;
@@ -3562,7 +3960,11 @@ fn build_image_with_context(
     let linux_loader_entry_payload = if source_execute_payload.is_none()
         && linux_loader_entry_smoke::selected(kernel_features)
     {
-        Some(linux_loader_entry_artifact::package_image(&root, &build)?)
+        Some(linux_loader_entry_artifact::package_for(
+            &root,
+            &build,
+            linux_loader_entry_smoke::profile_for(kernel_features),
+        )?)
     } else {
         None
     };
@@ -3637,7 +4039,68 @@ fn build_image_with_context(
     } else {
         None
     };
-    let native_manifest_payload = if native_manifest_smoke::selected(kernel_features) {
+    let native_manifest_selected = native_manifest_smoke::selected(kernel_features);
+    let native_execution_selected =
+        native_manifest_selected && kernel_features.contains(&native_execution_smoke::feature);
+    let native_setup_selected =
+        native_execution_selected && kernel_features.contains(&native_setup_smoke::feature);
+    let native_setup_state_selected =
+        native_setup_selected && kernel_features.contains(&native_setup_state_smoke::feature);
+    let native_setup_completion_selected = native_setup_state_selected
+        && kernel_features.contains(&native_setup_completion_smoke::feature);
+    let native_setup_bridge_selected = native_setup_state_selected
+        && kernel_features.contains(&native_setup_bridge_smoke::feature);
+    let native_preferences_selected = native_setup_bridge_selected
+        && kernel_features.contains(&native_setup_bridge_smoke::preferences::feature);
+    let native_desktop_selected = native_preferences_selected
+        && kernel_features.contains(&native_setup_bridge_smoke::desktop::feature);
+    let native_sidebar_selected = native_desktop_selected
+        && kernel_features.contains(&native_setup_bridge_smoke::sidebar::feature);
+    let native_conversation_selected = native_sidebar_selected
+        && kernel_features.contains(&native_setup_bridge_smoke::conversation::feature);
+    let native_persistence_selected = native_conversation_selected
+        && kernel_features.contains(&native_setup_bridge_smoke::persistence::feature);
+    let native_baseline_selected = native_persistence_selected
+        && kernel_features.contains(&native_setup_bridge_smoke::baseline::feature);
+    let native_manifest_payload = if native_baseline_selected {
+        Some(native_manifest_artifact::package_renderer_baseline_image(
+            &root, &build,
+        )?)
+    } else if native_persistence_selected {
+        Some(native_manifest_artifact::package_renderer_persistence_image(&root, &build)?)
+    } else if native_conversation_selected {
+        Some(native_manifest_artifact::package_renderer_conversation_image(&root, &build)?)
+    } else if native_sidebar_selected {
+        Some(native_manifest_artifact::package_renderer_sidebar_image(
+            &root, &build,
+        )?)
+    } else if native_desktop_selected {
+        Some(native_manifest_artifact::package_renderer_desktop_image(
+            &root, &build,
+        )?)
+    } else if native_preferences_selected {
+        Some(native_manifest_artifact::package_renderer_preferences_image(&root, &build)?)
+    } else if native_setup_bridge_selected {
+        Some(native_manifest_artifact::package_setup_bridge_image(
+            &root, &build,
+        )?)
+    } else if native_setup_completion_selected {
+        Some(native_manifest_artifact::package_setup_completion_image(
+            &root, &build,
+        )?)
+    } else if native_setup_state_selected {
+        Some(native_manifest_artifact::package_setup_state_image(
+            &root, &build,
+        )?)
+    } else if native_setup_selected {
+        Some(native_manifest_artifact::package_setup_image(
+            &root, &build,
+        )?)
+    } else if native_execution_selected {
+        Some(native_manifest_artifact::package_execution_image(
+            &root, &build,
+        )?)
+    } else if native_manifest_selected {
         Some(native_manifest_artifact::package_image(&root, &build)?)
     } else {
         None
@@ -3781,24 +4244,27 @@ fn build_image_with_context(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        native_editor_workspace::selected(kernel_features)
-            || shared_veil_smoke::selected(kernel_features)
-            || linux_tls_smoke::selected(kernel_features)
-            || linux_loader_entry_smoke::selected(kernel_features)
-            || source_execute_smoke::selected(kernel_features)
-            || source_write_smoke::selected(kernel_features)
-            || source_zero_smoke::selected(kernel_features)
-            || native_durable_failure_smoke::selected(kernel_features)
-            || native_durable_smoke::selected(kernel_features)
-            || native_repeated_smoke::selected(kernel_features)
-            || native_interactive_smoke::selected(kernel_features)
-            || native_runtime_smoke::selected(kernel_features)
-            || native_manifest_smoke::selected(kernel_features)
-            || native_program_smoke::selected(kernel_features)
-            || native_document_smoke::selected(kernel_features)
-            || elf_document_smoke::selected(kernel_features)
-            || native_relaunch_smoke::selected(kernel_features)
-            || elf_relaunch_smoke::selected(kernel_features),
+        kernel_link_options {
+            resident_padding,
+            discard_unreferenced_sections: native_editor_workspace::selected(kernel_features)
+                || shared_veil_smoke::selected(kernel_features)
+                || linux_tls_smoke::selected(kernel_features)
+                || linux_loader_entry_smoke::selected(kernel_features)
+                || source_execute_smoke::selected(kernel_features)
+                || source_write_smoke::selected(kernel_features)
+                || source_zero_smoke::selected(kernel_features)
+                || native_durable_failure_smoke::selected(kernel_features)
+                || native_durable_smoke::selected(kernel_features)
+                || native_repeated_smoke::selected(kernel_features)
+                || native_interactive_smoke::selected(kernel_features)
+                || native_runtime_smoke::selected(kernel_features)
+                || native_manifest_selected
+                || native_program_smoke::selected(kernel_features)
+                || native_document_smoke::selected(kernel_features)
+                || elf_document_smoke::selected(kernel_features)
+                || native_relaunch_smoke::selected(kernel_features)
+                || elf_relaunch_smoke::selected(kernel_features),
+        },
     )?;
     if let Some(artifact) = source_write_payload.as_ref() {
         source_write_artifact::inspect_image(&root, &kernel_elf, artifact)?;
@@ -3908,7 +4374,7 @@ fn build_image_with_context(
             &host.protected_probes,
         )?;
     }
-    let kernel_extent = inspect_extent(&kernel, kernel_staging_capacity, "kernel")?;
+    let kernel_extent = inspect_extent(&kernel, maximum_kernel_file_size, "kernel")?;
     let kernel_entry = symbol_u32(&root, &kernel_elf, "kernel_main")?;
     let kernel_image_start = symbol_u32(&root, &kernel_elf, "kernel_image_start")?;
     let kernel_file_end = symbol_u32(&root, &kernel_elf, "kernel_file_end")?;
@@ -3918,15 +4384,12 @@ fn build_image_with_context(
     {
         return Err("linked kernel file extent does not match its flat binary".into());
     }
-    let kernel_memory_size = kernel_memory_end
-        .checked_sub(kernel_image_start)
-        .ok_or_else(|| "linked kernel memory extent is inverted".to_string())?;
-    if kernel_memory_size < kernel_extent.file_size
-        || kernel_memory_size > maximum_kernel_memory_size
-        || !(kernel_image_start..kernel_file_end).contains(&kernel_entry)
-    {
-        return Err("linked kernel addresses violate the Threshold manifest contract".into());
-    }
+    let kernel_memory_size = checked_kernel_memory_size(
+        kernel_file_end,
+        kernel_memory_end,
+        kernel_entry,
+        native_manifest_selected,
+    )?;
 
     let stage_2_elf = link_stage_2(&root, &build)?;
     let stage_2 = binary_from_elf(&root, &stage_2_elf, &build.join("threshold_stage_2.bin"))?;
@@ -3950,10 +4413,9 @@ fn build_image_with_context(
         kernel: kernel_extent,
         kernel_memory_size,
         kernel_entry_address: kernel_entry,
-    }
-    .encode();
+    };
     let manifest_path = build.join("threshold_manifest.bin");
-    fs::write(&manifest_path, manifest)
+    fs::write(&manifest_path, manifest.encode())
         .map_err(|error| format!("write {}: {error}", manifest_path.display()))?;
 
     let stage_1 = build_stage_1(&root, &build)?;
@@ -3964,7 +4426,14 @@ fn build_image_with_context(
     } else if source_execute_smoke::selected(kernel_features) {
         "source-mapping-execute-test.img"
     } else if linux_loader_entry_smoke::selected(kernel_features) {
-        "linux-loader-entry-test.img"
+        match linux_loader_entry_smoke::profile_for(kernel_features) {
+            linux_loader_entry_artifact::program_profile::true_program => {
+                "linux-loader-entry-test.img"
+            }
+            linux_loader_entry_artifact::program_profile::echo => "linux-loader-echo-test.img",
+            linux_loader_entry_artifact::program_profile::cat => "linux-loader-cat-test.img",
+            linux_loader_entry_artifact::program_profile::android => "android-linker-test.img",
+        }
     } else if linux_tls_smoke::selected(kernel_features) {
         "linux-tls-test.img"
     } else if shared_veil_smoke::selected(kernel_features) {
@@ -3991,7 +4460,31 @@ fn build_image_with_context(
         "elf-application-test.img"
     } else if native_document_smoke::selected(kernel_features) {
         "native-document-test.img"
-    } else if native_manifest_smoke::selected(kernel_features) {
+    } else if resident_padding.is_some() {
+        "native-renderer-residency-test.img"
+    } else if native_baseline_selected {
+        "native-renderer-baseline-test.img"
+    } else if native_persistence_selected {
+        "native-renderer-persistence-test.img"
+    } else if native_conversation_selected {
+        "native-renderer-conversation-test.img"
+    } else if native_sidebar_selected {
+        "native-renderer-sidebar-test.img"
+    } else if native_desktop_selected {
+        "native-renderer-desktop-test.img"
+    } else if native_preferences_selected {
+        "native-renderer-preferences-test.img"
+    } else if native_setup_bridge_selected {
+        "native-setup-bridge-test.img"
+    } else if native_setup_completion_selected {
+        "native-setup-completion-test.img"
+    } else if native_setup_state_selected {
+        "native-setup-state-test.img"
+    } else if native_setup_selected {
+        "native-setup-test.img"
+    } else if native_execution_selected {
+        "native-execution-test.img"
+    } else if native_manifest_selected {
         "native-manifest-test.img"
     } else if native_program_smoke::selected(kernel_features) {
         "native-program-test.img"
@@ -4033,6 +4526,7 @@ fn build_image_with_context(
     assemble_raw_disk(&stage_1, &manifest_path, &stage_2, &kernel, &image)?;
     Ok(built_image {
         path: image,
+        manifest,
         supervised_renderer,
         semantic_surface,
     })
@@ -4092,6 +4586,11 @@ fn build_kernel(root: &Path, kernel_features: &[&str]) -> Result<(), String> {
     run_checked(root, cargo, arguments)
 }
 
+struct kernel_link_options {
+    discard_unreferenced_sections: bool,
+    resident_padding: Option<u32>,
+}
+
 fn link_kernel(
     root: &Path,
     build: &Path,
@@ -4099,7 +4598,7 @@ fn link_kernel(
     semantic_surface_payloads: Option<&semantic_surface_artifacts>,
     workspace_payload: Option<&Path>,
     application_payload: Option<&Path>,
-    discard_unreferenced_sections: bool,
+    options: kernel_link_options,
 ) -> Result<PathBuf, String> {
     let kernel_archive = root.join("target/x86_64-unknown-none/release/libanomalous_kernel.a");
     let kernel_linker = root.join("boot/threshold/x86_64/kernel.ld");
@@ -4117,11 +4616,16 @@ fn link_kernel(
         kernel_elf.clone().into_os_string(),
         kernel_archive.into_os_string(),
     ];
-    // The shared-veil, native-runtime and native-document proofs remove archive sections
-    // unreachable from kernel_main/entry relocations within Threshold's existing
-    // 384 KiB staging bound. Other profiles retain their original link behavior;
-    // post-link inspection still requires every selected, qualified payload.
-    if discard_unreferenced_sections {
+    // Keep the selected profiles' resident footprint small. Post-link
+    // inspection still requires every selected, qualified payload.
+    if let Some(bytes) = options.resident_padding {
+        // GNU ld must see the definition before evaluating the script.
+        arguments.insert(
+            0,
+            OsString::from(format!("--defsym=resident_test_padding={bytes}")),
+        );
+    }
+    if options.discard_unreferenced_sections {
         arguments.push(OsString::from("--gc-sections"));
     }
     if let Some(payload) = application_payload {
@@ -6616,6 +7120,57 @@ fn binary_from_elf(root: &Path, elf: &Path, binary: &Path) -> Result<PathBuf, St
     Ok(binary.to_path_buf())
 }
 
+// Bind the proof budget to the verified image, independently of the
+// guest's reported table count. A replaced or truncated manifest fails.
+fn native_resident_table_frames(image: &built_image) -> Result<u64, String> {
+    let mut sector = [0; manifest_sector_size];
+    File::open(&image.path)
+        .and_then(|mut file| {
+            file.seek(SeekFrom::Start(manifest_lba * sector_size))?;
+            file.read_exact(&mut sector)
+        })
+        .map_err(|error| {
+            format!(
+                "read native boot manifest {}: {error}",
+                image.path.display()
+            )
+        })?;
+    if sector != image.manifest.encode() {
+        return Err("native boot manifest changed after image assembly".into());
+    }
+    let end = kernel_load_address
+        .checked_add(image.manifest.kernel_memory_size)
+        .filter(|end| *end > kernel_load_address && *end <= owned_resident_limit)
+        .ok_or("invalid native resident extent")?;
+    Ok(u64::from(end).div_ceil(2 * 1024 * 1024))
+}
+
+fn checked_kernel_memory_size(
+    kernel_file_end: u32,
+    kernel_memory_end: u32,
+    kernel_entry: u32,
+    native_manifest_selected: bool,
+) -> Result<u32, String> {
+    let size = kernel_memory_end
+        .checked_sub(kernel_load_address)
+        .ok_or_else(|| "linked kernel memory extent is inverted".to_string())?;
+    if kernel_memory_end < kernel_file_end
+        || size > maximum_kernel_memory_size
+        || !(kernel_load_address..kernel_file_end).contains(&kernel_entry)
+    {
+        return Err("linked kernel addresses violate the Threshold manifest contract".into());
+    }
+
+    // The native user image begins at 4 MiB. Its first page must remain
+    // available even when the kernel needs a second supervisor leaf table.
+    if native_manifest_selected && kernel_memory_end > owned_resident_limit {
+        return Err(format!(
+            "native kernel and BSS end at {kernel_memory_end:#x}, past the owned resident limit {owned_resident_limit:#x}"
+        ));
+    }
+    Ok(size)
+}
+
 fn inspect_extent(path: &Path, maximum_size: u32, label: &str) -> Result<image_extent, String> {
     let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
     let file_size =
@@ -6696,13 +7251,15 @@ fn resolve_circle_fault_addresses(
     let template_start = symbol_u64(root, elf, "x86_64_circle_generation_1_start")?;
     let denied_read = symbol_u64(root, elf, "x86_64_circle_generation_1_denied_read")?;
     let canary = symbol_u64(root, elf, "circle_kernel_canary")?;
-    circle_fault_addresses_from_symbols(template_start, denied_read, canary)
+    let kernel_file_end = symbol_u64(root, elf, "kernel_file_end")?;
+    circle_fault_addresses_from_symbols(template_start, denied_read, canary, kernel_file_end)
 }
 
 fn circle_fault_addresses_from_symbols(
     template_start: u64,
     denied_read: u64,
     canary: u64,
+    kernel_file_end: u64,
 ) -> Result<circle_fault_addresses, String> {
     let denied_offset = denied_read
         .checked_sub(template_start)
@@ -6714,8 +7271,7 @@ fn circle_fault_addresses_from_symbols(
         .checked_add(denied_offset)
         .ok_or_else(|| "circle denied-read runtime address overflowed".to_string())?;
     let kernel_start = u64::from(kernel_load_address);
-    let kernel_file_limit = kernel_start + u64::from(kernel_staging_capacity);
-    if !(kernel_start..kernel_file_limit).contains(&canary) {
+    if !(kernel_start..kernel_file_end).contains(&canary) {
         return Err(format!(
             "circle canary symbol {canary:#x} is outside the low kernel file extent"
         ));
@@ -6868,6 +7424,11 @@ fn inspect_normal_feature_exclusion(
     native_runtime_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_manifest_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_manifest_smoke::verify_absent(&symbol_listing, &bytes)?;
+    native_execution_smoke::verify_absent(&symbol_listing, &bytes)?;
+    native_setup_smoke::verify_absent(&symbol_listing, &bytes)?;
+    native_setup_state_smoke::verify_absent(&symbol_listing, &bytes)?;
+    native_setup_completion_smoke::verify_absent(&symbol_listing, &bytes)?;
+    native_setup_bridge_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_program_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_program_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_durable_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -16429,6 +16990,51 @@ Usage:\n\
   cargo xtask program-manifest-pack INPUT_NIL OUTPUT.re package a bounded unsigned program image\n\
   cargo xtask program-manifest-inspect PACKAGE CEILING rederive claims under none|console_write\n\
   cargo xtask program-manifest-proof check bounded host-only admission and refusal fixtures\n\
+  cargo xtask native-setup-inspect inspect the scoped setup interpreter vessel\n\
+  cargo xtask build-native-setup build the opt-in Antimatter setup witness\n\
+  cargo xtask smoke-native-setup verify the guest response against the pinned Linux capture\n\
+  cargo xtask verify-native-setup-log LOG verify a captured setup log\n\
+  cargo xtask native-setup-state-inspect inspect the measured setup-state vessel\n\
+  cargo xtask build-native-setup-state build the opt-in setup snapshot witness\n\
+  cargo xtask smoke-native-setup-state verify guest snapshot handling and Linux response parity\n\
+  cargo xtask verify-native-setup-state-log LOG verify a captured setup-state log\n\
+  cargo xtask native-setup-completion-inspect inspect the measured setup completion vessel\n\
+  cargo xtask build-native-setup-completion build the opt-in durable setup witness\n\
+  cargo xtask smoke-native-setup-completion verify exact completion and cold reopen\n\
+  cargo xtask native-renderer-baseline-inspect inspect the baseline renderer vessel\n\
+  cargo xtask build-native-renderer-baseline build the opt-in baseline image\n\
+  cargo xtask smoke-native-renderer-baseline verify conversation save and cold reopen in a native session\n\
+  cargo xtask smoke-native-renderer-residency exercise the last native supervisor page\n\
+  cargo xtask native-renderer-persistence-inspect inspect the six-method renderer vessel\n\
+  cargo xtask build-native-renderer-persistence build the opt-in persistence image\n\
+  cargo xtask smoke-native-renderer-persistence verify conversation save and cold reopen in a native session\n\
+  cargo xtask native-renderer-conversation-inspect inspect the five-method renderer vessel\n\
+  cargo xtask build-native-renderer-conversation build the opt-in conversation reader image\n\
+  cargo xtask smoke-native-renderer-conversation verify scoped conversation loading in a native session\n\
+  cargo xtask native-renderer-sidebar-inspect inspect the four-method renderer vessel\n\
+  cargo xtask build-native-renderer-sidebar build the opt-in renderer sidebar image\n\
+  cargo xtask smoke-native-renderer-replies verify bounded variable-width renderer replies\n\
+  cargo xtask smoke-native-renderer-sidebar verify sidebar loading alongside desktop, appearance and setup\n\
+  cargo xtask native-renderer-desktop-inspect inspect the setup, appearance and desktop vessel\n\
+  cargo xtask build-native-renderer-desktop build the opt-in renderer desktop image\n\
+  cargo xtask smoke-native-renderer-desktop verify interleaved setup, appearance and desktop requests\n\
+  cargo xtask native-renderer-preferences-inspect inspect the setup and appearance vessel\n\
+  cargo xtask build-native-renderer-preferences build the opt-in renderer preferences image\n\
+  cargo xtask smoke-native-renderer-preferences verify interleaved setup and appearance requests\n\
+  cargo xtask native-setup-bridge-inspect inspect the measured renderer setup vessel\n\
+  cargo xtask build-native-setup-bridge build the opt-in renderer setup bridge\n\
+  cargo xtask smoke-native-setup-bridge verify an external setup request and its correlated reply\n\
+  cargo xtask conversation-preferences-proof compare the host conversation query with Linux captures\n\
+  cargo xtask conversation-preferences-freestanding-proof compare both no-OS conversation builds on Linux x86-64\n\
+  cargo xtask sidebar-preferences-freestanding-proof run the no-OS sidebar query on Linux x86-64\n\
+  cargo xtask sidebar-preferences-proof compare the host sidebar query with Linux captures\n\
+  cargo xtask desktop-preferences-proof compare the host desktop query with Linux captures\n\
+  cargo xtask desktop-preferences-freestanding-proof run the no-OS desktop query on Linux x86-64\n\
+  cargo xtask setup-completion-proof compare the scoped setup save and reopen with Linux\n\
+  cargo xtask native-execution-inspect inspect the bounded native interpreter vessel\n\
+  cargo xtask build-native-execution build the opt-in native interpreter image\n\
+  cargo xtask smoke-native-execution verify admitted NIL execution and guest retirement\n\
+  cargo xtask verify-native-execution-log LOG verify a captured native execution log\n\
   cargo xtask image        build a normal bootable raw disk\n\
   cargo xtask qemu         boot the normal image interactively in QEMU\n\
   cargo xtask smoke        build a test-only image and require boot.ready\n\
@@ -16475,6 +17081,15 @@ Usage:\n\
   cargo xtask source-mapping-execute-image build the controlled retained-source execute image\n\
   cargo xtask source-mapping-execute-smoke prove source RX fetch, write protection and NX neighbours\n\
   cargo xtask verify-source-mapping-execute-transcript LOG verify controlled execute evidence\n\
+  cargo xtask build-linux-loader-echo build the independent Linux echo image\n\
+  cargo xtask smoke-linux-loader-echo boot and verify pinned echo output and exit at two RAM sizes\n\
+  cargo xtask verify-linux-loader-echo-transcript LOG verify echo against its retained artifacts\n\
+  cargo xtask build-linux-loader-cat build the independent Linux cat image\n\
+  cargo xtask smoke-linux-loader-cat boot and verify pinned cat at two RAM sizes\n\
+  cargo xtask verify-linux-loader-cat-transcript LOG verify cat against its retained artifacts\n\
+  cargo xtask build-android-linker build the Android 16 linker observation image\n\
+  cargo xtask smoke-android-linker verify the first Android linker call at two RAM sizes\n\
+  cargo xtask verify-android-linker-transcript LOG verify a run against retained Android inputs\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
   cargo xtask smoke-linux-loader-entry prove the first unchanged interpreter SYSCALL and retirement\n\
@@ -16489,6 +17104,8 @@ Usage:\n\
   cargo xtask verify-veil-application-log <log> validate userspace veil comparison evidence\n\
   cargo xtask native-application-inspect inspect the bounded native client artifact\n\
   cargo xtask linux-application-inspect inspect the Linux producer and deployment image\n\
+  cargo xtask android-image-inspect PROGRAM inspect a native API 35 Android PIE\n\
+  cargo xtask android-process-inspect PROGRAM LINKER64 LIBC LIBDL RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan Bionic startup without execution\n\
   cargo xtask linux-image-inspect PATH BIAS executable|shared-object inspect an unchanged Linux ELF\n\
   cargo xtask linux-process-inspect PROGRAM INTERPRETER RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan an inert Linux startup\n\
   cargo xtask qualify-read-only-files PATH SHA256 NEW_OUTPUT_DIRECTORY qualify the host-only read-only file service\n\
@@ -16976,6 +17593,57 @@ mod tests {
         assert_eq!(fnv_1a(b""), 0x811c_9dc5);
         assert_eq!(fnv_1a(b"a"), 0xe40c_292c);
         assert_eq!(fnv_1a(b"foobar"), 0xbf9c_f968);
+    }
+
+    #[test]
+    fn native_residency_stops_at_the_first_user_page_including_bss() {
+        let extent = |file_end, memory_end, native| {
+            checked_kernel_memory_size(file_end, memory_end, kernel_load_address, native)
+        };
+        assert_eq!(extent(0x400000, 0x400000, true), Ok(3 << 20));
+        assert_eq!(extent(0x101000, 0x400000, true), Ok(3 << 20));
+        for file_end in [0x101000, 0x400001] {
+            assert!(
+                extent(file_end, 0x400001, true)
+                    .unwrap_err()
+                    .contains("owned resident limit")
+            );
+        }
+        // The generic Threshold profile still admits the full 4 MiB file
+        // and a 64 MiB total memory footprint.
+        assert_eq!(extent(0x500000, 0x4100000, false), Ok(64 << 20));
+        assert!(extent(0x500000, 0x4100001, false).is_err());
+        assert!(extent(0x400000, 0x3fffff, true).is_err());
+    }
+
+    #[test]
+    fn native_resident_tables_follow_the_inspected_disk_manifest() {
+        let extent = image_extent {
+            file_size: 512,
+            sector_count: 1,
+            hash: 0,
+        };
+        let mut image = built_image {
+            path: temporary_file("native-resident"),
+            manifest: threshold_manifest {
+                stage_2: extent,
+                kernel: extent,
+                kernel_memory_size: 0,
+                kernel_entry_address: kernel_load_address,
+            },
+            supervised_renderer: None,
+            semantic_surface: None,
+        };
+        let mut file = File::create_new(&image.path).unwrap();
+        for (bytes, tables) in [(1 << 20, 1), ((1 << 20) + 1, 2), (3 << 20, 2)] {
+            image.manifest.kernel_memory_size = bytes;
+            assert!(native_resident_table_frames(&image).is_err());
+            file.seek(SeekFrom::Start(manifest_lba * sector_size))
+                .unwrap();
+            file.write_all(&image.manifest.encode()).unwrap();
+            assert_eq!(native_resident_table_frames(&image), Ok(tables));
+        }
+        fs::remove_file(image.path).unwrap();
     }
 
     #[test]
@@ -19314,13 +19982,19 @@ mod tests {
             0x101000
         );
         assert_eq!(
-            circle_fault_addresses_from_symbols(0x102000, 0x102080, 0x101000)
+            circle_fault_addresses_from_symbols(0x102000, 0x102080, 0x101000, 0x104000)
                 .expect("bounded payload symbols"),
             test_circle_fault_addresses
         );
-        assert!(circle_fault_addresses_from_symbols(0x102000, 0x101fff, 0x101000).is_err());
-        assert!(circle_fault_addresses_from_symbols(0x102000, 0x103000, 0x101000).is_err());
-        assert!(circle_fault_addresses_from_symbols(0x102000, 0x102080, 0x200000).is_err());
+        assert!(
+            circle_fault_addresses_from_symbols(0x102000, 0x101fff, 0x101000, 0x104000).is_err()
+        );
+        assert!(
+            circle_fault_addresses_from_symbols(0x102000, 0x103000, 0x101000, 0x104000).is_err()
+        );
+        assert!(
+            circle_fault_addresses_from_symbols(0x102000, 0x102080, 0x104000, 0x104000).is_err()
+        );
 
         let wrong_expectation = circle_fault_addresses {
             generation_1_instruction_pointer: test_circle_fault_addresses
@@ -20271,6 +20945,59 @@ mod tests {
     }
 
     #[test]
+    fn baseline_image_includes_earlier_routes_without_upgrading_their_images() {
+        let baseline = native_setup_bridge_smoke::baseline::feature;
+        let persistence = native_setup_bridge_smoke::persistence::feature;
+        let prior = build_feature_dependencies(&[persistence]);
+        assert!(!prior.contains(&baseline));
+        assert!(native_manifest_smoke::selected(&[baseline]));
+        assert!(!native_program_smoke::selected(&[
+            native_program_smoke::feature,
+            baseline
+        ]));
+        for requested in [vec![baseline], vec![persistence, baseline]] {
+            let features = build_feature_dependencies(&requested);
+            assert_eq!(features.len(), prior.len() + 1);
+            assert!(prior.iter().all(|feature| features.contains(feature)));
+            assert_eq!(build_feature_dependencies(&features), features);
+            assert!(native_manifest_smoke::selected(&features));
+            assert!(!native_program_smoke::selected(&features));
+        }
+    }
+
+    #[test]
+    fn persistence_image_includes_earlier_routes_without_upgrading_their_images() {
+        let persistence = native_setup_bridge_smoke::persistence::feature;
+        let conversation = native_setup_bridge_smoke::conversation::feature;
+        let prior = build_feature_dependencies(&[conversation]);
+        assert!(!prior.contains(&persistence));
+        for requested in [vec![persistence], vec![conversation, persistence]] {
+            let features = build_feature_dependencies(&requested);
+            assert_eq!(features.len(), prior.len() + 1);
+            assert!(prior.iter().all(|feature| features.contains(feature)));
+            assert_eq!(build_feature_dependencies(&features), features);
+            assert!(native_manifest_smoke::selected(&features));
+            assert!(!native_program_smoke::selected(&features));
+        }
+    }
+
+    #[test]
+    fn conversation_image_includes_earlier_routes_without_upgrading_their_images() {
+        let conversation = native_setup_bridge_smoke::conversation::feature;
+        let sidebar = native_setup_bridge_smoke::sidebar::feature;
+        let prior = build_feature_dependencies(&[sidebar]);
+        assert!(!prior.contains(&conversation));
+        for requested in [vec![conversation], vec![sidebar, conversation]] {
+            let features = build_feature_dependencies(&requested);
+            assert_eq!(features.len(), prior.len() + 1);
+            assert!(prior.iter().all(|feature| features.contains(feature)));
+            assert_eq!(build_feature_dependencies(&features), features);
+            assert!(native_manifest_smoke::selected(&features));
+            assert!(!native_program_smoke::selected(&features));
+        }
+    }
+
+    #[test]
     fn source_execute_build_selection_matches_cargo_dependencies_and_proof_precedence() {
         let execute = source_execute_smoke::feature;
         let loader = linux_loader_entry_smoke::feature;
@@ -20361,6 +21088,19 @@ mod tests {
             (linux_tls_smoke::feature, linux_tls_smoke::selected),
         ];
         for (name, selected) in lower {
+            for profile in [
+                linux_loader_entry_smoke::echo_feature,
+                linux_loader_entry_smoke::cat_feature,
+                linux_loader_entry_smoke::android_feature,
+            ] {
+                for features in [
+                    vec![profile, name],
+                    build_feature_dependencies(&[profile, name]),
+                ] {
+                    assert!(linux_loader_entry_smoke::selected(&features), "{name}");
+                    assert!(!selected(&features), "{profile} must precede {name}");
+                }
+            }
             let features = build_feature_dependencies(&[execute, name]);
             assert!(source_execute_smoke::selected(&features), "{name}");
             assert!(!selected(&features), "{name}");
@@ -20431,6 +21171,49 @@ mod tests {
     }
 
     #[test]
+    fn pinned_programs_use_the_loader_without_changing_other_payloads() {
+        use linux_loader_entry_artifact::program_profile;
+        use linux_loader_entry_smoke::{cat_feature, echo_feature, feature, profile_for, selected};
+        assert_eq!(profile_for(&[feature]), program_profile::true_program);
+        // Host packaging, kernel runtime and native observer agree on
+        // command precedence even when Cargo unifies multiple features.
+        let android = linux_loader_entry_smoke::android_feature;
+        assert_eq!(profile_for(&[android, cat_feature]), program_profile::cat);
+        assert_eq!(
+            profile_for(&[cat_feature, android, echo_feature]),
+            program_profile::echo
+        );
+        for (name, profile) in [
+            (echo_feature, program_profile::echo),
+            (cat_feature, program_profile::cat),
+            (
+                linux_loader_entry_smoke::android_feature,
+                program_profile::android,
+            ),
+        ] {
+            let expanded = build_feature_dependencies(&[name]);
+            assert_eq!(expanded, [name, feature]);
+            assert!(selected(&[name]));
+            assert!(selected(&expanded));
+            assert_eq!(profile_for(&expanded), profile);
+            assert_eq!(build_feature_dependencies(&expanded), expanded);
+            assert!(!linux_tls_smoke::selected(&expanded));
+            for higher in [
+                source_execute_smoke::feature,
+                source_write_smoke::feature,
+                source_zero_smoke::feature,
+                "desktop_dev",
+                "fault_test",
+            ] {
+                assert!(
+                    !selected(&build_feature_dependencies(&[higher, name])),
+                    "{higher}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn all_feature_link_sets_are_exact_cumulative_terminal_tiers() {
         const older_features: &[&str] = &[
             "smoke_test",
@@ -20478,6 +21261,17 @@ mod tests {
             native_application_smoke::feature,
             native_runtime_smoke::feature,
             native_manifest_smoke::feature,
+            native_execution_smoke::feature,
+            native_setup_smoke::feature,
+            native_setup_state_smoke::feature,
+            native_setup_completion_smoke::feature,
+            native_setup_bridge_smoke::feature,
+            native_setup_bridge_smoke::preferences::feature,
+            native_setup_bridge_smoke::desktop::feature,
+            native_setup_bridge_smoke::sidebar::feature,
+            native_setup_bridge_smoke::conversation::feature,
+            native_setup_bridge_smoke::baseline::feature,
+            native_setup_bridge_smoke::persistence::feature,
             native_program_smoke::feature,
             native_durable_smoke::feature,
             native_durable_failure_smoke::feature,
@@ -20493,6 +21287,9 @@ mod tests {
             shared_veil_smoke::feature,
             linux_tls_smoke::feature,
             linux_loader_entry_smoke::feature,
+            linux_loader_entry_smoke::echo_feature,
+            linux_loader_entry_smoke::cat_feature,
+            linux_loader_entry_smoke::android_feature,
             source_execute_smoke::feature,
             source_write_smoke::feature,
             source_zero_smoke::feature,

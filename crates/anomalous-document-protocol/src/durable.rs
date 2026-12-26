@@ -34,6 +34,8 @@
 
 use crate::{client_identity, document_store, operation, record, service_error, text_capacity};
 
+pub mod setup;
+
 pub const sector_size: usize = 512;
 pub const sector_count: usize = 5;
 
@@ -135,14 +137,7 @@ pub fn format_disposable<I: sector_io + ?Sized>(
     initial: &[u8],
 ) -> Result<(), durable_error> {
     crate::validate_text(initial).map_err(|_| durable_error::invalid_text)?;
-    let mut sector = [0; sector_size];
-    for index in 0..sector_count as u64 {
-        io.read_sector(index, &mut sector)
-            .map_err(|_| durable_error::read_failed)?;
-        if sector.iter().any(|byte| *byte != 0) {
-            return Err(durable_error::not_blank);
-        }
-    }
+    require_blank(io)?;
     let mut text = [0; text_capacity];
     text[..initial.len()].copy_from_slice(initial);
     let initial = recovered_document {
@@ -155,6 +150,18 @@ pub fn format_disposable<I: sector_io + ?Sized>(
     io.write_sector(0, &header(identity))
         .map_err(|_| durable_error::outcome_unknown)?;
     publish(io, identity, &initial)
+}
+
+fn require_blank<I: sector_io + ?Sized>(io: &mut I) -> Result<(), durable_error> {
+    let mut sector = [0; sector_size];
+    for index in 0..sector_count as u64 {
+        io.read_sector(index, &mut sector)
+            .map_err(|_| durable_error::read_failed)?;
+        if sector.iter().any(|byte| *byte != 0) {
+            return Err(durable_error::not_blank);
+        }
+    }
+    Ok(())
 }
 
 /// Read both independently checked slot pairs without writing any device byte.
@@ -336,10 +343,19 @@ fn publish<I: sector_io + ?Sized>(
 ) -> Result<(), durable_error> {
     let body = encode_body(identity, value);
     let commit = encode_commit(identity, value, read_u32(&body, 508));
-    io.write_sector(1 + value.slot() * 2, &body)
+    publish_slot(io, value.slot(), &body, &commit)
+}
+
+fn publish_slot<I: sector_io + ?Sized>(
+    io: &mut I,
+    slot: u64,
+    body: &[u8; sector_size],
+    commit: &[u8; sector_size],
+) -> Result<(), durable_error> {
+    io.write_sector(1 + slot * 2, body)
         .map_err(|_| durable_error::outcome_unknown)?;
     io.flush().map_err(|_| durable_error::outcome_unknown)?;
-    io.write_sector(2 + value.slot() * 2, &commit)
+    io.write_sector(2 + slot * 2, commit)
         .map_err(|_| durable_error::outcome_unknown)?;
     io.flush().map_err(|_| durable_error::outcome_unknown)
 }

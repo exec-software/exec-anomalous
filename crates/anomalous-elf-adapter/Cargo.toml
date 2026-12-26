@@ -11,6 +11,7 @@ publish = false
 [features]
 default = []
 linux_image = []
+android_image = ["linux_image"]
 
 [lib]
 path = "src/lib.rs"

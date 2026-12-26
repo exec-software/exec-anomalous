@@ -13,13 +13,10 @@ use anomalous_abi::application::{
     application_theme,
 };
 use anomalous_editor_contract::{editor_state, frame_byte_count, render, theme};
-use core::{
-    arch::{asm, global_asm},
-    panic::PanicInfo,
-    ptr,
-};
+use core::{arch::asm, panic::PanicInfo, ptr};
 
-global_asm!(include_str!("entry.S"), options(att_syntax));
+#[cfg(not(android_ndk_guest))]
+core::arch::global_asm!(include_str!("entry.S"), options(att_syntax));
 
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".data.elf_canary")]
@@ -263,6 +260,7 @@ fn encode_surface(state: &editor_state, sequence: u64, buffers: &mut client_buff
 fn source(fault: bool, buffers: &mut client_buffers) -> ! {
     #[cfg(feature = "tls")]
     tls::probe();
+    #[cfg(not(android_ndk_guest))]
     assert_eq!(syscall(u64::MAX, 0, 0, 0), not_implemented);
     // SAFETY: The leaf fixture preserves SysV state, asserts its own red zone
     // and GPR/RCX/R11 results, and performs a second unsupported raw syscall.
@@ -389,9 +387,16 @@ unsafe fn startup_scenario(initial: *const u64) -> bool {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn anomalous_linux_client_run(initial: *const u64) -> ! {
+unsafe extern "C" fn anomalous_linux_client_run(
+    initial: *const u64,
+    #[cfg(android_ndk_guest)] ndk_probe: i64,
+) -> ! {
+    // The NDK handoff owns the first of the two unsupported calls in this
+    // profile. Its actual return and both syscall counts must independently fit.
+    #[cfg(android_ndk_guest)]
+    assert_eq!(ndk_probe, not_implemented);
     // SAFETY: The ELF entry establishes the documented process stack; parsing
-    // here precedes all syscalls and never consults native fixed-address args.
+    // here is independent of any NDK checks and uses no fixed-address args.
     let fault = unsafe { startup_scenario(initial) };
     // SAFETY: Initialized private RW bytes are retained for the task lifetime.
     assert_eq!(

@@ -26,7 +26,7 @@ pub(super) const sse_feed_result_schema: &str =
     "nil::std::core::Result<array<nilweb::http::sse::sse_event>,text>";
 const sse_feed_result: choice<'static> = choice::result(sse_event_array, "text");
 pub(super) const nildata_value: &str = "nil::std::nildata::Value";
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "native_setup"))]
 pub(super) const value_option_schema: &str = "nil::std::core::Option<nil::std::nildata::Value>";
 pub(super) const value_option_signature: &str = "Option<nil::std::nildata::Value>";
 pub(super) const value_option_result_schema: &str =
@@ -39,6 +39,21 @@ pub(super) const i64_result_schema: &str = "nil::std::core::Result<i64,text>";
 #[cfg(not(target_os = "none"))]
 pub(super) const i64_result_signature: &str = "Result<i64,text>";
 const value_option_result: choice<'static> = choice::result(value_option_signature, "text");
+#[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+pub(super) const text_option_signature: &str = "Option<text>";
+#[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+const text_option_result: choice<'static> = choice::result(text_option_signature, "text");
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup"))]
+pub(super) fn normalized_payload(value: &str, syntax: edition_syntax) -> &str {
+    match value {
+        value_option_schema if syntax.setup_response() => value_option_signature,
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+        "nil::std::core::Option<text>" if syntax.desktop_preference() => text_option_signature,
+        _ => value,
+    }
+}
+
 const bool_result: choice<'static> = choice::result("bool", "text");
 
 /// Validate completely before publishing any output bytes.
@@ -81,6 +96,13 @@ impl<'a> choice<'a> {
 }
 
 pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice<'_>>, error> {
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    if syntax.conversation_save() && name == super::preference_response::conversation_save::result {
+        return Ok(Some(choice::result(
+            super::preference_response::conversation_save::array,
+            "text",
+        )));
+    }
     #[cfg(not(target_os = "none"))]
     if syntax.bundled_stdlib_map()
         && let Some(payload) = super::bundled_stdlib_map::option_payload(name)
@@ -90,12 +112,28 @@ pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice
         }
         return Ok(Some(choice::option(payload)));
     }
-    if syntax.chat_json_decoder() {
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    if syntax.desktop_preference()
+        && name == "nil::std::core::Result<nil::std::core::Option<text>,text>"
+    {
+        return Ok(Some(text_option_result));
+    }
+    if syntax.chat_json_decoder() || syntax.setup_response() {
         match name {
             value_option_result_schema => return Ok(Some(value_option_result)),
             bool_result_schema => return Ok(Some(bool_result)),
             _ => {}
         }
+    }
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+    if syntax.sidebar_preference() && name == super::preference_response::sidebar::project_result {
+        return Ok(Some(choice::result(
+            super::preference_response::sidebar::project_array,
+            "text",
+        )));
+    }
+    if syntax.bundled_file_time() && name == bool_result_schema {
+        return Ok(Some(bool_result));
     }
     if syntax.sse_process_line() && name == sse_result_schema {
         return Ok(Some(sse_result));
@@ -114,6 +152,15 @@ pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice
 }
 
 pub(super) fn signature(name: &str, syntax: edition_syntax) -> Result<Option<choice<'_>>, error> {
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    if syntax.conversation_save()
+        && name == super::preference_response::conversation_save::signature
+    {
+        return Ok(Some(choice::result(
+            super::preference_response::conversation_save::array,
+            "text",
+        )));
+    }
     #[cfg(not(target_os = "none"))]
     if syntax.bundled_entropy()
         && matches!(
@@ -123,7 +170,17 @@ pub(super) fn signature(name: &str, syntax: edition_syntax) -> Result<Option<cho
     {
         return schema(name, syntax);
     }
-    if syntax.chat_json_decoder() {
+    if syntax.bundled_file_time() {
+        match name {
+            bool_result_schema | i64_result_schema => return schema(name, syntax),
+            bool_result_signature => return Ok(Some(bool_result)),
+            _ => {}
+        }
+    }
+    if syntax.setup_response() && name.starts_with("nil::std::core::") {
+        return schema(name, syntax);
+    }
+    if syntax.chat_json_decoder() || syntax.setup_response() {
         match name {
             value_option_result_signature => return Ok(Some(value_option_result)),
             bool_result_signature => return Ok(Some(bool_result)),

@@ -9,7 +9,36 @@ description = "Experimental bounded host qualification core for admitted NIL"
 publish = false
 
 [features]
+native_conversation_save = [
+    "native_conversation_preferences",
+    "native_sidebar_preferences",
+    "anomalous-program-flow/native_conversation_save",
+]
+native_renderer_baseline = [
+    "native_conversation_save",
+    "native_renderer_persistence",
+    "anomalous-native-runtime/native_renderer_baseline",
+]
 host_conformance = ["anomalous-program-flow/host_conformance"]
+native_setup = ["anomalous-program-flow/native_setup"]
+native_setup_state = ["native_setup", "anomalous-program-flow/native_setup_state"]
+native_setup_completion = ["native_setup_state", "anomalous-program-flow/native_setup_completion"]
+native_renderer_preferences = ["native_setup_state", "anomalous-program-flow/native_renderer_preferences"]
+native_desktop_preferences = ["native_renderer_preferences", "anomalous-program-flow/native_desktop_preferences"]
+native_sidebar_preferences = [
+    "native_desktop_preferences",
+    "anomalous-program-flow/native_sidebar_preferences",
+    "anomalous-program-manifest/native_sidebar_preferences",
+]
+native_conversation_preferences = [
+    "native_desktop_preferences",
+    "anomalous-program-flow/native_conversation_preferences",
+    "anomalous-program-manifest/native_conversation_preferences",
+]
+native_renderer_persistence = [
+    "native_conversation_preferences",
+    "anomalous-native-runtime/native_renderer_persistence",
+]
 
 [[example]]
 name = "program_conformance_probe"
@@ -215,3 +244,11 @@ required-features = ["host_conformance"]
 anomalous-program-manifest = { workspace = true, features = ["execution_view"] }
 anomalous-native-runtime.workspace = true
 anomalous-program-flow.workspace = true
+
+[[example]]
+name = "program_bundled_file_time_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "conversation_matrix_probe"
+required-features = ["native_renderer_baseline"]

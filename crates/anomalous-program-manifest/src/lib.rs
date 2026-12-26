@@ -29,12 +29,30 @@ const version: u16 = 1;
 pub mod authority {
     pub const console_write: u64 = 1;
     pub const monotonic_clock_read: u64 = 1 << 2;
-    #[cfg(not(target_os = "none"))]
     pub const wall_clock_read: u64 = 1 << 3;
     #[cfg(not(target_os = "none"))]
     pub const sleep: u64 = 1 << 4;
     #[cfg(not(target_os = "none"))]
     pub const entropy_read: u64 = 1 << 5;
+    #[cfg(not(target_os = "none"))]
+    pub const file_time: u64 = 1 << 6;
+    /// Read the single setup snapshot attached to a profile-55 launch.
+    pub const setup_state_read: u64 = 1 << 7;
+    /// Commit the setup object attached to a profile-56 execution.
+    pub const setup_state_write: u64 = 1 << 8;
+    /// Read the scoped appearance object attached to a profile-57 execution.
+    pub const appearance_state_read: u64 = 1 << 9;
+    /// Read the scoped desktop object attached to a profile-58 execution.
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+    pub const desktop_state_read: u64 = 1 << 10;
+
+    /// Read the scoped sidebar object attached to a profile-59 execution.
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+    pub const sidebar_state_read: u64 = 1 << 11;
+
+    /// Read the scoped conversation snapshot attached to a profile-60 execution.
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
+    pub const conversation_state_read: u64 = 1 << 12;
 
     /// Workload services understood by manifest derivation profile 1.
     pub const known: u64 = console_write;

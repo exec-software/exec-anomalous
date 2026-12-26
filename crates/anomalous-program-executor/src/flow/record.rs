@@ -50,8 +50,19 @@ struct descriptor {
     layout: u8,
 }
 
+const descriptor_slots: usize = if cfg!(any(
+    not(target_os = "none"),
+    feature = "native_conversation_save"
+)) {
+    1024
+} else {
+    maximum_records
+};
+
 pub(super) struct record_arena<'a> {
-    descriptors: [Option<descriptor>; maximum_records],
+    descriptors: [Option<descriptor>; descriptor_slots],
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    limit: usize,
     fields: [field_cell<'a>; maximum_record_fields],
     used: usize,
     count: usize,
@@ -60,7 +71,9 @@ pub(super) struct record_arena<'a> {
 impl<'a> record_arena<'a> {
     pub(super) const fn new() -> Self {
         Self {
-            descriptors: [None; maximum_records],
+            descriptors: [None; descriptor_slots],
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            limit: maximum_records,
             fields: [field_cell::integer(0); maximum_record_fields],
             used: 0,
             count: 0,
@@ -69,9 +82,18 @@ impl<'a> record_arena<'a> {
 
     pub(super) fn clear(&mut self) {
         self.descriptors.fill(None);
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        {
+            self.limit = maximum_records;
+        }
         self.fields.fill(field_cell::integer(0));
         self.used = 0;
         self.count = 0;
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    pub(super) fn enable_conversation_save(&mut self) {
+        self.limit = descriptor_slots;
     }
 
     pub(super) fn allocate(
@@ -99,7 +121,11 @@ impl<'a> record_arena<'a> {
             return Err(error::invalid_state);
         }
         let end = self.used.checked_add(length).ok_or(error::record_limit)?;
-        if self.count == maximum_records || end > maximum_record_fields {
+        #[cfg(all(target_os = "none", not(feature = "native_conversation_save")))]
+        let limit = maximum_records;
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        let limit = self.limit;
+        if self.count == limit || end > maximum_record_fields {
             return Err(error::record_limit);
         }
         // Preflight the whole layout and both capacities before publication.
@@ -331,6 +357,39 @@ mod tests {
     use anomalous_program_flow::{nested_records, validation_workspace};
     use anomalous_program_manifest::maximum_image_bytes;
     use std::{boxed::Box, vec};
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn conversation_save_record_capacity_is_local_to_one_execution() {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let source = b"# NIL Textual Module\nmodule records\n# Struct definitions\nstruct parent\n child: child\nend struct\nstruct child\n number: i64\nend struct\n@ai_context(\"Check per-execution record limits\")\n# declaration_line 1\nfunction main -> i64:\nPUSH_CONST 0\nRET\nend function\n";
+                let mut validation = Box::new(validation_workspace::new());
+                let mut image = vec![0; maximum_image_bytes];
+                let size = nested_records::encode(source, &mut image, &mut validation).unwrap();
+                let admitted = nested_records::admit(&image[..size], 0, &mut validation).unwrap();
+                let mut arena = record_arena::new();
+                for limit in [maximum_records, descriptor_slots, maximum_records] {
+                    if limit == descriptor_slots {
+                        arena.enable_conversation_save();
+                    }
+                    for _ in 0..limit {
+                        arena.allocate(admitted.program(), 1).unwrap();
+                    }
+                    assert!(matches!(
+                        arena.allocate(admitted.program(), 1),
+                        Err(error::record_limit)
+                    ));
+                    assert_eq!((arena.count, arena.used), (limit, limit));
+                    arena.clear();
+                    assert!(arena.is_clear());
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 
     #[test]
     fn invalid_children_and_receivers_cannot_mutate_a_nested_field() {
