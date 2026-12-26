@@ -214,3 +214,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0208 — Preserve the Linux echo break on refused growth](0208-preserve-the-linux-echo-break-on-refused-growth.md) — Return the original break twice and capture libc's 1 MiB anonymous mapping request.
 - [0209 — Back the Linux echo allocation](0209-back-the-linux-echo-allocation.md) — Keep the thread pages live while libc uses a separate 1 MiB allocation and the supervisor retires it.
 - [0210 — Capture Linux echo output and exit](0210-capture-linux-echo-output-and-exit.md) — Capture ten bytes from the caller, close both standard streams and verify successful retirement.
+- [0211 — Copy Linux standard input through cat](0211-copy-linux-standard-input-through-cat.md) — Verify binary and text copies, EOF, three ordered closes and successful exit.

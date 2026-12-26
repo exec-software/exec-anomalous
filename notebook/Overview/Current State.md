@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-12-21
+date: 2026-12-25
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -8,7 +8,21 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux ELF checkpoint — echo writes its line and exits
+## Current Linux ELF checkpoint — cat copies standard input and exits
+
+The unchanged `/usr/bin/cat` copies a 13-byte binary input and a
+four-byte text input in separate launches. Both runs see EOF on the
+next read, close stdin, stdout and stderr and exit with status zero
+at call 41. Run `make linux-loader-cat-smoke` with the
+[pinned inputs](../../README.md) to check both samples at 96 and
+320 MiB and display the captured `Cat` line. The file is fixed for
+each launch. A useful next test is a second nonempty read with a
+different length before EOF.
+
+[ADR 0211](../../docs/adr/0211-copy-linux-standard-input-through-cat.md) ·
+[Guest log](../Development/2026-12-25%20Linux%20Cat%20Input%20Log.md)
+
+## Previous Linux ELF checkpoint — echo writes its line and exits
 
 The unchanged `/usr/bin/echo Anomalous` writes `Anomalous\n` from a
 private heap, closes stdout and stderr, then calls `exit_group(0)`.

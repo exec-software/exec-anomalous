@@ -1,5 +1,21 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux cat input and output (2026-12-25)
+
+[ADR 0211](../adr/0211-copy-linux-standard-input-through-cat.md) adds
+the third unchanged executable. The same `/usr/bin/cat` launch reads
+13 bytes in one run and four in another. The veil supplies the file
+status and contents. The supervisor validates the full 128 KiB request
+inside the existing 1 MiB allocation and commits only the returned bytes.
+It verifies that a new write request reads those bytes from the caller.
+The next read returns zero. Both runs close all three standard streams
+and exit at call 41 without resuming the caller.
+
+The [guest log](../../notebook/Development/2026-12-25%20Linux%20Cat%20Input%20Log.md)
+covers the two captures and the seven earlier stopping points. Each
+completed launch has one nonempty read and one full write. Multiple
+chunks, general file access and interactive input remain open.
+
 ## Pinned Linux echo output and exit (2026-12-21)
 
 [ADR 0207](../adr/0207-sample-monotonic-time-for-linux-echo.md) gives
