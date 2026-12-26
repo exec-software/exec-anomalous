@@ -1,0 +1,242 @@
+# One bounded Uniscreen layout. The caller owns file selection and publication.
+# OCUL | version | tabs | active index | dark | reduce motion | edge | anchor u16
+# Each tab holds package code, title length, card count, title, then card rows.
+# A row is a registered instrument and four little-endian u16 coordinates.
+# CRC-32 covers everything before the final four bytes.
+module oculus.lambda.layout_record
+
+import nil.std.core
+import nil.std.collections
+import nil.std.io
+import nil.std.text
+import anomalous.desk
+import lambda.lattice.document
+import lambda.lattice.operation
+import lambda.surface.layout
+import lambda.surface.desktop
+import lambda.surface.reactor
+import oculus.lattice.cell
+import oculus.lambda.uniscreen
+
+pub const layout_limit: i64 = 4096
+const header_size: i64 = 12
+const row_size: i64 = 9
+const title_limit: i64 = 44
+
+fn edge_code(side: text) -> i32
+    if side == "left" then return 0 end if
+    if side == "top" then return 1 end if
+    if side == "right" then return 2 end if
+    if side == "bottom" then return 3 end if
+    return -1
+end fn
+
+# A host may temporarily hide an unavailable package in its live catalogue.
+# Restoring the arrangement cannot register or enable a producer.
+fn package_code(id: text) -> i32
+    for code in [reactor_time, reactor_workspace, reactor_monitor]
+        if package_for(code) == id then return code end if
+    end for
+    return desk_none
+end fn
+
+# The first two slots are the shipped desks. Profiles inherit their owner's
+# application label and local action. No saved string can bind a command.
+fn local_tab(defaults: desk_strip, index: i64, owner: i32, title: text) -> Result<desk_tab, text>
+    let id = package_for(owner)
+    if id == "" then return Result.Error("Unknown Reactor package") end if
+    if title == "" or title.len() > title_limit or trim(title) != title then
+        return Result.Error("Invalid desk title")
+    end if
+    if index < 2 then
+        let tab = defaults.tabs[index]
+        if tab.package_id != id then return Result.Error("Unexpected preset owner") end if
+        tab.title = title
+        return Result.Ok(tab)
+    end if
+    return Result.Ok(personal_tab(index + 1, id, reactor_title(owner), title))
+end fn
+
+fn same_binding(tab: desk_tab, expected: desk_tab) -> bool
+    return tab.id == expected.id and tab.application == expected.application
+        and tab.package_id == expected.package_id and tab.view_id == expected.view_id
+        and tab.personal == expected.personal and tab.action_id == expected.action_id
+        and tab.action_title == expected.action_title
+end fn
+
+fn valid_rect(at: Rect) -> bool
+    return at.x >= 0 and at.y >= desk_dock_height
+        and at.width >= desk_min_width and at.height >= desk_min_height
+        and at.x <= 1000 - at.width and at.y <= 1000 - at.height
+end fn
+
+fn write_cards(data: array<u8>, book: Workbench) -> text
+    let page = book.desk.page
+    let count = card_count(page)
+    if cell_count(page) != 1 or not check(page) or value_at(page.cell_kind, 0) != kind_field
+        or vec_length(page.stage_cards) != 0 or atom_count(page) != count or prop_count(page) != 0 then
+        return "Unsupported instrument page"
+    end if
+    # desktop_layout includes a held card's transient raise. Only the lattice
+    # itself describes the committed order and rectangles.
+    let view = lay_out(page, 1000, 1000)
+    if vec_length(view.order) != count then return "Incomplete instrument order" end if
+    let mut i: i32 = 0
+    while i < count
+        let card = value_at(view.order, i)
+        let kind = instrument(book.desk, book.names, card)
+        let atom = edge(page.card_first_atom, card)
+        if not known_instrument(kind) or atom == none_index or edge(page.atom_next, atom) != none_index then
+            return "Unsupported instrument"
+        end if
+        let at = Rect { x: value_at(page.card_x, card), y: value_at(page.card_y, card),
+            width: value_at(page.card_width, card), height: value_at(page.card_height, card) }
+        if not valid_rect(at) then return "Invalid instrument placement" end if
+        let start = data.len()
+        let limit = start + row_size
+        data.push(kind as u8)
+        while data.len() < limit
+            data.push(0 as u8)
+        end while
+        let a = write_u16_le(data, start + 1, limit, at.x).unwrap()
+        let b = write_u16_le(data, a, limit, at.y).unwrap()
+        let c = write_u16_le(data, b, limit, at.width).unwrap()
+        let _ = write_u16_le(data, c, limit, at.height).unwrap()
+        i = i + 1
+    end while
+    return ""
+end fn
+
+pub fn encode_layout(s: Uniscreen) -> Result<array<u8>, text>
+    let tabs = s.books.len()
+    if tabs < 2 or tabs > 4 or tabs != s.strip.tabs.len() then return Result.Error("Invalid desk count") end if
+    let side = edge_code(s.drawer.edge)
+    if side < 0 or drawer_in_unibar(s.drawer).is_error() then return Result.Error("Invalid drawer setting") end if
+    let data: array<u8> = [79 as u8, 67 as u8, 85 as u8, 76 as u8, 1 as u8,
+        tabs as u8, 255 as u8, 0 as u8, 0 as u8, side as u8, 0 as u8, 0 as u8]
+    if s.dark then data[7] = 1 as u8 end if
+    if s.reduce_motion then data[8] = 1 as u8 end if
+    let header_end = write_u16_le(data, 10, header_size, s.drawer.anchor).unwrap()
+    let defaults = new_screen().strip
+    let mut i: i64 = 0
+    while i < tabs
+        let tab = s.strip.tabs[i]
+        let owner = package_code(tab.package_id)
+        let expected = local_tab(defaults, i, owner, tab.title)
+        if expected.is_error() then return Result.Error(expected.unwrap_error()) end if
+        if not same_binding(tab, expected.unwrap()) then return Result.Error("Invalid desk binding") end if
+        if tab.id == s.strip.active then data[6] = i as u8 end if
+        let count = card_count(s.books[i].desk.page)
+        if count > cell_capacity then return Result.Error("Too many instruments") end if
+        data.push(owner as u8)
+        data.push(tab.title.len() as u8)
+        data.push(count as u8)
+        let mut j: i64 = 0
+        while j < tab.title.len()
+            let ch = byte_at(tab.title, j)
+            if ch < 32 or ch > 126 then return Result.Error("Invalid desk title byte") end if
+            data.push(ch as u8)
+            j = j + 1
+        end while
+        let issue = write_cards(data, s.books[i])
+        if issue != "" then return Result.Error(issue) end if
+        i = i + 1
+    end while
+    if data[6] == 255 as u8 then return Result.Error("Unknown active desk") end if
+    let footer = data.len()
+    if footer + 4 > layout_limit then return Result.Error("Layout exceeds size limit") end if
+    let sum = crc32(data, 0, footer).unwrap()
+    while data.len() < footer + 4
+        data.push(0 as u8)
+    end while
+    let written = write_u32_le(data, footer, data.len(), sum).unwrap()
+    return Result.Ok(data)
+end fn
+
+# The caller bounds the entire row block before any field read. Replaying
+# the checked placement creates fresh identities and host policy decisions.
+fn read_cards(data: array<u8>, start: i64, limit: i64) -> Result<Workbench, text>
+    let (blank, initial) = new_desktop()
+    let mut desk = blank
+    let mut names = initial
+    let mut pos = start
+    while pos < limit
+        let at = Rect {
+            x: read_u16_le(data, pos + 1, limit).unwrap(),
+            y: read_u16_le(data, pos + 3, limit).unwrap(),
+            width: read_u16_le(data, pos + 5, limit).unwrap(),
+            height: read_u16_le(data, pos + 7, limit).unwrap()
+        }
+        let (next, table) = restore_instrument(desk, names, data[pos] as i32, at)
+        if next.reason != "" then return Result.Error(next.reason) end if
+        desk = next
+        names = table
+        pos = pos + row_size
+    end while
+    return Result.Ok(new_book(desk, names))
+end fn
+
+pub fn decode_layout(data: array<u8>) -> Result<Uniscreen, text>
+    if data.len() < header_size + 4 or data.len() > layout_limit then
+        return Result.Error("Invalid layout length")
+    end if
+    if data[0] != 79 as u8 or data[1] != 67 as u8 or data[2] != 85 as u8 or data[3] != 76 as u8
+        or data[4] != 1 as u8 then return Result.Error("Unknown layout format") end if
+    let limit = data.len() - 4
+    if crc32(data, 0, limit).unwrap() != read_u32_le(data, limit, data.len()).unwrap() then
+        return Result.Error("Invalid layout checksum")
+    end if
+    let tabs = data[5] as i64
+    let active = data[6] as i64
+    if tabs < 2 or tabs > 4 or active >= tabs then return Result.Error("Invalid desk selection") end if
+    if data[7] > 1 as u8 or data[8] > 1 as u8 or data[9] > 3 as u8 then
+        return Result.Error("Invalid layout settings")
+    end if
+    let sides = ["left", "top", "right", "bottom"]
+    let drawer = drawer_setting { edge: sides[data[9] as i32], anchor: read_u16_le(data, 10, limit).unwrap() }
+    if drawer_in_unibar(drawer).is_error() then return Result.Error("Invalid drawer setting") end if
+
+    let s = new_screen()
+    let defaults = s.strip
+    let books: array<Workbench> = []
+    let mut strip = empty_strip()
+    let mut pos = header_size
+    let mut i: i64 = 0
+    while i < tabs
+        if pos + 3 > limit then return Result.Error("Truncated desk header") end if
+        let owner = data[pos] as i32
+        let length = data[pos + 1] as i64
+        let count = data[pos + 2] as i64
+        pos = pos + 3
+        let end_title = pos + length
+        let end_cards = end_title + count * row_size
+        if length > title_limit or count > cell_capacity or end_cards > limit then
+            return Result.Error("Invalid desk length")
+        end if
+        if package_code(package_for(owner)) != owner then return Result.Error("Unknown desk owner") end if
+        let mut title = ""
+        while pos < end_title
+            let ch = data[pos] as i64
+            if ch < 32 or ch > 126 then return Result.Error("Invalid desk title byte") end if
+            title = title + from_byte(ch)
+            pos = pos + 1
+        end while
+        let tab = local_tab(defaults, i, owner, title)
+        if tab.is_error() then return Result.Error(tab.unwrap_error()) end if
+        let added = add_desk(strip, tab.unwrap())
+        if added.is_error() then return Result.Error(added.unwrap_error()) end if
+        strip = added.unwrap()
+        let book = read_cards(data, pos, end_cards)
+        if book.is_error() then return Result.Error(book.unwrap_error()) end if
+        books.push(book.unwrap())
+        pos = end_cards
+        i = i + 1
+    end while
+    if pos != limit then return Result.Error("Trailing layout bytes") end if
+    s.books = books
+    s.strip = select_desk(strip, strip.tabs[active].id).unwrap()
+    s.drawer = drawer
+    s.dark = data[7] == 1 as u8
+    s.reduce_motion = data[8] == 1 as u8
+    return Result.Ok(s)
+end fn
