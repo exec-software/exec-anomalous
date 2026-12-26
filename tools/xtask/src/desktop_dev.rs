@@ -946,10 +946,19 @@ mod tests {
         assert!(acquire_workspace_lock_in(&directory).is_err());
         let first = run_artifacts::prepare(&stable, &directory).unwrap();
         fs::write(&first.serial_log, b"first run log").unwrap();
+        // A sibling process may still hold a duplicate between fork and exec.
+        // Keep one open to exercise that lifetime without a timing race.
+        #[cfg(unix)]
+        let duplicate = lock._file.try_clone().unwrap();
         drop(lock);
         // A second build may replace the stable disk while the first desktop
         // retains its inspected bytes and its own logging namespace.
         let next_lock = acquire_workspace_lock_in(&directory).unwrap();
+        #[cfg(unix)]
+        {
+            drop(duplicate);
+            assert!(acquire_workspace_lock_in(&directory).is_err());
+        }
         let replacement = vec![0x82_u8; disk_size as usize];
         fs::write(&stable, &replacement).unwrap();
         let second = run_artifacts::prepare(&stable, &directory).unwrap();

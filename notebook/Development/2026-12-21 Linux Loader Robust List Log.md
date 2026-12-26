@@ -13,7 +13,7 @@ The implementation at `8bf234a` includes the native conversation baseline.
 
 ## Reproduction
 
-Select the [reviewed Linux files](../../README.md#pinned-linux-regression-inputs).
+Select the [reviewed Linux files](../../readme.md#pinned-linux-regression-inputs).
 The host libc package had changed, so this run used the retained executable,
 interpreter and libc with all three hash checks intact. Run the following
 at the implementation checkpoint, before rebuilding any inputs.

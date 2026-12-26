@@ -51,7 +51,7 @@ history remain a separate integration gate, alongside live disk persistence.
 ## Selected architecture
 
 Accepted [ADR 0062](../../docs/adr/0062-design-native-object-filesystem.md) records
-the requirements. The [filesystem architecture](../../docs/architecture/filesystem.md)
+the requirements. The [filesystem architecture](../../specs/system/filesystem.md)
 defines stable store/object identity, immutable versions, live and snapshot
 views, namespace bindings and fresh task-bound authority as separate concepts.
 Rename preserves identity; path reuse cannot retarget an open editor. Native

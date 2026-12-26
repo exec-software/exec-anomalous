@@ -48,7 +48,7 @@ supervisor's successful test result is separate from a process exit.
 ## Reproduction
 
 Run `make linux-loader-echo-smoke` and `make linux-loader-entry-smoke`
-with the [reviewed inputs](../../README.md). Use the
+with the [reviewed inputs](../../readme.md). Use the
 [filtered QEMU trace](2026-12-21%20Linux%20Echo%20Startup%20Log.md) to
 check execution independently of the serial log. The current echo image
 must show `0x40003010` followed by `0x400024d0` six times. Both fresh

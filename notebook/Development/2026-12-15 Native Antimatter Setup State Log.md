@@ -47,4 +47,4 @@ Set `ANOMALOUS_NATIVE_SETUP_STATE_FIXTURES` to the absolute directory
 containing the pinned compiler edition, both Linux response captures,
 and the saved and malformed setup inputs. `make native-setup-state-smoke`
 uses those private inputs to build and verify the default-off guest.
-[ADR 0174](../../docs/adr/0174-qualify-scoped-native-antimatter-setup-state.md)
+[ADR 0217](../../docs/adr/0217-qualify-scoped-native-antimatter-setup-state.md)

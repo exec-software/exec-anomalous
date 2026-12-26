@@ -100,7 +100,7 @@ in `make check` and the other 23 qualification targets passed.
 
 ## Next qualification
 
-Try the compact freestanding validator from ADR 0181. The sidebar has
+Try the compact freestanding validator from ADR 0224. The sidebar has
 424 blocks across the edition and at most 45 in a single function.
 Using the measured desktop workspaces, the full sidebar package reserve
 and two transfer pages would occupy 1,202,336 of the arena's 1,310,720
@@ -109,5 +109,5 @@ the actual freestanding build, its constructor stack and its output
 before proposing a guest method. Keep the 512-byte bound explicit until
 a larger response transport is qualified.
 
-[ADR 0183](../../docs/adr/0183-qualify-host-antimatter-sidebar-loading.md) ·
-[Execution readiness](../../docs/architecture/execution-readiness.md)
+[ADR 0226](../../docs/adr/0226-qualify-host-antimatter-sidebar-loading.md) ·
+[Execution readiness](../../specs/system/execution-readiness.md)

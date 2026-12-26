@@ -55,7 +55,7 @@ transcripts byte for byte.
 
 ## Replay and checks
 
-Use the [reviewed Linux inputs](../../README.md#pinned-linux-regression-inputs).
+Use the [reviewed Linux inputs](../../readme.md#pinned-linux-regression-inputs).
 A new build may select fresh random bytes. For a comparison across
 builds, set `ANOMALOUS_LINUX_LOADER_RANDOM` to a retained 16-byte file.
 Run each verifier against the build that supplied its inputs.

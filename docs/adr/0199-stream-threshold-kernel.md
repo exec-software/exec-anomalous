@@ -49,5 +49,5 @@ truthful BIOS memory map and functioning A20 control.
 Each disk contains its own loader. Existing disks keep their original
 limits. Rebuilding the disk together with its kernel selects the new
 loader without changing the application ABI, guest storage or ELF
-comparison workload. The [boot contract](../architecture/boot.md#bios-kernel-transfer)
+comparison workload. The [boot contract](../../specs/system/boot.md#bios-kernel-transfer)
 describes the automated boundary check.

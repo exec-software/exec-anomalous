@@ -1,7 +1,7 @@
 # Repository guidance for coding agents
 
 Anomalous is pre-alpha operating-system research for people and machines. Read
-`VISION.md`, `docs/architecture`, accepted records in `docs/adr`, and
+`VISION.md`, `specs/`, accepted records in `docs/adr`, and
 `notebook/Overview/Current State.md` before an architectural change.
 
 ## Non-negotiable project decisions
@@ -11,6 +11,57 @@ Anomalous is pre-alpha operating-system research for people and machines. Read
   remains authoritative until qualified Ny replacements exist; ADR 0016's
   adoption gates and a separate privileged-migration ADR still apply. Assembly
   and unsafe Rust stay narrow and document invariants.
+- **Above the kernel, write new code in Ny and Matrix.** The carve-out above is
+  for *existing* verified Rust in privileged code, not a licence to add more.
+  New services, userspace, tooling and the desktop layer start in Ny and
+  Matrix; new Rust above the kernel needs a reason recorded in the change, not
+  just momentum. If the language or its libraries are missing something the
+  work needs, that gap is part of the work: fix it in the NIL framework or the
+  Ny toolchain rather than falling back to Rust to route around it. Anything
+  that could be a NIL standard-library improvement gets made as one, in the
+  framework, rather than solved locally and left for the next caller to hit.
+- **This repository is the kernel and the core.** The kernel, Threshold, the
+  core specs and the decision records live here. **Everything that builds on
+  top of the kernel gets its own repository**, pulled in as a submodule, so
+  each unit is versioned and shipped on its own. When work grows a new system,
+  the default is a new repository rather than a new directory here. This
+  repository will itself be ported to the canon template; until then it is the
+  one exception, not the pattern.
+- **Repository names carry their structure, because the structure is the
+  context.** Anomalous projects are always `exec-anomalous-<system>`, and each
+  subsection extends that name rather than starting a new one, so that related
+  units group by name alone and both people and agents can infer where a thing
+  sits from what it is called. The NIL framework carries **`exec-nilf`**, and
+  splits the same way as it is pulled apart: `exec-nilf-compiler`,
+  `exec-nilf-library`, `exec-nilf-assembler`. See ADR 0172 for the category
+  scheme and ADR 0177 for the kit.
+- **Every project has a root repository that pulls in its parts.** The root is
+  what somebody clones; the parts are what get versioned and shipped. This is
+  what the canon template exists for, and what the Execute toolchain — the
+  Unreal-Build-style orchestrator — builds, deploys, monitors and scans. Do not
+  flatten a project back into one tree to make a change easier.
+- **Build the public development kit as the work happens.** A capability is not
+  finished when the system can perform it; it is finished when somebody outside
+  this organization can reach it. Any change to a developer-facing interface
+  updates `exec-anomalous-dimension` in the same breath — the declaration, the
+  record of why, and its *reach*, meaning whether it is performed with proofs
+  behind it or merely declared. A change that leaves the kit behind is
+  incomplete in the way a change that leaves its tests behind is incomplete.
+  Done in spurts as it makes sense rather than as a gate on every commit. See
+  ADR 0177.
+- **A library is a dimension.** Program code *opens* a dimension to gain
+  capability and *closes* it to release it; the word covers library, framework
+  and SDK, static and dynamic. `grimoire` remains the repository category until
+  that rename is done as its own mechanical change.
+- **Anything public is a professional, enterprise-backed open-source project,
+  and must read like one.** Much of this tree still reads as research notes, a
+  proof of concept or something thrown together to see if it would work — which
+  is what it honestly was. That is no longer what it is. When you touch a
+  public repository, bring its `readme.md` and its front matter up to that
+  standard: what it is, what it is for, what state it is genuinely in. Being
+  professional means being accurate about pre-alpha status, never dressing it
+  up — a readme that overstates readiness fails the same standard as one that
+  reads like a lab notebook.
 - Project-defined code identifiers use `snake_case`, including types, variants,
   constants, labels, and test names.
 - Rust and C-family code use K&R brace placement and four-space indentation.
@@ -19,13 +70,22 @@ Anomalous is pre-alpha operating-system research for people and machines. Read
 - Neumorphic visual work must also meet accessibility and nonvisual-state needs.
 - Broad compatibility, security, and performance claims require measured proof.
 - Keep working observations, experiments, and open questions in `notebook/`;
-  keep normative architecture and accepted decisions in `docs/`.
+  keep normative specifications and architecture in `specs/`, and accepted
+  decisions in `docs/adr`.
 
 ## Version control
 
 Commit and push small, tested checkpoints regularly. Do not accumulate multiple
 completed development slices in an uncommitted working tree. Preserve unrelated
 work and keep each checkpoint reviewable.
+
+Extracted codices follow the gigarepo layout (ADR 0172): they are git
+submodules under category folders such as `grimoire/`. Clone with
+`git clone --recurse-submodules`, or run `git submodule update --init
+--recursive` after checkout; `make archon-smoke` and `make archon-check`
+require `grimoire/matrix` to be initialized. Never edit a submodule's content
+from the Anomalous repository — commit and push in the submodule first, then
+update the pinned gitlink here.
 
 ## Validation
 

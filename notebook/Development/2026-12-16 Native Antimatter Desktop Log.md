@@ -139,4 +139,4 @@ documents before choosing a reply policy. The release's
 implementation should get the state from the compositor that owns
 the window.
 
-[ADR 0182](../../docs/adr/0182-qualify-native-antimatter-desktop-queries.md)
+[ADR 0225](../../docs/adr/0225-qualify-native-antimatter-desktop-queries.md)

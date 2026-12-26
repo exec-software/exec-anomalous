@@ -58,7 +58,7 @@ continued to run. All three tasks retired and resources were restored.
 ## Reproduction
 
 Run `make linux-loader-echo-smoke` and `make linux-loader-entry-smoke`
-with the [pinned inputs](../../README.md). The
+with the [pinned inputs](../../readme.md). The
 [filtered QEMU trace](2026-12-21%20Linux%20Echo%20Startup%20Log.md)
 should show entry at `0x40003010` followed by `main` at `0x400024d0`
 seven times for echo. Check retained serial records with

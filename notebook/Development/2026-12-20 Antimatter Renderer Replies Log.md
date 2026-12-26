@@ -15,7 +15,7 @@ remain available.
 
 ## What ran in the guest
 
-[ADR 0186](../../docs/adr/0186-qualify-bounded-antimatter-renderer-replies.md)
+[ADR 0229](../../docs/adr/0229-qualify-bounded-antimatter-renderer-replies.md)
 defines the opt-in version-3 transport. The guest still executes
 the four previously qualified NIL programs. Only desktop and sidebar
 receive a larger output budget. Their snapshots, execution grants

@@ -120,4 +120,4 @@ setup requests whose clients closed during shutdown. A further 32
 control boots checked refusals, legacy sessions and state isolation.
 VirtualBox was unavailable because the host denied driver access.
 
-[ADR 0180](../../docs/adr/0180-qualify-host-antimatter-desktop-preferences.md)
+[ADR 0223](../../docs/adr/0223-qualify-host-antimatter-desktop-preferences.md)

@@ -134,7 +134,7 @@ No physical or VirtualBox guest boot is claimed.
 
 The [registered TID proof](../../docs/adr/0130-return-the-pinned-linux-loader-tid.md)
 is independent of the conversation checks. Use the current public source
-tree and the [pinned loader inputs](../../README.md#pinned-linux-regression-inputs).
+tree and the [pinned loader inputs](../../readme.md#pinned-linux-regression-inputs).
 The [next Linux request](../Overview/Current%20State.md#paused-linux-elf-checkpoint--task-id-registration)
 is `set_robust_list(0x140001460, 24)`. Sequence 19 returned TID 1.
 The interpreter issued sequence 20 at `0x60014f7c` with FS base

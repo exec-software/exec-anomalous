@@ -58,7 +58,7 @@ withdraws the interpreter before the executable.
 
 ## Replay
 
-Use the [reviewed Linux inputs](../../README.md#pinned-linux-regression-inputs).
+Use the [reviewed Linux inputs](../../readme.md#pinned-linux-regression-inputs).
 Use the same 16-byte `ANOMALOUS_LINUX_LOADER_RANDOM` file to compare
 builds and verify each transcript against its matching artifacts.
 

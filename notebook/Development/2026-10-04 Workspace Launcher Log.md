@@ -37,7 +37,7 @@ the usual shell return. Outside press/release cannot click through, and stale
 or canceled menu gestures cannot launch an app. Human/machine commands retain
 the existing grants and publication contract.
 
-See [the launcher contract](../../docs/architecture/desktop-launcher.md).
+See [the launcher contract](../../specs/system/desktop-launcher.md).
 Commits `9282088` (direction) and `323eeae` (launcher) were pushed independently.
 
 ## Focused and native evidence

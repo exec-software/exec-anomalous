@@ -172,6 +172,54 @@ nyrt_context_end:
     ret
 .size nyrt_context_end, . - nyrt_context_end
 
+# void nyrt_profile_site(unsigned long site)
+#
+# The compiler emits a call to this at every function entry. The shipped
+# freestanding archive makes it a bare `ret`; this one is a bare `ret` that
+# first checks the mailbox was started, because a profile call arriving before
+# startup would mean compiled code ran before the shim handed it control, and
+# that is worth catching rather than ignoring.
+#
+# It takes no part in the ordering proof the other hooks keep between them, and
+# writes nothing. It cannot: the compiler calls it many times and interleaved
+# with everything else, so a counter compared against a fixed value would be a
+# statement about the compiler's inlining rather than about the probe. Counting
+# it was tried and removed -- the mailbox contract the kernel checks is read
+# before these hooks run, so a counter there is either always zero or a
+# contradiction, and evidence that cannot be placed in the protocol is worse
+# than none.
+.global nyrt_profile_site
+.type nyrt_profile_site, @function
+nyrt_profile_site:
+    ny_probe_check_started
+    ret
+.size nyrt_profile_site, . - nyrt_profile_site
+
+# long nyrt_bool_i64(unsigned long value)
+#
+# A checked narrowing: a value standing for a bool must be zero or one, and
+# anything else is a fault rather than a number to carry on with. The shipped
+# archive's version calls `nyrt_fail` with a message; this one routes to the
+# probe's own `nyrt_fail`, so an out-of-domain bool arrives as the same failure
+# the rest of this shim reports and the fixture already knows how to observe.
+#
+# Hand-written rather than linked, because `nyrt_bool_i64` is exported only by
+# the hosted archive. A freestanding Ny program cannot reach it, which is a gap
+# in the freestanding runtime and not a property of this probe -- recorded as
+# such, and fixed here at the only level this repository can fix it.
+.global nyrt_bool_i64
+.type nyrt_bool_i64, @function
+nyrt_bool_i64:
+    ny_probe_check_started
+    cmpq $1, %rdi
+    ja .Lny_probe_bool_invalid
+    movq %rdi, %rax
+    ret
+.Lny_probe_bool_invalid:
+    leaq anomalous_ny_probe_bool_message(%rip), %rdi
+    jmp nyrt_fail
+.size nyrt_bool_i64, . - nyrt_bool_i64
+
 .global nyrt_fail
 .type nyrt_fail, @function
 nyrt_fail:
@@ -237,6 +285,13 @@ anomalous_ny_probe_injected_message:
     .asciz "Ny Anomalous probe: injected context_end failure\n"
 .global anomalous_ny_probe_injected_message_end
 anomalous_ny_probe_injected_message_end:
+
+# What an out-of-domain bool is reported as. In the read-only extent with the
+# shim's other text, because a failure message that lived in writable memory
+# could be rewritten by the thing that is failing.
+.global anomalous_ny_probe_bool_message
+anomalous_ny_probe_bool_message:
+    .asciz "Ny Anomalous probe: bool outside {0,1}\n"
 
 .section .data.ny_probe_mailbox,"aw",@progbits
 .p2align 3

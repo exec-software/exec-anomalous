@@ -93,4 +93,4 @@ own costs. The 41-page observation cannot set that budget by itself.
 Replies above 512 bytes and the larger instruction requirement remain
 open.
 
-[ADR 0181](../../docs/adr/0181-qualify-freestanding-antimatter-desktop-preferences.md)
+[ADR 0224](../../docs/adr/0224-qualify-freestanding-antimatter-desktop-preferences.md)

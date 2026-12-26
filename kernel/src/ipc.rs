@@ -11,6 +11,7 @@ use core::ptr;
 use core::sync::atomic::{Ordering, compiler_fence};
 
 use crate::circle::{circle_child_kind, circle_error, circle_table};
+use crate::connect::{bond_table, carriage, flow, intent, label};
 use crate::identity::{endpoint_id, fixture_principal_id, next_generation, task_identity};
 use crate::sigil::{control_sigil_table, sigil_error, sigil_reference, sigil_rights};
 use crate::task::{synthetic_origin_metadata, task_error, task_snapshot, task_state, task_table};
@@ -38,6 +39,18 @@ impl ipc_payload {
         };
         payload.bytes[..bytes.len()].copy_from_slice(bytes);
         Ok(payload)
+    }
+
+    /// A message payload from bytes, or nothing if they do not fit one.
+    pub(crate) fn try_from_bytes(source: &[u8]) -> Option<Self> {
+        let length = u8::try_from(source.len()).ok()?;
+        if source.len() > ipc_payload_capacity {
+            return None;
+        }
+        let mut bytes = [0u8; ipc_payload_capacity];
+        bytes[..source.len()].copy_from_slice(source);
+        let payload = Self { length, bytes };
+        payload.is_well_formed().then_some(payload)
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
@@ -85,6 +98,15 @@ pub(crate) enum ipc_error {
 pub(crate) enum ipc_authorized_error {
     sigil(sigil_error),
     ipc(ipc_error),
+    /// The third link refused: no bond carries this value between these two endpoints.
+    ///
+    /// Separate from `sigil` because they are different refusals and collapsing them would lose
+    /// the distinction the design turns on. A sigil refusal says the sender may not reach that
+    /// endpoint at all. This says the sender may reach it and *this value* may not cross —
+    /// which is the question neither vendor could have answered.
+    unbonded(carriage),
+    /// The fourth link refused: the value does not permit that use. The message is untouched.
+    unusable(carriage),
 }
 
 /// Attribution copied from a fresh kernel task-table lookup.
@@ -126,6 +148,13 @@ pub(crate) struct ipc_message {
     endpoint: endpoint_id,
     sequence: u64,
     provenance: ipc_provenance,
+    /// What the value is, as its port declared it — carried the whole way, not re-derived here.
+    ///
+    /// This is where "the label travels with the value" stops being a phrase. Without it the far
+    /// end of a chain knows only who handed it something, and the fourth link has nothing to ask
+    /// its question about. Provenance says where it came *from*; the label says what it *is*,
+    /// and three programs later only the second one is still true.
+    value: label,
     payload: ipc_payload,
 }
 
@@ -136,6 +165,10 @@ impl ipc_message {
 
     pub(crate) const fn sequence(&self) -> u64 {
         self.sequence
+    }
+
+    pub(crate) const fn value(&self) -> label {
+        self.value
     }
 
     pub(crate) const fn provenance(&self) -> ipc_provenance {
@@ -213,6 +246,8 @@ struct ipc_slot {
     circle_generation: u64,
     principal: u64,
     origin: u64,
+    /// Carried whole, never taken apart: see `ipc_message::value`.
+    value: label,
     payload_length: u64,
     payload_bytes: [u8; ipc_payload_capacity],
 }
@@ -228,6 +263,7 @@ impl ipc_slot {
             circle_generation: 0,
             principal: 0,
             origin: 0,
+            value: label::void(),
             payload_length: 0,
             payload_bytes: [0; ipc_payload_capacity],
         }
@@ -242,11 +278,18 @@ impl ipc_slot {
             && self.circle_generation == 0
             && self.principal == 0
             && self.origin == 0
+            && self.value.is_void()
             && self.payload_length == 0
             && self.payload_bytes.iter().all(|byte| *byte == 0)
     }
 
-    fn write(&mut self, sequence: u64, provenance: ipc_provenance, payload: ipc_payload) {
+    fn write(
+        &mut self,
+        sequence: u64,
+        provenance: ipc_provenance,
+        value: label,
+        payload: ipc_payload,
+    ) {
         *self = Self {
             occupied: 1,
             sequence,
@@ -256,6 +299,7 @@ impl ipc_slot {
             circle_generation: provenance.task().circle().generation_value(),
             principal: provenance.principal().value(),
             origin: encode_origin(provenance.origin()),
+            value,
             payload_length: u64::from(payload.length),
             payload_bytes: payload.bytes,
         };
@@ -290,6 +334,7 @@ impl ipc_slot {
                 principal,
                 origin,
             },
+            value: self.value,
             payload,
         })
     }
@@ -504,11 +549,18 @@ impl<const endpoint_capacity: usize, const queue_capacity: usize>
         })
     }
 
+    /// The unauthorized primitive: no bond is consulted and no label is produced.
+    ///
+    /// `value` is what the caller already obtained from a port. The authorized path passes the
+    /// label the flow was carrying; callers that bypass authority pass `label::void()`, and a
+    /// value with no classification restricts no use, which is the right answer for a value that
+    /// never went through a port.
     fn send(
         &mut self,
         tasks: &task_table,
         sender: task_identity,
         endpoint: endpoint_id,
+        value: label,
         payload: ipc_payload,
     ) -> Result<u64, ipc_error> {
         let snapshot = tasks.snapshot(sender).map_err(ipc_error::task)?;
@@ -550,7 +602,12 @@ impl<const endpoint_capacity: usize, const queue_capacity: usize>
         }
 
         let sequence = record.next_sequence;
-        record.slots[tail].write(sequence, ipc_provenance::from_snapshot(snapshot), payload);
+        record.slots[tail].write(
+            sequence,
+            ipc_provenance::from_snapshot(snapshot),
+            value,
+            payload,
+        );
         record.tail = ((tail + 1) % queue_capacity) as u64;
         record.depth += 1;
         if sequence == u64::MAX {
@@ -612,25 +669,54 @@ impl<const endpoint_capacity: usize, const queue_capacity: usize>
 
     /// Authorize and enqueue as one serialized kernel operation. There is no
     /// crate-visible unguarded send surface.
+    /// Send one value across a bond the person agreed to.
+    ///
+    /// Two independent questions, asked in order, and deliberately not merged:
+    ///
+    /// - The sigil answers *may this sender reach that endpoint*. Authority the sender holds.
+    /// - The bond answers *may this value cross from here to there*. An agreement neither
+    ///   vendor could have made, because neither knows the other exists.
+    ///
+    /// A sender holding every right in the system still carries nothing without a bond, and a
+    /// bond carries nothing for a sender that was never authorized. Both, or neither is a
+    /// boundary. See `connect` and ADR 0175.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn send_authorized(
         &mut self,
         tasks: &task_table,
         sigils: &control_sigil_table,
+        bonds: &bond_table,
         sender: task_identity,
         reference: sigil_reference,
         endpoint: endpoint_id,
+        crossing: flow,
         payload: ipc_payload,
     ) -> Result<u64, ipc_authorized_error> {
         sigils
             .authorize_endpoint(tasks, sender, reference, endpoint, sigil_rights::send)
             .map_err(ipc_authorized_error::sigil)?;
-        self.send(tasks, sender, endpoint, payload)
+        let carried = bonds.may_carry(crossing, endpoint);
+        if !carried.allowed {
+            return Err(ipc_authorized_error::unbonded(carried));
+        }
+        self.send(tasks, sender, endpoint, crossing.value, payload)
             .map_err(ipc_authorized_error::ipc)
     }
 
     /// Authorize, preflight a fixed destination without side effects, perform
     /// an infallible copy commit, and only then consume the queue head.
     #[allow(clippy::too_many_arguments)]
+    /// Receive, having said what the value is wanted for.
+    ///
+    /// `purpose` is the receiver's own statement of intent, and the fourth link answers it from
+    /// the classification the value has been carrying since it left its port -- not from
+    /// anything the receiver or the sender says about it now. See `connect::purpose_table`.
+    ///
+    /// **A refused purpose leaves the message where it was.** The question is asked in the
+    /// preflight, before the queue head is consumed, so a receiver that asked for the wrong
+    /// thing has not destroyed somebody's data in the process of being told no. A refusal that
+    /// also loses the value is a worse outcome than no check at all: it converts a policy
+    /// question into data loss, and the caller cannot retry with an honest purpose.
     pub(crate) fn receive_authorized_with<P, C>(
         &mut self,
         tasks: &task_table,
@@ -638,6 +724,7 @@ impl<const endpoint_capacity: usize, const queue_capacity: usize>
         receiver: task_identity,
         reference: sigil_reference,
         endpoint: endpoint_id,
+        wanted_for: intent<'_>,
         preflight: P,
         commit: C,
     ) -> Result<ipc_message, ipc_authorized_error>
@@ -648,8 +735,25 @@ impl<const endpoint_capacity: usize, const queue_capacity: usize>
         sigils
             .authorize_endpoint(tasks, receiver, reference, endpoint, sigil_rights::receive)
             .map_err(ipc_authorized_error::sigil)?;
-        self.receive_with(tasks, receiver, endpoint, preflight, commit)
-            .map_err(ipc_authorized_error::ipc)
+        let mut refusal: Option<carriage> = None;
+        let outcome = self.receive_with(
+            tasks,
+            receiver,
+            endpoint,
+            |message| {
+                let answer = wanted_for.may_use(message.value());
+                if !answer.allowed {
+                    refusal = Some(answer);
+                    return false;
+                }
+                preflight(message)
+            },
+            commit,
+        );
+        if let Some(answer) = refusal {
+            return Err(ipc_authorized_error::unusable(answer));
+        }
+        outcome.map_err(ipc_authorized_error::ipc)
     }
 
     pub(crate) fn withdraw_endpoint(
@@ -861,6 +965,58 @@ mod tests {
             .expect("task")
     }
 
+    /// A bond that carries anything, so a test about sigil authority stays a test about sigil
+    /// authority.
+    ///
+    /// The third link and the sigil answer different questions, and a fixture that conflated
+    /// them would make every one of these tests fail for the wrong reason. Where a test is about
+    /// the bond itself, it builds its own.
+    use crate::connect::purpose_table;
+
+    /// These fixtures send unlabelled values, which restrict no use, so they need no rules.
+    ///
+    /// Said out loud because the alternative reading is wrong: this is not "the fourth link is
+    /// off here". It is asked on every one of these receives and it answers yes, because a value
+    /// that never went through a port carries no classification to restrict anything. Tests
+    /// about the link itself build their own rules and label their own values.
+    static no_rules: purpose_table = purpose_table::new();
+
+    fn any_purpose(rules: &purpose_table) -> intent<'_> {
+        intent { rules, purpose: 0 }
+    }
+
+    fn open_bond(endpoint: endpoint_id) -> (bond_table, flow) {
+        use crate::act::actor;
+        use crate::connect::{exposure_table, port_table};
+
+        let mut bonds = bond_table::new();
+        let origin = endpoint_id::try_from_parts(endpoint.slot() + 1, endpoint.generation_value())
+            .expect("nonzero generation");
+        let bond = bonds
+            .bind(actor::host, origin, endpoint, u64::MAX)
+            .expect("an attended binder and spare capacity");
+        // The value's classification comes from the port it left through, never from here: a
+        // fixture that could write its own label would be testing a claim, not a boundary.
+        let mut exposures = exposure_table::new();
+        let program = crate::identity::circle_id::try_from_parts(0, 1).expect("nonzero");
+        exposures
+            .admit(actor::host, program, 0, 2)
+            .expect("admitted to export");
+        let mut ports = port_table::new();
+        let port = ports
+            .declare(&exposures, program, origin, 0)
+            .expect("a port to leave by");
+        let value = ports.emit(port).expect("an open port emits");
+        (
+            bonds,
+            flow {
+                bond,
+                origin,
+                value,
+            },
+        )
+    }
+
     fn payload(bytes: &[u8]) -> ipc_payload {
         ipc_payload::copy_from(bytes).expect("bounded payload")
     }
@@ -975,7 +1131,10 @@ mod tests {
             .expect("endpoint");
         tasks.start(sender).expect("start sender");
 
-        assert_eq!(ipc.send(&tasks, sender, endpoint, payload(b"copy")), Ok(0));
+        assert_eq!(
+            ipc.send(&tasks, sender, endpoint, label::void(), payload(b"copy")),
+            Ok(0)
+        );
         let slot = &ipc.endpoints[endpoint.slot()].slots[0];
         let message = slot.message(endpoint).expect("stored message");
         assert_eq!(message.endpoint(), endpoint);
@@ -1017,7 +1176,7 @@ mod tests {
         tasks.exit(sender).expect("exit sender");
         let before = ipc.endpoints[endpoint.slot()];
         assert_eq!(
-            ipc.send(&tasks, sender, endpoint, payload(b"late")),
+            ipc.send(&tasks, sender, endpoint, label::void(), payload(b"late")),
             Err(ipc_error::sender_not_running)
         );
         assert_eq!(ipc.endpoints[endpoint.slot()], before);
@@ -1032,7 +1191,13 @@ mod tests {
         );
         tasks.start(second_sender).expect("start second sender");
         assert_eq!(
-            ipc.send(&tasks, second_sender, endpoint, payload(b"late")),
+            ipc.send(
+                &tasks,
+                second_sender,
+                endpoint,
+                label::void(),
+                payload(b"late")
+            ),
             Err(ipc_error::receiver_not_live)
         );
         assert_eq!(ipc.endpoints[endpoint.slot()], before);
@@ -1100,7 +1265,7 @@ mod tests {
             .create_endpoint(&mut circles, &tasks, receiver)
             .expect("suspended receiver remains live");
         assert_eq!(
-            ipc.send(&tasks, sender, endpoint, payload(b"queued")),
+            ipc.send(&tasks, sender, endpoint, label::void(), payload(b"queued")),
             Ok(0)
         );
         let queued = ipc.endpoints[endpoint.slot()];
@@ -1138,7 +1303,7 @@ mod tests {
             Err(ipc_error::receiver_not_live)
         );
         assert_eq!(
-            ipc.send(&tasks, sender, endpoint, payload(b"late")),
+            ipc.send(&tasks, sender, endpoint, label::void(), payload(b"late")),
             Err(ipc_error::receiver_not_live)
         );
         assert_eq!(
@@ -1199,12 +1364,18 @@ mod tests {
             .create_endpoint(&mut circles, &tasks, receiver)
             .expect("endpoint");
         tasks.start(sender).expect("start sender");
-        assert_eq!(ipc.send(&tasks, sender, endpoint, payload(b"a")), Ok(0));
-        assert_eq!(ipc.send(&tasks, sender, endpoint, payload(b"b")), Ok(1));
+        assert_eq!(
+            ipc.send(&tasks, sender, endpoint, label::void(), payload(b"a")),
+            Ok(0)
+        );
+        assert_eq!(
+            ipc.send(&tasks, sender, endpoint, label::void(), payload(b"b")),
+            Ok(1)
+        );
         let before = ipc.endpoints[endpoint.slot()];
 
         assert_eq!(
-            ipc.send(&tasks, sender, endpoint, payload(b"c")),
+            ipc.send(&tasks, sender, endpoint, label::void(), payload(b"c")),
             Err(ipc_error::would_block)
         );
         assert_eq!(ipc.endpoints[endpoint.slot()], before);
@@ -1236,8 +1407,14 @@ mod tests {
             .create_endpoint(&mut circles, &tasks, receiver)
             .expect("endpoint");
         tasks.start(sender).expect("start sender");
-        ipc.send(&tasks, sender, endpoint, payload(b"private-marker"))
-            .expect("send");
+        ipc.send(
+            &tasks,
+            sender,
+            endpoint,
+            label::void(),
+            payload(b"private-marker"),
+        )
+        .expect("send");
         tasks.exit(sender).expect("exit sender");
         tasks.start(receiver).expect("start receiver");
         let before = ipc.endpoints[endpoint.slot()];
@@ -1292,9 +1469,9 @@ mod tests {
             .create_endpoint(&mut circles, &tasks, receiver)
             .expect("endpoint");
         tasks.start(sender).expect("start sender");
-        ipc.send(&tasks, sender, endpoint, payload(b"first"))
+        ipc.send(&tasks, sender, endpoint, label::void(), payload(b"first"))
             .expect("first send");
-        ipc.send(&tasks, sender, endpoint, payload(b"second"))
+        ipc.send(&tasks, sender, endpoint, label::void(), payload(b"second"))
             .expect("second send");
         tasks.exit(sender).expect("exit sender");
         tasks.start(wrong_receiver).expect("start wrong receiver");
@@ -1352,12 +1529,12 @@ mod tests {
         ipc.endpoints[endpoint.slot()].next_sequence = u64::MAX;
         tasks.start(sender).expect("start sender");
         assert_eq!(
-            ipc.send(&tasks, sender, endpoint, payload(b"last")),
+            ipc.send(&tasks, sender, endpoint, label::void(), payload(b"last")),
             Ok(u64::MAX)
         );
         let before = ipc.endpoints[endpoint.slot()];
         assert_eq!(
-            ipc.send(&tasks, sender, endpoint, payload(b"never")),
+            ipc.send(&tasks, sender, endpoint, label::void(), payload(b"never")),
             Err(ipc_error::sequence_exhausted)
         );
         assert_eq!(ipc.endpoints[endpoint.slot()], before);
@@ -1390,7 +1567,7 @@ mod tests {
         tasks.start(sender).expect("start sender");
         let before = ipc.endpoints[0];
         assert_eq!(
-            ipc.send(&tasks, sender, endpoint, payload(b"x")),
+            ipc.send(&tasks, sender, endpoint, label::void(), payload(b"x")),
             Err(ipc_error::would_block)
         );
         assert_eq!(ipc.endpoints[0], before);
@@ -1417,7 +1594,7 @@ mod tests {
             .create_endpoint(&mut circles, &tasks, receiver)
             .expect("endpoint");
         tasks.start(sender).expect("start sender");
-        ipc.send(&tasks, sender, endpoint, payload(b"x"))
+        ipc.send(&tasks, sender, endpoint, label::void(), payload(b"x"))
             .expect("send");
         tasks.exit(sender).expect("exit sender");
         tasks.start(receiver).expect("start receiver");
@@ -1464,8 +1641,14 @@ mod tests {
             .create_endpoint(&mut circles, &tasks, receiver)
             .expect("endpoint");
         tasks.start(sender).expect("start sender");
-        ipc.send(&tasks, sender, endpoint, payload(b"private-marker"))
-            .expect("send");
+        ipc.send(
+            &tasks,
+            sender,
+            endpoint,
+            label::void(),
+            payload(b"private-marker"),
+        )
+        .expect("send");
         tasks.exit(sender).expect("exit sender");
 
         assert_eq!(
@@ -1664,14 +1847,17 @@ mod tests {
 
         let before_direction = ipc.endpoints[endpoint.slot()];
         let sigil_before = sigils.accounting();
+        let (bonds, crossing) = open_bond(endpoint);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 sender_receive_only,
                 endpoint,
-                payload(b"denied")
+                crossing,
+                payload(b"denied"),
             ),
             Err(ipc_authorized_error::sigil(
                 sigil_error::insufficient_rights
@@ -1682,39 +1868,48 @@ mod tests {
 
         let wrong_endpoint =
             endpoint_id::try_from_parts(endpoint.slot(), 2).expect("wrong endpoint");
+        let (bonds, crossing) = open_bond(wrong_endpoint);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 root,
                 wrong_endpoint,
-                payload(b"denied")
+                crossing,
+                payload(b"denied"),
             ),
             Err(ipc_authorized_error::sigil(sigil_error::endpoint_mismatch))
         );
         assert_eq!(ipc.endpoints[endpoint.slot()], before_direction);
+        let (bonds, crossing) = open_bond(endpoint);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 copied_outsider_reference,
                 endpoint,
-                payload(b"denied")
+                crossing,
+                payload(b"denied"),
             ),
             Err(ipc_authorized_error::sigil(sigil_error::stale_reference))
         );
         assert_eq!(ipc.endpoints[endpoint.slot()], before_direction);
 
+        let (bonds, crossing) = open_bond(endpoint);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 root,
                 endpoint,
-                payload(b"accepted")
+                crossing,
+                payload(b"accepted"),
             ),
             Ok(0)
         );
@@ -1728,6 +1923,7 @@ mod tests {
                 outsider,
                 outsider_receive,
                 endpoint,
+                any_purpose(&no_rules),
                 |_| true,
                 |_| {},
             ),
@@ -1743,6 +1939,7 @@ mod tests {
                 receiver,
                 receiver_send_only,
                 endpoint,
+                any_purpose(&no_rules),
                 |_| true,
                 |_| {},
             ),
@@ -1760,12 +1957,293 @@ mod tests {
                 receiver,
                 receiver_receive,
                 endpoint,
+                any_purpose(&no_rules),
                 |_| true,
                 |message| delivered = Some(*message),
             )
             .expect("authorized receive");
         assert_eq!(delivered, Some(message));
         assert_eq!(message.payload().as_bytes(), b"accepted");
+    }
+
+    /// Arriving legitimately is not the same as being usable, and a refusal keeps the message.
+    ///
+    /// Every earlier link says yes here: the program was admitted to export, the port declared
+    /// what it carries, the person bonded the two ends, and the sender holds every right. The
+    /// value still may not be used for a purpose nobody permitted -- and the message it refuses
+    /// is still in the queue afterwards, so the receiver can come back with an honest purpose.
+    ///
+    /// That second half is the part worth a test. A check that refuses *and* consumes converts a
+    /// policy question into data loss, which is a worse outcome than not checking at all.
+    #[test]
+    fn a_value_that_arrived_legitimately_is_not_usable_for_anything_the_receiver_wants() {
+        use crate::act::actor;
+        use crate::connect::{exposure_table, port_table};
+
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let receiver = add_task(
+            &mut circles,
+            &mut tasks,
+            30,
+            synthetic_origin_metadata::receiver_role_fixture,
+        );
+        let sender = add_task(
+            &mut circles,
+            &mut tasks,
+            10,
+            synthetic_origin_metadata::human_role_fixture,
+        );
+        let mut ipc = control_ipc_table::new();
+        let endpoint = ipc
+            .create_endpoint(&mut circles, &tasks, receiver)
+            .expect("endpoint");
+        let mut sigils = control_sigil_table::new();
+        let root = sigils
+            .issue_root(&mut circles, &tasks, sender, endpoint, all_rights())
+            .expect("root");
+        tasks.start(sender).expect("start sender");
+
+        // A classified value, properly admitted, properly declared, properly bonded.
+        let origin = endpoint_id::try_from_parts(endpoint.slot() + 1, endpoint.generation_value())
+            .expect("nonzero generation");
+        let mut exposures = exposure_table::new();
+        let program = crate::identity::circle_id::try_from_parts(0, 1).expect("nonzero");
+        exposures
+            .admit(actor::host, program, 0b01, 1)
+            .expect("admitted as handling something");
+        let mut ports = port_table::new();
+        let port = ports
+            .declare(&exposures, program, origin, 0b01)
+            .expect("declared");
+        let mut bonds = bond_table::new();
+        let bond = bonds
+            .bind(actor::host, origin, endpoint, 0b01)
+            .expect("a person bonded the two ends for this classification");
+        let crossing = flow {
+            bond,
+            origin,
+            value: ports.emit(port).expect("emitted"),
+        };
+        ipc.send_authorized(
+            &tasks,
+            &sigils,
+            &bonds,
+            sender,
+            root,
+            endpoint,
+            crossing,
+            payload(b"personal"),
+        )
+        .expect("the first three links all say yes");
+
+        let receiver_sigil = sigils
+            .issue_root(&mut circles, &tasks, receiver, endpoint, all_rights())
+            .expect("receiver root");
+        tasks.exit(sender).expect("exit sender");
+        tasks.start(receiver).expect("start receiver");
+
+        // Nobody said this classification may be used for purpose 7.
+        let unruled = purpose_table::new();
+        let refusal = ipc.receive_authorized_with(
+            &tasks,
+            &sigils,
+            receiver,
+            receiver_sigil,
+            endpoint,
+            intent {
+                rules: &unruled,
+                purpose: 7,
+            },
+            |_| true,
+            |_| {},
+        );
+        assert!(
+            matches!(refusal, Err(ipc_authorized_error::unusable(_))),
+            "the journey was authorized; the journey is not the purpose"
+        );
+
+        // And the message it refused is still there.
+        let mut rules = purpose_table::new();
+        rules
+            .rule(actor::host, 7, 0b01)
+            .expect("a person says what that purpose may use");
+        let message = ipc
+            .receive_authorized_with(
+                &tasks,
+                &sigils,
+                receiver,
+                receiver_sigil,
+                endpoint,
+                intent {
+                    rules: &rules,
+                    purpose: 7,
+                },
+                |_| true,
+                |_| {},
+            )
+            .expect("permitted now");
+        assert_eq!(
+            message.payload().as_bytes(),
+            b"personal",
+            "a refused purpose must not destroy the value it refused, or being told no costs \
+             the data and the caller cannot retry"
+        );
+        assert_eq!(
+            message.value().tags(),
+            0b01,
+            "and it arrived still carrying what its port declared"
+        );
+    }
+
+    /// A sender cannot say what its own value is.
+    ///
+    /// The compiler enforces this — `label`'s fields are private to `connect` and its only
+    /// constructor is `port_table::emit` — so this test cannot demonstrate the forgery failing.
+    /// What it can do is pin the property that makes the third link mean anything: the
+    /// classification a value arrives with is the one its *port* declared, and a sender that
+    /// would rather it were something else has to change the declaration, where a person can see
+    /// it, rather than the value, where nobody can.
+    #[test]
+    fn the_classification_that_crosses_is_the_ports_and_not_the_senders() {
+        use crate::act::actor;
+        use crate::connect::{exposure_table, port_table};
+
+        let home = endpoint_id::try_from_parts(1, 1).expect("nonzero generation");
+        let mut exposures = exposure_table::new();
+        let program = crate::identity::circle_id::try_from_parts(0, 1).expect("nonzero");
+        exposures
+            .admit(actor::host, program, 0, 1)
+            .expect("admitted to export");
+        let mut ports = port_table::new();
+        let declared = 0b1001;
+        let port = ports
+            .declare(&exposures, program, home, declared)
+            .expect("declared");
+
+        let value = ports.emit(port).expect("an open port emits");
+        assert_eq!(value.tags(), declared);
+        assert_eq!(value.origin(), Some(home));
+
+        // Shutting the port is the only way a sender affects what it emits, and it can only
+        // reduce: a shut port emits nothing, and no port emits something it did not declare.
+        ports.shut(port).expect("shut");
+        assert!(ports.emit(port).is_err());
+    }
+
+    /// A sender holding every right still carries nothing without a bond.
+    ///
+    /// The seam, not the unit. This drives the same `send_authorized` every caller uses, with a
+    /// sigil that authorizes the endpoint completely — so the only thing that can refuse it is
+    /// the third link, and if it does not, nothing is asking it.
+    #[test]
+    fn full_authority_carries_nothing_the_person_did_not_bond() {
+        use crate::act::actor;
+        use crate::connect::{bond_table, exposure_table, flow, port_table};
+
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let receiver = add_task(
+            &mut circles,
+            &mut tasks,
+            30,
+            synthetic_origin_metadata::receiver_role_fixture,
+        );
+        let sender = add_task(
+            &mut circles,
+            &mut tasks,
+            10,
+            synthetic_origin_metadata::human_role_fixture,
+        );
+        let mut ipc = control_ipc_table::new();
+        let endpoint = ipc
+            .create_endpoint(&mut circles, &tasks, receiver)
+            .expect("endpoint");
+        let mut sigils = control_sigil_table::new();
+        let root = sigils
+            .issue_root(&mut circles, &tasks, sender, endpoint, all_rights())
+            .expect("root");
+        tasks.start(sender).expect("start sender");
+
+        let origin = endpoint_id::try_from_parts(endpoint.slot() + 1, endpoint.generation_value())
+            .expect("nonzero generation");
+        let mut exposures = exposure_table::new();
+        let program = crate::identity::circle_id::try_from_parts(0, 1).expect("nonzero");
+        exposures
+            .admit(actor::host, program, 0, 2)
+            .expect("admitted to export two ports");
+        let mut ports = port_table::new();
+        let plain_port = ports
+            .declare(&exposures, program, origin, 0)
+            .expect("a port");
+        let classified_port = ports
+            .declare(&exposures, program, origin, 0b100)
+            .expect("a second port");
+        let empty = bond_table::new();
+        let unbonded = flow {
+            // A reference that was never issued by this table.
+            bond: crate::identity::bond_id::try_from_parts(0, 1).expect("nonzero"),
+            origin,
+            value: ports.emit(plain_port).expect("an open port emits"),
+        };
+        let refusal = ipc.send_authorized(
+            &tasks,
+            &sigils,
+            &empty,
+            sender,
+            root,
+            endpoint,
+            unbonded,
+            payload(b"unbonded"),
+        );
+        assert!(
+            matches!(refusal, Err(ipc_authorized_error::unbonded(_))),
+            "every right in the system was conferred, so only the third link can refuse this"
+        );
+
+        // The same send, under a bond that was asked for and permits what this value carries.
+        let mut bonds = bond_table::new();
+        let bond = bonds
+            .bind(actor::person, origin, endpoint, 0b11)
+            .expect("bound");
+        assert!(
+            ipc.send_authorized(
+                &tasks,
+                &sigils,
+                &bonds,
+                sender,
+                root,
+                endpoint,
+                flow {
+                    bond,
+                    origin,
+                    value: ports.emit(plain_port).expect("an open port emits"),
+                },
+                payload(b"bonded"),
+            )
+            .is_ok(),
+            "a value within what the person bonded must cross"
+        );
+
+        // And a value carrying something the person never agreed to does not.
+        let overreach = ipc.send_authorized(
+            &tasks,
+            &sigils,
+            &bonds,
+            sender,
+            root,
+            endpoint,
+            flow {
+                bond,
+                origin,
+                value: ports.emit(classified_port).expect("an open port emits"),
+            },
+            payload(b"overreach"),
+        );
+        assert!(
+            matches!(overreach, Err(ipc_authorized_error::unbonded(_))),
+            "connected and may-carry-anything are different permissions"
+        );
     }
 
     #[test]
@@ -1818,8 +2296,18 @@ mod tests {
                 sigil_rights::receive,
             )
             .expect("revoked receiver binding");
-        ipc.send_authorized(&tasks, &sigils, sender, root, endpoint, payload(b"message"))
-            .expect("send");
+        let (bonds, crossing) = open_bond(endpoint);
+        ipc.send_authorized(
+            &tasks,
+            &sigils,
+            &bonds,
+            sender,
+            root,
+            endpoint,
+            crossing,
+            payload(b"message"),
+        )
+        .expect("send");
         assert_eq!(
             sigils.revoke_lineage(&tasks, sender, revoked_root, endpoint),
             Ok(crate::sigil::sigil_revocation::revoked { bindings: 2 })
@@ -1836,6 +2324,7 @@ mod tests {
                 receiver,
                 receiver_reference,
                 endpoint,
+                any_purpose(&no_rules),
                 |_| false,
                 |_| commit_called = true,
             ),
@@ -1856,6 +2345,7 @@ mod tests {
                 receiver,
                 revoked_receiver_reference,
                 endpoint,
+                any_purpose(&no_rules),
                 |_| true,
                 |_| {},
             ),
@@ -1907,26 +2397,32 @@ mod tests {
         tasks.start(sender).expect("start sender");
         let before = ipc.endpoints[replacement.slot()];
 
+        let (bonds, crossing) = open_bond(replacement);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 old_sigil,
                 replacement,
-                payload(b"denied")
+                crossing,
+                payload(b"denied"),
             ),
             Err(ipc_authorized_error::sigil(sigil_error::endpoint_mismatch))
         );
         assert_eq!(ipc.endpoints[replacement.slot()], before);
+        let (bonds, crossing) = open_bond(old_endpoint);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 old_sigil,
                 old_endpoint,
-                payload(b"denied")
+                crossing,
+                payload(b"denied"),
             ),
             Err(ipc_authorized_error::ipc(ipc_error::stale_endpoint))
         );
@@ -1969,14 +2465,17 @@ mod tests {
         assert_eq!(sender_reference, receiver_reference);
 
         tasks.start(sender).expect("start sender");
+        let (bonds, crossing) = open_bond(endpoint);
         assert_eq!(
             ipc.send_authorized(
                 &tasks,
                 &sigils,
+                &bonds,
                 sender,
                 receiver_reference,
                 endpoint,
-                payload(b"local")
+                crossing,
+                payload(b"local"),
             ),
             Ok(0),
             "bits name the sender's independently installed local binding"
@@ -1990,6 +2489,7 @@ mod tests {
                 receiver,
                 sender_reference,
                 endpoint,
+                any_purpose(&no_rules),
                 |_| true,
                 |_| {},
             )
@@ -2019,7 +2519,7 @@ mod tests {
             .create_endpoint(&mut circles, &tasks, receiver)
             .expect("endpoint");
         tasks.start(sender).expect("start sender");
-        ipc.send(&tasks, sender, endpoint, payload(b"x"))
+        ipc.send(&tasks, sender, endpoint, label::void(), payload(b"x"))
             .expect("send");
         let valid = ipc.endpoints[endpoint.slot()];
 

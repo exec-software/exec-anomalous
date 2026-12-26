@@ -2,7 +2,7 @@
 
 - Status — Accepted for the opt-in version-5 renderer
 - Date — 2026-12-21
-- Extends — [ADR 0178](0178-qualify-native-antimatter-renderer-sessions.md) and [ADR 0195](0195-stream-native-assistant-previews.md)
+- Extends — [ADR 0221](0221-qualify-native-antimatter-renderer-sessions.md) and [ADR 0195](0195-stream-native-assistant-previews.md)
 
 ## Context
 

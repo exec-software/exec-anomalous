@@ -104,6 +104,6 @@ model each need their own qualification before anything runs.
   interpreter actually needs them.
 
 Archon's `notebook/Development/2026-10-15 Archon on Anomalous Build Path Note.md`
-and `archon/roadmap.md` (Unit 11) reference this record. The implementer-facing
+and `grimoire/matrix/roadmap.md` (Unit 11) reference this record. The implementer-facing
 summary with exact ABI numbers and the likely ABI corrections is
 `notebook/Development/2026-10-15 NIL Runtime into Anomalous Handoff.md`.

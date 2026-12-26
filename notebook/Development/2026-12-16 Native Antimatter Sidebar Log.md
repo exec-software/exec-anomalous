@@ -41,7 +41,7 @@ These timings include the proof workload and depend on host load.
 ## Guest outcomes
 
 Run `make native-renderer-sidebar-smoke` with the private inputs in
-[ADR 0185](../../docs/adr/0185-qualify-native-antimatter-sidebar-loading.md).
+[ADR 0228](../../docs/adr/0228-qualify-native-antimatter-sidebar-loading.md).
 The proof stages a denied launch before every permitted launch. Each
 task reads the sealed edition in 28 chunks. Only the permitted launch
 may read the sidebar document.

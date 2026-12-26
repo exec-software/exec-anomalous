@@ -20,7 +20,7 @@ exit. The host checks are in `0eac1f5` and `36bfd1e`.
 
 ## Reproduce the result
 
-Use the [reviewed Linux inputs](../../README.md) and run
+Use the [reviewed Linux inputs](../../readme.md) and run
 `make linux-loader-echo-smoke`. The host verifies 96 and 320 MiB boots
 before displaying the final capture once.
 

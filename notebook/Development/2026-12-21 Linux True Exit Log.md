@@ -54,7 +54,7 @@ recovery in this experiment.
 
 ## Replay
 
-Use the [reviewed Linux inputs](../../README.md#pinned-linux-regression-inputs).
+Use the [reviewed Linux inputs](../../readme.md#pinned-linux-regression-inputs).
 To compare builds, retain the same 16-byte `ANOMALOUS_LINUX_LOADER_RANDOM`
 file. Verify each log with the artifacts that generated it.
 

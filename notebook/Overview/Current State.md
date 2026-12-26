@@ -23,7 +23,7 @@ four-image process plan.
 
 Keep Linux as a regression while Android leads the next work. macOS,
 iOS and Windows follow in order. Start macOS with Darwin and Windows
-with Wine. Follow the [upstream credit and reuse plan](../../docs/architecture/overview.md#upstream-projects-and-credit)
+with Wine. Follow the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit)
 and keep the Apple feasibility review and Linux multi-read case open.
 
 [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·
@@ -36,7 +36,7 @@ The unchanged `/usr/bin/cat` copies a 13-byte binary input and a
 four-byte text input in separate launches. Both runs see EOF on the
 next read, close stdin, stdout and stderr and exit with status zero
 at call 41. Run `make linux-loader-cat-smoke` with the
-[pinned inputs](../../README.md) to check both samples at 96 and
+[pinned inputs](../../readme.md) to check both samples at 96 and
 320 MiB and display the captured `Cat` line. The file is fixed for
 each launch. A useful next test is a second nonempty read with a
 different length before EOF.
@@ -50,7 +50,7 @@ The unchanged `/usr/bin/echo Anomalous` writes `Anomalous\n` from a
 private heap, closes stdout and stderr, then calls `exit_group(0)`.
 The final launch receives 35 replies. The supervisor accepts exit at
 call 36 and restores resources. Run `make linux-loader-echo-smoke`
-with the [pinned inputs](../../README.md) to see the captured line
+with the [pinned inputs](../../readme.md) to see the captured line
 after both guest sizes pass. The separate `true` test covers silent
 exit. A useful next comparison is a program that reads a known input
 and copies it to stdout.
@@ -159,6 +159,13 @@ NIL runtime and the services its Matrix application needs on the Anomalous ABI.
 Use the working Linux Antimatter Next bundle as the application reference and
 use the native build as the reference when Linux ELF work resumes.
 
+The [Uniscreen](../../specs/system/lambda-desktop.md) design calls for tabbed desks, an
+application-sensitive UNIBAR and packages of modules. The two-workspace
+demo below documents the earlier guest implementation. The current
+[native file model](../../docs/adr/0184-one-root-and-tagged-files.md)
+uses one flat root and tag-based views. Host and compatibility examples
+retain their original paths and suffixes.
+
 The SDK-built native vessel now passes delivered session input from Ny to
 Matrix after yielding, then submits the reply through the native console
 rite. The Linux bundle passed its relocated browser and workspace recovery
@@ -171,7 +178,7 @@ the Linux first-run and saved-state responses byte for byte. Empty and
 malformed snapshots return the application error, and either missing grant
 stops admission before execution. The full service and renderer still need
 native application startup, persistent state and platform bindings.
-[ADR 0174](../../docs/adr/0174-qualify-scoped-native-antimatter-setup-state.md) ·
+[ADR 0217](../../docs/adr/0217-qualify-scoped-native-antimatter-setup-state.md) ·
 [Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Setup%20State%20Log.md)
 
 The renderer's `setup:complete` code runs in the profile-56 guest with a
@@ -180,7 +187,7 @@ bytes for first-run and saved-pending state. A fresh guest recovers the
 same object from the disposable disk without taking another timestamp or
 changing the disk. Renderer hosting and persistent workspace operations
 remain integration work.
-[ADR 0176](../../docs/adr/0176-qualify-durable-native-antimatter-setup.md) ·
+[ADR 0219](../../docs/adr/0219-qualify-durable-native-antimatter-setup.md) ·
 [Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Setup%20Durable%20Log.md)
 
 The default-off renderer bridge now answers repeated `setup:get`
@@ -189,7 +196,7 @@ Linux WebView to the Anomalous guest and verified both first-run and
 previously saved setup. The guest returns each correlated body after task
 retirement, and the setup disk stays intact. Guest WebView hosting and
 the remaining startup routes are open.
-[ADR 0178](../../docs/adr/0178-qualify-native-antimatter-renderer-sessions.md) ·
+[ADR 0221](../../docs/adr/0221-qualify-native-antimatter-renderer-sessions.md) ·
 [Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Renderer%20Session%20Log.md)
 
 The first version-2 image serves `appearance:get` and `setup:get` in
@@ -197,20 +204,20 @@ one Anomalous guest session. The guest runs the profile-57 appearance
 handler with its own read-only snapshot and returns the default or saved
 settings byte for byte. Its 64 KiB edition limit excludes `desktop:get`.
 Native WebView hosting and writable appearance settings remain open.
-[ADR 0179](../../docs/adr/0179-qualify-native-antimatter-appearance-queries.md) ·
+[ADR 0222](../../docs/adr/0222-qualify-native-antimatter-appearance-queries.md) ·
 [Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Appearance%20Log.md)
 
 The complete scoped `desktop:get` program runs on the host under
 profile 58 and matches the pinned Linux replies for default, saved and
 malformed state. Two larger requests exposed limits on execution
 steps and reply size.
-[ADR 0180](../../docs/adr/0180-qualify-host-antimatter-desktop-preferences.md) ·
+[ADR 0223](../../docs/adr/0223-qualify-host-antimatter-desktop-preferences.md) ·
 [Qualification log](../Development/2026-12-16%20Antimatter%20Desktop%20Preferences%20Log.md)
 
 The freestanding profile-58 libraries reproduce all 25 host outcomes in
 an isolated Linux process. The maximum edition, transfer pages and
 workspaces fit the 320-page guest arena.
-[ADR 0181](../../docs/adr/0181-qualify-freestanding-antimatter-desktop-preferences.md) ·
+[ADR 0224](../../docs/adr/0224-qualify-freestanding-antimatter-desktop-preferences.md) ·
 [Qualification log](../Development/2026-12-16%20Freestanding%20Antimatter%20Desktop%20Log.md)
 
 The desktop image now serves `desktop:get`, `appearance:get` and
@@ -218,21 +225,21 @@ The desktop image now serves `desktop:get`, `appearance:get` and
 received all three replies with both default and saved settings on
 TCG and KVM. Only setup accesses the disk. Each preference query gets
 its own snapshot grant. Linux still hosts the UI and the other routes.
-[ADR 0182](../../docs/adr/0182-qualify-native-antimatter-desktop-queries.md) ·
+[ADR 0225](../../docs/adr/0225-qualify-native-antimatter-desktop-queries.md) ·
 [Qualification log](../Development/2026-12-16%20Native%20Antimatter%20Desktop%20Log.md)
 
 The unmodified WebView now also displays projects from `sidebar:load`
 running on the host NIL runtime under profile 59. Six isolated launches
 combined this response with the three guest methods. Two valid Linux
 replies exceeded 512 bytes and the bounded runtime refused both.
-[ADR 0183](../../docs/adr/0183-qualify-host-antimatter-sidebar-loading.md) ·
+[ADR 0226](../../docs/adr/0226-qualify-host-antimatter-sidebar-loading.md) ·
 [Qualification log](../Development/2026-12-16%20Antimatter%20Sidebar%20Log.md)
 
 The freestanding sidebar program now fits the guest arena with 108,384
 bytes to spare. The original Linux WebView displayed a three-level
 project tree from a 512-byte reply and accepted project selection.
 This qualification used a separate Linux process for sidebar execution.
-[ADR 0184](../../docs/adr/0184-qualify-freestanding-antimatter-sidebar-loading.md) ·
+[ADR 0227](../../docs/adr/0227-qualify-freestanding-antimatter-sidebar-loading.md) ·
 [Qualification log](../Development/2026-12-16%20Freestanding%20Antimatter%20Sidebar%20Log.md)
 
 The version-2 guest handles `sidebar:load` with its own read-only
@@ -242,7 +249,7 @@ malformed documents, invalid trees or replies above 512 bytes. Linux
 still hosts the UI and the remaining application services. The timed
 WebView smoke exits after setup, so use a normal window to check sidebar
 delivery.
-[ADR 0185](../../docs/adr/0185-qualify-native-antimatter-sidebar-loading.md) ·
+[ADR 0228](../../docs/adr/0228-qualify-native-antimatter-sidebar-loading.md) ·
 [Qualification log](../Development/2026-12-16%20Native%20Antimatter%20Sidebar%20Log.md)
 
 The same four-method guest now accepts an explicit version-3 open.
@@ -250,7 +257,7 @@ Desktop and sidebar replies can reach 2,048 bytes. The stock Linux
 WebView received the full payload on both emulators and displayed a
 five-project tree in a separate selection test. The guest rejected
 oversized responses without losing the session.
-[ADR 0186](../../docs/adr/0186-qualify-bounded-antimatter-renderer-replies.md) ·
+[ADR 0229](../../docs/adr/0229-qualify-bounded-antimatter-renderer-replies.md) ·
 [Qualification log](../Development/2026-12-20%20Antimatter%20Renderer%20Replies%20Log.md)
 
 The stock WebView displayed a sample conversation loaded by the host
@@ -384,14 +391,14 @@ arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and
 restores task and allocator state. Antimatter Next remains the target
 for qualifying the application's required language and native services.
-[ADR 0172](../../docs/adr/0172-run-an-admitted-nil-edition-in-a-native-task.md) ·
+[ADR 0215](../../docs/adr/0215-run-an-admitted-nil-edition-in-a-native-task.md) ·
 [Qualification log](../Development/2026-12-15%20Native%20NIL%20Execution%20Log.md)
 
 Host profile 53 matches all 45 raw Matrix execution invocations
 across 38 roots. It finishes the host execution corpus with
 `file-time.matrix` and an explicit single-file provider. All 45
 unchanged editions require authored entry intent for packaged admission.
-[ADR 0171](../../docs/adr/0171-qualify-bounded-nil-file-time.md) ·
+[ADR 0214](../../docs/adr/0214-qualify-bounded-nil-file-time.md) ·
 [Qualification log](../Development/2026-12-15%20NIL%20Bundled%20File%20Time%20Log.md)
 
 Host profile 52 runs unchanged `entropy.matrix` using a bounded host
@@ -1587,11 +1594,11 @@ pointer/Appearance frames, 26 Graphics frames and a matching VirtualBox initial
 frame. Editor Lab adds 95 physical-editing frames under the gate described below.
 The [Keyboard Editor Workspace Log](../Development/2026-10-05%20Keyboard%20Editor%20Workspace%20Log.md)
 records the current tests and memory guard results. General executable launch remains
-open. Reliquary's selected
-extension is `.re`; native paths must avoid fixed global length/depth ceilings
-while retaining explicit resource accounting. Accepted
-[ADR 0061](../../docs/adr/0061-select-re-extension-and-path-policy.md) records
-that policy without claiming a serialized format or filesystem implementation.
+open. At that checkpoint,
+[ADR 0061](../../docs/adr/0061-select-re-extension-and-path-policy.md)
+specified `.re` for Reliquary and discussed native path limits.
+[ADR 0184](../../docs/adr/0184-one-root-and-tagged-files.md) supersedes
+those naming assumptions.
 
 As of 2026-10-04, Antimatter is the official editor, Ny is the official language
 direction for Anomalous and HAG, and HAG is the compute runtime intended to
@@ -1619,8 +1626,8 @@ qualified normal save, full pair destruction and cold QEMU recovery. Its native
 failure cuts, lost committed replies, newer unsaved edits and injected loss of
 device-completion observation are now qualified as a separate bounded proof.
 ADR 0065 connects physical editing and direct live rendering to that durable
-service in a separately owned native pair. ADR 0062 selects the larger native
-filesystem architecture without implementing it. Windows/macOS remain later work.
+service in a separately owned native pair. ADR 0062 recorded the original
+storage architecture. Windows/macOS remain later work.
 Antimatter is largely Electron today; the qualified bounded native service proof uses a
 bounded independent Rust client under
 [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md).
@@ -1917,13 +1924,17 @@ fixture using a dedicated disk; earlier document profiles remain RAM-only.
 ADR 0060's alternating checkpoints model interrupted-update recovery on one
 device, not independent redundancy.
 
-Accepted [ADR 0062](../../docs/adr/0062-design-native-object-filesystem.md) and
-the [filesystem architecture](../../docs/architecture/filesystem.md) select
-stable objects, immutable versions, explicit views and live grants; streamed
-names/traversal without fixed component/path/depth ceilings; copy-on-write
-project transactions; snapshots; independently restorable backups; and later
-verified mirror repair. These are requirements, not implemented capabilities
-or a stabilized disk format. Fresh authority after backup rollback must come
+[ADR 0184](../../docs/adr/0184-one-root-and-tagged-files.md) places all
+native files at one root, without directories or file extensions. A stable
+ID identifies each file through renames and tag changes. The canon defines
+its form. The UI presents tag selections as virtual folders and sorts the
+results. Hidden metadata affects display independently of permissions.
+
+The [filesystem architecture](../../specs/system/filesystem.md) retains
+immutable versions, explicit views, live grants and copy-on-write transactions
+from [ADR 0062](../../docs/adr/0062-design-native-object-filesystem.md).
+Snapshots, independently restorable backups and verified mirror repair
+remain design requirements. Fresh authority after backup rollback must come
 from a qualified source outside that backup.
 
 Proposed [ADR 0063](../../docs/adr/0063-prove-native-durable-document-storage.md)
@@ -1965,7 +1976,7 @@ Same-VM remount and cold recovery at 96/320 MiB recover the final bytes without 
 recovery answer in startup data. Four debug-exit boots and two independent public
 frame captures pass. This reuses the existing durable kernel runtime; there is
 no new privileged operation, stable wire format, filesystem or global path limit.
-See the [native editor contract](../../docs/architecture/native-editor.md) and
+See the [native editor contract](../../specs/system/native-editor.md) and
 [Repeated Native Editing Log](../Development/2026-10-04%20Repeated%20Native%20Editing%20Log.md)
 for retention policy, exact artifacts and qualification. All 16 required checks
 and the five additional durable/native/ELF/workspace regressions passed on the
@@ -2630,7 +2641,7 @@ Holder-bound delegation, retained session state, and explicit mediation remain
 requirements. Enrollment, durable recovery, and a deployed identity broker are
 open. This increment documents the direction; it changes no
 kernel code, authenticator, token format, or native ABI. See the
-[identity design](../../docs/architecture/identity-and-authority.md) and
+[identity design](../../specs/system/identity-and-authority.md) and
 [Passwordless Identity Log](../Development/2026-09-26%20Passwordless%20Identity%20Log.md).
 At that checkpoint, general launch ownership, checked user-copy, and fault
 policy remained gates before the native launch contract and Linux ELF work.
@@ -2658,7 +2669,7 @@ Source audit corrects the native-format assumption: experimental native rite
 prefixes exist, but the canonical semantic invocation encoding, general
 versioned launch contract, and Reliquary artifact format are not finished.
 At that checkpoint no runtime Linux ELF loader or foreign syscall personality
-existed. The [execution-readiness audit](../../docs/architecture/execution-readiness.md)
+existed. The [execution-readiness audit](../../specs/system/execution-readiness.md)
 records the implemented boundaries and remaining address-space, mapping,
 CPU-state, user-copy, fault, and launch prerequisites. At that checkpoint, the
 ordered follow-up was native launch contract, Reliquary execution framing,
@@ -3929,10 +3940,10 @@ user-space runtime and production session host around the bounded router proof.
 
 ## Evidence pointers
 
-- [`README.md`](../../README.md) — current supported build and boot workflow
+- [`readme.md`](../../readme.md) — current supported build and boot workflow
 - [`docs/roadmap.md`](../../docs/roadmap.md) — capability gates
-- [`docs/architecture/boot.md`](../../docs/architecture/boot.md) — implemented Threshold path
-- [`docs/architecture/kernel.md`](../../docs/architecture/kernel.md) — implemented fault, fixed isolation, memory, and interrupt/input paths
+- [`specs/system/boot.md`](../../specs/system/boot.md) — implemented Threshold path
+- [`specs/system/kernel.md`](../../specs/system/kernel.md) — implemented fault, fixed isolation, memory, and interrupt/input paths
 - [`docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md`](../../docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md) — accepted fixed isolation proof
 - [`notebook/Development/2026-09-09 First Circle Log.md`](../Development/2026-09-09%20First%20Circle%20Log.md) — implementation and evidence trail
 - [`docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md`](../../docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md) — accepted bounded frame and mapping ownership proof
