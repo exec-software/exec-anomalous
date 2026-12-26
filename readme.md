@@ -106,9 +106,16 @@ it. Searches and changes to the view preserve the file's identity and history.
   combines Ny and Matrix to exercise console I/O, drawing, and failure
   handling with a [pinned toolchain](tools/xtask/src/ny_vessel_artifact.rs).
   General native execution has [additional requirements](specs/system/execution-readiness.md).
-- The [Linux loader tests](docs/roadmap.md) exercise individual steps in
-  starting a pinned ELF interpreter. The guest cannot yet run general Linux
-  applications.
+- The [ELF adapter](crates/anomalous-elf-adapter/) runs three unchanged,
+  dynamically linked Linux programs under fixed launch profiles in QEMU.
+  [`true`](docs/adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md)
+  exits successfully, [`echo`](docs/adr/0210-capture-linux-echo-output-and-exit.md)
+  writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
+  copies binary and text input. General Linux applications remain unsupported.
+- The [Android NDK test](tools/android-ndk/README.md) runs x86-64 startup code
+  and a syscall in the guest. A [separate Android 16 linker test](docs/adr/0213-observe-the-android-linker-first-call.md)
+  reaches the first `ARCH_SET_FS` request and stops before the program entry
+  point. Anomalous cannot launch APKs.
 
 In Anomalous terminology, a **vessel** is a supervised user-space service,
 a **rite** describes an operation, and a **sigil** represents scoped authority.
@@ -162,15 +169,6 @@ cargo test -p anomalous-abi -p anomalous-elf-adapter --lib
 
 The broader `make check` suite includes Oculus checks that use `runtime/`
 by default. Set `NY_RUNTIME_DIR` to an absolute SDK path to override it.
-The Linux loader tests also require binaries that match recorded hashes.
-After a host upgrade, use these variables to select retained copies. The
-same checks apply to each selected file.
-
-| Host input | Default path | Override |
-| --- | --- | --- |
-| Program | `/usr/bin/true` | `ANOMALOUS_LINUX_LOADER_PROGRAM` |
-| Interpreter | `/lib64/ld-linux-x86-64.so.2` | `ANOMALOUS_LINUX_LOADER_INTERPRETER` |
-| C library | `/lib/x86_64-linux-gnu/libc.so.6` | `ANOMALOUS_LINUX_LOADER_LIBC` |
 
 Ny and Matrix are the languages for new services and applications. Rust and
 assembly remain the reference for the boot path. See the
@@ -185,6 +183,67 @@ naming convention and can ship independently. Some tools require access to
 [repository layout](docs/adr/0172-adopt-the-gigarepo-layout-and-the-grimoire-term.md)
 and [application kit decision](docs/adr/0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md)
 for the division of responsibilities.
+
+### Android and native checks
+
+To exercise the ELF parser and the Android runtime planner on the host, run
+`cargo test -p anomalous-elf-adapter --lib --features android_image`.
+The [Android guide](tools/android-ndk/README.md) lists the NDK and runtime
+inputs for the guest tests, including `make android-linker-smoke`.
+
+`make threshold-stream-smoke` tests the BIOS loader in QEMU with temporary
+images up to the [4 MiB kernel file limit](specs/system/boot.md#bios-kernel-transfer).
+It also checks that corrupted and oversized images stop before kernel entry.
+
+With the native renderer baseline fixtures provisioned,
+`make native-renderer-residency-smoke` boots a separate Antimatter image
+at the [3 MiB native resident limit](docs/adr/0200-expand-native-kernel-residency.md)
+and checks Matrix save and recovery across the second page table.
+
+With those same fixtures, `make native-renderer-comparison-smoke` checks
+the [Antimatter conversation baseline](docs/adr/0201-freeze-antimatter-conversation-comparisons.md).
+It runs the reader and a 27-step keyboard replay on fresh encrypted
+disks. The replay needs QEMU and `qemu-img` on Linux and uses two fixed
+answers without starting a model.
+
+## Pinned Linux regression inputs
+
+The Linux loader tests require binaries that match recorded hashes.
+After a host upgrade, use these variables to select retained copies. The
+same checks apply to each selected file.
+
+| Host input | Default path | Override |
+| --- | --- | --- |
+| `true` | `/usr/bin/true` | `ANOMALOUS_LINUX_LOADER_PROGRAM` |
+| `echo` | `/usr/bin/echo` | `ANOMALOUS_LINUX_LOADER_ECHO` |
+| `cat` | `/usr/bin/cat` | `ANOMALOUS_LINUX_LOADER_CAT` |
+| Interpreter | `/lib64/ld-linux-x86-64.so.2` | `ANOMALOUS_LINUX_LOADER_INTERPRETER` |
+| C library | `/lib/x86_64-linux-gnu/libc.so.6` | `ANOMALOUS_LINUX_LOADER_LIBC` |
+
+Run `make linux-loader-entry-smoke` to boot the 22 scenarios at 96 and
+320 MiB. The [Linux true log](notebook/Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
+also shows how to trace the executable's entry and `main` under QEMU.
+
+Run `make linux-loader-echo-smoke` for eleven echo launches at each memory
+size. The first ten stop at successive requests. The last runs through
+exit. After verifying both boots, the host prints the captured line once.
+The echo profile reads `/usr/bin/echo` by default. Set
+`ANOMALOUS_LINUX_LOADER_ECHO` to select a retained copy of the reviewed
+35,208-byte Ubuntu coreutils 9.4-3ubuntu6.3 executable. Its SHA-256 is
+`5c63567e30e1e9c99aabecc1b87a3780b3c134e3854de88c4ed48bedab736bf7`.
+The [Linux echo log](notebook/Development/2026-12-21%20Linux%20Echo%20Output%20Log.md)
+covers the execution trace, stdout capture, exit and resource recovery.
+
+Run `make linux-loader-cat-smoke` for nine launches at each memory size.
+The last two copy different inputs. The host verifies both byte sequences
+and prints `Cat` once. The input files are fixed in memory. This target
+does not read from your terminal. It uses `/usr/bin/cat` by default.
+Set `ANOMALOUS_LINUX_LOADER_CAT` to select a retained copy of the
+39,384-byte Ubuntu coreutils 9.4-3ubuntu6.3 executable with SHA-256
+`0d5c6788b9e87eb2f6672ae7dd1fb1fc9e4d13b930d988f28e4c040ff5b79c19`.
+All three profiles share the interpreter and libc pins. See the
+[Linux cat log](notebook/Development/2026-12-25%20Linux%20Cat%20Input%20Log.md)
+for details on the binary sample, EOF and exit.
 
 ## Documentation and contributions
 

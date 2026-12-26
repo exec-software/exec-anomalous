@@ -81,6 +81,23 @@ pub(super) struct physical_byte_spans<'a, const task_count: usize> {
     feature = "owned_source_test"
 ))]
 impl<const task_count: usize> physical_byte_spans<'_, task_count> {
+    /// Count a zero prefix without copying private task bytes onto the kernel stack.
+    #[cfg(any(test, feature = "native_renderer_preferences_test"))]
+    pub(super) fn zero_prefix(self) -> usize {
+        assert_eq!(self.direction, copy_direction::from_user);
+        let mut prefix = 0;
+        for span in &self.spans[..self.count] {
+            for offset in 0..span.length {
+                // SAFETY: The retained read admission covers the entire span.
+                if unsafe { ptr::read_volatile(span.address.add(offset)) } != 0 {
+                    return prefix;
+                }
+                prefix += 1;
+            }
+        }
+        prefix
+    }
+
     pub(super) fn read_into(self, destination: &mut [u8]) {
         assert_eq!(self.direction, copy_direction::from_user);
         assert_eq!(destination.len(), self.length);
@@ -115,7 +132,11 @@ impl<const task_count: usize> physical_byte_spans<'_, task_count> {
     /// Observe the actual destination through the same retained admission.
     /// All shape checks precede mutation; the readback cannot reacquire or
     /// change authority, select another root, or introduce a recoverable error.
-    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    #[cfg(any(
+        test,
+        feature = "linux_loader_entry_test",
+        feature = "native_renderer_preferences_test"
+    ))]
     pub(super) fn write_from_observed(self, source: &[u8], observed: &mut [u8]) {
         assert_eq!(self.direction, copy_direction::to_user);
         assert_eq!(source.len(), self.length);
@@ -623,11 +644,15 @@ mod tests {
     }
 
     #[test]
-    fn workspace_single_root_requires_explicit_feature_and_has_no_spare_borrower() {
+    fn single_root_requires_explicit_feature_and_has_no_spare_borrower() {
         let mut single = bootstrap_physical_access_group::<1>::new();
         single.root = root;
         let first = single.registration_slot(0x100000);
-        if cfg!(feature = "owned_workspace_test") {
+        if cfg!(any(
+            feature = "owned_workspace_test",
+            feature = "native_program_test",
+            feature = "native_manifest_test"
+        )) {
             assert_eq!(first, Ok(0));
             single.borrowers[0] = 0x100000;
             for candidate in [root, 0x100000, 0x101000] {
@@ -848,6 +873,38 @@ mod tests {
         assert_eq!(&destination[1..20], &source);
         assert_eq!(destination[0], 0x5a);
         assert_eq!(destination[20], 0x5a);
+    }
+
+    #[test]
+    fn zero_prefix_checks_the_first_changed_byte_across_disjoint_spans() {
+        let mut access = bootstrap_physical_access::new();
+        for changed in 0..=19 {
+            let mut backing = [0u8; 24];
+            backing[7..12].fill(0xff);
+            if changed < 19 {
+                backing[if changed < 7 { changed } else { changed + 5 }] = 1;
+            }
+            let before = backing;
+            let spans = [
+                byte_span {
+                    address: backing.as_mut_ptr(),
+                    length: 7,
+                },
+                byte_span {
+                    address: backing.as_mut_ptr().wrapping_add(12),
+                    length: 12,
+                },
+            ];
+            let read = physical_byte_spans {
+                spans,
+                count: 2,
+                length: 19,
+                direction: copy_direction::from_user,
+                _access: &mut access,
+            };
+            assert_eq!(read.zero_prefix(), changed);
+            assert_eq!(backing, before);
+        }
     }
 
     #[test]

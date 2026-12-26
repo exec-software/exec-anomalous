@@ -1,10 +1,29 @@
-//! Unchanged interpreter file replies and contained publication failures.
+//! Supervised interpreter entry, with separate Android and glibc evidence.
 use super::*;
-use linux_loader_entry_artifact::{plan_word_count, stack_end, stack_start};
+use linux_loader_entry_artifact::{plan_word_count, program_profile, stack_end, stack_start};
 
+mod android;
 mod file_reply;
 
+pub(super) const android_feature: &str = "android_linker_test";
+pub(super) const android_transcript_limit: usize = 16 * 1024;
+
 pub(super) const feature: &str = "linux_loader_entry_test";
+pub(super) const echo_feature: &str = "linux_loader_echo_test";
+pub(super) const cat_feature: &str = "linux_loader_cat_test";
+
+pub(super) fn profile_for(features: &[&str]) -> program_profile {
+    if features.contains(&echo_feature) {
+        program_profile::echo
+    } else if features.contains(&cat_feature) {
+        program_profile::cat
+    } else if features.contains(&android_feature) {
+        program_profile::android
+    } else {
+        program_profile::true_program
+    }
+}
+
 const events: [&str; 19] = [
     "boot.kernel.enter",
     "kernel.fault_path.ready",
@@ -26,14 +45,22 @@ const events: [&str; 19] = [
     "kernel.linux_loader_entry_test.file_source",
     "kernel.linux_loader_entry_test.passed",
 ];
-// The fifteen-lifetime KVM baseline took up to 1,185 seconds while repository
-// checks ran. The sixteenth repeats those checks and adds a TID registration.
+// Allow time for all twenty-two lifetimes under concurrent qualification.
+// The earlier fifteen-lifetime KVM proof took up to 1,185 seconds.
 const timeout: Duration = Duration::from_secs(1800);
-// Local proof budget for sixteen lifetimes and their caller/stage witnesses.
-pub(super) const transcript_byte_limit: usize = 704 * 1024;
+// Local proof budget for twenty-two lifetimes and their caller/stage witnesses.
+pub(super) const transcript_byte_limit: usize = 1128 * 1024;
+
+// Selectors also receive raw feature lists before Cargo dependencies expand.
+pub(super) fn requested(features: &[&str]) -> bool {
+    features.contains(&feature)
+        || features.contains(&echo_feature)
+        || features.contains(&cat_feature)
+        || features.contains(&android_feature)
+}
 
 pub(super) fn selected(features: &[&str]) -> bool {
-    features.contains(&feature)
+    requested(features)
         && !features.contains(&source_execute_smoke::feature)
         && !features.contains(&source_write_smoke::feature)
         && !features.contains(&source_zero_smoke::feature)
@@ -59,30 +86,35 @@ pub(super) fn selected(features: &[&str]) -> bool {
         })
 }
 
-pub(super) fn build() -> Result<built_image, String> {
-    let image = build_image_with_context(&[feature], None)?;
+pub(super) fn build(profile: program_profile) -> Result<built_image, String> {
+    let selected_feature = match profile {
+        program_profile::true_program => feature,
+        program_profile::echo => echo_feature,
+        program_profile::cat => cat_feature,
+        program_profile::android => android_feature,
+    };
+    let image = build_image_with_context(&[selected_feature], None)?;
     println!(
-        "Linux loader-entry image inspected: {}",
+        "Inspected {} image at {}",
+        profile.directory(),
         image.path.display()
     );
     Ok(image)
 }
 
-pub(super) fn smoke() -> Result<(), String> {
+pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
     let root = repository_root()?;
     let build = root.join("build");
-    let logs = [
-        build.join("qemu_linux_loader_entry_96M.log"),
-        build.join("qemu_linux_loader_entry_320M.log"),
-    ];
+    let directory = build.join(profile.directory());
+    let name = profile.directory().replace('-', "_");
+    let logs = ["96M", "320M"].map(|ram| build.join(format!("qemu_{name}_{ram}.log")));
     for log in &logs {
         remove_optional_file(log)?;
     }
     build_and_inspect_normal_image()?;
-    let image = self::build()?;
-    let (plan, source) = linux_loader_entry_artifact::retained_plan(&root)?;
-    let file_source = linux_loader_entry_artifact::retained_file_source(&root)?;
-    let file_faults = linux_loader_entry_artifact::retained_file_faults(&root)?;
+    let image = self::build(profile)?;
+    let (plan, source) = linux_loader_entry_artifact::retained_plan_for(&root, profile)?;
+    let observer = observer::retained(&root, profile)?;
     let mut evidence = Vec::new();
     for (memory, log) in ["96M", "320M"].into_iter().zip(logs) {
         let mut command = qemu_command_with_memory(&image.path, memory)?;
@@ -97,39 +129,46 @@ pub(super) fn smoke() -> Result<(), String> {
             "isa-debug-exit,iobase=0xf4,iosize=0x04",
             "-fw_cfg",
         ]);
-        command.arg(format!(
-            "name=opt/anomalous-linux-source,file={}",
-            build
-                .join("linux-loader-entry/source.bin")
-                .display()
-                .to_string()
-                .replace(',', ",,")
-        ));
-        command.arg("-fw_cfg").arg(format!(
-            "name={},file={}",
-            linux_loader_entry_artifact::file_source_name,
-            build
-                .join("linux-loader-entry/file-source.bin")
-                .display()
-                .to_string()
-                .replace(',', ",,")
-        ));
-        println!("Linux loader-entry QEMU RAM: {memory}");
+        let provision = |name: &str, file: &str| {
+            format!(
+                "name={name},file={}",
+                directory
+                    .join(file)
+                    .display()
+                    .to_string()
+                    .replace(',', ",,")
+            )
+        };
+        match &observer {
+            observer::android => {
+                command.arg(provision(
+                    linux_loader_entry_artifact::android_source_name,
+                    "source.bin",
+                ));
+            }
+            observer::linux { .. } => {
+                command.arg(provision("opt/anomalous-linux-source", "source.bin"));
+                command.arg("-fw_cfg").arg(provision(
+                    linux_loader_entry_artifact::file_source_name,
+                    "file-source.bin",
+                ));
+            }
+        }
+        println!("{} QEMU RAM: {memory}", profile.directory());
         let mut observed = None;
-        run_qemu_with_transcript(command, timeout, |status, transcript| {
+        let budget = if profile == program_profile::android {
+            Duration::from_secs(180)
+        } else {
+            timeout
+        };
+        run_qemu_with_transcript(command, budget, |status, transcript| {
             // Retain attempted output even when its oracle fails. It must never
             // be substituted for a successful transcript in later qualification.
             fs::write(&log, transcript).map_err(|e| e.to_string())?;
             if status.code() != Some(qemu_success_status) {
                 return Err(format!("loader entry QEMU status was {:?}", status.code()));
             }
-            observed = Some(verify_records(
-                transcript,
-                &plan,
-                &source,
-                &file_source,
-                file_faults,
-            )?);
+            observed = Some(observer.verify(transcript, &plan, &source)?);
             Ok(())
         })?;
         evidence.push(observed.ok_or("loader entry emitted no verified evidence")?);
@@ -145,35 +184,94 @@ pub(super) fn smoke() -> Result<(), String> {
     {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
-    println!(
-        "Verified interpreter file, mapping, FS and TID replies through sequence19 at 96/320 MiB. The actual sequence20 is captured pending retirement"
-    );
+    match profile {
+        program_profile::android => println!(
+            "Verified Android 16 linker64 requested ARCH_SET_FS at 96/320 MiB. The caller retired without a reply or a change to FS."
+        ),
+        program_profile::true_program => println!(
+            "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
+        ),
+        program_profile::cat | program_profile::echo => {
+            let captured = evidence[0]
+                .stdout
+                .as_deref()
+                .ok_or("96 MiB command output missing")?;
+            if evidence[1].stdout.as_deref() != Some(captured) {
+                return Err("96/320 MiB command output differs".into());
+            }
+            std::io::Write::write_all(&mut std::io::stdout().lock(), captured)
+                .map_err(|error| format!("could not display verified command output: {error}"))?;
+            if profile == program_profile::cat {
+                println!(
+                    "Verified cat copied binary and text input at 96/320 MiB and exited successfully."
+                );
+            } else {
+                println!(
+                    "Verified ten stdout bytes at 96/320 MiB. Echo closed descriptors 1 and 2 and retired through exit_group(0) at call 36."
+                );
+            }
+        }
+    }
     Ok(())
 }
 
-pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
+pub(super) fn verify_transcript(transcript: &str, profile: program_profile) -> Result<(), String> {
     let root = repository_root()?;
-    let (plan, source) = linux_loader_entry_artifact::retained_plan(&root)?;
-    let file_source = linux_loader_entry_artifact::retained_file_source(&root)?;
-    let file_faults = linux_loader_entry_artifact::retained_file_faults(&root)?;
-    verify_records(transcript, &plan, &source, &file_source, file_faults).map(|_| ())
+    let (plan, source) = linux_loader_entry_artifact::retained_plan_for(&root, profile)?;
+    let observer = observer::retained(&root, profile)?;
+    observer.verify(transcript, &plan, &source).map(|_| ())
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct run_evidence {
+    stdout: Option<Vec<u8>>,
     total_frames: u64,
     free_frames: u64,
     unavailable_frames: u64,
 }
 
-fn verify_records(
-    transcript: &str,
-    plan: &[u64; plan_word_count],
-    source: &[u8],
-    file_source: &[u8],
-    file_faults: [u64; 2],
-) -> Result<run_evidence, String> {
-    file_reply::verify(transcript, plan, source, file_source, file_faults)
+type linux_verifier =
+    fn(&str, &[u64; plan_word_count], &[u8], &[u8], [u64; 2]) -> Result<run_evidence, String>;
+
+enum observer {
+    android,
+    linux {
+        verifier: linux_verifier,
+        file_source: Vec<u8>,
+        file_faults: [u64; 2],
+    },
+}
+
+impl observer {
+    fn retained(root: &Path, profile: program_profile) -> Result<Self, String> {
+        let verifier: linux_verifier = match profile {
+            program_profile::android => return Ok(Self::android),
+            program_profile::true_program => file_reply::verify,
+            program_profile::echo => file_reply::verify_echo,
+            program_profile::cat => file_reply::verify_cat,
+        };
+        Ok(Self::linux {
+            verifier,
+            file_source: linux_loader_entry_artifact::retained_file_source_for(root, profile)?,
+            file_faults: linux_loader_entry_artifact::retained_file_faults_for(root, profile)?,
+        })
+    }
+
+    fn verify(
+        &self,
+        transcript: &str,
+        plan: &[u64; plan_word_count],
+        source: &[u8],
+    ) -> Result<run_evidence, String> {
+        match self {
+            Self::android => android::verify(transcript, plan, source),
+            Self::linux {
+                verifier,
+                file_source,
+                file_faults,
+            } => verifier(transcript, plan, source, file_source, *file_faults),
+        }
+    }
 }
 
 // Keep the earlier strict source-read oracle and its hostile fixtures as a
@@ -302,6 +400,7 @@ fn verify_source_records(
         require_bool(passed, events[18], name, true)?;
     }
     Ok(run_evidence {
+        stdout: None,
         total_frames: required_number(&records[4], events[4], "total_frames")?,
         free_frames: required_number(&records[4], events[4], "free_frames")?,
         unavailable_frames: required_number(&records[4], events[4], "unavailable_frames")?,
@@ -917,7 +1016,7 @@ mod tests {
         (records.join("\n"), plan, source)
     }
 
-    fn frame_hex(frame: &[u64; 22]) -> String {
+    pub(super) fn frame_hex(frame: &[u64; 22]) -> String {
         frame
             .iter()
             .flat_map(|word| word.to_le_bytes())

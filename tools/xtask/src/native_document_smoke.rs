@@ -30,7 +30,20 @@ pub(super) fn selected(features: &[&str]) -> bool {
                 .filter(|v| {
                     !matches!(
                         *v,
-                        "native_document_test" | "native_program_test" | "native_manifest_test"
+                        "native_document_test"
+                            | "native_program_test"
+                            | "native_manifest_test"
+                            | native_execution_smoke::feature
+                            | native_setup_smoke::feature
+                            | native_setup_state_smoke::feature
+                            | native_setup_completion_smoke::feature
+                            | native_setup_bridge_smoke::feature
+                            | native_setup_bridge_smoke::preferences::feature
+                            | native_setup_bridge_smoke::desktop::feature
+                            | native_setup_bridge_smoke::sidebar::feature
+                            | native_setup_bridge_smoke::conversation::feature
+                            | native_setup_bridge_smoke::baseline::feature
+                            | native_setup_bridge_smoke::persistence::feature
                     )
                 })
                 .chain(core::iter::once(native_runtime_smoke::feature))

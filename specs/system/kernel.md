@@ -387,6 +387,15 @@ root selection. Its six exact CPL0 faults test read-only, guard, and NX
 permissions while a colliding low virtual address leaves privileged physical
 access intact. That phase remains distinct from user execution.
 
+The native manifest profiles extend that geometry under
+[ADR 0200](../../docs/adr/0200-expand-native-kernel-residency.md). User code
+still starts at 4 MiB. The planner appends a second supervisor page
+table only when the kernel crosses 2 MiB, including BSS. Unused pages
+stay absent. The image builder checks the 3 MiB resident budget
+separately from the BIOS file limit. The additional frame shares the
+existing table lease. Setup and renderer roots own ten or eleven
+table frames depending on the kernel end.
+
 Proposed [ADR 0044](../../docs/adr/0044-prove-owned-low-address-user-execution.md) adds the
 [`user_entry_plan`](../../kernel/src/arch/x86_64/user_entry_plan.rs) and
 [`user_mapping_test`](../../kernel/src/arch/x86_64/user_mapping_test.rs) proof.

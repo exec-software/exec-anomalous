@@ -1,3 +1,17 @@
+.PHONY: native-setup-inspect native-setup-image native-setup-smoke
+.PHONY: native-setup-state-inspect native-setup-state-image native-setup-state-smoke
+.PHONY: native-setup-completion-inspect native-setup-completion-image native-setup-completion-smoke
+.PHONY: native-renderer-preferences-inspect native-renderer-preferences-image native-renderer-preferences-smoke
+.PHONY: native-renderer-desktop-inspect native-renderer-desktop-image native-renderer-desktop-smoke
+.PHONY: native-renderer-baseline-inspect native-renderer-baseline-image native-renderer-baseline-smoke
+.PHONY: native-renderer-persistence-inspect native-renderer-persistence-image native-renderer-persistence-smoke
+.PHONY: native-renderer-conversation-inspect native-renderer-conversation-image native-renderer-conversation-smoke
+.PHONY: native-renderer-sidebar-inspect native-renderer-sidebar-image native-renderer-sidebar-smoke native-renderer-replies-smoke
+.PHONY: native-setup-bridge-inspect native-setup-bridge-image native-setup-bridge-smoke
+.PHONY: conversation-preferences-proof conversation-preferences-freestanding-proof
+.PHONY: sidebar-preferences-proof sidebar-preferences-freestanding-proof
+.PHONY: setup-completion-proof desktop-preferences-proof desktop-preferences-freestanding-proof
+.PHONY: native-execution-inspect native-execution-image native-execution-smoke
 .PHONY: native-manifest-inspect native-manifest-image native-manifest-smoke owned-workspace-cpu-image owned-workspace-cpu-inspect owned-workspace-cpu-smoke
 .PHONY: owned-workspace-image owned-workspace-inspect owned-workspace-smoke
 .PHONY: elf-relaunch-inspect elf-relaunch-image elf-relaunch-smoke native-relaunch-inspect native-relaunch-image native-relaunch-smoke elf-document-inspect elf-document-image elf-document-smoke native-runtime-inspect native-runtime-image native-runtime-smoke native-program-inspect native-program-image native-program-smoke native-document-inspect native-document-image native-document-smoke shared-veil-inspect shared-veil-image shared-veil-smoke veil-application-inspect veil-application-image veil-application-smoke linux-application-inspect linux-application-image linux-application-smoke elf-application-inspect elf-application-image elf-application-smoke native-application-inspect native-application-image native-application-smoke ny-object-inspect ny-object-image ny-object-smoke application-profile-image application-profile-smoke owned-dispatcher-image owned-dispatcher-smoke dispatcher-image dispatcher-smoke workspace-image workspace-run workspace-smoke workspace-editor-smoke workspace-virtualbox check circle-smoke clean control-smoke desktop-image desktop-run desktop-smoke desktop-virtualbox display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke semantic-presentation-all-features-link semantic-presentation-inspect semantic-presentation-smoke semantic-surface-transport-all-features-link semantic-surface-transport-inspect semantic-surface-transport-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
@@ -10,6 +24,10 @@ run:
 
 smoke:
 	cargo xtask smoke
+
+.PHONY: threshold-stream-smoke
+threshold-stream-smoke: image
+	python3 -B scripts/test_threshold_stream.py build/anomalous.img
 
 fault-smoke:
 	cargo xtask fault-smoke
@@ -56,6 +74,20 @@ source-mapping-execute-image:
 source-mapping-execute-smoke:
 	cargo xtask source-mapping-execute-smoke
 
+.PHONY: android-ndk-inspect android-ndk-guest-smoke
+android-ndk-inspect:
+	python3 -B tools/android-ndk/test_inspect.py
+
+android-ndk-guest-smoke:
+	tools/android-ndk/guest-smoke.sh
+
+.PHONY: android-linker-image android-linker-smoke
+android-linker-image:
+	cargo xtask build-android-linker
+
+android-linker-smoke:
+	cargo xtask smoke-android-linker
+
 .PHONY: linux-loader-entry-inspect linux-loader-entry-image linux-loader-entry-smoke
 linux-loader-entry-inspect:
 	cargo xtask linux-loader-entry-inspect
@@ -65,6 +97,20 @@ linux-loader-entry-image:
 
 linux-loader-entry-smoke:
 	cargo xtask smoke-linux-loader-entry
+
+.PHONY: linux-loader-echo-image linux-loader-echo-smoke
+linux-loader-echo-image:
+	cargo xtask build-linux-loader-echo
+
+linux-loader-echo-smoke:
+	cargo xtask smoke-linux-loader-echo
+
+.PHONY: linux-loader-cat-image linux-loader-cat-smoke
+linux-loader-cat-image:
+	cargo xtask build-linux-loader-cat
+
+linux-loader-cat-smoke:
+	cargo xtask smoke-linux-loader-cat
 
 .PHONY: linux-tls-inspect linux-tls-image linux-tls-smoke
 linux-tls-inspect:
@@ -156,6 +202,142 @@ native-runtime-image:
 
 native-runtime-smoke:
 	cargo xtask smoke-native-runtime
+
+native-setup-inspect:
+	cargo xtask native-setup-inspect
+
+native-setup-image:
+	cargo xtask build-native-setup
+
+native-setup-smoke:
+	cargo xtask smoke-native-setup
+
+native-setup-state-inspect:
+	cargo xtask native-setup-state-inspect
+
+native-setup-state-image:
+	cargo xtask build-native-setup-state
+
+native-setup-state-smoke:
+	cargo xtask smoke-native-setup-state
+
+native-setup-completion-inspect:
+	cargo xtask native-setup-completion-inspect
+
+native-setup-completion-image:
+	cargo xtask build-native-setup-completion
+
+native-setup-completion-smoke:
+	cargo xtask smoke-native-setup-completion
+
+native-renderer-baseline-inspect:
+	cargo xtask native-renderer-baseline-inspect
+
+native-renderer-baseline-image:
+	cargo xtask build-native-renderer-baseline
+
+native-renderer-baseline-smoke:
+	cargo xtask smoke-native-renderer-baseline
+
+.PHONY: native-renderer-comparison-smoke
+native-renderer-comparison-smoke: native-renderer-baseline-image
+	@set -eu; umask 077; work=$$(mktemp -d); \
+	trap 'rm -rf -- "$$work"' EXIT; \
+	python3 -B scripts/preview_native_antimatter.py --self-test --receipt "$$work/reader.json"; \
+	python3 -B scripts/compare_antimatter_receipts.py "$$work/reader.json"; \
+	python3 -B scripts/preview_native_antimatter.py --self-test --replay --receipt "$$work/replay.json"; \
+	python3 -B scripts/compare_antimatter_receipts.py "$$work/replay.json"
+
+.PHONY: native-renderer-residency-smoke
+native-renderer-residency-smoke:
+	cargo xtask smoke-native-renderer-residency
+
+native-renderer-persistence-inspect:
+	cargo xtask native-renderer-persistence-inspect
+
+native-renderer-persistence-image:
+	cargo xtask build-native-renderer-persistence
+
+native-renderer-persistence-smoke:
+	cargo xtask smoke-native-renderer-persistence
+
+native-renderer-conversation-inspect:
+	cargo xtask native-renderer-conversation-inspect
+
+native-renderer-conversation-image:
+	cargo xtask build-native-renderer-conversation
+
+native-renderer-conversation-smoke:
+	cargo xtask smoke-native-renderer-conversation
+
+native-renderer-sidebar-inspect:
+	cargo xtask native-renderer-sidebar-inspect
+
+native-renderer-sidebar-image:
+	cargo xtask build-native-renderer-sidebar
+
+native-renderer-sidebar-smoke:
+	cargo xtask smoke-native-renderer-sidebar
+
+native-renderer-replies-smoke:
+	cargo xtask smoke-native-renderer-replies
+
+native-renderer-desktop-inspect:
+	cargo xtask native-renderer-desktop-inspect
+
+native-renderer-desktop-image:
+	cargo xtask build-native-renderer-desktop
+
+native-renderer-desktop-smoke:
+	cargo xtask smoke-native-renderer-desktop
+
+native-renderer-preferences-inspect:
+	cargo xtask native-renderer-preferences-inspect
+
+native-renderer-preferences-image:
+	cargo xtask build-native-renderer-preferences
+
+native-renderer-preferences-smoke:
+	cargo xtask smoke-native-renderer-preferences
+
+native-setup-bridge-inspect:
+	cargo xtask native-setup-bridge-inspect
+
+native-setup-bridge-image:
+	cargo xtask build-native-setup-bridge
+
+native-setup-bridge-smoke:
+	cargo xtask smoke-native-setup-bridge
+
+conversation-preferences-proof:
+	cargo xtask conversation-preferences-proof
+
+conversation-preferences-freestanding-proof:
+	cargo xtask conversation-preferences-freestanding-proof
+
+sidebar-preferences-proof:
+	cargo xtask sidebar-preferences-proof
+
+sidebar-preferences-freestanding-proof:
+	cargo xtask sidebar-preferences-freestanding-proof
+
+desktop-preferences-proof:
+	cargo xtask desktop-preferences-proof
+
+desktop-preferences-freestanding-proof:
+	cargo xtask desktop-preferences-freestanding-proof
+
+setup-completion-proof:
+	cargo xtask setup-completion-proof
+
+native-execution-inspect:
+	cargo xtask native-execution-inspect
+
+native-execution-image:
+	cargo xtask build-native-execution
+
+native-execution-smoke:
+	cargo xtask smoke-native-execution
 
 native-manifest-inspect:
 	cargo xtask native-manifest-inspect
@@ -382,8 +564,15 @@ check:
 	cargo test --package anomalous-editor-contract
 	cargo test --package anomalous-editor-contract --features remote_editor
 	cargo test --package anomalous-native-runtime
+	cargo test --package anomalous-native-runtime --features native_renderer_desktop
+	cargo test --package anomalous-native-runtime --features native_renderer_sidebar
+	cargo test --package anomalous-native-runtime --features native_renderer_conversation
+	cargo test --package anomalous-native-runtime --features native_renderer_persistence
+	cargo test --package anomalous-native-runtime --features native_renderer_baseline
 	cargo test --package anomalous-program-manifest --all-features
 	cargo test --package anomalous-program-executor
+	cargo test --package anomalous-program-executor --features native_renderer_persistence
+	cargo test --package anomalous-program-executor --features native_renderer_baseline
 	cargo test --package anomalous-program-flow
 	cargo test --package anomalous-program-flow --features host_conformance
 	cargo test --package anomalous-program-executor --features host_conformance
@@ -440,11 +629,13 @@ check:
 	python3 scripts/program_bundled_extensions_proof.py --self-test
 	python3 scripts/program_bundled_guide_constructs_proof.py --self-test
 	python3 scripts/program_telemetry_relay_proof.py --self-test
+	python3 scripts/program_bundled_file_time_proof.py --self-test
 	python3 scripts/program_bundled_entropy_proof.py --self-test
 	cargo test --package anomalous-document-protocol
 	cargo test --package anomalous-document-protocol --features remote_workspace
 	cargo test --package anomalous-elf-adapter
 	cargo test --package anomalous-elf-adapter --features linux_image
+	cargo test --package anomalous-elf-adapter --features android_image
 	cargo test --package anomalous-veil-protocol
 	cargo test --package anomalous-veil-protocol --features linux-policy
 	cargo test --package anomalous-veil-protocol --features linux-tls-policy
@@ -497,6 +688,9 @@ check:
 	cargo test --package kernel --lib --features linux_application_test
 	cargo test --package kernel --lib --features linux_tls_test
 	cargo test --package kernel --lib --features linux_loader_entry_test
+	cargo test --package kernel --lib --features linux_loader_echo_test
+	cargo test --package kernel --lib --features linux_loader_cat_test
+	cargo test --package kernel --lib --features android_linker_test
 	cargo test --package kernel --lib --features linux_loader_entry_test,workspace_dev
 	cargo test --package kernel --lib --features linux_loader_entry_test,linux_tls_test,shared_veil_test
 	cargo test --package kernel --lib --features linux_loader_entry_test,application_profile_test
@@ -538,6 +732,12 @@ check:
 	cargo test --package kernel --lib --features workspace_dev
 	cargo test --package kernel --lib --features owned_workspace_test
 	cargo test --package kernel --lib --features owned_workspace_cpu_test
+	cargo test --package kernel --lib --features native_setup_state_test program_setup_state::tests
+	cargo test --package kernel --lib --features native_renderer_desktop_test
+	cargo test --package kernel --lib --features native_renderer_sidebar_test
+	cargo test --package kernel --lib --features native_renderer_conversation_test
+	cargo test --package kernel --lib --features native_renderer_persistence_test
+	cargo test --package kernel --lib --features native_renderer_baseline_test
 	cargo test --package kernel --lib --all-features
 	cargo test --package xtask
 	cargo xtask supervised-renderer-inspect
@@ -568,6 +768,8 @@ check:
 	cargo xtask build-shared-veil
 	cargo xtask build-linux-tls
 	cargo xtask build-linux-loader-entry
+	cargo xtask build-linux-loader-echo
+	cargo xtask build-linux-loader-cat
 	cargo xtask source-mapping-execute-image
 	cargo xtask source-mapping-write-image
 	cargo xtask source-mapping-zero-image
@@ -577,6 +779,11 @@ check:
 	cargo clippy --package anomalous-editor-contract --all-targets --features remote_editor -- -D warnings
 	cargo clippy --package anomalous-editor-contract --target x86_64-unknown-none --features remote_editor -- -D warnings
 	cargo clippy --package anomalous-native-runtime --all-targets -- -D warnings
+	cargo clippy --package anomalous-native-runtime --features native_renderer_desktop --all-targets -- -D warnings
+	cargo clippy --package anomalous-native-runtime --features native_renderer_sidebar --all-targets -- -D warnings
+	cargo clippy --package anomalous-native-runtime --features native_renderer_conversation --all-targets -- -D warnings
+	cargo clippy --package anomalous-native-runtime --features native_renderer_persistence --all-targets -- -D warnings
+	cargo clippy --package anomalous-native-runtime --features native_renderer_baseline --all-targets -- -D warnings
 	cargo clippy --package anomalous-program-manifest --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-program-flow --all-targets -- -D warnings
 	cargo clippy --package anomalous-program-flow --all-targets --features host_conformance -- -D warnings
@@ -584,6 +791,7 @@ check:
 	cargo clippy --package anomalous-program-executor --all-targets -- -D warnings
 	cargo clippy --package anomalous-program-executor --all-targets --features host_conformance -- -D warnings
 	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none --features native_setup_completion -- -D warnings
 	cargo clippy --package anomalous-program-manifest --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-document-protocol --all-targets -- -D warnings
 	cargo clippy --package anomalous-document-protocol --all-targets --features remote_workspace -- -D warnings
@@ -591,11 +799,47 @@ check:
 	cargo clippy --package anomalous-elf-adapter --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-elf-adapter --all-targets --features linux_image -- -D warnings
 	cargo clippy --package anomalous-elf-adapter --target x86_64-unknown-none --features linux_image -- -D warnings
+	cargo clippy --package anomalous-elf-adapter --all-targets --features android_image -- -D warnings
+	cargo clippy --package anomalous-elf-adapter --target x86_64-unknown-none --features android_image -- -D warnings
 	ANOMALOUS_ELF_DEPLOYMENT="$(CURDIR)/build/elf-application/deployment.elf" cargo clippy --package anomalous-elf-loader --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-runtime-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-program-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_execution -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_execution_test -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_setup -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_test -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_setup_state -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_state_test -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_setup_completion -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_completion_test -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_setup_bridge -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_bridge_test -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_preferences -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_desktop -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_sidebar -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_conversation -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_persistence -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_baseline -- -D warnings
+	cargo clippy --package anomalous-program-flow --target x86_64-unknown-none --features native_desktop_preferences -- -D warnings
+	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none --features native_desktop_preferences -- -D warnings
+	cargo clippy --package desktop-preferences-probe --target x86_64-unknown-none --features probe -- -D warnings
+	cargo clippy --package anomalous-program-flow --target x86_64-unknown-none --features native_sidebar_preferences -- -D warnings
+	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none --features native_sidebar_preferences -- -D warnings
+	cargo clippy --package desktop-preferences-probe --target x86_64-unknown-none --features sidebar-probe -- -D warnings
+	cargo clippy --package anomalous-program-flow --target x86_64-unknown-none --features native_conversation_preferences -- -D warnings
+	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none --features native_conversation_preferences -- -D warnings
+	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none --features native_renderer_persistence -- -D warnings
+	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none --features native_renderer_baseline -- -D warnings
+	cargo clippy --package desktop-preferences-probe --target x86_64-unknown-none --features conversation-probe -- -D warnings
+	cargo clippy --package desktop-preferences-probe --target x86_64-unknown-none --features conversation-shared-probe -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_preferences_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_desktop_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_sidebar_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_conversation_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_persistence_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_baseline_test -- -D warnings
 	cargo clippy --package anomalous-native-document-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-relaunch-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none -- -D warnings
@@ -609,6 +853,9 @@ check:
 	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features tls -- -D warnings
 	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features loader-entry -- -D warnings
+	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features loader-echo -- -D warnings
+	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features loader-cat -- -D warnings
+	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features android-linker -- -D warnings
 	cargo clippy --package anomalous-linux-client --target x86_64-unknown-none --features tls -- -D warnings
 	cargo clippy --package anomalous-veil-protocol --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-veil-protocol --target x86_64-unknown-none --features linux-policy -- -D warnings
@@ -731,6 +978,9 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_application_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_echo_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_cat_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features android_linker_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,linux_tls_test,shared_veil_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,application_profile_test -- -D warnings
@@ -768,6 +1018,7 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_tls_test,owned_source_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_dispatcher_test,workspace_dev -- -D warnings
 	bash -n scripts/run-virtualbox.sh
+	python3 -B -m unittest discover -s scripts -p 'test_antimatter*.py'
 	python3 -B -m unittest discover -s scripts -p test_virtualbox_proof.py
 	$(MAKE) oculus-all-smoke
 

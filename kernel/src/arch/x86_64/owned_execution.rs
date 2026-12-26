@@ -21,7 +21,7 @@ use super::physical_access::return_observation::return_table_observation;
 use super::physical_access::{bootstrap_physical_access_group, proof_window_base};
 use super::physical_window::planned_physical_window;
 use super::prepared_launch::prepared_launch;
-use super::resident_plan::{resident_plan, resident_request};
+use super::resident_plan::{resident_leaf_span, resident_limit, resident_plan, resident_request};
 #[cfg(feature = "veil_application_test")]
 use super::scheduler_test::user_return_fields_are_valid_within_stack;
 use super::scheduler_test::{frame_address_matches_stack, scheduler_frame};
@@ -404,7 +404,10 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// Same exclusive bootstrap, immutable payload and retained-owner contract
     /// as `prepare_program_arena`. The controller selects this named geometry;
     /// no package, descriptor or caller-selected size can widen another profile.
-    #[cfg(feature = "native_manifest_test")]
+    #[cfg(all(
+        feature = "native_manifest_test",
+        not(feature = "native_execution_test")
+    ))]
     pub(super) unsafe fn prepare_manifest_arena(
         &mut self,
         allocator: &mut frame_allocator<'_>,
@@ -428,6 +431,56 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                     [user_stack_top; task_count],
                 ),
                 Some(([arena_base; task_count], arena_profile::manifest_loader)),
+            )
+        }
+    }
+
+    /// Prepare the separate profile for userspace execution of an admitted edition.
+    ///
+    /// # Safety
+    /// Same immutable payload and exclusive bootstrap contract as `prepare_program_arena`.
+    #[cfg(feature = "native_execution_test")]
+    pub(super) unsafe fn prepare_execution_arena(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        payload: (u64, u64),
+        arena_base: u64,
+    ) -> Result<(), &'static str> {
+        #[cfg(not(feature = "native_setup_test"))]
+        let profile = arena_profile::execution;
+        #[cfg(all(
+            feature = "native_setup_test",
+            not(feature = "native_setup_state_test")
+        ))]
+        let profile = arena_profile::setup;
+        #[cfg(all(
+            feature = "native_setup_state_test",
+            not(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))
+        ))]
+        let profile = arena_profile::setup_state;
+        #[cfg(all(
+            feature = "native_setup_completion_test",
+            not(feature = "native_setup_bridge_test")
+        ))]
+        let profile = arena_profile::setup_completion;
+        #[cfg(feature = "native_setup_bridge_test")]
+        let profile = arena_profile::setup_bridge;
+        if task_count != 1 || !profile.admits_base(arena_base) {
+            return Err("owned_execution_profile");
+        }
+        // SAFETY: The controller chose the exact named single-task geometry.
+        unsafe {
+            self.prepare_profile(
+                allocator,
+                circles,
+                [payload; task_count],
+                [(0, 0); task_count],
+                (profile.code_pages(), [user_stack_top; task_count]),
+                Some(([arena_base; task_count], profile)),
             )
         }
     }
@@ -461,18 +514,39 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         let manifest_profile = matches!(arena, Some((_, arena_profile::manifest_loader)));
         #[cfg(not(feature = "native_manifest_test"))]
         let manifest_profile = false;
+        #[cfg(feature = "native_execution_test")]
+        let (execution_profile, execution_code_pages) = (
+            matches!(arena, Some((_, arena_profile::execution))),
+            arena_profile::execution.code_pages(),
+        );
+        #[cfg(not(feature = "native_execution_test"))]
+        let (execution_profile, execution_code_pages) = (false, 0);
+        #[cfg(feature = "native_runtime_test")]
+        let setup_code_pages = arena
+            .filter(|(_, profile)| profile.is_setup())
+            .map(|(_, profile)| profile.code_pages());
+        #[cfg(not(feature = "native_runtime_test"))]
+        let setup_code_pages = None::<u64>;
         // Exceptional widths and the single-task shape belong to retained
         // named profiles, never to the generic page-count API or feature alone.
         let code_profile = if program_profile {
             task_count == 1 && code_pages == 2
         } else if manifest_profile {
             task_count == 1 && code_pages == 5
+        } else if execution_profile {
+            task_count == 1 && code_pages == execution_code_pages
+        } else if let Some(required_pages) = setup_code_pages {
+            task_count == 1 && code_pages == required_pages
         } else {
             matches!(code_pages, 1 | 8)
         };
         if !(matches!(task_count, 2 | 3)
             || (cfg!(feature = "shared_veil_test") && task_count == 5)
-            || (task_count == 1 && (program_profile || manifest_profile)))
+            || (task_count == 1
+                && (program_profile
+                    || manifest_profile
+                    || execution_profile
+                    || setup_code_pages.is_some())))
             || !code_profile
         {
             return Err("owned_code_profile");
@@ -546,6 +620,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             // owned code lease through the independent checked physical alias.
             unsafe {
                 launch.prepare(allocator, &mut self.access, circles, |mapping, access| {
+                    #[cfg(feature = "native_renderer_preferences_test")]
+                    if matches!(arena, Some((_, arena_profile::setup_bridge))) {
+                        return populate_bridge_code(mapping, access, source, length)
+                            && populate(mapping, access, 1, data_source, data_length);
+                    }
                     populate(mapping, access, 0, source, length)
                         && populate(mapping, access, 1, data_source, data_length)
                 })
@@ -755,6 +834,88 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         unsafe { self.access.read_word(address) }
     }
 
+    /// Inspect every byte of the new bridge task before the descriptor is
+    /// installed. The live alias is validated for each complete page.
+    /// No physical address or contents leave this uncommitted launch.
+    #[cfg(feature = "native_renderer_preferences_test")]
+    #[inline(never)]
+    pub(super) fn verify_bridge_storage(&mut self) -> Result<u64, &'static str> {
+        if task_count != 1 || !self.prepared || self.selecting || self.finishing || self.released {
+            return Err("program_initial_storage");
+        }
+        let launch = self.launches[0].as_ref().ok_or("program_initial_storage")?;
+        if launch.is_committed() || launch.stack_region() != 3 {
+            return Err("program_initial_storage");
+        }
+        let profile = arena_profile::setup_bridge;
+        for (region, length, reason) in [
+            (1, 2 * page_size, "program_initial_storage"),
+            (
+                3,
+                profile.stack_pages() * page_size,
+                "program_initial_stack",
+            ),
+            (2, profile.arena_bytes(), "program_initial_arena"),
+        ] {
+            if self.bridge_zero_prefix(region, length) != Some(length) {
+                return Err(reason);
+            }
+        }
+        Ok(profile.arena_bytes())
+    }
+
+    /// Called after bootstrap restoration, while the exited task still owns
+    /// its stack. Round the first changed byte down to the original word.
+    #[cfg(feature = "native_renderer_preferences_test")]
+    pub(super) fn bridge_stack_touched(&mut self) -> Option<u64> {
+        let launch = self.launches.first()?.as_ref()?;
+        if !launch.is_committed() || launch.stack_region() != 3 {
+            return None;
+        }
+        let length = arena_profile::setup_bridge.stack_pages() * page_size;
+        let offset = self.bridge_zero_prefix(3, length)? & !7;
+        (offset < length && self.read_stack(0, offset)? != 0).then_some(length - offset)
+    }
+
+    #[cfg(feature = "native_renderer_preferences_test")]
+    #[inline(never)]
+    fn bridge_zero_prefix(&mut self, region: usize, length: u64) -> Option<u64> {
+        if task_count != 1
+            || !self.prepared
+            || self.finishing
+            || self.released
+            || paging::read_cr3() != self.access.bootstrap_root()
+        {
+            return None;
+        }
+        let range = self.launches[0].as_ref()?.mapping().data_range(region)?;
+        if range.length != length
+            || !range.base.is_multiple_of(page_size)
+            || !length.is_multiple_of(page_size)
+            || range.end().is_none()
+        {
+            return None;
+        }
+        let mut prefix = length;
+        for offset in (0..length).step_by(page_size as usize) {
+            let page = physical_range::new(range.base + offset, page_size);
+            // SAFETY: This page lies inside a retained private lease. The
+            // sole BSP holds IF clear with NMI masked. No task, mapping or
+            // root can change during the nonescaping volatile observation.
+            let observation = unsafe {
+                self.access
+                    .prepare_byte_spans(&[page], copy_direction::from_user)
+            }
+            .ok()?;
+            let zeros = observation.zero_prefix() as u64;
+            if zeros != page_size {
+                prefix = offset + zeros;
+                break;
+            }
+        }
+        self.access.is_current().then_some(prefix)
+    }
+
     /// Whole-region observation for the shared-service isolation proof. This is
     /// privileged controller evidence, not a user-copy or cross-task capability.
     #[cfg(all(feature = "shared_veil_test", not(feature = "linux_tls_test")))]
@@ -895,18 +1056,15 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 return Err(user_copy_error::owner_unavailable);
             }
             #[cfg(not(feature = "source_mapping_execute_test"))]
-            if slot.anonymous_attached() {
-                super::user_copy::validate_loader_anonymous_copy_binding(
-                    identity,
-                    launch.admission().bounds(),
-                    tasks,
-                    circles,
-                    scheduler,
-                    identity,
-                )?;
-                return self.verify_current_copy_root(index);
-            }
-            super::user_copy::validate_loader_mapping_copy_binding
+            let validate_loader = match (slot.anonymous_attached(), slot.heap_attached()) {
+                (false, false) => super::user_copy::validate_loader_mapping_copy_binding,
+                (true, false) => super::user_copy::validate_loader_anonymous_copy_binding,
+                (true, true) => super::user_copy::validate_loader_heap_copy_binding,
+                (false, true) => return Err(user_copy_error::owner_unavailable),
+            };
+            #[cfg(feature = "source_mapping_execute_test")]
+            let validate_loader = super::user_copy::validate_loader_mapping_copy_binding;
+            validate_loader
         } else {
             validate_binding
         };
@@ -1151,10 +1309,15 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 )
             }) {
                 #[cfg(not(feature = "source_mapping_execute_test"))]
-                let validate_binding = if slot.anonymous_attached() {
-                    super::user_copy::validate_loader_anonymous_suspended_copy_binding
-                } else {
-                    super::user_copy::validate_loader_mapping_suspended_copy_binding
+                let validate_binding = match (slot.anonymous_attached(), slot.heap_attached()) {
+                    (false, false) => {
+                        super::user_copy::validate_loader_mapping_suspended_copy_binding
+                    }
+                    (true, false) => {
+                        super::user_copy::validate_loader_anonymous_suspended_copy_binding
+                    }
+                    (true, true) => super::user_copy::validate_loader_heap_suspended_copy_binding,
+                    (false, true) => return Err(user_copy_error::owner_unavailable),
                 };
                 #[cfg(feature = "source_mapping_execute_test")]
                 let validate_binding = {
@@ -2597,6 +2760,12 @@ fn make_native_arena_stage<const task_count: usize>(
     )
 }
 
+/// The linker fixes the kernel start in the first PT. A section ending
+/// exactly at the next boundary still fits in the first table.
+pub(super) fn kernel_resident_leaves() -> usize {
+    1 + usize::from(linker_address!(kernel_memory_end) > resident_leaf_span)
+}
+
 fn make_resident_stage<const task_count: usize>(
     access: &bootstrap_physical_access_group<task_count>,
     stack: physical_range,
@@ -2619,7 +2788,12 @@ fn make_resident_stage<const task_count: usize>(
         || text.0 != 0x100000
         || text.1 != rodata.0
         || rodata.1 != data.0
-        || data.1 > 0x200000
+        || data.1 > resident_limit
+        // Only the manifest arena explicitly reserves both low PT spans.
+        // Other controllers can require a guard directly below user code.
+        || (data.1 > resident_leaf_span
+            && !(cfg!(feature = "native_manifest_test")
+                && plan.reservations().any(|range| range.start() == 0 && range.end() == resident_limit)))
         || linker_address!(kernel_data_end) > linker_address!(kernel_bss_start)
         || linker_address!(kernel_bss_start) > data.1
         || stack.end().is_none_or(|end| end > text.0)
@@ -2680,10 +2854,55 @@ fn make_resident_stage<const task_count: usize>(
         &plan,
         &resident,
         access.alias_entry().ok_or("owned_alias_missing")?,
-        plan.tables().len() + 1,
+        plan.tables().len() + kernel_resident_leaves(),
     )
     .map_err(|_| "owned_resident_plan")?;
     staged_mapping::new_resident(plan, residency).map_err(|_| "owned_resident_stage")
+}
+
+/// Copy and independently read back a bridge code lease, including page slack.
+/// The caller has validated the immutable linked source and inactive launch.
+#[cfg(feature = "native_renderer_preferences_test")]
+#[inline(never)]
+fn populate_bridge_code<const task_count: usize>(
+    mapping: &staged_mapping,
+    access: &mut bootstrap_physical_access_group<task_count>,
+    source: u64,
+    length: u64,
+) -> bool {
+    let Some(code) = mapping.data_range(0) else {
+        return false;
+    };
+    if task_count != 1
+        || code.length != arena_profile::setup_bridge.code_pages() * page_size
+        || length > code.length
+        || !code.base.is_multiple_of(page_size)
+        || code.end().is_none()
+    {
+        return false;
+    }
+    let mut observed = [0u8; 512];
+    for offset in (0..code.length).step_by(observed.len()) {
+        let mut expected = [0u8; 512];
+        let count = length.saturating_sub(offset).min(expected.len() as u64) as usize;
+        for (index, byte) in expected[..count].iter_mut().enumerate() {
+            // SAFETY: This prefix is inside the checked, immutable linked payload.
+            *byte = unsafe { ptr::read_volatile((source + offset + index as u64) as *const u8) };
+        }
+        let chunk = physical_range::new(code.base + offset, expected.len() as u64);
+        // SAFETY: The inactive mapping owns the entire exclusive code lease.
+        // Both kernel buffers are disjoint. IF is clear and NMI masked while
+        // the sole BSP holds the live alias across write and volatile readback.
+        let Ok(copy) = (unsafe { access.prepare_byte_spans(&[chunk], copy_direction::to_user) })
+        else {
+            return false;
+        };
+        copy.write_from_observed(&expected, &mut observed);
+        if observed != expected {
+            return false;
+        }
+    }
+    access.is_current()
 }
 
 #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]

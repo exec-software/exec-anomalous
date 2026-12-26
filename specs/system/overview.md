@@ -347,7 +347,7 @@ Most policy and complexity belongs in restartable user-space vessels:
 - Covenant and Reliquary validation;
 - the compositor and semantic shell;
 - the oracle observability system; and
-- Linux, Windows, and macOS compatibility veils.
+- Linux, Android, macOS, iOS and Windows compatibility veils.
 
 The boundary is pragmatic rather than doctrinaire. A mechanism moves into the
 kernel only when measurements and invariants show that privilege or latency
@@ -518,14 +518,34 @@ Each foreign platform lives behind a veil with an explicit compatibility tier:
 - isolated virtual machine with semantic UI integration; or
 - remote execution.
 
-Linux is the initial TRI-ABI research target. Windows and macOS proceed
-independently, and macOS work has an explicit legal-feasibility gate. macOS uses
-Darwin/XNU with Mach and BSD components, as described in
-[Apple's XNU source](https://github.com/apple-oss-distributions/xnu); Linux is not
-its kernel base. No veil is allowed to expand the kernel into a monolithic
-collection of foreign policy. Native surface composition is a reusable graphics
-foundation, while executable loading, syscall/runtime behavior, and each
-foreign display protocol remain separate compatibility work.
+Linux is the initial TRI-ABI research target. After the pinned Linux commands,
+[ADR 0212](../../docs/adr/0212-start-android-with-the-native-ndk.md) selects Android,
+macOS, iOS and Windows in order. Android shares ELF layout and core initial
+stack machinery with Linux. Its Bionic interpreter and dependencies have a
+separate, explicit profile. [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md)
+limits the first Android guest run of `linker64` to observing its initial
+thread-pointer request. Keep foreign policy in each userspace veil.
+Native surface composition can serve several platforms. Executable loading,
+runtime behavior and display protocols need separate tests for each platform.
+
+### Upstream projects and credit
+
+- **macOS.** Start with [Apple's Darwin sources](https://opensource.apple.com/releases/).
+  Use [XNU](https://github.com/apple-oss-distributions/xnu) to study Mach
+  and BSD interfaces and [dyld](https://github.com/apple-oss-distributions/dyld)
+  for Mach-O loading and dynamic linking. Evaluate reuse component by component
+  under the existing macOS feasibility review. Track Apple frameworks separately.
+- **Windows.** Start with the [Wine project](https://gitlab.winehq.org/wine/wine).
+  Evaluate reuse of its PE loader and Windows API implementations. Identify
+  which Unix services each component expects and test whether the Linux veil
+  or a native service can supply them.
+
+Credit Apple and the Darwin contributors, and the Wine project and its
+contributors, in the relevant design and release notes. Cite the source
+when it informs a design. For code we adapt or ship, record the upstream
+URL, revision, source files, local changes and applicable licenses. Preserve
+the required notices and review redistribution obligations before inclusion.
+These are planned sources of work. Neither project ships with Anomalous today.
 
 ## Human interface
 

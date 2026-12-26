@@ -917,6 +917,15 @@ pub fn with_external_interrupts_disabled<T>(operation: impl FnOnce() -> T) -> Op
 /// a fresh source generation with sequence zero before unmasking delivery.
 /// Terminal event-identity exhaustion is never rearmed.
 pub fn rearm_keyboard_input_after_loss() -> Option<u32> {
+    let generation = reset_keyboard_transport()?;
+    input_available.store(true, Ordering::Release);
+    unmask_keyboard_line();
+    Some(generation)
+}
+
+/// Reset the transport and decoder without changing IRQ ownership. The
+/// polled renderer must keep IRQ1 masked even after a successful reset.
+fn reset_keyboard_transport() -> Option<u32> {
     if interrupts_enabled()
         || initialization.load(Ordering::Acquire) != initialization_ready
         || input_available.load(Ordering::Acquire)
@@ -947,8 +956,6 @@ pub fn rearm_keyboard_input_after_loss() -> Option<u32> {
         ps2_rearm_status::ready(generation) => {
             reset_empty_keyboard_streak(&empty_keyboard_streak);
             ps2_configured.store(true, Ordering::Release);
-            input_available.store(true, Ordering::Release);
-            unmask_keyboard_line();
             Some(generation)
         }
         ps2_rearm_status::pending_delivery => None,
@@ -1799,6 +1806,41 @@ fn handle_keyboard_interrupt() {
         return;
     }
 
+    drain_keyboard();
+}
+
+#[cfg(all(feature = "native_renderer_baseline_test", not(test)))]
+pub(super) fn rearm_renderer_keyboard() -> bool {
+    reset_keyboard_transport().is_some()
+}
+
+#[cfg(all(feature = "native_renderer_baseline_test", not(test)))]
+pub(super) fn renderer_keyboard_configured() -> bool {
+    ps2_configured.load(Ordering::Acquire)
+}
+
+/// A renderer session waits for the next request on the bootstrap root with
+/// IF clear and IRQ1 masked. Use the same decoder and private queue as the IRQ
+/// path. An idle controller is normal here, not an empty interrupt.
+#[cfg(all(feature = "native_renderer_baseline_test", not(test)))]
+pub(super) fn poll_renderer_keyboard() -> Option<crate::input::physical_input_delivery> {
+    if interrupts_enabled()
+        || master_mask.load(Ordering::Acquire) & pic_keyboard_mask == 0
+        || !ps2_configured.load(Ordering::Acquire)
+    {
+        return None;
+    }
+    // SAFETY: The sole BSP has IF clear and the keyboard line is masked.
+    if !unsafe { crate::input::ps2_delivery_ready_if_disabled() }
+        && read_port(ps2_status_command_port) & ps2_status_output_full != 0
+    {
+        drain_keyboard();
+    }
+    // SAFETY: No interrupt or concurrent owner can mutate the queue here.
+    unsafe { crate::input::poll_physical_input_if_disabled() }
+}
+
+fn drain_keyboard() {
     let mut drained = 0usize;
     while drained < ps2_irq_drain_budget {
         let status = read_port(ps2_status_command_port);
@@ -1810,7 +1852,7 @@ fn handle_keyboard_interrupt() {
         if drained == 1 {
             empty_keyboard_streak.store(0, Ordering::Relaxed);
         }
-        // SAFETY: The interrupt gate keeps IF clear and the BSP is the only
+        // SAFETY: Both callers keep IF clear and the BSP is the only
         // producer for both the clock snapshot and PS/2 event queue.
         let observed_at = unsafe { crate::time::now_if_disabled() };
         if status & ps2_status_error != 0 {

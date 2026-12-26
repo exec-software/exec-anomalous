@@ -50,10 +50,22 @@ const expected_events: [&str; 12] = [
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !linux_loader_entry_smoke::requested(features)
         && !features.iter().any(|value| {
             matches!(
                 *value,
                 "native_manifest_test"
+                    | native_execution_smoke::feature
+                    | native_setup_smoke::feature
+                    | native_setup_state_smoke::feature
+                    | native_setup_completion_smoke::feature
+                    | native_setup_bridge_smoke::feature
+                    | native_setup_bridge_smoke::preferences::feature
+                    | native_setup_bridge_smoke::desktop::feature
+                    | native_setup_bridge_smoke::sidebar::feature
+                    | native_setup_bridge_smoke::conversation::feature
+                    | native_setup_bridge_smoke::baseline::feature
+                    | native_setup_bridge_smoke::persistence::feature
                     | "fault_test"
                     | "circle_test"
                     | "control_test"
@@ -77,7 +89,6 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "veil_application_test"
                     | "shared_veil_test"
                     | "linux_tls_test"
-                    | "linux_loader_entry_test"
                     | "native_durable_test"
                     | "native_durable_failure_test"
                     | "native_repeated_editor_test"

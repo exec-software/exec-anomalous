@@ -15,3 +15,33 @@ bench = false
 [dependencies]
 anomalous-native-runtime.workspace = true
 anomalous-program-manifest.workspace = true
+anomalous-program-executor = { path = "../../crates/anomalous-program-executor", optional = true }
+anomalous-program-flow = { workspace = true, optional = true }
+anomalous-document-protocol = { workspace = true, optional = true }
+
+[features]
+native_renderer_baseline = ["native_renderer_persistence", "anomalous-native-runtime/native_renderer_baseline", "anomalous-program-executor/native_renderer_baseline"]
+native_execution = ["dep:anomalous-program-executor"]
+native_setup = ["native_execution", "anomalous-program-executor/native_setup", "anomalous-program-flow/native_setup"]
+native_setup_state = ["native_setup", "anomalous-program-executor/native_setup_state", "anomalous-program-flow/native_setup_state"]
+native_setup_bridge = ["native_setup_state", "dep:anomalous-document-protocol"]
+native_setup_completion = ["native_setup_state", "dep:anomalous-document-protocol", "anomalous-program-executor/native_setup_completion", "anomalous-program-flow/native_setup_completion"]
+native_renderer_preferences = ["native_setup_bridge", "anomalous-program-executor/native_renderer_preferences", "anomalous-program-flow/native_renderer_preferences"]
+native_renderer_desktop = ["native_renderer_preferences", "anomalous-program-executor/native_desktop_preferences", "anomalous-program-flow/native_desktop_preferences"]
+native_renderer_sidebar = [
+    "native_renderer_desktop",
+    "anomalous-native-runtime/native_renderer_sidebar",
+    "anomalous-program-executor/native_sidebar_preferences",
+    "anomalous-program-flow/native_sidebar_preferences",
+]
+native_renderer_conversation = [
+    "native_renderer_sidebar",
+    "anomalous-native-runtime/native_renderer_conversation",
+    "anomalous-program-executor/native_conversation_preferences",
+    "anomalous-program-flow/native_conversation_preferences",
+]
+native_renderer_persistence = [
+    "native_renderer_conversation",
+    "anomalous-native-runtime/native_renderer_persistence",
+    "anomalous-program-executor/native_renderer_persistence",
+]

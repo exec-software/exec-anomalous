@@ -101,6 +101,205 @@ fn run_inner(edition: &[u8], budget: limits, sink: &mut recorder) -> execution {
 
 #[cfg(not(target_os = "none"))]
 #[test]
+fn conversation_limits_and_provider_are_checked_before_the_first_instruction() {
+    on_stack(|| {
+        // Exercise the internal run gate with a plan that would publish
+        // immediately. Production entry points still require admission.
+        let edition = source("PUSH_CONST 7\nCONSOLE_WRITE\nPUSH_CONST 0\nRET", "");
+        let mut image = vec![0; maximum_image_bytes];
+        let mut validation = Box::new(validation_workspace::new());
+        let size = encode(edition.as_bytes(), &mut image, &mut validation).unwrap();
+        let admitted = admit(&image[..size], authority::console_write, &mut validation).unwrap();
+        let mut workspace = Box::new(execution_workspace::new());
+        let mut sink = recorder::default();
+        let rights = authority::console_write | authority::conversation_state_read;
+        for (granted, instructions, output_bytes, expected) in [
+            (rights, 4097, 512, error::invalid_limits),
+            (rights, 4096, 513, error::invalid_limits),
+            (rights, 4096, 512, error::service),
+            (
+                rights | authority::sidebar_state_read,
+                4096,
+                512,
+                error::authority,
+            ),
+            (
+                authority::conversation_state_read,
+                4096,
+                512,
+                error::authority,
+            ),
+        ] {
+            let result = execute_checked(
+                admitted.program(),
+                admitted.identity(),
+                granted,
+                limits {
+                    instructions,
+                    output_bytes,
+                    ..limits::default()
+                },
+                &mut workspace,
+                services::console(&mut sink),
+            );
+            assert_eq!(result.outcome, Err(expected));
+            assert_eq!(result.statistics, statistics::default());
+            assert_eq!(sink.requests, 0);
+            cleared(&workspace);
+        }
+    });
+}
+
+#[test]
+fn conversation_save_requires_a_distinct_witness_before_dispatch() {
+    on_stack(|| {
+        let input = source("    PUSH_CONST 0\n    RET", "");
+        let mut validation = Box::new(validation_workspace::new());
+        let mut image = vec![0; maximum_image_bytes];
+        let length = encode(input.as_bytes(), &mut image, &mut validation).unwrap();
+        let admitted = admit(&image[..length], 0, &mut validation).unwrap();
+        let mut workspace = Box::new(execution_workspace::new());
+        let mut sink = recorder::default();
+        let result = execute_conversation_save(
+            &admitted,
+            limits::default(),
+            &mut workspace,
+            &mut sink,
+            None,
+            b"{}",
+        );
+        assert_eq!(result.outcome, Err(error::authority));
+        assert_eq!(result.statistics, statistics::default());
+        assert_eq!(sink.requests, 0);
+        cleared(&workspace);
+    });
+}
+
+#[cfg(feature = "native_renderer_baseline")]
+#[test]
+fn renderer_bodies_use_a_separate_output_contract() {
+    let mut sink = recorder::default();
+    let mut stats = statistics::default();
+    let output = vec![b'x'; 16384];
+    let grant = authority::console_write;
+    assert_eq!(
+        publish_decoded_console(&output, false, [0; 32], grant, 16384, &mut stats, &mut sink),
+        Err(error::output_limit)
+    );
+    for (bytes, authority, limit, expected) in [
+        (&output[..], 0, 16384, error::authority),
+        (&output[..], grant, 16383, error::output_limit),
+        (&b"\x00"[..], grant, 16384, error::output_policy),
+    ] {
+        assert_eq!(
+            crate::publish_renderer_output(bytes, [0; 32], authority, limit, &mut stats, &mut sink),
+            Err(expected)
+        );
+    }
+    assert_eq!(stats, statistics::default());
+    assert_eq!(sink.requests, 0);
+    crate::publish_renderer_output(&output, [0; 32], grant, 16384, &mut stats, &mut sink).unwrap();
+    assert_eq!(stats.output_bytes, 16384);
+    assert_eq!(sink.output, output);
+}
+
+#[cfg(feature = "native_renderer_persistence")]
+#[test]
+fn persistence_rejects_an_unrelated_edition_before_access() {
+    struct no_access;
+    impl preference_state_provider for no_access {
+        fn read(
+            &mut self,
+            _: preference_state_request,
+            _: &mut [u8],
+        ) -> Result<Option<usize>, service_error> {
+            panic!("provider reached before profile check")
+        }
+    }
+
+    on_stack(|| {
+        let edition = source("PUSH_CONST 7\nCONSOLE_WRITE\nPUSH_CONST 0\nRET", "");
+        let mut image = vec![0; maximum_image_bytes];
+        let mut validation = Box::new(validation_workspace::new());
+        let size = encode(edition.as_bytes(), &mut image, &mut validation).unwrap();
+        let admitted = admit(&image[..size], authority::console_write, &mut validation).unwrap();
+        let mut sink = recorder::default();
+        let mut workspace = Box::new(execution_workspace::new());
+        let result = execute_with_persistence_state(
+            &admitted,
+            limits {
+                instructions: 4096,
+                output_bytes: 3072,
+                ..limits::default()
+            },
+            &mut workspace,
+            &mut sink,
+            &mut no_access,
+        );
+        assert_eq!(result.outcome, Err(error::authority));
+        assert_eq!(result.statistics, statistics::default());
+        assert_eq!(sink.requests, 0);
+        cleared(&workspace);
+    });
+}
+
+#[cfg(not(target_os = "none"))]
+#[test]
+fn conversation_snapshot_distinguishes_absence_empty_and_invalid_provider_data() {
+    struct snapshot<'a>(Option<&'a [u8]>);
+    impl preference_state_provider for snapshot<'_> {
+        fn read(
+            &mut self,
+            request: preference_state_request,
+            destination: &mut [u8],
+        ) -> Result<Option<usize>, service_error> {
+            assert_eq!(request.preference(), preference_kind::conversation);
+            assert_eq!(request.sequence(), 1);
+            assert_eq!(request.edition_identity(), [37; 32]);
+            assert_eq!(destination.len(), maximum_preference_state_bytes);
+            Ok(self.0.map(|bytes| {
+                if let Some(out) = destination.get_mut(..bytes.len()) {
+                    out.copy_from_slice(bytes);
+                }
+                bytes.len()
+            }))
+        }
+    }
+
+    let mut text = text_arena::new();
+    let request = || preference_state_request {
+        edition_identity: [37; 32],
+        preference: preference_kind::conversation,
+    };
+    assert!(
+        read_preference_state(&mut snapshot(None), request(), &mut text)
+            .unwrap()
+            .is_none()
+    );
+    for malformed in [
+        b"\xff".as_slice(),
+        &[b'x'; maximum_preference_state_bytes + 1],
+    ] {
+        assert!(matches!(
+            read_preference_state(&mut snapshot(Some(malformed)), request(), &mut text),
+            Err(error::service)
+        ));
+        assert_eq!(text.used, 0);
+    }
+    for bytes in [
+        b"".as_slice(),
+        "編集".as_bytes(),
+        &[b'x'; maximum_preference_state_bytes],
+    ] {
+        let value = read_preference_state(&mut snapshot(Some(bytes)), request(), &mut text)
+            .unwrap()
+            .unwrap();
+        assert_eq!(text.bytes(value).unwrap(), bytes);
+    }
+}
+
+#[cfg(not(target_os = "none"))]
+#[test]
 fn clock_checks_authority_first_and_resets_ordering_on_workspace_reuse() {
     use anomalous_program_flow::binary_v3::monotonic_clock as clock_profile;
     use anomalous_program_manifest::error as admission_error;

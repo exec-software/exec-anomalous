@@ -51,6 +51,42 @@ pub(super) const program_arena_bases: [u64; 2] = [0x804000, 0x818000];
 #[cfg(any(test, feature = "native_manifest_test"))]
 pub(super) const manifest_loader_arena_bases: [u64; 2] = [0x804000, 0x828000];
 
+#[cfg(feature = "native_execution_test")]
+pub(super) const execution_code_pages: u64 = 8;
+
+// Each setup arena stays in its own leaf table, separate from private data.
+#[cfg(feature = "native_setup_test")]
+pub(super) const setup_arena_bases: [u64; 2] = [0xa04000, 0xc04000];
+#[cfg(feature = "native_setup_test")]
+pub(super) const setup_code_pages: u64 = 36;
+#[cfg(feature = "native_setup_state_test")]
+pub(super) const setup_state_code_pages: u64 = 36;
+#[cfg(feature = "native_setup_completion_test")]
+pub(super) const setup_completion_code_pages: u64 = 39;
+#[cfg(all(
+    feature = "native_setup_bridge_test",
+    not(feature = "native_renderer_preferences_test")
+))]
+pub(super) const setup_bridge_code_pages: u64 = 37;
+#[cfg(all(
+    feature = "native_renderer_preferences_test",
+    not(feature = "native_renderer_desktop_test")
+))]
+pub(super) const setup_bridge_code_pages: u64 = 38;
+#[cfg(all(
+    feature = "native_renderer_desktop_test",
+    not(feature = "native_renderer_sidebar_test")
+))]
+pub(super) const setup_bridge_code_pages: u64 = 43;
+// The five-method image inherits the same executable limit as the sidebar image.
+#[cfg(all(
+    feature = "native_renderer_sidebar_test",
+    not(feature = "native_renderer_persistence_test")
+))]
+pub(super) const setup_bridge_code_pages: u64 = 45;
+#[cfg(feature = "native_renderer_persistence_test")]
+pub(super) const setup_bridge_code_pages: u64 = 50;
+
 #[cfg(any(
     test,
     feature = "native_runtime_test",
@@ -114,6 +150,18 @@ pub(super) enum arena_profile {
     /// explicitly bounded independently of that executable extent.
     #[cfg(any(test, feature = "native_manifest_test"))]
     manifest_loader,
+    /// Separately measured interpreter geometry for an admitted native edition.
+    #[cfg(feature = "native_execution_test")]
+    execution,
+    /// Private Flow validation and execution workspaces for the setup fixture.
+    #[cfg(feature = "native_setup_test")]
+    setup,
+    #[cfg(feature = "native_setup_state_test")]
+    setup_state,
+    #[cfg(feature = "native_setup_completion_test")]
+    setup_completion,
+    #[cfg(feature = "native_setup_bridge_test")]
+    setup_bridge,
 }
 
 #[cfg(any(
@@ -131,6 +179,16 @@ impl arena_profile {
             Self::program => 2,
             #[cfg(any(test, feature = "native_manifest_test"))]
             Self::manifest_loader => 5,
+            #[cfg(feature = "native_execution_test")]
+            Self::execution => execution_code_pages,
+            #[cfg(feature = "native_setup_test")]
+            Self::setup => setup_code_pages,
+            #[cfg(feature = "native_setup_state_test")]
+            Self::setup_state => setup_state_code_pages,
+            #[cfg(feature = "native_setup_completion_test")]
+            Self::setup_completion => setup_completion_code_pages,
+            #[cfg(feature = "native_setup_bridge_test")]
+            Self::setup_bridge => setup_bridge_code_pages,
         }
     }
 
@@ -142,6 +200,22 @@ impl arena_profile {
             Self::program => 16,
             #[cfg(any(test, feature = "native_manifest_test"))]
             Self::manifest_loader => 32,
+            #[cfg(feature = "native_execution_test")]
+            Self::execution => 32,
+            #[cfg(feature = "native_setup_test")]
+            Self::setup => 320,
+            #[cfg(feature = "native_setup_state_test")]
+            Self::setup_state => 320,
+            #[cfg(feature = "native_setup_completion_test")]
+            Self::setup_completion => 320,
+            #[cfg(feature = "native_setup_bridge_test")]
+            Self::setup_bridge => {
+                if cfg!(feature = "native_renderer_baseline_test") {
+                    480
+                } else {
+                    320
+                }
+            }
         }
     }
 
@@ -153,6 +227,22 @@ impl arena_profile {
             Self::program => 2,
             #[cfg(any(test, feature = "native_manifest_test"))]
             Self::manifest_loader => 8,
+            #[cfg(feature = "native_execution_test")]
+            Self::execution => 8,
+            #[cfg(feature = "native_setup_test")]
+            Self::setup => 256,
+            #[cfg(feature = "native_setup_state_test")]
+            Self::setup_state => 256,
+            #[cfg(feature = "native_setup_completion_test")]
+            Self::setup_completion => 256,
+            #[cfg(feature = "native_setup_bridge_test")]
+            Self::setup_bridge => {
+                if cfg!(feature = "native_renderer_baseline_test") {
+                    320
+                } else {
+                    256
+                }
+            }
         }
     }
 
@@ -175,6 +265,52 @@ impl arena_profile {
             Self::program => program_arena_bases.contains(&base),
             #[cfg(any(test, feature = "native_manifest_test"))]
             Self::manifest_loader => manifest_loader_arena_bases.contains(&base),
+            #[cfg(feature = "native_execution_test")]
+            Self::execution => manifest_loader_arena_bases.contains(&base),
+            #[cfg(feature = "native_setup_test")]
+            Self::setup => setup_arena_bases.contains(&base),
+            #[cfg(feature = "native_setup_state_test")]
+            Self::setup_state => setup_arena_bases.contains(&base),
+            #[cfg(feature = "native_setup_completion_test")]
+            Self::setup_completion => setup_arena_bases.contains(&base),
+            #[cfg(feature = "native_setup_bridge_test")]
+            Self::setup_bridge => setup_arena_bases.contains(&base),
+        }
+    }
+
+    /// Manifest launches reserve the entire interval below their first user
+    /// instruction. Older arena profiles retain their original exclusion.
+    pub(super) const fn low_reserved_pages(self) -> u64 {
+        match self {
+            Self::native_application => 512,
+            #[cfg(any(test, feature = "native_program_test"))]
+            Self::program => 512,
+            #[cfg(any(test, feature = "native_manifest_test"))]
+            Self::manifest_loader => user_code_base / page_size,
+            #[cfg(feature = "native_execution_test")]
+            Self::execution => user_code_base / page_size,
+            #[cfg(feature = "native_setup_test")]
+            Self::setup => user_code_base / page_size,
+            #[cfg(feature = "native_setup_state_test")]
+            Self::setup_state => user_code_base / page_size,
+            #[cfg(feature = "native_setup_completion_test")]
+            Self::setup_completion => user_code_base / page_size,
+            #[cfg(feature = "native_setup_bridge_test")]
+            Self::setup_bridge => user_code_base / page_size,
+        }
+    }
+
+    pub(super) const fn is_setup(self) -> bool {
+        match self {
+            #[cfg(feature = "native_setup_test")]
+            Self::setup => true,
+            #[cfg(feature = "native_setup_state_test")]
+            Self::setup_state => true,
+            #[cfg(feature = "native_setup_completion_test")]
+            Self::setup_completion => true,
+            #[cfg(feature = "native_setup_bridge_test")]
+            Self::setup_bridge => true,
+            _ => false,
         }
     }
 
@@ -251,7 +387,7 @@ pub(super) fn arena_mapping_plan(
         },
     );
     let reserved = [
-        (0, 512),
+        (0, profile.low_reserved_pages()),
         (arena_base - page_size, 1),
         (arena_base + arena_pages * page_size, 1),
         (stack_base - page_size, 1),
@@ -265,12 +401,13 @@ pub(super) fn arena_mapping_plan(
     // literal, so a geometry change cannot quietly exceed a stale number. It
     // reproduces the native application's long-standing 20 exactly.
     let data_pages = code_pages + 2 + arena_pages + stack_pages;
+    let table_frames = if profile.is_setup() { 9 } else { 8 };
     mapping_plan::new(
         &requests,
         &reserved,
         mapping_budget {
             data_pages,
-            table_frames: 8,
+            table_frames,
         },
     )
     .map_err(|_| "owned_arena_plan")
@@ -493,7 +630,7 @@ mod tests {
             assert_eq!(
                 reservations,
                 vec![
-                    (0, 512),
+                    (0, 1024),
                     (base - page_size, 1),
                     (base + 128 * 1024, 1),
                     (loader_stack - page_size, 1),
@@ -516,6 +653,38 @@ mod tests {
         }
         assert_eq!(arena_profile::program.stack_pages(), 2);
         assert_eq!(arena_profile::native_application.stack_pages(), 2);
+    }
+
+    #[cfg(feature = "native_setup_test")]
+    #[test]
+    fn setup_uses_separate_guarded_geometry_at_each_retained_base() {
+        let stack = user_stack_top - 256 * page_size;
+        assert_eq!(setup_arena_bases, [0xa04000, 0xc04000]);
+        for base in [0xa04000, 0xc04000] {
+            let (regions, reservations) = geometry(base, arena_profile::setup);
+            assert_eq!(
+                regions,
+                vec![
+                    (0x400000, 36, false, true),
+                    (0x800000, 2, true, false),
+                    (base, 320, true, false),
+                    (stack, 256, true, false),
+                ]
+            );
+            assert_eq!(
+                reservations,
+                vec![
+                    (0, 1024),
+                    (base - page_size, 1),
+                    (base + 320 * page_size, 1),
+                    (stack - page_size, 1),
+                    (user_stack_top, 1),
+                ]
+            );
+            assert_eq!(plan_of(base, arena_profile::setup).tables().len(), 9);
+            assert!(arena_mapping_plan(base, arena_profile::execution).is_err());
+        }
+        assert!(arena_mapping_plan(0x804000, arena_profile::setup).is_err());
     }
 
     #[test]

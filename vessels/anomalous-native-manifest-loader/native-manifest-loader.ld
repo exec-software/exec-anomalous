@@ -35,8 +35,8 @@ SECTIONS {
     /DISCARD/ : { *(.comment) *(.eh_frame*) *(.note*) }
 }
 ASSERT(anomalous_native_manifest_loader_entry == anomalous_native_manifest_loader_image_start, "native manifest entry moved")
-/* The measured 18,874-byte loader owns a separate five-page profile. */
-ASSERT(anomalous_native_manifest_loader_image_end - anomalous_native_manifest_loader_image_start <= 20480, "native manifest RX exceeds its five-page profile")
+/* Each opt-in artifact has its own inspected RX limit. */
+ASSERT(anomalous_native_manifest_loader_image_end - anomalous_native_manifest_loader_image_start <= (DEFINED(anomalous_native_manifest_loader_renderer_persistence) ? 204800 : (DEFINED(anomalous_native_manifest_loader_renderer_sidebar) ? 184320 : (DEFINED(anomalous_native_manifest_loader_renderer_desktop) ? 176128 : (DEFINED(anomalous_native_manifest_loader_renderer_preferences) ? 155648 : (DEFINED(anomalous_native_manifest_loader_setup_bridge) ? 151552 : (DEFINED(anomalous_native_manifest_loader_setup_completion) ? 159744 : (DEFINED(anomalous_native_manifest_loader_setup) ? 147456 : (DEFINED(anomalous_native_manifest_loader_execution) ? 32768 : 20480)))))))), "native manifest RX exceeds its selected profile")
 ASSERT(anomalous_native_manifest_loader_descriptor_start == 0x801000, "native manifest descriptor moved")
 ASSERT(anomalous_native_manifest_loader_descriptor_end - anomalous_native_manifest_loader_descriptor_start == 256, "native manifest descriptor size")
 ASSERT(anomalous_native_manifest_loader_data_end - anomalous_native_manifest_loader_data_start <= 8192, "native manifest RW too large")

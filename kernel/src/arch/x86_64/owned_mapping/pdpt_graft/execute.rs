@@ -407,6 +407,20 @@ impl pdpt_graft {
         }
         // SAFETY: Observe only an exact, completely verified inactive composition.
         unsafe { self.verify_composition(caller, candidate, memory, true, false) }?;
+        // SAFETY: The preceding walk verified every owner and the full tree.
+        unsafe { self.read_verified_path(caller, candidate, memory, address) }
+    }
+
+    /// # Safety
+    /// A full walk (including any sibling edge) verified these inactive owners.
+    /// The address belongs to the candidate. Keep the same exclusion in force.
+    pub(super) unsafe fn read_verified_path(
+        &self,
+        caller: &staged_mapping,
+        candidate: &staged_mapping,
+        memory: &mut impl mapping_memory,
+        address: u64,
+    ) -> Result<[u64; 4], graft_error> {
         let indexes = paging::indexes(address);
         let mut path = [0; 4];
         for (depth, (owner, level, prefix, slot)) in [

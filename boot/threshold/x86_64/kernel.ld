@@ -19,6 +19,8 @@ SECTIONS {
 
     .rodata : ALIGN(4K) {
         kernel_rodata_start = .;
+        /* Test-only link moves real payloads and writable state into PT 1. */
+        . += DEFINED(resident_test_padding) ? resident_test_padding : 0;
         KEEP(*(.rodata.circle_test.payload))
         KEEP(*(.rodata.supervised_renderer.payload))
         *(.rodata .rodata.*)
@@ -80,8 +82,8 @@ ASSERT(kernel_bss_end % 4K == 0, "kernel bss end must be page aligned")
 ASSERT(kernel_file_end > kernel_image_start, "Anomalous kernel must not be empty")
 ASSERT(SIZEOF(.relocation_guard) == 0, "Anomalous kernel must be fully static")
 ASSERT(
-    kernel_file_end - kernel_image_start <= 384K,
-    "Anomalous kernel exceeds the milestone-0 staging window"
+    kernel_file_end - kernel_image_start <= 4M,
+    "Anomalous kernel exceeds the Threshold BIOS file limit"
 )
 ASSERT(
     kernel_memory_end - kernel_image_start <= 64M,

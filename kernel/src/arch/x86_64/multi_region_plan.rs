@@ -12,6 +12,35 @@ pub(super) const launch_region_count: usize = 9;
 pub(super) const launch_page_budget: u64 = 128;
 pub(super) const source_capacity: usize = 16;
 
+/// Chosen by the trusted controller, never by bytes of a source or plan.
+/// The larger launch is one measured caller, not a new general page budget.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum source_launch_profile {
+    multi_region,
+    #[cfg(any(test, feature = "source_mapping_execute_test"))]
+    controlled_execute,
+    #[cfg(any(test, feature = "android_linker_test"))]
+    android_linker,
+}
+
+impl source_launch_profile {
+    pub(super) const fn page_budget(self) -> u64 {
+        match self {
+            #[cfg(any(test, feature = "android_linker_test"))]
+            Self::android_linker => 4 + 418 + 16,
+            _ => launch_page_budget,
+        }
+    }
+
+    pub(super) fn accepts_pages(self, pages: u64) -> bool {
+        match self {
+            #[cfg(any(test, feature = "android_linker_test"))]
+            Self::android_linker => pages == self.page_budget(),
+            _ => pages <= launch_page_budget,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct source_span<'a> {
     pub destination: u64,

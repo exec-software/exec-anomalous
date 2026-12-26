@@ -28,6 +28,19 @@ pub(super) fn execute_fixture_with_site(
     let mut file = (0..2_129_424)
         .map(|index| test_file_source[index % test_file_source.len()])
         .collect::<Vec<_>>();
+    // The later stack, entropy, clock and exit calls originate in libc.
+    file[0xa9e87..0xa9e89].copy_from_slice(&[0x0f, 0x05]);
+    file[0xeca7d..0xeca7f].copy_from_slice(&[0x0f, 0x05]);
+    file[0xee31b..0xee31d].copy_from_slice(&[0x0f, 0x05]);
+    file[0x1169c2..0x1169c4].copy_from_slice(&[0x0f, 0x05]);
+    file[0x11b7fc..0x11b7fe].copy_from_slice(&[0x0f, 0x05]);
+    file[0x11bd2f..0x11bd31].copy_from_slice(&[0x0f, 0x05]);
+    file[0x117659..0x11765b].copy_from_slice(&[0x0f, 0x05]);
+    file[0x11c842..0x11c844].copy_from_slice(&[0x0f, 0x05]);
+    file[0x11c8d9..0x11c8db].copy_from_slice(&[0x0f, 0x05]);
+    file[0x11d492..0x11d494].copy_from_slice(&[0x0f, 0x05]);
+    file[0x11da49..0x11da4b].copy_from_slice(&[0x0f, 0x05]);
+    file[0x1255ea..0x1255ec].copy_from_slice(&[0x0f, 0x05]);
     if rx {
         file[0x28040..0x28042].copy_from_slice(&[0x0f, 0x05]);
     }
@@ -202,7 +215,7 @@ pub(super) fn execute_fixture_with_site(
         ("creation_sequence", 11),
         ("sequence", 12),
         ("epoch", 1),
-        ("caller_root", 0x1000),
+        ("caller_root", caller_root),
         ("candidate_root", 0x2000),
         ("base", 0x1_0002_8000),
         ("byte_length", 0x189000),
@@ -257,15 +270,15 @@ pub(super) fn execute_fixture_with_site(
         &word_hex(&[0x1_0002_7000, 0x1_0002_8000, 0x1_001b_1000]),
     );
     let paths = [
-        0x3207,
+        caller_pdpt,
         0x4207,
         0x5207,
         (1 << 63) | 0x127205,
-        0x3207,
+        caller_pdpt,
         0x4207,
         0x5207,
         0x128205,
-        0x3207,
+        caller_pdpt,
         0x4207,
         0x5207,
         (1 << 63) | 0x2b1205,
