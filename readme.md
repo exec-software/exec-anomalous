@@ -11,7 +11,23 @@ switch workspaces, and return to the kernel shell. Use a virtual machine for
 development and keep sensitive data off the guest. General application support,
 remote agent access, and production security are still in development.
 
-![Anomalous in QEMU with the dark theme and a chart open in Graphics Lab](assets/desktop/workspace.png)
+[Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
+
+## Lambda desktop preview
+
+These screenshots show the Linux-hosted development build of Lambda running
+through Oculus. The public QEMU image below uses the Rust desktop.
+
+![Lambda’s Time desk with a clock and calendar on a dark particle canvas](assets/desktop/lambda-time.png)
+
+The **Time** desk pairs a clock with a calendar. On **Workspace**, press
+**Ctrl+K**, search for `place` and choose **Place Time layout**. The clock
+and calendar join the Geometry and Session cards on the same desk. Drag
+the cards into position and press **T** to switch themes.
+
+| Find a layout in the command palette | Arrange the four cards on one desk |
+| --- | --- |
+| [![Lambda command palette showing Place Time layout](assets/desktop/lambda-commands.png)](assets/desktop/lambda-commands.png) | [![Lambda in the light theme with Clock, Calendar, Geometry and Session arranged in two rows](assets/desktop/lambda-workspace.png)](assets/desktop/lambda-workspace.png) |
 
 ## Boot in QEMU
 
@@ -41,10 +57,12 @@ This builds `build/workspace-dev.img` and starts QEMU. Linux hosts try KVM
 first and fall back to software emulation. To select software emulation
 explicitly, run `ANOMALOUS_QEMU_ACCEL=tcg make workspace-run`.
 
+![Anomalous in QEMU with the dark theme and a chart open in Graphics Lab](assets/desktop/workspace.png)
+
 | Try this | Keys |
 | --- | --- |
 | Open the application launcher | **F1**, then arrow keys and **Enter** |
-| Reproduce the screenshot from a fresh session | **F2** for Graphics Lab, **F3** for the chart, **C** for the dark theme |
+| Reproduce the Graphics Lab screenshot from a fresh session | **F2** for Graphics Lab, **F3** for the chart, **C** for the dark theme |
 | Change the layout or switch workspaces | **T** to cycle layouts, **1** or **2** to switch |
 | Return to the shell from the desktop | **Esc** outside the editor or menu, then type `desktop` to start a fresh session |
 
@@ -99,11 +117,10 @@ implements [port and endpoint operations](docs/adr/0176-give-programs-rites-for-
 but the native test program still lacks the host setup needed to exercise
 that path end to end.
 
-The [Oculus windowing layer](oculus/src/oculus/lattice/) models the layout
-proposed for [Lambda](docs/adr/0178-make-the-lattice-the-windowing-model-and-keep-the-compositor.md).
+The [Oculus windowing layer](oculus/src/oculus/lattice/) implements the
+layout model for [Lambda](docs/adr/0178-make-the-lattice-the-windowing-model-and-keep-the-compositor.md).
 Its Matrix tests cover splitting a region, placing panes, and dragging a pane
-between tiled and free layouts. The desktop shown above still uses the Rust
-workspace service. [Native layout integration](docs/adr/0182-unpin-the-vendored-nil-toolchain-before-running-the-lattice-natively.md)
+between tiled and free layouts. [Native layout integration](docs/adr/0182-unpin-the-vendored-nil-toolchain-before-running-the-lattice-natively.md)
 and [HAG device access](docs/adr/0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md)
 are separate development efforts.
 
@@ -168,8 +185,7 @@ tracks rolling releases independently of the Cargo component versions.
 Copyright (C) 2008 - 2026 Execute Software. Anomalous is available under
 the [MIT License](LICENSE).
 
-[Support development on Ko-fi](https://ko-fi.com/execsoftware) or contact
-[Execute Software](mailto:admin@executesoftware.com) about enterprise licensing
-and support. Certification, warranties, indemnity, managed distribution, and
-lifecycle commitments require a separate agreement. Donations and enterprise
-terms leave the MIT rights intact.
+For enterprise licensing and support, contact
+[Execute Software](mailto:admin@executesoftware.com). Certification, warranties,
+indemnity, managed distribution, and lifecycle commitments require a separate
+agreement. Donations and enterprise terms leave the MIT rights intact.
