@@ -873,6 +873,7 @@ const all_kernel_features: &[&str] = &[
     linux_loader_entry_smoke::feature,
     linux_loader_entry_smoke::echo_feature,
     linux_loader_entry_smoke::cat_feature,
+    linux_loader_entry_smoke::android_feature,
     source_execute_smoke::feature,
     source_write_smoke::feature,
     source_zero_smoke::feature,
@@ -2998,6 +2999,30 @@ fn run() -> Result<(), String> {
                 linux_loader_entry_artifact::program_profile::cat,
             )
         }
+        Some("build-android-linker" | "android-linker-image") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::build(linux_loader_entry_artifact::program_profile::android)
+                .map(|_| ())
+        }
+        Some("smoke-android-linker" | "android-linker-smoke") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::smoke(linux_loader_entry_artifact::program_profile::android)
+        }
+        Some("verify-android-linker-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-android-linker-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = read_bounded_optional_utf8_file(
+                &path,
+                linux_loader_entry_smoke::android_transcript_limit,
+            )?;
+            linux_loader_entry_smoke::verify_transcript(
+                &transcript,
+                linux_loader_entry_artifact::program_profile::android,
+            )
+        }
         Some("linux-tls-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3831,7 +3856,8 @@ fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     // payloads remain excluded even when only the new feature is requested.
     if (expanded.contains(&source_execute_smoke::feature)
         || expanded.contains(&linux_loader_entry_smoke::echo_feature)
-        || expanded.contains(&linux_loader_entry_smoke::cat_feature))
+        || expanded.contains(&linux_loader_entry_smoke::cat_feature)
+        || expanded.contains(&linux_loader_entry_smoke::android_feature))
         && !expanded.contains(&linux_loader_entry_smoke::feature)
     {
         expanded.push(linux_loader_entry_smoke::feature);
@@ -4392,6 +4418,7 @@ fn build_image_with_layout(
             }
             linux_loader_entry_artifact::program_profile::echo => "linux-loader-echo-test.img",
             linux_loader_entry_artifact::program_profile::cat => "linux-loader-cat-test.img",
+            linux_loader_entry_artifact::program_profile::android => "android-linker-test.img",
         }
     } else if linux_tls_smoke::selected(kernel_features) {
         "linux-tls-test.img"
@@ -17046,6 +17073,9 @@ Usage:\n\
   cargo xtask build-linux-loader-cat build the independent Linux cat image\n\
   cargo xtask smoke-linux-loader-cat boot and verify pinned cat at two RAM sizes\n\
   cargo xtask verify-linux-loader-cat-transcript LOG verify cat against its retained artifacts\n\
+  cargo xtask build-android-linker build the Android 16 linker observation image\n\
+  cargo xtask smoke-android-linker verify the first Android linker call at two RAM sizes\n\
+  cargo xtask verify-android-linker-transcript LOG verify a run against retained Android inputs\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
   cargo xtask smoke-linux-loader-entry prove the first unchanged interpreter SYSCALL and retirement\n\
@@ -21047,6 +21077,7 @@ mod tests {
             for profile in [
                 linux_loader_entry_smoke::echo_feature,
                 linux_loader_entry_smoke::cat_feature,
+                linux_loader_entry_smoke::android_feature,
             ] {
                 for features in [
                     vec![profile, name],
@@ -21130,9 +21161,21 @@ mod tests {
         use linux_loader_entry_artifact::program_profile;
         use linux_loader_entry_smoke::{cat_feature, echo_feature, feature, profile_for, selected};
         assert_eq!(profile_for(&[feature]), program_profile::true_program);
+        // Host packaging, kernel runtime and native observer agree on
+        // command precedence even when Cargo unifies multiple features.
+        let android = linux_loader_entry_smoke::android_feature;
+        assert_eq!(profile_for(&[android, cat_feature]), program_profile::cat);
+        assert_eq!(
+            profile_for(&[cat_feature, android, echo_feature]),
+            program_profile::echo
+        );
         for (name, profile) in [
             (echo_feature, program_profile::echo),
             (cat_feature, program_profile::cat),
+            (
+                linux_loader_entry_smoke::android_feature,
+                program_profile::android,
+            ),
         ] {
             let expanded = build_feature_dependencies(&[name]);
             assert_eq!(expanded, [name, feature]);
@@ -21232,6 +21275,7 @@ mod tests {
             linux_loader_entry_smoke::feature,
             linux_loader_entry_smoke::echo_feature,
             linux_loader_entry_smoke::cat_feature,
+            linux_loader_entry_smoke::android_feature,
             source_execute_smoke::feature,
             source_write_smoke::feature,
             source_zero_smoke::feature,

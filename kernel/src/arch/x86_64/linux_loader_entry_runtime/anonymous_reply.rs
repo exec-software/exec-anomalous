@@ -260,7 +260,7 @@ impl runtime {
             tasks: &self.tasks,
             scheduler: &self.scheduler,
             authorization: self.pending.as_ref().unwrap(),
-            binding: self.file_binding,
+            binding: self.require_file_binding(),
             sequence,
             incarnation: self.incarnation,
         };

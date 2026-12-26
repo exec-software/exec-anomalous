@@ -24,12 +24,24 @@ use super::physical_access::bootstrap_physical_access;
 use crate::memory::physical::frame_allocator;
 
 #[cfg(any(test, feature = "linux_loader_entry_test"))]
-#[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
+#[cfg_attr(
+    any(
+        feature = "source_mapping_execute_test",
+        feature = "android_linker_test"
+    ),
+    allow(dead_code)
+)]
 pub(super) const source_byte_limit: u64 = 512 * 1024;
 const directory_capacity: u32 = 128;
 
 #[cfg(any(test, feature = "linux_loader_entry_test"))]
-#[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
+#[cfg_attr(
+    any(
+        feature = "source_mapping_execute_test",
+        feature = "android_linker_test"
+    ),
+    allow(dead_code)
+)]
 const file_name: &[u8] = b"opt/anomalous-linux-source";
 const fnv_offset: u64 = 0xcbf29ce484222325;
 const fnv_prime: u64 = 0x100000001b3;
@@ -127,7 +139,13 @@ impl source_controller {
     ///
     /// Import requires explicit privileged provisioning authority.
     #[cfg(any(test, feature = "linux_loader_entry_test"))]
-    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
+    #[cfg_attr(
+        any(
+            feature = "source_mapping_execute_test",
+            feature = "android_linker_test"
+        ),
+        allow(dead_code)
+    )]
     pub(super) fn new(
         grant: u64,
         expected_length: u64,
@@ -139,6 +157,22 @@ impl source_controller {
             expected_fnv64,
             file_name,
             source_byte_limit,
+        )
+    }
+
+    /// The separate firmware item and budget apply only to the Android caller.
+    #[cfg(any(test, feature = "android_linker_test"))]
+    pub(super) fn new_android(
+        grant: u64,
+        expected_length: u64,
+        expected_fnv64: u64,
+    ) -> Result<Self, source_load_error> {
+        Self::new_configured(
+            grant,
+            expected_length,
+            expected_fnv64,
+            b"opt/anomalous-android-source",
+            super::owned_source_plan::android_source_limit,
         )
     }
 
@@ -1197,6 +1231,30 @@ mod tests {
             Some(source_load_error::duplicate_entry)
         );
         assert_eq!(ports.selections, [0, 1, 0x19]);
+    }
+
+    #[test]
+    fn android_source_uses_a_separate_item_and_bounded_budget() {
+        let limit = 2 * 1024 * 1024;
+        let source = source_controller::new_android(1, limit, 17).unwrap();
+        assert_eq!(source.name, b"opt/anomalous-android-source");
+        assert_eq!(
+            source.budget,
+            source_budget {
+                max_bytes: limit,
+                max_pages: 512
+            }
+        );
+        for length in [0, limit + 1, u64::MAX] {
+            assert_eq!(
+                source_controller::new_android(1, length, 17).err(),
+                Some(source_load_error::invalid_input)
+            );
+        }
+        assert_eq!(
+            source_controller::new(1, 2_068_648, 17).err(),
+            Some(source_load_error::invalid_input)
+        );
     }
 
     #[test]

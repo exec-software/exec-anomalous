@@ -43,18 +43,11 @@ enum launch_phase {
 struct multi_region_profile {
     mapping_count: u16,
     stack_region: usize,
-    #[cfg(any(test, feature = "source_mapping_execute_test"))]
-    controlled_source: bool,
+    source: source_launch_profile,
 }
 
-/// Trusted controller selection, never decoded from source or executable bytes.
-#[cfg(any(test, feature = "owned_source_test"))]
-#[derive(Clone, Copy)]
-pub(super) enum source_launch_profile {
-    multi_region,
-    #[cfg(any(test, feature = "source_mapping_execute_test"))]
-    controlled_execute,
-}
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+pub(super) use super::multi_region_plan::source_launch_profile;
 
 /// No fallible Drop: retain this value and its allocator/access/lifecycle tables
 /// after any failure until explicit cancellation succeeds or the proof halts.
@@ -192,14 +185,12 @@ impl prepared_launch {
         launch.multi_region = Some(multi_region_profile {
             mapping_count,
             stack_region,
-            #[cfg(any(test, feature = "source_mapping_execute_test"))]
-            controlled_source: false,
+            source: source_launch_profile::multi_region,
         });
         launch
     }
 
-    /// Preserve nine-region ownership while explicitly selecting either the
-    /// existing disjoint-code proof or the exact controlled single-code caller.
+    /// Retain the controller's choice for independent pre-allocation checks.
     #[cfg(any(test, feature = "owned_source_test"))]
     pub(super) fn new_source(
         mapping: staged_mapping,
@@ -207,16 +198,9 @@ impl prepared_launch {
         stack_region: usize,
         profile: source_launch_profile,
     ) -> Self {
-        let launch = Self::new_multi_region(mapping, admission, stack_region);
-        match profile {
-            source_launch_profile::multi_region => launch,
-            #[cfg(any(test, feature = "source_mapping_execute_test"))]
-            source_launch_profile::controlled_execute => {
-                let mut launch = launch;
-                launch.multi_region.as_mut().unwrap().controlled_source = true;
-                launch
-            }
-        }
+        let mut launch = Self::new_multi_region(mapping, admission, stack_region);
+        launch.multi_region.as_mut().unwrap().source = profile;
+        launch
     }
 
     #[cfg(feature = "owned_source_test")]
@@ -775,7 +759,7 @@ impl prepared_launch {
             .ok_or(launch_error::invalid_profile)?;
         if profile.mapping_count != 9
             || plan.regions().count() != usize::from(profile.mapping_count)
-            || plan.data_pages() > 128
+            || !profile.source.accepts_pages(plan.data_pages())
             || residency.table_count() > 32
             || plan.regions().any(|region| {
                 let permissions = region.permissions();
@@ -817,9 +801,9 @@ impl prepared_launch {
         #[cfg(not(any(test, feature = "source_mapping_execute_test")))]
         let require_multiple = true;
         #[cfg(any(test, feature = "source_mapping_execute_test"))]
-        let require_multiple = !profile.controlled_source;
+        let require_multiple = profile.source != source_launch_profile::controlled_execute;
         #[cfg(any(test, feature = "source_mapping_execute_test"))]
-        if profile.controlled_source
+        if !require_multiple
             && !super::controlled_source_plan::matches(plan, self.admission, profile.stack_region)
         {
             return Err(launch_error::invalid_profile);
@@ -1514,6 +1498,50 @@ mod tests {
             }
         }
         true
+    }
+
+    #[test]
+    fn android_linker_rechecks_the_selected_budget_before_allocation() {
+        use super::super::{linux_loader_plan, owned_source_plan};
+        let bytes = linux_loader_plan::android_fixture();
+        let decoded = linux_loader_plan::native_plan::decode_android(&bytes).unwrap();
+        let android = source_launch_profile::android_linker;
+        for profile in [
+            android,
+            source_launch_profile::multi_region,
+            source_launch_profile::controlled_execute,
+        ] {
+            let (plan, admission) = owned_source_plan::validate_input_for(
+                &decoded.input(),
+                decoded.source_length,
+                android,
+            )
+            .unwrap();
+            assert_eq!(plan.data_pages(), 438);
+            assert_eq!(plan.tables().len(), 8);
+            let residency = resident_plan::new_with_ancestry(
+                &plan,
+                &[resident_request {
+                    virtual_address: 0x100000,
+                    page_count: 1,
+                    permissions: page_permissions { user: false, ..rx },
+                }],
+                frame_count as u64 * page_size
+                    | paging::present
+                    | paging::writable
+                    | paging::no_execute,
+                32,
+            )
+            .unwrap();
+            assert_eq!(residency.table_count(), 10);
+            let mapping = staged_mapping::new_resident(plan, residency).unwrap();
+            let owner = prepared_launch::new_source(mapping, admission, 8, profile);
+            if profile == android {
+                assert_eq!(owner.validate_profile(), Ok(()));
+            } else {
+                assert_eq!(owner.validate_profile(), Err(launch_error::invalid_profile));
+            }
+        }
     }
 
     #[test]

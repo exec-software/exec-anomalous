@@ -1,6 +1,13 @@
 use std::{env, path::PathBuf};
 
 fn main() {
+    // Match the kernel's command-profile precedence in combined builds.
+    println!("cargo:rustc-check-cfg=cfg(android_observer)");
+    if cfg!(feature = "android-linker")
+        && !cfg!(any(feature = "loader-echo", feature = "loader-cat"))
+    {
+        println!("cargo:rustc-cfg=android_observer");
+    }
     println!("cargo:rerun-if-changed=linux-veil.ld");
     let script = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("linux-veil.ld");
     println!(

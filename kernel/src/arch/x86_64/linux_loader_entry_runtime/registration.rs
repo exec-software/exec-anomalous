@@ -219,6 +219,7 @@ where
         if !closed_report_valid(&report, state.scenario, Self::sequence, Self::sequence - 1) {
             return Err(native_status::invalid);
         }
+        let binding = state.require_file_binding();
         let witness = Self::observe(
             &mut state.execution,
             &state.circles,
@@ -226,7 +227,7 @@ where
                 tasks: &state.tasks,
                 scheduler: &state.scheduler,
                 authorization: state.pending.as_ref().unwrap(),
-                binding: state.file_binding,
+                binding,
                 sequence: Self::sequence,
                 incarnation: state.incarnation,
             },
@@ -330,6 +331,7 @@ where
         {
             fail("loader_registration_retire_phase");
         }
+        let binding = state.require_file_binding();
         let current = Self::observe(
             &mut state.execution,
             &state.circles,
@@ -337,7 +339,7 @@ where
                 tasks: &state.tasks,
                 scheduler: &state.scheduler,
                 authorization: state.pending.as_ref().unwrap(),
-                binding: state.file_binding,
+                binding,
                 sequence,
                 incarnation: state.incarnation,
             },

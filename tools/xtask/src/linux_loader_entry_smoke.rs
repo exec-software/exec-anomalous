@@ -1,8 +1,12 @@
-//! Unchanged interpreter file replies and contained publication failures.
+//! Supervised interpreter entry, with separate Android and glibc evidence.
 use super::*;
 use linux_loader_entry_artifact::{plan_word_count, program_profile, stack_end, stack_start};
 
+mod android;
 mod file_reply;
+
+pub(super) const android_feature: &str = "android_linker_test";
+pub(super) const android_transcript_limit: usize = 16 * 1024;
 
 pub(super) const feature: &str = "linux_loader_entry_test";
 pub(super) const echo_feature: &str = "linux_loader_echo_test";
@@ -13,6 +17,8 @@ pub(super) fn profile_for(features: &[&str]) -> program_profile {
         program_profile::echo
     } else if features.contains(&cat_feature) {
         program_profile::cat
+    } else if features.contains(&android_feature) {
+        program_profile::android
     } else {
         program_profile::true_program
     }
@@ -50,6 +56,7 @@ pub(super) fn requested(features: &[&str]) -> bool {
     features.contains(&feature)
         || features.contains(&echo_feature)
         || features.contains(&cat_feature)
+        || features.contains(&android_feature)
 }
 
 pub(super) fn selected(features: &[&str]) -> bool {
@@ -84,6 +91,7 @@ pub(super) fn build(profile: program_profile) -> Result<built_image, String> {
         program_profile::true_program => feature,
         program_profile::echo => echo_feature,
         program_profile::cat => cat_feature,
+        program_profile::android => android_feature,
     };
     let image = build_image_with_context(&[selected_feature], None)?;
     println!(
@@ -106,8 +114,7 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
     build_and_inspect_normal_image()?;
     let image = self::build(profile)?;
     let (plan, source) = linux_loader_entry_artifact::retained_plan_for(&root, profile)?;
-    let file_source = linux_loader_entry_artifact::retained_file_source_for(&root, profile)?;
-    let file_faults = linux_loader_entry_artifact::retained_file_faults_for(&root, profile)?;
+    let observer = observer::retained(&root, profile)?;
     let mut evidence = Vec::new();
     for (memory, log) in ["96M", "320M"].into_iter().zip(logs) {
         let mut command = qemu_command_with_memory(&image.path, memory)?;
@@ -122,40 +129,46 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
             "isa-debug-exit,iobase=0xf4,iosize=0x04",
             "-fw_cfg",
         ]);
-        command.arg(format!(
-            "name=opt/anomalous-linux-source,file={}",
-            directory
-                .join("source.bin")
-                .display()
-                .to_string()
-                .replace(',', ",,")
-        ));
-        command.arg("-fw_cfg").arg(format!(
-            "name={},file={}",
-            linux_loader_entry_artifact::file_source_name,
-            directory
-                .join("file-source.bin")
-                .display()
-                .to_string()
-                .replace(',', ",,")
-        ));
+        let provision = |name: &str, file: &str| {
+            format!(
+                "name={name},file={}",
+                directory
+                    .join(file)
+                    .display()
+                    .to_string()
+                    .replace(',', ",,")
+            )
+        };
+        match &observer {
+            observer::android => {
+                command.arg(provision(
+                    linux_loader_entry_artifact::android_source_name,
+                    "source.bin",
+                ));
+            }
+            observer::linux { .. } => {
+                command.arg(provision("opt/anomalous-linux-source", "source.bin"));
+                command.arg("-fw_cfg").arg(provision(
+                    linux_loader_entry_artifact::file_source_name,
+                    "file-source.bin",
+                ));
+            }
+        }
         println!("{} QEMU RAM: {memory}", profile.directory());
         let mut observed = None;
-        run_qemu_with_transcript(command, timeout, |status, transcript| {
+        let budget = if profile == program_profile::android {
+            Duration::from_secs(180)
+        } else {
+            timeout
+        };
+        run_qemu_with_transcript(command, budget, |status, transcript| {
             // Retain attempted output even when its oracle fails. It must never
             // be substituted for a successful transcript in later qualification.
             fs::write(&log, transcript).map_err(|e| e.to_string())?;
             if status.code() != Some(qemu_success_status) {
                 return Err(format!("loader entry QEMU status was {:?}", status.code()));
             }
-            observed = Some(verify_records(
-                profile,
-                transcript,
-                &plan,
-                &source,
-                &file_source,
-                file_faults,
-            )?);
+            observed = Some(observer.verify(transcript, &plan, &source)?);
             Ok(())
         })?;
         evidence.push(observed.ok_or("loader entry emitted no verified evidence")?);
@@ -172,6 +185,9 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     match profile {
+        program_profile::android => println!(
+            "Verified Android 16 linker64 requested ARCH_SET_FS at 96/320 MiB. The caller retired without a reply or a change to FS."
+        ),
         program_profile::true_program => println!(
             "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
         ),
@@ -202,17 +218,8 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
 pub(super) fn verify_transcript(transcript: &str, profile: program_profile) -> Result<(), String> {
     let root = repository_root()?;
     let (plan, source) = linux_loader_entry_artifact::retained_plan_for(&root, profile)?;
-    let file_source = linux_loader_entry_artifact::retained_file_source_for(&root, profile)?;
-    let file_faults = linux_loader_entry_artifact::retained_file_faults_for(&root, profile)?;
-    verify_records(
-        profile,
-        transcript,
-        &plan,
-        &source,
-        &file_source,
-        file_faults,
-    )
-    .map(|_| ())
+    let observer = observer::retained(&root, profile)?;
+    observer.verify(transcript, &plan, &source).map(|_| ())
 }
 
 #[derive(Clone)]
@@ -223,20 +230,48 @@ struct run_evidence {
     unavailable_frames: u64,
 }
 
-fn verify_records(
-    profile: program_profile,
-    transcript: &str,
-    plan: &[u64; plan_word_count],
-    source: &[u8],
-    file_source: &[u8],
-    file_faults: [u64; 2],
-) -> Result<run_evidence, String> {
-    let verifier = match profile {
-        program_profile::true_program => file_reply::verify,
-        program_profile::echo => file_reply::verify_echo,
-        program_profile::cat => file_reply::verify_cat,
-    };
-    verifier(transcript, plan, source, file_source, file_faults)
+type linux_verifier =
+    fn(&str, &[u64; plan_word_count], &[u8], &[u8], [u64; 2]) -> Result<run_evidence, String>;
+
+enum observer {
+    android,
+    linux {
+        verifier: linux_verifier,
+        file_source: Vec<u8>,
+        file_faults: [u64; 2],
+    },
+}
+
+impl observer {
+    fn retained(root: &Path, profile: program_profile) -> Result<Self, String> {
+        let verifier: linux_verifier = match profile {
+            program_profile::android => return Ok(Self::android),
+            program_profile::true_program => file_reply::verify,
+            program_profile::echo => file_reply::verify_echo,
+            program_profile::cat => file_reply::verify_cat,
+        };
+        Ok(Self::linux {
+            verifier,
+            file_source: linux_loader_entry_artifact::retained_file_source_for(root, profile)?,
+            file_faults: linux_loader_entry_artifact::retained_file_faults_for(root, profile)?,
+        })
+    }
+
+    fn verify(
+        &self,
+        transcript: &str,
+        plan: &[u64; plan_word_count],
+        source: &[u8],
+    ) -> Result<run_evidence, String> {
+        match self {
+            Self::android => android::verify(transcript, plan, source),
+            Self::linux {
+                verifier,
+                file_source,
+                file_faults,
+            } => verifier(transcript, plan, source, file_source, *file_faults),
+        }
+    }
 }
 
 // Keep the earlier strict source-read oracle and its hostile fixtures as a
@@ -981,7 +1016,7 @@ mod tests {
         (records.join("\n"), plan, source)
     }
 
-    fn frame_hex(frame: &[u64; 22]) -> String {
+    pub(super) fn frame_hex(frame: &[u64; 22]) -> String {
         frame
             .iter()
             .flat_map(|word| word.to_le_bytes())

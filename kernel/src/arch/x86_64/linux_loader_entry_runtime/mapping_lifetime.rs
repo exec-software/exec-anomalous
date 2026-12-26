@@ -125,18 +125,18 @@ impl runtime {
             value.register_8,
             value.register_9,
         ];
+        let binding = self.require_file_binding();
         let context = lifetime_context {
             tasks: &self.tasks,
             scheduler: &self.scheduler,
             authorization: self.pending.as_ref().unwrap(),
-            binding: self.file_binding,
+            binding,
             sequence,
             incarnation: self.incarnation,
         };
         let result = (|| -> Result<(u64, u64), native_status> {
             if value.accumulator == 26 {
-                let request =
-                    source_mapping_request::decode(sequence, self.file_binding, arguments)?;
+                let request = source_mapping_request::decode(sequence, binding, arguments)?;
                 if self.mapping_lifetime.retentions != 0 || self.execution.has_loader_mapping() {
                     return Err(native_status::invalid);
                 }

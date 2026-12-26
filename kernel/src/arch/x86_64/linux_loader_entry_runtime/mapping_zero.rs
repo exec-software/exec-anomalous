@@ -89,7 +89,7 @@ impl runtime {
             && ready.source_offset == write.source_offset()
             && ready.destination_offset == write.destination_offset()
             && ready.initialized_source_fnv64 == ready.initialized_destination_fnv64
-            && write.binding() == self.file_binding
+            && write.binding() == self.require_file_binding()
             && write.handle().incarnation() == self.incarnation
             && ready.correlation == self.reply_correlations[13]
             && self.boundaries[13].sequence == ready.sequence
@@ -162,12 +162,12 @@ impl runtime {
             copied.map_err(|_| native_status::bad_copy)?;
             let retained_context = source_mapping_retained_context::new(
                 self.mapping_creation.ok_or(native_status::invalid)?,
-                self.file_binding,
+                self.require_file_binding(),
                 source_mapping_handle::new(1, self.incarnation)?,
             )?;
             let request = source_mapping_zero_request::decode(
                 sequence,
-                self.file_binding,
+                self.require_file_binding(),
                 retained_context,
                 self.mapping_execute.request.ok_or(native_status::invalid)?,
                 self.mapping_write.request.ok_or(native_status::invalid)?,
@@ -264,8 +264,8 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         || ready.newly_populated_pages != request.newly_populated_page_count()
         || ready.verified_zero_bytes != ready.rounded_byte_length
         || ready.verified_snapshot_bytes != write.byte_length
-        || ready.verified_source_bytes != state.file_binding.length()
-        || ready.source_fnv64 != state.file_binding.fnv64()
+        || ready.verified_source_bytes != state.require_file_binding().length()
+        || ready.source_fnv64 != state.require_file_binding().fnv64()
         || terminal.source_fnv64 != ready.source_fnv64
         || terminal.destination_fnv64 != write_terminal.destination_fnv64
         || terminal.destination_fnv64 != execute_terminal.destination_fnv64

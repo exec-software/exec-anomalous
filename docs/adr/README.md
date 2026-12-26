@@ -216,3 +216,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0210 — Capture Linux echo output and exit](0210-capture-linux-echo-output-and-exit.md) — Capture ten bytes from the caller, close both standard streams and verify successful retirement.
 - [0211 — Copy Linux standard input through cat](0211-copy-linux-standard-input-through-cat.md) — Verify binary and text copies, EOF, three ordered closes and successful exit.
 - [0212 — Start Android with the native NDK](0212-start-android-with-the-native-ndk.md) — Run a freestanding NDK entry in the guest and check a separate Bionic process plan on the host.
+- [0213 — Observe the Android linker's first call](0213-observe-the-android-linker-first-call.md) — Enter the Android 16 interpreter and retire its first thread-pointer request without a reply.
