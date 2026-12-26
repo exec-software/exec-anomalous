@@ -74,6 +74,13 @@ source-mapping-execute-image:
 source-mapping-execute-smoke:
 	cargo xtask source-mapping-execute-smoke
 
+.PHONY: android-ndk-inspect android-ndk-guest-smoke
+android-ndk-inspect:
+	python3 -B tools/android-ndk/test_inspect.py
+
+android-ndk-guest-smoke:
+	tools/android-ndk/guest-smoke.sh
+
 .PHONY: linux-loader-entry-inspect linux-loader-entry-image linux-loader-entry-smoke
 linux-loader-entry-inspect:
 	cargo xtask linux-loader-entry-inspect
@@ -597,6 +604,7 @@ check:
 	cargo test --package anomalous-document-protocol --features remote_workspace
 	cargo test --package anomalous-elf-adapter
 	cargo test --package anomalous-elf-adapter --features linux_image
+	cargo test --package anomalous-elf-adapter --features android_image
 	cargo test --package anomalous-veil-protocol
 	cargo test --package anomalous-veil-protocol --features linux-policy
 	cargo test --package anomalous-veil-protocol --features linux-tls-policy
@@ -759,6 +767,8 @@ check:
 	cargo clippy --package anomalous-elf-adapter --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-elf-adapter --all-targets --features linux_image -- -D warnings
 	cargo clippy --package anomalous-elf-adapter --target x86_64-unknown-none --features linux_image -- -D warnings
+	cargo clippy --package anomalous-elf-adapter --all-targets --features android_image -- -D warnings
+	cargo clippy --package anomalous-elf-adapter --target x86_64-unknown-none --features android_image -- -D warnings
 	ANOMALOUS_ELF_DEPLOYMENT="$(CURDIR)/build/elf-application/deployment.elf" cargo clippy --package anomalous-elf-loader --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-runtime-client --target x86_64-unknown-none -- -D warnings

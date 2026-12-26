@@ -14,6 +14,7 @@ use anomalous_desktop_transport::{
     retained_host_transaction_fixture, surface_snapshot_v1_byte_count,
 };
 
+mod android_process;
 mod application_profile_smoke;
 mod conversation_preferences_proof;
 mod desktop_dev;
@@ -2333,6 +2334,12 @@ fn run() -> Result<(), String> {
                 .to_str()
                 .ok_or("ceiling must be none or console_write")?;
             return program_manifest::inspect(Path::new(&input), ceiling);
+        }
+        Some("android-image-inspect") => {
+            return android_process::inspect_image(env::args_os().skip(2).collect());
+        }
+        Some("android-process-inspect") => {
+            return android_process::inspect_process(env::args_os().skip(2).collect());
         }
         Some("linux-image-inspect") => {
             return linux_process::inspect_image(env::args_os().skip(2).collect());
@@ -17053,6 +17060,8 @@ Usage:\n\
   cargo xtask verify-veil-application-log <log> validate userspace veil comparison evidence\n\
   cargo xtask native-application-inspect inspect the bounded native client artifact\n\
   cargo xtask linux-application-inspect inspect the Linux producer and deployment image\n\
+  cargo xtask android-image-inspect PROGRAM inspect a native API 35 Android PIE\n\
+  cargo xtask android-process-inspect PROGRAM LINKER64 LIBC LIBDL RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan Bionic startup without execution\n\
   cargo xtask linux-image-inspect PATH BIAS executable|shared-object inspect an unchanged Linux ELF\n\
   cargo xtask linux-process-inspect PROGRAM INTERPRETER RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan an inert Linux startup\n\
   cargo xtask qualify-read-only-files PATH SHA256 NEW_OUTPUT_DIRECTORY qualify the host-only read-only file service\n\
