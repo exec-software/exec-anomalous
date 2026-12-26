@@ -1,0 +1,175 @@
+!!! djinn — the Execute managed pipeline tool.
+!!!
+!!! One core, two surfaces: this CLI is what CI runs; the GUI is the same
+!!! core with a face on it.  A capability that exists in only one surface
+!!! is a defect.
+!!!
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book main
+
+read everything from nil.std.system
+read djinn.cli
+read djinn.paths
+read djinn.inspect
+read djinn.format
+read djinn.version
+read djinn.seal
+read djinn.vault
+read djinn.warehouse
+read djinn.graph
+read djinn.build
+read djinn.refactor
+read djinn.log
+
+main returns number begin paragraph
+    variable command as text is ""
+    when (arg_count with nothing) is greater than 0 then
+        set command to arg with index being 0
+    end when
+
+    !!! --json is the CI contract: machine-readable output, stable keys,
+    !!! exit codes that mean something.  Interactive mode is the default.
+    variable as_json as boolean is no
+    when (arg_count with nothing) is greater than 0 then
+        when (arg with index being 0) equals "--json" then
+            set as_json to yes
+        end when
+    end when
+
+    !!! --verbose and --debug turn on the log levels.  --verbose sets DJINN_LOG=debug
+    !!! (everything); --debug is the same plus it is the flag a person reaches for
+    !!! when following a run.  The log module reads DJINN_LOG, so setting the
+    !!! environment variable here is how the flags reach it.
+    when (arg_count with nothing) is greater than 0 then
+        variable first-arg as text is arg with index being 0
+        when first-arg equals "--verbose" or first-arg equals "--debug" then
+            variable set-result is set-environment-variable with name being "DJINN_LOG", `value` being "debug"
+            variable unused-set is 0
+        end when
+    end when
+
+    variable outcome as text is "unknown"
+    when command equals "help" or command equals "--help" or command equals "-h" then
+        set outcome to "help"
+    end when
+    when command equals "version" or command equals "--version" then
+        set outcome to "version"
+    end when
+    when command equals "paths" then
+        set outcome to "paths"
+    end when
+    when command equals "inspect" then
+        set outcome to "inspect"
+    end when
+    when command equals "format" then
+        set outcome to "build"
+        when (arg_count with nothing) equals 2 then
+            value path is arg with index being 1
+            when (nil.std.text::ends_with with s being path, suffix being ".matrix") or (nil.std.text::ends_with with s being path, suffix being ".mat") or (nil.std.text::ends_with with s being path, suffix being ".ny") then
+                set outcome to "format"
+            end when
+        end when
+    end when
+    when command equals "seal" then
+        set outcome to "seal"
+    end when
+    when command equals "vault" then
+        set outcome to "vault"
+    end when
+    when command equals "warehouse" then
+        set outcome to "warehouse"
+    end when
+    when command equals "graph" then
+        set outcome to "graph"
+    end when
+    when command equals "doc" then
+        set outcome to "build"
+    end when
+    when command equals "ci" or command equals "build" or command equals "test" or command equals "check" or command equals "run" or command equals "clean" then
+        set outcome to "build"
+    end when
+    when command equals "refactor" then
+        set outcome to "refactor"
+    end when
+    when command equals "audit" or command equals "scan" then
+        set outcome to "build"
+    end when
+
+    variable result as number is 0
+    switch outcome
+        case "help" then
+            evaluate cli-help with nothing
+            stop switching
+        case "version" then
+            evaluate cli-version with nothing
+            stop switching
+        case "paths" then
+            set result to paths-run with nothing
+            stop switching
+        case "inspect" then
+            set result to inspect-run with nothing
+            stop switching
+        case "format" then
+            set result to format-run with nothing
+            stop switching
+        case "seal" then
+            set result to seal-run with nothing
+            stop switching
+        case "vault" then
+            !!! `djinn vault <subcommand>`: init and unlock live in djinn.seal
+            !!! (they need the key hierarchy, and djinn.vault cannot import
+            !!! djinn.seal without cycling).  Anything else is the vault's own
+            !!! command.
+            variable sub as text is ""
+            when (arg_count with nothing) is greater than 1 then
+                set sub to arg with index being 1
+            end when
+            when sub equals "init" then
+                set result to vault-init-run with nothing
+            otherwise when sub equals "unlock" then
+                set result to vault-unlock-run with nothing
+            otherwise
+                set result to vault-run with nothing
+            end when
+            stop switching
+        case "warehouse" then
+            set result to warehouse-run with nothing
+            stop switching
+        case "graph" then
+            set result to graph-run with nothing
+            stop switching
+        case "build" then
+            set result to build-command-run with nothing
+            stop switching
+        case "refactor" then
+            set result to refactor-run with nothing
+            stop switching
+        otherwise
+            evaluate cli-unknown with name being command
+            set result to 1
+    end switch
+
+    !!! Logging and auditing, at the dispatch level so every command is covered
+    !!! uniformly.  Every command is logged at info (the trace of what ran); the
+    !!! significant ones — the ones that change the project or its state — are also
+    !!! audited as execute.audit.v1 records, the durable statement that something
+    !!! happened.  The log level is controlled by DJINN_LOG / --verbose / --debug;
+    !!! an audit is never suppressed.
+    variable project-root as text is (find-project-root with nothing)
+    when project-root does not equal "" then
+        evaluate log-info with root being project-root, message being ("command " plus command plus " exited " plus (formatted "{result}"))
+        !!! The significant commands: those that build, test, format, refactor,
+        !!! inspect, seal, or manage the vault or warehouse — they change or verify
+        !!! the project, so they are audited.
+        variable is-significant as boolean is no
+        when outcome equals "build" or command equals "format" or command equals "refactor" or command equals "inspect" or command equals "seal" or command equals "vault" or command equals "warehouse" then
+            set is-significant to yes
+        end when
+        when is-significant then
+            evaluate audit-event with root being project-root, event being command, project being "anomalous"
+        end when
+    end when
+
+    give result
+end paragraph

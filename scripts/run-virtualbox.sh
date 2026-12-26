@@ -89,7 +89,7 @@ if [[ "$vm_mode" != "normal" && "$vm_mode" != "desktop" && "$vm_mode" != "worksp
 fi
 
 if [[ ! -f "$image_path" ]]; then
-    echo "missing $image_path; run 'make image' (normal/proof) or 'make desktop-image' / 'make workspace-image' first" >&2
+    echo "missing $image_path; run './djinn build' (normal/proof) or './djinn run -- desktop-image' / './djinn run -- workspace-image' first" >&2
     exit 1
 fi
 
@@ -247,6 +247,6 @@ fi
 
 (
     cd "$repository_root"
-    cargo xtask "$verifier_command" "$verifier_log"
+    cargo run --locked --package xtask -- "$verifier_command" "$verifier_log"
 )
 echo "${feature_name^} transcript passed strict validation: $serial_log"

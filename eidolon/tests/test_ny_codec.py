@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +8,8 @@ import subprocess
 import tempfile
 import unittest
 from unittest import mock
+
+from tests.test_ny_cli import _resolve_frontend, _resolve_tool, _sha256
 
 from reference.codec import (
     crc32c,
@@ -73,38 +74,6 @@ def _fixture() -> tuple[int, int, list[bytes]]:
         document["height"],
         [bytes.fromhex(value) for value in document["frames_hex"]],
     )
-
-
-def _resolve_tool(environment_name: str, executable_name: str) -> Path | None:
-    configured = os.environ.get(environment_name)
-    if configured is not None:
-        try:
-            candidate = Path(configured).expanduser().resolve(strict=True)
-        except (OSError, RuntimeError) as error:
-            raise RuntimeError(
-                f"{environment_name} does not name an executable regular file"
-            ) from error
-        if not candidate.is_file() or not os.access(candidate, os.X_OK):
-            raise RuntimeError(
-                f"{environment_name} does not name an executable regular file"
-            )
-        return candidate
-
-    candidates = (
-        eidolon_root.parent / "runtime" / executable_name,
-    )
-    for candidate in candidates:
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return candidate.resolve()
-    return None
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 class ny_codec_tool_resolution_tests(unittest.TestCase):
@@ -313,16 +282,11 @@ def _run_native_routes(
 class ny_codec_tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        compiler = _resolve_tool("NY_COMPILER", "nycompiler")
-        interpreter = _resolve_tool("NY_INTERPRETER", "nyinterpreter")
-        if compiler is None or interpreter is None:
-            raise unittest.SkipTest(
-                "a project SDK or sibling Ny build is required for Ny conformance"
-            )
+        compiler, interpreter = _resolve_frontend()
         print(
             "Ny codec toolchain: "
-            f"nycompiler={compiler} sha256={_sha256(compiler)}; "
-            f"nyinterpreter={interpreter} sha256={_sha256(interpreter)}"
+            f"{compiler.name}={compiler} sha256={_sha256(compiler)}; "
+            f"{interpreter.name}={interpreter} sha256={_sha256(interpreter)}"
         )
         temporary = tempfile.TemporaryDirectory(prefix="eidolon-ny-")
         cls.addClassCleanup(temporary.cleanup)
