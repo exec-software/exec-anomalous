@@ -11,6 +11,10 @@
 //! The kernel may decode and independently admit the inert plan; ELF parsing
 //! and executable/personality policy remain in the userspace adapter.
 
+/// Explicit Android NDK/Bionic profile over the shared ELF geometry.
+#[cfg(feature = "android_image")]
+pub mod android_image;
+
 /// Separate Linux image inspection; does not widen the qualified ANEL profile.
 #[cfg(feature = "linux_image")]
 pub mod linux_image;
