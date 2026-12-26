@@ -102,15 +102,20 @@ The disk image alone lacks the program and interpreter. Keep the local
 `build/android-linker/` directory for the verification commands. They
 reconstruct the launch from retained files without access to the SDK.
 
-Each boot runs two launches. The first preserves the unanswered
-`arch_prctl(ARCH_SET_FS)` frame and retires the caller. The second
-checks the temporary thread control block, rejects an address outside
-the stack and a mismatched reply token, then installs the requested FS
-base. Expect one successful return followed by an unanswered `getpid`
-with that base. All three tasks retire in each launch.
+Each boot runs three launches of the same interpreter.
 
-Regenerate logs from the earlier single-launch test. Verification needs
-both launches and the matching retained files. The dynamic program's
-`hello.c` output remains a result from the stock emulator.
-See [ADR 0231](../../docs/adr/0231-install-the-android-linker-thread-pointer.md)
-and the [guest measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20TLS.md).
+| Launch | Successful returns | Unanswered request |
+| --- | --- | --- |
+| First | None | `arch_prctl(ARCH_SET_FS)` |
+| Second | Thread pointer installed | `getpid` |
+| Third | Thread pointer installed, `getpid` and `gettid` both return 1 | `mmap` for 12 KiB |
+
+All three tasks retire in each launch. The third launch also checks that
+reusing the spent FS token cannot complete `getpid`. Regenerate older
+logs before verification. The verifier needs all three launches and the
+matching retained files. Its input limit is 24 KiB per boot and 4 KiB
+per record.
+
+The dynamic program's `hello.c` output remains a result from the stock
+emulator. See [ADR 0232](../../docs/adr/0232-return-the-android-initial-thread-identity.md)
+and the [guest measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20Identity.md).

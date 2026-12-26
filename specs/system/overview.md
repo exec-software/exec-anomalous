@@ -527,7 +527,9 @@ records the first `ARCH_SET_FS` request without a reply.
 [ADR 0231](../../docs/adr/0231-install-the-android-linker-thread-pointer.md)
 adds a second launch where the kernel validates the caller's stack and
 installs its temporary thread pointer. The native observer retires the
-caller at `getpid`. Keep foreign policy in each userspace veil.
+caller at `getpid`. In the third launch, the [userspace identity policy](../../docs/adr/0232-return-the-android-initial-thread-identity.md)
+returns matching IDs to the process leader. The first anonymous mapping
+request remains unanswered. Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
 runtime behavior and display protocols need separate tests for each platform.
 

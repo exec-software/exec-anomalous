@@ -1,5 +1,7 @@
 //! The first launch can only retire. The second may read one opaque stack
 //! window, commit a caller FS update and retire on the next sealed request.
+//! The third also returns two equal, opaque userspace results. No identity
+//! or memory allocation policy crosses into the scheduler.
 //! Only userspace interprets the foreign syscall numbers and stack contents.
 use super::*;
 use anomalous_veil_protocol::{
@@ -14,6 +16,17 @@ pub(super) struct observation {
     stage_attempts: u64,
     stage_rejections: u64,
     completion_rejections: u64,
+    // A stale FS ticket must leave the first scalar reply pending.
+    refused_scalar: Option<u64>,
+}
+
+pub(super) fn terminal_sequence(scenario: u64) -> u64 {
+    match scenario {
+        0 => 1,
+        1 => 2,
+        2 => 4,
+        _ => fail("android_scenario"),
+    }
 }
 
 pub(super) fn check_operation(state: &runtime, value: scheduler_frame) {
@@ -32,16 +45,27 @@ pub(super) fn check_operation(state: &runtime, value: scheduler_frame) {
         value.accumulator,
     ) {
         (2, _, 1, 0) | (2, _, 2, request_operation) => state.authenticated_request(1),
-        (2, 1, 3 | 5, caller_fs_stage_operation) => {
+        (2, 1 | 2, 3 | 5, caller_fs_stage_operation) => {
             state.authenticated_request(1) && args == [1, value.source_index, 0, 0, 0, 0]
         }
-        (2, 1, 4, caller_read_operation) => state.authenticated_request(1),
-        (2, 1, 6 | 7, complete_operation) => {
+        (2, 1 | 2, 4, caller_read_operation) => state.authenticated_request(1),
+        (2, 1 | 2, 6 | 7, complete_operation) => {
             state.authenticated_request(1) && args == [1, 0, 0, value.register_10, 0, 0]
         }
-        (2, 1, 8, request_operation) => state.authenticated_request(2),
-        (2, 0, 3, complete_operation) | (2, 1, 9, complete_operation) => {
-            let sequence = state.scenario + 1;
+        (2, 1 | 2, 8, request_operation) => state.authenticated_request(2),
+        (2, 2, 9 | 10, complete_operation) => {
+            state.authenticated_request(2)
+                && args == [2, value.source_index, 0, u64::from(state.calls == 9), 0, 0]
+        }
+        (2, 2, 11, request_operation) => state.authenticated_request(3),
+        (2, 2, 12, complete_operation) => {
+            state.authenticated_request(3) && args == [3, value.source_index, 0, 0, 0, 0]
+        }
+        (2, 2, 13, request_operation) => state.authenticated_request(4),
+        (2, 0, 3, complete_operation)
+        | (2, 1, 9, complete_operation)
+        | (2, 2, 14, complete_operation) => {
+            let sequence = terminal_sequence(state.scenario);
             state.authenticated_request(sequence) && args == [sequence, 0, 2, 0, 0, 0]
         }
         // Unexpected faults still let the peer finish, then fail qualification.
@@ -57,7 +81,7 @@ pub(super) fn check_operation(state: &runtime, value: scheduler_frame) {
 // arguments can substitute for the sealed authority and blocked frame.
 fn pending_fs(state: &runtime) -> u64 {
     if !state.authenticated_request(state.sequence)
-        || !(1..=2).contains(&state.sequence)
+        || state.sequence > terminal_sequence(state.scenario)
         || state.raw_calls != state.sequence
         || state.caller_returns + 1 != state.sequence
         || state.last_committed != state.caller_returns
@@ -71,6 +95,9 @@ fn pending_fs(state: &runtime) -> u64 {
     let authority = state.pending.as_ref().unwrap();
     let caller = state.execution.frame(0).unwrap_or_else(|e| fail(e));
     if authority.correlation_words() != state.reply_correlations[index]
+        || (index > 0 && !close_reply::follows(
+            state.reply_correlations[index - 1], state.reply_correlations[index],
+        ))
         || state.request != invocation_bytes(&state.boundaries[index])
         || !state.execution.frame_owned(0, caller)
         // SAFETY: Only the blocked caller's retained supervisor frame is read.
@@ -226,25 +253,39 @@ pub(super) fn reject_completion(
     frame: *mut scheduler_frame,
     value: scheduler_frame,
 ) -> *mut scheduler_frame {
-    if state.scenario != 1
-        || state.calls != 6
-        || value.register_10 == state.sequence
-        || !state.frame_valid(frame)
-        || pending_fs(state) != 0
-    {
+    if !state.frame_valid(frame) {
         fail("android_rejection_phase");
     }
+    let current = pending_fs(state);
     let stack = state
         .android
         .stack
         .unwrap_or_else(|| fail("android_rejection_stack"));
     let refusal = observe(state, stack.base).unwrap_or_else(|e| fail(e));
     stack.verify(&refusal).unwrap_or_else(|e| fail(e));
-    if state.fs.update.proposed_base() != Some(stack.base) || pending_fs(state) != 0 {
+    if pending_fs(state) != current {
         fail("android_rejection_effect");
     }
-    state.android.rejected_token = value.register_10;
-    state.android.completion_rejections += 1;
+    match (
+        state.scenario,
+        state.calls,
+        state.sequence,
+        value.register_10,
+    ) {
+        (1 | 2, 6, 1, 2) if current == 0 && state.fs.update.proposed_base() == Some(stack.base) => {
+            state.android.rejected_token = value.register_10;
+            state.android.completion_rejections += 1;
+        }
+        (2, 9, 2, 1)
+            if current == stack.base
+                && state.fs.update.storage_is_cleared()
+                && state.android.refused_scalar.is_none() =>
+        {
+            // A completed FS transaction cannot authorize a scalar return.
+            state.android.refused_scalar = Some(value.source_index);
+        }
+        _ => fail("android_rejection_phase"),
+    }
     // SAFETY: Only the authenticated observer's private return frame changes.
     unsafe {
         (*frame).accumulator = native_status::invalid as u64;
@@ -264,18 +305,28 @@ pub(super) fn complete(
     let current = pending_fs(state);
     let index = state.sequence as usize - 1;
     let resume = value.data == 0;
-    if state.file_source.is_some()
-        || state.execution.has_loader_mapping()
-        || (resume
-            && (state.scenario != 1
-                || state.calls != 7
-                || state.android.completion_rejections != 1
-                || state.fs.update.proposed_base() != state.android.stack.map(|s| s.base)
-                || value.register_10 != 1
-                || current != 0))
-        || (!resume
-            && (state.sequence != state.scenario + 1 || !state.fs.update.storage_is_cleared()))
-    {
+    let sequence = state.sequence;
+    let installing_fs = resume && sequence == 1;
+    let allowed = if !resume {
+        sequence == terminal_sequence(state.scenario) && state.fs.update.storage_is_cleared()
+    } else if installing_fs {
+        state.scenario != 0
+            && state.calls == 7
+            && state.android.completion_rejections == 1
+            && state.fs.update.proposed_base() == state.android.stack.map(|s| s.base)
+            && value.register_10 == 1
+            && current == 0
+    } else {
+        // The two scalar receipts belong to this launch only. Userspace
+        // selects the value. Neither receipt can install or replace TLS.
+        state.scenario == 2
+            && matches!((sequence, state.calls), (2, 10) | (3, 12))
+            && state.android.refused_scalar == Some(value.source_index)
+            && (sequence == 2 || state.boundaries[1].result_bits == value.source_index)
+            && state.fs.update.storage_is_cleared()
+            && value.register_10 == 0
+    };
+    if !allowed || state.file_source.is_some() || state.execution.has_loader_mapping() {
         fail("android_observer_completion");
     }
     let prepared = state
@@ -297,7 +348,7 @@ pub(super) fn complete(
     {
         fail("android_reply_authorization");
     }
-    if state.scenario == 1 {
+    if state.scenario != 0 {
         let stack = state
             .android
             .stack
@@ -316,17 +367,12 @@ pub(super) fn complete(
         // SAFETY: The prepared transition still binds this retained frame,
         // whose identity and full contents were authenticated at entry.
         if frame_words(unsafe { ptr::read(caller_frame) }) != frame_words(before)
-            || (!resume
-                && (current != stack.base
-                    || !close_reply::follows(
-                        state.reply_correlations[0],
-                        state.reply_correlations[1],
-                    )))
+            || (!installing_fs && current != stack.base)
         {
             fail("android_reply_preservation");
         }
     }
-    if resume {
+    if installing_fs {
         // SAFETY: Exact suspended owner, stack span, base and both frames
         // revalidated under the prepared transition. Commit immediately.
         unsafe {
@@ -346,21 +392,23 @@ pub(super) fn complete(
         if !state.fs.update.storage_is_cleared() || !state.tls.kernel_is_clean() {
             fail("android_commit_cleanup");
         }
-        state.fs.after = state.android.stack.unwrap().base;
+        if installing_fs {
+            state.fs.after = state.android.stack.unwrap().base;
+        }
         // SAFETY: Both retained frames remain pinned in the execution group.
         // Only caller RAX and the delayed native receipt change.
         unsafe {
             (*caller_frame).accumulator = value.source_index;
             (*frame).accumulator = 0;
-            (*frame).data = 1;
+            (*frame).data = sequence;
             (*frame).counter = 0;
-            state.reply_frames[0][1] = frame_words(ptr::read(caller_frame));
+            state.reply_frames[index][1] = frame_words(ptr::read(caller_frame));
         }
-        if state.reply_frames[0][1] != frame_words(returned_frame(before, 0)) {
+        if state.reply_frames[index][1] != frame_words(returned_frame(before, value.source_index)) {
             fail("android_reply_frame");
         }
-        state.boundaries[0].result_bits = value.source_index;
-        state.last_committed = 1;
+        state.boundaries[index].result_bits = value.source_index;
+        state.last_committed = sequence;
         state.caller_returns += 1;
         return state.select(0);
     }
@@ -394,11 +442,12 @@ pub(super) fn capture_fault(state: &mut runtime, observer_fault: bool) {
 }
 
 pub(super) fn qualified(state: &runtime) -> bool {
-    let index = state.scenario as usize;
+    let terminal = terminal_sequence(state.scenario);
+    let index = terminal as usize - 1;
     let profile = match state.scenario {
         0 => state.calls == 5 && state.android.stack.is_none() && !state.fs.committed(),
-        1 => {
-            state.calls == 11
+        1 | 2 => {
+            matches!((state.scenario, state.calls), (1, 11) | (2, 16))
                 && state
                     .android
                     .stack
@@ -407,16 +456,26 @@ pub(super) fn qualified(state: &runtime) -> bool {
                 && state.android.stage_rejections == 1
                 && state.android.completion_rejections == 1
                 && state.fs.committed()
-                && state.fs.after == state.boundaries[1].fs_base
+                && state.boundaries[1..=index]
+                    .iter()
+                    .all(|call| call.fs_base == state.fs.after)
                 && state.fs.retired_fs == state.fs.after
                 && state.fs.zero_task_entries == 0b110
         }
         _ => false,
     };
     profile
-        && state.raw_calls == state.scenario + 1
-        && state.caller_returns == state.scenario
-        && state.last_committed == state.scenario
+        && state.raw_calls == terminal
+        && state.caller_returns == terminal - 1
+        && state.last_committed == state.caller_returns
+        && match state.android.refused_scalar {
+            Some(result) => {
+                state.scenario == 2
+                    && state.boundaries[1].result_bits == result
+                    && state.boundaries[2].result_bits == result
+            }
+            None => state.scenario != 2,
+        }
         && state.next_sequence == state.raw_calls + 1
         && state.started == [true; 3]
         && state.fault_vector == 0
@@ -440,7 +499,7 @@ fn emit_fs(state: &runtime, serial: &mut serial_port) {
         r#"{{"schema":1,"event":"kernel.android_linker_test.fs_reply","level":"info","scenario":{},"sequence":{},"stage_token":{},"result_bits":{},"fs_before":{},"fs_after":{},"retired_fs":{},"rejected_base":{},"stage_attempts":{},"stage_rejections":{},"rejected_token":{},"completion_rejections":{},"zero_task_entries":{}"#,
         state.scenario,
         first.sequence,
-        state.last_committed,
+        first.sequence,
         first.result_bits,
         first.fs_base,
         state.fs.after,
@@ -470,6 +529,30 @@ fn emit_fs(state: &runtime, serial: &mut serial_port) {
         r#","witness_revalidated":true,"refusals_preserved":true,"stage_cleared":true}}"#
     );
 }
+
+fn emit_identity(state: &runtime, serial: &mut serial_port, index: usize) {
+    let call = &state.boundaries[index];
+    let refused = u64::from(index == 1 && state.android.refused_scalar.is_some());
+    let _ = write!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.android_linker_test.identity_reply","level":"info","scenario":{},"sequence":{},"result_bits":{},"rejected_token":{},"completion_rejections":{},"fs_base":{}"#,
+        state.scenario, call.sequence, call.result_bits, refused, refused, call.fs_base,
+    );
+    registration::emit_field(serial, "request_hex", &invocation_bytes(call));
+    relro::emit_words(serial, "frame_before_hex", &state.reply_frames[index][0]);
+    relro::emit_words(serial, "frame_after_hex", &state.reply_frames[index][1]);
+    relro::emit_words(serial, "correlation_hex", &state.reply_correlations[index]);
+    relro::emit_words(
+        serial,
+        "next_correlation_hex",
+        &state.reply_correlations[index + 1],
+    );
+    let _ = writeln!(
+        serial,
+        r#","pending_preserved":true,"stage_cleared":true}}"#
+    );
+}
+
 pub(super) fn emit(
     state: &runtime,
     qualified: bool,
@@ -484,10 +567,13 @@ pub(super) fn emit(
         );
         return;
     }
-    if state.scenario == 1 {
+    if state.scenario != 0 {
         emit_fs(state, serial);
     }
-    let held = &state.boundaries[state.scenario as usize];
+    for index in 1..state.caller_returns as usize {
+        emit_identity(state, serial, index);
+    }
+    let held = &state.boundaries[state.raw_calls as usize - 1];
     let _ = write!(
         serial,
         r#"{{"schema":1,"event":"kernel.android_linker_test.held","level":"info","scenario":{},"sequence":{},"request_hex":""#,

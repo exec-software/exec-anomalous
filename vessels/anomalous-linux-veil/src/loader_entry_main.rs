@@ -121,7 +121,6 @@ fn request() -> invocation {
     request
 }
 
-#[cfg(not(android_observer))]
 fn return_result(sequence: u64, result: u64) {
     let completed = call(
         complete_operation,
@@ -134,7 +133,7 @@ fn return_result(sequence: u64, result: u64) {
             0,
         ],
     );
-    // The same veil resumes here only after the caller reaches a fresh Linux
+    // The same veil resumes here only after the caller reaches a fresh syscall
     // boundary. The prior native completion has no staged effect or result data.
     assert_eq!(
         (completed.status, completed.value, completed.auxiliary),
@@ -426,7 +425,7 @@ fn consume_file_source(sequence: u64) {
 // This is the temporary block built by the pinned x86-64 Bionic linker
 // before relocation. Only this userspace profile knows its private layout.
 #[cfg(android_observer)]
-fn android_thread_pointer(first: invocation) -> invocation {
+fn android_thread_pointer(first: invocation, answer_identity: bool) -> invocation {
     use anomalous_veil_protocol::{caller_fs_stage_operation, caller_read_operation};
 
     let sequence = first.sequence();
@@ -481,16 +480,58 @@ fn android_thread_pointer(first: invocation) -> invocation {
     // The wrong token must leave the real proposal pending. The exact
     // completion returns here only after the caller's next SYSCALL.
     expect(reply(token + 1), native_status::invalid, 0);
-    expect(reply(token), native_status::ok, sequence);
+    let completed = reply(token);
+    let acknowledged = completed.value;
+    expect(completed, native_status::ok, sequence);
     let second = request();
-    assert_eq!((second.sequence(), second.number()), (2, 39)); // getpid
-    second
+    if answer_identity {
+        android_identity(second, acknowledged, token)
+    } else {
+        assert_eq!((second.sequence(), second.number()), (2, 39)); // getpid
+        second
+    }
+}
+
+#[cfg(android_observer)]
+fn android_identity(getpid: invocation, acknowledged: u64, fs_token: u64) -> invocation {
+    use anomalous_veil_protocol::loader_tid_policy::android_initial_thread;
+
+    let leader = android_initial_thread::at_getpid(getpid, acknowledged).unwrap();
+    // The committed FS token cannot travel with an ordinary scalar reply.
+    let stale = call(
+        complete_operation,
+        [
+            getpid.sequence(),
+            leader.pid(),
+            completion_action::return_to_caller as u64,
+            fs_token,
+            0,
+            0,
+        ],
+    );
+    assert_eq!(
+        (stale.status, stale.value, stale.auxiliary),
+        (native_status::invalid as u64, 0, 0)
+    );
+    return_result(getpid.sequence(), leader.pid());
+    let gettid = request();
+    // return_result verified that the delayed receipt names this exact call.
+    let tid = leader.gettid(gettid, getpid.sequence()).unwrap();
+    return_result(gettid.sequence(), tid);
+
+    let mapping = request();
+    assert_eq!((mapping.sequence(), mapping.number()), (4, 9));
+    assert_eq!(
+        mapping.arguments(),
+        [0, 12288, 3, 0x22, u64::from(u32::MAX), 0]
+    );
+    mapping
 }
 
 #[cfg(android_observer)]
 #[unsafe(no_mangle)]
 extern "C" fn anomalous_linux_veil_run(role: u64, scenario: u64) -> ! {
-    assert!(matches!(role, 1 | 2) && scenario <= 1);
+    assert!(matches!(role, 1 | 2) && scenario <= 2);
     // SAFETY: The initialized canary follows the inert 128-byte prefix.
     assert_eq!(
         unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) },
@@ -506,7 +547,7 @@ extern "C" fn anomalous_linux_veil_run(role: u64, scenario: u64) -> ! {
     let held = if scenario == 0 {
         first
     } else {
-        android_thread_pointer(first)
+        android_thread_pointer(first, scenario == 2)
     };
     call(
         complete_operation,

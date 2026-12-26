@@ -1,24 +1,26 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker thread pointer (2026-12-26)
+## Android 16 linker identity (2026-12-26)
 
-At 96 and 320 MiB the pinned x86-64 `linker64` starts twice with the
-API 35 PIE mapped alongside it. The first launch leaves `ARCH_SET_FS`
-unanswered. In the second launch the observer reads a 72-byte window
-on the initial stack. The kernel checks the suspended caller's ownership
-again before installing FS. Bionic receives zero and issues `getpid`
-with the new base. The test retires the caller there.
+The pinned x86-64 `linker64` runs three times per boot at 96 and 320 MiB
+with the API 35 PIE mapped alongside it. The first launch stops at
+`ARCH_SET_FS`. The second installs a temporary thread pointer on the
+initial stack and stops at `getpid`. In the third launch the initial
+thread receives 1 from both `getpid` and `gettid`. Bionic retains the
+same FS base and requests a private, writable 12 KiB mapping. The
+observer retires the caller without creating the mapping.
 
 The freestanding NDK entry and the four-image host plan remain separate
 tests. Only the stock emulator has reached the dynamic program's entry
-point and printed its 21 bytes. Process identity, library loading, APKs
-and framework services remain open.
+point and printed its 21 bytes. General process management, library
+loading, APKs and framework services remain open.
 
 [ADR 0212](../../docs/adr/0212-start-android-with-the-native-ndk.md) ·
 [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·
 [ADR 0231](../../docs/adr/0231-install-the-android-linker-thread-pointer.md) ·
+[ADR 0232](../../docs/adr/0232-return-the-android-initial-thread-identity.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20TLS.md)
+[Measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20Identity.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 
