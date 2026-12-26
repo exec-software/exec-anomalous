@@ -1,6 +1,7 @@
 module anomalous_ny_vessel
 
 import anomalous.vessel_reply
+import oculus.lattice.stage_edges
 
 # A Ny vessel that issues its own rites, and now hears an answer to one.
 #
@@ -89,20 +90,12 @@ let* vessel_scratch: text = ""
 fn main() -> i64
     let mode: i64 = anomalous_vessel_mode()
     if mode == 3 then
-        # The run that draws. A rectangle and a colour, which is the smallest
-        # thing the display rite accepts and the whole reason the stub exists:
-        # until this run there was a way to ask the kernel to paint and nobody
-        # asking.
-        #
-        # The geometry is small on purpose. One patch is the unit the rite
-        # takes, and a run that needed several would be testing the cutting --
-        # which oculus.lattice.painting already proves, pixel by pixel, and
-        # which does not need a vessel to prove again.
-        # The rectangle is stated here rather than resolved from the lattice,
-        # and that is a pin rather than a choice: `layout.matrix` beside this
-        # file computes it, and the toolchain this repository vendors cannot
-        # lower the lattice's own table. See ADR 0182.
-        let drawn: i64 = anomalous_rite_display_fill(4, 7, 16, 3, 3368652)
+        # Draw the middle of three columns on a stage shifted left by 11.
+        # Use the same Matrix edges as Oculus. Rounding to the nearest pixel
+        # or truncating the width separately changes the patch the kernel sees.
+        let left: i64 = stage_edge(-11, 47, 3, 1)
+        let right: i64 = stage_edge(-11, 47, 3, 2)
+        let drawn: i64 = anomalous_rite_display_fill(left, 7, right - left, 3, 3368652)
         # 16 * 3 pixels at three bytes each. Checked here so the answer is
         # something the vessel observed, not something the host asserts about
         # itself.

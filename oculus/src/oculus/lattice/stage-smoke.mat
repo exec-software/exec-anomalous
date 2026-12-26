@@ -60,6 +60,12 @@ check-stage-list begin paragraph
         expected being (rectangle-at with left being 244, top being 23, width being 76, height being 101)
     evaluate check-stage-area with output-area being screen, way being stage-mode.Paired, total being 4, position being 4, expected being hidden
 
+    !!! The Ny guest draws this middle column. The two offsets truncate to
+    !!! 15 and 31, so an independently truncated width would lose one pixel.
+    value guest-stage is rectangle-at with left being 0 minus 11, top being 7, width being 47, height being 3
+    evaluate check-stage-area with output-area being guest-stage, way being stage-mode.Paired, total being 3, position being 1,
+        expected being (rectangle-at with left being 4, top being 7, width being 16, height being 3)
+
     !!! From the bottom up, the fourth inset crosses the upper edge. Only
     !!! its last 14% of the output height survives. The fifth is invisible.
     evaluate check-stage-area with output-area being screen, way being stage-mode.Picture, total being 6, position being 0, expected being screen

@@ -26,6 +26,7 @@ read everything from oculus.window.geometry
 read everything from oculus.compositor.clipping
 read everything from oculus.lattice.cell
 read everything from oculus.lattice.fraction
+read everything from oculus.lattice.stage-edges
 
 !!! How several staged things share the surface.
 public stage-mode begin choice
@@ -145,13 +146,15 @@ end paragraph
 split-area receives output-area as rectangle, total as override long, position as override long returns rectangle begin paragraph
     !!! Convert the two boundaries directly. Rounding 1/3 to basis
     !!! points first would move an exact third on a 300-pixel output.
-    value left is output-area.width times position over total
-    value right is output-area.width times (position plus 1) over total
+    value left is stage-edge with origin being output-area.origin.x, extent being output-area.width,
+        total being total, index being position
+    value right is stage-edge with origin being output-area.origin.x, extent being output-area.width,
+        total being total, index being position plus 1
     when right is at most left then
         give empty-rectangle with nothing
     end when
     give rectangle-at with
-        left being output-area.origin.x plus left,
+        left being left,
         top being output-area.origin.y,
         width being right minus left,
         height being output-area.height

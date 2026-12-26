@@ -156,6 +156,8 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
             nil.as_os_str().into(),
             source.join("vessel.ny").into_os_string(),
             source.join("reply.matrix").into_os_string(),
+            root.join("oculus/src/oculus/lattice/stage-edges.mat")
+                .into_os_string(),
         ],
         &output,
         "compiler",
