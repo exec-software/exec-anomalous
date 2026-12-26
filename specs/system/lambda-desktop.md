@@ -7,8 +7,8 @@ in application kits, commands, accessibility descriptions and tests.
 ## One surface
 
 The Uniscreen is the root canvas and the only native window in a desktop
-session. Lambda builds its contents from live state. Settings → Canvas
-temporarily hides the instruments so the person can preview a background.
+session. Lambda builds its contents from live state. Choosing Canvas under
+Settings → Appearance hides the instruments to preview the background.
 Keep the desk, stage and selection intact and block input to hidden content.
 
 The Linux preview offers Plain and, with the optional canvas provider,
@@ -50,7 +50,7 @@ window management buttons on the Uniscreen.
 | Split across, Split down, Collapse and Stage | Show the focused card with a neighbor, dismiss the arrangement or display a single card. |
 | Application action and tabs | Show the selected desk's command and the desk strip. Give long titles spare space from shorter labels. |
 | Desktop and Wiring | Name both layers. Keep the same geometry and selection as the person changes how they inspect the desk. |
-| System tools | Keep the folded drawer, Activity, Terminal, Arrangements, Commands, Reactor and Settings within reach. |
+| System tools | Keep the folded drawer, Activity, Terminal, Arrangements, Command palette, Reactor and Settings within reach. |
 
 A stage is temporary. Home sets it aside and reveals the underlying desk.
 Pressing Home again resolves the original cards by identity, even if other
@@ -60,9 +60,10 @@ arrangement. These changes leave the edit history and permissions intact.
 
 Use icons for system tools and the application's quick action. Keep names
 on the application, desk tabs and Desktop/Wiring switch. Short dividers
-separate groups, and the accent marks selection. On a narrow display move overflow actions into
-Commands and give Arrangements the full list of desks. Keep one hit region
-per visible key. Cancel a pending press or drag when the output changes.
+separate groups, and the accent marks selection. On a narrow display move
+overflow actions into the command palette and give Arrangements the full
+list of desks. Keep one hit region per visible key. Cancel a pending press
+or drag when the output changes.
 
 An **elevated tooltip** appears after a short hover or immediately with
 `/`. It names the control and can show its shortcut, current state and a
@@ -106,6 +107,43 @@ the underlying lattice, profile and tab set intact. Dismissal restores the
 prior focus if still valid. A repeated activation reuses the inlay. A desk
 switch dismisses it and cancels captured input. Terminal still needs separate
 authority for each operation. Its placement grants no execution rights.
+
+## Settings, commands and shortcuts
+
+Settings opens on Appearance. Drawer controls placement. Shortcuts lets
+people edit key assignments. Access offers the same consent sheet as Monitor.
+Display reports the hosted surface size and the refresh rate when known.
+The Linux preview identifies the first output as **Output 1**. Its size
+tracks the window. Physical monitor discovery and mode changes remain
+separate work.
+
+The command palette searches the actions available on the current desk.
+Settings can limit the search to its own actions. Match all query words
+across the title, group and keywords. Rank exact titles first, then title
+prefixes, preserving catalogue order within each group. Resolve the chosen
+ID again at dispatch. A result carries no executable code or authority.
+Desk switches and individual shape inspections refer to live identities
+and cannot become persistent shortcuts.
+
+Each installed application can offer a command to create a personal
+profile under its own package ID, independently of the active desk.
+The command for a complete layout places its pieces on the current desk
+in one undoable edit. Check available space for the whole layout first.
+Neither operation grants access to a producer or connects its ports.
+
+List stable commands in Shortcuts, including temporarily unavailable ones.
+Search also matches the assigned keys. Validate all overrides together
+against the host catalogue. Reject unknown or repeated IDs, reserved keys
+and conflicting assignments without displacing an existing binding. A
+cleared key stays unbound until reassigned or reset. Resetting a command
+restores its current default. Show the effective binding in the palette
+and elevated tooltips.
+
+The focused control owns text entry and shortcut capture. Recording a key
+must never run the command. Keep desktop shortcuts out of Terminal input,
+name entry, Reactor search and consent. Saved connection review can open
+Monitor access. Require an explicit choice before acting on a connection.
+A held key must not activate a newly opened control.
 
 ## From a package to a workbench
 
@@ -184,8 +222,9 @@ inside one native HTML control. The interactive Linux preview includes a
 contextual UNIBAR, reversible single and split stages, independent desk
 histories, a movable drawer with reduced motion and Activity, Settings and
 read-only Terminal inlays. The Linux profile restores tab names, the active
-desk, instrument order and geometry, canvas mode, theme, motion and drawer placement.
-Input captures, history, stages, grants and live handles stay in the session.
+desk, instrument order and geometry, canvas mode, theme, motion, drawer
+placement and command overrides. Input captures, search text, history,
+stages, grants and live handles stay in the session.
 The Linux Wiring layer can connect Monitor's CPU or Memory output to
 Signal's Peak input by pointer or keyboard. Dimension checks the two
 published usage ports. Lambda checks the caller's authority. Peak displays

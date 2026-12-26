@@ -16,10 +16,11 @@ Run these commands from the Anomalous repository root.
 | `make oculus-all-smoke` | Rebuilds as needed and runs all 16 standalone Matrix suites. |
 | `make oculus-lambda-smoke` | Compiles the real exec-lambda controller and scene builder with Oculus, then compares interpreter and native results. |
 | `make oculus-desks-smoke` | Compares desk, Reactor, drawer and inlay behavior in the VM and native executable. |
+| `make oculus-commands-smoke` | Exercises Settings, command search, shortcut capture, conflicts and focus in the VM and native executable. |
 | `make oculus-lambda-stage-smoke` | Checks vertical and horizontal splits and Home after edits and removals. |
 | `make oculus-history-smoke` | Checks snapping, replay authorization, revision limits and undo branching. |
-| `make oculus-layout-smoke` | Compares VM and native layout round trips and malformed record handling. |
-| `make oculus-profile-smoke` | Reopens private host profiles in separate safe VM processes and verifies lock and corruption handling. |
+| `make oculus-layout-smoke` | Compares VM and native layout round trips, migration from versions 1–3 and rejection of malformed records. |
+| `make oculus-profile-smoke` | Reopens private profiles in separate safe VM processes and checks shortcut changes, reset, fresh permissions, locking and corruption handling. |
 | `make oculus-uniscreen` | Opens the Ny desktop preview in a single resizable Linux display. |
 | `make oculus-uniscreen-smoke` | Presents one Uniscreen frame through the nested display provider and exits. |
 | `make oculus-canvas` | Builds the optional Linux provider and opens the full canvas with its controls. |
@@ -49,25 +50,25 @@ add Clock and Geometry respectively. To combine pieces, open **Reactor**, choose
 to **Workspace** to add Geometry. Its personal profile entry takes you back
 to that live arrangement.
 
-| Control | Action |
+| Default control | Action |
 | --- | --- |
 | Tab or Shift+Tab | Switch desks. In Wiring, Tab visits ports and Shift+Tab switches desks. A switch cancels any unfinished drag. |
 | R | Browse the Reactor. Type to search, use arrows to select and Enter to open or place. Drag a package to place its layout. |
 | Home or H | Set the full-screen arrangement aside. The four loose cards light up. Press again to return. |
 | Split across or Split down | Show the selected card and a neighbor side by side or stacked. Stage shows one card. Collapse returns to the desk. |
-| Undo and Redo | Walk this desk's last 50 edits. Selecting a card and changing the stage leave history alone. |
+| Undo or Ctrl+Z, Redo or Ctrl+Shift+Z | Walk this desk's last 50 edits. Selecting a card and changing the stage leave history alone. |
 | Snap | Align facing edges while dragging. The cards remain independent. |
 | Desktop and Wiring or W | Show content or work with its ports on the same desk. Time and Workspace offer inspection only. |
 | P | Review Monitor access. Settings and the Monitor cards open the same sheet. |
 | Arrangements | Switch by full name, rename a desk or create one. |
-| Commands or K | Show desk actions, including those that do not fit on a narrow bar. |
+| Command palette or Ctrl+K | Search available actions, desks and shapes. Ctrl+Shift+P opens the palette from the desk even after remapping. |
 | N or + | Add an empty personal desk under the current application. |
 | E | Name the active workbench. Enter applies and Escape cancels. |
 | A | Show Activity with this desk's card count, revision and permission decisions. |
 | I | Inspect the current desk's shapes. Left, Right and Tab browse without moving the selection. |
 | / | Explore the UNIBAR. Left and Right move focus. Tab or Down selects a related action when available. Enter activates it. Escape dismisses. |
-| S | Open Settings. Select an edge and adjust the anchor with − or + in 25% steps. Left and right arrows also move the anchor. |
-| C | Open Canvas from the desk or Settings. Escape or Enter returns to the same arrangement. |
+| S | Open Settings on Appearance. Tab and Shift+Tab change categories. |
+| C | Open Canvas from the desk. Escape or Enter returns to the same arrangement. |
 | D | Toggle the drawer. Upper placements fold it into the UNIBAR. Settings can disable the slide animation. |
 | Backtick | Open a read-only Terminal. Try `shapes`, `inspect atom-2`, `cards`, `desk` or `clear`. No host commands run. |
 | Escape | Dismiss the active inlay, go back in the Reactor or cancel a drag. |
@@ -83,6 +84,67 @@ opens its usual inlay. The **Stage** and **Split** controls present temporary
 views. Use **Home** to edit the free desk while holding a stage. Session
 readings on a stage describe that temporary layout. Activity reports on the
 underlying desk.
+
+### Find a command or setting
+
+Press **Ctrl+K**, type `place calendar` and press Enter to add a Calendar.
+Open the palette again and type `inspect calendar`. Choose the atom ID
+you want to inspect. Try `switch` to find another open desk. The palette
+lists available actions, including those that do not fit on the UNIBAR.
+Search matches every word across names, groups and keywords.
+Exact titles come first. Use Up and Down or the wheel to browse, Left and
+Right to change pages, and Enter or a click to run a result. Escape closes
+the palette.
+
+To start a workbench from another application, run **New Workspace profile**
+from the Time desk. Give it a name and press Enter. Run **Place Time layout**
+to add Clock and Calendar to the new workbench together. **Ctrl+Z** removes
+the pair in one edit and keeps the named profile. Applications with one
+piece offer that piece directly. Profiles, layouts and individual atoms
+can each have their own shortcut.
+
+Press **S** to open Settings. Select a category or use Tab and Shift+Tab.
+Choose **Find a setting** or press **/** here to search just the settings
+commands. Escape from that search returns to the category you were browsing.
+
+| Category | What you can do |
+| --- | --- |
+| Appearance | Open Canvas, switch between dark and light themes or reduce motion. |
+| Drawer | Choose any edge. Use − and + or Left and Right to move the anchor in 25% steps. The preview shows when the drawer folds into the UNIBAR. |
+| Shortcuts | Search by action or assigned key and change the binding. |
+| Display | Read the hosted window size and refresh rate. **Output 1** names the provider's first output. An unknown rate is shown as **Unknown**. |
+| Access | Review Monitor access or open Activity. Reading the current status grants no access. |
+
+Display is read-only. Resizing the Linux window changes the reported
+surface size. The [display plan](../notebook/Development/2026-12-26%20Display%20Path.md)
+separates physical output discovery, reversible mode changes on test
+hardware and GPU acceleration. Native AMD display control remains open.
+
+### Change a shortcut
+
+1. In **Settings → Shortcuts**, type an action name or a key label such
+   as `Ctrl+Z`. Use Up and Down to select a row. Left and Right page
+   through longer lists.
+2. Press Enter or click the row. When **Listening…** appears, press the
+   new combination. For example, assign **Ctrl+J** to **Settings**.
+   A conflict leaves the old binding in place. Try another key or press
+   Escape to cancel.
+3. To leave a command unbound, press Delete while listening. To restore
+   its default, select the row and use **Reset key** or **Ctrl+Backspace**.
+   **Reset all** asks for confirmation before restoring every default.
+
+Choose a letter, digit, slash or backtick with optional Shift, Ctrl, Alt
+or Meta. Ctrl and Alt together are reserved for text input. Bare **/**
+opens tooltips on the desk. **Ctrl+Shift+P** recovers the palette even if
+its shortcut changes. Bare **K** also works on the desk until you remap
+the palette or assign K elsewhere.
+
+The palette and tooltips show the current keys. Temporarily unavailable
+commands retain their assignments. A shortcut applies across desks.
+Entries for a specific desk or shape are available only in the palette.
+Typing in a search, the Reactor, Terminal or a name field stays in that
+control. Shortcut capture, consent and saved connection review take
+precedence over desk actions.
 
 ### Personalize the canvas
 
@@ -110,8 +172,8 @@ OCULUS_IMAGE="/absolute/path/to/picture" OCULUS_MOVIE="/absolute/path/to/movie" 
 These paths belong to the host session. Only the mode, theme and motion
 preference are saved. A source without a handle is dimmed. If decoding
 fails, the desk stays usable on Plain. Reselect the icon to retry a repaired
-file. New profiles prefer Particle field. Older profiles keep Plain until
-you choose a different background. The provider supplies the shader. A
+file. New profiles prefer Particle field. Versions 1 and 2 reopen on Plain.
+Version 3 retains its chosen mode. The provider supplies the shader. A
 profile cannot install shader code.
 
 ### Inspect a shape
@@ -147,7 +209,8 @@ Name it, add **Peak**, then drag **CPU** or **Memory** from **Monitor**.
 After restart, open Wiring and choose **Review saved** or press **V**.
 Use the left and right arrows to inspect each pair. Tab selects the
 primary action. Shift+Tab from the initial state selects **Forget link**,
-which works without granting access. Enter confirms the highlighted action.
+which works without granting access. Press Enter without modifiers to
+confirm the highlighted action. Changing the pair clears the selection.
 To use a connection again, allow Monitor access, return to **Review saved**
 and choose **Reconnect**. An unavailable package leaves its saved
 connections inactive.
@@ -156,10 +219,11 @@ connections inactive.
 
 The interactive Linux host saves committed changes automatically. Restart
 to recover the selected desk, application bindings, names, instrument order,
-positions and sizes, saved endpoints, canvas mode, theme, motion preference and drawer
-anchor. A restart creates fresh policy state and clears readings, inlays,
-undo history, Snap, held stages and unfinished gestures. The host reads
-versions 1 and 2 and writes version 3 on the next committed change.
+positions and sizes, saved endpoints, canvas mode, theme, motion preference,
+drawer placement and shortcut overrides. A restart creates fresh policy
+state and clears readings, inlays, searches, undo history, Snap, held stages
+and unfinished gestures. Versions 1–3 open with default shortcuts. The next
+committed change writes version 4.
 
 The default profile lives in `$XDG_STATE_HOME/anomalous-uniscreen` with
 `$HOME/.local/state` as the fallback state directory. Set `OCULUS_STATE_DIR`
@@ -257,11 +321,13 @@ Use sibling checkouts by default. The overrides below accept absolute paths.
 | `ANTIMATTER_SERVER_INTERPRETER` | Interpreter built from the server’s pinned NIL sources. Independent of the client SDK. |
 | `ANTIMATTER_RENDERER_DIR` | Optional renderer build containing the Lambda entry point. Defaults to Antimatter Next's dist directory. |
 
-The Uniscreen uses Dimension `7368412` or the SDK candidate `86a07cd` for
-the UNIBAR, shape snapshots, application contracts and settings. Use
-exec-lambda `ffa31a5` for the layered presenter. The launcher selects the
-compatible adapter when using the earlier single-frame presenter.
-The host compiles these sources directly.
+Use exec-anomalous-dimension `4e9dba0` on `sdk/dimension-v1-rc.1` or the
+local revision `7b0d554`. Both supply the command catalogue, shortcut
+validation, UNIBAR, shape snapshots and settings.
+The host compiles the sibling sources directly. The build and launcher
+select the scene adapter for exec-lambda `c6ee778` (arrays) or `ffa31a5`
+(vectors). Both provide layered presentation. The launcher also recognizes
+the earlier single-frame presenter.
 Persistent settings run in the safe VM because the tested native
 backend cannot yet decode the binary settings snapshot with `text.from_bytes`.
 The layout codec and desk controls run in both modes.
@@ -302,6 +368,10 @@ arrangement policy and rendered result. It does not authenticate an agent.
 - The [UNIBAR](src/oculus/lambda/unibar.ny) supplies one geometry for
   drawing and input. The [stage presenter](src/oculus/lambda/stage.ny)
   projects a temporary Lambda layout and keeps the free page intact.
+- The [command catalogue](src/oculus/lambda/commands.ny) supplies stable
+  action IDs and defaults. [Settings and the palette](src/oculus/lambda/preferences.ny)
+  share search and navigation. The Uniscreen rechecks each action against
+  the current desk before running it.
 - The [Linux host](src/oculus/lambda/screen_linux.ny) uses Lambda's
   registration adapter to check the installed declarations against
   Dimension. [Wiring](src/oculus/lambda/connected.ny) follows each card
@@ -311,6 +381,13 @@ arrangement policy and rendered result. It does not authenticate an agent.
   private layout files. A versioned Dimension setting selects the committed
   file and records its digest. The [codec](src/oculus/lambda/layout_record.ny)
   validates the record and rebuilds controls from trusted local definitions.
+  Version 4 appends an override count after the canvas mode. Each entry
+  stores an ASCII command ID prefixed by its byte length, then a key and a
+  modifier mask. The count, length, key and mask are one byte each. Keys
+  use ASCII with lowercase letters. The flags are Shift (1), Ctrl (2),
+  Alt (4) and Meta (8). A zero key and mask explicitly clear a shortcut.
+  Omitted IDs inherit defaults.
+  The CRC covers the overrides within the existing 4 KiB record limit.
 - The [web client](src/oculus/lambda/web.ny) navigates one application-owned
   control to the server's `/?surface=lambda` route. The host creates one
   window and a dedicated expanding column. `mount_html` puts a WebKit

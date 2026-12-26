@@ -55,7 +55,10 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Collapse** | Dismiss a staged arrangement and return to the desk. The underlying cards stay in place. |
 | **Layer** | A way of working with the same desk. Desktop shows usable content. Wiring exposes the shapes and their ports. |
 | **Arrangements** | The desk switcher. It shows the full names of open desks and provides naming and creation commands. |
-| **Commands** | Actions available for the current desk, including controls that do not fit on the bar. |
+| **Command** | A named action with a stable ID. The host checks availability and authority when asked to run it. |
+| **Command palette** | The UNIBAR search for actions available now, including those that do not fit on the bar. |
+| **Shortcut** | A key and optional modifiers assigned to a command. Clearing a shortcut leaves the command available by other means. |
+| **Settings** | The system inlay for Appearance, Drawer, Shortcuts, Display and Access. |
 | **Drawer** | A configurable slide-out collection. A placement in the upper half folds it into the UNIBAR menu. |
 | **Inlay** | A system application presented within the Uniscreen. Activity, Settings and Terminal open this way. |
 | **Desk** | A live workspace selected by a tab. The tab is its selector. |
