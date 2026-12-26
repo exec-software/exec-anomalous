@@ -85,3 +85,27 @@ The [stock run](2026-12-25%20Android%20NDK%20Log.md) called `gettid`
 after `getpid`. Both returned the same ID for its initial thread. The
 next comparison needs a userspace process ID for the guest lifetime.
 The emulator's numeric ID has no meaning in Anomalous.
+
+## Build migration
+
+The same pinned inputs ran through [Djinn](../../docs/djinn.md) after
+the build migration. The Android guest checks reproduced the earlier
+disk image, deployed code, stack and logs byte for byte. The NDK
+inspection and freestanding guest checks passed too.
+
+We compared the passing test names in all 71 kernel configurations and
+the xtask suite. The earlier Make run reused cached binaries in 27
+configurations, omitting the two new stack tests there. We rebuilt and
+reran those configurations from clean sources. All 72 test lists then
+matched the fresh Djinn run. Counts included 758 default kernel tests,
+869 with `android_linker_test`, 957 with all features and 584 in xtask.
+
+The Linux regression runs at 96 and 320 MiB still passed for `true`,
+`echo` and `cat`. The normal image excluded the Android test. These
+guest measurements use QEMU. We did not boot the Android image in
+VirtualBox.
+
+All 23 Djinn targets passed. They comprised the 16
+[repository checks](../../AGENTS.md), three Android targets and four
+Linux regressions. The `./djinn check` log contained all 421 expected
+commands in order, followed by the 16 standalone Oculus proofs.
