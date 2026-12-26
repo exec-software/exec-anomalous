@@ -352,8 +352,8 @@ oculus_suites := smoke scene-smoke manager-smoke compositor-smoke input-smoke \
     appearance-smoke session-smoke lattice-smoke arrange-smoke present-smoke \
     stage-smoke pointing-smoke painting-smoke pane-smoke free-smoke move-smoke
 oculus_targets := $(addprefix oculus-,$(oculus_suites))
-.PHONY: $(oculus_targets) oculus-all-smoke oculus-lambda-smoke
-$(oculus_targets) oculus-lambda-smoke:
+.PHONY: $(oculus_targets) oculus-all-smoke oculus-lambda-smoke oculus-lambda-web oculus-lambda-web-smoke
+$(oculus_targets) oculus-lambda-smoke oculus-lambda-web oculus-lambda-web-smoke:
 	$(MAKE) -C oculus $(@:oculus-%=%)
 
 # Lambda is an optional external source checkout. The standalone suite only
