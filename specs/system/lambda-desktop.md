@@ -27,6 +27,39 @@ revision or the user switches back. Keep the active desk identity, session
 generation and document revision with the presented controls. Recheck the
 target and its availability at dispatch.
 
+## From Antimatter to the desktop
+
+Antimatter's Lambda bar supplies the order and the interaction model. The
+native host owns one compact row. The current application supplies its name
+and contextual action. No application can replace the system tools or put
+window management buttons on the Uniscreen.
+
+| Group, from left to right | Behavior |
+| --- | --- |
+| Application and Home | The four loose cards stay in a fixed position as the owner changes. Home lights up when a stage is waiting to be restored. |
+| Undo, Redo and Snap | Edits belong to one desk. Recheck authority when replaying an edit. Snap aligns facing edges during a move. |
+| Split across, Split down, Collapse and Stage | Show the focused card with a neighbor, dismiss the arrangement or display a single card. |
+| Application action and tabs | Show the selected desk's command and the desk strip. Give long titles spare space from shorter labels. |
+| Desktop and Wiring | Name both layers. Keep the same geometry and selection as the person changes how they inspect the desk. |
+| System tools | Keep the folded drawer, Activity, Terminal, Arrangements, Commands, Reactor and Settings within reach. |
+
+A stage is temporary. Home sets it aside and reveals the underlying desk.
+Pressing Home again resolves the original cards by identity, even if other
+cards have moved or an index has been reused. A lone survivor fills the
+stage. With no survivors the desk stays visible. Collapse forgets the held
+arrangement. These changes leave the edit history and permissions intact.
+
+Use short dividers between related groups, thin strokes, and the accent
+color for selection. On a narrow display move overflow actions into
+Commands and give Arrangements the full list of desks. Keep one hit region
+per visible key. Cancel a pending press or drag when the output changes.
+
+The Dimension desk API returns the active tab, strip generation, layer
+and folded drawer flag in one `describe_unibar` result. A host resolves
+the application action locally and checks its authority before dispatch.
+The strip generation tracks tab changes. Inlays, layer changes and output
+resizes also invalidate pending control presses.
+
 ## Drawer placement and system inlays
 
 Settings offers all four edges and an anchor along the chosen edge. Retain
@@ -112,15 +145,18 @@ unattended agent cannot authorize its own outgoing connection or export.
 The [Oculus host targets](../../oculus/README.md) exercise Lambda's Ny
 controller, Matrix geometry and a separate server-backed Antimatter surface
 inside one native HTML control. The interactive Linux preview includes a
-contextual UNIBAR, independent tabs, in-memory Reactor profiles, a movable
-drawer with reduced motion and Activity, Settings and read-only Terminal
-inlays. The web smoke matches a synthetic agent's inspected note to its
+contextual UNIBAR, reversible single and split stages, independent desk
+histories, a movable drawer with reduced motion and Activity, Settings and
+read-only Terminal inlays. The Linux profile restores tab names, the active
+desk, instrument order and geometry, theme, motion and drawer placement.
+Input captures, history, stages, grants and live handles stay in the session.
+Wiring displays the installed instrument identities in place. The reference
+Time and Workspace instruments expose no connectable ports. The web smoke matches a synthetic agent's inspected note to its
 visible editor and verifies its removal. The [workspace launcher](desktop-launcher.md)
 describes the older bounded guest experiment. The fixed
 [Ny vessel](../../docs/adr/0183-qualify-ny-link-admission.md) exercises
 link admission within its own fixture.
 
-These paths do not yet form a production guest shell. Qualify persistent
-profiles, a visual wiring editor, live system application providers, saved
-drawer preferences, shader fallback and authenticated agent actions on the
-same running desktop before claiming that integration.
+Guest integration still needs a native storage provider, a visual wiring
+editor, live system application providers, shader fallback and authenticated
+agent actions on the same running desktop.

@@ -184,8 +184,8 @@ The nested display used provider `f3a00b5` with its matching runtime
 anchor from 75% to 25% in Settings, opened the integrated drawer, named a
 Time profile “3D image generation: Genhenna”, switched to Workspace and
 queried its two cards through Terminal. The session exited normally.
-The preview is ephemeral. No wiring editor, external provider or saved
-workbench was exercised.
+That first preview was ephemeral. No wiring editor, external provider or
+saved workbench was exercised in that session.
 
 ## A note shared by the agent harness and visible editor
 
@@ -203,3 +203,43 @@ on the unique text. Removal restored the original field. Only the private
 smoke dismisses first-run setup and runs these operations. This exercises
 an actor label and existing policy. It establishes no identity credential,
 cross-package wiring, inference or guest browser support.
+
+
+## Elevating the Antimatter bar and reopening desks · 26 December
+
+The starting point was Antimatter's `lambda/ui/Bar.tsx`, its icons and
+the Home behavior in `LambdaShell.tsx`. The UNIBAR keeps the application
+name and Home on the left, followed by Undo, Redo, Snap and the region
+controls. Desk tabs share the row with a contextual action. The two named
+layers and system tools stay on the right. A system tool occupies the
+Uniscreen as an inlay. The nested Linux host has no application window keys.
+
+Dimension `a2695b2` adds `describe_unibar`. The desk contract, including
+the detached tab and invalid-layer cases, passed for Ny and Matrix on both
+host backends. Oculus `a299b60` passed the desktop tests with clean Lambda
+sources at `4371f01` and `64ee88f`. A separate export of Oculus at that
+checkpoint ran all 16 standalone Matrix proofs without local lattice edits.
+
+The stage builds a temporary projection with Lambda's own split and
+placement operations. Home resolves survivors by card ID after a removal.
+The history test walks 50 undo and redo steps, checks that the current
+policy survives replay, and compares magnetic drag previews with the final
+placement. The desk checks include widths from 320 to 1920 pixels, release
+across two copies of a command, and output changes during an active drag.
+The VM and native binaries agreed on these checks and on the layout codec.
+
+A private X11 session presented the single row, used both split directions
+and Home, changed the drawer anchor from 75% to 25%, opened the Reactor,
+named a personal Time profile “3D image generation: Genhenna” and added
+Calendar. Terminal reported two cards on Workspace. After returning to
+the personal tab, exiting and launching again, the same title, Calendar
+geometry, selection and folded drawer were visible. Durable storage uses
+the safe VM. Its tests used separate processes and exercised exclusion,
+unsafe paths, missing files, changed snapshots and torn inactive writes.
+The tested native backend still lacks the binary `text.from_bytes` path
+used by the settings store. The profile never restores a grant.
+
+The separate native HTML control passed the resize and agent-labelled
+note checks again in both modes. The desktop Wiring layer inspects
+instrument identities. Port editing and a shared running guest session
+remain open.
