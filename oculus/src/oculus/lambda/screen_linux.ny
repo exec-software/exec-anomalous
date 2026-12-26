@@ -16,6 +16,7 @@ import lambda.lattice.document
 import lambda.surface.wiring_view
 import oculus.lambda.uniscreen
 import oculus.lambda.profile
+import oculus.lambda.presentation
 import nildisplay
 
 struct screen_event
@@ -215,7 +216,7 @@ fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: Mon
             v.utc_seconds = (second % 86400) as i32
             let (scene, words) = screen_scene(screen, v)
             if primitive_count(scene) == 0 then return "The desktop scene was empty" end if
-            issue = present(output, scene, words)
+            issue = present_desktop(output, scene, words)
             if issue != "" then return issue end if
             if once then
                 println("Oculus presented " + Convert.i32_to_text(primitive_count(scene)) + " primitives")
