@@ -94,3 +94,22 @@ eight-byte aligned. Establish the bounds and ownership of Bionic's
 temporary thread control block within the writable stack. Test restoration
 on dispatch and teardown before letting Bionic resume to `getpid`. The
 later glibc thread-pointer policy assumes a different mapping.
+
+## Regression results
+
+All 23 targets passed for `d907fce`. The six build trees matched across
+1,173 non-Markdown files. The full `make check` log contained all 422
+recipe commands in order, including 802 kernel tests with the Android
+feature, 890 with all features and 576 xtask tests.
+
+The other 15 [repository checks](../../AGENTS.md) passed, including
+normal-image exclusion. The seven additional targets were the three
+Android checks, the Linux application comparison and the Linux loader
+boots for `true`, `echo` and `cat`. The Android linker boots used QEMU
+TCG and an explicit `fw_cfg` file. The VirtualBox script tests ran as
+part of `make check`. No VirtualBox linker boot was attempted.
+
+Two independent builds of the Android image produced the same disk
+bytes, deployed observer, source, plan, initial stack and serial logs.
+The observer ELF files matched after stripping debug information. The
+only report difference was the digest of that unstripped ELF.
