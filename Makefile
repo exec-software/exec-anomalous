@@ -352,7 +352,8 @@ oculus_suites := smoke scene-smoke manager-smoke compositor-smoke input-smoke \
     appearance-smoke session-smoke lattice-smoke arrange-smoke present-smoke \
     stage-smoke pointing-smoke painting-smoke pane-smoke free-smoke move-smoke
 oculus_targets := $(addprefix oculus-,$(oculus_suites))
-oculus_host_targets := oculus-desks-smoke oculus-uniscreen oculus-uniscreen-smoke \
+oculus_host_targets := oculus-layout-smoke oculus-profile-smoke oculus-lambda-stage-smoke \
+    oculus-desks-smoke oculus-history-smoke oculus-uniscreen oculus-uniscreen-smoke \
     oculus-lambda-smoke oculus-lambda-web oculus-lambda-web-smoke
 .PHONY: $(oculus_targets) oculus-all-smoke $(oculus_host_targets)
 $(oculus_targets) $(oculus_host_targets):
