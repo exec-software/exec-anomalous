@@ -267,3 +267,9 @@ lambda-smoke:
 	@cat build/lambda/vm.out
 	@diff -u build/lambda/vm.out build/lambda/native.out
 	@grep -Fxq 'oculus lambda smoke passed' build/lambda/vm.out && ! grep -Fq 'FAILED' build/lambda/vm.out
+
+.PHONY: lambda-web lambda-web-smoke
+lambda-web:
+	./scripts/lambda-web.sh run
+lambda-web-smoke:
+	./scripts/lambda-web.sh smoke

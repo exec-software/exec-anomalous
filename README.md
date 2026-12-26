@@ -61,11 +61,11 @@ Each is a `make` target; `make check` runs the full set.
 Named plainly, because a capability that is declared and unreachable reads
 exactly like one that works:
 
-- **The desktop.** Software-composited windows, input, workspaces, themes and
-  an appearance panel exist as demonstrations inside one workspace vessel —
-  not as general application processes. The production desktop layer is
-  [Lambda](https://github.com/exec-software/exec-antimatter), being brought
-  over separately.
+- **The desktop.** The guest demonstrates windows, input, workspaces and
+  themes in one workspace vessel. On a Linux host, [Oculus](oculus/README.md)
+  exercises Lambda's Ny controller and can open server-backed Antimatter
+  Lambda in a single native WebView. Guest admission and display integration
+  for the full desktop remain open.
 - **Linux applications.** Dynamic startup and general Linux programs are open
   work. What exists is the loader proof above.
 - **The link rites.** `port_declare`, `endpoint_send` and `endpoint_receive`
