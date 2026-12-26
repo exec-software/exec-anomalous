@@ -1,4 +1,4 @@
-//! Independent physical oracle for the original lifetimes and the echo launch.
+//! Independent physical oracle for the pinned Linux program lifetimes.
 //! Path classification and descriptor arithmetic are derived here from the
 //! declared fixture, not from userspace's service implementation or counters.
 
@@ -6,12 +6,14 @@ use super::*;
 use anomalous_veil_protocol::invocation;
 use linux_loader_entry_artifact::program_profile;
 
+mod cat;
 mod close;
 mod echo;
 mod executable_relro;
 mod execute;
 mod heap;
 mod interpreter_relro;
+mod libc_startup;
 mod owned_rw;
 mod process_exit;
 mod registration;
@@ -20,7 +22,7 @@ mod retained_reply;
 mod robust_list;
 mod rseq;
 mod stack_limit;
-mod stack_output;
+mod staged_output;
 mod stdout_stat;
 mod stdout_write;
 mod tid;
@@ -28,9 +30,11 @@ mod tls;
 mod write;
 mod zero;
 
-const boundary_limit: usize = 36;
+const boundary_limit: usize = cat::last_call as usize;
 const stack_scenario: u64 = 21;
-const last_scenario: u64 = 31;
+const echo_last_scenario: u64 = 31;
+const last_scenario: u64 = cat::exit_scenario + 1;
+const cat_first_scenario: u64 = 29;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -268,6 +272,7 @@ fn boundary_invocation(boundary: &structured_record) -> Result<invocation, Strin
 
 struct flow {
     profile: program_profile,
+    generation: u64,
     replies: Vec<structured_record>,
     boundaries: Vec<structured_record>,
     open_sequence: u64,
@@ -275,7 +280,7 @@ struct flow {
     deliveries: Vec<delivery>,
     copy_bytes: u64,
     scoped_misses: usize,
-    stdout: Option<[u8; 10]>,
+    stdout: Option<Vec<u8>>,
 }
 
 struct delivery {
@@ -300,16 +305,28 @@ fn mapping_scenario(scenario: u64) -> bool {
 
 fn mapping_extensions(scenario: u64) -> u64 {
     match scenario {
-        8..=last_scenario => scenario - 7,
+        8..=last_scenario => scenario.min(cat::exit_scenario) - 7,
         _ => 0,
     }
 }
 
 impl flow {
+    // Cat's first lifetime already includes the complete allocator startup.
+    // Scheduler generations count launches, while call numbers count effects.
+    fn scheduler_generation(profile: program_profile, scenario: u64) -> u64 {
+        let first = match profile {
+            program_profile::cat => cat_first_scenario,
+            program_profile::echo => stack_scenario,
+            program_profile::true_program => 0,
+        };
+        scenario - first + 1
+    }
+
     fn pending_after(&self, sequence: u64) -> bool {
         let raw = self.raw_calls();
         let last_call = match self.profile {
             program_profile::true_program => stack_limit::next_sequence,
+            program_profile::cat => cat::last_call,
             program_profile::echo => echo::last_call,
         };
         (sequence + 1..=last_call).contains(&raw) && self.replies.len() as u64 == raw - 1
@@ -346,7 +363,25 @@ pub(super) fn verify_echo(
         file,
         faults,
         program_profile::echo,
-        stack_scenario..last_scenario + 1,
+        stack_scenario..echo_last_scenario + 1,
+    )
+}
+
+pub(super) fn verify_cat(
+    transcript: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+    faults: [u64; 2],
+) -> Result<run_evidence, String> {
+    verify_for(
+        transcript,
+        plan,
+        source,
+        file,
+        faults,
+        program_profile::cat,
+        cat_first_scenario..last_scenario + 1,
     )
 }
 
@@ -381,6 +416,7 @@ fn verify_for(
     let (bytes, count) = match profile {
         program_profile::true_program => (transcript_byte_limit, 1040),
         program_profile::echo => (1088 * 1024, 984),
+        program_profile::cat => (1024 * 1024, 966),
     };
     check(
         transcript.len() <= bytes,
@@ -449,8 +485,13 @@ fn verify_for(
         verify_passed(&passed, &flow, source_attempts, scenario)?;
         // Earlier lifetimes also exercise the write without exiting.
         // Deliver only the final caller's verified capture to the smoke test.
-        if profile == program_profile::echo && scenario == last_scenario {
-            stdout = Some(flow.stdout.ok_or("echo exited without captured output")?);
+        if (profile == program_profile::echo && scenario == echo_last_scenario)
+            || (profile == program_profile::cat && scenario == last_scenario)
+        {
+            stdout = Some(
+                flow.stdout
+                    .ok_or("command exited without captured output")?,
+            );
         }
     }
     check(
@@ -554,25 +595,29 @@ fn verify_mapping_extensions(
                 let retirement = take(process_exit::event)?;
                 process_exit::verify(&retirement, &limits, flow)?;
             }
-            program_profile::echo => {
-                echo::verify_chain(flow, &limits, scenario)?;
+            program_profile::cat | program_profile::echo => {
+                libc_startup::verify_chain(flow, &limits, scenario)?;
                 if scenario >= 23 {
-                    let first = take(echo::clock_event)?;
-                    let earlier = echo::verify_clock(&first, flow, plan, scenario, 27)?;
+                    let first = take(libc_startup::clock_event)?;
+                    let earlier = libc_startup::verify_clock(&first, flow, plan, scenario, 27)?;
                     check(
                         earlier >= *last_elapsed_ns,
-                        "echo boot clock moved backwards across lifetimes",
+                        "boot clock moved backwards across lifetimes",
                     )?;
                     *last_elapsed_ns = earlier;
                     if scenario >= 24 {
-                        let second = take(echo::clock_event)?;
-                        let later = echo::verify_clock(&second, flow, plan, scenario, 28)?;
-                        check(later >= earlier, "echo monotonic clock moved backwards")?;
+                        let second = take(libc_startup::clock_event)?;
+                        let later = libc_startup::verify_clock(&second, flow, plan, scenario, 28)?;
+                        check(later >= earlier, "monotonic clock moved backwards")?;
                         *last_elapsed_ns = later;
                         check(
-                            zero::words::<2>(&second, echo::clock_event, "before_hex")?
-                                == zero::words::<2>(&first, echo::clock_event, "after_hex")?,
-                            "echo repeated clock read lost the preceding stack output",
+                            zero::words::<2>(&second, libc_startup::clock_event, "before_hex")?
+                                == zero::words::<2>(
+                                    &first,
+                                    libc_startup::clock_event,
+                                    "after_hex",
+                                )?,
+                            "repeated clock read lost the preceding stack output",
                         )?;
                     }
                 }
@@ -588,20 +633,47 @@ fn verify_mapping_extensions(
                         scenario,
                     )?;
                     if scenario >= 28 {
-                        let status = take(stdout_stat::event)?;
-                        stdout_stat::verify(&status, &heap, flow, plan, scenario)?;
-                        if scenario >= 29 {
-                            let write = take(stdout_write::event)?;
-                            stdout_write::verify(&write, &status, flow, scenario)?;
-                        }
+                        verify_standard_io(&mut take, &heap, flow, plan, scenario)?;
                     }
                 }
-                if scenario == last_scenario {
+                if (flow.profile == program_profile::echo && scenario == echo_last_scenario)
+                    || (flow.profile == program_profile::cat && scenario >= cat::exit_scenario)
+                {
                     let retirement = take(process_exit::event)?;
                     process_exit::verify(&retirement, &limits, flow)?;
                 }
             }
         }
+    }
+    Ok(())
+}
+
+// Echo writes after its first fstat. Cat reuses the same stack slot for
+// stdin and later writes from its committed read buffer.
+fn verify_standard_io(
+    take: &mut impl FnMut(&'static str) -> Result<structured_record, String>,
+    heap: &structured_record,
+    flow: &flow,
+    plan: &[u64; plan_word_count],
+    scenario: u64,
+) -> Result<(), String> {
+    let status = take(stdout_stat::event)?;
+    stdout_stat::verify(&status, heap, flow, plan, scenario)?;
+    let predecessor = if flow.profile == program_profile::cat {
+        let input = take(cat::input_event)?;
+        cat::verify_stdin(&input, &status, flow, plan, scenario)?;
+        if scenario < 31 {
+            return Ok(());
+        }
+        let read = take(cat::read_event)?;
+        cat::verify_read(&read, heap, flow, plan, scenario)?;
+        read
+    } else {
+        status
+    };
+    if flow.stdout.is_some() {
+        let write = take(stdout_write::event)?;
+        stdout_write::verify(&write, &predecessor, flow, scenario)?;
     }
     Ok(())
 }
@@ -613,7 +685,13 @@ fn verify_ready(
     profile: program_profile,
     scenario: u64,
 ) -> Result<u64, String> {
-    if profile == program_profile::echo {
+    if profile == program_profile::cat {
+        check(
+            plan[5] == 0x7fff_0000_fea0 && plan[12] == 0x4000_3ac0 && plan[15] == 0x4000_b000,
+            "unexpected cat stack, entry or break in retained plan",
+        )?;
+        require_number(record, events[8], "incarnation", scenario + 1)?;
+    } else if profile == program_profile::echo {
         check(
             plan[5] == 0x7fff_0000_fe90 && plan[12] == 0x4000_3010 && plan[15] == 0x4000_a000,
             "unexpected echo stack, entry or break in retained plan",
@@ -732,6 +810,7 @@ fn verify_program_flow(
 ) -> Result<flow, String> {
     let mut flow = flow {
         profile,
+        generation: flow::scheduler_generation(profile, scenario),
         replies: Vec::new(),
         boundaries: Vec::new(),
         open_sequence: 0,
@@ -748,7 +827,8 @@ fn verify_program_flow(
             program_profile::true_program => {
                 scenario == stack_scenario && sequence == stack_limit::next_sequence
             }
-            program_profile::echo => scenario == last_scenario && sequence == echo::last_call,
+            program_profile::echo => scenario == echo_last_scenario && sequence == echo::last_call,
+            program_profile::cat => scenario >= cat::exit_scenario && sequence == cat::last_call,
         };
         require_bool(&boundary, events[9], "linux_exit_observed", exited)?;
         boundary_header(
@@ -766,6 +846,12 @@ fn verify_program_flow(
         )?;
         let number = required_number(&boundary, events[9], "number")?;
         let result = required_number(&boundary, events[9], "result_bits")?;
+        let verify_command = |frame| {
+            libc_startup::verify_invocation(
+                profile, &boundary, frame, sequence, returned, plan[15], scenario,
+            )
+            .map_err(|reason| format!("{profile:?} call {sequence}: {reason}"))
+        };
         let copied;
         if returned {
             check(
@@ -800,8 +886,10 @@ fn verify_program_flow(
                 after[0] == result && before[1..] == after[1..],
                 "file reply changed caller frame outside RAX",
             )?;
-            if profile == program_profile::echo && sequence == stdout_write::sequence {
-                flow.stdout = Some(stdout_write::verify_copy(&reply)?);
+            if (profile == program_profile::echo && sequence == stdout_write::sequence)
+                || (profile == program_profile::cat && sequence == cat::write)
+            {
+                flow.stdout = Some(stdout_write::verify_copy(&reply, profile, scenario)?);
                 copied = Vec::new();
             } else {
                 if scenario >= 12 && sequence >= 16 {
@@ -863,8 +951,8 @@ fn verify_program_flow(
                 || (scenario >= 21 && sequence == stack_limit::sequence)
             {
                 require_number(&boundary, events[9], "result_bits", 0)?;
-            } else if profile == program_profile::echo && sequence > stack_limit::sequence {
-                echo::verify_invocation(&boundary, &before, sequence, true, plan[15])?;
+            } else if profile != program_profile::true_program && sequence > stack_limit::sequence {
+                verify_command(&before)?;
             } else if path_shape(&boundary)? {
                 check(
                     !copied.is_empty(),
@@ -925,8 +1013,8 @@ fn verify_program_flow(
                 before == after,
                 "terminal operation changed its suspended caller frame",
             )?;
-            if profile == program_profile::echo {
-                echo::verify_invocation(&boundary, &before, sequence, false, plan[15])?;
+            if profile != program_profile::true_program {
+                verify_command(&before)?;
             }
             if scenario >= 12 {
                 require_number(&terminal, events[16], "copy_bytes", 0)?;
@@ -1549,16 +1637,9 @@ fn verify_passed(
         + u64::from(scenario >= 18)
         + u64::from(scenario >= 19)
         + u64::from(scenario >= 20)
-        + u64::from(scenario >= stack_scenario)
-        + u64::from(scenario >= 22)
-        + clock_reads
-        + u64::from(scenario >= 25)
-        + u64::from(scenario >= 26)
-        + u64::from(scenario >= 27)
-        + u64::from(scenario >= 28)
-        + u64::from(scenario >= 29)
-        + u64::from(scenario >= 30)
-        + u64::from(scenario >= 31);
+        + scenario
+            .min(cat::exit_scenario)
+            .saturating_sub(stack_scenario - 1);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1631,8 +1712,11 @@ fn verify_passed(
         + 14 * u64::from(scenario >= stack_scenario)
         + 18 * clock_reads
         + 14 * u64::from(scenario >= 28)
-        // The ten successful reads already contribute to flow.copy_bytes.
-        + 2 * u64::from(scenario >= 29);
+        // The successful stdout reads already contribute to copy_bytes.
+        // Cat stages a second status and then the first read into its heap.
+        + 2 * u64::from(flow.stdout.is_some())
+        + 14 * u64::from(flow.profile == program_profile::cat && scenario >= 29)
+        + 14 * u64::from(flow.profile == program_profile::cat && scenario >= 31);
     let numbers = [
         ("raw_calls", raw),
         ("caller_returns", raw - 1),
@@ -2736,6 +2820,7 @@ mod tests {
             .clone();
         let flow = flow {
             profile: program_profile::true_program,
+            generation: 1,
             replies: Vec::new(),
             boundaries: vec![terminal],
             open_sequence: 0,
@@ -3393,6 +3478,7 @@ mod tests {
     }
 
     mod break_tests;
+    mod cat_tests;
     mod clock_tests;
     mod close_tests;
     mod echo_tests;

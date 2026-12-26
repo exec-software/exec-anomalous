@@ -6,10 +6,13 @@ mod file_reply;
 
 pub(super) const feature: &str = "linux_loader_entry_test";
 pub(super) const echo_feature: &str = "linux_loader_echo_test";
+pub(super) const cat_feature: &str = "linux_loader_cat_test";
 
 pub(super) fn profile_for(features: &[&str]) -> program_profile {
     if features.contains(&echo_feature) {
         program_profile::echo
+    } else if features.contains(&cat_feature) {
+        program_profile::cat
     } else {
         program_profile::true_program
     }
@@ -44,7 +47,9 @@ pub(super) const transcript_byte_limit: usize = 1128 * 1024;
 
 // Selectors also receive raw feature lists before Cargo dependencies expand.
 pub(super) fn requested(features: &[&str]) -> bool {
-    features.contains(&feature) || features.contains(&echo_feature)
+    features.contains(&feature)
+        || features.contains(&echo_feature)
+        || features.contains(&cat_feature)
 }
 
 pub(super) fn selected(features: &[&str]) -> bool {
@@ -78,6 +83,7 @@ pub(super) fn build(profile: program_profile) -> Result<built_image, String> {
     let selected_feature = match profile {
         program_profile::true_program => feature,
         program_profile::echo => echo_feature,
+        program_profile::cat => cat_feature,
     };
     let image = build_image_with_context(&[selected_feature], None)?;
     println!(
@@ -169,16 +175,25 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
         program_profile::true_program => println!(
             "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
         ),
-        program_profile::echo => {
-            let captured = evidence[0].stdout.ok_or("96 MiB echo output missing")?;
-            if evidence[1].stdout != Some(captured) {
-                return Err("96/320 MiB echo output differs".into());
+        program_profile::cat | program_profile::echo => {
+            let captured = evidence[0]
+                .stdout
+                .as_deref()
+                .ok_or("96 MiB command output missing")?;
+            if evidence[1].stdout.as_deref() != Some(captured) {
+                return Err("96/320 MiB command output differs".into());
             }
-            std::io::Write::write_all(&mut std::io::stdout().lock(), &captured)
-                .map_err(|error| format!("could not display verified echo output: {error}"))?;
-            println!(
-                "Verified ten stdout bytes at 96/320 MiB. Echo closed descriptors 1 and 2 and retired through exit_group(0) at call 36."
-            );
+            std::io::Write::write_all(&mut std::io::stdout().lock(), captured)
+                .map_err(|error| format!("could not display verified command output: {error}"))?;
+            if profile == program_profile::cat {
+                println!(
+                    "Verified cat copied binary and text input at 96/320 MiB and exited successfully."
+                );
+            } else {
+                println!(
+                    "Verified ten stdout bytes at 96/320 MiB. Echo closed descriptors 1 and 2 and retired through exit_group(0) at call 36."
+                );
+            }
         }
     }
     Ok(())
@@ -200,9 +215,9 @@ pub(super) fn verify_transcript(transcript: &str, profile: program_profile) -> R
     .map(|_| ())
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct run_evidence {
-    stdout: Option<[u8; 10]>,
+    stdout: Option<Vec<u8>>,
     total_frames: u64,
     free_frames: u64,
     unavailable_frames: u64,
@@ -219,6 +234,7 @@ fn verify_records(
     let verifier = match profile {
         program_profile::true_program => file_reply::verify,
         program_profile::echo => file_reply::verify_echo,
+        program_profile::cat => file_reply::verify_cat,
     };
     verifier(transcript, plan, source, file_source, file_faults)
 }

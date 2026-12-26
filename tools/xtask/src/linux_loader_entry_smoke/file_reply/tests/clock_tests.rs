@@ -73,7 +73,7 @@ fn append_clock(rows: &mut Vec<structured_record>, scenario: u64) {
     }
     lane.splice(at..at + 2, end);
     let mut proof = lane[position(&lane, scenario, stack_limit::event, None)].clone();
-    string(&mut proof, "event", echo::clock_event);
+    string(&mut proof, "event", libc_startup::clock_event);
     for (key, value) in [
         ("sequence", seq),
         ("next_sequence", seq + 1),
@@ -123,7 +123,7 @@ fn echo_clock_requires_exact_pit_conversion_and_staged_timespec() {
     };
     assert_eq!(rows.len(), 243);
     verify(&rows).unwrap();
-    let i = position(&rows, 23, echo::clock_event, None);
+    let i = position(&rows, 23, libc_startup::clock_event, None);
     for (tick, ns) in [
         (0, 0),
         (1, 10_000_150),
@@ -164,9 +164,9 @@ fn echo_requires_two_fresh_clock_replies_and_a_held_break_query() {
     assert_eq!(rows.len(), 327);
     verify(&rows).unwrap(); // Equal samples are valid on a coarse clock.
     assert!(verify(&rows[..243]).is_err());
-    let previous = position(&rows, 23, echo::clock_event, Some(27));
-    let first = position(&rows, 24, echo::clock_event, Some(27));
-    let second = position(&rows, 24, echo::clock_event, Some(28));
+    let previous = position(&rows, 23, libc_startup::clock_event, Some(27));
+    let first = position(&rows, 24, libc_startup::clock_event, Some(27));
+    let second = position(&rows, 24, libc_startup::clock_event, Some(28));
     sample(&mut rows[second], 12_346, 123_461_862_482);
     verify(&rows).unwrap();
     let mut bad = rows.clone();

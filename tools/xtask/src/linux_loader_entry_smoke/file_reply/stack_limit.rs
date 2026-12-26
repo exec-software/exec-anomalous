@@ -9,7 +9,7 @@ pub(super) const sequence: u64 = interpreter_relro::next_sequence;
 pub(super) const next_sequence: u64 = sequence + 1;
 pub(super) fn output_address(profile: program_profile) -> u64 {
     match profile {
-        program_profile::true_program => 0x7fff_0000_faa0,
+        program_profile::true_program | program_profile::cat => 0x7fff_0000_faa0,
         program_profile::echo => 0x7fff_0000_fa90,
     }
 }
@@ -22,10 +22,11 @@ pub(super) fn verify(
     scenario: u64,
 ) -> Result<(), String> {
     let address = output_address(flow.profile);
-    let request = stack_output::journal {
+    let request = staged_output::journal {
         name: event,
         seq: sequence,
         address,
+        target: staged_output::target::stack { rsp_offset: 8 },
         length: 16,
         additional: &[],
     }
@@ -34,7 +35,7 @@ pub(super) fn verify(
         request.number() == 302 && request.arguments()[..4] == [0, 3, 0, address],
         "stack-limit staging packet differs from the captured prlimit64 query",
     )?;
-    let expected = [stack_output::stack_bytes; 2];
+    let expected = [staged_output::stack_bytes; 2];
     check(
         words::<2>(record, event, "stage_bytes_hex")? == expected
             && words::<2>(record, event, "after_hex")? == expected,

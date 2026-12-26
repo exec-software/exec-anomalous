@@ -13,13 +13,14 @@ pub(super) const interpreter_bias: u64 = 0x6000_0000;
 pub(super) const mapped_page_total: u64 = program_profile::true_program.page_total();
 pub(super) const stack_start: u64 = 0x7fff_0000_0000;
 pub(super) const stack_end: u64 = stack_start + 65536;
-// Both coreutils 9.4-3ubuntu6.3 inputs match the Ubuntu package manifest.
+// All three coreutils 9.4-3ubuntu6.3 inputs match the Ubuntu package manifest.
 // The interpreter and libc remain at the reviewed 2.39-0ubuntu8.9 versions.
 // A configured path selects a retained copy, never a different guest profile.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum program_profile {
     true_program,
     echo,
+    cat,
 }
 
 struct program_facts {
@@ -53,6 +54,15 @@ impl program_profile {
                 entry: 0x4000_3010,
                 pages: 10,
             },
+            Self::cat => program_facts {
+                path_variable: "ANOMALOUS_LINUX_LOADER_CAT",
+                argv: &["/usr/bin/cat"],
+                filename: "cat.elf",
+                hash: "0d5c6788b9e87eb2f6672ae7dd1fb1fc9e4d13b930d988f28e4c040ff5b79c19",
+                veil_feature: "loader-cat",
+                entry: 0x4000_3ac0,
+                pages: 11,
+            },
         }
     }
 
@@ -68,6 +78,7 @@ impl program_profile {
         match self {
             Self::true_program => "linux-loader-entry",
             Self::echo => "linux-loader-echo",
+            Self::cat => "linux-loader-cat",
         }
     }
 }
@@ -931,36 +942,34 @@ mod tests {
 
     #[test]
     fn program_profiles_cannot_substitute_each_others_images_or_plans() {
-        use program_profile::{echo, true_program};
-        let first = true_program.facts();
-        let second = echo.facts();
-        assert_ne!(true_program.directory(), echo.directory());
-        assert_ne!(first.filename, second.filename);
-        assert_ne!(first.path_variable, second.path_variable);
-        assert_ne!(first.veil_feature, second.veil_feature);
-        for (profile, other) in [(true_program, echo), (echo, true_program)] {
-            let digest = profile.facts().hash;
-            assert!(profile.accepts_hashes(digest, interpreter_hash));
-            assert!(!other.accepts_hashes(digest, interpreter_hash));
-            assert!(!profile.accepts_hashes(digest, file_source_hash));
-            assert!(!profile.accepts_hashes(interpreter_hash, digest));
-        }
+        use program_profile::{cat, echo, true_program};
+        let profiles = [true_program, echo, cat];
+        for (profile, pages) in profiles.into_iter().zip([81, 84, 85]) {
+            let facts = profile.facts();
+            assert!(profile.accepts_hashes(facts.hash, interpreter_hash));
+            assert!(!profile.accepts_hashes(facts.hash, file_source_hash));
+            assert!(!profile.accepts_hashes(interpreter_hash, facts.hash));
+            assert_eq!(profile.page_total(), pages);
 
-        let (mut plan, source) = fixture();
-        assert_eq!(true_program.page_total(), 81);
-        assert_eq!(echo.page_total(), 84);
-        validate_plan(&plan, &source, true_program).unwrap();
-        assert!(validate_plan(&plan, &source, echo).is_err());
-        // Increase the roomy synthetic RX region by three pages.
-        plan[16 + 5 * 3 + 1] += 3;
-        validate_plan(&plan, &source, echo).unwrap();
-        assert!(validate_plan(&plan, &source, true_program).is_err());
+            let (mut plan, source) = fixture();
+            // Adjust the roomy synthetic RX region to the expected page count.
+            plan[16 + 5 * 3 + 1] += pages - mapped_page_total;
+            validate_plan(&plan, &source, profile).unwrap();
+            for other in profiles.into_iter().filter(|other| *other != profile) {
+                assert_ne!(profile.directory(), other.directory());
+                assert_ne!(facts.filename, other.facts().filename);
+                assert_ne!(facts.path_variable, other.facts().path_variable);
+                assert_ne!(facts.veil_feature, other.facts().veil_feature);
+                assert!(!other.accepts_hashes(facts.hash, interpreter_hash));
+                assert!(validate_plan(&plan, &source, other).is_err());
+            }
+        }
     }
 
     #[test]
     fn startup_arguments_and_entry_are_specific_to_the_pinned_program() {
-        use program_profile::{echo, true_program};
-        let cases: [(_, u64, u64, &[&[u8]]); 2] = [
+        use program_profile::{cat, echo, true_program};
+        let cases: [(_, u64, u64, &[&[u8]]); 3] = [
             (
                 true_program,
                 0x4000_19f0,
@@ -973,6 +982,7 @@ mod tests {
                 0x7fff_0000_fe90,
                 &[b"/usr/bin/echo", b"Anomalous"],
             ),
+            (cat, 0x4000_3ac0, 0x7fff_0000_fea0, &[b"/usr/bin/cat"]),
         ];
         for (profile, entry, rsp, expected) in cases {
             let facts = profile.facts();

@@ -219,7 +219,7 @@ pub(super) fn extend_echo(
         if matches!(
             name.as_str(),
             stack_limit::event
-                | echo::clock_event
+                | libc_startup::clock_event
                 | heap::event
                 | stdout_stat::event
                 | stdout_write::event
