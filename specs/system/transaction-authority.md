@@ -252,8 +252,11 @@ before it says whether the call is well formed and whether the right was conferr
 whether it should happen now. Asking it last also means a verdict reaching the ledger is always
 about a call that was otherwise ready to proceed.
 
-Every grant that exists today is the host's, which is attended by definition, so nothing that was
-qualified before this link existed is refused by it.
+Existing host grants are attended by definition. The
+[Ny vessel test](../../docs/adr/0183-qualify-ny-link-admission.md) also issues
+two agent grants with identical rights and consequence classes. The supervisor
+sets attendance before entry. The unattended send is refused before the
+kernel copies the send body or enqueues a value.
 
 ### The ledger
 
@@ -288,20 +291,21 @@ unattended actor may not do what noticing cannot undo.
 
 ### What is bounded rather than absent
 
-**Admission is not modelled.** The exposure is keyed to a circle, and binding a circle to a
-*program image* is admission's job. `anomalous-program-manifest` already recomputes every semantic
-claim from an immutable edition slice, which is where an image's *proposed* exposure would be
-checked against what it is *admitted* as — that join does not exist yet. So the kernel enforces
-what a program was admitted as, and what admits it is still outside this.
+**Admission is fixed in the Ny test image.** The supervisor binds one inspected
+image to a fresh task, address space, circle and exposure. It provisions the
+endpoint identities and the only destination sigil. General admission still
+needs to tie a verified package edition and principal to an authorized exposure.
+A recomputed `anomalous-program-manifest` describes the candidate edition.
+It cannot authorize itself.
 
-**Attendance is asserted, not observed.** An unattended agent can claim to be attended. Making it
-observable means tying it to something the kernel can see — a live presentation surface, an input
-device with a person at it — and that is a separate decision.
+**Attendance is a supervisor input.** The guest cannot supply it in any
+link request. The test chooses a boolean before launch. Determining attendance
+from authenticated user interaction and responding to its loss remain open.
 
-**The unauthorized `send` still exists** and carries `label::void()`. A value that never went
-through a port carries no classification, so the fourth link permits every use of it. That is the
-correct answer for an unlabelled value and the wrong system to leave reachable; the authorized path
-is the one that should be the only path.
+**The guest has only the bonded path.** Link sends use `send_authorized`
+and receives use `receive_authorized_with`. Raw queue operations are private
+to the IPC implementation. This proof covers the Ny test channel and does
+not specify how a label is carried across other transports.
 
 **Purposes are opaque numbers.** The kernel compares them; it does not know that 7 means training
 and 5 means support. Naming them is a layer above, and a layer that gets the naming wrong produces

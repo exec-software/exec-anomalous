@@ -10,12 +10,12 @@
 //! third write. The kernel checks the reply against exact bytes. The oracle
 //! checks its byte count, language attribution and place in the rite sequence.
 //!
-//! And it fails. The same image is entered twice: once to do its work, once to
-//! exhaust the region on purpose, because one run cannot be both and the first
-//! run's evidence must not be given up to see the second. The failing run is
-//! what shows that a Ny failure arrives as a rite at all -- without the
-//! binding's own `__ny_host_fail` the vessel would spin in user mode with
-//! nothing submitted, and only a timeout would notice.
+//! The same image also reports deliberate region exhaustion, draws a patch,
+//! and exercises the permission checks on a single bonded message. A denied
+//! receive must preserve the queue head until a permitted purpose consumes it.
+//! With the same rights but no attendance, the send must leave the queue empty.
+//! Keep these checks in the existing Rust xtask so both live QEMU output and
+//! retained transcripts are interpreted by the same verifier.
 use super::*;
 
 pub(super) const feature: &str = "ny_vessel_test";
@@ -52,8 +52,15 @@ const expected_fill_width: u64 = 16;
 const expected_fill_height: u64 = 3;
 const expected_fill_bytes: u64 = expected_fill_width * expected_fill_height * 3;
 const expected_drawing_exit_code: u64 = 44;
+const expected_linking_exit_code: u64 = 43;
+const expected_unattended_exit_code: u64 = 22;
 
-const expected_events: [&str; 27] = [
+// These are the exact grants for this fixture, independent of the kernel's
+// construction of each channel. Adding rights must change both sides explicitly.
+const speaking_grant: u64 = 45;
+const linking_grant: u64 = 1796;
+
+const expected_events: [&str; 41] = [
     "boot.kernel.enter",
     "kernel.fault_path.ready",
     "boot.omen.accepted",
@@ -81,11 +88,25 @@ const expected_events: [&str; 27] = [
     "kernel.ny_vessel.failure.reported",
     "kernel.ny_vessel.exited",
     "kernel.ny_vessel.released",
-    // The drawing run, which is the one that reaches the display rite. Last of
-    // the three, so a failure in it cannot be something an earlier run left
-    // behind.
+    // The drawing run.
     "kernel.ny_vessel.task.entered",
     "kernel.ny_vessel.drew",
+    "kernel.ny_vessel.exited",
+    "kernel.ny_vessel.released",
+    // The linking run, including the two refusals observed by Ny.
+    "kernel.ny_vessel.task.entered",
+    "kernel.ny_vessel.link",
+    "kernel.ny_vessel.link",
+    "kernel.ny_vessel.link",
+    "kernel.ny_vessel.link",
+    "kernel.ny_vessel.link",
+    "kernel.ny_vessel.exited",
+    "kernel.ny_vessel.released",
+    // The same program under an unattended grant stops after its refused send.
+    "kernel.ny_vessel.task.entered",
+    "kernel.ny_vessel.link",
+    "kernel.ny_vessel.link",
+    "kernel.ny_vessel.link",
     "kernel.ny_vessel.exited",
     "kernel.ny_vessel.released",
     "kernel.ny_vessel.passed",
@@ -161,32 +182,16 @@ pub(super) fn smoke() -> Result<(), String> {
          asked the kernel to paint: a {expected_fill_width} by {expected_fill_height} \
          rectangle filled with one colour, {expected_fill_bytes} bytes of RGB8 through \
          the display rite, every pixel checked as it arrived, and a rectangle with no \
-         area refused as a value Ny could test rather than a trap"
+         area refused as a value Ny could test. The linking run rejected a port \
+         missing its required label, sent a bonded message and preserved it across \
+         a denied receive until purpose 7 consumed its five bytes. With the same rights \
+         and no attendance the send was denied and the queue stayed empty."
     );
     Ok(())
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
     verify_records(transcript)
-}
-
-/// The shared helpers cover strings and numbers; a flag this fixture states
-/// must be exactly true, and must be a boolean rather than the string "true".
-fn require_boolean(
-    record: &structured_record,
-    event: &str,
-    field: &str,
-    expected: bool,
-) -> Result<(), String> {
-    match record.get(field) {
-        Some(json_scalar::boolean(value)) if *value == expected => Ok(()),
-        Some(json_scalar::boolean(value)) => Err(format!(
-            "event `{event}` field `{field}` is {value}, expected {expected}"
-        )),
-        _ => Err(format!(
-            "event `{event}` has missing or non-boolean field `{field}`"
-        )),
-    }
 }
 
 fn verify_records(transcript: &str) -> Result<(), String> {
@@ -210,26 +215,35 @@ fn verify_records(transcript: &str) -> Result<(), String> {
             .ok_or("extra Ny vessel lifecycle record")?;
         require_string(&record, event, "event", event)?;
         require_number(&record, event, "schema", 1)?;
+        require_string(&record, event, "level", "info")?;
         records.push(record);
     }
     if records.len() != expected_events.len() {
         return Err("missing Ny vessel lifecycle records".into());
     }
 
-    // Readiness states the grant and the inspected image, so a transcript
-    // cannot be satisfied by a different payload than the one built.
+    validate_control_boot_records(&records[..7])?;
+    let initial_frames = required_number(&records[4], expected_events[4], "free_frames")?;
+
+    // The ready record describes the first channel and the image geometry.
     let ready = &records[7];
+    require_control_header(
+        ready,
+        expected_events[7],
+        &[
+            "arch",
+            "vector",
+            "grant",
+            "image_bytes",
+            "entry",
+            "region_pages",
+            "operations",
+        ],
+    )?;
     require_string(ready, expected_events[7], "arch", "x86_64")?;
     require_number(ready, expected_events[7], "vector", 243)?;
-    // The shell minimum plus the semantic-session read, the yield, and the
-    // display update the drawing run needs: 0b111111. No wider than the
-    // operations the vessel actually issues.
-    //
-    // This number moving is the guard working. Adding the display right widens
-    // what the vessel may do, and widening it should be a line somebody wrote
-    // rather than a consequence of adding a stub -- a vessel whose authority
-    // grows quietly is one nobody is measuring.
-    require_number(ready, expected_events[7], "grant", 63)?;
+    require_number(ready, expected_events[7], "grant", speaking_grant)?;
+    require_number(ready, expected_events[7], "region_pages", 1)?;
     require_number(ready, expected_events[7], "operations", 3)?;
     require_number(ready, expected_events[7], "entry", 0x0000_6000_0000_1000)?;
     let image_bytes = required_number(ready, expected_events[7], "image_bytes")?;
@@ -239,20 +253,38 @@ fn verify_records(transcript: &str) -> Result<(), String> {
         return Err("Ny vessel image must fit its code extent".into());
     }
 
-    // Each run states the mapped profile: the RX code extent, the writable
-    // extent, the stack, and absent guards on every side. Three mappings for
-    // both runs: the second code page costs none, because the pair is mapped
-    // as one extent.
-    for (index, run) in [(8usize, "speaking"), (18usize, "failing")] {
+    // Each run receives a separate grant for its own mapped image.
+    for (index, run, grant) in [
+        (8, "speaking", speaking_grant),
+        (18, "failing", 5),
+        (22, "drawing", 20),
+        (26, "linking", linking_grant),
+        (34, "unattended", linking_grant),
+    ] {
         let entered = &records[index];
         let event = expected_events[index];
+        require_control_header(
+            entered,
+            event,
+            &[
+                "origin",
+                "run",
+                "grant",
+                "mappings",
+                "code_permissions",
+                "writable_permissions",
+                "stack_permissions",
+                "guards_absent",
+            ],
+        )?;
+        require_number(entered, event, "grant", grant)?;
         require_string(entered, event, "origin", "user")?;
         require_string(entered, event, "run", run)?;
         require_number(entered, event, "mappings", 3)?;
         require_string(entered, event, "code_permissions", "user_rx")?;
         require_string(entered, event, "writable_permissions", "user_rw_nx")?;
         require_string(entered, event, "stack_permissions", "user_rw_nx")?;
-        require_boolean(entered, event, "guards_absent", true)?;
+        require_bool(entered, event, "guards_absent", true)?;
     }
 
     // Three committed console writes, all issued from inside Ny. The first
@@ -267,19 +299,45 @@ fn verify_records(transcript: &str) -> Result<(), String> {
     ] {
         let console = &records[index];
         let event = expected_events[index];
+        require_control_header(
+            console,
+            event,
+            &[
+                "sequence",
+                "status",
+                "bytes",
+                "composed_by",
+                "issued_by",
+                "from_region",
+                "carries_delivery",
+            ],
+        )?;
         require_number(console, event, "sequence", sequence)?;
         require_string(console, event, "status", "ok")?;
         require_number(console, event, "bytes", bytes)?;
         require_string(console, event, "composed_by", composed_by)?;
         require_string(console, event, "issued_by", "ny")?;
-        require_boolean(console, event, "from_region", from_region)?;
-        require_boolean(console, event, "carries_delivery", carries_delivery)?;
+        require_bool(console, event, "from_region", from_region)?;
+        require_bool(console, event, "carries_delivery", carries_delivery)?;
     }
 
     // The delivery Ny asked for. `waited` must be false: the vessel's request
     // asks to wait, and this fixture answers immediately, so a transcript
     // claiming a wait would be claiming a path nothing here exercises.
     let delivered = &records[11];
+    require_control_header(
+        delivered,
+        expected_events[11],
+        &[
+            "sequence",
+            "status",
+            "bytes",
+            "origin",
+            "delivery_sequence",
+            "waited",
+            "read_by",
+        ],
+    )?;
     require_number(delivered, expected_events[11], "sequence", 3)?;
     require_string(delivered, expected_events[11], "status", "ok")?;
     require_number(
@@ -290,64 +348,73 @@ fn verify_records(transcript: &str) -> Result<(), String> {
     )?;
     require_string(delivered, expected_events[11], "origin", "human_text")?;
     require_number(delivered, expected_events[11], "delivery_sequence", 1)?;
-    require_boolean(delivered, expected_events[11], "waited", false)?;
+    require_bool(delivered, expected_events[11], "waited", false)?;
     require_string(delivered, expected_events[11], "read_by", "ny")?;
 
-    // The yield. What the vessel cannot observe is the point: its address
-    // space was left and resumed while this rite was answered, and the third
-    // write below is composed from a pointer it was holding beforehand. No
-    // peer ran -- the transcript says so rather than letting a reader assume
-    // a scheduler handed the processor to something else.
+    // The vessel's address space was left and resumed across the yield.
     let yielded = &records[12];
+    require_control_header(
+        yielded,
+        expected_events[12],
+        &[
+            "sequence",
+            "status",
+            "address_space_round_trips",
+            "resumed_in_ny",
+            "peer_ran",
+            "scheduler_preempted",
+        ],
+    )?;
     require_number(yielded, expected_events[12], "sequence", 4)?;
     require_string(yielded, expected_events[12], "status", "ok")?;
     require_number(yielded, expected_events[12], "address_space_round_trips", 1)?;
-    require_boolean(yielded, expected_events[12], "resumed_in_ny", true)?;
+    require_bool(yielded, expected_events[12], "resumed_in_ny", true)?;
     // A second task did get the processor. It was not the scheduler that gave
     // it: this fixture entered the peer directly while the vessel was parked,
     // so `scheduler_preempted` is required to be false and no reader can take
     // this for evidence of scheduler-driven preemption.
-    require_boolean(yielded, expected_events[12], "peer_ran", true)?;
-    require_boolean(yielded, expected_events[12], "scheduler_preempted", false)?;
+    require_bool(yielded, expected_events[12], "peer_ran", true)?;
+    require_bool(yielded, expected_events[12], "scheduler_preempted", false)?;
 
-    // The working run's exit carries what Ny returned, through the vessel's
-    // own cell.
-    let exited = &records[14];
-    require_number(exited, expected_events[14], "sequence", 6)?;
-    require_string(exited, expected_events[14], "status", "ok")?;
-    require_string(exited, expected_events[14], "run", "speaking")?;
-    require_number(exited, expected_events[14], "code", expected_exit_code)?;
-    require_boolean(exited, expected_events[14], "returned_from_ny", true)?;
-
-    // The failing run. Ny exhausted the region deliberately, the runtime's
-    // failure hook reached the binding, and the binding spoke the message and
-    // exited -- rather than the vessel spinning with nothing submitted, which
-    // is what the shipped weak hook would have left it doing.
     // The second task's one write. `entered_ny` is false: this task never
     // went through `__ny_entry` at all, which is what makes it a peer rather
     // than a second vessel.
     let peer = &records[15];
+    require_control_header(
+        peer,
+        expected_events[15],
+        &[
+            "sequence",
+            "status",
+            "bytes",
+            "composed_by",
+            "issued_by",
+            "from_region",
+            "entered_ny",
+        ],
+    )?;
     require_number(peer, expected_events[15], "sequence", 1)?;
     require_string(peer, expected_events[15], "status", "ok")?;
     require_number(peer, expected_events[15], "bytes", expected_peer_bytes)?;
     require_string(peer, expected_events[15], "composed_by", "image")?;
     require_string(peer, expected_events[15], "issued_by", "binding")?;
-    require_boolean(peer, expected_events[15], "from_region", false)?;
-    require_boolean(peer, expected_events[15], "entered_ny", false)?;
-
-    let peer_exit = &records[16];
-    require_number(peer_exit, expected_events[16], "sequence", 2)?;
-    require_string(peer_exit, expected_events[16], "status", "ok")?;
-    require_string(peer_exit, expected_events[16], "run", "peering")?;
-    require_number(
-        peer_exit,
-        expected_events[16],
-        "code",
-        expected_peer_exit_code,
-    )?;
-    require_boolean(peer_exit, expected_events[16], "returned_from_ny", false)?;
+    require_bool(peer, expected_events[15], "from_region", false)?;
+    require_bool(peer, expected_events[15], "entered_ny", false)?;
 
     let reported = &records[19];
+    require_control_header(
+        reported,
+        expected_events[19],
+        &[
+            "sequence",
+            "status",
+            "bytes",
+            "composed_by",
+            "issued_by",
+            "from_region",
+            "names_the_cause",
+        ],
+    )?;
     require_number(reported, expected_events[19], "sequence", 1)?;
     require_string(reported, expected_events[19], "status", "ok")?;
     require_number(
@@ -358,36 +425,125 @@ fn verify_records(transcript: &str) -> Result<(), String> {
     )?;
     require_string(reported, expected_events[19], "composed_by", "runtime")?;
     require_string(reported, expected_events[19], "issued_by", "binding")?;
-    require_boolean(reported, expected_events[19], "from_region", false)?;
-    require_boolean(reported, expected_events[19], "names_the_cause", true)?;
+    require_bool(reported, expected_events[19], "from_region", false)?;
+    require_bool(reported, expected_events[19], "names_the_cause", true)?;
 
-    // Ny never returned on this run, and the transcript says so: the code is
-    // the binding's, not a value Ny chose.
-    let failed_exit = &records[20];
-    require_number(failed_exit, expected_events[20], "sequence", 2)?;
-    require_string(failed_exit, expected_events[20], "status", "ok")?;
-    require_string(failed_exit, expected_events[20], "run", "failing")?;
-    require_number(
-        failed_exit,
-        expected_events[20],
-        "code",
-        expected_failure_exit_code,
+    let drew = &records[23];
+    let event = expected_events[23];
+    require_control_header(
+        drew,
+        event,
+        &[
+            "sequence",
+            "status",
+            "x",
+            "y",
+            "width",
+            "height",
+            "pixel_bytes",
+            "every_pixel_matched",
+            "issued_by",
+        ],
     )?;
-    require_boolean(failed_exit, expected_events[20], "returned_from_ny", false)?;
+    require_number(drew, event, "sequence", 1)?;
+    require_string(drew, event, "status", "ok")?;
+    require_string(drew, event, "issued_by", "ny")?;
+    require_number(drew, event, "x", 4)?;
+    require_number(drew, event, "y", 7)?;
+    require_number(drew, event, "width", expected_fill_width)?;
+    require_number(drew, event, "height", expected_fill_height)?;
+    require_number(drew, event, "pixel_bytes", expected_fill_bytes)?;
+    require_bool(drew, event, "every_pixel_matched", true)?;
 
-    // Release accounting, after each run: every frame returned, nothing of the
-    // vessel left. The failing run is held to the same standard as the
-    // working one -- a vessel that failed inside Ny still owes its frames
-    // back, and the region it exhausted still has to be wiped.
-    for index in [17usize, 21usize] {
+    // Depth is measured after each call. A denied receive returns no bytes
+    // and leaves the queued message available for the permitted retry.
+    for (index, sequence, operation, status, depth, bytes, purpose) in [
+        (27, 1, "port_declare", "denied", 0, 0, 0),
+        (28, 2, "port_declare", "ok", 0, 24, 0),
+        (29, 3, "endpoint_send", "ok", 1, 0, 0),
+        (30, 4, "endpoint_receive", "denied", 1, 0, 99),
+        (31, 5, "endpoint_receive", "ok", 0, 5, 7),
+        (35, 1, "port_declare", "denied", 0, 0, 0),
+        (36, 2, "port_declare", "ok", 0, 24, 0),
+        (37, 3, "endpoint_send", "denied", 0, 0, 0),
+    ] {
+        let record = &records[index];
+        let event = expected_events[index];
+        require_control_header(
+            record,
+            event,
+            &[
+                "sequence",
+                "operation",
+                "status",
+                "run",
+                "attended",
+                "depth",
+                "bytes",
+                "purpose",
+                "grant",
+            ],
+        )?;
+        let (run, attended) = if index < 35 {
+            ("linking", true)
+        } else {
+            ("unattended", false)
+        };
+        require_string(record, event, "run", run)?;
+        require_bool(record, event, "attended", attended)?;
+        require_number(record, event, "sequence", sequence)?;
+        require_string(record, event, "operation", operation)?;
+        require_string(record, event, "status", status)?;
+        require_number(record, event, "depth", depth)?;
+        require_number(record, event, "bytes", bytes)?;
+        require_number(record, event, "purpose", purpose)?;
+        require_number(record, event, "grant", linking_grant)?;
+    }
+
+    for (index, run, sequence, code, returned) in [
+        (14, "speaking", 6, expected_exit_code, true),
+        (16, "peering", 2, expected_peer_exit_code, false),
+        (20, "failing", 2, expected_failure_exit_code, false),
+        (24, "drawing", 2, expected_drawing_exit_code, true),
+        (32, "linking", 6, expected_linking_exit_code, true),
+        (38, "unattended", 4, expected_unattended_exit_code, true),
+    ] {
+        let exited = &records[index];
+        let event = expected_events[index];
+        require_control_header(
+            exited,
+            event,
+            &["sequence", "status", "run", "code", "returned_from_ny"],
+        )?;
+        require_number(exited, event, "sequence", sequence)?;
+        require_string(exited, event, "status", "ok")?;
+        require_string(exited, event, "run", run)?;
+        require_number(exited, event, "code", code)?;
+        require_bool(exited, event, "returned_from_ny", returned)?;
+    }
+
+    // A run must return to the original boot accounting, even on failure.
+    for index in [17, 21, 25, 33, 39] {
         let released = &records[index];
         let event = expected_events[index];
-        let free = required_number(released, event, "free_frames")?;
-        let initial = required_number(released, event, "initial_free_frames")?;
-        if free != initial {
-            return Err(format!(
-                "Ny vessel did not restore its frames after {event}: {free} of {initial}"
-            ));
+        require_control_header(
+            released,
+            event,
+            &[
+                "free_frames",
+                "initial_free_frames",
+                "data_owned_frames",
+                "table_owned_frames",
+                "active_circles",
+                "active_tasks",
+                "active_mappings",
+                "channel_retired",
+                "region_wiped",
+                "transition_stack_wiped",
+            ],
+        )?;
+        for field in ["free_frames", "initial_free_frames"] {
+            require_number(released, event, field, initial_frames)?;
         }
         for field in [
             "data_owned_frames",
@@ -399,38 +555,195 @@ fn verify_records(transcript: &str) -> Result<(), String> {
             require_number(released, event, field, 0)?;
         }
         for field in ["channel_retired", "region_wiped", "transition_stack_wiped"] {
-            require_boolean(released, event, field, true)?;
+            require_bool(released, event, field, true)?;
         }
     }
 
-    // The drawing run's own exit, checked like the others: 44 is the value Ny
-    // returns only after its fill drew the expected byte count and its
-    // impossible rectangle came back refused.
-    let drew = &records[23];
-    require_number(
-        drew,
-        expected_events[23],
-        "pixel_bytes",
-        expected_fill_bytes,
+    let passed = &records[40];
+    let event = expected_events[40];
+    require_control_header(
+        passed,
+        event,
+        &[
+            "runs",
+            "peer_tasks",
+            "calls",
+            "commits",
+            "denials",
+            "console_writes",
+            "deliveries",
+            "link_deliveries",
+            "yields",
+            "ny_failures",
+            "patches",
+            "issued_by",
+            "terminal",
+        ],
     )?;
-    require_boolean(drew, expected_events[23], "every_pixel_matched", true)?;
-    let drawing_exit = &records[24];
-    require_number(
-        drawing_exit,
-        expected_events[24],
-        "code",
-        expected_drawing_exit_code,
-    )?;
-    let passed = &records[26];
-    require_number(passed, expected_events[26], "runs", 3)?;
-    require_number(passed, expected_events[26], "peer_tasks", 1)?;
-    require_number(passed, expected_events[26], "calls", 12)?;
-    require_number(passed, expected_events[26], "commits", 12)?;
-    require_number(passed, expected_events[26], "console_writes", 5)?;
-    require_number(passed, expected_events[26], "deliveries", 1)?;
-    require_number(passed, expected_events[26], "yields", 1)?;
-    require_number(passed, expected_events[26], "ny_failures", 1)?;
-    require_string(passed, expected_events[26], "issued_by", "ny")?;
-    require_boolean(passed, expected_events[26], "terminal", true)?;
-    Ok(())
+    for (field, expected) in [
+        ("runs", 5),
+        ("peer_tasks", 1),
+        ("calls", 22),
+        ("commits", 18),
+        ("denials", 4),
+        ("console_writes", 5),
+        ("deliveries", 1),
+        ("link_deliveries", 1),
+        ("yields", 1),
+        ("ny_failures", 1),
+        ("patches", 1),
+    ] {
+        require_number(passed, event, field, expected)?;
+    }
+    require_string(passed, event, "issued_by", "ny")?;
+    require_bool(passed, event, "terminal", true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Independent input to the oracle. This is synthetic evidence for the
+    // host parser, never a substitute for the live QEMU run.
+    fn fixture() -> Vec<&'static str> {
+        let released = r#"{"schema":1,"event":"kernel.ny_vessel.released","level":"info","free_frames":65111,"initial_free_frames":65111,"data_owned_frames":0,"table_owned_frames":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"channel_retired":true,"region_wiped":true,"transition_stack_wiped":true}"#;
+        vec![
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":9,"usable_bytes":266694656}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":65111,"unavailable_frames":983465,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"boot.display.ready","level":"info","width":1024,"height":768,"pitch":3072,"bpp":24}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.ready","level":"info","arch":"x86_64","vector":243,"grant":45,"image_bytes":6726,"entry":105553116270592,"region_pages":1,"operations":3}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.task.entered","level":"info","origin":"user","run":"speaking","mappings":3,"code_permissions":"user_rx","writable_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true,"grant":45}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.console.committed","level":"info","sequence":1,"status":"ok","bytes":38,"composed_by":"ny","issued_by":"ny","from_region":true,"carries_delivery":false}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.console.committed","level":"info","sequence":2,"status":"ok","bytes":23,"composed_by":"ny","issued_by":"ny","from_region":false,"carries_delivery":false}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.input.delivered","level":"info","sequence":3,"status":"ok","bytes":11,"origin":"human_text","delivery_sequence":1,"waited":false,"read_by":"ny"}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.yielded","level":"info","sequence":4,"status":"ok","address_space_round_trips":1,"resumed_in_ny":true,"peer_ran":true,"scheduler_preempted":false}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.console.committed","level":"info","sequence":5,"status":"ok","bytes":21,"composed_by":"matrix","issued_by":"ny","from_region":true,"carries_delivery":true}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":6,"status":"ok","run":"speaking","code":42,"returned_from_ny":true}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.peer.committed","level":"info","sequence":1,"status":"ok","bytes":33,"composed_by":"image","issued_by":"binding","from_region":false,"entered_ny":false}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":2,"status":"ok","run":"peering","code":55,"returned_from_ny":false}"#,
+            released,
+            r#"{"schema":1,"event":"kernel.ny_vessel.task.entered","level":"info","origin":"user","run":"failing","mappings":3,"code_permissions":"user_rx","writable_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true,"grant":5}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.failure.reported","level":"info","sequence":1,"status":"ok","bytes":64,"composed_by":"runtime","issued_by":"binding","from_region":false,"names_the_cause":true}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":2,"status":"ok","run":"failing","code":70,"returned_from_ny":false}"#,
+            released,
+            r#"{"schema":1,"event":"kernel.ny_vessel.task.entered","level":"info","origin":"user","run":"drawing","mappings":3,"code_permissions":"user_rx","writable_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true,"grant":20}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.drew","level":"info","sequence":1,"status":"ok","x":4,"y":7,"width":16,"height":3,"pixel_bytes":144,"every_pixel_matched":true,"issued_by":"ny"}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":2,"status":"ok","run":"drawing","code":44,"returned_from_ny":true}"#,
+            released,
+            r#"{"schema":1,"event":"kernel.ny_vessel.task.entered","level":"info","origin":"user","run":"linking","mappings":3,"code_permissions":"user_rx","writable_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"linking","attended":true,"sequence":1,"operation":"port_declare","status":"denied","depth":0,"bytes":0,"purpose":0,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"linking","attended":true,"sequence":2,"operation":"port_declare","status":"ok","depth":0,"bytes":24,"purpose":0,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"linking","attended":true,"sequence":3,"operation":"endpoint_send","status":"ok","depth":1,"bytes":0,"purpose":0,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"linking","attended":true,"sequence":4,"operation":"endpoint_receive","status":"denied","depth":1,"bytes":0,"purpose":99,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"linking","attended":true,"sequence":5,"operation":"endpoint_receive","status":"ok","depth":0,"bytes":5,"purpose":7,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":6,"status":"ok","run":"linking","code":43,"returned_from_ny":true}"#,
+            released,
+            r#"{"schema":1,"event":"kernel.ny_vessel.task.entered","level":"info","origin":"user","run":"unattended","mappings":3,"code_permissions":"user_rx","writable_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"unattended","attended":false,"sequence":1,"operation":"port_declare","status":"denied","depth":0,"bytes":0,"purpose":0,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"unattended","attended":false,"sequence":2,"operation":"port_declare","status":"ok","depth":0,"bytes":24,"purpose":0,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"unattended","attended":false,"sequence":3,"operation":"endpoint_send","status":"denied","depth":0,"bytes":0,"purpose":0,"grant":1796}"#,
+            r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":4,"status":"ok","run":"unattended","code":22,"returned_from_ny":true}"#,
+            released,
+            r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":5,"peer_tasks":1,"calls":22,"commits":18,"console_writes":5,"deliveries":1,"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":4,"link_deliveries":1}"#,
+        ]
+    }
+
+    #[test]
+    fn accepts_all_five_runs_and_serial_line_endings() {
+        let records = fixture();
+        verify_transcript(&records.join("\n")).unwrap();
+        verify_transcript(&records.join("\r\n")).unwrap();
+    }
+
+    #[test]
+    fn rejects_missing_repeated_and_reordered_events() {
+        let records = fixture();
+        for index in 0..records.len() {
+            let mut removed = records.clone();
+            removed.remove(index);
+            assert!(
+                verify_transcript(&removed.join("\n")).is_err(),
+                "missing {index}"
+            );
+            let mut duplicated = records.clone();
+            duplicated.insert(index, records[index]);
+            assert!(
+                verify_transcript(&duplicated.join("\n")).is_err(),
+                "duplicate {index}"
+            );
+            if index + 1 < records.len() {
+                let mut reordered = records.clone();
+                reordered.swap(index, index + 1);
+                assert!(
+                    verify_transcript(&reordered.join("\n")).is_err(),
+                    "reordered {index}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_widened_grants_lost_messages_and_incorrect_attendance() {
+        let records = fixture();
+        for (index, original, replacement) in [
+            (7, r#""grant":45"#, r#""grant":63"#),
+            (26, r#""grant":1796"#, r#""grant":1797"#),
+            (30, r#""depth":1"#, r#""depth":0"#),
+            (30, r#""bytes":0"#, r#""bytes":5"#),
+            (31, r#""purpose":7"#, r#""purpose":99"#),
+            (37, r#""attended":false"#, r#""attended":true"#),
+            (37, r#""status":"denied""#, r#""status":"ok""#),
+            (37, r#""depth":0"#, r#""depth":1"#),
+            (40, r#""denials":4"#, r#""denials":2"#),
+        ] {
+            let changed = records[index].replace(original, replacement);
+            assert_ne!(changed, records[index], "ineffective mutation at {index}");
+            let mut lines = records.clone();
+            lines[index] = &changed;
+            assert!(
+                verify_transcript(&lines.join("\n")).is_err(),
+                "accepted {index} {replacement}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_missing_changed_duplicate_and_unexpected_vessel_fields() {
+        let records = fixture();
+        for (index, line) in records.iter().enumerate().skip(7) {
+            let reject = |changed: String| {
+                let mut lines = records.clone();
+                lines[index] = &changed;
+                assert!(
+                    verify_transcript(&lines.join("\n")).is_err(),
+                    "accepted {index} {changed}"
+                );
+            };
+            // Every field in this literal fixture is a comma-free scalar.
+            // Mutate the wire text so duplicate keys also exercise the parser.
+            let body = &line[1..line.len() - 1];
+            reject(format!(r#"{{{body},"unexpected":0}}"#));
+            let fields: Vec<_> = body.split(',').collect();
+            for (position, field) in fields.iter().enumerate() {
+                let (name, value) = field.split_once(':').unwrap();
+                let mut shorter = fields.clone();
+                shorter.remove(position);
+                reject(format!("{{{}}}", shorter.join(",")));
+                reject(format!("{{{body},{field}}}"));
+                let wrong = match value {
+                    "true" => "false",
+                    "false" => "true",
+                    _ if value.starts_with('"') => r#""changed""#,
+                    _ => "18446744073709551615",
+                };
+                for replacement in ["null", wrong] {
+                    reject(line.replacen(field, &format!("{name}:{replacement}"), 1));
+                }
+            }
+        }
+    }
 }

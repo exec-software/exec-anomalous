@@ -81,7 +81,20 @@ end fn
 # classification argument because there is nowhere to put one: the kernel reads
 # the label off the port's own declaration. Returns 1 if it crossed.
 @interop("host")
-fn anomalous_rite_endpoint_send(bond_slot: i64, endpoint_slot: i64) -> i64
+fn anomalous_rite_endpoint_send(bond_slot: i64, value: text) -> i64
+end fn
+
+# A receive needs an explicit purpose. The host returns empty text only
+# for a denied request. A successful delivery is nonempty and borrowed
+# until the next receive.
+@interop("host")
+fn anomalous_rite_endpoint_receive(endpoint_slot: i64, purpose: i64) -> text
+end fn
+
+# Pure comparison of two bounded texts in the vessel. Plain Ny text
+# equality currently lowers to libc strcmp even in freestanding mode.
+@interop("host")
+fn anomalous_vessel_text_equal(left: text, right: text) -> i64
 end fn
 
 let* vessel_message: text = ""
@@ -137,18 +150,30 @@ fn main() -> i64
         # exactly how a classification would be laundered if link 1 were not
         # there. Ny checks that it was refused, so the refusal is a thing this
         # vessel observed rather than a thing a comment claims.
-        let laundered: i64 = anomalous_rite_port_declare(2, 0)
+        let laundered: i64 = anomalous_rite_port_declare(1, 0)
         if laundered != -1 then
             return 20
         end if
         # And now honestly.
-        let port: i64 = anomalous_rite_port_declare(2, 1)
-        if port == -1 then
+        let port: i64 = anomalous_rite_port_declare(1, 1)
+        if port != 0 then
             return 21
         end if
-        let crossed: i64 = anomalous_rite_endpoint_send(1, 1)
+        let offered: text = "hello"
+        let crossed: i64 = anomalous_rite_endpoint_send(0, offered)
         if crossed != 1 then
             return 22
+        end if
+        # A wrong purpose must leave the value queued. Check the refusal
+        # before the second receive reuses its storage, then compare every
+        # delivered byte with what this program actually sent.
+        let rejected: text = anomalous_rite_endpoint_receive(0, 99)
+        if anomalous_vessel_text_equal(rejected, "") != 1 then
+            return 23
+        end if
+        let delivered: text = anomalous_rite_endpoint_receive(0, 7)
+        if anomalous_vessel_text_equal(delivered, offered) != 1 then
+            return 24
         end if
         return 43
     end if
