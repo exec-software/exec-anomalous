@@ -2,7 +2,7 @@
 
 This guide preserves the implementation checkpoints recorded through October 2026.
 Test results are historical observations, not a fresh qualification of this public
-source export. Start with the [project README](../README.md) for scope and entry points.
+source export. Start with the [project README](../readme.md) for scope and entry points.
 Legacy SDK commands require the [optional runtime requirements](optional-runtime.md);
 the historical development SDK mentioned below is not included in this source release.
 
