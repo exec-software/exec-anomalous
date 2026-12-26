@@ -119,3 +119,87 @@ needed. The exec-lambda Core checks also passed against `e59f51e`.
 The kit's vessel script ran against Anomalous `4a420e2` with the local
 Dimension rite wrappers. QEMU confirmed all 144 bytes and released the
 frames. The guest still has no browser engine or Lambda admission profile.
+
+## Desktop input and build checks
+
+On a private display, clicking the embedded command field and typing
+`clock` filtered the live Lambda palette to **Place Clock**. The window
+manager close request then exited normally. Clean exports of the Oculus
+sources passed all 16 standalone Matrix suites with both SDKs. The kit
+also passed its standalone export check without depending on pending
+changes to its catalog or CLI.
+
+Two Ny object regressions from the compiler rename were addressed in
+`32230dd`. The synthetic object now has a symbol and relocation per pinned
+import, and the normal-image check recognizes both the current NIL and
+legacy Ny failure messages. The unchanged six-import startup profile and
+the 15-import drawing profile are separate. The startup proof passed at
+96 MiB and 320 MiB. The normal image passed exclusion.
+
+The full Anomalous check passed through the kernel configurations,
+including 733 default and 886 all-feature tests. It stopped at the
+desktop launcher lock test. Holding a duplicate of the lock descriptor
+reproduced the failure even in a single test process. `51e6f17` releases
+the Unix file lock explicitly when the guard drops. The duplicate stays
+open across reacquisition in the regression test, and closing it must
+leave the second owner's exclusion intact. All 486 xtask tests, formatting
+and xtask Clippy passed separately. The remaining build and lint steps
+after xtask in the full target were not requalified in this run.
+
+The NIL SDK ran 627 checks. After rerunning failures outside the private
+display's restrictive file mask, 619 passed, two PostgreSQL checks were
+skipped, and six failures matched the baseline. They concern repository
+policy, the scalar contract, two unsupported-cast expectations, and the
+Ny and Matrix secure-hex routes. The desktop, WebView and qualified enum
+checks passed.
+
+The 15 root smoke and exclusion commands and the Ny vessel smoke passed
+in clean exports of the then-current checkpoint. The drawing evidence
+above predates the later bonded IPC fixture at `5935c58`.
+
+## One Uniscreen and a shared desk kit
+
+The desktop and storage decisions are recorded in
+[ADR 0185](../../docs/adr/0185-compose-the-uniscreen-from-desks.md) and
+[ADR 0184](../../docs/adr/0184-one-root-and-tagged-files.md). The
+[glossary](../../docs/nomenclature.md#lambda-desktop) distinguishes the
+live desk, reusable profile, UNIBAR, drawer and system inlay.
+
+Dimension `8e2b5cf` passed the source-only and kit CLI manifest checks.
+Both Ny and Matrix desk consumers agreed across VM and native executions.
+The seven public functions cover desk snapshots, contextual metadata,
+placement and inlay labels. Command dispatch remains with the host.
+
+Clean exports of Lambda `4d53730` and `8dc01fe` each passed 36 controller
+and 49 Uniscreen assertions on the interpreter and the native backend.
+Coverage includes a replayed release after switching away and back, an
+unfinished Reactor drag, independent ledgers, refusing a two-instrument
+layout at 63 of 64 slots, UTC day changes, personal profiles and hit
+testing when a drawer moves into the menu. All 16 Matrix suites passed
+without including pending edits to other lattice books.
+
+The nested display used provider `f3a00b5` with its matching runtime
+`2ec6407`. It presented 116 primitives on the initial frame. A private
+1280 × 800 X11 session exercised the slide-out drawer, changed the right
+anchor from 75% to 25% in Settings, opened the integrated drawer, named a
+Time profile “3D image generation: Genhenna”, switched to Workspace and
+queried its two cards through Terminal. The session exited normally.
+The preview is ephemeral. No wiring editor, external provider or saved
+workbench was exercised.
+
+## A note shared by the agent harness and visible editor
+
+The installed Antimatter server VM and its pinned standard library differed.
+The old VM served the document but failed on `text.index_of_literal_from`
+during the first edit. A minimal search reproduced the failure. Built
+a separate local interpreter from the server's NIL pin `bbf824db`.
+The launcher can use that interpreter independently of the client SDK.
+
+Both embedded clients verified the same-origin bridge, resized the native
+slot, kept the same root and exercised an isolated note. The page's ordinary
+harness recorded two permitted, unattended arrangement decisions attributed
+to the label Agnes. The inspected atom and the hit-testable editor agreed
+on the unique text. Removal restored the original field. Only the private
+smoke dismisses first-run setup and runs these operations. This exercises
+an actor label and existing policy. It establishes no identity credential,
+cross-package wiring, inference or guest browser support.
