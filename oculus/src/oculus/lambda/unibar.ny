@@ -87,7 +87,7 @@ end fn
 # names. On a very narrow canvas keep full names in Arrangements.
 fn tab_span(title: text, cap: i32) -> i32
     let mut advance: i32 = 9
-    if title.len() > 16 then advance = 7 end if
+    if title.len() > 16 then advance = 6 end if
     let mut span = title.len() as i32 * advance + 20
     if span < 66 then span = 66 end if
     if span > cap then span = cap end if
@@ -210,6 +210,8 @@ pub fn paint_key(scene: Scene, words: vec<text>, b: BarState, c: Control, hover:
         if c.title.len() <= 16 then
             size = text_label
             advance = 9
+        else
+            advance = 6
         end if
         title = shorten(c.title, (available - 16) / advance)
         if c.selected then
