@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-12-25
+date: 2026-12-26
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -19,8 +19,9 @@ but has yet to run its linker. The first reference call established the
 thread pointer with `arch_prctl(ARCH_SET_FS)`.
 
 Keep Linux as a regression while Android leads the next work. macOS,
-iOS and Windows follow in order. Preserve the separate Apple feasibility
-review and the unfinished Linux multi-read case below.
+iOS and Windows follow in order. Start macOS with Darwin and Windows
+with Wine. Follow the [upstream credit and reuse plan](../../docs/architecture/overview.md#upstream-projects-and-credit)
+and keep the Apple feasibility review and Linux multi-read case open.
 
 [ADR 0212](../../docs/adr/0212-start-android-with-the-native-ndk.md) ·
 [Run the checks](../../tools/android-ndk/README.md) ·
