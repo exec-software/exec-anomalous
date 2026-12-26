@@ -2650,10 +2650,13 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
 ) -> *mut scheduler_frame {
     let state = enter_dispatch();
     state.capture(frame);
+    #[cfg(feature = "android_linker_test")]
+    if android_profile && state.raw_calls >= android::terminal_sequence(state.scenario) {
+        fail("android_unexpected_successor");
+    }
     if state.selected != 0
         || state.sequence != 0
         || state.pending.is_some()
-        || (android_profile && state.raw_calls > state.scenario)
         || state.raw_calls >= boundary_capacity as u64
         || state.raw_calls != state.caller_returns
         || !state.copy.is_clear()
@@ -3349,7 +3352,7 @@ pub(super) fn run() -> ! {
             .write(decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    let stop = if android_profile { 1 } else { last_scenario };
+    let stop = if android_profile { 2 } else { last_scenario };
     for scenario in first_scenario..=stop {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
