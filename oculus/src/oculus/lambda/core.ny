@@ -126,14 +126,16 @@ pub fn coordinate(pixel: i64, extent: i64) -> i32
     return index
 end fn
 
+# A staged target is available through core_card_at. The free Core's
+# controls must never act on the hidden page underneath.
+pub fn accepts_frame(desk: Desktop, frame: core_frame) -> bool
+    return frame.refusal == "" and not frame.staged and frame.revision == desk.page.revision
+end fn
+
 # Pointer presses must start on the output. A captured gesture may finish
 # outside it, and its final position still belongs to the controller.
 pub fn accepts_pointer(desk: Desktop, frame: core_frame, command: i32, x: i64, y: i64) -> bool
-    # A staged target is available through core_card_at. The free Core's
-    # gesture controller must never act on the hidden page underneath.
-    if frame.refusal != "" or frame.staged or frame.revision != desk.page.revision then
-        return false
-    end if
+    if not accepts_frame(desk, frame) then return false end if
     if command == desk_press then
         return point_inside(point { x: x, y: y }, frame.bounds)
     end if
@@ -150,7 +152,7 @@ pub fn core_pointer(desk: Desktop, names: vec<text>, frame: core_frame,
     let local_y = coordinate(y - frame.bounds.origin.y, frame.bounds.height)
     if command == desk_press and card_count(desk.page) == cell_capacity then
         let action = dock_hit(local_x, local_y)
-        if action == desk_clock or action == desk_geometry or action == desk_stats then
+        if known_instrument(action) then
             return (desk, names)
         end if
     end if
