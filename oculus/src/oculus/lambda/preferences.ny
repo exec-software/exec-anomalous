@@ -25,17 +25,8 @@ fn category_name(id: text) -> text
     return "Access"
 end fn
 
-# The display scales type above its 1280 × 800 reference size. Give the
-# columns the same extra space, keeping the minimum targets on small screens.
-fn tool_scale(w: i32, h: i32) -> i32
-    let mut scale = w * 1000 / 1280
-    if h * 1000 / 800 < scale then scale = h * 1000 / 800 end if
-    if scale < 1000 then return 1000 end if
-    return scale
-end fn
-
 pub fn tool_box(palette: bool, w: i32, h: i32) -> Control
-    let px = tool_scale(w, h)
+    let px = type_scale(w, h)
     let mut width = 844 * px / w
     let mut height = 492 * px / h
     if palette then
@@ -163,6 +154,8 @@ fn symbol(id: text) -> text
     if starts_with(id, "category.") then return substring(id, 9, id.len() - 9) end if
     if starts_with(id, "source.") then return substring(id, 7, id.len() - 7) end if
     if starts_with(id, "inspect.") then return "shapes" end if
+    if starts_with(id, "preset.") then return "arrangements" end if
+    if starts_with(id, "create.") then return "new" end if
     if starts_with(id, "place.") then
         let code = command_piece(id)
         if code == desk_clock then return "clock" end if
@@ -213,7 +206,7 @@ fn paint_rows(scene: Scene, words: vec<text>, v: Viewport, items: array<Control>
     let mut out = scene
     let count = visible_rows(palette, v.height)
     let mut at = t.index / count * count
-    let px = tool_scale(v.width, v.height)
+    let px = type_scale(v.width, v.height)
     let mut y = box.y + box.h * 72 / 1000
     if not palette then y = box.y + box.h * 193 / 1000 end if
     let mut style = role_ink
@@ -302,7 +295,7 @@ pub fn paint_tools(scene: Scene, words: vec<text>, v: Viewport, items: array<Con
         output_name: text, refresh: i64) -> Scene
     let box = tool_box(palette, v.width, v.height)
     let bounds = tool_bounds(t, palette, v.width, v.height)
-    let px = tool_scale(v.width, v.height)
+    let px = type_scale(v.width, v.height)
     let top = band(v.height) + 1
     let mut out = fill(scene, depth_inlaid, role_field, 0, top, 1000, 1000 - top)
     out = fill(out, depth_surface, role_field, bounds.x, bounds.y, bounds.w, bounds.h)

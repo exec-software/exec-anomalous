@@ -671,6 +671,12 @@ pub fn screen_commands(s: Uniscreen) -> array<desk_command>
         else if starts_with(id, "source.") then
             let mode = canvas_mode(substring(id, 7, id.len() - 7))
             row.enabled = mode == plain_canvas or canvas_handle(s.canvas, mode, s.reduce_motion) > 0
+        else if starts_with(id, "create.") or starts_with(id, "preset.") then
+            let owner = command_package(id)
+            row.enabled = owner != desk_none and (owner != reactor_monitor or s.metrics.installed)
+                and (owner != reactor_signal or s.signal)
+            if starts_with(id, "create.") then row.enabled = row.enabled and s.books.len() < 4
+            else row.enabled = row.enabled and b.count + 2 <= cell_capacity end if
         else if starts_with(id, "place.") then
             let kind = command_piece(id)
             row.enabled = kind != desk_none and b.count < cell_capacity
@@ -697,6 +703,13 @@ pub fn screen_commands(s: Uniscreen) -> array<desk_command>
     return rows
 end fn
 
+# Keep a detached catalogue for the life of a query. Typing only filters
+# descriptions. Dispatch always resolves the ID against live state again.
+fn filter_commands(t: tool_state)
+    t.rows = search_commands(t.catalogue, t.query)
+    if t.index >= t.rows.len() then t.index = 0 end if
+end fn
+
 fn list_commands(s: Uniscreen)
     let t = s.tools
     let rows: array<desk_command> = []
@@ -710,8 +723,8 @@ fn list_commands(s: Uniscreen)
         end if
         rows.push(row)
     end for
-    t.rows = search_commands(rows, t.query)
-    if t.index >= t.rows.len() then t.index = 0 end if
+    t.catalogue = rows
+    filter_commands(t)
 end fn
 
 fn show_category(s: Uniscreen, category: text)
@@ -809,6 +822,14 @@ fn tool_action(s: Uniscreen, id: text) -> bool
     return false
 end fn
 
+fn create_profile(s: Uniscreen, owner: i32)
+    if not reactor_package(owner) or s.books.len() >= 4 then return end if
+    let serial = s.books.len() + 1
+    append_book(s, personal_tab(serial, package_for(owner), reactor_title(owner),
+        "Desk " + Convert.i64_to_text(serial)), desk_none)
+    if s.books.len() == serial then s.panel = "rename" end if
+end fn
+
 pub fn perform_command(s: Uniscreen, id: text)
     if s.access.visible or s.panel == "review" or s.tools.capturing != "" then return end if
     let mut enabled = false
@@ -832,12 +853,18 @@ pub fn perform_command(s: Uniscreen, id: text)
         s.canvas.mode = canvas_mode(substring(id, 7, id.len() - 7))
         s.canvas.failed = 0
     else if starts_with(id, "edge.") then configure(s, substring(id, 5, id.len() - 5))
-    else if starts_with(id, "place.") or id == "next_shape" or id == "remove" then
+    else if starts_with(id, "create.") then create_profile(s, command_package(id))
+    else if starts_with(id, "place.") or starts_with(id, "preset.") or id == "next_shape" or id == "remove" then
+        if on_stage(book.stage) then book.stage = choose_stage(book.stage, book.desk, book.names, "home") end if
+        book.lens.visible = false
+        if starts_with(id, "preset.") then
+            let (placed, table) = place_default(book.desk, book.names, command_package(id))
+            edited(book, placed, table)
+            return
+        end if
         let mut kind = command_piece(id)
         if id == "next_shape" then kind = desk_next
         else if id == "remove" then kind = desk_remove end if
-        if on_stage(book.stage) then book.stage = choose_stage(book.stage, book.desk, book.names, "home") end if
-        book.lens.visible = false
         let (next, names) = desktop_input(book.desk, book.names, kind, 0, 0)
         edited(book, next, names)
     else activate(s, id) end if
@@ -899,7 +926,7 @@ fn tools_key(s: Uniscreen, key: i64, mods: i64)
             t.index = 0
             t.notice = ""
             t.confirm_reset = false
-            list_commands(s)
+            filter_commands(t)
         end if
     else if t.category == "drawer" and key == 1001 then configure(s, "minus")
     else if t.category == "drawer" and key == 1002 then configure(s, "plus")
@@ -987,18 +1014,14 @@ fn activate(s: Uniscreen, id: text)
         end if
     end for
     let tab = active_desk(s.strip).unwrap()
-    if (id == "new" or id == "profile") and s.books.len() < 4 then
+    if id == "profile" and picking then
+        create_profile(s, menu.detail)
+        return
+    end if
+    if id == "new" and s.books.len() < 4 then
         let serial: i64 = s.books.len() + 1
-        let mut application = tab.application
-        let mut package_id = tab.package_id
-        if id == "profile" then
-            if not picking or not reactor_package(menu.detail) then return end if
-            application = reactor_title(menu.detail)
-            package_id = package_for(menu.detail)
-        end if
-        append_book(s, personal_tab(serial, package_id, application,
+        append_book(s, personal_tab(serial, tab.package_id, tab.application,
             "Desk " + Convert.i64_to_text(serial)), desk_none)
-        if id == "profile" then s.panel = "rename" end if
         return
     end if
     let book = current_book(s)

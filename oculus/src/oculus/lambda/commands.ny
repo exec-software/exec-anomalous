@@ -16,13 +16,15 @@ pub struct tool_state
     notice: text
     scoped: bool
     confirm_reset: bool
+    catalogue: array<desk_command>
     rows: array<desk_command>
 end struct
 
 pub fn fresh_tools() -> tool_state
     let rows: array<desk_command> = []
+    let catalogue: array<desk_command> = []
     return tool_state { category: "appearance", query: "", index: 0, capturing: "",
-        notice: "", scoped: false, confirm_reset: false, rows: rows }
+        notice: "", scoped: false, confirm_reset: false, catalogue: catalogue, rows: rows }
 end fn
 
 pub fn command_row(id: text, title: text, group: text, keywords: text, key: i64, mods: i64) -> desk_command
@@ -32,6 +34,17 @@ end fn
 pub fn command_piece(id: text) -> i32
     for code in [desk_clock, desk_calendar, desk_geometry, desk_stats, desk_cpu, desk_memory, desk_peak]
         if id == "place." + instrument_id(code) then return code end if
+    end for
+    return desk_none
+end fn
+
+fn packages() -> array<i32>
+    return [reactor_time, reactor_workspace, reactor_monitor, reactor_signal]
+end fn
+
+pub fn command_package(id: text) -> i32
+    for code in packages()
+        if id == "preset." + reactor_id(code) or id == "create." + reactor_id(code) then return code end if
     end for
     return desk_none
 end fn
@@ -80,7 +93,15 @@ pub fn default_commands() -> array<desk_command>
     end for
     rows.push(command_row("edge.minus", "Decrease drawer anchor", "Drawer", "position percentage", 0, 0))
     rows.push(command_row("edge.plus", "Increase drawer anchor", "Drawer", "position percentage", 0, 0))
-    for owner in [reactor_time, reactor_workspace, reactor_monitor, reactor_signal]
+    for owner in packages()
+        let name = reactor_title(owner)
+        let package_id = reactor_id(owner)
+        rows.push(command_row("create." + package_id, "New " + name + " profile", "Desks",
+            "create personal workbench application " + package_id, 0, 0))
+        if reactor_piece(owner, 1) != desk_none then
+            rows.push(command_row("preset." + package_id, "Place " + name + " layout", name,
+                "add preset package both " + package_id, 0, 0))
+        end if
         let mut i: i32 = 0
         while i < 2
             let code = reactor_piece(owner, i)
