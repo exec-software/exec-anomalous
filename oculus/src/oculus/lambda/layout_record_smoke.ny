@@ -5,8 +5,11 @@ import nil.std.collections
 import nil.std.io
 import anomalous.desk
 import lambda.lattice.document
+import lambda.host.metrics
 import lambda.host.permission
+import lambda.host.wiring
 import lambda.surface.desktop
+import lambda.surface.monitor
 import lambda.surface.reactor
 import oculus.lambda.uniscreen
 import oculus.lambda.layout_record
@@ -124,6 +127,80 @@ fn reject(data: array<u8>, offset: i64, value: i32, label: text)
     checksum(data)
 end fn
 
+fn legacy_layout()
+    # A complete v1 record with Geometry on Workspace and an empty Time desk.
+    let old: array<u8> = [
+        79 as u8, 67 as u8, 85 as u8, 76 as u8, 1 as u8, 2 as u8, 0 as u8, 0 as u8,
+        1 as u8, 3 as u8, 244 as u8, 1 as u8, 102 as u8, 1 as u8, 1 as u8, 87 as u8,
+        2 as u8, 100 as u8, 0 as u8, 100 as u8, 0 as u8, 44 as u8, 1 as u8, 44 as u8,
+        1 as u8, 101 as u8, 1 as u8, 0 as u8, 84 as u8, 19 as u8, 110 as u8, 185 as u8, 152 as u8]
+    let s = decode_layout(old).unwrap()
+    let book = current_book(s)
+    require(s.strip.active == "workspace" and s.strip.tabs[0].title == "W" and not s.dark
+        and s.reduce_motion and s.drawer.anchor == 500 and s.drawer.edge == "bottom"
+        and instrument(book.desk, book.names, 0) == desk_geometry and book.pending.len() == 0
+        and card_count(s.books[1].desk.page) == 0, "read v1 without wire counts")
+    let upgraded = encode_layout(s).unwrap()
+    require(upgraded[4] == 2 as u8 and decode_layout(upgraded).is_ok(), "upgrade old layout")
+end fn
+
+fn wire_intent()
+    let s = new_screen()
+    add_profile(s, reactor_signal, "Meters")
+    let book = current_book(s)
+    for kind in [desk_cpu, desk_memory, desk_cpu, desk_peak, desk_peak, desk_peak]
+        input(book, kind, 0, 0)
+    end for
+    install_packages(s, true, true, true)
+    require(choose_metrics(s.metrics, person(), true), "grant the source in this session")
+    sync_readings(s, 0)
+    require(connect_wire(book.wires, book.desk, book.names, person(), 0, 3)
+        and connect_wire(book.wires, book.desk, book.names, person(), 0, 5), "one source, two inputs")
+    book.pending.push(saved_wire { source: 1, target: 4 })
+    book.pending.push(saved_wire { source: 1, target: 3 })
+    # Raise the first CPU above the other CPU and all three Peaks. Both
+    # endpoint indices change when the new page is rebuilt in paint order.
+    input(book, desk_next, 0, 0)
+    let data = encode_layout(s).unwrap()
+    monitor_update(s.feed, 1000, 187, 520)
+    sync_readings(s, 1000)
+    require(wire_live(book.wires) and same(data, encode_layout(s).unwrap()), "samples stay in the session")
+    let restored = decode_layout(data).unwrap()
+    let back = current_book(restored)
+    require(restored.strip.tabs[2].package_id == "org.anomalous.signal"
+        and restored.strip.tabs[2].application == "Signal" and back.pending.len() == 3,
+        "Signal owner and one intent per input")
+    require(instrument(back.desk, back.names, 0) == desk_memory
+        and instrument(back.desk, back.names, 1) == desk_cpu
+        and instrument(back.desk, back.names, 2) == desk_peak
+        and instrument(back.desk, back.names, 5) == desk_cpu, "saved paint order")
+    require(back.pending[0].source == 5 and back.pending[0].target == 2
+        and back.pending[1].source == 0 and back.pending[1].target == 3
+        and back.pending[2].source == 5 and back.pending[2].target == 4,
+        "live choice supersedes pending, preserves exact instances and fan-out")
+    require(not restored.signal and not restored.metrics.installed and not back.wires.allowed
+        and wire_count(back.wires) == 0 and not wire_live(back.wires)
+        and ledger_length(back.wires.policy) == 0 and granted_count(back.wires.policy) == 0
+        and back.wires.window.count == 0, "no registration, grant, connection, decisions or samples restored")
+    require(same(data, encode_layout(restored).unwrap()), "pending wires survive another save")
+    install_packages(restored, true, true, true)
+    require(not metrics_allowed(restored.metrics) and wire_count(back.wires) == 0
+        and back.pending.len() == 3, "registration cannot replay a grant or connection")
+
+    let start = data.len() - 4 - 7
+    reject(data, start, 4, "truncated wire list")
+    reject(data, start + 1, 255, "out-of-bounds output")
+    reject(data, start + 2, 6, "out-of-bounds input")
+    reject(data, start + 1, 3, "Peak cannot supply a sample")
+    reject(data, start + 2, 0, "Memory cannot receive a sample")
+    reject(data, start + 4, 2, "two sources for one input")
+    reject(data, start + 6, 2, "duplicate pair")
+    back.pending.push(saved_wire { source: 0, target: 2 })
+    require(encode_layout(restored).is_error(), "conflicting pending choices")
+    book.pending.push(saved_wire { source: -1, target: 4 })
+    require(encode_layout(s).is_error(), "missing pending output")
+end fn
+
 fn bad_records()
     let data = encode_layout(new_screen()).unwrap()
     let empty: array<u8> = []
@@ -132,7 +209,7 @@ fn bad_records()
     require(decode_layout(data).is_error(), "bad CRC")
     data[7] = 1 as u8
     reject(data, 0, 0, "bad magic")
-    reject(data, 4, 2, "unsupported version")
+    reject(data, 4, 3, "unsupported version")
     reject(data, 5, 1, "missing preset")
     reject(data, 5, 5, "too many tabs")
     reject(data, 6, 2, "missing active desk")
@@ -147,7 +224,7 @@ fn bad_records()
     reject(data, 15, 0, "embedded NUL")
     reject(data, 15, 32, "untrimmed title")
     reject(data, 15, 255, "invalid title byte")
-    let last = data.len() - 4 - 9
+    let last = data.len() - 4 - 1 - 9
     reject(data, last, desk_quit, "a command cannot be restored as an instrument")
     reject(data, last + 2, 4, "offscreen x")
     reject(data, last + 6, 0, "narrow final card")
@@ -159,7 +236,7 @@ fn bad_records()
         i = i + 1
     end while
     checksum(shorter)
-    require(decode_layout(shorter).is_error(), "truncated final card with a valid checksum")
+    require(decode_layout(shorter).is_error(), "missing final wire count with a valid checksum")
     data.push(0 as u8)
     checksum(data)
     require(decode_layout(data).is_error(), "trailing byte")
@@ -189,6 +266,8 @@ end fn
 
 fn main() -> i32
     round_trip()
+    legacy_layout()
+    wire_intent()
     bad_records()
     bad_bindings()
     println("oculus layout smoke passed")

@@ -12,6 +12,7 @@ import oculus.lambda.layout_record
 struct SavedView
     generation: i64
     revisions: array<i32>
+    links: array<i64>
     edge: text
     anchor: i64
     dark: bool
@@ -30,10 +31,12 @@ end struct
 
 fn remember(s: Uniscreen) -> SavedView
     let revisions: array<i32> = []
+    let links: array<i64> = []
     for book in s.books
         revisions.push(book.desk.page.revision)
+        links.push(book.link_revision)
     end for
-    return SavedView { generation: s.strip.generation, revisions: revisions,
+    return SavedView { generation: s.strip.generation, revisions: revisions, links: links,
         edge: s.drawer.edge, anchor: s.drawer.anchor, dark: s.dark, reduce_motion: s.reduce_motion }
 end fn
 
@@ -43,7 +46,7 @@ fn unchanged(s: Uniscreen, saved: SavedView) -> bool
         or s.dark != saved.dark or s.reduce_motion != saved.reduce_motion then return false end if
     let mut i: i64 = 0
     while i < s.books.len()
-        if s.books[i].desk.page.revision != saved.revisions[i] then return false end if
+        if s.books[i].desk.page.revision != saved.revisions[i] or s.books[i].link_revision != saved.links[i] then return false end if
         i = i + 1
     end while
     return true

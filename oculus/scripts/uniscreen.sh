@@ -2,45 +2,99 @@
 # A nested Linux window only. The display ABI has its own runtime build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-case "${1:-run}" in
-    run)
-        args=()
-        if [[ ${OCULUS_EPHEMERAL:-0} != 1 ]]; then
-            dir=${OCULUS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/anomalous-uniscreen}
-            [[ $dir = /* && $dir != */ ]] || { echo "Expected an absolute profile path" >&2; exit 2; }
-            umask 077
-            mkdir -p -- "$(dirname -- "$dir")"
-            args=(--state "$dir")
-        fi
-        ;;
-    smoke)
-        args=(--once)
-        # xvfb-run sets DISPLAY but may leave the login Wayland socket set.
-        if [[ -n ${DISPLAY:-} ]]; then export SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-x11}; fi
-        ;;
-    *) echo "Usage: $0 [run|smoke]" >&2; exit 2 ;;
-esac
+umask 077
+unset LAMBDA_MONITOR_REQUEST LAMBDA_MONITOR_OUTPUT LAMBDA_MONITOR_DECLARATION LAMBDA_SIGNAL_DECLARATION
+mode=${1:-run}
+if [[ $mode != run && $mode != smoke ]] || (( $# > 2 )) || [[ $# == 2 && $2 != --wiring ]]; then
+    echo "Usage: $0 [run|smoke] [--wiring]" >&2
+    exit 2
+fi
+args=()
+if [[ $mode == smoke ]]; then
+    args=(--once)
+    # xvfb-run sets DISPLAY but may leave the login Wayland socket set.
+    if [[ -n ${DISPLAY:-} ]]; then export SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-x11}; fi
+elif [[ ${OCULUS_EPHEMERAL:-0} != 1 ]]; then
+    dir=${OCULUS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/anomalous-uniscreen}
+    [[ $dir = /* && $dir != */ ]] || { echo "Expected an absolute profile path" >&2; exit 2; }
+    mkdir -p -- "$(dirname -- "$dir")"
+    args=(--state "$dir")
+fi
+if [[ $# == 2 ]]; then args+=(--wiring); fi
+
 runtime=${NIL_ROOT:-../../exec-nil-framework-display-runtime}
 display=${DISPLAY_ROOT:-../../exec-nil-framework-display}
 lambda=${LAMBDA_DIR:-../../exec-lambda}
 kit=${DIMENSION_DIR:-../../exec-anomalous-dimension}
+installed=${LAMBDA_LINUX_DIR:-$lambda/build/linux}
 tools="$runtime/build/bin"
 export NIL_STDLIB_PATH="$runtime/nilstd/src" SDL_APP_NAME=Oculus
 for path in "$tools"/{nilcompiler,nilinterpreter} "$display/build/linux-nested.so" \
-            "$kit"/code/{anomalous.desk,anomalous.settings}/open.ny "$lambda/platform/linux/display.ny"; do
+            "$kit"/code/{anomalous.application,anomalous.desk,anomalous.settings}/open.ny; do
     [[ -f "$path" ]] || { echo "Missing $path" >&2; exit 1; }
+done
+upstream=("$lambda"/src/lattice/{document,operation}.ny "$lambda"/src/host/{permission,surface,catalogue,metrics}.ny
+    "$lambda"/src/surface/{layout,scene,chrome,desktop,calendar,monitor}.ny "$lambda/src/host/wiring.ny"
+    "$lambda"/src/surface/{peak,instruments,reactor,launcher,reactor_view,access,wiring_view}.ny
+    "$lambda"/platform/linux/{display,monitor,registration}.ny)
+for unit in "${upstream[@]}"; do
+    [[ -f "$unit" ]] || { echo "Missing $unit. Set LAMBDA_DIR to an exec-lambda checkout with Monitor and Signal wiring." >&2; exit 1; }
 done
 provider=$(realpath "$display/build/linux-nested.so")
 out=$(mktemp -d "${TMPDIR:-/tmp}/oculus-uniscreen.XXXXXXXX")
-trap 'rm -rf -- "$out"' EXIT
-sources=("$display"/src/nildisplay/*.matrix "$kit"/code/{anomalous.desk,anomalous.settings}/open.ny
-    "$lambda"/src/lattice/{document,operation}.ny "$lambda"/src/host/{permission,surface,catalogue}.ny
-    "$lambda"/src/surface/{layout,scene,chrome,desktop,calendar,instruments,reactor,launcher,reactor_view}.ny
-    "$lambda/platform/linux/display.ny" src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,uniscreen,layout_record,profile,screen_linux}.ny)
-# Later instrument presenters import Monitor and the Signal reading types.
-# Compiling their definitions does not register or start either producer.
-for unit in "$lambda"/src/{surface/monitor,host/wiring,surface/peak}.ny; do
-    if [[ -f "$unit" ]]; then sources+=("$unit"); fi
-done
+out=$(realpath "$out")
+supervisor=''
+screen=''
+cleanup() {
+    trap - EXIT INT TERM HUP
+    for child in "$screen" "$supervisor"; do
+        if [[ -n $child ]]; then
+            kill -TERM "$child" 2>/dev/null || :
+            wait "$child" 2>/dev/null || :
+        fi
+    done
+    rm -rf -- "$out"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+sources=("$display"/src/nildisplay/*.matrix "$kit"/code/{anomalous.application,anomalous.desk,anomalous.settings}/open.ny
+    "${upstream[@]}" src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,connected,uniscreen,layout_record,profile,screen_linux}.ny)
 "$tools/nilcompiler" --quiet --no-bundle -I "$NIL_STDLIB_PATH" -I src -o "$out/screen.nil" "${sources[@]}"
-"$tools/nilinterpreter" --no-ai --strict-bounds --memory-mode=safe "$out/screen.nil" -- "$provider" "${args[@]}"
+
+# Match Lambda's fixed package slots. Hold each shared receipt lock until
+# the screen exits. An absent or disabled package leaves its own slot empty.
+if [[ -x "$installed/lambda-package" && ! -L "$installed/lambda-package" ]]; then
+    installed=$(cd -- "$installed" && pwd -P)
+    if [[ -f "$installed/monitor-approved.sha256" && ! -L "$installed/monitor-approved.sha256" ]] &&
+       exec 8<"$installed/monitor-approved.sha256" && flock -sn 8 &&
+       slot=$("$installed/lambda-package" path monitor) && [[ $slot == "$installed/packages/monitor" ]]; then
+        export LAMBDA_MONITOR_DECLARATION="$slot/application.nildata"
+    fi
+    if [[ -f "$installed/signal-approved.sha256" && ! -L "$installed/signal-approved.sha256" ]] &&
+       exec 6<"$installed/signal-approved.sha256" && flock -sn 6 &&
+       slot=$("$installed/lambda-package" path signal) && [[ $slot == "$installed/packages/signal" ]]; then
+        export LAMBDA_SIGNAL_DECLARATION="$slot/application.nildata"
+    fi
+fi
+
+# Only the Ny host can request a subscription after the user grants access.
+# The upstream supervisor rechecks its package before starting any worker.
+if [[ $mode == run && -n ${LAMBDA_MONITOR_DECLARATION:-} ]]; then
+    if [[ -x "$installed/watch-monitor" && ! -L "$installed/watch-monitor" ]] &&
+       mailbox=$(mktemp -d "$out/lambda-monitor.XXXXXXXX"); then
+        export LAMBDA_MONITOR_REQUEST="$mailbox" LAMBDA_MONITOR_OUTPUT="$mailbox"
+        "$installed/watch-monitor" "$mailbox" "$mailbox" "$$" 6<&- </dev/null >&2 &
+        supervisor=$!
+    else
+        unset LAMBDA_MONITOR_DECLARATION
+    fi
+fi
+"$tools/nilinterpreter" --no-ai --strict-bounds --memory-mode=safe "$out/screen.nil" -- "$provider" "${args[@]}" &
+screen=$!
+status=0
+wait "$screen" || status=$?
+screen=''
+exit "$status"

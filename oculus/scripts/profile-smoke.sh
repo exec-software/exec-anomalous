@@ -25,6 +25,13 @@ read_only() {
 }
 
 directory='' run ephemeral
+(
+    # Each step reopens the same private profile in a fresh VM.
+    directory="$work/wiring profile"
+    run connect
+    run forget
+    read_only forgotten
+)
 mkdir "$directory"
 run reject
 [[ -z $(ls -A "$directory") ]]
