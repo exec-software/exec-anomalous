@@ -53,8 +53,10 @@ existing renderer. Adapt the runtime services and desktop host to Anomalous,
 and compare the application with its Linux build on the host.
 [ADR 0131](docs/adr/0131-prioritize-native-antimatter-next.md) records the
 milestone and preserves the Linux loader checkpoint. Use the native application
-as the reference when qualifying its Linux ELF bundle. Windows and macOS
-comparisons come later. Software rendering can precede HAG acceleration.
+as the reference when qualifying its Linux ELF bundle. The next targets
+after the pinned Linux commands are Android, macOS, iOS and Windows,
+in that order. [ADR 0212](docs/adr/0212-start-android-with-the-native-ndk.md)
+starts with native Android code. Software rendering can precede HAG acceleration.
 
 [ADR 0045](docs/adr/0045-select-native-antimatter-ny-and-hag-direction.md)
 accepts the product direction. Existing verified Rust remains authoritative
@@ -112,10 +114,10 @@ to explain what happened, restore service, and improve the system.
 
 ## Compatibility without kernel capture
 
-Linux, Windows, and macOS compatibility will be explored in separate veils.
-Each veil may use ABI translation, API reimplementation, containers, virtual
-machines, or remote execution. The kernel will not become three foreign kernels
-interleaved together.
+Explore Linux, Android, macOS, iOS and Windows behind separate compatibility
+profiles. Share validated mechanisms where the platforms agree and isolate
+their service policies in veils. Each veil may use ABI translation, API
+reimplementation, containers, virtual machines or remote execution.
 
 The native ABI supplies the first behavioral baseline for eventual Windows
 PE/COFF, macOS Mach-O, and ELF profiles. Each executable container needs an
