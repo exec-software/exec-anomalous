@@ -3,7 +3,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-run}" in
-    run) args=() ;;
+    run)
+        args=()
+        if [[ ${OCULUS_EPHEMERAL:-0} != 1 ]]; then
+            dir=${OCULUS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/anomalous-uniscreen}
+            [[ $dir = /* && $dir != */ ]] || { echo "Expected an absolute profile path" >&2; exit 2; }
+            umask 077
+            mkdir -p -- "$(dirname -- "$dir")"
+            args=(--state "$dir")
+        fi
+        ;;
     smoke)
         args=(--once)
         # xvfb-run sets DISPLAY but may leave the login Wayland socket set.
@@ -18,16 +27,16 @@ kit=${DIMENSION_DIR:-../../exec-anomalous-dimension}
 tools="$runtime/build/bin"
 export NIL_STDLIB_PATH="$runtime/nilstd/src" SDL_APP_NAME=Oculus
 for path in "$tools"/{nilcompiler,nilinterpreter} "$display/build/linux-nested.so" \
-            "$kit/code/anomalous.desk/open.ny" "$lambda/platform/linux/display.ny"; do
+            "$kit"/code/{anomalous.desk,anomalous.settings}/open.ny "$lambda/platform/linux/display.ny"; do
     [[ -f "$path" ]] || { echo "Missing $path" >&2; exit 1; }
 done
 provider=$(realpath "$display/build/linux-nested.so")
 out=$(mktemp -d "${TMPDIR:-/tmp}/oculus-uniscreen.XXXXXXXX")
 trap 'rm -rf -- "$out"' EXIT
-sources=("$display"/src/nildisplay/*.matrix "$kit/code/anomalous.desk/open.ny"
+sources=("$display"/src/nildisplay/*.matrix "$kit"/code/{anomalous.desk,anomalous.settings}/open.ny
     "$lambda"/src/lattice/{document,operation}.ny "$lambda"/src/host/{permission,surface,catalogue}.ny
     "$lambda"/src/surface/{layout,scene,chrome,desktop,calendar,instruments,reactor,launcher,reactor_view}.ny
-    "$lambda/platform/linux/display.ny" src/oculus/lambda/{core,instruments,uniscreen,screen_linux}.ny)
+    "$lambda/platform/linux/display.ny" src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,uniscreen,layout_record,profile,screen_linux}.ny)
 # Newer Lambda instruments also draw an optional monitor feed.
 if [[ -f "$lambda/src/surface/monitor.ny" ]]; then sources+=("$lambda/src/surface/monitor.ny"); fi
 "$tools/nilcompiler" --quiet --no-bundle -I "$NIL_STDLIB_PATH" -I src -o "$out/screen.nil" "${sources[@]}"

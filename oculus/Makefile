@@ -278,20 +278,34 @@ lambda-web-smoke:
 
 DIMENSION_DIR ?= ../../exec-anomalous-dimension
 desk_sources := $(filter-out src/oculus/lambda/smoke.ny,$(lambda_sources)) \
-    $(DIMENSION_DIR)/code/anomalous.desk/open.ny src/oculus/lambda/uniscreen.ny
+    $(DIMENSION_DIR)/code/anomalous.desk/open.ny \
+    $(addprefix src/oculus/lambda/,glyphs.ny unibar.ny history.ny stage.ny uniscreen.ny)
+layout_sources := $(desk_sources) src/oculus/lambda/layout_record.ny
+profile_sources := $(layout_sources) $(DIMENSION_DIR)/code/anomalous.settings/open.ny src/oculus/lambda/profile.ny
 
-.PHONY: desks-smoke uniscreen uniscreen-smoke
-desks-smoke:
-	@mkdir -p build/desks
+.PHONY: desks-smoke layout-smoke history-smoke lambda-stage-smoke profile-smoke uniscreen uniscreen-smoke
+desks-smoke: sources = $(desk_sources) src/oculus/lambda/desks_smoke.ny
+layout-smoke: sources = $(layout_sources) src/oculus/lambda/layout_record_smoke.ny
+lambda-stage-smoke: sources = $(desk_sources) src/oculus/lambda/lambda_stage_smoke.ny
+history-smoke: sources = $(desk_sources) src/oculus/lambda/history_smoke.ny
+desks-smoke layout-smoke history-smoke lambda-stage-smoke:
+	@mkdir -p build/$@
 	"$(NIL_SDK)/nilcompiler" --quiet --no-bundle -I "$(NIL_SDK)/nilstd" -I src \
-	    -o build/desks/test.nil $(desk_sources) src/oculus/lambda/desks_smoke.ny
-	"$(NIL_SDK)/nilassembler" -o build/desks/test.o build/desks/test.nil
-	"$(NIL_SDK)/nillinker" -o build/desks/test.native build/desks/test.o
-	@"$(NIL_SDK)/nilinterpreter" --strict-bounds build/desks/test.nil > build/desks/vm.out || { cat build/desks/vm.out; exit 1; }
-	@build/desks/test.native > build/desks/native.out || { cat build/desks/native.out; exit 1; }
-	@cat build/desks/vm.out
-	@diff -u build/desks/vm.out build/desks/native.out
-	@grep -Fxq 'oculus desks smoke passed' build/desks/vm.out && ! grep -Fq 'FAILED' build/desks/vm.out
+	    -o build/$@/test.nil $(sources)
+	"$(NIL_SDK)/nilassembler" -o build/$@/test.o build/$@/test.nil
+	"$(NIL_SDK)/nillinker" -o build/$@/test.native build/$@/test.o
+	@"$(NIL_SDK)/nilinterpreter" --strict-bounds build/$@/test.nil > build/$@/vm.out || { cat build/$@/vm.out; exit 1; }
+	@build/$@/test.native > build/$@/native.out || { cat build/$@/native.out; exit 1; }
+	@cat build/$@/vm.out
+	@diff -u build/$@/vm.out build/$@/native.out
+	@grep -Fxq 'oculus $(subst -, ,$@) passed' build/$@/vm.out && ! grep -Fq 'FAILED' build/$@/vm.out
+
+# Persistent settings use the safe VM's binary text decoder.
+profile-smoke:
+	@mkdir -p build/$@
+	"$(NIL_SDK)/nilcompiler" --quiet --no-bundle -I "$(NIL_SDK)/nilstd" -I src \
+	    -o build/$@/profile.nil $(profile_sources) src/oculus/lambda/profile_smoke.ny
+	./scripts/profile-smoke.sh "$(NIL_SDK)/nilinterpreter" build/$@/profile.nil
 
 uniscreen:
 	./scripts/uniscreen.sh run

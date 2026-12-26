@@ -9,6 +9,7 @@ import lambda.surface.desktop
 import lambda.surface.instruments
 import lambda.linux.display
 import oculus.lambda.uniscreen
+import oculus.lambda.profile
 import nildisplay
 
 struct screen_event
@@ -65,8 +66,8 @@ fn read_input(handle: i64, event: screen_event, suspended: bool) -> text
     return ""
 end fn
 
-fn run_screen(session: i64, output: i64, once: bool) -> text
-    let screen = new_screen()
+fn run_screen(session: i64, output: i64, once: bool, profile: Profile) -> text
+    let screen = profile.screen
     let v = Viewport {
         width: 0, height: 0, utc_day: 0, utc_seconds: 0,
         pointer_x: -1, pointer_y: -1, dark: screen.dark
@@ -122,7 +123,7 @@ fn run_screen(session: i64, output: i64, once: bool) -> text
             let released = dp_release_event(handle)
             if issue != "" then return issue end if
             if released.is_error() then return released.unwrap_error() end if
-            if event.kind == ND_CLOSE_REQUESTED then return "" end if
+            if event.kind == ND_CLOSE_REQUESTED then return save_profile(profile) end if
             let before = screen.panel
             if event.kind == ND_SESSION_SUSPENDED then
                 suspended = true
@@ -133,6 +134,7 @@ fn run_screen(session: i64, output: i64, once: bool) -> text
                 suspended = false
                 issue = measure(output, v)
                 if issue != "" then return issue end if
+                resize_screen(screen, v.width, v.height)
                 dirty = true
             else if event.pointer != desk_none then
                 v.pointer_x = event.x
@@ -143,6 +145,10 @@ fn run_screen(session: i64, output: i64, once: bool) -> text
                 screen_key(screen, event.key, event.shifted)
                 dirty = true
             end if
+            if event.key != 0 or event.pointer == desk_release or event.pointer == desk_press then
+                issue = save_profile(profile)
+                if issue != "" then return issue end if
+            end if
             if before != "drawer" and screen.panel == "drawer" then started = now() end if
         end if
     end while
@@ -150,9 +156,14 @@ fn run_screen(session: i64, output: i64, once: bool) -> text
 end fn
 
 fn main() -> i32
-    if arg_count() < 1 or arg_count() > 2 then return 2 end if
+    if arg_count() < 1 or arg_count() > 3 then return 2 end if
     let once = arg_count() == 2
     if once and arg(1) != "--once" then return 2 end if
+    let mut directory = ""
+    if arg_count() == 3 then
+        if arg(1) != "--state" or arg(2) == "" then return 2 end if
+        directory = arg(2)
+    end if
     let opened = dp_open_session(arg(0))
     if opened.is_error() then
         println(opened.unwrap_error())
@@ -162,7 +173,14 @@ fn main() -> i32
     let mut issue = ""
     match dp_output_at(session, 0)
         Result.Error(why) -> issue = why
-        Result.Ok(output) -> issue = run_screen(session, output, once)
+        Result.Ok(output) ->
+            let loaded = open_profile(directory)
+            issue = loaded.issue
+            if issue == "" then
+                issue = run_screen(session, output, once, loaded.profile)
+                let release = close_profile(loaded.profile)
+                if issue == "" then issue = release end if
+            end if
     end match
     let closed = dp_close_session(session)
     if issue != "" then println(issue) end if
