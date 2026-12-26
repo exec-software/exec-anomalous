@@ -2512,7 +2512,6 @@ mod tests {
         assert_eq!(mutation.validate_prefix(), rite_status::bad_payload);
     }
 
-    #[test]
     /// The operations a program can issue, listed so that adding one is a deliberate act.
     ///
     /// **What is deliberately not here**, per ADR 0176: nothing that admits a program to an
@@ -2581,6 +2580,7 @@ mod tests {
         }
     }
 
+    #[test]
     fn shell_and_display_manager_grants_are_separate() {
         assert_ne!(
             rite_rights::shell_minimum,
