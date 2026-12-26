@@ -246,11 +246,15 @@ move-smoke: build/move-smoke.nil
 # The development host SDK is separate from the pinned guest toolchain.
 LAMBDA_DIR ?= ../../exec-lambda
 NIL_SDK ?= ../.runtime/oculus-host
+# Match the storage declared by Lambda's Scene, independently of its presenter.
+scene_storage := $(shell sed -nE '/^pub struct Scene$$/,/^end struct$$/s/^[[:space:]]*kind:[[:space:]]*(vec|array)<i32>.*/\1/p' \
+    "$(LAMBDA_DIR)/src/surface/scene.ny" 2>/dev/null)
 lambda_sources := $(addprefix $(LAMBDA_DIR)/src/,lattice/document.ny lattice/operation.ny \
     host/permission.ny host/surface.ny host/catalogue.ny \
     surface/layout.ny surface/scene.ny surface/chrome.ny surface/desktop.ny \
     surface/calendar.ny surface/instruments.ny surface/reactor.ny surface/launcher.ny surface/reactor_view.ny) \
     $(wildcard $(addprefix $(LAMBDA_DIR)/src/,surface/monitor.ny host/wiring.ny surface/peak.ny)) \
+    src/oculus/lambda/scene_$(scene_storage).ny \
     src/oculus/lambda/core.ny src/oculus/lambda/instruments.ny src/oculus/lambda/smoke.ny
 
 .PHONY: lambda-smoke
@@ -280,20 +284,21 @@ DIMENSION_DIR ?= ../../exec-anomalous-dimension
 desk_sources := $(filter-out src/oculus/lambda/smoke.ny,$(lambda_sources)) \
     $(addprefix $(LAMBDA_DIR)/src/,host/metrics.ny surface/access.ny surface/wiring_view.ny) \
     $(DIMENSION_DIR)/code/anomalous.desk/open.ny \
-    $(addprefix src/oculus/lambda/,glyphs.ny unibar.ny history.ny stage.ny connected.ny inspection.ny canvas.ny tooltip.ny uniscreen.ny)
+    $(addprefix src/oculus/lambda/,glyphs.ny unibar.ny history.ny stage.ny connected.ny inspection.ny canvas.ny commands.ny tooltip.ny preferences.ny uniscreen.ny)
 layout_sources := $(desk_sources) src/oculus/lambda/layout_record.ny
 profile_sources := $(layout_sources) $(DIMENSION_DIR)/code/anomalous.settings/open.ny src/oculus/lambda/profile.ny
 
 .PHONY: desks-smoke layout-smoke history-smoke lambda-stage-smoke wiring-smoke profile-smoke uniscreen uniscreen-smoke
 wiring-smoke: sources = $(desk_sources) src/oculus/lambda/wiring_smoke.ny
-.PHONY: inspection-smoke canvas-smoke
+.PHONY: inspection-smoke canvas-smoke commands-smoke
+commands-smoke: sources = $(desk_sources) src/oculus/lambda/commands_smoke.ny
 inspection-smoke: sources = $(desk_sources) src/oculus/lambda/inspection_smoke.ny
 canvas-smoke: sources = $(desk_sources) src/oculus/lambda/canvas_smoke.ny
 desks-smoke: sources = $(desk_sources) src/oculus/lambda/desks_smoke.ny
 layout-smoke: sources = $(layout_sources) src/oculus/lambda/layout_record_smoke.ny
 lambda-stage-smoke: sources = $(desk_sources) src/oculus/lambda/lambda_stage_smoke.ny
 history-smoke: sources = $(desk_sources) src/oculus/lambda/history_smoke.ny
-desks-smoke layout-smoke history-smoke lambda-stage-smoke wiring-smoke inspection-smoke canvas-smoke:
+desks-smoke layout-smoke history-smoke lambda-stage-smoke wiring-smoke inspection-smoke canvas-smoke commands-smoke:
 	@mkdir -p build/$@
 	"$(NIL_SDK)/nilcompiler" --quiet --no-bundle -I "$(NIL_SDK)/nilstd" -I src \
 	    -o build/$@/test.nil $(sources)

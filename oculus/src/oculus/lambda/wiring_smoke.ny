@@ -11,6 +11,7 @@ import lambda.surface.desktop
 import lambda.surface.instruments
 import lambda.surface.monitor
 import lambda.surface.scene
+import oculus.lambda.scene_cells
 import oculus.lambda.uniscreen
 
 fn require(ok: bool, message: text)
@@ -42,10 +43,10 @@ fn peak_shows(s: Uniscreen, value: text) -> bool
     })
     let mut i: i32 = 0
     while i < primitive_count(scene)
-        let x = value_at(scene.x, i)
-        let y = value_at(scene.y, i)
-        if value_at(scene.kind, i) == draw_text and x >= 580 and x < 930 and y >= 315 and y < 765
-            and text_of(words, value_at(scene.text, i)) == value then return true end if
+        let x = scene_cell(scene.x, i)
+        let y = scene_cell(scene.y, i)
+        if scene_cell(scene.kind, i) == draw_text and x >= 580 and x < 930 and y >= 315 and y < 765
+            and text_of(words, scene_cell(scene.text, i)) == value then return true end if
         i = i + 1
     end while
     return false
@@ -72,6 +73,10 @@ fn approve(s: Uniscreen)
     require(s.access.visible and not metrics_allowed(s.metrics), "open permissions")
     screen_key(s, 9, false)
     require(not metrics_allowed(s.metrics), "moving focus must not grant")
+    screen_chord(s, 13, 1)
+    screen_chord(s, 13, 2)
+    screen_chord(s, 107, 2)
+    require(s.access.visible and not metrics_allowed(s.metrics), "modified keys cannot bypass permission review")
     screen_key(s, 13, false)
     require(not s.access.visible and s.access.granted and metrics_allowed(s.metrics), "allow this session")
     require(wire_count(current_book(s).wires) == 0, "approval alone cannot attach a cable")
@@ -322,11 +327,18 @@ fn compose_by_hand()
     require(s.review_index == 0, "pointer review goes back")
     press(s, "next")
     screen_key(s, 9, false)
+    screen_chord(s, 13, 2)
+    screen_chord(s, 13, 1)
+    screen_chord(s, 112, 3)
+    require(s.panel == "review" and book.pending.len() == 2 and wire_count(book.wires) == 0,
+        "modified Return and the recovery shortcut cannot restore or dismiss")
     screen_key(s, 13, false)
     require(wire_source(book.wires, book.desk, 2) == 1 and wire_count(book.wires) == 1
         and book.pending.len() == 1 and book.pending[0].target == 0, "reconnect only the reviewed input")
     screen_key(s, 118, false)
     screen_key(s, 9, true)
+    screen_chord(s, 13, 8)
+    require(s.panel == "review" and book.pending.len() == 1, "modified Return cannot forget a plan")
     screen_key(s, 13, false)
     require(book.pending.len() == 0 and wire_count(book.wires) == 1, "forget only the remaining plan")
 end fn

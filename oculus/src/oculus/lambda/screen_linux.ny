@@ -28,8 +28,20 @@ struct screen_event
     x: i32
     y: i32
     key: i64
-    shifted: bool
+    mods: i64
 end struct
+
+# SDL2 reports separate left/right bits for each modifier. Ignore the
+# lock keys. SDL_MODE and Ctrl+Alt both denote possible AltGr input.
+fn screen_mods(raw: i64) -> i64
+    if (raw / 16384) % 2 != 0 then return 6 end if
+    let mut mods: i64 = 0
+    if raw % 4 != 0 then mods = mods + 1 end if
+    if (raw / 64) % 4 != 0 then mods = mods + 2 end if
+    if (raw / 256) % 4 != 0 then mods = mods + 4 end if
+    if (raw / 1024) % 4 != 0 then mods = mods + 8 end if
+    return mods
+end fn
 
 fn screen_code(key: i64) -> i64
     if key == ND_KEY_LEFT then return 1001 end if
@@ -53,7 +65,14 @@ fn read_input(handle: i64, event: screen_event, suspended: bool) -> text
         let modifiers = dp_event_field(handle, "modifiers")
         if modifiers.is_error() then return modifiers.unwrap_error() end if
         event.key = screen_code(key.unwrap())
-        event.shifted = modifiers.unwrap() % 4 != 0
+        event.mods = screen_mods(modifiers.unwrap())
+        return ""
+    end if
+    if event.kind == ND_POINTER_SCROLLED then
+        let delta = dp_event_field(handle, "scroll_y")
+        if delta.is_error() then return delta.unwrap_error() end if
+        if delta.unwrap() > 0 then event.key = 1003 end if
+        if delta.unwrap() < 0 then event.key = 1004 end if
         return ""
     end if
     if event.kind == ND_POINTER_MOVED then
@@ -140,40 +159,52 @@ fn wanted(s: Uniscreen) -> bool
     return false
 end fn
 
-# A held key can cross from a menu to a permission sheet or from port
-# selection to execution. Each of these steps requires its own press.
-struct key_latch
-    enter: bool
-    access: bool
-    layer: bool
-    navigation: bool
-    remove: bool
-end struct
-
-fn released_keys() -> key_latch
-    return key_latch { enter: false, access: false, layer: false, navigation: false, remove: false }
+# One slot per ASCII key and four arrows. The provider has no repeat flag.
+# Record a repeat destination on the first press, before it can open a
+# dialog, execute a command or change the shortcut assigned to this key.
+fn released_keys() -> array<text>
+    let keys: array<text> = []
+    while keys.len() < 132
+        keys.push("")
+    end while
+    return keys
 end fn
 
-fn fresh_key(held: key_latch, e: screen_event, modal: bool) -> bool
-    let down = e.kind == ND_KEY_PRESSED
-    let mut repeat = false
-    if e.key == 13 then
-        repeat = held.enter
-        held.enter = down
-    else if e.key == 112 then
-        repeat = held.access
-        held.access = down
-    else if e.key == 119 then
-        repeat = held.layer
-        held.layer = down
-    else if e.key == 127 then
-        repeat = held.remove
-        held.remove = down
-    else if e.key == 9 or (e.key >= 1001 and e.key <= 1004) then
-        repeat = held.navigation and modal
-        held.navigation = down
+fn list_focus(s: Uniscreen) -> bool
+    return not s.access.visible and (s.panel == "commands" or
+        (s.panel == "settings" and s.tools.category == "shortcuts" and s.tools.capturing == ""))
+end fn
+
+fn repeat_target(s: Uniscreen, e: screen_event) -> text
+    if e.mods >= 2 or s.access.visible or s.panel == "review" or
+        (s.panel == "settings" and s.tools.capturing != "") then return "once" end if
+    let navigation = e.key == 9 or e.key >= 1001
+    let typing = e.key == 8 or (e.key >= 32 and e.key < 127)
+    if not navigation and not typing then return "once" end if
+    if current_book(s).ui.menu.visible then return "reactor" end if
+    if list_focus(s) or s.panel == "terminal" or s.panel == "rename" then return s.panel end if
+    if not navigation then return "once" end if
+    if s.panel == "" then return "desktop" end if
+    return s.panel
+end fn
+
+fn fresh_key(held: array<text>, e: screen_event, s: Uniscreen) -> bool
+    if e.kind == ND_POINTER_SCROLLED then return list_focus(s) end if
+    let mut slot = e.key
+    if slot >= 1001 then slot = 128 + (slot - 1001) end if
+    if e.kind == ND_KEY_RELEASED then
+        held[slot] = ""
+        return false
     end if
-    return down and not repeat
+    let prior = held[slot]
+    if prior == "once" then return false end if
+    let target = repeat_target(s, e)
+    if prior != "" and prior != target then
+        held[slot] = "once"
+        return false
+    end if
+    held[slot] = target
+    return (e.mods / 2) % 4 != 3
 end fn
 
 fn wire_deadline(screen: Uniscreen, book: Workbench) -> i64
@@ -196,13 +227,25 @@ fn discover_canvas(output: i64, c: Canvas)
     c.paused = optional_field(output, "canvas_movie_still")
 end fn
 
+fn measure_screen(output: i64, screen: Uniscreen, v: Viewport) -> text
+    let issue = measure(output, v)
+    if issue != "" then return issue end if
+    # dp_output_at(session, 0) selects the first provider output. There
+    # is no monitor or adapter identity in the current display contract.
+    screen.output_name = "Output 1"
+    let refresh = dp_output_field(output, "refresh_millihertz").unwrap_or(0)
+    screen.refresh_millihz = 0
+    if refresh > 0 then screen.refresh_millihz = refresh end if
+    return ""
+end fn
+
 fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: MonitorLink) -> text
     let screen = profile.screen
     let v = Viewport {
         width: 0, height: 0, utc_day: 0, utc_seconds: 0,
         pointer_x: -1, pointer_y: -1, dark: screen.dark
     }
-    let mut issue = measure(output, v)
+    let mut issue = measure_screen(output, screen, v)
     if issue != "" then return issue end if
     let mut applied = not screen.dark
     let mut suspended = false
@@ -286,7 +329,7 @@ fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: Mon
             pending = 0
         else
             pending = (pending + 1) % 32
-            let event = screen_event { kind: 0, pointer: desk_none, x: 0, y: 0, key: 0, shifted: false }
+            let event = screen_event { kind: 0, pointer: desk_none, x: 0, y: 0, key: 0, mods: 0 }
             issue = read_input(handle, event, suspended)
             let released = dp_release_event(handle)
             if issue != "" then return issue end if
@@ -304,7 +347,7 @@ fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: Mon
                 v.pointer_y = -1
             else if event.kind == ND_SESSION_RESUMED or (not suspended and event.kind == ND_OUTPUT_CHANGED) then
                 suspended = false
-                issue = measure(output, v)
+                issue = measure_screen(output, screen, v)
                 if issue != "" then return issue end if
                 resize_screen(screen, v.width, v.height)
                 dirty = true
@@ -314,8 +357,8 @@ fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: Mon
                 screen.ms = now()
                 screen_pointer(screen, event.pointer, event.x, event.y)
                 dirty = true
-            else if event.key != 0 and fresh_key(held, event, screen.access.visible or screen.panel == "review") then
-                screen_key(screen, event.key, event.shifted)
+            else if event.key != 0 and fresh_key(held, event, screen) then
+                screen_chord(screen, event.key, event.mods)
                 dirty = true
             end if
             if event.kind == ND_KEY_PRESSED or event.pointer == desk_release or event.pointer == desk_press then
@@ -369,7 +412,7 @@ fn main() -> i32
             if issue == "" then
                 let screen = loaded.profile.screen
                 discover_packages(screen)
-                if preview then screen_key(screen, 99, false) end if
+                if preview then perform_command(screen, "canvas") end if
                 if wiring then
                     usage_preset(screen)
                     issue = save_profile(loaded.profile)

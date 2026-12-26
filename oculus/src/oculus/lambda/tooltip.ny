@@ -9,6 +9,7 @@ import anomalous.desk
 import lambda.surface.instruments
 import lambda.surface.scene
 import oculus.lambda.glyphs
+import oculus.lambda.commands
 import oculus.lambda.unibar
 
 pub struct Tooltip
@@ -51,7 +52,7 @@ pub fn tip_action(id: text) -> text
     if id == "reactor" then return "arrangements" end if
     if id == "arrangements" then return "rename" end if
     if id == "commands" then return "terminal" end if
-    if id == "drawer" then return "settings" end if
+    if id == "drawer" then return "category.drawer" end if
     if id == "wiring" then return "access" end if
     if id == "desktop" then return "canvas" end if
     if id == "context" then return "reactor" end if
@@ -72,7 +73,7 @@ pub fn tip_option(key: Control, w: i32, h: i32) -> Control
     else if action == "arrangements" then title = "Desk arrangements"
     else if action == "rename" then title = "Rename desk"
     else if action == "terminal" then title = "Open Terminal"
-    else if action == "settings" then title = "Drawer settings"
+    else if action == "category.drawer" then title = "Drawer settings"
     else if action == "access" then title = "Monitor access"
     else if action == "reactor" then title = "Browse Reactor" end if
     let item = button(action, title, box.x, box.y + box.h * 61 / 97, box.w, false)
@@ -80,26 +81,8 @@ pub fn tip_option(key: Control, w: i32, h: i32) -> Control
     return item
 end fn
 
-fn shortcut(id: text) -> text
-    if id == "home" then return "H" end if
-    if id == "activity" then return "A" end if
-    if id == "terminal" then return "`" end if
-    if id == "settings" then return "S" end if
-    if id == "commands" then return "K" end if
-    if id == "drawer" then return "D" end if
-    if id == "reactor" then return "R" end if
-    if id == "new" then return "N" end if
-    if id == "wiring" then return "W" end if
-    if id == "access" then return "P" end if
-    if id == "review" then return "V" end if
-    if id == "shapes" then return "I" end if
-    if id == "canvas" then return "C" end if
-    if id == "rename" then return "E" end if
-    return ""
-end fn
-
 pub fn paint_tip(scene: Scene, words: vec<text>, v: Viewport, t: Tooltip, key: Control,
-        ms: i64, quiet: bool, detail: text) -> Scene
+        ms: i64, quiet: bool, detail: text, bindings: array<desk_binding>) -> Scene
     let action = tip_action(key.id)
     let box = tip_box(key, v.width, v.height, action != "")
     let x = box.x + 15000 / v.width
@@ -116,9 +99,10 @@ pub fn paint_tip(scene: Scene, words: vec<text>, v: Viewport, t: Tooltip, key: C
     out = line(out, depth_surface, role_accent, key.x + 3, box.y, key.x + key.w - 3, box.y, false)
     let mut ink = role_ink
     if not key.enabled then ink = role_ink_dim end if
-    out = bar_caption(out, words, x, y + 10000 / v.height, shorten(key.title, 24), text_label, ink)
-    let hint = shortcut(key.id)
-    if hint != "" then out = bar_caption(out, words, right, y + 12000 / v.height, hint, text_ambient, role_ink_dim) end if
+    let hint = shortcut_for(bindings, key.id)
+    let room = (right - x) * v.width / 1000
+    out = bar_caption(out, words, x, y + 10000 / v.height, shorten(key.title, (room - (hint.len() as i32) * 8) / 9), text_label, ink)
+    if hint != "" then out = bar_caption(out, words, right - ((hint.len() as i32) - 1) * 7100 / v.width, y + 12000 / v.height, hint, text_ambient, role_ink_dim) end if
     if action == "" then return out end if
     out = bar_caption(out, words, x, y + 34000 / v.height, shorten(detail, 33), text_ambient, role_ink_dim)
     let option = tip_option(key, v.width, v.height)
@@ -127,10 +111,13 @@ pub fn paint_tip(scene: Scene, words: vec<text>, v: Viewport, t: Tooltip, key: C
     let mut accent = role_ink
     if t.alternate or contains_point(option, v.pointer_x, v.pointer_y) then accent = role_accent end if
     let mid = top + 17500 / v.height
-    out = bar_glyph(out, action, x + 8000 / v.width, mid, v.width, v.height, accent)
-    out = bar_caption(out, words, x + 26000 / v.width, top + 9000 / v.height, option.title, text_label, accent)
-    let code = shortcut(action)
-    if code != "" then out = bar_caption(out, words, right, top + 11000 / v.height, code, text_ambient, role_ink_dim) end if
+    let mut glyph = action
+    if action == "category.drawer" then glyph = "settings" end if
+    out = bar_glyph(out, glyph, x + 8000 / v.width, mid, v.width, v.height, accent)
+    let code = shortcut_for(bindings, action)
+    let limit = (room - 26 - (code.len() as i32) * 8) / 9
+    out = bar_caption(out, words, x + 26000 / v.width, top + 9000 / v.height, shorten(option.title, limit), text_label, accent)
+    if code != "" then out = bar_caption(out, words, right - ((code.len() as i32) - 1) * 7100 / v.width, top + 11000 / v.height, code, text_ambient, role_ink_dim) end if
     return out
 end fn
 

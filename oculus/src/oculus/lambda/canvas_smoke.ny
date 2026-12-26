@@ -8,6 +8,7 @@ import lambda.host.permission
 import lambda.surface.desktop
 import lambda.surface.instruments
 import lambda.surface.scene
+import oculus.lambda.scene_cells
 import oculus.lambda.canvas
 import oculus.lambda.stage
 import oculus.lambda.tooltip
@@ -57,7 +58,7 @@ fn shows(s: Uniscreen, label: text) -> bool
     let (scene, words) = frame(s)
     let mut i: i32 = 0
     while i < primitive_count(scene)
-        if edge(scene.kind, i) == draw_text and text_of(words, edge(scene.text, i)) == label then return true end if
+        if scene_cell(scene.kind, i) == draw_text and text_of(words, scene_cell(scene.text, i)) == label then return true end if
         i = i + 1
     end while
     return false
@@ -65,11 +66,11 @@ end fn
 
 fn background(s: Uniscreen) -> i32
     let (scene, _) = frame(s)
-    require(value_at(scene.x, 0) == 0 and value_at(scene.y, 0) == 0
-        and value_at(scene.w, 0) == 1000 and value_at(scene.h, 0) == 1000, "full canvas extent")
-    if edge(scene.kind, 0) == draw_fill and edge(scene.role, 0) == role_field then return 0 end if
-    require(edge(scene.kind, 0) == draw_content and edge(scene.role, 0) == role_none, "one content root")
-    return edge(scene.content, 0)
+    require(scene_cell(scene.x, 0) == 0 and scene_cell(scene.y, 0) == 0
+        and scene_cell(scene.w, 0) == 1000 and scene_cell(scene.h, 0) == 1000, "full canvas extent")
+    if scene_cell(scene.kind, 0) == draw_fill and scene_cell(scene.role, 0) == role_field then return 0 end if
+    require(scene_cell(scene.kind, 0) == draw_content and scene_cell(scene.role, 0) == role_none, "one content root")
+    return scene_cell(scene.content, 0)
 end fn
 
 fn check_scene()
@@ -79,13 +80,13 @@ fn check_scene()
     scene = fill(scene, depth_surface, role_field, 250, 310, 430, 400)
     scene = fill(scene, depth_surface, role_field, 266, 320, 35, 35)
     lay_canvas(scene, s.canvas, false)
-    require(primitive_count(scene) == 4 and edge(scene.kind, 0) == draw_content
-        and edge(scene.content, 0) == 41 and edge(scene.depth, 1) == depth_surface
-        and edge(scene.depth, 2) == depth_inlaid and edge(scene.depth, 3) == depth_surface,
+    require(primitive_count(scene) == 4 and scene_cell(scene.kind, 0) == draw_content
+        and scene_cell(scene.content, 0) == 41 and scene_cell(scene.depth, 1) == depth_surface
+        and scene_cell(scene.depth, 2) == depth_inlaid and scene_cell(scene.depth, 3) == depth_surface,
         "replace only the backdrop and tint the card, preserving bar and detail masks")
     let other = fill(new_scene(1000, 1000), depth_surface, role_field, 10, 10, 980, 980)
     lay_canvas(other, s.canvas, false)
-    require(edge(other.kind, 0) == draw_fill, "leave a partial first fill alone")
+    require(scene_cell(other.kind, 0) == draw_fill, "leave a partial first fill alone")
 end fn
 
 fn check_canvas()

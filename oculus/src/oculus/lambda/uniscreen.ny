@@ -32,6 +32,9 @@ import oculus.lambda.stage
 import oculus.lambda.inspection
 import oculus.lambda.canvas
 import oculus.lambda.tooltip
+import oculus.lambda.commands
+import oculus.lambda.preferences
+import oculus.lambda.scene_cells
 
 pub fn new_book(page: Desktop, names: vec<text>) -> Workbench
     let plans: array<saved_wire> = []
@@ -50,6 +53,10 @@ pub struct Press
 end struct
 
 pub struct Uniscreen
+    tools: tool_state
+    bindings: array<desk_binding>
+    output_name: text
+    refresh_millihz: i64
     canvas: Canvas
     tip: Tooltip
     inspecting: text
@@ -154,7 +161,9 @@ end fn
 
 pub fn new_screen() -> Uniscreen
     let books: array<Workbench> = []
-    let screen = Uniscreen { canvas: new_canvas(), tip: no_tip(), inspecting: "", metrics: new_metrics(false), access: new_access(false),
+    let bindings: array<desk_binding> = []
+    let screen = Uniscreen { tools: fresh_tools(), bindings: bindings, output_name: "Output 1", refresh_millihz: 0,
+        canvas: new_canvas(), tip: no_tip(), inspecting: "", metrics: new_metrics(false), access: new_access(false),
         signal: false, compatible: false, feed: new_monitor(), ms: 0, strip: empty_strip(), books: books,
         drawer: drawer_setting { edge: "right", anchor: 750 }, reveal: 1000, reduce_motion: false, panel: "", entry: "", reply: "",
         review_index: 0, review_focus: "", armed: idle_press(), dark: true, quit: false, width: 1280, height: 800 }
@@ -325,6 +334,7 @@ fn configure_book(s: Uniscreen, book: Workbench)
 end fn
 
 pub fn screen_cancel(screen: Uniscreen)
+    screen.tools = fresh_tools()
     screen.tip = no_tip()
     screen.armed = idle_press()
     if screen.access.visible then access_key(screen.access, 27) end if
@@ -429,6 +439,7 @@ pub fn drawer_tick(s: Uniscreen, elapsed_ms: i64) -> bool
 end fn
 
 fn panel_box(s: Uniscreen) -> Control
+    if s.panel == "commands" or s.panel == "settings" then return tool_bounds(s.tools, s.panel == "commands", s.width, s.height) end if
     if s.panel == "canvas" then return canvas_dock(s.width, s.height) end if
     if s.panel == "drawer" then
         let c = drawer_button(s)
@@ -444,7 +455,6 @@ fn panel_box(s: Uniscreen) -> Control
     end if
     let mut title = system_inlay(s.panel).unwrap_or("Name this workbench")
     if s.panel == "arrangements" then title = "Arrangements" end if
-    if s.panel == "commands" then title = "Commands" end if
     if s.panel == "shapes" then title = "Shapes" end if
     if s.panel == "review" then
         title = "Saved connection"
@@ -515,13 +525,18 @@ pub fn controls(s: Uniscreen) -> array<Control>
             canvas_controls(items, box, s.canvas, s.dark, s.reduce_motion)
             return items
         end if
+        if s.panel == "settings" or s.panel == "commands" then
+            tool_controls(items, s.tools, s.panel == "commands", s.width, s.height, s.drawer,
+                s.dark, s.reduce_motion, s.canvas, s.bindings.len() > 0, s.access.granted)
+            return items
+        end if
         items.push(button("close", "Close", box.x + box.w - 73, box.y + 24, 65, false))
         if s.panel == "drawer" then
             items.push(button("reactor", "Browse Reactor", box.x + 18, box.y + 95, 230, false))
             items.push(button("rename", "Rename workbench", box.x + 18, box.y + 156, 230, false))
             items.push(button("theme", "Switch theme", box.x + 18, box.y + 217, 230, false))
         else if s.panel == "activity" then
-            option(items, "shapes", "Inspect shapes    I", 270, 660, true)
+            option(items, "shapes", "Inspect shapes    " + shortcut_for(s.bindings, "shapes"), 270, 660, true)
         else if s.panel == "shapes" and b.count > 1 then
             items.push(button("previous", "←", 552, 268, 52, false))
             items.push(button("next", "→", 611, 268, 52, false))
@@ -534,7 +549,7 @@ pub fn controls(s: Uniscreen) -> array<Control>
             let mut action = button("restore", "Reconnect", 505, 595, 210, s.review_focus == "restore")
             action.enabled = book.wires.compatible
             if not s.access.granted then
-                action = button("access", "Monitor access    P", 505, 595, 210, s.review_focus == "access")
+                action = button("access", "Monitor access    " + shortcut_for(s.bindings, "access"), 505, 595, 210, s.review_focus == "access")
                 action.enabled = s.metrics.installed
             end if
             items.push(action)
@@ -544,35 +559,8 @@ pub fn controls(s: Uniscreen) -> array<Control>
                 items.push(button("tab." + tab.id, tab.title, 270, row, 440, tab.id == s.strip.active))
                 row = row + 56
             end for
-            option(items, "new", "New desk     N", 270, 625, s.books.len() < 4)
-            option(items, "rename", "Rename desk     E", 505, 625, true)
-        else if s.panel == "commands" then
-            option(items, "undo", "Undo", 270, 354, b.undo)
-            option(items, "redo", "Redo", 270, 406, b.redo)
-            items.push(button("snap", "Snap edges", 270, 458, 200, b.snap))
-            option(items, "stage", "Stage card", 270, 510, b.count > 0)
-            option(items, "across", "Split across", 270, 562, b.count >= 2)
-            option(items, "down", "Split down", 270, 614, b.count >= 2)
-            option(items, "collapse", "Close region", 270, 666, b.mode != "")
-            option(items, "context", active_desk(s.strip).unwrap().action_title, 505, 354, true)
-            option(items, "desktop", "Desktop", 505, 406, true)
-            option(items, "wiring", "Wiring", 505, 458, true)
-            option(items, "reactor", "Reactor     R", 505, 510, true)
-            option(items, "drawer", "Drawer     D", 505, 562, true)
-            option(items, "arrangements", "Arrangements", 505, 614, true)
-            option(items, "rename", "Rename desk     E", 505, 666, true)
-        else if s.panel == "settings" then
-            let mut left: i32 = 275
-            for side in ["left", "top", "right", "bottom"]
-                items.push(button(side, side, left, 387, 110, s.drawer.edge == side))
-                left = left + 110
-            end for
-            items.push(button("minus", "−", 275, 479, 50, false))
-            items.push(button("plus", "+", 630, 479, 50, false))
-            items.push(button("theme", "Switch theme", 275, 594, 165, false))
-            items.push(button("motion", "Reduce motion", 495, 594, 180, s.reduce_motion))
-            option(items, "access", "Monitor access    P", 275, 653, true)
-            option(items, "canvas", "Canvas    C", 495, 653, true)
+            option(items, "new", "New desk     " + shortcut_for(s.bindings, "new"), 270, 625, s.books.len() < 4)
+            option(items, "rename", "Rename desk     " + shortcut_for(s.bindings, "rename"), 505, 625, true)
         else if s.panel == "rename" then
             items.push(button("save", "Apply name", 275, 520, 145, false))
         end if
@@ -588,7 +576,7 @@ fn target(s: Uniscreen, x: i32, y: i32) -> text
     let over_panel = s.panel != "" and contains_point(panel_box(s), x, y)
     for c in items
         if contains_point(c, x, y) then
-            if not over_panel or c.id != "drawer" or s.panel == "commands" then
+            if not over_panel or c.id != "drawer" then
                 if c.enabled then found = c.id
                 else found = "block" end if
             end if
@@ -657,8 +645,273 @@ fn configure(s: Uniscreen, id: text)
     if drawer_in_unibar(proposed).is_ok() then s.drawer = proposed end if
 end fn
 
+# Rebuild from current controls at dispatch. A result row carries no grant,
+# saved function, mutable index into a different desk, or shell text.
+pub fn screen_commands(s: Uniscreen) -> array<desk_command>
+    let b = bar_state(s)
+    let book = current_book(s)
+    let checked = bind_commands(default_commands(), s.bindings)
+    let empty: array<desk_command> = []
+    if checked.is_error() then return empty end if
+    let rows = checked.unwrap()
+    for row in rows
+        let id = row.id
+        if id == "home" or id == "collapse" then row.enabled = b.mode != ""
+        else if id == "stage" or id == "next_shape" then row.enabled = b.count > 0
+        else if id == "remove" then row.enabled = book.desk.selected >= 0 and not on_stage(book.stage)
+        else if id == "across" or id == "down" then row.enabled = b.count >= 2
+        else if id == "undo" then row.enabled = b.undo
+        else if id == "redo" then row.enabled = b.redo
+        else if id == "new" then row.enabled = s.books.len() < 4
+        else if id == "usage" then row.enabled = s.books.len() < 4 and s.compatible
+        else if id == "review" then row.enabled = book.pending.len() > 0
+        else if id == "motion" and s.reduce_motion then row.title = "Resume motion"
+        else if id == "edge.minus" then row.enabled = s.drawer.anchor > 0
+        else if id == "edge.plus" then row.enabled = s.drawer.anchor < 1000
+        else if starts_with(id, "source.") then
+            let mode = canvas_mode(substring(id, 7, id.len() - 7))
+            row.enabled = mode == plain_canvas or canvas_handle(s.canvas, mode, s.reduce_motion) > 0
+        else if starts_with(id, "place.") then
+            let kind = command_piece(id)
+            row.enabled = kind != desk_none and b.count < cell_capacity
+            if kind == desk_cpu or kind == desk_memory then row.enabled = row.enabled and s.metrics.installed end if
+            if kind == desk_peak then row.enabled = row.enabled and s.signal end if
+        end if
+    end for
+    for tab in s.strip.tabs
+        if tab.id != s.strip.active then
+            rows.push(command_row("tab." + tab.id, "Switch to " + tab.title, "Desks", "open tab profile " + tab.application, 0, 0))
+        end if
+    end for
+    # Placement IDs are local to this desk. Resolve again at invocation, and
+    # keep these transient targets out of the durable shortcut map.
+    if s.panel == "commands" and not s.tools.scoped then
+        let snapshot = inspect_screen(s)
+        if snapshot.is_ok() then
+            for shape in snapshot.unwrap().shapes
+                rows.push(command_row("inspect." + shape.atom_id, "Inspect " + shape.title + "    /    " + shape.atom_id,
+                    "Shapes", shape.module_id + " " + shape.card_id, 0, 0))
+            end for
+        end if
+    end if
+    return rows
+end fn
+
+fn list_commands(s: Uniscreen)
+    let t = s.tools
+    let rows: array<desk_command> = []
+    let shortcuts = s.panel == "settings"
+    for row in screen_commands(s)
+        if shortcuts then
+            if starts_with(row.id, "tab.") then continue end if
+            row.keywords = row.keywords + " " + shortcut_label(row.key, row.mods)
+        else if not row.enabled or row.id == "commands" or (t.scoped and not settings_command(row)) then
+            continue
+        end if
+        rows.push(row)
+    end for
+    t.rows = search_commands(rows, t.query)
+    if t.index >= t.rows.len() then t.index = 0 end if
+end fn
+
+fn show_category(s: Uniscreen, category: text)
+    s.panel = "settings"
+    s.tools = fresh_tools()
+    s.tools.category = category
+    if category == "shortcuts" then list_commands(s) end if
+end fn
+
+fn bind_key(s: Uniscreen, id: text, key: i64, mods: i64, reset: bool)
+    let t = s.tools
+    if not reset and key != 0 then
+        for row in screen_commands(s)
+            if row.id != id and row.key == key and row.mods == mods then
+                t.notice = shortcut_label(key, mods) + " is assigned to " + row.title
+                return
+            end if
+        end for
+    end if
+    let changed = change_binding(s.bindings, id, key, mods, reset)
+    if changed.is_error() then
+        t.notice = changed.unwrap_error()
+        return
+    end if
+    s.bindings = changed.unwrap()
+    t.capturing = ""
+    t.confirm_reset = false
+    t.notice = "Shortcut updated"
+    if key == 0 then t.notice = "Shortcut cleared" end if
+    if reset then t.notice = "Default restored" end if
+    list_commands(s)
+end fn
+
+fn tool_action(s: Uniscreen, id: text) -> bool
+    let t = s.tools
+    if starts_with(id, "category.") then
+        show_category(s, substring(id, 9, id.len() - 9))
+        return true
+    end if
+    if id == "find" then
+        s.tools = fresh_tools()
+        s.tools.scoped = true
+        s.tools.category = t.category
+        s.panel = "commands"
+        list_commands(s)
+        return true
+    end if
+    if id == "page.next" or id == "page.back" then
+        let count = visible_rows(s.panel == "commands", s.height)
+        t.capturing = ""
+        let page = t.index / count
+        if id == "page.next" then
+            t.index = (page + 1) * count
+            if t.index >= t.rows.len() then t.index = 0 end if
+        else if page > 0 then t.index = (page - 1) * count
+        else if t.rows.len() > 0 then t.index = (t.rows.len() - 1) / count * count end if
+        t.notice = ""
+        t.confirm_reset = false
+        return true
+    end if
+    if starts_with(id, "run.") and s.panel == "commands" then
+        perform_command(s, substring(id, 4, id.len() - 4))
+        return true
+    end if
+    if s.panel != "settings" or t.category != "shortcuts" then return false end if
+    if starts_with(id, "bind.") then
+        let mut i: i64 = 0
+        for row in t.rows
+            if id == "bind." + row.id then
+                t.index = i
+                t.capturing = row.id
+                t.notice = ""
+                t.confirm_reset = false
+                return true
+            end if
+            i = i + 1
+        end for
+    else if id == "reset" and t.rows.len() > 0 then
+        bind_key(s, t.rows[t.index].id, 0, 0, true)
+        return true
+    else if id == "reset.all" then
+        t.capturing = ""
+        if t.confirm_reset then
+            let none: array<desk_binding> = []
+            s.bindings = none
+            t.notice = "All defaults restored"
+            t.confirm_reset = false
+            list_commands(s)
+        else
+            t.notice = "Select Confirm reset to restore every shortcut"
+            t.confirm_reset = true
+        end if
+        return true
+    end if
+    return false
+end fn
+
+pub fn perform_command(s: Uniscreen, id: text)
+    if s.access.visible or s.panel == "review" or s.tools.capturing != "" then return end if
+    let mut enabled = false
+    for row in screen_commands(s)
+        if row.id == id and row.enabled then
+            enabled = true
+            break
+        end if
+    end for
+    if not enabled then return end if
+    let book = current_book(s)
+    screen_cancel(s)
+    if id == "quit" then s.quit = true
+    else if id == "motion" then s.reduce_motion = not s.reduce_motion
+    else if id == "wiring" and book.lens.visible then activate(s, "desktop")
+    else if starts_with(id, "inspect.") then
+        activate(s, "shapes")
+        s.inspecting = substring(id, 8, id.len() - 8)
+    else if starts_with(id, "category.") then show_category(s, substring(id, 9, id.len() - 9))
+    else if starts_with(id, "source.") then
+        s.canvas.mode = canvas_mode(substring(id, 7, id.len() - 7))
+        s.canvas.failed = 0
+    else if starts_with(id, "edge.") then configure(s, substring(id, 5, id.len() - 5))
+    else if starts_with(id, "place.") or id == "next_shape" or id == "remove" then
+        let mut kind = command_piece(id)
+        if id == "next_shape" then kind = desk_next
+        else if id == "remove" then kind = desk_remove end if
+        if on_stage(book.stage) then book.stage = choose_stage(book.stage, book.desk, book.names, "home") end if
+        book.lens.visible = false
+        let (next, names) = desktop_input(book.desk, book.names, kind, 0, 0)
+        edited(book, next, names)
+    else activate(s, id) end if
+end fn
+
+# Process input only in the focused inlay. Search never dispatches a key
+# binding, and a captured chord never executes the operation it describes.
+fn tools_key(s: Uniscreen, key: i64, mods: i64)
+    let t = s.tools
+    let palette = s.panel == "commands"
+    let shortcuts = not palette and t.category == "shortcuts"
+    if t.capturing != "" then
+        if key == 0 then return end if
+        if key == 27 then
+            t.capturing = ""
+            t.notice = ""
+        else if key == 127 and mods == 0 then bind_key(s, t.capturing, 0, 0, false)
+        else bind_key(s, t.capturing, key, mods, false) end if
+        return
+    end if
+    if key == 27 then
+        if t.confirm_reset then
+            t.confirm_reset = false
+            t.notice = ""
+        else if palette and t.scoped then show_category(s, t.category)
+        else screen_cancel(s) end if
+        return
+    end if
+    if mods >= 2 then
+        if shortcuts and key == 8 and mods == 2 then activate(s, "reset") end if
+        return
+    end if
+    if not palette and key == 9 then
+        let paths = categories()
+        let mut i: i64 = 0
+        while i < paths.len() and paths[i] != t.category
+            i = i + 1
+        end while
+        let mut step: i64 = 1
+        if mods == 1 then step = paths.len() - 1 end if
+        show_category(s, paths[(i + step) % paths.len()])
+        return
+    end if
+    if not palette and key == 47 then activate(s, "find")
+    else if palette or shortcuts then
+        if key == 1003 or (key == 9 and mods == 1) then step_result(t, -1)
+        else if key == 1004 or key == 9 then step_result(t, 1)
+        else if key == 1001 then activate(s, "page.back")
+        else if key == 1002 then activate(s, "page.next")
+        else if key == 13 and t.rows.len() > 0 then
+            let id = t.rows[t.index].id
+            if palette then perform_command(s, id)
+            else activate(s, "bind." + id) end if
+        else if key == 8 or (key >= 32 and key <= 126) then
+            s.entry = t.query
+            edit_entry(s, key, mods == 1)
+            t.query = s.entry
+            s.entry = ""
+            t.index = 0
+            t.notice = ""
+            t.confirm_reset = false
+            list_commands(s)
+        end if
+    else if t.category == "drawer" and key == 1001 then configure(s, "minus")
+    else if t.category == "drawer" and key == 1002 then configure(s, "plus")
+    else
+        let id = command_for(screen_commands(s), key, mods)
+        if id == "canvas" or id == "access" or id == "theme" or id == "motion" then activate(s, id) end if
+    end if
+end fn
+
 fn activate(s: Uniscreen, id: text)
     if id == "block" or id == "" then return end if
+    if (s.panel == "commands" or s.panel == "settings") and tool_action(s, id) then return end if
     if s.panel == "shapes" and (id == "next" or id == "previous") then
         inspect_step(s, id == "previous")
         return
@@ -704,6 +957,10 @@ fn activate(s: Uniscreen, id: text)
     let picking = menu.visible
     screen_cancel(s)
     if id == previous or id == "close" then return end if
+    if id == "category.drawer" then
+        show_category(s, "drawer")
+        return
+    end if
     if id == "access" then
         open_access(s.access)
         return
@@ -719,6 +976,7 @@ fn activate(s: Uniscreen, id: text)
     if system_inlay(id).is_ok() or id == "rename" or id == "drawer" or id == "canvas" or id == "shapes"
         or id == "arrangements" or id == "commands" then
         s.panel = id
+        if id == "commands" then list_commands(s) end if
         if id == "terminal" then s.reply = "desk    cards    shapes    inspect atom-ID    clear" end if
         return
     end if
@@ -863,23 +1121,66 @@ fn edit_entry(s: Uniscreen, key: i64, shifted: bool)
         else if key == 32 then glyph = " "
         else if key == 58 or (key == 59 and shifted) then glyph = ":"
         else if key == 45 then glyph = "-"
-        else if key == 46 then glyph = "." end if
+        else if key == 46 then glyph = "."
+        else if (s.panel == "settings" or s.panel == "commands") and (key == 43 or (key == 61 and shifted)) then glyph = "+" end if
         s.entry = s.entry + glyph
     end if
 end fn
 
 pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
+    let mut mods: i64 = 0
+    if shifted then mods = 1 end if
+    screen_chord(s, key, mods)
+end fn
+
+fn bound_action(s: Uniscreen, key: i64, mods: i64) -> text
+    let rows = screen_commands(s)
+    let id = command_for(rows, key, mods)
+    if id != "" then return id end if
+    # The original bare K remains a desk-only alias until either key is remapped.
+    if key == 107 and mods == 0 then
+        for binding in s.bindings
+            if binding.id == "commands" or (binding.key == 107 and binding.mods == 0) then return "" end if
+        end for
+        return "commands"
+    end if
+    return ""
+end fn
+
+pub fn screen_chord(s: Uniscreen, key: i64, mods: i64)
     s.armed = idle_press()
+    let shifted = mods % 2 == 1
     let book = current_book(s)
     if s.access.visible then
+        if mods >= 2 or (mods != 0 and key == 13) then return end if
         let mut code = key as i32
         if key >= 1001 and key <= 1004 then code = 9 end if
         access_key(s.access, code)
         access_choice(s)
         return
     end if
+    if s.tools.capturing != "" then
+        tools_key(s, key, mods)
+        return
+    end if
+    # Protect typed drafts, consent and the Reactor's own search.
+    if mods >= 2 and (s.panel == "terminal" or s.panel == "rename" or book.ui.menu.visible) then return end if
+    if mods >= 2 then
+        let id = bound_action(s, key, mods)
+        if s.panel == "review" then
+            if id == "access" then activate(s, "access") end if
+        else if (key == 112 and mods == 3) or id == "commands" then
+            activate(s, "commands")
+        else if s.panel == "settings" or s.panel == "commands" then tools_key(s, key, mods)
+        else if s.panel == "" and not s.tip.keyboard and id != "" then perform_command(s, id) end if
+        return
+    end if
+    if s.panel == "settings" or s.panel == "commands" then
+        tools_key(s, key, mods)
+        return
+    end if
     if s.panel == "" and not book.ui.menu.visible and book.desk.drag == 0 and book.lens.source < 0 then
-        if key == 47 or key == 63 then
+        if (key == 47 or key == 63) and mods == 0 then
             if s.tip.keyboard then s.tip = no_tip()
             else
                 s.tip = Tooltip { id: "activity", since: s.ms, crossing_until: -1, keyboard: true, alternate: false }
@@ -914,7 +1215,7 @@ pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
         if key == 27 then screen_cancel(s)
         else if key == 1001 then review_action(s, "previous")
         else if key == 1002 then review_action(s, "next")
-        else if key == 112 then activate(s, "access")
+        else if bound_action(s, key, mods) == "access" then activate(s, "access")
         else if key == 9 then
             # A newly opened review has no selected action. Changing the
             # recipient also clears focus so Return cannot act on another link.
@@ -922,7 +1223,7 @@ pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
             if not s.access.granted then primary = "access" end if
             if s.review_focus == primary or (shifted and s.review_focus == "") then s.review_focus = "forget"
             else s.review_focus = primary end if
-        else if key == 13 and s.review_focus != "" then
+        else if key == 13 and mods == 0 and s.review_focus != "" then
             for c in controls(s)
                 if c.id == s.review_focus and c.enabled then
                     activate(s, c.id)
@@ -930,10 +1231,6 @@ pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
                 end if
             end for
         end if
-        return
-    end if
-    if s.panel == "" and book.lens.visible and key == 118 and book.pending.len() > 0 then
-        activate(s, "review")
         return
     end if
     if s.panel == "" and book.lens.visible and ((key == 9 and not shifted)
@@ -945,10 +1242,8 @@ pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
     end if
     if key == 27 then screen_cancel(s)
     else if s.panel == "terminal" or s.panel == "rename" then edit_entry(s, key, shifted)
-    else if key == 105 and (s.panel == "" or s.panel == "activity" or s.panel == "shapes") then activate(s, "shapes")
     else if s.panel == "shapes" and (key == 9 or key == 1001 or key == 1002) then
         inspect_step(s, key == 1001 or (key == 9 and shifted))
-    else if key == 99 and (s.panel == "" or s.panel == "settings" or s.panel == "canvas") then activate(s, "canvas")
     else if s.panel == "canvas" then
         if key == 13 then screen_cancel(s)
         else if key == 116 then activate(s, "theme")
@@ -956,32 +1251,14 @@ pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
         else if key >= 49 and key <= 52 then
             let options = ["plain", "field", "image", "movie"]
             activate(s, options[key - 49])
-        end if
-    else if key == 112 and (s.panel == "" or s.panel == "settings") then activate(s, "access")
-    else if key == 100 then activate(s, "drawer")
-    else if key == 101 and (s.panel == "commands" or s.panel == "arrangements") then activate(s, "rename")
-    else if key == 110 and s.panel == "arrangements" and s.books.len() < 4 then activate(s, "new")
-    else if key == 114 and s.panel == "commands" then activate(s, "reactor")
-    else if key == 107 and s.panel == "commands" then screen_cancel(s)
-    else if s.panel == "settings" and key == 1001 then configure(s, "minus")
-    else if s.panel == "settings" and key == 1002 then configure(s, "plus")
-    else if s.panel != "" then return
+        else if bound_action(s, key, mods) == "canvas" then screen_cancel(s) end if
+    else if s.panel != "" then
+        let id = bound_action(s, key, mods)
+        if id == "drawer" or (id == "shapes" and (s.panel == "activity" or s.panel == "shapes"))
+            or (s.panel == "arrangements" and (id == "new" or id == "rename")) then activate(s, id) end if
     else if key == 13 and not book.lens.visible and card_count(book.desk.page) == 0 then
         let (next, names) = place_sample(book.desk, book.names)
         edited(book, next, names)
-    else if key == 119 then
-        if book.lens.visible then activate(s, "desktop")
-        else activate(s, "wiring") end if
-    else if key == 104 then activate(s, "home")
-    else if key == 107 then activate(s, "commands")
-    else if key == 97 then activate(s, "activity")
-    else if key == 115 then activate(s, "settings")
-    else if key == 96 then activate(s, "terminal")
-    else if key == 114 then activate(s, "reactor")
-    else if key == 110 then activate(s, "new")
-    else if key == 101 then activate(s, "rename")
-    else if key == 116 then activate(s, "theme")
-    else if key == 113 then s.quit = true
     else if key == 9 then
         let mut index: i64 = 0
         while s.strip.tabs[index].id != s.strip.active
@@ -990,6 +1267,9 @@ pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
         let mut step: i64 = 1
         if shifted then step = s.books.len() - 1 end if
         switch_to(s, s.strip.tabs[(index + step) % s.books.len()].id)
+    else
+        let id = bound_action(s, key, mods)
+        if id != "" then perform_command(s, id) end if
     end if
 end fn
 
@@ -1058,13 +1338,6 @@ fn inlay(s: Uniscreen, scene: Scene, words: vec<text>) -> Scene
                 + Convert.i64_to_text(book.pending.len()) + " saved offline    /    "
                 + Convert.i32_to_text(ledger_length(book.wires.policy)) + " wiring decisions", text_label, role_ink)
         end if
-    else if s.panel == "settings" then
-        out = bar_caption(out, words, x, 348, "DRAWER EDGE", text_ambient, role_ink_dim)
-        out = bar_caption(out, words, x + 70, 489, "Anchor    " + Convert.i64_to_text(s.drawer.anchor / 10)
-            + "%", text_label, role_ink)
-        let mut location = "Slide from " + s.drawer.edge
-        if drawer_in_unibar(s.drawer).unwrap() then location = "In the UNIBAR menu" end if
-        out = bar_caption(out, words, x, 548, location, text_label, role_ink)
     else if s.panel == "terminal" or s.panel == "rename" then
         let mut hint = "Enter a title and press Return"
         if s.panel == "terminal" then hint = "READ ONLY     /     CURRENT DESK" end if
@@ -1149,6 +1422,9 @@ pub fn resize_screen(s: Uniscreen, width: i32, height: i32)
     if width > 0 and height > 0 and (s.width != width or s.height != height) then
         s.width = width
         s.height = height
+        s.tools.capturing = ""
+        s.tools.confirm_reset = false
+        s.tools.notice = ""
         s.armed = idle_press()
         s.tip = no_tip()
         let book = current_book(s)
@@ -1188,16 +1464,61 @@ fn tip_detail(s: Uniscreen, id: text) -> text
     end if
     if id == "wiring" then return Convert.i32_to_text(wire_count(book.wires)) + " connected    /    "
         + Convert.i64_to_text(book.pending.len()) + " saved offline" end if
-    if id == "commands" then return "Commands for this desk" end if
+    if id == "commands" then return "Search actions, desks and atoms" end if
     if id == "reactor" then return "Applications and profiles" end if
     if id == "drawer" then return s.drawer.edge + "    /    " + Convert.i64_to_text(s.drawer.anchor / 10) + "%" end if
     return active_desk(s.strip).unwrap().title
+end fn
+
+# Lambda's standalone instruments assume a fixed P. Adapt only their own
+# generated text primitives. Never edit a shared label or a stored shape.
+fn access_caption(label: text, key: text) -> text
+    if key == "P" then return label end if
+    if label == "ACCESS   P" then
+        if key == "" or key.len() > 4 then return "ACCESS" end if
+        return "ACCESS   " + key
+    end if
+    if label == "Press P to revisit permissions." then
+        if key == "" then return "Review access in Settings." end if
+        return "Press " + key + " to revisit permissions."
+    end if
+    if label == "Press P to review access" or label == "P to allow Monitor access"
+        or label == "Press P to allow Monitor access." then
+        if key == "" or key.len() > 10 then return "Review access in Settings" end if
+        return key + " to review access"
+    end if
+    return label
+end fn
+
+fn access_labels(scene: Scene, words: vec<text>, first: i32, key: text)
+    if key == "P" then return end if
+    let mut i = first
+    while i < primitive_count(scene)
+        if scene_cell(scene.kind, i) == draw_text then
+            let before = vec_get(words, scene_cell(scene.text, i)).unwrap_or("")
+            let after = access_caption(before, key)
+            if before != after then
+                let handle = vec_length(words)
+                let _ = vec_push(words, after)
+                set_scene_cell(scene.text, i, handle)
+                set_scene_cell(scene.text_len, i, after.len() as i32)
+            end if
+        end if
+        i = i + 1
+    end while
 end fn
 
 pub fn screen_scene(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
     resize_screen(s, v.width, v.height)
     let book = current_book(s)
     let (scene, words) = surface(s, v)
+    let mut access_key_name = "P"
+    for binding in s.bindings
+        if binding.id == "access" then access_key_name = shortcut_label(binding.key, binding.mods) end if
+    end for
+    if access_key_name != "P" and offers_ports(book.desk, book.names) then
+        access_labels(scene, words, 0, access_key_name)
+    end if
     lay_canvas(scene, s.canvas, s.reduce_motion)
     let b = bar_state(s)
     let bottom = band(s.height)
@@ -1208,7 +1529,7 @@ pub fn screen_scene(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
     out = line(out, depth_surface, role_line, 0, bottom, 1000, bottom, false)
     if book.lens.visible and s.panel == "" and not s.access.visible and offers_ports(book.desk, book.names)
         and (book.lens.source >= 0 or book.lens.note != "") then
-        let hint = connection_hint(book.lens, book.wires, book.desk, book.names)
+        let hint = access_caption(connection_hint(book.lens, book.wires, book.desk, book.names), access_key_name)
         out = bar_caption(out, words, 18, bottom + 7, shorten(hint, s.width * 58 / 700), text_ambient, role_ink_dim)
     end if
     let items = controls(s)
@@ -1220,7 +1541,7 @@ pub fn screen_scene(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
     end if
     for c in items
         let hover = contains_point(c, v.pointer_x, v.pointer_y)
-        if c.style == "canvas" then continue end if
+        if c.style == "canvas" or c.style == "tool" or c.style == "result" then continue end if
         if c.style == "port" then
             let mut ink = role_ink
             if hover or c.id == "review" or (c.id == "access" and s.access.granted) then ink = role_accent end if
@@ -1264,14 +1585,22 @@ pub fn screen_scene(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
         if c.title.len() > 22 then size = text_ambient end if
         out = bar_caption(out, words, c.x + 10, c.y + 10, c.title, size, role)
     end for
+    if s.panel == "settings" or s.panel == "commands" then
+        out = paint_tools(out, words, v, items, s.tools, s.panel == "commands", s.drawer, s.dark, s.reduce_motion,
+            s.canvas, s.access.granted, s.output_name, s.refresh_millihz)
+    end if
     if s.panel == "canvas" then out = paint_canvas_dock(out, words, v, s.canvas, s.reduce_motion, items) end if
     if s.panel == "" and not s.access.visible and tip_ready(s.tip, s.ms) then
         for c in items
             if s.tip.id == c.id and tip_source(c) then
-                out = paint_tip(out, words, v, s.tip, c, s.ms, s.reduce_motion, tip_detail(s, c.id))
+                out = paint_tip(out, words, v, s.tip, c, s.ms, s.reduce_motion, tip_detail(s, c.id), s.bindings)
             end if
         end for
     end if
-    if s.access.visible then out = describe_access(out, words, v, s.access) end if
+    if s.access.visible then
+        let first = primitive_count(out)
+        out = describe_access(out, words, v, s.access)
+        access_labels(out, words, first, access_key_name)
+    end if
     return (out, words)
 end fn

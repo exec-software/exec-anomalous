@@ -352,7 +352,7 @@ oculus_suites := smoke scene-smoke manager-smoke compositor-smoke input-smoke \
     appearance-smoke session-smoke lattice-smoke arrange-smoke present-smoke \
     stage-smoke pointing-smoke painting-smoke pane-smoke free-smoke move-smoke
 oculus_targets := $(addprefix oculus-,$(oculus_suites))
-oculus_host_targets := oculus-canvas oculus-canvas-smoke oculus-canvas-preview-smoke oculus-inspection-smoke \
+oculus_host_targets := oculus-commands-smoke oculus-canvas oculus-canvas-smoke oculus-canvas-preview-smoke oculus-inspection-smoke \
     oculus-wiring oculus-wiring-smoke oculus-wiring-preview-smoke \
     oculus-layout-smoke oculus-profile-smoke oculus-lambda-stage-smoke \
     oculus-desks-smoke oculus-history-smoke oculus-uniscreen oculus-uniscreen-smoke \

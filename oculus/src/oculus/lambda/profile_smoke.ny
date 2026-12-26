@@ -3,6 +3,7 @@ module oculus.lambda.profile_smoke
 import nil.std.core
 import nil.std.io
 import nil.std.system
+import anomalous.desk
 import lambda.host.metrics
 import lambda.host.permission
 import lambda.host.wiring
@@ -12,6 +13,7 @@ import lambda.surface.monitor
 import oculus.lambda.uniscreen
 import oculus.lambda.profile
 import oculus.lambda.canvas
+import oculus.lambda.commands
 
 fn require_profile(ok: bool, why: text)
     if not ok then panic(why) end if
@@ -38,9 +40,17 @@ fn drag_preview(p: Profile)
     saved(p, 1)
 end fn
 
-fn click_setting(s: Uniscreen, x: i32, y: i32)
-    screen_pointer(s, desk_press, x, y)
-    screen_pointer(s, desk_release, x, y)
+fn press_control(s: Uniscreen, id: text)
+    for c in controls(s)
+        if c.id == id and c.enabled then
+            let x = c.x + c.w / 2
+            let y = c.y + c.h / 2
+            screen_pointer(s, desk_press, x, y)
+            screen_pointer(s, desk_release, x, y)
+            return
+        end if
+    end for
+    panic("Missing profile control " + id)
 end fn
 
 fn edit(p: Profile)
@@ -53,11 +63,13 @@ fn edit(p: Profile)
     screen_key(s, 116, false)
     saved(p, 3)
     screen_key(s, 115, false)
-    click_setting(s, 300, 400)
+    press_control(s, "category.drawer")
+    press_control(s, "left")
     saved(p, 4)
-    screen_key(s, 1001, false)
+    press_control(s, "minus")
     saved(p, 5)
-    click_setting(s, 550, 610)
+    press_control(s, "category.appearance")
+    press_control(s, "motion")
     saved(p, 6)
     screen_key(s, 27, false)
     # A different desk's edit must count even when the active page is unchanged.
@@ -76,16 +88,6 @@ fn verify(p: Profile)
         and s.reduce_motion and s.panel == "", "Lost appearance or restored an inlay")
     require_profile(card_count(s.books[0].desk.page) == 3, "Lost background edit")
     saved(p, 7)
-end fn
-
-fn press_control(s: Uniscreen, id: text)
-    for c in controls(s)
-        if c.id == id and c.enabled then
-            click_setting(s, c.x + c.w / 2, c.y + c.h / 2)
-            return
-        end if
-    end for
-    panic("Missing profile control " + id)
 end fn
 
 # Exercise the same autosave boundary as the Linux host. No sample ever
@@ -120,6 +122,16 @@ fn save_connection(p: Profile)
     screen_key(s, 27, false)
     require_profile(s.canvas.mode == plain_canvas, "Canvas mode did not change")
     saved(p, 4)
+    s.bindings = change_binding(s.bindings, "theme", 0, 0, false).unwrap()
+    s.bindings = change_binding(s.bindings, "settings", 106, 4, false).unwrap()
+    saved(p, 5)
+    # The saved copy must not alias an edited row, even at the same length.
+    for row in s.bindings
+        if row.id == "settings" then row.mods = 2 end if
+    end for
+    saved(p, 6)
+    require_profile(change_binding(s.bindings, "settings", 97, 0, false).is_error(), "Reassigned Activity's key")
+    saved(p, 6)
 end fn
 
 fn reopened_connection(p: Profile, pending: i64)
@@ -130,6 +142,14 @@ fn reopened_connection(p: Profile, pending: i64)
         and instrument(book.desk, book.names, 2) == desk_peak, "Lost Wiring desk")
     require_profile(book.pending.len() == pending and book.link_revision == 0, "Unexpected saved connections")
     require_profile(s.canvas.mode == plain_canvas and s.panel == "", "Lost canvas or reopened a transient control")
+    let map = bind_commands(default_commands(), s.bindings).unwrap()
+    if pending == 1 then
+        require_profile(s.bindings.len() == 2 and command_for(map, 106, 2) == "settings"
+            and command_for(map, 116, 0) == "", "Lost shortcut overrides at restart")
+    else
+        require_profile(s.bindings.len() == 0 and command_for(map, 115, 0) == "settings"
+            and command_for(map, 116, 0) == "theme", "Shortcut reset did not survive restart")
+    end if
     require_profile(not s.access.granted and granted_count(s.metrics.policy) == 0 and s.feed.count == 0
         and wire_count(book.wires) == 0 and book.wires.window.count == 0
         and ledger_length(book.wires.policy) == 0, "Restored live access or readings")
@@ -144,14 +164,26 @@ fn forget_connection(p: Profile)
     let book = current_book(s)
     let revision = book.desk.page.revision
     require_profile(book.pending[0].source == 0 and book.pending[0].target == 2, "Wrong saved endpoints")
+    let dark = s.dark
+    screen_key(s, 116, false)
+    screen_key(s, 115, false)
+    require_profile(s.dark == dark and s.panel == "", "A displaced shortcut still ran")
+    screen_chord(s, 106, 2)
+    require_profile(s.panel == "settings", "Restored Ctrl+J did not open Settings")
+    press_control(s, "category.shortcuts")
+    press_control(s, "reset.all")
+    saved(p, 6)
+    press_control(s, "reset.all")
+    press_control(s, "close")
+    saved(p, 7)
     press_control(s, "wiring")
     press_control(s, "review")
     require_profile(s.panel == "review" and not metrics_allowed(s.metrics), "Review requires no access")
-    saved(p, 4)
+    saved(p, 7)
     press_control(s, "forget")
     require_profile(book.pending.len() == 0 and book.link_revision == 1 and book.desk.page.revision == revision
         and ledger_length(s.metrics.policy) == 0 and wire_count(book.wires) == 0, "Forget changed access or cards")
-    saved(p, 5)
+    saved(p, 8)
 end fn
 
 fn refuse_save(p: Profile)
@@ -185,7 +217,7 @@ fn main() -> i32
     else if action == "forget" then forget_connection(p)
     else if action == "forgotten" then
         reopened_connection(p, 0)
-        saved(p, 5)
+        saved(p, 8)
     else if action == "resave" then
         verify(p)
         screen_key(p.screen, 116, false)

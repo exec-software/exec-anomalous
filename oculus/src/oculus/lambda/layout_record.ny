@@ -6,6 +6,8 @@
 # desk. Rows are local to that desk and numbered from zero in paint order.
 # Version 3 adds one canvas mode byte after the last desk. A provider handle,
 # media path or executable shader cannot be supplied by a saved layout.
+# Version 4 appends a u8 override count, then a u8 length, ASCII command ID,
+# u8 key and u8 modifiers per override. An absent ID follows the host default.
 # CRC-32 covers everything before the final four bytes.
 module oculus.lambda.layout_record
 
@@ -24,6 +26,7 @@ import oculus.lattice.cell
 import oculus.lambda.uniscreen
 import oculus.lambda.inspection
 import oculus.lambda.canvas
+import oculus.lambda.commands
 
 pub const layout_limit: i64 = 4096
 const header_size: i64 = 12
@@ -48,7 +51,7 @@ fn package_code(id: text) -> i32
 end fn
 
 # The first two slots are the shipped desks. Profiles inherit their owner's
-# application label and local action. No saved string can bind a command.
+# application label and local action. No saved string can introduce a command.
 fn local_tab(defaults: desk_strip, index: i64, owner: i32, title: text) -> Result<desk_tab, text>
     let id = package_for(owner)
     if id == "" then return Result.Error("Unknown Reactor package") end if
@@ -163,13 +166,37 @@ fn write_cards(data: array<u8>, book: Workbench) -> text
     return write_wires(data, book, view.order)
 end fn
 
+fn write_bindings(data: array<u8>, overrides: array<desk_binding>) -> text
+    let commands = default_commands()
+    if overrides.len() > commands.len() or overrides.len() > 255
+        or bind_commands(commands, overrides).is_error() then return "Invalid shortcut overrides" end if
+    data.push(overrides.len() as u8)
+    for row in overrides
+        let length = row.id.len()
+        if length < 1 or length > 255 or row.key < 0 or row.key > 255 or row.mods < 0 or row.mods > 255 then
+            return "Invalid shortcut encoding"
+        end if
+        data.push(length as u8)
+        let mut j: i64 = 0
+        while j < length
+            let ch = byte_at(row.id, j)
+            if ch < 33 or ch > 126 then return "Invalid command ID" end if
+            data.push(ch as u8)
+            j = j + 1
+        end while
+        data.push(row.key as u8)
+        data.push(row.mods as u8)
+    end for
+    return ""
+end fn
+
 pub fn encode_layout(s: Uniscreen) -> Result<array<u8>, text>
     let tabs = s.books.len()
     if tabs < 2 or tabs > 4 or tabs != s.strip.tabs.len() then return Result.Error("Invalid desk count") end if
     let side = edge_code(s.drawer.edge)
     if side < 0 or drawer_in_unibar(s.drawer).is_error() then return Result.Error("Invalid drawer setting") end if
     if s.canvas.mode < plain_canvas or s.canvas.mode > movie_canvas then return Result.Error("Invalid canvas") end if
-    let data: array<u8> = [79 as u8, 67 as u8, 85 as u8, 76 as u8, 3 as u8,
+    let data: array<u8> = [79 as u8, 67 as u8, 85 as u8, 76 as u8, 4 as u8,
         tabs as u8, 255 as u8, 0 as u8, 0 as u8, side as u8, 0 as u8, 0 as u8]
     if s.dark then data[7] = 1 as u8 end if
     if s.reduce_motion then data[8] = 1 as u8 end if
@@ -201,6 +228,8 @@ pub fn encode_layout(s: Uniscreen) -> Result<array<u8>, text>
     end while
     if data[6] == 255 as u8 then return Result.Error("Unknown active desk") end if
     data.push(s.canvas.mode as u8)
+    let failure = write_bindings(data, s.bindings)
+    if failure != "" then return Result.Error(failure) end if
     let footer = data.len()
     if footer + 4 > layout_limit then return Result.Error("Layout exceeds size limit") end if
     let sum = crc32(data, 0, footer).unwrap()
@@ -257,13 +286,41 @@ fn read_wires(data: array<u8>, start: i64, limit: i64, book: Workbench) -> Resul
     return Result.Ok(end_pairs)
 end fn
 
+# Validate the complete map at once. A pair of remapped commands can
+# exchange shortcuts even though either change alone would conflict.
+fn read_bindings(data: array<u8>, start: i64, limit: i64, overrides: array<desk_binding>) -> Result<i64, text>
+    if start >= limit then return Result.Error("Missing shortcut count") end if
+    let count = data[start] as i64
+    let commands = default_commands()
+    if count > commands.len() then return Result.Error("Invalid shortcut count") end if
+    let mut pos = start + 1
+    while overrides.len() < count
+        if pos >= limit then return Result.Error("Missing shortcut entry") end if
+        let length = data[pos] as i64
+        pos = pos + 1
+        let end_id = pos + length
+        if length == 0 or end_id + 2 > limit then return Result.Error("Invalid shortcut length") end if
+        let mut id = ""
+        while pos < end_id
+            let ch = data[pos] as i64
+            if ch < 33 or ch > 126 then return Result.Error("Invalid command ID") end if
+            id = id + from_byte(ch)
+            pos = pos + 1
+        end while
+        overrides.push(desk_binding { id: id, key: data[pos] as i64, mods: data[pos + 1] as i64 })
+        pos = pos + 2
+    end while
+    if bind_commands(commands, overrides).is_error() then return Result.Error("Invalid shortcut overrides") end if
+    return Result.Ok(pos)
+end fn
+
 pub fn decode_layout(data: array<u8>) -> Result<Uniscreen, text>
     if data.len() < header_size + 4 or data.len() > layout_limit then
         return Result.Error("Invalid layout length")
     end if
     let version = data[4] as i32
     if data[0] != 79 as u8 or data[1] != 67 as u8 or data[2] != 85 as u8 or data[3] != 76 as u8
-        or version < 1 or version > 3 then return Result.Error("Unknown layout format") end if
+        or version < 1 or version > 4 then return Result.Error("Unknown layout format") end if
     let limit = data.len() - 4
     if crc32(data, 0, limit).unwrap() != read_u32_le(data, limit, data.len()).unwrap() then
         return Result.Error("Invalid layout checksum")
@@ -320,10 +377,15 @@ pub fn decode_layout(data: array<u8>) -> Result<Uniscreen, text>
         i = i + 1
     end while
     s.canvas.mode = plain_canvas
-    if version == 3 then
+    if version >= 3 then
         if pos >= limit or data[pos] as i32 > movie_canvas then return Result.Error("Invalid canvas") end if
         s.canvas.mode = data[pos] as i32
         pos = pos + 1
+    end if
+    if version >= 4 then
+        let next = read_bindings(data, pos, limit, s.bindings)
+        if next.is_error() then return Result.Error(next.unwrap_error()) end if
+        pos = next.unwrap()
     end if
     if pos != limit then return Result.Error("Trailing layout bytes") end if
     s.books = books
