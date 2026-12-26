@@ -93,6 +93,10 @@ records writes to that memory and stops at `fstat(1, …)`.
 query in later launches. The [final launch](../notebook/Development/2026-12-21%20Linux%20Echo%20Output%20Log.md)
 writes `Anomalous\n`, closes descriptors 1 and 2 and reaches
 `exit_group(0)` at call 36.
+[ADR 0211](adr/0211-copy-linux-standard-input-through-cat.md) adds
+a read-only stdin file. The [cat launches](../notebook/Development/2026-12-25%20Linux%20Cat%20Input%20Log.md)
+copy binary and text input through the caller heap, observe EOF and
+exit at call 41.
 Foreign syscall and ELF policy remain in userspace.
 Windows and macOS follow the Linux baseline.
 
@@ -363,12 +367,12 @@ boundaries and the source evidence. The next gates are:
 3. Qualify the native NIL interpreter and connect Antimatter Next's runtime
    and desktop provider to the native services. Compare window, input and
    open/edit/save/relaunch behavior with its Linux host build.
-4. Preserve the silent `true` exit and the exact output and exit of `echo`
-   as Linux regressions. Keep the earlier allocation and pending-call
-   cases. Next, exercise a caller that reads a known input and writes
-   its contents through the adapter. Qualify the services needed by the
-   Antimatter Next Linux bundle, then compare its behavior in the guest
-   with the native application.
+4. Preserve the silent `true` exit, the `echo` capture and both `cat`
+   copies as Linux regressions. Keep the earlier allocation and pending-call
+   cases. Next, exercise multiple nonempty reads before EOF and check
+   that each write uses the current bytes and count. Qualify the services
+   needed by the Antimatter Next Linux bundle, then compare its behavior
+   in the guest with the native application.
    Windows and macOS, Reliquary framing, inference and HAG acceleration
    follow separately.
 

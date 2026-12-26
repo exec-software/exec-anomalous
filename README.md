@@ -41,7 +41,12 @@ desktop, or a security boundary for sensitive workloads.
   [receives a private 1 MiB mapping](docs/adr/0209-back-the-linux-echo-allocation.md)
   and checks the status of stdout. The guest captures `Anomalous\n`
   from that allocation. Echo closes stdout and stderr and calls
-  `exit_group(0)`. Both Linux programs use fixed launch profiles.
+  `exit_group(0)`.
+- The unchanged `/usr/bin/cat` [copies standard input to standard
+  output](docs/adr/0211-copy-linux-standard-input-through-cat.md).
+  Two launches copy a 13-byte binary sample and a four-byte text sample,
+  reach EOF, close descriptors 0 through 2 and exit successfully.
+  All three Linux programs use fixed launch profiles.
 - An experimental host-only NIL executor runs admitted integer/text programs
   with bounded console output. A separate profile-2 increment adds validated
   static calls, branches, loops and bounded recursion, qualified by 25 final
@@ -119,9 +124,19 @@ The echo profile reads `/usr/bin/echo` by default. Set
 `ANOMALOUS_LINUX_LOADER_ECHO` to select a retained copy of the reviewed
 35,208-byte Ubuntu coreutils 9.4-3ubuntu6.3 executable. Its SHA-256 is
 `5c63567e30e1e9c99aabecc1b87a3780b3c134e3854de88c4ed48bedab736bf7`.
-Both profiles share the interpreter and libc pins. The
-[Linux echo log](notebook/Development/2026-12-21%20Linux%20Echo%20Output%20Log.md)
+The [Linux echo log](notebook/Development/2026-12-21%20Linux%20Echo%20Output%20Log.md)
 covers the execution trace, stdout capture, exit and resource recovery.
+
+Run `make linux-loader-cat-smoke` for nine launches at each memory size.
+The last two copy different inputs. The host verifies both byte sequences
+and prints `Cat` once. The input files are fixed in memory. This target
+does not read from your terminal. It uses `/usr/bin/cat` by default.
+Set `ANOMALOUS_LINUX_LOADER_CAT` to select a retained copy of the
+39,384-byte Ubuntu coreutils 9.4-3ubuntu6.3 executable with SHA-256
+`0d5c6788b9e87eb2f6672ae7dd1fb1fc9e4d13b930d988f28e4c040ff5b79c19`.
+All three profiles share the interpreter and libc pins. See the
+[Linux cat log](notebook/Development/2026-12-25%20Linux%20Cat%20Input%20Log.md)
+for details on the binary sample, EOF and exit.
 
 ## Build and boot
 
