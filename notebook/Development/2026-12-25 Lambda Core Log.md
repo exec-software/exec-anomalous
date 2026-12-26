@@ -277,3 +277,39 @@ the private mailbox and stopped the supervisor.
 These checks cover the two known Linux package bindings. Other shape
 types, an authenticated agent acting on this desk and the full guest
 desktop still need integration.
+
+## Canvas and control surfaces, 26 December
+
+Anomalous `977b2de` connects the Uniscreen to the optional Linux canvas
+provider in display `baa82c5`. The field follows the particle motion,
+proximity links and pointer waves in the Execute site source. GLES2 shades
+the light and bloom. Cairo draws the fine lines, nodes and controls and
+supplies gradients when EGL is unavailable. Only a session handle crosses
+the display boundary. Layout version 3 adds one byte for the selected
+source. Older layouts keep Plain. Paths, pixels and executable code stay
+out of the layout.
+
+The UNIBAR presents system tools and the active application's quick action
+as glyphs. A tooltip can add state and a secondary action. The pointer can
+cross a neighboring key briefly while moving diagonally into that action.
+Activity, Terminal and the in-process inspection call share Dimension's
+desk snapshot from `7368412`. A live CPU to Peak wire was visible from
+both endpoints. Restart preserved the proposal with access off. Revoking
+access after reconnection removed the sample and the host released the
+mailbox on exit.
+
+A clean export with Dimension `86a07cd`, Lambda `ffa31a5` and display
+runtime `b13a6bd` passed the 16 standalone suites plus Lambda, desks,
+stage, history, Wiring, layout, profile, inspection and canvas checks.
+The ordinary desk, Wiring and Canvas presented 234, 225 and 179 primitives
+respectively. The standard nested provider also presented the ordinary
+desk. The display checks covered nested Linux, simulated KMS, Matrix and
+Canvas. The Canvas suite also passed with EGL unavailable.
+
+On a private 1280 × 800 Linux display, independent captures changed during
+particle motion and looping WebM playback. They matched byte for byte with
+motion reduced. A JPEG choice reopened unchanged. An invalid picture kept
+the Plain fallback visible under the pointer. Reselecting the icon loaded
+the repaired picture in the same session. The media paths are host inputs
+until a native picker is available. The built-in field is the only shader
+choice. The guest and authenticated Agnes report placement remain open.

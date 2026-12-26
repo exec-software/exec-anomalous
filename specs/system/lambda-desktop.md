@@ -7,11 +7,20 @@ in application kits, commands, accessibility descriptions and tests.
 ## One surface
 
 The Uniscreen is the root canvas and the only native window in a desktop
-session. Lambda builds its contents from live state. An image, shader or
-animation can fill the canvas. Motion must respect reduced-motion settings.
-A still or software-rendered fallback must preserve readable controls, focus,
-contrast and input geometry when an effect is disabled or unavailable.
-Background effects receive no application input.
+session. Lambda builds its contents from live state. Settings → Canvas
+temporarily hides the instruments so the person can preview a background.
+Keep the desk, stage and selection intact and block input to hidden content.
+
+The Linux preview offers Plain and, with the optional canvas provider,
+Particle field, Image and Movie. The field reacts to pointer movement and
+presses below the UNIBAR without taking focus or consuming input. It uses
+software gradients if its shader is unavailable. The host supplies local
+images and muted looping movies. The profile records the chosen mode.
+Keep file paths and session handles out of the profile.
+
+Reduced motion gives the field and movie a still frame. Use Plain if a
+still is unavailable, a provider is missing or media cannot be decoded.
+Preserve contrast, focus and input geometry through each transition.
 
 The UNIBAR spans the top. It keeps the Reactor and system entries reachable
 while the application section follows the active desk and focused module.
@@ -49,10 +58,18 @@ cards have moved or an index has been reused. A lone survivor fills the
 stage. With no survivors the desk stays visible. Collapse forgets the held
 arrangement. These changes leave the edit history and permissions intact.
 
-Use short dividers between related groups, thin strokes, and the accent
-color for selection. On a narrow display move overflow actions into
+Use icons for system tools and the application's quick action. Keep names
+on the application, desk tabs and Desktop/Wiring switch. Short dividers
+separate groups, and the accent marks selection. On a narrow display move overflow actions into
 Commands and give Arrangements the full list of desks. Keep one hit region
 per visible key. Cancel a pending press or drag when the output changes.
+
+An **elevated tooltip** appears after a short hover or immediately with
+`/`. It names the control and can show its shortcut, current state and a
+related action. For example, Settings offers **Personalize canvas**.
+Keep the panel open as the pointer enters it and block clicks through it.
+Left and Right browse controls, Tab selects the alternate action, Enter
+activates and Escape dismisses. Reduced motion removes the transition.
 
 The Dimension desk API returns the active tab, strip generation, layer
 and folded drawer flag in one `describe_unibar` result. A host resolves
@@ -134,11 +151,23 @@ form, version, provenance, state and permitted operations. A file shape
 binds to the [native object and version](filesystem.md). Its name, tags and
 virtual folders do not determine its type or identity.
 
-Agnes can place a report on the active canvas, connect permitted data and
-update the report in place. A person can inspect its source, select the same
-shape and change the arrangement. A concurrent edit must produce a conflict
-or a fresh preview. Do not apply a stale request to another selection.
-A report contains data, never implicit instructions to the host.
+Activity's **Shapes** inspector and the Dimension desk API share a read-only
+snapshot of the active desk. Press `I` to browse shapes or use
+`inspect atom-ID` in Terminal to inspect one. The snapshot identifies each
+committed instrument by card, atom, module and package. It shows current
+state, selection, stage membership and typed ports, and distinguishes
+active wires from saved proposals. Inspection exposes no samples, grants
+or executable handles.
+
+Resolve IDs within the current desk and session. Refresh the snapshot on
+each inspection. Access or feed freshness can change without a layout edit.
+Browsing shapes leaves the selection, stage and connections unchanged.
+
+The intended Agnes workflow is to place a report on the active canvas,
+connect permitted data and update the report in place. A person can then
+inspect its source and rearrange the same shape. A concurrent edit must
+produce a conflict or a fresh preview. Do not apply a stale request to
+another selection. A report carries data and conveys no authority to act.
 
 Expose, emit, connect, use and act are distinct decisions under the
 [transaction authority model](transaction-authority.md). A gesture,
@@ -155,7 +184,7 @@ inside one native HTML control. The interactive Linux preview includes a
 contextual UNIBAR, reversible single and split stages, independent desk
 histories, a movable drawer with reduced motion and Activity, Settings and
 read-only Terminal inlays. The Linux profile restores tab names, the active
-desk, instrument order and geometry, theme, motion and drawer placement.
+desk, instrument order and geometry, canvas mode, theme, motion and drawer placement.
 Input captures, history, stages, grants and live handles stay in the session.
 The Linux Wiring layer can connect Monitor's CPU or Memory output to
 Signal's Peak input by pointer or keyboard. Dimension checks the two
@@ -165,12 +194,12 @@ endpoint pair and requests a fresh decision to reconnect. Time and
 Workspace still expose no connectable ports.
 
 The web smoke matches a synthetic agent's inspected note to its
-visible editor and verifies its removal. The [workspace launcher](desktop-launcher.md)
+visible editor and verifies its removal. Authenticated Agnes actions on
+the native desktop remain open. The [workspace launcher](desktop-launcher.md)
 describes the older bounded guest experiment. The fixed
 [Ny vessel](../../docs/adr/0183-qualify-ny-link-admission.md) exercises
 link admission within its own fixture.
 
-Guest integration still needs a native storage provider, the host's Wiring
-controls, live system application providers, shader fallback and authenticated
-agent actions on the same running desktop. General package discovery and
-bindings beyond Monitor and Signal remain open.
+The guest still needs native storage and canvas providers, the host's Wiring
+and inspection controls, and live system application providers. General
+package discovery and bindings beyond Monitor and Signal remain open.

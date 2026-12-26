@@ -44,10 +44,11 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | Term | Use it for |
 | --- | --- |
 | **Uniscreen** | The one root desktop surface. A host may supply one native window. |
-| **Canvas** | The drawable area of the Uniscreen, including its image, animation or shader and live content. |
+| **Canvas** | The drawable area of the Uniscreen. Its background can be plain, a particle field, a still image or a muted looping movie. Live content sits above it. |
 | **Lambda** | The desktop layer that composes applications, data and system controls. |
 | **Oculus** | The layer that resolves layout, routes input and presents pixels. |
 | **UNIBAR** | The top bar and its menu. It holds system entries and commands for the current application. |
+| **Elevated tooltip** | A temporary panel above the desk that names a control and can offer a shortcut, current details and a related action. |
 | **Home** | The four loose cards on the UNIBAR. Press once to set the stage aside, then again to return to the surviving cards. |
 | **Split across** | Place two regions side by side. |
 | **Split down** | Place one region above the other. |
@@ -69,6 +70,8 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Workbench** | A working arrangement of modules, controls and connections for a task. |
 | **Profile** | A named, reusable personal workbench definition listed under an application in the Reactor. |
 | **Shape** | An item of functionality or data with shared identity and semantics for people and agents. Its canon describes its form. |
+| **Desk snapshot** | A read-only description of the active desk's shapes, their origins, current states, typed ports and connections. |
+| **Shapes** | The inspector in Activity that lets a person browse a desk snapshot without changing the desk's selection. |
 | **Port** | A typed input or output on a shape. |
 | **Wire** | A directed connection from an output to an input. Permission to act on the data is checked separately. |
 | **Saved connection** | A profile's record of the two endpoints. It stays inactive on reopen until the user reviews and reconnects it. |
