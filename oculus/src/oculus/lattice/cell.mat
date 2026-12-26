@@ -1,0 +1,149 @@
+!!! oculus/lattice/cell.mat
+!!! The arrangement itself: regions, and what each one is.
+!!!
+!!! A lattice is a tree of cells. It is held here as a bounded table with
+!!! indices rather than as a recursive type, which is a deliberate choice and
+!!! not a limitation of the language -- Matrix carries payloads on choice
+!!! variants perfectly well.
+!!!
+!!! Three reasons, in the order they matter:
+!!!
+!!!   - **Resolution has to terminate, provably.** A compositor walks this
+!!!     every frame. A table with a fixed capacity and indices that only ever
+!!!     point within it can be walked iteratively with a bounded step count; a
+!!!     recursive type invites a recursive walk, and a malformed tree then
+!!!     costs a stack rather than an error.
+!!!   - **It is the house style below this line.** The kernel holds everything
+!!!     in fixed-capacity tables with generational identities, for the same
+!!!     reason. A windowing layer that may one day sit closer to it should not
+!!!     have to be rewritten to get there.
+!!!   - **A cell identity survives editing.** An index into a table is a stable
+!!!     name for a region, so a split can be collapsed without renaming its
+!!!     siblings -- which is what the arrangement operations need.
+!!!
+!!! The capacity is a real ceiling and is meant to be. An arrangement is
+!!! something a person made by hand; the number of regions on a desktop is
+!!! small, and a limit that says so is better than an allocation that pretends
+!!! otherwise.
+
+book oculus.lattice.cell
+
+read everything from ny.lang.core
+read everything from oculus.lattice.fraction
+
+!!! How many regions one arrangement may hold.
+public constant cell-capacity as override long is 64
+
+!!! Said where an index is absent: no parent, no next sibling, no molecule.
+!!!
+!!! Minus one rather than zero, because zero is the root's own index and a
+!!! sentinel that collides with a real value is a sentinel that will be read as
+!!! one eventually.
+public constant no-cell as override long is 0 minus 1
+
+!!! What a region is.
+!!!
+!!! The four kinds Lambda defines, named identically on purpose: the model is
+!!! shared vocabulary between Antimatter, Lambda and Oculus, and three
+!!! descriptions that have to be reconciled by hand is exactly what naming them
+!!! the same avoids.
+!!!
+!!! One name could not be kept. Lambda's free region is a `field`, and `field`
+!!! is how Matrix opens a record member, so the word is reserved and the kind
+!!! is `Free` here. Written down rather than quietly diverged: anybody reading
+!!! both models will see the mismatch and should find the reason beside it
+!!! instead of wondering which one is wrong.
+!!!
+!!! There is a second, in `oculus.lattice.stage`: Lambda's `single` stage mode
+!!! is `Solo`, because `single` is reserved too. Those two are the whole list,
+!!! and it is kept in both places on purpose -- a divergence recorded only at
+!!! the far end is a divergence somebody finds the hard way.
+public cell-kind begin choice
+    !!! A region divided along an axis, its children taking shares of it.
+    when Split
+    !!! A free region: placements sit where they were put, as fractions of it.
+    !!! Lambda calls this `field`; see the note above for why this one differs.
+    when Free
+    !!! A region that arranges its contents itself, by a rule.
+    when Tile
+    !!! A region holding exactly one molecule, or nothing.
+    when Mount
+end choice
+
+!!! Which way a split divides.
+public split-direction begin choice
+    !!! Children side by side; shares are of the width.
+    when Row
+    !!! Children stacked; shares are of the height.
+    when Column
+end choice
+
+!!! Where a free placement sits inside its region, as fractions of it.
+!!!
+!!! Four fractions rather than pixels, for the same reason a split's share is a
+!!! fraction: a lattice is resolved against whatever region it is given, and a
+!!! free atom has to land in the same relative place on a 1366-wide screen as
+!!! on a 3840-wide one. ADR 0178.
+!!!
+!!! This is what Lambda's default view is made of -- individual atoms sitting
+!!! where somebody put them, the way GIMP spawns separate windows -- so it is
+!!! not an embellishment on tiling. It is the other half of the model, and a
+!!! `Free` region without it is a region whose children all land on top of
+!!! each other.
+!!!
+!!! Overlap is allowed and is not a fault. Free placements are free; two atoms
+!!! may cover one another, and which is drawn over which is the order they sit
+!!! in, not a z-index somebody maintains.
+public spot begin record
+    field left as fraction
+    field top as fraction
+    field width as fraction
+    field height as fraction
+end record
+
+!!! A placement filling its whole region, which is what an atom gets before
+!!! anybody has moved it.
+public whole-spot returns spot begin paragraph
+    give build spot with
+        left being (build fraction with basis being 0),
+        top being (build fraction with basis being 0),
+        width being (build fraction with basis being whole-fraction),
+        height being (build fraction with basis being whole-fraction)
+end paragraph
+
+!!! One region.
+!!!
+!!! Children are a first-child index plus a next-sibling index on each child,
+!!! rather than an array per cell. That keeps every cell the same size, which
+!!! is what lets the table be a flat array, and it makes inserting a region
+!!! between two others a change to two indices rather than a shift of an array.
+public cell begin record
+    !!! Whether this slot holds a region at all.
+    field live as boolean
+    field kind as cell-kind
+    !!! Meaningful when the kind is Split; Row otherwise and unread.
+    field direction as split-direction
+    field parent as override long
+    field first-child as override long
+    field next-sibling as override long
+    !!! This cell's share of its parent, in basis points. The root holds the
+    !!! whole, and a child of anything but a Split holds the whole as well --
+    !!! only a split divides, so only a split's children have a share worth
+    !!! reading.
+    field share as fraction
+    !!! Where this cell sits when its parent is Free, as fractions of the
+    !!! parent's region. Unread for a child of anything else, in the same way
+    !!! `direction` is unread for anything but a Split: only a free region lets
+    !!! its children choose where they are.
+    field place as spot
+    !!! What is mounted here, when the kind is Mount. `no-cell` for nothing.
+    field molecule as override long
+end record
+
+!!! An arrangement.
+public lattice begin record
+    field cells as array of cell
+    !!! How many slots have ever been taken. The table does not compact, so
+    !!! this is a high-water mark rather than a count of live regions.
+    field used as override long
+end record

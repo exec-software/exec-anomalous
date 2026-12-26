@@ -2,7 +2,7 @@
 
 - Status — Accepted for standalone qualification
 - Date — 2026-12-20
-- Builds on — ADRs 0131, 0181, 0184, 0186 and 0187
+- Builds on — ADRs 0131, 0224, 0227, 0229 and 0187
 
 ## Context
 

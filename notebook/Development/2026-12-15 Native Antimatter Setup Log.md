@@ -48,4 +48,4 @@ The local application source, compiler outputs and raw Linux response
 are retained in `work/program-antimatter-setup-2026-12-15/reference`.
 `ANOMALOUS_NATIVE_SETUP_FIXTURES` selects the pinned fixture directory
 for `make native-setup-smoke`.
-[ADR 0173](../../docs/adr/0173-qualify-the-first-native-antimatter-setup-response.md)
+[ADR 0216](../../docs/adr/0216-qualify-the-first-native-antimatter-setup-response.md)

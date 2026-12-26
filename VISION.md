@@ -30,6 +30,20 @@ polished motion without sacrificing contrast or state legibility. The semantic
 accessibility tree is a first-class system surface, not metadata reconstructed
 after rendering.
 
+## The Lambda desktop
+
+The Uniscreen hosts tabbed desks on one root canvas. The UNIBAR at the
+top follows the active application. Activity, Settings and Terminal open
+as inlays. Settings positions the drawer on any edge. An upper placement
+folds it into the UNIBAR menu. A package contributes modules and preset views through
+Dimension. The Reactor lets a person start with a shipped arrangement or
+assemble a personal workbench from atoms across packages. A desk can also
+host reports and data that Agnes presents through the same operations.
+
+Programs, data and their connections have inspectable shapes. The
+[desktop contract](specs/system/lambda-desktop.md) describes how a visual
+gesture and an agent request act on the same arrangement.
+
 ## The machine experience
 
 Objects, operations, schemas, costs, side effects, authorization requirements,
@@ -78,12 +92,15 @@ value and can be tooled, secured, and debugged.
 
 ## Storage that keeps identity and history
 
-Files should keep their identity when people or agents rename and reorganize
-them. Paths remain useful, but native names, path length and depth have no fixed
-global ceiling; chunked storage and incremental traversal account for finite
-resources. Versioned operations identify the exact objects and effects involved.
+All native files live at one logical root and have no extensions. A name
+is a label. Identity survives renaming, retagging and changes in visibility.
+The file manager can nest and sort virtual folders over tags. A file can
+appear in several views, and hiding one changes what browsing shows.
+The same authority rules apply in every view, including when showing hidden
+files. People and agents act on the same object identities and versions.
+[ADR 0184](docs/adr/0184-one-root-and-tagged-files.md) records the decision.
 
-The selected [filesystem direction](docs/architecture/filesystem.md) combines
+The selected [filesystem direction](specs/system/filesystem.md) combines
 copy-on-write transactions, verified integrity, snapshots, separately qualified
 redundancy and independently restorable backups. Recovery must explain which
 state survived without reviving old authority or hiding lost work. This is an

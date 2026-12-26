@@ -22,6 +22,70 @@ parentheses.
 | **veil** | Isolated foreign-platform compatibility subsystem |
 | **Canticle** *(proposed)* | Typed, capability-explicit Anomalous command language and its machine-equivalent AST |
 | **Eidolon** *(proposed)* | Lossless framebuffer-trace codec and container |
+| **Effigy** *(proposed)* | RGBA-native, HDR-capable still-image codec and container |
+| **Grimoire** *(superseded by Dimension; still the repository category)* | Library (static or dynamic): linked code other artifacts bind against, carrying no execution authority of its own |
+| **Dimension** | A collection of APIs and code a program **opens** to gain capability and **closes** to release it (library, framework, SDK — static and dynamic alike). Reflective by construction: what may be said after opening one is discoverable at run time |
+| **Canon** | The declared form (schema) that admission validates to determine what an object is |
+| **Goblin** *(proposed)* | The Anomalous shell (command language): the Matrix-inspired language for interactive and scripted commands, filling the PowerShell slot. Matrix-inspired, not Matrix — a Matrix book invoked as a command is still a Matrix program. Overlaps Canticle's slot directly; see [ADR 0181](adr/0181-name-the-anomalous-shell-goblin.md) |
+| **Virtual folder** | A view of files selected by tags and ordered for display. A file can appear in several views while keeping one stable ID. |
+
+Under [ADR 0184](adr/0184-one-root-and-tagged-files.md), all native files
+share one flat root. Native names have no file extensions. A file's canon
+describes its form, its ID identifies it, and tags help people and agents
+find it. A file's hidden flag affects its default visibility. The same
+permission checks apply when a view includes hidden files.
+
+## Lambda desktop
+
+[ADR 0185](adr/0185-compose-the-uniscreen-from-desks.md) selects these
+terms. The [desktop specification](../specs/system/lambda-desktop.md)
+defines the behavior. In particular, “open Settings” means “show the
+Settings inlay on the Uniscreen.” It leaves the current desk in place.
+
+| Term | Use it for |
+| --- | --- |
+| **Uniscreen** | The one root desktop surface. A host may supply one native window. |
+| **Canvas** | The drawable area of the Uniscreen. Its background can be plain, a particle field, a still image or a muted looping movie. Live content sits above it. |
+| **Lambda** | The desktop layer that composes applications, data and system controls. |
+| **Oculus** | The layer that resolves layout, routes input and presents pixels. |
+| **UNIBAR** | The top bar and its menu. It holds system entries and commands for the current application. |
+| **Elevated tooltip** | A temporary panel above the desk that names a control and can offer a shortcut, current details and a related action. |
+| **Home** | The four loose cards on the UNIBAR. Press once to set the stage aside, then again to return to the surviving cards. |
+| **Split across** | Place two regions side by side. |
+| **Split down** | Place one region above the other. |
+| **Collapse** | Dismiss a staged arrangement and return to the desk. The underlying cards stay in place. |
+| **Layer** | A way of working with the same desk. Desktop shows usable content. Wiring exposes the shapes and their ports. |
+| **Arrangements** | The desk switcher. It shows the full names of open desks and provides naming and creation commands. |
+| **Command** | A named action with a stable ID. The host checks availability and authority when asked to run it. |
+| **Command palette** | The UNIBAR search for actions available now, including those that do not fit on the bar. |
+| **Shortcut** | A key and optional modifiers assigned to a command. Clearing a shortcut leaves the command available by other means. |
+| **Settings** | The system inlay for Appearance, Drawer, Shortcuts, Display and Access. |
+| **Drawer** | A configurable slide-out collection. A placement in the upper half folds it into the UNIBAR menu. |
+| **Inlay** | A system application presented within the Uniscreen. Activity, Settings and Terminal open this way. |
+| **Desk** | A live workspace selected by a tab. The tab is its selector. |
+| **Reactor** | The menu for finding applications, their shipped views, personal profiles and individual pieces. |
+| **Application** | A collection of functionality distributed as a package. |
+| **Module** | A capability from a package that can be used in a composition. |
+| **Atom** | An individually placeable unit of functionality. |
+| **Molecule** | A group of atoms that can be placed together. |
+| **Lattice** | The arrangement of cells that host content on a desk. |
+| **Stage** | A temporary presentation of selected content that preserves the underlying lattice. |
+| **View** | A particular presentation of content. A developer can ship a preset view. |
+| **Workbench** | A working arrangement of modules, controls and connections for a task. |
+| **Profile** | A named, reusable personal workbench definition listed under an application in the Reactor. |
+| **Shape** | An item of functionality or data with shared identity and semantics for people and agents. Its canon describes its form. |
+| **Desk snapshot** | A read-only description of the active desk's shapes, their origins, current states, typed ports and connections. |
+| **Shapes** | The inspector in Activity that lets a person browse a desk snapshot without changing the desk's selection. |
+| **Port** | A typed input or output on a shape. |
+| **Wire** | A directed connection from an output to an input. Permission to act on the data is checked separately. |
+| **Saved connection** | A profile's record of the two endpoints. It stays inactive on reopen until the user reviews and reconnects it. |
+
+Some host adapters still call a command contribution a *dock action*.
+Map it to the active application's UNIBAR section. Earlier Antimatter
+references also describe a Terminal card and a fixed right drawer. The
+native desktop uses the Terminal inlay and the placement in Settings.
+
+## Naming guidance
 
 Names should be evocative without becoming vague. For example, a device
 familiar is still documented as a driver vessel, and metrics emitted by the

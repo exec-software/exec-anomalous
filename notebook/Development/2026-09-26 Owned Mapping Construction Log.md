@@ -149,5 +149,5 @@ interrupt/fault entry, transition stacks, privileged physical access under each
 root, aliases/effective W^X, TLB behavior, and safe recovery. This work does not
 establish a permanent high-half kernel, remove the live low-branch restriction,
 freeze an ABI, or run Linux. The
-[execution-readiness audit](../../docs/architecture/execution-readiness.md)
+[execution-readiness audit](../../specs/system/execution-readiness.md)
 continues to track those independent prerequisites.

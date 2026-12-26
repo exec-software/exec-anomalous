@@ -2,7 +2,7 @@
 
 - Status — Accepted for a default-off guest proof
 - Date — 2026-12-20
-- Builds on — ADRs 0131, 0185, 0186, 0187 and 0188
+- Builds on — ADRs 0131, 0228, 0229, 0187 and 0188
 
 ## Context
 
@@ -65,10 +65,10 @@ failed provisioning stops the proof.
 ### Reproduction
 
 Run `make native-renderer-conversation-smoke` with the setup and
-appearance inputs from [ADR 0185](0185-qualify-native-antimatter-sidebar-loading.md).
+appearance inputs from [ADR 0228](0228-qualify-native-antimatter-sidebar-loading.md).
 Point `ANOMALOUS_NATIVE_RENDERER_CONVERSATION_FIXTURES` to an absolute
 directory containing the desktop and sidebar fixtures used by
-[ADR 0186](0186-qualify-bounded-antimatter-renderer-replies.md).
+[ADR 0229](0229-qualify-bounded-antimatter-renderer-replies.md).
 Place the [profile 60 host fixtures](0187-qualify-host-antimatter-conversation-loading.md)
 in its `conversation/` subdirectory. Only the host verifier receives
 the Linux reference bodies.

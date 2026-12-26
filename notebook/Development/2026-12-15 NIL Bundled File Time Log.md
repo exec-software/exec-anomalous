@@ -46,4 +46,4 @@ Linux loader checks used the retained hash-pinned inputs.
 
 The pinned inputs and receipts are indexed in
 `work/program-bundled-file-time-2026-12-15`.
-[ADR 0171](../../docs/adr/0171-qualify-bounded-nil-file-time.md)
+[ADR 0214](../../docs/adr/0214-qualify-bounded-nil-file-time.md)

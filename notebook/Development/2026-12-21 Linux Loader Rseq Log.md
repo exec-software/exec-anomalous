@@ -13,7 +13,7 @@ The implementation is `d172782` on `codex/linux-loader-robust-list`.
 
 ## Replay
 
-Use the [reviewed inputs](../../README.md#pinned-linux-regression-inputs).
+Use the [reviewed inputs](../../readme.md#pinned-linux-regression-inputs).
 Run the verifier against the same build directory that produced the logs.
 An independent checkout receives new startup random bytes.
 

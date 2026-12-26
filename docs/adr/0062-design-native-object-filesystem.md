@@ -1,6 +1,9 @@
 # ADR 0062: Design a native object filesystem
 
-- Status: Accepted
+- Status: Accepted in part. [ADR 0184](0184-one-root-and-tagged-files.md)
+  supersedes the directory tree, directory handles and native suffix convention.
+  Read the [current specification](../../specs/system/filesystem.md) for
+  lookup and metadata. Object identity, transactions, recovery and backup remain in force.
 - Date: 2026-10-04
 - Scope: Architectural direction only; no filesystem implementation, stable disk format, wire encoding or new privilege boundary is accepted here.
 
@@ -138,7 +141,7 @@ must not implicitly roll back mutable user documents or current authority.
 
 ## Delivery and evidence
 
-The [filesystem architecture](../architecture/filesystem.md) records the detailed
+The [filesystem architecture](../../specs/system/filesystem.md) records the detailed
 contracts, failure matrix and implementation gates. First implement and qualify
 the narrower [native durable-document proposal](0063-prove-native-durable-document-storage.md):
 save a run-specific document through a scoped device path, destroy both editor

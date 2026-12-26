@@ -96,4 +96,4 @@ guest. Even with today's tables, the two workspaces, two scratch pages
 and the textual program would exceed the 320-page arena. Reusing
 control-flow analysis storage per function is worth testing.
 
-[ADR 0179](../../docs/adr/0179-qualify-native-antimatter-appearance-queries.md)
+[ADR 0222](../../docs/adr/0222-qualify-native-antimatter-appearance-queries.md)

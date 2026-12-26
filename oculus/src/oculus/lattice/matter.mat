@@ -1,0 +1,226 @@
+!!! oculus/lattice/matter.mat
+!!! Atoms and molecules: what a region actually holds.
+!!!
+!!! The lattice refers to what it holds by number. Until now that number meant
+!!! nothing -- `molecule being 42` resolved to a rectangle with no way to ask
+!!! what 42 was. This is the table that gives it meaning, and it is where the
+!!! shape architecture stops being a slogan and becomes a data structure.
+!!!
+!!! An **atom** is indivisible: one thing a program exposes, with no useful
+!!! smaller part. A **molecule** is atoms bonded together, and a molecule is
+!!! what a region holds. The distinction is the whole point of the model. A
+!!! program is not a unit that gets installed and run and owns a window; it
+!!! exposes atoms, and a person bonds the ones they want into the molecules
+!!! they want, which is why an atom can appear on its own as a loose thing on
+!!! the desktop and the same atom can appear inside somebody's assembled
+!!! workbench without either being a special case.
+!!!
+!!! Atoms are referred to by number here, not by name. A kernel-adjacent table
+!!! with text in it is a table with allocation in it, and the names belong
+!!! where names are already kept -- the manifest a program is admitted under.
+!!! What this layer needs is identity and arrangement, and a number is both.
+
+book oculus.lattice.matter
+
+read everything from ny.lang.core
+read everything from oculus.lattice.cell
+
+!!! How many atoms one molecule may bond.
+!!!
+!!! A molecule is something a person assembled by hand. Eight is past what
+!!! anybody arranges deliberately, and a ceiling that says so is better than an
+!!! allocation that pretends there is none.
+public constant bond-capacity as override long is 8
+
+!!! How many molecules may exist at once.
+public constant matter-capacity as override long is 64
+
+!!! One atom, placed in a molecule.
+!!!
+!!! The atom itself is a kind -- a clock, a field of text, a list -- and this
+!!! is one appearance of it. Two clocks in one molecule are two instances of
+!!! one atom, which is why identity and kind are separate numbers.
+public atom-instance begin record
+    field live as boolean
+    !!! Which atom this is an appearance of.
+    field atom as override long
+    !!! This appearance, distinct from any other appearance of the same atom.
+    field instance as override long
+end record
+
+!!! How a molecule arranges the atoms bonded into it.
+public bond-arrangement begin choice
+    !!! Side by side.
+    when Beside
+    !!! One above the next.
+    when Stacked
+    !!! All in the same place, one shown at a time.
+    when Layered
+end choice
+
+!!! Atoms bonded together: what a region holds.
+public molecule begin record
+    field live as boolean
+    field identity as override long
+    field arrangement as bond-arrangement
+    field atoms as array of atom-instance
+    field bonded as override long
+end record
+
+!!! Everything that exists.
+public matter begin record
+    field molecules as array of molecule
+    field used as override long
+    !!! Instance numbers are handed out from here and never reused, so that a
+    !!! reference to an atom that has been unbonded is stale rather than
+    !!! pointing at whatever took its place. The same reasoning as a
+    !!! generational identity, and the same reason: a number that is reused is
+    !!! a number that can be confused for the thing it used to name.
+    field next-instance as override long
+end record
+
+!!! A molecule slot holding nothing.
+public dissolved-molecule returns molecule begin paragraph
+    variable atoms as array of atom-instance is []
+    variable slot as override long is 0
+    repeat while slot is less than bond-capacity
+        append (build atom-instance with
+            live being false,
+            atom being no-cell,
+            instance being no-cell) to atoms
+        set slot to slot plus 1
+    end repeat
+    give build molecule with
+        live being false,
+        identity being no-cell,
+        arrangement being bond-arrangement.Beside,
+        atoms being atoms,
+        bonded being 0
+end paragraph
+
+!!! Nothing exists yet.
+public empty-matter returns matter begin paragraph
+    variable molecules as array of molecule is []
+    variable slot as override long is 0
+    repeat while slot is less than matter-capacity
+        append (dissolved-molecule with nothing) to molecules
+        set slot to slot plus 1
+    end repeat
+    give build matter with molecules being molecules, used being 0, next-instance being 1
+end paragraph
+
+!!! Bring a molecule into being, holding nothing.
+!!!
+!!! Answers its identity, which is its index, or `no-cell` when there is no
+!!! room. The identity is the number a cell's `molecule` field holds, so this
+!!! is the only place those numbers come from.
+public form-molecule receives world as matter, way as bond-arrangement returns override long begin paragraph
+    variable slot as override long is 0
+    repeat while slot is less than matter-capacity
+        value candidate is world.molecules at slot
+        when not candidate.live then
+            value fresh is dissolved-molecule with nothing
+            set world.molecules at slot to build molecule with
+                live being true,
+                identity being slot,
+                arrangement being way,
+                atoms being fresh.atoms,
+                bonded being 0
+            when slot is at least world.used then
+                set world.used to slot plus 1
+            end when
+            give slot
+        end when
+        set slot to slot plus 1
+    end repeat
+    give no-cell
+end paragraph
+
+!!! Bond an atom into a molecule.
+!!!
+!!! Answers the instance number, or `no-cell` if it would not fit. An atom can
+!!! be bonded into a molecule more than once -- two clocks showing two places
+!!! is a reasonable thing to want -- so this does not check for duplicates.
+public bond-atom receives world as matter, into-molecule as override long, atom as override long returns override long begin paragraph
+    when into-molecule is less than 0 then
+        give no-cell
+    end when
+    when into-molecule is at least matter-capacity then
+        give no-cell
+    end when
+    value subject is world.molecules at into-molecule
+    when not subject.live then
+        give no-cell
+    end when
+    when subject.bonded is at least bond-capacity then
+        give no-cell
+    end when
+
+    value instance is world.next-instance
+    set subject.atoms at subject.bonded to build atom-instance with
+        live being true,
+        atom being atom,
+        instance being instance
+    set world.molecules at into-molecule to build molecule with
+        live being true,
+        identity being subject.identity,
+        arrangement being subject.arrangement,
+        atoms being subject.atoms,
+        bonded being subject.bonded plus 1
+    set world.next-instance to instance plus 1
+    give instance
+end paragraph
+
+!!! How many atoms are bonded into this molecule.
+!!!
+!!! Zero for a molecule that does not exist, which reads the same as one that
+!!! is empty. Both answers mean "nothing to draw", and a caller that needs to
+!!! tell them apart should ask whether the molecule is live.
+public atoms-bonded receives world as matter, which as override long returns override long begin paragraph
+    when which is less than 0 then
+        give 0
+    end when
+    when which is at least matter-capacity then
+        give 0
+    end when
+    value subject is world.molecules at which
+    when not subject.live then
+        give 0
+    end when
+    give subject.bonded
+end paragraph
+
+!!! Is this molecule a single atom standing on its own?
+!!!
+!!! The case Lambda ships as its default: loose atoms on an open surface, each
+!!! its own molecule of one. Worth asking directly because such a molecule
+!!! needs no arrangement and no frame of its own -- it *is* its atom -- and
+!!! drawing one as though it were an assembly would put a container around
+!!! something that has nothing to contain.
+public is-lone-atom receives world as matter, which as override long returns boolean begin paragraph
+    value bonded is atoms-bonded with world being world, which being which
+    give bonded equals 1
+end paragraph
+
+!!! Take a molecule out of being.
+!!!
+!!! The atoms bonded into it go with it. A molecule is the thing a region
+!!! holds, so dissolving one while a cell still names it would leave that cell
+!!! pointing at a number that no longer means anything -- which is exactly what
+!!! never reusing instance numbers is meant to make detectable rather than
+!!! silent. The caller is responsible for clearing the cell; this answers
+!!! whether there was anything to dissolve.
+public dissolve-molecule receives world as matter, which as override long returns boolean begin paragraph
+    when which is less than 0 then
+        give false
+    end when
+    when which is at least matter-capacity then
+        give false
+    end when
+    value subject is world.molecules at which
+    when not subject.live then
+        give false
+    end when
+    set world.molecules at which to dissolved-molecule with nothing
+    give true
+end paragraph

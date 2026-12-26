@@ -10,7 +10,7 @@ avoid usernames and passwords; future biometric verification should activate
 protected keys locally rather than becoming identity or key material.
 
 Proposed [ADR 0040](../../docs/adr/0040-separate-entity-identity-authentication-and-authority.md)
-and the [identity/authority architecture](../../docs/architecture/identity-and-authority.md)
+and the [identity/authority architecture](../../specs/system/identity-and-authority.md)
 record the direction: stable realm-scoped entities, replaceable authenticators,
 exact live sessions/tasks, and separately scoped grants. Biometrics locally
 activate protected keys; they are not identity values or sources of key material.
@@ -54,6 +54,6 @@ Later evidence must establish real enrollment/authentication and then exact
 entity-session-to-task/channel binding, with revocation and commit rechecks.
 Fixtures must not be renamed into production authentication. A principal-bearing
 transport and credential integration need independently reviewed contracts.
-The [execution-readiness gates](../../docs/architecture/execution-readiness.md)
+The [execution-readiness gates](../../specs/system/execution-readiness.md)
 remain open; this direction does not complete address separation, a production
 dispatcher, the Reliquary format, or Linux execution.

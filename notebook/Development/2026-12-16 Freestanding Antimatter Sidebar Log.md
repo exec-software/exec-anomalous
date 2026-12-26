@@ -135,4 +135,4 @@ transport and lacks the guest's service code. A fourth method still
 needs mixed-session tests, retirement evidence and explicit handling
 of valid replies larger than 512 bytes.
 
-[ADR 0184](../../docs/adr/0184-qualify-freestanding-antimatter-sidebar-loading.md)
+[ADR 0227](../../docs/adr/0227-qualify-freestanding-antimatter-sidebar-loading.md)

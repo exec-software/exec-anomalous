@@ -62,7 +62,7 @@ and the guest reports resource restoration.
 
 ## Replay
 
-Use the [reviewed Linux inputs](../../README.md#pinned-linux-regression-inputs).
+Use the [reviewed Linux inputs](../../readme.md#pinned-linux-regression-inputs).
 Keep the same 16-byte `ANOMALOUS_LINUX_LOADER_RANDOM` file for image
 comparisons. Replay each transcript against the files from its build.
 

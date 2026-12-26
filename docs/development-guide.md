@@ -2,7 +2,7 @@
 
 This guide preserves the implementation checkpoints recorded through October 2026.
 Test results are historical observations, not a fresh qualification of this public
-source export. Start with the [project README](../README.md) for scope and entry points.
+source export. Start with the [project README](../readme.md) for scope and entry points.
 Legacy SDK commands require the [optional runtime requirements](optional-runtime.md);
 the historical development SDK mentioned below is not included in this source release.
 
@@ -279,7 +279,7 @@ only while their service lives. ADR 0063 now adds a separate native disk proof
 with complete service destruction and cold recovery; a full Antimatter/Electron
 port remains open.
 
-The [execution-readiness audit](../docs/architecture/execution-readiness.md)
+The [execution-readiness audit](../specs/system/execution-readiness.md)
 records remaining kernel gates and the modular order toward a native launch
 contract, Ny userspace and Antimatter, Reliquary execution framing, Linux ELF,
 and later Mach-O/Darwin.
@@ -343,12 +343,19 @@ records the source audit and milestone boundaries.
 There is no general filesystem yet. The earlier editor proofs save in RAM;
 ADR 0063 now connects ADR 0060's recovery model to a separately granted data disk
 for a bounded native editor/service proof.
-Accepted [ADR 0062](../docs/adr/0062-design-native-object-filesystem.md) now selects
-the [native filesystem architecture](../docs/architecture/filesystem.md): stable
-objects independent of names, versioned operations, streamed names and paths
-without fixed global component/length/depth ceilings, and copy-on-write project
-transactions. Snapshots, independently qualified replicas, and verifiable full
-or incremental backups each have their own recovery contract.
+
+[ADR 0184](adr/0184-one-root-and-tagged-files.md) defines one flat root for
+all native files, with no directories or file extensions. Use a stable ID to
+refer to a file across renames and changes to its tags. Validate its canon
+to determine its form. The UI uses tags to show the same file in multiple
+virtual folders, each with its own sort order. Showing hidden files changes
+the view and leaves access checks in force.
+
+The [filesystem design](../specs/system/filesystem.md) retains versioned
+operations and copy-on-write transactions from
+[ADR 0062](adr/0062-design-native-object-filesystem.md). Snapshots,
+independently qualified replicas, and verifiable full or incremental backups
+each have their own recovery contract.
 
 Proposed [ADR 0063](../docs/adr/0063-prove-native-durable-document-storage.md) now
 implements exact native save to a dedicated data disk, complete editor/service
@@ -639,7 +646,7 @@ The native application proof uses Rust and the experimental native contract.
 its seven-state reference against that checkout's actual CodeMirror and editor
 bridge using existing installed dependencies; it launches no Electron window.
 
-`make workspace-run` is the current windowing development path. It builds the
+`make workspace-run` exercises the bounded windowing demo. It builds the
 separate `build/workspace-dev.img` and launches **Anomalous Workspace
 Development**. Its persistent ring-3 vessel owns both canonical window state
 and CPU composition. Welcome, System Inspector, Activity, Appearance, and
@@ -693,7 +700,7 @@ Enter or Space opens the selected app. Escape closes the menu before a second
 Escape returns to the shell. Outside clicks dismiss without activating a window
 underneath. Existing app windows are restored on the current workspace; absent
 apps are disabled when the four window slots are full. These are built-ins,
-not general executable loading. See the [launcher contract](../docs/architecture/desktop-launcher.md).
+not general executable loading. See the [launcher contract](../specs/system/desktop-launcher.md).
 
 The panel now contains Applications, running windows, workspace switching and
 Appearance. The **Appearance** panel button, launcher entry or **P** opens a settings window with explicit
@@ -712,8 +719,10 @@ inks. High Contrast remains an accessibility preset, and Light remains the
 initial theme. Colors, chrome metrics, decoration-state colors, and frame style
 can be overridden independently in the typed model after complete validation.
 Appearance contains density, embedded bitmap window-text size, and cursor
-style. Panel controls retain a bounded readable size. The desktop itself will
-receive a separate name later.
+style. Panel controls retain a bounded readable size. These controls and
+the two workspaces belong to the demo. The Lambda design uses a single
+desktop canvas with tabbed desks. The UNIBAR follows the active application,
+and each package can supply modules for a desk.
 
 Original compiled vectors draw minimize, maximize, restore, and close controls.
 Floating frames have rounded corners and optional blended shadows; tiled and
@@ -916,7 +925,7 @@ cargo xtask --help
 | --- | --- |
 | [boot/threshold](../boot/threshold) | Anomalous-owned BIOS and long-mode bootstrap |
 | [kernel](../kernel) | Heap-free Rust kernel and bounded bootstrap memory core |
-| [docs/architecture/kernel.md](../docs/architecture/kernel.md) | Implemented fault, circle, memory, and interrupt/input proofs |
+| [specs/system/kernel.md](../specs/system/kernel.md) | Implemented fault, circle, memory, and interrupt/input proofs |
 | [crates/anomalous-abi](../crates/anomalous-abi) | Experimental control-plane wire layout |
 | [crates/anomalous-session](../crates/anomalous-session) | Host-only bounded private shell-session ingress and waiting proof |
 | [crates/anomalous-desktop-renderer](../crates/anomalous-desktop-renderer) | Fixed allocation-free semantic-capsule validator and software rasterizer |
@@ -931,7 +940,7 @@ cargo xtask --help
 | [archon](../archon) | Planned Matrix scanning and security-assessment subsystem: findings, rules, analyzers |
 | [optional runtime requirements](optional-runtime.md) | Generated, Git-ignored shared Ny runtime (compiler, interpreter, standard library) |
 | [scripts/refresh-ny-runtime.sh](../scripts/refresh-ny-runtime.sh) | Build and activate the shared Ny runtime |
-| [docs/architecture](../docs/architecture) | System, boot, and package architecture |
+| [specs](../specs) | System, boot, and package architecture |
 | [docs/adr](../docs/adr) | Architectural decision records |
 | [docs/nomenclature.md](../docs/nomenclature.md) | Precise occult engineering vocabulary |
 | [docs/roadmap.md](../docs/roadmap.md) | Capability-gated research roadmap |
@@ -963,7 +972,7 @@ to the same typed program, with structured pipelines, explicit sigils,
 preview-bound commits, typed errors, bounded evaluation, and governed secrets.
 The current proposal deliberately excludes implicit interpolation, word
 splitting, globbing, executable search, and general `eval`. See the
-[Canticle architecture](../docs/architecture/canticle.md) and
+[Canticle architecture](../specs/languages/canticle.md) and
 [ADR 0010](../docs/adr/0010-canticle-secure-semantic-command-language.md).
 
 ## Compatibility objective
@@ -994,23 +1003,25 @@ licensing, signing, and intellectual-property constraints.
 ## Native artifacts and packages
 
 Anomalous will define its own artifact format for code plus governed context and
-metadata. The first design step is the **Reliquary** (`.re`): a versioned, signed native
-executable and package format capable of carrying execution entry records, code,
+metadata. **Reliquary** is the planned versioned, signed native executable
+and package format. It can describe execution entry records, code,
 semantic schemas, governed context, requested sigils, provenance, SBOM data,
 resource intent, and debug maps. Its first revision may embed conventional
 machine code, but the framing and execution contract are Anomalous-native and
 evolvable. Rich format parsing remains outside the kernel.
 
-The `.re` extension and absence of fixed global native path-length/depth limits
-are recorded in [ADR 0061](../docs/adr/0061-select-re-extension-and-path-policy.md).
-The serialized Reliquary format and parser are still design work; current
-native proofs load inspected segments, not `.re` files.
+At the October checkpoint, native proofs loaded inspected code segments.
+Earlier host tools and examples use the `.re` spelling from
+[ADR 0061](adr/0061-select-re-extension-and-path-policy.md).
+[ADR 0184](adr/0184-one-root-and-tagged-files.md) requires admission to
+validate the Reliquary canon and check the caller's authority. Build tools
+and foreign adapters may retain their own paths and suffixes.
 
 **Covenant** is the planned package and environment manager. Its contract is
 declarative desired state, content-addressed storage, explicit capability
 review, atomic activation, and rollback. Human and AI clients will review the
 same transaction plan. See
-[package-management.md](../docs/architecture/package-management.md).
+[package-management.md](../specs/system/package-management.md).
 
 ## Eidolon and Ny
 
@@ -1028,7 +1039,7 @@ deliberately gated on fixed-width bytes, real byte I/O, pointers, structured
 errors, interpreted/native agreement, and a complete project runtime. See
 [ADR 0016](../docs/adr/0016-adopt-ny-as-anomalous-implementation-language.md),
 [ADR 0017](../docs/adr/0017-eidolon-lossless-framebuffer-traces.md), and the
-[Ny feature ledger](../eidolon/docs/ny-feature-ledger.md). Existing verified Rust
+[Ny feature ledger](../specs/formats/codecs/framebuffer-trace/eidolon/ny-feature-ledger.md). Existing verified Rust
 boot and kernel code remains authoritative until qualified replacements meet
 the migration gates. The language designation does not qualify Ny for a
 privileged boundary or establish an Anomalous application runtime.
@@ -1039,11 +1050,11 @@ by every sub-project. Refresh it from the sibling Ny checkout with
 private `.runtime/` generation store are Git-ignored. The current runtime is an
 explicitly marked **development** SDK that carries the Matrix front end.
 
-**Matrix** is a second surface language over the same NIL semantic core,
-selected by the `.mat` (or `.matrix`) extension. **Oculus** is the planned
-desktop system — session shell, window manager, compositor, workspace model,
-input routing, and appearance — written in Matrix under [oculus](../oculus). It is
-a scaffold today; its unit-by-unit plan is [oculus/roadmap.md](../oculus/roadmap.md).
+**Matrix** is a second surface language over the same NIL semantic core.
+Host build tools select it using `.mat` or `.matrix` source filenames.
+[Oculus](../oculus) develops the desktop host in Ny and Matrix. Its
+[roadmap](../oculus/roadmap.md) covers session controls, composition,
+input routing, and appearance.
 
 **Archon** is the planned scanning and security-assessment subsystem, written
 in Matrix under [archon](../archon). It is intended to become a core operating-
@@ -1052,7 +1063,7 @@ any surface — code, configuration, permissions, dependencies, or runtime state
 — through one machine-readable finding model. It runs standalone today: the
 `archon` command takes paths, picks a rule set by target kind (generic rules
 plus a first Matrix-specific set), and prints findings and a machine-readable
-report line. Its unit-by-unit plan is [archon/roadmap.md](../archon/roadmap.md).
+report line. Its unit-by-unit plan is [grimoire/matrix/roadmap.md](../grimoire/matrix/roadmap.md).
 Archon introduces a new platform-level abstraction, so operating-system
 integration is gated on an accepted decision record and does not begin here.
 

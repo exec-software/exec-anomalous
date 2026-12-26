@@ -44,4 +44,4 @@ response. Capture its exact response bytes for the comparison.
 Reproduce the default-off proof with `make native-execution-smoke`.
 The artifact, package pins, oracle reports and retained regression
 logs are indexed in `work/program-native-executor-2026-12-15`.
-[ADR 0172](../../docs/adr/0172-run-an-admitted-nil-edition-in-a-native-task.md)
+[ADR 0215](../../docs/adr/0215-run-an-admitted-nil-edition-in-a-native-task.md)

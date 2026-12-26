@@ -8,7 +8,7 @@ The user continued the kernel foundation work before the native launch contract,
 Reliquary, and Linux-first compatibility. Proposed
 [ADR 0041](../../docs/adr/0041-plan-bounded-user-mappings-and-physical-access.md)
 isolates the next step into inert user-mapping and physical-window geometry.
-The [readiness audit](../../docs/architecture/execution-readiness.md) remains the
+The [readiness audit](../../specs/system/execution-readiness.md) remains the
 record of broader unresolved execution prerequisites.
 
 The current mapper owns three extents in one leaf-table branch, reserves PML4

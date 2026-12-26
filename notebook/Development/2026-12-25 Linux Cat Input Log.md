@@ -20,7 +20,7 @@ and transcript checks in `7daccae`.
 
 ## Reproduce the result
 
-Use the [pinned Linux inputs](../../README.md) and run
+Use the [pinned Linux inputs](../../readme.md) and run
 `make linux-loader-cat-smoke`. No arguments or host stdin are required.
 The last two lines after verification at 96 and 320 MiB are
 

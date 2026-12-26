@@ -2,7 +2,7 @@
 
 - Status — Accepted for host qualification
 - Date — 2026-12-20
-- Builds on — ADRs 0131, 0183 and 0186
+- Builds on — ADRs 0131, 0226 and 0229
 
 ## Context
 

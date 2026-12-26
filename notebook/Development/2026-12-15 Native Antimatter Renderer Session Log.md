@@ -57,4 +57,4 @@ The observed blank-profile appearance and desktop responses are 318
 and 310 bytes. Both exceed the current 256-byte body limit. The larger
 routes, their scoped authorities and in-guest WebView hosting are open.
 
-[ADR 0178](../../docs/adr/0178-qualify-native-antimatter-renderer-sessions.md)
+[ADR 0221](../../docs/adr/0221-qualify-native-antimatter-renderer-sessions.md)

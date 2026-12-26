@@ -40,4 +40,4 @@ Run `make native-setup-completion-smoke` with the absolute pinned fixture
 directory in `ANOMALOUS_SETUP_COMPLETION_FIXTURES`. The proof creates its
 own boot copies and data images. Private inputs and captured bytes remain
 local.
-[ADR 0176](../../docs/adr/0176-qualify-durable-native-antimatter-setup.md)
+[ADR 0219](../../docs/adr/0219-qualify-durable-native-antimatter-setup.md)

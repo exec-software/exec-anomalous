@@ -149,7 +149,7 @@ zero completed flushes and no published generation. This establishes a
 reproducible cause consistent with the earlier log. That log alone
 cannot distinguish every storage error.
 
-The [storage transport](../../docs/architecture/native-storage-device.md)
+The [storage transport](../../specs/system/native-storage-device.md)
 now spaces out long busy waits in the version-5 image. It keeps the
 original sample ceiling and never retries an uncertain write. The same
 500 ms delay on both flushes completed a single publication. The

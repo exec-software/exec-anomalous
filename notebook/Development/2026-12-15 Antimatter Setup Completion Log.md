@@ -40,4 +40,4 @@ Run `make setup-completion-proof` with
 the pinned compiler edition, Linux responses and saved inputs. The
 qualification uses host storage. The guest's profile-55 setup service
 still supplies a read-only snapshot.
-[ADR 0175](../../docs/adr/0175-qualify-scoped-antimatter-setup-completion.md)
+[ADR 0218](../../docs/adr/0218-qualify-scoped-antimatter-setup-completion.md)

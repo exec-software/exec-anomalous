@@ -2,7 +2,7 @@
 
 - Status — Accepted for a default-off guest proof
 - Date — 2026-12-20
-- Builds on — ADRs 0060, 0131, 0186 and 0189
+- Builds on — ADRs 0060, 0131, 0229 and 0189
 
 ## Context
 

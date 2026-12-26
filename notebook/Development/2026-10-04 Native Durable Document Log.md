@@ -20,7 +20,7 @@ document, native/ELF and retained-service replacement proofs remain separate
 baselines.
 
 This is a bounded Rust editor/service fixture supporting Antimatter's native
-direction. The general [native filesystem](../../docs/architecture/filesystem.md)
+direction. The general [native filesystem](../../specs/system/filesystem.md)
 remains unimplemented: this work does not provide directories, names, namespace
 resolution, unlimited document storage, redundancy, snapshots or backups.
 The five-sector and 31-byte limits belong only to the ADR 0060 checkpoint model,
@@ -28,7 +28,7 @@ not to native paths, filenames or future filesystem depth.
 
 ## Concrete mechanism and ownership
 
-The temporary [device contract](../../docs/architecture/native-storage-device.md)
+The temporary [device contract](../../specs/system/native-storage-device.md)
 selects an explicitly added QEMU `isa-ide` controller on secondary legacy ports
 `0x170..0x177` and `0x376`, IRQ 15, with only master/unit zero populated. It is
 separate from the q35 AHCI boot controller. QEMU v10.2.1 primary source confirms

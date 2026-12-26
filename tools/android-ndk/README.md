@@ -1,6 +1,6 @@
 # Android x86-64 checks
 
-Use a Linux x86-64 host with the [Anomalous build prerequisites](../../README.md),
+Use a Linux x86-64 host with the [Anomalous build prerequisites](../../readme.md),
 Python 3, GNU binutils and an [Android NDK](https://developer.android.com/ndk/guides/other_build_systems)
 that ships the x86-64 API 35 compiler. Run from the repository root.
 The recorded build used NDK `30.0.16248370`. An ordinary Anomalous build
