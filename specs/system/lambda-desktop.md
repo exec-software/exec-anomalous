@@ -112,6 +112,13 @@ debugger and output individually available.
    until the user repairs them. Never silently bind by label or replay a grant.
    Editing a personal profile leaves the shipped preset unchanged.
 
+A saved connection records the chosen endpoints. Reading the source and
+connecting it to a recipient are separate decisions. On reopen, show the
+source, recipient and purpose before reconnecting. Allow a person to forget
+the connection while access is off. Revocation clears live values on every
+affected desk. Removing an endpoint drops its connection. Undo may restore
+the card geometry without restoring the authority to transfer data.
+
 For example, **3D image generation: Genhenna** could use an image importer
 from GIMP, a generator and an exporter from X. The importer supplies an
 image shape. The generator consumes it and produces a render. The export
@@ -150,13 +157,20 @@ histories, a movable drawer with reduced motion and Activity, Settings and
 read-only Terminal inlays. The Linux profile restores tab names, the active
 desk, instrument order and geometry, theme, motion and drawer placement.
 Input captures, history, stages, grants and live handles stay in the session.
-Wiring displays the installed instrument identities in place. The reference
-Time and Workspace instruments expose no connectable ports. The web smoke matches a synthetic agent's inspected note to its
+The Linux Wiring layer can connect Monitor's CPU or Memory output to
+Signal's Peak input by pointer or keyboard. Dimension checks the two
+published usage ports. Lambda checks the caller's authority. Peak displays
+the latest value and a rolling maximum and mean. The profile stores the
+endpoint pair and requests a fresh decision to reconnect. Time and
+Workspace still expose no connectable ports.
+
+The web smoke matches a synthetic agent's inspected note to its
 visible editor and verifies its removal. The [workspace launcher](desktop-launcher.md)
 describes the older bounded guest experiment. The fixed
 [Ny vessel](../../docs/adr/0183-qualify-ny-link-admission.md) exercises
 link admission within its own fixture.
 
-Guest integration still needs a native storage provider, a visual wiring
-editor, live system application providers, shader fallback and authenticated
-agent actions on the same running desktop.
+Guest integration still needs a native storage provider, the host's Wiring
+controls, live system application providers, shader fallback and authenticated
+agent actions on the same running desktop. General package discovery and
+bindings beyond Monitor and Signal remain open.

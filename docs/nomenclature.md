@@ -71,6 +71,7 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Shape** | An item of functionality or data with shared identity and semantics for people and agents. Its canon describes its form. |
 | **Port** | A typed input or output on a shape. |
 | **Wire** | A directed connection from an output to an input. Permission to act on the data is checked separately. |
+| **Saved connection** | A profile's record of the two endpoints. It stays inactive on reopen until the user reviews and reconnects it. |
 
 Some host adapters still call a command contribution a *dock action*.
 Map it to the active application's UNIBAR section. Earlier Antimatter

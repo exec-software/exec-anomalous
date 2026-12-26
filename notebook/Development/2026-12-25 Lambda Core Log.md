@@ -243,3 +243,37 @@ The separate native HTML control passed the resize and agent-labelled
 note checks again in both modes. The desktop Wiring layer inspects
 instrument identities. Port editing and a shared running guest session
 remain open.
+
+## Connecting Monitor to Signal · 26 December
+
+Oculus `d820d51` adds the first live connection in the Linux Uniscreen.
+The host checks installed declarations with Lambda's registration adapter
+and Dimension's application contract. Monitor publishes aggregate CPU and
+memory usage. Signal accepts one source per Peak input. Connection uses
+Lambda's existing decisions for expose, emit, connect, use and act. The
+user can place the pieces individually in the Reactor or open the System
+usage arrangement. No additional Dimension entry point was needed.
+
+At `8d58cf1`, a clean source export with Lambda `fd51402` and Dimension
+`a2695b2` passed the 16 standalone Matrix suites, Lambda controller, desks,
+history, stage, layout, Wiring and profile checks. The VM and native
+Wiring runs exercised a hand-built Signal profile with Memory from Monitor,
+two recipients, independent review by pointer and keyboard, stale data,
+reduced motion, removal and Undo. The layout reader accepts version 1.
+Version 2 stores the endpoints in each desk's saved card order. Separate
+safe VM processes verified autosave on a connection-only edit, reopen
+without grants or samples and forgetting a connection while access is off.
+
+The one-frame Linux checks presented 230 primitives on the ordinary desk
+and 207 on System usage. A separate 1280 × 800 X11 run used private profile
+storage and copies of the installed Monitor and Signal 1.0.0 packages.
+There was no subscription on entry. Approving Monitor produced a 24-byte
+sample. Dragging CPU to Peak showed current, maximum and mean usage.
+Stage kept the same input. A fresh process reopened with one saved pair,
+no readings and access off. Authorizing the source left Peak idle until
+explicit reconnection. Revocation removed the sample. Both exits removed
+the private mailbox and stopped the supervisor.
+
+These checks cover the two known Linux package bindings. Other shape
+types, an authenticated agent acting on this desk and the full guest
+desktop still need integration.
