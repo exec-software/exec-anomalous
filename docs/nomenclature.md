@@ -25,7 +25,52 @@ parentheses.
 | **Effigy** *(proposed)* | RGBA-native, HDR-capable still-image codec and container |
 | **Grimoire** *(superseded by Dimension; still the repository category)* | Library (static or dynamic): linked code other artifacts bind against, carrying no execution authority of its own |
 | **Dimension** | A collection of APIs and code a program **opens** to gain capability and **closes** to release it (library, framework, SDK — static and dynamic alike). Reflective by construction: what may be said after opening one is discoverable at run time |
-| **Canon** | A thing's authoritative declared form (schema): what it is, which admission validates, as against the suffix or name it carries |
+| **Canon** | The declared form (schema) that admission validates to determine what an object is |
+| **Virtual folder** | A view of files selected by tags and ordered for display. A file can appear in several views while keeping one stable ID. |
+
+Under [ADR 0184](adr/0184-one-root-and-tagged-files.md), all native files
+share one flat root. Native names have no file extensions. A file's canon
+describes its form, its ID identifies it, and tags help people and agents
+find it. A file's hidden flag affects its default visibility. The same
+permission checks apply when a view includes hidden files.
+
+## Lambda desktop
+
+[ADR 0185](adr/0185-compose-the-uniscreen-from-desks.md) selects these
+terms. The [desktop specification](../specs/system/lambda-desktop.md)
+defines the behavior. In particular, “open Settings” means “show the
+Settings inlay on the Uniscreen.” It leaves the current desk in place.
+
+| Term | Use it for |
+| --- | --- |
+| **Uniscreen** | The one root desktop surface. A host may supply one native window. |
+| **Canvas** | The drawable area of the Uniscreen, including its image, animation or shader and live content. |
+| **Lambda** | The desktop layer that composes applications, data and system controls. |
+| **Oculus** | The layer that resolves layout, routes input and presents pixels. |
+| **UNIBAR** | The top bar and its menu. It holds system entries and commands for the current application. |
+| **Drawer** | A configurable slide-out collection. A placement in the upper half folds it into the UNIBAR menu. |
+| **Inlay** | A system application presented within the Uniscreen. Activity, Settings and Terminal open this way. |
+| **Desk** | A live workspace selected by a tab. The tab is its selector. |
+| **Reactor** | The menu for finding applications, their shipped views, personal profiles and individual pieces. |
+| **Application** | A collection of functionality distributed as a package. |
+| **Module** | A capability from a package that can be used in a composition. |
+| **Atom** | An individually placeable unit of functionality. |
+| **Molecule** | A group of atoms that can be placed together. |
+| **Lattice** | The arrangement of cells that host content on a desk. |
+| **Stage** | A temporary presentation of selected content that preserves the underlying lattice. |
+| **View** | A particular presentation of content. A developer can ship a preset view. |
+| **Workbench** | A working arrangement of modules, controls and connections for a task. |
+| **Profile** | A named, reusable personal workbench definition listed under an application in the Reactor. |
+| **Shape** | An item of functionality or data with shared identity and semantics for people and agents. Its canon describes its form. |
+| **Port** | A typed input or output on a shape. |
+| **Wire** | A directed connection from an output to an input. Permission to act on the data is checked separately. |
+
+Some host adapters still call a command contribution a *dock action*.
+Map it to the active application's UNIBAR section. Earlier Antimatter
+references also describe a Terminal card and a fixed right drawer. The
+native desktop uses the Terminal inlay and the placement in Settings.
+
+## Naming guidance
 
 Names should be evocative without becoming vague. For example, a device
 familiar is still documented as a driver vessel, and metrics emitted by the

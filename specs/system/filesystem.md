@@ -2,12 +2,15 @@
 
 ## Status and boundary
 
-This is architectural direction, not an implemented filesystem or a stable
-on-disk or wire format. It selects requirements for a native filesystem service
-without selecting a tree layout, identifier encoding, checksum algorithm, or
-device protocol. Those choices require separate implementation and qualification.
-The direction is recorded in
+All native files live at one logical root. The system organizes them by
+tags. A file has no parent directory, native path or file extension. A file
+manager can present a hierarchy of virtual folders over that same collection.
+
+[ADR 0184](../../docs/adr/0184-one-root-and-tagged-files.md) sets this
+direction and revises the namespace in
 [ADR 0062](../../docs/adr/0062-design-native-object-filesystem.md).
+The design leaves the disk layout, identifier encoding, integrity algorithm
+and device protocol open. General native storage remains unimplemented.
 
 The current [durable document model](../../docs/adr/0060-model-bounded-durable-document-recovery.md)
 operates over five explicitly granted sectors and one bounded document. Its
@@ -32,7 +35,7 @@ These references have different meanings and must remain separate:
 | --- | --- | --- |
 | `(store, object)` | Stable logical identity within a store | A name, current bytes, liveness, or permission |
 | Immutable version | One committed state of that object | The current state of every branch |
-| Branch or snapshot view | A selected project root and its object/version bindings | Authority to read everything reachable |
+| Branch or snapshot view | A committed selection of object versions at the root | Authority to read everything reachable |
 | Task-bound handle | Live, bounded authority over an object/view or operation | Permanent authority after close, revocation, or restart |
 
 Object identities are opaque, never recycled for another logical object.
@@ -41,82 +44,86 @@ or validate bytes, but equal bytes need not mean equal objects. Neither a
 guessed identifier nor a known hash grants access. A view is explicit when
 different branches can bind the same object to different versions.
 
-Renaming changes namespace bindings while preserving object identity. Saving
-checks the expected base version in the selected live branch and publishes a
-fresh immutable version of the same object. Replacing a path with a distinct
-object is a separate rite. An already opened handle never silently retargets
-when a name is removed and reused.
+Renaming, tagging and hiding preserve identity. A save checks the expected
+base version in the selected live view and publishes a fresh immutable
+version of the same object. Two objects may have the same display name.
+An open handle stays bound to its original object even if a second one
+acquires that name.
 
-Unlinking a name, deleting an object from a live view, revoking a grant, and
-reclaiming its extents are separate effects. A read handle may pin a version
-under its existing grant; a snapshot may retain historical bytes. Neither pin
-creates new permission, and revocation still applies. Reclamation requires
+Removing a tag, removing a virtual folder, deleting an object from a live
+view, revoking a grant and reclaiming extents are distinct effects. A read
+handle may pin a version under its existing grant. A snapshot may retain
+historical bytes. Revocation still applies to both. Reclamation requires
 all retained roots and pins to release their references.
 
-## Names without global length or depth limits
+## Names, canon and visibility
 
-Native components are nonempty, valid UTF-8 byte strings. They are case-sensitive
-and preserve the submitted bytes exactly. NUL, slash, and the reserved components
-`.` and `..` are excluded from stored names. No normalization, case folding,
-truncation, or character substitution silently changes identity. A textual path
-frontend may interpret traversal syntax before submitting scoped operations.
+Native names are nonempty, case-sensitive UTF-8 labels. Preserve exact
+submitted bytes and reject NUL. Never split a name into a stem and an
+extension. A dot is ordinary text, including at the beginning of a name.
+Hiding is explicit metadata. Renaming a file cannot convert it, hide it,
+make it executable or select a different handler.
 
-[ADR 0061](../../docs/adr/0061-select-re-extension-and-path-policy.md) excludes fixed
-global native path length and depth ceilings. The same requirement applies to
-individual native names: no inherited `PATH_MAX`, fixed name array, or fixed
-small length field becomes the filesystem's semantic limit.
+A consumer reads the object's declared
+[canon](../../docs/adr/0173-adopt-the-canon-category-and-term.md) and
+validates the form before relying on it. A user tag, search inference or
+apparent suffix cannot establish that form. Unknown or malformed content
+remains unverified. Opening, converting and executing each require their
+own authority.
 
-Directory entries refer to chunked name blobs rather than requiring a complete
-name to fit one metadata block. Requests stream components and traverse through
-scoped directory handles, avoiding allocation of one contiguous absolute path
-or recursion proportional to depth. UTF-8 validation retains state across chunk
-boundaries; an incomplete or invalid final sequence cannot publish a binding.
-Hashes can accelerate lookup, but a collision requires exact byte comparison.
+Names can span storage blocks and transport chunks. Validate UTF-8 across
+chunk boundaries. Reject an incomplete final sequence before publication.
+Use checked arithmetic and finite credits for work, memory and retained
+cursors. Exhaustion and cancellation return structured results and leave
+the prior version intact. Proof budgets never become a fixed global name
+length limit. Compare exact bytes after an index hash collision.
 
-Transport chunks, buffers, counters, allocations, traversal work, and retained
-cursors have explicit finite credits charged to the requesting authority.
-Checked arithmetic and resumable work expose exhaustion and cancellation as
-structured results. Representation exhaustion is an explicit failure, not
-wrapping or aliasing. A failed request publishes no partial namespace change.
-Increasing a proof budget must not require changing native name semantics.
+Case folding and normalization are optional search projections. Return
+ambiguous results for disambiguation. Escape controls and expose
+bidirectional formatting without changing stored bytes. Elided labels,
+search ranks and display order cannot select a mutation target.
 
-Case-folded or normalized lookup is an explicitly selected, versioned search
-view that can report several exact names. It cannot silently select one match
-for mutation. Foreign adapters report their own naming limits and collisions
-without imposing them on the native store.
+## File manager and shared queries
 
-Names and metadata are untrusted data, never executable commands or prompts.
-Interfaces escape controls and make bidirectional formatting visible while
-preserving the underlying bytes. Display shortening must remain distinguishable
-from the complete name and cannot supply the mutation target.
+A virtual folder saves a selection and presentation, including a tag
+filter and sort order. A nested folder can refine a parent selection.
+The hierarchy belongs to the file manager. A breadcrumb can change or
+disappear without changing any file. Users can also browse untagged files
+at the root. A stable identity breaks ties between equal sort keys.
 
-## Namespace and traversal
+For example, tag a render with both `Genhenna` and `Review`. It appears in
+the project view sorted by name and the review view sorted by modification
+time. Editing through either changes the same object. Removing `Review`
+leaves it in the project view. Removing the review folder alone preserves
+both tags. An action presented as filing must preview the exact tag edits.
+If a filter has no unambiguous inverse, ask which tags to change.
 
-The authoritative namespace starts as a directory tree within one store.
-Directories have one parent per view; directory hard links and symlinks are
-deferred. Renaming a directory beneath its descendant is rejected. Cross-store
-links, mounts, and federated traversal require later contracts.
+A hidden file stays at the root with its existing tags and identity.
+Default browsing and ordinary search omit it. An explicit include-hidden
+option can reveal it within the caller's scope. Hiding cannot revoke a
+handle, confer confidentiality or bypass disclosure checks. Authored tags,
+hidden state, names and declared forms participate in versioned metadata,
+snapshot and restore. A saved view retains no grants.
 
-A named file binding is a semantic reference to an object. Adding another
-binding requires the relevant directory and target authority; knowing a target
-identity is insufficient. Opening through a binding rechecks access policy.
-Permission to enumerate a directory does not automatically authorize reading,
-executing, changing, or delegating its children.
+## Lookup and publication
 
-Lookup begins from an authorized directory/view handle. Every step applies
-disclosure policy before returning names or metadata. Resolution cannot become
-an unrestricted global search preceding authorization. Native object references
-let clients reopen authorized targets without retaining long historical paths.
+The filesystem service exposes bounded queries over a selected view.
+Filter by caller authority before exposing names, tags, matching counts
+or other metadata. Enumeration permission alone grants no right to read
+content, change, execute or delegate. Recheck current authority on open
+and on each cursor resume. Pin a committed view for one enumeration,
+charge retained resources and provide explicit release and expiry.
 
-Rename and replacement atomically check the expected source/destination directory
-versions and bindings. A concurrent replacement yields a conflict instead of
-acting on whichever object later occupies the name. Initially, one writer
-serializes publication; optimistic preconditions still matter for stale clients.
+Humans and agents inspect the same object identities, versions and
+available operations. A mutation names exact objects and expected versions.
+A stale rename, tag edit or visibility update conflicts without redirecting
+the action to a new search result. One writer can serialize publication
+without removing these preconditions.
 
-Enumeration pins a committed view and returns a bounded continuation tied to
-that view and caller. Resume checks current authority. A changed live namespace
-does not mix generations into that enumeration, and revoked access stops further
-disclosure. Pins consume credits and have explicit release and expiry behavior.
+Foreign adapters may project directories, paths or conventional extensions.
+Report name collisions and incompatible representations at that boundary.
+Keep foreign metadata as provenance where appropriate. Never infer native
+authority or canon from an imported filename.
 
 ## Copy-on-write publication and exact saves
 
@@ -126,8 +133,9 @@ of checksum validity. Checksums detect corruption under a declared model; they
 are neither authorization nor authentication against hostile modification.
 
 A transaction stages new extents and metadata without overwriting the currently
-published state. It builds an immutable project root covering the participating
-namespace and object versions. Publication atomically selects that root through
+published state. It builds an immutable commit root covering the participating
+object versions and metadata. This root records a transaction and has no
+directory semantics. Publication atomically selects that root through
 a recoverable commit protocol; this is a logical guarantee, not an assumption
 that an arbitrary disk write is physically atomic.
 
@@ -189,8 +197,8 @@ and automatic repair. None is required to prove the first editor save.
 
 ## Snapshots, backups, and restoration
 
-A snapshot pins a complete immutable project root with its committed names and
-object versions. It excludes unsaved application buffers. Multi-project or
+A snapshot pins an immutable commit root with its object versions, names,
+authored tags, hidden flags and declared forms. It excludes unsaved application buffers. Multi-project or
 application-consistent snapshots require separately defined coordination.
 Reverting a document publishes historical bytes as a new live version; it does
 not rewind version preconditions or a security ledger.
@@ -253,11 +261,13 @@ See [Canticle](../languages/canticle.md) and [identity and authority](identity-a
 
 | Failure or race | Required result |
 | --- | --- |
-| Rename or path reuse after open | Existing handle remains on its original object; stale binding preconditions fail. |
+| Rename, retag or duplicate name after open | Retain the original handle target and refuse stale edits. |
 | Save from an old base or view | Conflict without changing the live root or editor baseline. |
-| UTF-8 split, malformed final name, or hash collision | Incremental validation and exact comparison; no partial binding or alias. |
-| Deep traversal, credit exhaustion, cancellation | Bounded resumable work or structured failure with complete resource cleanup. |
-| Namespace cycle or unauthorized link target | Reject before publication; no new reachability or authority. |
+| UTF-8 split, malformed final name, or hash collision | Validate incrementally, compare exact bytes and refuse partial publication. |
+| Large tag query, credit exhaustion or cancellation | Bounded resumable work or structured failure with complete resource cleanup. |
+| Delete a virtual folder or remove a tag | Preserve the file and every unrelated tag and view. |
+| Hidden file and an unauthorized caller | Including hidden items cannot reveal the object or its contribution to counts. |
+| Misleading name or tag | Validate the canon independently of names and tags. Reject unsupported interpretation or execution. |
 | Space exhaustion while staging | Preserve old namespace; completion metadata reservation prevents a half-published transaction. |
 | Torn write, failed flush, or lost acknowledgement | Known committed result or explicit unknown outcome; fence uncertain I/O before reuse. |
 | Corrupt newest root or invalid reachable metadata | Explicit degraded read-only recovery, never a silent healthy fallback. |
@@ -278,10 +288,11 @@ See [Canticle](../languages/canticle.md) and [identity and authority](identity-a
    are qualified; native uncertain-I/O fault cuts and lost-reply reconciliation
    remain pending. It remains ahead of a general filesystem.
 2. **Native objects and usable editing.** Introduce chunked document storage and
-   names, scoped traversal, exact versioned saves, and an interactive native
-   Antimatter path. Prove rename/open identity, long components, deep traversal,
-   exhaustion, cancellation, and cleanup without turning proof budgets into
-   global limits. Compare the qualified native behavior through ELF separately.
+   streamed names, scoped queries and exact saves in Antimatter. Prove
+   that duplicate names, multiple tags, virtual folders, visibility and
+   sorting preserve identity. Exercise long names, query pagination,
+   exhaustion, cancellation and cleanup without imposing global limits.
+   Compare the qualified native behavior through ELF separately.
 3. **Snapshots and independent backups.** Qualify complete roots, retention,
    space accounting, full/incremental export, receiver completion, and restore
    into a fresh authority instance, including missing-base and corruption cases.

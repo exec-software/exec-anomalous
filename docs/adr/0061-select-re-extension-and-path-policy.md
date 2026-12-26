@@ -1,6 +1,8 @@
 # ADR 0061: Select `.re` and avoid fixed native path limits
 
-- Status: Accepted
+- Status: Superseded by [ADR 0184](0184-one-root-and-tagged-files.md)
+- Historical record. The native suffix and path model below has been retired.
+  Streaming, finite budgets and explicit adapter limits still apply.
 - Date: 2026-10-04
 - Scope: Naming and design requirements; no serialized format or filesystem ABI is stabilized.
 

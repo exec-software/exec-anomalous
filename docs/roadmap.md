@@ -13,6 +13,20 @@ milestone and subsequent comparison with its Linux ELF build. Qualify the
 native interpreter, connect the actual application and renderer, and test a
 workspace edit and save through native services.
 
+### Desktop and file model
+
+The [Lambda desktop](../specs/system/lambda-desktop.md) has one root canvas, the Uniscreen. Tabs select desks on that
+canvas. The UNIBAR offers controls for the active application. Packages
+expose modules that can be arranged together on a desk. The two-workspace
+guest demo below records an earlier windowing experiment.
+
+[ADR 0184](adr/0184-one-root-and-tagged-files.md) defines one flat root for
+all native files, without directories or file extensions. Qualify a file's
+stable ID across renames and tag changes, and validate its declared canon.
+Check that a single file can appear in several virtual folders, that sorting
+changes only the view, and that showing hidden files preserves every access
+check. Host builds and foreign adapters keep their own naming conventions.
+
 ### Paused Linux ELF work
 
 The [pause checkpoint](../notebook/Overview/Current%20State.md#paused-linux-elf-checkpoint--task-id-registration)
@@ -72,17 +86,14 @@ available built-ins, with exact QEMU interaction frames and a matching
 VirtualBox boot/render comparison. The
 [Workspace Launcher Log](../notebook/Development/2026-10-04%20Workspace%20Launcher%20Log.md)
 records the evidence. This does not imply general artifact loading or an
-Antimatter port. Reliquary uses `.re`; accepted
-[ADR 0061](adr/0061-select-re-extension-and-path-policy.md) also requires native
-path handling without a fixed global length/depth ceiling.
+Antimatter port.
 
-Accepted [ADR 0062](adr/0062-design-native-object-filesystem.md) selects the
-[native filesystem direction](../specs/system/filesystem.md), extending that rule
-to individual names. Stable objects and immutable versions separate identity
-from paths; copy-on-write transactions, snapshots, independently restorable
-backups and mirror repair have distinct proof gates. No general filesystem is
-implemented. Proposed [ADR 0063](adr/0063-prove-native-durable-document-storage.md)
-now connects ADR 0060's portable model to a scoped disposable data disk and
+The [filesystem design](../specs/system/filesystem.md) retains stable objects
+and immutable versions from [ADR 0062](adr/0062-design-native-object-filesystem.md).
+Copy-on-write transactions, snapshots, independently restorable backups and
+mirror repair have distinct proof gates. A general filesystem remains open.
+[ADR 0063](adr/0063-prove-native-durable-document-storage.md)
+connects ADR 0060's portable model to a scoped disposable data disk and
 qualifies exact recovery after complete service loss and cold QEMU restart.
 Native device/service fault cuts, lost committed replies and newer unsaved
 edits remain the next durability cases. A full filesystem is not required

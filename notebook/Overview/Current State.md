@@ -16,6 +16,13 @@ NIL runtime and the services its Matrix application needs on the Anomalous ABI.
 Use the working Linux Antimatter Next bundle as the application reference and
 use the native build as the reference when Linux ELF work resumes.
 
+The [Uniscreen](../../specs/system/lambda-desktop.md) design calls for tabbed desks, an
+application-sensitive UNIBAR and packages of modules. The two-workspace
+demo below documents the earlier guest implementation. The current
+[native file model](../../docs/adr/0184-one-root-and-tagged-files.md)
+uses one flat root and tag-based views. Host and compatibility examples
+retain their original paths and suffixes.
+
 The SDK-built native vessel now passes delivered session input from Ny to
 Matrix after yielding, then submits the reply through the native console
 rite. The Linux bundle passed its relocated browser and workspace recovery
@@ -1215,11 +1222,11 @@ pointer/Appearance frames, 26 Graphics frames and a matching VirtualBox initial
 frame. Editor Lab adds 95 physical-editing frames under the gate described below.
 The [Keyboard Editor Workspace Log](../Development/2026-10-05%20Keyboard%20Editor%20Workspace%20Log.md)
 records the current tests and memory guard results. General executable launch remains
-open. Reliquary's selected
-extension is `.re`; native paths must avoid fixed global length/depth ceilings
-while retaining explicit resource accounting. Accepted
-[ADR 0061](../../docs/adr/0061-select-re-extension-and-path-policy.md) records
-that policy without claiming a serialized format or filesystem implementation.
+open. At that checkpoint,
+[ADR 0061](../../docs/adr/0061-select-re-extension-and-path-policy.md)
+specified `.re` for Reliquary and discussed native path limits.
+[ADR 0184](../../docs/adr/0184-one-root-and-tagged-files.md) supersedes
+those naming assumptions.
 
 As of 2026-10-04, Antimatter is the official editor, Ny is the official language
 direction for Anomalous and HAG, and HAG is the compute runtime intended to
@@ -1247,8 +1254,8 @@ qualified normal save, full pair destruction and cold QEMU recovery. Its native
 failure cuts, lost committed replies, newer unsaved edits and injected loss of
 device-completion observation are now qualified as a separate bounded proof.
 ADR 0065 connects physical editing and direct live rendering to that durable
-service in a separately owned native pair. ADR 0062 selects the larger native
-filesystem architecture without implementing it. Windows/macOS remain later work.
+service in a separately owned native pair. ADR 0062 recorded the original
+storage architecture. Windows/macOS remain later work.
 Antimatter is largely Electron today; the qualified bounded native service proof uses a
 bounded independent Rust client under
 [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md).
@@ -1545,13 +1552,17 @@ fixture using a dedicated disk; earlier document profiles remain RAM-only.
 ADR 0060's alternating checkpoints model interrupted-update recovery on one
 device, not independent redundancy.
 
-Accepted [ADR 0062](../../docs/adr/0062-design-native-object-filesystem.md) and
-the [filesystem architecture](../../specs/system/filesystem.md) select
-stable objects, immutable versions, explicit views and live grants; streamed
-names/traversal without fixed component/path/depth ceilings; copy-on-write
-project transactions; snapshots; independently restorable backups; and later
-verified mirror repair. These are requirements, not implemented capabilities
-or a stabilized disk format. Fresh authority after backup rollback must come
+[ADR 0184](../../docs/adr/0184-one-root-and-tagged-files.md) places all
+native files at one root, without directories or file extensions. A stable
+ID identifies each file through renames and tag changes. The canon defines
+its form. The UI presents tag selections as virtual folders and sorts the
+results. Hidden metadata affects display independently of permissions.
+
+The [filesystem architecture](../../specs/system/filesystem.md) retains
+immutable versions, explicit views, live grants and copy-on-write transactions
+from [ADR 0062](../../docs/adr/0062-design-native-object-filesystem.md).
+Snapshots, independently restorable backups and verified mirror repair
+remain design requirements. Fresh authority after backup rollback must come
 from a qualified source outside that backup.
 
 Proposed [ADR 0063](../../docs/adr/0063-prove-native-durable-document-storage.md)

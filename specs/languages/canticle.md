@@ -138,8 +138,10 @@ shell shorthand.
 
 ### Files and interactive input
 
-The proposed versioned scripts begin with a language declaration and
-conventionally use the `.cant` suffix:
+Under [ADR 0184](../../docs/adr/0184-one-root-and-tagged-files.md), native
+scripts have no file extension. Admission validates the script against its
+canon. Repository tools may use `.cant` in checkout filenames. A versioned
+script begins with a language declaration.
 
 ```canticle
 canticle 0.1
@@ -210,14 +212,18 @@ Core literals include `()`, `true`, `false`, base-ten integers, quoted text,
 rather than string coercion:
 
 ```canticle
-let root = path("./src")
+let checkout_source = path("./src")
 let timeout = duration("250ms")
 let budget = byte_size("8 MiB")
 let options = {
     include_hidden: false,
-    maximum_depth: 4,
+    tag: "source",
 }
 ```
+
+The `path` value above belongs to a repository adapter. Native files share
+one flat root. A virtual folder is a view selected by tags, with its own
+sort order and visibility filters. Hiding an object changes no grants.
 
 Integer overflow, an invalid scalar escape, an invalid domain literal, a
 duplicate record field, and a narrowing conversion are errors. Conditions
@@ -290,12 +296,12 @@ requires {
 }
 
 let entries = invoke fs.list(
-    at: path("./src"),
+    tag: "source",
     include_hidden: false,
 ) with [workspace_read]?
 
 entries
-    |> records.select(fields: ["name", "kind", "size"])
+    |> records.select(fields: ["name", "canon", "size"])
     |> records.sort(field: "name", order: sort_order.ascending)
 ```
 
@@ -305,9 +311,10 @@ to which it may present them. It does not request, acquire, broaden, or embed a
 sigil. An interactive session exposes its available binding names and scopes
 through a trusted inspector.
 
-The relative `path` is resolved against a typed session location. Resolution
-produces an object identity before policy evaluation; changing the session
-location cannot retarget an already previewed plan.
+The proposed `fs.list` observation filters results by the caller's authority.
+Each matching row carries a scoped object reference and a version. The pipeline
+selects display fields and sorts them by name. A tag or display name alone
+cannot select a mutation target.
 
 ## Effects and authority
 
@@ -347,12 +354,13 @@ be expressed by copying a binding; it is a separate rite.
 
 ### Preview and commit
 
-A state-changing interaction has no direct convenience spelling:
+In this example, `selected` is one authorized result row from `fs.list`
+before projection to display fields. Removal requires a separate preview.
 
 ```canticle
 let proposed = preview fs.remove(
-    target: path("./build/old.img"),
-    recursive: false,
+    target: selected.reference,
+    expected_version: selected.version,
 ) with [workspace_write]?
 
 proposed
@@ -361,7 +369,8 @@ let removal = commit(proposed) with [workspace_write]?
 removal
 ```
 
-The preview identifies resolved rite and object versions, effects, required
+Changing tags, sort order or hidden state cannot redirect the plan to another
+file. The preview identifies resolved rite and object versions, effects, required
 sigils, estimated cost, uncertainty, reversibility, cancellation behavior, and
 an expiration or state precondition. Its digest covers the semantically bound
 plan rather than display text.
@@ -469,14 +478,10 @@ no insignificant whitespace and sort object keys lexicographically:
         "expression": {
           "arguments": [
             {
-              "name": "at",
+              "name": "tag",
               "value": {
-                "argument": {
-                  "kind": "text",
-                  "value": "./src"
-                },
-                "kind": "construct",
-                "type": "path"
+                "kind": "text",
+                "value": "source"
               }
             },
             {

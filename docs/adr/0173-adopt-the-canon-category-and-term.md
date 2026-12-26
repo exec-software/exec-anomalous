@@ -3,6 +3,9 @@
 - Status: Accepted
 - Date: 2026-12-23
 
+[ADR 0184](0184-one-root-and-tagged-files.md) governs native naming.
+The earlier suffix convention in the context below is historical. Canon remains the declared form.
+
 ## Context
 
 Anomalous addresses a stored thing by what it is, not by its suffix.
