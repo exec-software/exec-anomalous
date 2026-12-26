@@ -250,7 +250,7 @@ lambda_sources := $(addprefix $(LAMBDA_DIR)/src/,lattice/document.ny lattice/ope
     host/permission.ny host/surface.ny host/catalogue.ny \
     surface/layout.ny surface/scene.ny surface/chrome.ny surface/desktop.ny \
     surface/calendar.ny surface/instruments.ny surface/reactor.ny surface/launcher.ny surface/reactor_view.ny) \
-    $(wildcard $(LAMBDA_DIR)/src/surface/monitor.ny) \
+    $(wildcard $(addprefix $(LAMBDA_DIR)/src/,surface/monitor.ny host/wiring.ny surface/peak.ny)) \
     src/oculus/lambda/core.ny src/oculus/lambda/instruments.ny src/oculus/lambda/smoke.ny
 
 .PHONY: lambda-smoke

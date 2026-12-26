@@ -37,7 +37,10 @@ sources=("$display"/src/nildisplay/*.matrix "$kit"/code/{anomalous.desk,anomalou
     "$lambda"/src/lattice/{document,operation}.ny "$lambda"/src/host/{permission,surface,catalogue}.ny
     "$lambda"/src/surface/{layout,scene,chrome,desktop,calendar,instruments,reactor,launcher,reactor_view}.ny
     "$lambda/platform/linux/display.ny" src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,uniscreen,layout_record,profile,screen_linux}.ny)
-# Newer Lambda instruments also draw an optional monitor feed.
-if [[ -f "$lambda/src/surface/monitor.ny" ]]; then sources+=("$lambda/src/surface/monitor.ny"); fi
+# Later instrument presenters import Monitor and the Signal reading types.
+# Compiling their definitions does not register or start either producer.
+for unit in "$lambda"/src/{surface/monitor,host/wiring,surface/peak}.ny; do
+    if [[ -f "$unit" ]]; then sources+=("$unit"); fi
+done
 "$tools/nilcompiler" --quiet --no-bundle -I "$NIL_STDLIB_PATH" -I src -o "$out/screen.nil" "${sources[@]}"
 "$tools/nilinterpreter" --no-ai --strict-bounds --memory-mode=safe "$out/screen.nil" -- "$provider" "${args[@]}"
