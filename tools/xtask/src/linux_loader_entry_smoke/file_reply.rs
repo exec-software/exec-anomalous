@@ -4,7 +4,26 @@
 
 use super::*;
 use anomalous_veil_protocol::invocation;
-use linux_loader_entry_artifact::program_profile;
+// Only these programs use glibc file replies. Keep their exhaustive policy
+// matches separate from the Bionic observer, which has no file service.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum program_profile {
+    true_program,
+    echo,
+    cat,
+}
+
+impl program_profile {
+    fn page_total(self) -> u64 {
+        use linux_loader_entry_artifact::program_profile as artifact;
+        match self {
+            Self::true_program => artifact::true_program,
+            Self::echo => artifact::echo,
+            Self::cat => artifact::cat,
+        }
+        .page_total()
+    }
+}
 
 mod cat;
 mod close;

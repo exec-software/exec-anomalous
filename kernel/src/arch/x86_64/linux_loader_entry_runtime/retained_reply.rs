@@ -124,9 +124,9 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
                 .terminal
                 .as_ref()
                 .is_none_or(|write| terminal.destination_fnv64 != write.destination_fnv64))
-        || before.verified_bytes != state.file_binding.length()
-        || before.source_fnv64 != state.file_binding.fnv64()
-        || before.destination_fnv64 != state.file_binding.fnv64()
+        || before.verified_bytes != state.require_file_binding().length()
+        || before.source_fnv64 != state.require_file_binding().fnv64()
+        || before.destination_fnv64 != state.require_file_binding().fnv64()
         || !state.scratch_is_clear()
         || state.mapping_readback != [0; 4096]
         || state.execution.has_loader_mapping()

@@ -81,6 +81,13 @@ android-ndk-inspect:
 android-ndk-guest-smoke:
 	tools/android-ndk/guest-smoke.sh
 
+.PHONY: android-linker-image android-linker-smoke
+android-linker-image:
+	cargo xtask build-android-linker
+
+android-linker-smoke:
+	cargo xtask smoke-android-linker
+
 .PHONY: linux-loader-entry-inspect linux-loader-entry-image linux-loader-entry-smoke
 linux-loader-entry-inspect:
 	cargo xtask linux-loader-entry-inspect
@@ -659,6 +666,7 @@ check:
 	cargo test --package kernel --lib --features linux_loader_entry_test
 	cargo test --package kernel --lib --features linux_loader_echo_test
 	cargo test --package kernel --lib --features linux_loader_cat_test
+	cargo test --package kernel --lib --features android_linker_test
 	cargo test --package kernel --lib --features linux_loader_entry_test,workspace_dev
 	cargo test --package kernel --lib --features linux_loader_entry_test,linux_tls_test,shared_veil_test
 	cargo test --package kernel --lib --features linux_loader_entry_test,application_profile_test
@@ -823,6 +831,7 @@ check:
 	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features loader-entry -- -D warnings
 	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features loader-echo -- -D warnings
 	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features loader-cat -- -D warnings
+	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features android-linker -- -D warnings
 	cargo clippy --package anomalous-linux-client --target x86_64-unknown-none --features tls -- -D warnings
 	cargo clippy --package anomalous-veil-protocol --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-veil-protocol --target x86_64-unknown-none --features linux-policy -- -D warnings
@@ -947,6 +956,7 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_echo_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_cat_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features android_linker_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,linux_tls_test,shared_veil_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,application_profile_test -- -D warnings
