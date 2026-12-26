@@ -3,18 +3,23 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Bounded userspace loader policy and immutable regular-file service.
+//! Bounded userspace loader policy or a single-request Android observer.
 //! Native source reads and staged caller copyout publish Linux results through
 //! exact delayed acknowledgement; unsupported operations retire the caller.
 
+#[cfg(not(android_observer))]
 use anomalous_veil_protocol::{
-    caller_read_operation, complete_operation, completion, completion_action, invocation,
+    caller_read_operation, completion,
     loader_policy::{self, access_outcome, read_error, record_size, startup_policy},
-    native_status, request_operation, request_size,
-    source_read::{self, source_binding, source_report},
+    source_read::{source_binding, source_report},
+};
+use anomalous_veil_protocol::{
+    complete_operation, completion_action, invocation, native_status, request_operation,
+    request_size, source_read,
 };
 use core::{arch::global_asm, panic::PanicInfo, ptr};
 
+#[cfg(not(android_observer))]
 mod loader_entry_files;
 
 global_asm!(include_str!("entry.S"), options(att_syntax));
@@ -41,7 +46,9 @@ static mut anomalous_linux_veil_file_source_report: [u8; source_read::report_siz
 static mut anomalous_linux_veil_file_source_buffer: [u8; source_read::source_chunk_limit] =
     [0; source_read::source_chunk_limit];
 
+#[cfg(not(android_observer))]
 const stack_limit_scenario: u64 = 21;
+#[cfg(not(android_observer))]
 const first_exit_scenario: u64 = if cfg!(feature = "loader-echo") {
     31
 } else if cfg!(feature = "loader-cat") {
@@ -49,11 +56,13 @@ const first_exit_scenario: u64 = if cfg!(feature = "loader-echo") {
 } else {
     stack_limit_scenario
 };
+#[cfg(not(android_observer))]
 const last_scenario: u64 = if cfg!(all(feature = "loader-cat", not(feature = "loader-echo"))) {
     first_exit_scenario + 1
 } else {
     first_exit_scenario
 };
+#[cfg(not(android_observer))]
 const source_boundary_witness: u64 = 0x801ff8;
 
 #[repr(C)]
@@ -86,6 +95,7 @@ fn call(operation: u64, arguments: [u64; 6]) -> call_record {
     record
 }
 
+#[cfg(not(android_observer))]
 fn startup(role: u64) -> startup_policy {
     let mut bytes = [0; record_size];
     for (index, byte) in bytes.iter_mut().enumerate() {
@@ -111,6 +121,7 @@ fn request() -> invocation {
     request
 }
 
+#[cfg(not(android_observer))]
 fn return_result(sequence: u64, result: u64) {
     let completed = call(
         complete_operation,
@@ -132,6 +143,7 @@ fn return_result(sequence: u64, result: u64) {
 }
 
 // Earlier checkpoints stop at an unsupported syscall, never a successful exit.
+#[cfg(not(android_observer))]
 fn retire(sequence: u64) -> ! {
     retire_with(
         sequence,
@@ -145,6 +157,7 @@ fn retire(sequence: u64) -> ! {
 
 // Fold both fixed proposals into their gate calls inside the eight-page image.
 #[inline(always)]
+#[cfg(not(android_observer))]
 fn retire_with(sequence: u64, proposal: completion) -> ! {
     assert!(proposal.action == completion_action::retire_caller && proposal.stage_token == 0);
     call(
@@ -162,6 +175,7 @@ fn retire_with(sequence: u64, proposal: completion) -> ! {
     panic!("loader retirement returned");
 }
 
+#[cfg(not(android_observer))]
 fn copy_probes(sequence: u64, source: u64) {
     let mut witness = [0xa5; 24];
     let destination = witness.as_mut_ptr() as u64 + 8;
@@ -189,6 +203,7 @@ fn copy_probes(sequence: u64, source: u64) {
     }
 }
 
+#[cfg(not(android_observer))]
 fn caller_byte(sequence: u64, address: u64) -> Result<u8, read_error> {
     let mut byte = [0; 1];
     let record = call(
@@ -208,6 +223,7 @@ fn caller_byte(sequence: u64, address: u64) -> Result<u8, read_error> {
     }
 }
 
+#[cfg(not(android_observer))]
 fn file_binding() -> source_binding {
     assert_eq!(
         ptr::addr_of!(anomalous_linux_veil_file_source) as u64,
@@ -227,10 +243,12 @@ fn file_binding() -> source_binding {
     source_binding::decode(&bytes).expect("invalid file source binding")
 }
 
+#[cfg(not(android_observer))]
 fn source_buffer() -> *mut u8 {
     ptr::addr_of_mut!(anomalous_linux_veil_file_source_buffer).cast()
 }
 
+#[cfg(not(android_observer))]
 fn fill_source_buffer(value: u8) {
     for index in 0..source_read::source_chunk_limit {
         // SAFETY: This task exclusively owns the exact linker-bounded BSS
@@ -239,6 +257,7 @@ fn fill_source_buffer(value: u8) {
     }
 }
 
+#[cfg(not(android_observer))]
 fn check_source_buffer(start: usize, value: u8) {
     assert!(start <= source_read::source_chunk_limit);
     for index in start..source_read::source_chunk_limit {
@@ -250,6 +269,7 @@ fn check_source_buffer(start: usize, value: u8) {
     }
 }
 
+#[cfg(not(android_observer))]
 fn set_boundary_witness(value: u8) {
     for index in 0..8 {
         // SAFETY: The admitted native RW region covers two complete pages;
@@ -258,6 +278,7 @@ fn set_boundary_witness(value: u8) {
     }
 }
 
+#[cfg(not(android_observer))]
 fn check_source_canaries(witness: u8) {
     // SAFETY: This admitted RX entry begins with CLD (0xfc), independently
     // inspected by the host. Witness the actual rejected RX destination too.
@@ -275,6 +296,7 @@ fn check_source_canaries(witness: u8) {
     }
 }
 
+#[cfg(not(android_observer))]
 fn source_probe(arguments: [u64; 6], expected: native_status) {
     loader_entry_files::expect_native_reply(
         source_read::source_read_operation,
@@ -285,6 +307,7 @@ fn source_probe(arguments: [u64; 6], expected: native_status) {
     check_source_canaries(0xa5);
 }
 
+#[cfg(not(android_observer))]
 fn source_probes(sequence: u64, binding: source_binding) {
     assert!(sequence > 1 && binding.length() >= source_read::stream_first_chunk as u64);
     let grant = binding.grant();
@@ -320,6 +343,7 @@ fn source_probes(sequence: u64, binding: source_binding) {
     check_source_canaries(0);
 }
 
+#[cfg(not(android_observer))]
 fn publish_source_report(length: u64, fnv64: u64, chunks: u64) {
     let bytes = source_report::new(length, fnv64, chunks)
         .expect("invalid consumed source report")
@@ -338,6 +362,7 @@ fn publish_source_report(length: u64, fnv64: u64, chunks: u64) {
     }
 }
 
+#[cfg(not(android_observer))]
 fn consume_file_source(sequence: u64) {
     let binding = file_binding();
     assert_eq!(
@@ -398,6 +423,43 @@ fn consume_file_source(sequence: u64) {
     check_source_canaries(0);
 }
 
+// The Android observer can inspect exactly one invocation. The host checks
+// the complete measured register tuple. No FS update or result is proposed.
+#[cfg(android_observer)]
+#[unsafe(no_mangle)]
+extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
+    assert!(matches!(role, 1 | 2) && reserved == 0);
+    // SAFETY: The initialized canary follows the inert 128-byte prefix.
+    assert_eq!(
+        unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) },
+        0x454c_465f_4441_5441
+    );
+    if role == 1 {
+        call(5, [0; 6]);
+        panic!("native peer exit returned");
+    }
+    let first = request();
+    let [operation, address, ..] = first.arguments();
+    assert_eq!(
+        (first.sequence(), first.number(), operation),
+        (1, 158, 0x1002)
+    );
+    assert!((0x7fff_0000_0000..0x7fff_0001_0000).contains(&address));
+    call(
+        complete_operation,
+        [
+            first.sequence(),
+            0,
+            completion_action::retire_caller as u64,
+            0,
+            0,
+            0,
+        ],
+    );
+    panic!("Android observer retirement returned");
+}
+
+#[cfg(not(android_observer))]
 #[unsafe(no_mangle)]
 extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
     assert!(matches!(role, 1 | 2) && reserved <= last_scenario);

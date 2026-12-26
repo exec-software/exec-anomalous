@@ -239,13 +239,14 @@ impl runtime {
             return Err(native_status::invalid);
         }
         let authority = self.pending.as_ref().unwrap();
+        let binding = self.require_file_binding();
         let (owner, bytes) = witness(
             &mut self.execution,
             lifetime_context {
                 tasks: &self.tasks,
                 scheduler: &self.scheduler,
                 authorization: authority,
-                binding: self.file_binding,
+                binding,
                 sequence,
                 incarnation: self.incarnation,
             },

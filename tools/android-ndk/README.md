@@ -77,4 +77,33 @@ schema. At the top level `executed` and `admitted` are both false.
 The Android identity, ordered dependencies and input hashes are review
 evidence only. See [ADR 0212](../../docs/adr/0212-start-android-with-the-native-ndk.md)
 for the accepted profile and [the reference run](../../notebook/Development/2026-12-25%20Android%20NDK%20Log.md)
-for the next guest target.
+for the comparison with the stock emulator.
+
+## Boot the Android 16 linker in Anomalous
+
+The optional guest test uses the API 35 command built above and only
+`linker64` from the runtime directory. It requires the two exact
+[measured inputs](../../notebook/Development/2026-12-25%20Android%20NDK%20Log.md)
+from NDK `30.0.16248370` and Android 16 Google APIs x86-64 revision 7.
+Other SDK revisions may produce different bytes. A digest mismatch stops
+the build. The test never searches the host for a replacement.
+
+```sh
+export ANOMALOUS_ANDROID_PROGRAM="$work/anomalous-hello"
+make android-linker-smoke
+cargo xtask verify-android-linker-transcript build/qemu_android_linker_96M.log
+cargo xtask verify-android-linker-transcript build/qemu_android_linker_320M.log
+```
+
+The smoke target inspects the normal image, builds the dedicated image
+and supplies `build/android-linker/source.bin` through QEMU's `fw_cfg`.
+Use `make android-linker-image` to build just the image and its inputs.
+The disk image alone lacks the program and interpreter. Keep the local
+`build/android-linker/` directory for the verification commands. They
+reconstruct the launch from retained files without access to the SDK.
+
+Both boots must reach one `arch_prctl(ARCH_SET_FS)` in `linker64`,
+preserve the caller's frame and retire all three tasks. Success ends
+before the interpreter receives a reply. The `hello.c` output remains
+a result from the stock emulator. See [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md)
+and the [guest log](../../notebook/Development/2026-12-26%20Android%20Linker%20Log.md).

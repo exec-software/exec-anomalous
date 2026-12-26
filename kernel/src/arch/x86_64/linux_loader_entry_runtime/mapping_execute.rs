@@ -131,12 +131,12 @@ impl runtime {
             copied.map_err(|_| native_status::bad_copy)?;
             let retained_context = source_mapping_retained_context::new(
                 self.mapping_creation.ok_or(native_status::invalid)?,
-                self.file_binding,
+                self.require_file_binding(),
                 source_mapping_handle::new(1, self.incarnation)?,
             )?;
             let request = source_mapping_execute_request::decode(
                 sequence,
-                self.file_binding,
+                self.require_file_binding(),
                 retained_context,
                 words,
             )?;
@@ -144,7 +144,7 @@ impl runtime {
                 tasks: &self.tasks,
                 scheduler: &self.scheduler,
                 authorization: self.pending.as_ref().unwrap(),
-                binding: self.file_binding,
+                binding: self.require_file_binding(),
                 sequence,
                 incarnation: self.incarnation,
             };
@@ -239,9 +239,9 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         || terminal.byte_length != ready.byte_length
         || terminal.source_offset != ready.source_offset
         || terminal.page_count != ready.page_count
-        || terminal.verified_bytes != state.file_binding.length()
-        || terminal.source_fnv64 != state.file_binding.fnv64()
-        || ready.destination_fnv64 != state.file_binding.fnv64()
+        || terminal.verified_bytes != state.require_file_binding().length()
+        || terminal.source_fnv64 != state.require_file_binding().fnv64()
+        || ready.destination_fnv64 != state.require_file_binding().fnv64()
         || if matches!(state.scenario, 10..=last_scenario) {
             state
                 .mapping_write
@@ -249,7 +249,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
                 .as_ref()
                 .is_none_or(|write| terminal.destination_fnv64 != write.destination_fnv64)
         } else {
-            terminal.destination_fnv64 != state.file_binding.fnv64()
+            terminal.destination_fnv64 != state.require_file_binding().fnv64()
         }
         || terminal.addresses != ready.addresses
         || !state.scratch_is_clear()
