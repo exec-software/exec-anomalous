@@ -21,7 +21,7 @@ pub(super) const heap_sequence: u64 = loader_heap_sequence;
 const heap_index: usize = heap_sequence as usize - 1;
 
 pub(super) fn heap_scenario(scenario: u64) -> bool {
-    echo_profile && scenario >= 27
+    command_profile && scenario >= 27
 }
 
 struct staged_placement {

@@ -33,18 +33,37 @@ use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 // One slot per invocation, including the final suspended successor.
 const boundary_capacity: usize = if echo_profile {
     super::linux_loader_reply::echo_last_call as usize
+} else if cat_profile {
+    super::linux_loader_reply::cat_last_call as usize
 } else {
     32
 };
 const echo_profile: bool = cfg!(feature = "linux_loader_echo_test");
+const cat_profile: bool = cfg!(feature = "linux_loader_cat_test") && !echo_profile;
+// Both command-line programs exercise the nonblocking entropy fallback.
+const command_profile: bool = echo_profile || cat_profile;
 const stack_scenario: u64 = 21;
-const first_scenario: u64 = if echo_profile { stack_scenario } else { 0 };
-const last_scenario: u64 = if echo_profile { 31 } else { stack_scenario };
+// Cat replays the entire common startup in each launch. Its first stop
+// is the first request after inspecting both standard descriptors.
+const first_scenario: u64 = if cat_profile {
+    29
+} else if echo_profile {
+    stack_scenario
+} else {
+    0
+};
+const last_scenario: u64 = if echo_profile {
+    31
+} else if cat_profile {
+    37
+} else {
+    stack_scenario
+};
 
-// Only the final lifetime of each pinned executable can propose exit.
+// Cat repeats the final lifetime with a shorter file. Both copies must exit.
 // Earlier supervised stops must leave their last invocation unanswered.
 fn expects_process_exit(scenario: u64) -> bool {
-    scenario == last_scenario
+    scenario == last_scenario || (cat_profile && scenario == last_scenario - 1)
 }
 
 const file_deliveries: usize = 4;
@@ -152,6 +171,14 @@ struct file_copy_observation {
     ordered: bool,
     report: [u8; 32],
 }
+// The largest journaled delivery for cat is the 832-byte ELF header read.
+// Native callers can still request a full page via the independent read gate.
+const delivery_capacity: usize = if cat_profile {
+    832
+} else {
+    caller_read_capacity
+};
+
 // These proof journals never move through bootstrap return values.
 struct delivery_observation {
     probe_address: u64,
@@ -166,9 +193,9 @@ struct delivery_observation {
     completion_rejections: u64,
     committed: bool,
     staged: bool,
-    bytes: [u8; caller_read_capacity],
-    before: [u8; caller_read_capacity],
-    after: [u8; caller_read_capacity],
+    bytes: [u8; delivery_capacity],
+    before: [u8; delivery_capacity],
+    after: [u8; delivery_capacity],
 }
 impl delivery_observation {
     fn is_pristine(&self) -> bool {
@@ -271,7 +298,7 @@ struct runtime {
     stdout: stdout::stream,
     process_exit: Option<process_exit::receipt>,
     delivery_index: usize,
-    stage_bytes: [u8; caller_read_capacity],
+    stage_bytes: [u8; delivery_capacity],
     service_report: [u8; 80],
     fault_vector: u64,
     fault_ip: u64,
@@ -1087,7 +1114,7 @@ impl runtime {
             // Retain the witness before the first attempted stage, not after.
             let Some(length) = usize::try_from(value.register_10)
                 .ok()
-                .filter(|length| (1..=caller_read_capacity).contains(length))
+                .filter(|length| (1..=delivery_capacity).contains(length))
             else {
                 return (4, 0, 0);
             };
@@ -1172,7 +1199,7 @@ impl runtime {
             || self.deliveries[self.delivery_index].staged
             || self.deliveries[self.delivery_index].length != 0
             || value.source_index != 3
-            || !(1..=caller_read_capacity as u64).contains(&value.register_10)
+            || !(1..=delivery_capacity as u64).contains(&value.register_10)
             || value.register_9 != 0
         {
             return (4, 0, 0);
@@ -1417,7 +1444,7 @@ impl runtime {
         let scalar_reply =
             value.data == 0 && stack_output::scalar::at(self.scenario, self.sequence).is_some();
         let stdout_reply = value.data == 0 && stdout::active(self.scenario, self.sequence);
-        let stream_close = value.data == 0 && stdout::closing(self.scenario, self.sequence);
+        let stream_finish = value.data == 0 && stdout::finishing(self.scenario, self.sequence);
         let capture = if stdout_reply && !staged {
             self.prepare_stdout(value.source_index)
         } else {
@@ -1439,8 +1466,8 @@ impl runtime {
                     || !tid_observation::inspect(self)
             } else if stdout_reply {
                 capture.is_none()
-            } else if stream_close {
-                staged || !self.inspect_stream_close(value.source_index)
+            } else if stream_finish {
+                staged || !self.inspect_stream_finish(value.source_index)
             } else if heap_reply {
                 staged || !self.inspect_heap_reply(value.source_index)
             } else if scalar_reply {
@@ -1529,7 +1556,7 @@ impl runtime {
             && !readonly_reply
             && !stack_reply
             && !stdout_reply
-            && !stream_close
+            && !stream_finish
             && (self.mapping_preparations != 0 || self.execution.has_loader_mapping())
         {
             let context = super::owned_execution::loader_mapping_lifetime::lifetime_context {
@@ -1668,7 +1695,7 @@ impl runtime {
                     .relro
                     .get(readonly_target.unwrap())
                     .matches(prepared.authorization()))
-            || ((unavailable_reply || scalar_reply || stream_close)
+            || ((unavailable_reply || scalar_reply || stream_finish)
                 && prepared.authorization().correlation_words() != self.reply_correlations[index])
         {
             fail("loader_reply_task");
@@ -1831,8 +1858,8 @@ impl runtime {
         // Only the successful prepared reply can publish the stream.
         if let Some(receipt) = capture {
             self.stdout.committed = Some(receipt);
-        } else if stream_close {
-            self.stdout.closed += 1;
+        } else if stream_finish {
+            self.stdout.finish_steps += 1;
         }
         self.boundaries[index].result_bits = value.source_index;
         self.sequence = 0;
@@ -1916,6 +1943,47 @@ impl runtime {
     }
 }
 
+// Drop the large constructor temporaries before preparing any address space.
+// The resident mapping check requires 16 KiB of bootstrap stack headroom.
+#[inline(never)]
+unsafe fn initialize_owners(
+    pointer: *mut runtime,
+    plan: &native_plan,
+    scenario: u64,
+    file_binding: source_binding,
+) {
+    // SAFETY: initialize has reserved the aligned storage exclusively. Write
+    // each owner in place before activation or forming a runtime reference.
+    unsafe {
+        ptr::addr_of_mut!((*pointer).circles).write(if anonymous_reply::heap_scenario(scenario) {
+            circle_table::new_loader_heap_runtime()
+        } else if matches!(scenario, 13..=last_scenario) {
+            circle_table::new_loader_anonymous_runtime()
+        } else {
+            circle_table::new_loader_runtime()
+        });
+        ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
+        ptr::addr_of_mut!((*pointer).scheduler).write(scheduler_table::new(3).unwrap());
+        ptr::addr_of_mut!((*pointer).execution).write(owned_execution_group::new());
+        ptr::addr_of_mut!((*pointer).cpu).write(application_cpu::cpu_session_group::new());
+        ptr::addr_of_mut!((*pointer).tls).write(task_tls::session_group::new());
+        ptr::addr_of_mut!((*pointer).source).write(
+            source_controller::new(0x4c450001, plan.source_length, plan.source_fnv64)
+                .unwrap_or_else(|e| fail(e.as_str())),
+        );
+        ptr::addr_of_mut!((*pointer).file_source).write(Some(
+            source_controller::new_configured(
+                file_binding.grant(),
+                file_binding.length(),
+                file_binding.fnv64(),
+                file_source_name,
+                file_source_limit,
+            )
+            .unwrap_or_else(|e| fail(e.as_str())),
+        ));
+    }
+}
+
 #[inline(never)]
 fn initialize(
     allocator: &mut frame_allocator<'_>,
@@ -1946,32 +2014,7 @@ fn initialize(
     // reference exists. Address-sensitive CPU/launch owners stay fixed after
     // activation; ready source ownership may move without any reader or alias.
     unsafe {
-        ptr::addr_of_mut!((*pointer).circles).write(if anonymous_reply::heap_scenario(scenario) {
-            circle_table::new_loader_heap_runtime()
-        } else if matches!(scenario, 13..=last_scenario) {
-            circle_table::new_loader_anonymous_runtime()
-        } else {
-            circle_table::new_loader_runtime()
-        });
-        ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
-        ptr::addr_of_mut!((*pointer).scheduler).write(scheduler_table::new(3).unwrap());
-        ptr::addr_of_mut!((*pointer).execution).write(owned_execution_group::new());
-        ptr::addr_of_mut!((*pointer).cpu).write(application_cpu::cpu_session_group::new());
-        ptr::addr_of_mut!((*pointer).tls).write(task_tls::session_group::new());
-        ptr::addr_of_mut!((*pointer).source).write(
-            source_controller::new(0x4c450001, plan.source_length, plan.source_fnv64)
-                .unwrap_or_else(|e| fail(e.as_str())),
-        );
-        ptr::addr_of_mut!((*pointer).file_source).write(Some(
-            source_controller::new_configured(
-                file_binding.grant(),
-                file_binding.length(),
-                file_binding.fnv64(),
-                file_source_name,
-                file_source_limit,
-            )
-            .unwrap_or_else(|e| fail(e.as_str())),
-        ));
+        initialize_owners(pointer, plan, scenario, file_binding);
         ptr::addr_of_mut!((*pointer).mapping_lifetime).write(lifetime_observation::default());
         ptr::addr_of_mut!((*pointer).mapping_creation).write(None);
         ptr::addr_of_mut!((*pointer).mapping_execute).write(execute_observation::default());
@@ -2179,9 +2222,15 @@ fn prepare_lifetime(
     let source_pages =
         (plan.source_length.div_ceil(4096) + state.file_binding.length().div_ceil(4096)) as usize;
     let live = allocator.accounting();
-    // Pin the caller independently of the measured allocator delta. Both
+    // Pin the caller independently of the measured allocator delta. All
     // profiles use the same 36 companion pages and 28 page-table frames.
-    let caller_pages = if echo_profile { 84 } else { 81 };
+    let caller_pages = if echo_profile {
+        84
+    } else if cat_profile {
+        85
+    } else {
+        81
+    };
     let owned_data = caller_pages + 36 + source_pages;
     let expected_free_consumed = owned_data + 28;
     let expected_data_owned = initial.data_owned + owned_data;
@@ -2625,11 +2674,19 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
-        } else if stdout::closing(state.scenario, state.last_committed) {
-            if !state.stream_close_successor() {
-                fail("loader_stream_close_next");
+        } else if stdout::finishing(state.scenario, state.last_committed) {
+            if !state.stream_finish_successor() {
+                fail("loader_stream_finish_next");
             }
-        } else if state.last_committed == stdout::sequence {
+        } else if cat_profile && state.last_committed == stack_output::read_sequence {
+            if !state.input_read_successor() {
+                fail("loader_input_read_next");
+            }
+        } else if cat_profile && state.last_committed == stack_output::input_stat_sequence {
+            if !state.input_stat_successor() {
+                fail("loader_input_stat_next");
+            }
+        } else if stdout::active(state.scenario, state.last_committed) {
             if !state.stdout_successor() {
                 fail("loader_stdout_next");
             }
@@ -2862,7 +2919,7 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             frame
         }
         anomalous_veil_protocol::caller_monotonic_operation
-            if echo_profile && state.selected == 2 && state.started[2] =>
+            if command_profile && state.selected == 2 && state.started[2] =>
         {
             reply = state.read_monotonic(value);
             frame
