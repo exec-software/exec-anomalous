@@ -22,6 +22,10 @@ Run these commands from the Anomalous repository root.
 | `make oculus-profile-smoke` | Reopens private host profiles in separate safe VM processes and verifies lock and corruption handling. |
 | `make oculus-uniscreen` | Opens the Ny desktop preview in a single resizable Linux display. |
 | `make oculus-uniscreen-smoke` | Presents one Uniscreen frame through the nested display provider and exits. |
+| `make oculus-canvas` | Builds the optional Linux provider and opens the full canvas with its controls. |
+| `make oculus-canvas-preview-smoke` | Presents a canvas frame without opening a profile. |
+| `make oculus-canvas-smoke` | Compares VM and native control, fallback, staging and tooltip behavior using synthetic handles. |
+| `make oculus-inspection-smoke` | Checks shape identity, selection, port state and saved wires through Activity and Terminal. |
 | `make oculus-wiring` | Reopens a personal desk with Monitor and Signal, or places them on a new System usage desk. Access starts off. |
 | `make oculus-wiring-smoke` | Uses deterministic samples to check Reactor composition, grants, live readings, staging, disconnect and revocation in the VM and native executable. |
 | `make oculus-wiring-preview-smoke` | Presents one frame with installed packages or the ordinary desks if unavailable. Skips the profile and the Monitor supervisor. |
@@ -60,19 +64,64 @@ to that live arrangement.
 | N or + | Add an empty personal desk under the current application. |
 | E | Name the active workbench. Enter applies and Escape cancels. |
 | A | Show Activity with this desk's card count, revision and permission decisions. |
+| I | Inspect the current desk's shapes. Left, Right and Tab browse without moving the selection. |
+| / | Explore the UNIBAR. Left and Right move focus. Tab or Down selects a related action when available. Enter activates it. Escape dismisses. |
 | S | Open Settings. Select an edge and adjust the anchor with − or + in 25% steps. Left and right arrows also move the anchor. |
+| C | Open Canvas from the desk or Settings. Escape or Enter returns to the same arrangement. |
 | D | Toggle the drawer. Upper placements fold it into the UNIBAR. Settings can disable the slide animation. |
-| Backtick | Open a read-only Terminal. Try `cards`, `desk` or `clear`. No host commands run. |
+| Backtick | Open a read-only Terminal. Try `shapes`, `inspect atom-2`, `cards`, `desk` or `clear`. No host commands run. |
 | Escape | Dismiss the active inlay, go back in the Reactor or cancel a drag. |
 | T or Q | Toggle theme or exit while the desk has focus. |
 
 The two shipped presets leave space for two personal desks in the preview.
 The kit itself has no four-tab limit. Name entry accepts ASCII letters,
-digits, spaces, hyphen, period and colon up to 44 characters. Hover over a
-key to see its name. The **Stage** and **Split** controls present temporary
+digits, spaces, hyphen, period and colon up to 44 characters. Hover over
+a key for 320 ms to see its name. Some tooltips also show current state and
+a related action. For example, move from Settings into **Personalize canvas**
+or from Activity into **Inspect shapes**. Clicking the original icon still
+opens its usual inlay. The **Stage** and **Split** controls present temporary
 views. Use **Home** to edit the free desk while holding a stage. Session
 readings on a stage describe that temporary layout. Activity reports on the
 underlying desk.
+
+### Personalize the canvas
+
+Run `make oculus-canvas` or press **C** on a desk. The controls sit along
+the bottom. The desk and stage stay in place while the preview hides them.
+The four source keys follow the icons from left to right.
+
+| Key | Effect |
+| --- | --- |
+| 1 | Plain uses the theme's field color. |
+| 2 | Particle field responds to pointer motion and clicks. Try it on the open canvas. |
+| 3 | Image fills the output with a centered crop of the supplied picture. |
+| 4 | Movie loops local video silently. |
+| T | Switch the whole surface between dark and light. |
+| M | Reduce motion or resume it. The field and movie use still frames when motion is reduced. |
+
+On Linux, supply a picture, a movie or both when starting the preview.
+Use absolute paths to trusted local regular files. The provider recognizes
+content from the file itself, so names can be extensionless.
+
+```sh
+OCULUS_IMAGE="/absolute/path/to/picture" OCULUS_MOVIE="/absolute/path/to/movie" make oculus-canvas
+```
+
+These paths belong to the host session. Only the mode, theme and motion
+preference are saved. A source without a handle is dimmed. If decoding
+fails, the desk stays usable on Plain. Reselect the icon to retry a repaired
+file. New profiles prefer Particle field. Older profiles keep Plain until
+you choose a different background. The provider supplies the shader. A
+profile cannot install shader code.
+
+### Inspect a shape
+
+Press **I** to see the selected shape's name, module, desk-local identity
+and current state. A connected Peak shows the route from its source.
+The inspector, Terminal and the host's `inspect_screen` function read the
+same Dimension snapshot. It contains typed ports and connection metadata.
+It grants no access to a feed and contains no samples. Recheck the current
+desk and its generation before using an atom ID.
 
 ### Connect two packages
 
@@ -107,10 +156,10 @@ connections inactive.
 
 The interactive Linux host saves committed changes automatically. Restart
 to recover the selected desk, application bindings, names, instrument order,
-positions and sizes, saved endpoints, theme, motion preference and drawer
+positions and sizes, saved endpoints, canvas mode, theme, motion preference and drawer
 anchor. A restart creates fresh policy state and clears readings, inlays,
 undo history, Snap, held stages and unfinished gestures. The host reads
-version 1 layouts and writes version 2 on the next committed change.
+versions 1 and 2 and writes version 3 on the next committed change.
 
 The default profile lives in `$XDG_STATE_HOME/anomalous-uniscreen` with
 `$HOME/.local/state` as the fallback state directory. Set `OCULUS_STATE_DIR`
@@ -155,8 +204,8 @@ cmake --install .runtime/oculus-build --prefix "$PWD/.runtime/oculus-host"
 ```
 
 The interactive Uniscreen uses the separate display runtime. The tested
-nested Linux provider is `exec-nil-framework-display` at `f3a00b5` and its
-matching runtime is `exec-nil-framework-display-runtime` at `2ec6407`.
+nested Linux provider is `exec-nil-framework-display` at `baa82c5` and its
+matching runtime is `exec-nil-framework-display-runtime` at `b13a6bd`.
 Use SDL2 and PangoCairo development packages. From the Anomalous root,
 build the two display tools and the provider with the following commands.
 
@@ -166,6 +215,16 @@ cmake -S "$runtime" -B "$runtime/build" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$runtime/build" --parallel 4 --target nilcompiler nilinterpreter
 make -C ../exec-nil-framework-display build/linux-nested.so
 ```
+
+The optional `linux-canvas.so` also needs EGL, GLES2 and GdkPixbuf
+development packages. The field has a Cairo fallback. Image formats
+include PNG, JPEG, BMP and WebP with the corresponding loaders. Movies
+use GStreamer 1.0 at runtime with the GdkPixbuf sink and the demuxer and
+decoder for WebM VP8/VP9, Ogg Theora or MP4 H.264. Run
+`make -C ../exec-nil-framework-display check-canvas` to exercise real
+frames, playback, failure recovery and teardown. Once built, the canvas
+provider is picked up by the Uniscreen and Wiring targets. Set
+`OCULUS_CANVAS=0` to use the standard nested provider.
 
 For live Wiring, use a trusted Lambda Linux build. The tested toolchain
 uses LLVM 18. Adjust `LLVM_DIR` to match your installation. To build both
@@ -198,9 +257,11 @@ Use sibling checkouts by default. The overrides below accept absolute paths.
 | `ANTIMATTER_SERVER_INTERPRETER` | Interpreter built from the server’s pinned NIL sources. Independent of the client SDK. |
 | `ANTIMATTER_RENDERER_DIR` | Optional renderer build containing the Lambda entry point. Defaults to Antimatter Next's dist directory. |
 
-The Uniscreen uses Dimension `a2695b2` for the UNIBAR, application contracts
-and settings. Use exec-lambda `fd51402` or a compatible revision with
-per-delivery wire animation. The host compiles these sources directly.
+The Uniscreen uses Dimension `7368412` or the SDK candidate `86a07cd` for
+the UNIBAR, shape snapshots, application contracts and settings. Use
+exec-lambda `ffa31a5` for the layered presenter. The launcher selects the
+compatible adapter when using the earlier single-frame presenter.
+The host compiles these sources directly.
 Persistent settings run in the safe VM because the tested native
 backend cannot yet decode the binary settings snapshot with `text.from_bytes`.
 The layout codec and desk controls run in both modes.
