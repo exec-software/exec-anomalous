@@ -48,7 +48,7 @@ Keep these images on virtual disks.
 | `./djinn test` | Rust tests for the ABI, ELF adapter, kernel library and `xtask`. No guest is started. |
 | `./djinn run -- eidolon-test-reference` | The Python framebuffer codec and its input validation, without an SDK. |
 | `./djinn check` | Rust formatting, host tests, freestanding configurations, artifact and image checks, Clippy, script tests and standalone Oculus proofs. |
-| `./djinn ci` | Scan, format check, project inspection, provider tests, `test`, `check`, the normal image and the QEMU boot smoke test, stopping at the first failure. |
+| `./djinn ci` | Scan, format check, project inspection, audit tests, manual build and verification, provider tests, `test`, `check`, the normal image and the QEMU boot smoke test, stopping at the first failure. |
 
 Before running `check`, provide the [pinned Linux loader inputs](../readme.md#pinned-linux-regression-inputs)
 and a [compatible standalone SDK](optional-runtime.md#choose-an-installed-sdk)

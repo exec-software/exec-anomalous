@@ -80,9 +80,10 @@ completed development slices in an uncommitted working tree. Preserve unrelated
 work and keep each checkpoint reviewable.
 
 Extracted codices follow the gigarepo layout (ADR 0172): they are git
-submodules under category folders such as `grimoire/`. Clone with
-`git clone --recurse-submodules`, or run `git submodule update --init --recursive`
-after checkout. Both `./djinn run -- archon-smoke` and
+submodules under category folders such as `grimoire/`. Use a plain clone
+for the image build and source audit. In a separate checkout for Archon,
+run `git submodule update --init grimoire/matrix`.
+Both `./djinn run -- archon-smoke` and
 `./djinn run -- archon-check` require GNU Make and an initialized
 `grimoire/matrix`. Never edit a submodule's content from the Anomalous
 repository. Commit and push in the submodule first, then update the pinned

@@ -34,7 +34,8 @@ the cards into position and press **T** to switch themes.
 Use x86-64 Linux with Git, Python 3.11 or newer, Bash, GNU binutils, a
 host linker, rustup and `qemu-system-x86_64`. The [toolchain file](rust-toolchain.toml)
 selects the Rust nightly, components and freestanding target. The starter
-commands use the bundled Djinn executable. They need no separate NIL SDK,
+commands use the bundled Djinn executable (`libz3-4` on Ubuntu 24.04).
+They need no separate NIL SDK,
 optional submodules or model weights.
 
 The build scans the checkout with Gitleaks 8.30.1. The example installs

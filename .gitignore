@@ -36,3 +36,9 @@
 *.nycrash
 /.execute/djinn-runtime/tools/
 /.ruff_cache/
+
+# The vault key and the local code index belong to this machine.
+/.execute/djinn-runtime/vault/
+/.execute/djinn-runtime/canon.nildata
+/.execute/djinn-runtime/installed.nildata
+/.antimatter/codegraph/

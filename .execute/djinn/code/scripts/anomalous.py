@@ -73,8 +73,23 @@ def dispatch(root: Path, command: str, args: list[str]) -> int:
             return status
         for argv in (
             [str(root / ".execute/djinn.an"), "inspect"],
+            ["/usr/bin/python3", "-B", "tools/test_audit_secrets.py"],
             [
-                sys.executable,
+                "/usr/bin/python3",
+                "-I",
+                "-B",
+                Path(__file__).with_name("anomalous_docs.py"),
+                "build",
+            ],
+            [
+                "/usr/bin/python3",
+                "-I",
+                "-B",
+                Path(__file__).with_name("anomalous_docs.py"),
+                "check",
+            ],
+            [
+                "/usr/bin/python3",
                 "-B",
                 "-m",
                 "unittest",
@@ -116,6 +131,12 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except subprocess.CalledProcessError as err:
+        sys.exit(err.returncode)
+    except FileNotFoundError as err:
+        if err.filename == "ruff":
+            sys.exit("djinn: Ruff is missing. Run ./setup.sh --formatter.")
+        sys.exit(f"djinn: {err}")
     except (OSError, ValueError) as err:
         sys.exit(f"djinn: {err}")
     except KeyboardInterrupt:
