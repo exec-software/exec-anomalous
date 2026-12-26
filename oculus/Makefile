@@ -250,6 +250,7 @@ lambda_sources := $(addprefix $(LAMBDA_DIR)/src/,lattice/document.ny lattice/ope
     host/permission.ny host/surface.ny host/catalogue.ny \
     surface/layout.ny surface/scene.ny surface/chrome.ny surface/desktop.ny \
     surface/calendar.ny surface/instruments.ny surface/reactor.ny surface/launcher.ny surface/reactor_view.ny) \
+    $(wildcard $(LAMBDA_DIR)/src/surface/monitor.ny) \
     src/oculus/lambda/core.ny src/oculus/lambda/instruments.ny src/oculus/lambda/smoke.ny
 
 .PHONY: lambda-smoke
@@ -274,3 +275,25 @@ lambda-web:
 	./scripts/lambda-web.sh run
 lambda-web-smoke:
 	./scripts/lambda-web.sh smoke
+
+DIMENSION_DIR ?= ../../exec-anomalous-dimension
+desk_sources := $(filter-out src/oculus/lambda/smoke.ny,$(lambda_sources)) \
+    $(DIMENSION_DIR)/code/anomalous.desk/open.ny src/oculus/lambda/uniscreen.ny
+
+.PHONY: desks-smoke uniscreen uniscreen-smoke
+desks-smoke:
+	@mkdir -p build/desks
+	"$(NIL_SDK)/nilcompiler" --quiet --no-bundle -I "$(NIL_SDK)/nilstd" -I src \
+	    -o build/desks/test.nil $(desk_sources) src/oculus/lambda/desks_smoke.ny
+	"$(NIL_SDK)/nilassembler" -o build/desks/test.o build/desks/test.nil
+	"$(NIL_SDK)/nillinker" -o build/desks/test.native build/desks/test.o
+	@"$(NIL_SDK)/nilinterpreter" --strict-bounds build/desks/test.nil > build/desks/vm.out || { cat build/desks/vm.out; exit 1; }
+	@build/desks/test.native > build/desks/native.out || { cat build/desks/native.out; exit 1; }
+	@cat build/desks/vm.out
+	@diff -u build/desks/vm.out build/desks/native.out
+	@grep -Fxq 'oculus desks smoke passed' build/desks/vm.out && ! grep -Fq 'FAILED' build/desks/vm.out
+
+uniscreen:
+	./scripts/uniscreen.sh run
+uniscreen-smoke:
+	./scripts/uniscreen.sh smoke
