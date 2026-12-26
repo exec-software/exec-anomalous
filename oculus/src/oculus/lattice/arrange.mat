@@ -1,0 +1,738 @@
+!!! oculus/lattice/arrange.mat
+!!! Changing an arrangement: dividing a region, and taking a division back.
+!!!
+!!! The resolver turns a lattice into rectangles. This is what builds the
+!!! lattice in the first place, and it is the half a person actually operates:
+!!! splitting a pane and then changing their mind about it is most of what
+!!! anybody does to a desktop.
+!!!
+!!! Taking a division back is the operation worth care. A split that can be
+!!! made and not unmade is a trap, and giving the share back wrongly leaves a
+!!! region that no longer tiles -- a gap that appears only at one depth, on one
+!!! arrangement, and is close to untraceable afterwards. So the proof for this
+!!! book is a **round trip**: split a region, collapse it again, and require
+!!! the rectangles to be identical to the ones before the split. Identical, not
+!!! close: integer basis points make exactness the right bar, and anything
+!!! softer would hide precisely the fault this is here to prevent.
+
+book oculus.lattice.arrange
+
+read everything from ny.lang.core
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.resolve
+read everything from oculus.lattice.fraction
+
+!!! An arrangement of one region, holding nothing.
+!!!
+!!! Free rather than Mount, because that is what Lambda ships: loose atoms on
+!!! an open surface, grouped into molecules by the person rather than by the
+!!! arrangement. A desktop that began as a single mount would be a desktop that
+!!! began by deciding something.
+public empty-lattice returns lattice begin paragraph
+    variable cells as array of cell is []
+    variable slot as override long is 0
+    repeat while slot is less than cell-capacity
+        append (build cell with
+            live being false,
+            kind being cell-kind.Mount,
+            direction being split-direction.Row,
+            parent being no-cell,
+            first-child being no-cell,
+            next-sibling being no-cell,
+            share being (build fraction with basis being whole-fraction),
+            place being (whole-spot with nothing),
+            molecule being no-cell) to cells
+        set slot to slot plus 1
+    end repeat
+    set cells at 0 to build cell with
+        live being true,
+        kind being cell-kind.Free,
+        direction being split-direction.Row,
+        parent being no-cell,
+        first-child being no-cell,
+        next-sibling being no-cell,
+        share being (build fraction with basis being whole-fraction),
+        place being (whole-spot with nothing),
+        molecule being no-cell
+    give build lattice with cells being cells, used being 1
+end paragraph
+
+!!! The first slot not in use, or `no-cell` when the table is full.
+!!!
+!!! The ceiling is answered rather than thrown. An arrangement that cannot hold
+!!! another region is a thing a person can be told; a fault is not.
+public free-slot receives page as lattice returns override long begin paragraph
+    variable slot as override long is 0
+    repeat while slot is less than cell-capacity
+        value candidate is page.cells at slot
+        when not candidate.live then
+            give slot
+        end when
+        set slot to slot plus 1
+    end repeat
+    give no-cell
+end paragraph
+
+!!! Divide a region in two, keeping what was there on one side.
+!!!
+!!! The target becomes a Split, and what the target *was* moves into the first
+!!! child -- so splitting a pane that holds something leaves that thing in
+!!! place rather than discarding it, which is the only behaviour a person will
+!!! forgive. The second child is a new empty Free region.
+!!!
+!!! Answers the new region's index, or `no-cell` if it could not be made. A
+!!! region that is already a Split is divided again rather than refused: nested
+!!! splits are the point.
+public divide-cell receives page as lattice, target as override long, way as split-direction returns override long begin paragraph
+    when target is less than 0 then
+        give no-cell
+    end when
+    when target is at least cell-capacity then
+        give no-cell
+    end when
+    value subject is page.cells at target
+    when not subject.live then
+        give no-cell
+    end when
+
+    value kept is free-slot with page being page
+    when kept equals no-cell then
+        give no-cell
+    end when
+    !!! Claimed before the second slot is sought, or both searches answer the
+    !!! same index and the two children become one.
+    set page.cells at kept to build cell with
+        live being true,
+        kind being subject.kind,
+        direction being subject.direction,
+        parent being target,
+        first-child being subject.first-child,
+        next-sibling being no-cell,
+        share being (build fraction with basis being 5000),
+        place being (whole-spot with nothing),
+        molecule being subject.molecule
+
+    value added is free-slot with page being page
+    when added equals no-cell then
+        !!! Give the first slot back rather than leaving a region nothing
+        !!! points at. A half-applied arrangement is worse than a refused one.
+        set page.cells at kept to build cell with
+            live being false,
+            kind being cell-kind.Mount,
+            direction being split-direction.Row,
+            parent being no-cell,
+            first-child being no-cell,
+            next-sibling being no-cell,
+            share being (build fraction with basis being whole-fraction),
+            place being (whole-spot with nothing),
+            molecule being no-cell
+        give no-cell
+    end when
+    set page.cells at added to build cell with
+        live being true,
+        kind being cell-kind.Free,
+        direction being split-direction.Row,
+        parent being target,
+        first-child being no-cell,
+        next-sibling being no-cell,
+        share being (build fraction with basis being 5000),
+        place being (whole-spot with nothing),
+        molecule being no-cell
+
+    !!! The children the target used to own now belong to the kept half.
+    variable moved as override long is subject.first-child
+    variable guard as override long is 0
+    repeat while moved does not equal no-cell and guard is less than cell-capacity
+        value child-cell is page.cells at moved
+        set page.cells at moved to build cell with
+            live being child-cell.live,
+            kind being child-cell.kind,
+            direction being child-cell.direction,
+            parent being kept,
+            first-child being child-cell.first-child,
+            next-sibling being child-cell.next-sibling,
+            share being child-cell.share,
+            place being child-cell.place,
+            molecule being child-cell.molecule
+        set moved to child-cell.next-sibling
+        set guard to guard plus 1
+    end repeat
+
+    set page.cells at kept to build cell with
+        live being true,
+        kind being subject.kind,
+        direction being subject.direction,
+        parent being target,
+        first-child being subject.first-child,
+        next-sibling being added,
+        share being (build fraction with basis being 5000),
+        place being (whole-spot with nothing),
+        molecule being subject.molecule
+
+    set page.cells at target to build cell with
+        live being true,
+        kind being cell-kind.Split,
+        direction being way,
+        parent being subject.parent,
+        first-child being kept,
+        next-sibling being subject.next-sibling,
+        share being subject.share,
+        !!! The subject's. This cell is the same region it was a moment ago --
+        !!! only its contents became two -- so dividing a free atom must not
+        !!! move it. Wiping this was the bug `oculus-free-smoke` caught: the
+        !!! atom jumped to the top-left and filled the screen.
+        place being subject.place,
+        molecule being no-cell
+
+    variable high-water as override long is page.used
+    when kept is at least high-water then
+        set high-water to kept plus 1
+    end when
+    when added is at least high-water then
+        set high-water to added plus 1
+    end when
+    set page.used to high-water
+    give added
+end paragraph
+
+!!! Take a division back: remove a region and let its sibling have the room.
+!!!
+!!! Promotion rather than redistribution when one child is left. A split with a
+!!! single child is a region wearing a costume -- it resolves to exactly its
+!!! parent and divides nothing -- so the survivor takes the parent's place
+!!! outright and the split disappears with the pane that needed it. That is
+!!! also what makes the round trip exact: the arrangement returns to the shape
+!!! it had, not merely to the same rectangles.
+!!!
+!!! Answers whether anything was taken back. The root is refused: an
+!!! arrangement always has one region, and a surface with no region on it is
+!!! not a state a person can get out of.
+public collapse-cell receives page as lattice, target as override long returns boolean begin paragraph
+    when target is less than 1 then
+        give false
+    end when
+    when target is at least cell-capacity then
+        give false
+    end when
+    value subject is page.cells at target
+    when not subject.live then
+        give false
+    end when
+    when subject.parent equals no-cell then
+        give false
+    end when
+
+    value holder is page.cells at subject.parent
+    value parent-index is subject.parent
+
+    !!! Unhook the target from the chain of its siblings.
+    variable before as override long is no-cell
+    variable walk as override long is holder.first-child
+    variable guard as override long is 0
+    repeat while walk does not equal no-cell and guard is less than cell-capacity
+        when walk equals target then
+            set guard to cell-capacity
+        otherwise
+            set before to walk
+            value walked is page.cells at walk
+            set walk to walked.next-sibling
+            set guard to guard plus 1
+        end when
+    end repeat
+
+    when before equals no-cell then
+        set page.cells at parent-index to build cell with
+            live being holder.live,
+            kind being holder.kind,
+            direction being holder.direction,
+            parent being holder.parent,
+            first-child being subject.next-sibling,
+            next-sibling being holder.next-sibling,
+            share being holder.share,
+            place being holder.place,
+            molecule being holder.molecule
+    otherwise
+        value prior is page.cells at before
+        set page.cells at before to build cell with
+            live being prior.live,
+            kind being prior.kind,
+            direction being prior.direction,
+            parent being prior.parent,
+            first-child being prior.first-child,
+            next-sibling being subject.next-sibling,
+            share being prior.share,
+            place being prior.place,
+            molecule being prior.molecule
+    end when
+
+    set page.cells at target to build cell with
+        live being false,
+        kind being cell-kind.Mount,
+        direction being split-direction.Row,
+        parent being no-cell,
+        first-child being no-cell,
+        next-sibling being no-cell,
+        share being (build fraction with basis being whole-fraction),
+        place being (whole-spot with nothing),
+        molecule being no-cell
+
+    evaluate settle-holder with page being page, parent-index being parent-index
+    give true
+end paragraph
+
+!!! After a child leaves, make the region it left make sense again.
+!!!
+!!! One child remaining is promoted into its parent. More than one share the
+!!! whole between them again, proportionally, so that what is left still tiles
+!!! the region exactly -- the shares of the survivors are scaled up by what the
+!!! departed pane used to hold rather than left summing to less than the whole.
+public settle-holder receives page as lattice, parent-index as override long begin paragraph
+    value holder is page.cells at parent-index
+
+    !!! A free region settles by doing nothing, and that is the whole of it.
+    !!!
+    !!! Everything below is about a split: promoting a lone survivor, and
+    !!! rescaling shares so what is left still tiles the region exactly. A free
+    !!! region has neither problem. Its children do not divide it, so losing one
+    !!! leaves the others exactly where they were, and one atom left in a free
+    !!! region is still a free region holding one atom -- somebody can drag
+    !!! another in.
+    !!!
+    !!! Without this guard, taking an atom out of a free region holding two
+    !!! promotes the survivor into the region and the region stops being one:
+    !!! the surface turns into the last atom standing. That was unreachable
+    !!! until free regions could hold more than one child, which is to say it
+    !!! was introduced by the commit that made placements work.
+    value divides is divides-its-region with parent-cell being holder
+    when not divides then
+        give nothing
+    end when
+
+    variable count as override long is 0
+    variable total as override long is 0
+    variable walk as override long is holder.first-child
+    variable guard as override long is 0
+    repeat while walk does not equal no-cell and guard is less than cell-capacity
+        value walked is page.cells at walk
+        set count to count plus 1
+        set total to total plus walked.share.basis
+        set walk to walked.next-sibling
+        set guard to guard plus 1
+    end repeat
+
+    when count equals 0 then
+        !!! A split with nothing in it becomes a plain region rather than
+        !!! staying a split that divides nothing.
+        set page.cells at parent-index to build cell with
+            live being holder.live,
+            kind being cell-kind.Free,
+            direction being holder.direction,
+            parent being holder.parent,
+            first-child being no-cell,
+            next-sibling being holder.next-sibling,
+            share being holder.share,
+            place being holder.place,
+            molecule being no-cell
+        give nothing
+    end when
+
+    when count equals 1 then
+        value only-child is page.cells at holder.first-child
+        value promoted is holder.first-child
+        !!! The grandchildren change parent before the child's slot is freed.
+        variable moved as override long is only-child.first-child
+        variable moving as override long is 0
+        repeat while moved does not equal no-cell and moving is less than cell-capacity
+            value grandchild is page.cells at moved
+            set page.cells at moved to build cell with
+                live being grandchild.live,
+                kind being grandchild.kind,
+                direction being grandchild.direction,
+                parent being parent-index,
+                first-child being grandchild.first-child,
+                next-sibling being grandchild.next-sibling,
+                share being grandchild.share,
+                place being grandchild.place,
+                molecule being grandchild.molecule
+            set moved to grandchild.next-sibling
+            set moving to moving plus 1
+        end repeat
+        set page.cells at parent-index to build cell with
+            live being true,
+            kind being only-child.kind,
+            direction being only-child.direction,
+            parent being holder.parent,
+            first-child being only-child.first-child,
+            next-sibling being holder.next-sibling,
+            share being holder.share,
+            !!! The holder's, like the share and the sibling beside it. Where a
+            !!! region sits is its own business; promotion changes what is
+            !!! inside it, not where it is. Taking the child's placement here
+            !!! would move a free atom to the top-left corner every time a
+            !!! split inside it collapsed.
+            place being holder.place,
+            molecule being only-child.molecule
+        set page.cells at promoted to build cell with
+            live being false,
+            kind being cell-kind.Mount,
+            direction being split-direction.Row,
+            parent being no-cell,
+            first-child being no-cell,
+            next-sibling being no-cell,
+            share being (build fraction with basis being whole-fraction),
+            place being (whole-spot with nothing),
+            molecule being no-cell
+        give nothing
+    end when
+
+    when total is less than 1 then
+        give nothing
+    end when
+
+    !!! Scale the survivors back up to the whole. The last one takes the
+    !!! remainder, for the same reason the resolver gives it the remaining
+    !!! pixels: the rounding of the others has to land somewhere, and a sum of
+    !!! 9998 basis points is a region that no longer tiles.
+    variable scaled as override long is 0
+    variable seen as override long is 0
+    variable at-cell as override long is holder.first-child
+    variable steps as override long is 0
+    repeat while at-cell does not equal no-cell and steps is less than cell-capacity
+        value current is page.cells at at-cell
+        set seen to seen plus 1
+        variable share as override long is current.share.basis times whole-fraction over total
+        when seen equals count then
+            set share to whole-fraction minus scaled
+        end when
+        set scaled to scaled plus share
+        set page.cells at at-cell to build cell with
+            live being current.live,
+            kind being current.kind,
+            direction being current.direction,
+            parent being current.parent,
+            first-child being current.first-child,
+            next-sibling being current.next-sibling,
+            share being (build fraction with basis being share),
+            place being current.place,
+            molecule being current.molecule
+        set at-cell to current.next-sibling
+        set steps to steps plus 1
+    end repeat
+end paragraph
+
+!!! Put an atom into a free region, at a placement.
+!!!
+!!! This is how Lambda's default view is built: a `Free` root and atoms admitted
+!!! into it, each sitting where it was put, the way GIMP spawns individual
+!!! windows rather than one divided frame. Tiling is what happens to them
+!!! afterwards, not what they start as.
+!!!
+!!! The new region is a `Mount`, because an atom holds exactly one molecule --
+!!! and a Mount admitted into a Free region can later be divided in place, so a
+!!! free atom is not a dead end.
+!!!
+!!! Appended last rather than linked first. A free region's children are drawn
+!!! in sibling order and overlap is allowed, so order is the only thing saying
+!!! which of two overlapping atoms is on top: a newly placed atom belongs in
+!!! front, which is the end of the list.
+!!!
+!!! Answers the new region's index, or `no-cell` if the holder is not free, is
+!!! not there, or the table is full. A refusal is never half applied.
+public admit-atom receives page as lattice, holder as override long, place as spot, occupant as override long returns override long begin paragraph
+    when holder is less than 0 then
+        give no-cell
+    end when
+    when holder is at least cell-capacity then
+        give no-cell
+    end when
+    value region is page.cells at holder
+    when not region.live then
+        give no-cell
+    end when
+    !!! Only a free region lets its children choose where they are. Admitting an
+    !!! atom to a split would put a placement somewhere nothing reads it, and a
+    !!! placement nobody reads is worse than a refusal.
+    value freely is places-freely with parent-cell being region
+    when not freely then
+        give no-cell
+    end when
+
+    value slot is free-slot with page being page
+    when slot equals no-cell then
+        give no-cell
+    end when
+    set page.cells at slot to build cell with
+        live being true,
+        kind being cell-kind.Mount,
+        direction being split-direction.Row,
+        parent being holder,
+        first-child being no-cell,
+        next-sibling being no-cell,
+        share being (build fraction with basis being whole-fraction),
+        place being place,
+        molecule being occupant
+
+    !!! Link it at the end, which is the front.
+    when region.first-child equals no-cell then
+        set page.cells at holder to build cell with
+            live being region.live,
+            kind being region.kind,
+            direction being region.direction,
+            parent being region.parent,
+            first-child being slot,
+            next-sibling being region.next-sibling,
+            share being region.share,
+            place being region.place,
+            molecule being region.molecule
+        give slot
+    end when
+
+    variable last as override long is region.first-child
+    variable guard as override long is 0
+    repeat while guard is less than cell-capacity
+        value sibling is page.cells at last
+        when sibling.next-sibling equals no-cell then
+            set page.cells at last to build cell with
+                live being sibling.live,
+                kind being sibling.kind,
+                direction being sibling.direction,
+                parent being sibling.parent,
+                first-child being sibling.first-child,
+                next-sibling being slot,
+                share being sibling.share,
+                place being sibling.place,
+                molecule being sibling.molecule
+            give slot
+        end when
+        set last to sibling.next-sibling
+        set guard to guard plus 1
+    end repeat
+
+    !!! The sibling chain did not end within the table's own capacity, which
+    !!! means it is a ring. Refuse rather than walk it again, and give the slot
+    !!! back so a malformed lattice is not made worse.
+    set page.cells at slot to build cell with
+        live being false,
+        kind being cell-kind.Mount,
+        direction being split-direction.Row,
+        parent being no-cell,
+        first-child being no-cell,
+        next-sibling being no-cell,
+        share being (build fraction with basis being whole-fraction),
+        place being (whole-spot with nothing),
+        molecule being no-cell
+    give no-cell
+end paragraph
+
+!!! Is one region inside another?
+!!!
+!!! Walked upward from the descendant rather than downward from the ancestor:
+!!! every cell knows its parent, so the walk is one step per level instead of a
+!!! search of the subtree, and it is bounded by the table whether or not the
+!!! parent chain is sane.
+public holds-cell receives page as lattice, ancestor as override long, descendant as override long returns boolean begin paragraph
+    when ancestor equals no-cell then
+        give false
+    end when
+    when descendant equals no-cell then
+        give false
+    end when
+    variable walk as override long is descendant
+    variable guard as override long is 0
+    repeat while walk does not equal no-cell and guard is less than cell-capacity
+        when walk equals ancestor then
+            give true
+        end when
+        value walked is page.cells at walk
+        set walk to walked.parent
+        set guard to guard plus 1
+    end repeat
+    give false
+end paragraph
+
+!!! Take a region out of its parent's chain, leaving it alive and unparented.
+!!!
+!!! The difference from `collapse-cell` is that nothing dies. A collapse is a
+!!! pane being closed; this is a pane being picked up, and the region has to
+!!! survive the gap between leaving one holder and reaching the next.
+!!!
+!!! Answers the holder it left, or `no-cell` if there was nothing to take: the
+!!! root has no parent, and an arrangement always has one region.
+public detach-cell receives page as lattice, subject as override long returns override long begin paragraph
+    when subject is less than 1 then
+        give no-cell
+    end when
+    when subject is at least cell-capacity then
+        give no-cell
+    end when
+    value leaving is page.cells at subject
+    when not leaving.live then
+        give no-cell
+    end when
+    value holder-index is leaving.parent
+    when holder-index equals no-cell then
+        give no-cell
+    end when
+    value holder is page.cells at holder-index
+
+    !!! Unlink. Either it was the first child, in which case the holder points
+    !!! past it, or some sibling did.
+    when holder.first-child equals subject then
+        set page.cells at holder-index to build cell with
+            live being holder.live,
+            kind being holder.kind,
+            direction being holder.direction,
+            parent being holder.parent,
+            first-child being leaving.next-sibling,
+            next-sibling being holder.next-sibling,
+            share being holder.share,
+            place being holder.place,
+            molecule being holder.molecule
+    otherwise
+        variable prior as override long is holder.first-child
+        variable guard as override long is 0
+        repeat while prior does not equal no-cell and guard is less than cell-capacity
+            value before is page.cells at prior
+            when before.next-sibling equals subject then
+                set page.cells at prior to build cell with
+                    live being before.live,
+                    kind being before.kind,
+                    direction being before.direction,
+                    parent being before.parent,
+                    first-child being before.first-child,
+                    next-sibling being leaving.next-sibling,
+                    share being before.share,
+                    place being before.place,
+                    molecule being before.molecule
+                set prior to no-cell
+            otherwise
+                set prior to before.next-sibling
+            end when
+            set guard to guard plus 1
+        end repeat
+    end when
+
+    !!! Unparented, and still carrying its placement: a pane picked up out of a
+    !!! tile remembers where it would sit if it were put down in a free region,
+    !!! which is what lets a drag be cancelled.
+    set page.cells at subject to build cell with
+        live being true,
+        kind being leaving.kind,
+        direction being leaving.direction,
+        parent being no-cell,
+        first-child being leaving.first-child,
+        next-sibling being no-cell,
+        share being leaving.share,
+        place being leaving.place,
+        molecule being leaving.molecule
+
+    evaluate settle-holder with page being page, parent-index being holder-index
+    give holder-index
+end paragraph
+
+!!! Move a region into a free region, at a placement.
+!!!
+!!! This is a drag: a pane taken out of a tile and dropped on the surface, or an
+!!! atom moved from one free region to another. The tile it left settles behind
+!!! it -- its siblings take back the space -- and the atom lands where it was
+!!! dropped.
+!!!
+!!! Everything is checked before anything is unlinked, because a move that fails
+!!! halfway leaves a region belonging to nobody, and an orphan is invisible: it
+!!! is live, it resolves to nothing, and the table says it is in use.
+!!!
+!!! Answers false and changes nothing on a refusal.
+public move-atom receives page as lattice, subject as override long, destination as override long, place as spot returns boolean begin paragraph
+    when subject is less than 1 then
+        give false
+    end when
+    when subject is at least cell-capacity then
+        give false
+    end when
+    when destination is less than 0 then
+        give false
+    end when
+    when destination is at least cell-capacity then
+        give false
+    end when
+    when subject equals destination then
+        give false
+    end when
+    value moving is page.cells at subject
+    when not moving.live then
+        give false
+    end when
+    value target is page.cells at destination
+    when not target.live then
+        give false
+    end when
+    value freely is places-freely with parent-cell being target
+    when not freely then
+        give false
+    end when
+
+    !!! Into itself, which is the move a surface makes easy to attempt: drag a
+    !!! pane and drop it on something it contains. The arrangement would stop
+    !!! being a tree -- the subject would be its own ancestor -- and every walk
+    !!! over it would run to its guard instead of ending.
+    value inside is holds-cell with page being page, ancestor being subject, descendant being destination
+    when inside then
+        give false
+    end when
+
+    value former is detach-cell with page being page, subject being subject
+    when former equals no-cell then
+        give false
+    end when
+
+    !!! Relink at the end, which is the front: a dropped atom lands on top of
+    !!! whatever it was dropped over.
+    value holder is page.cells at destination
+    value detached is page.cells at subject
+    set page.cells at subject to build cell with
+        live being true,
+        kind being detached.kind,
+        direction being detached.direction,
+        parent being destination,
+        first-child being detached.first-child,
+        next-sibling being no-cell,
+        share being (build fraction with basis being whole-fraction),
+        place being place,
+        molecule being detached.molecule
+
+    when holder.first-child equals no-cell then
+        set page.cells at destination to build cell with
+            live being holder.live,
+            kind being holder.kind,
+            direction being holder.direction,
+            parent being holder.parent,
+            first-child being subject,
+            next-sibling being holder.next-sibling,
+            share being holder.share,
+            place being holder.place,
+            molecule being holder.molecule
+        give true
+    end when
+
+    variable last as override long is holder.first-child
+    variable guard as override long is 0
+    repeat while guard is less than cell-capacity
+        value sibling is page.cells at last
+        when sibling.next-sibling equals no-cell then
+            set page.cells at last to build cell with
+                live being sibling.live,
+                kind being sibling.kind,
+                direction being sibling.direction,
+                parent being sibling.parent,
+                first-child being sibling.first-child,
+                next-sibling being subject,
+                share being sibling.share,
+                place being sibling.place,
+                molecule being sibling.molecule
+            give true
+        end when
+        set last to sibling.next-sibling
+        set guard to guard plus 1
+    end repeat
+    give false
+end paragraph

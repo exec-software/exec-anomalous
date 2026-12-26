@@ -338,9 +338,33 @@ workspace-editor-smoke:
 workspace-virtualbox: workspace-image
 	ANOMALOUS_VM_MODE=workspace ./scripts/run-virtualbox.sh
 
-.PHONY: oculus-smoke
-oculus-smoke:
-	$(MAKE) -C oculus smoke
+# Oculus, the windowing layer: written in Matrix, built and proved by its own
+# Makefile, and reachable from here so that the root is the one place a
+# contributor has to know about.
+#
+# Each of these was unreachable from the repository root until 2026-12-23. The
+# layer had seven proofs, `oculus-smoke` exposed the hello-world one, and the
+# other six could be run only by knowing to change directory -- while all seven
+# were in fact failing, because the Ny toolchain rename left `oculus/Makefile`
+# looking for binaries that no longer exist. A proof nothing runs is a proof
+# that has stopped being one.
+oculus_suites := smoke scene-smoke manager-smoke compositor-smoke input-smoke \
+    appearance-smoke session-smoke lattice-smoke arrange-smoke present-smoke \
+    stage-smoke pointing-smoke painting-smoke pane-smoke free-smoke move-smoke
+oculus_targets := $(addprefix oculus-,$(oculus_suites))
+oculus_host_targets := oculus-commands-smoke oculus-canvas oculus-canvas-smoke oculus-canvas-preview-smoke oculus-inspection-smoke \
+    oculus-wiring oculus-wiring-smoke oculus-wiring-preview-smoke \
+    oculus-layout-smoke oculus-profile-smoke oculus-lambda-stage-smoke \
+    oculus-desks-smoke oculus-history-smoke oculus-uniscreen oculus-uniscreen-smoke \
+    oculus-lambda-smoke oculus-lambda-web oculus-lambda-web-smoke
+.PHONY: $(oculus_targets) oculus-all-smoke $(oculus_host_targets)
+$(oculus_targets) $(oculus_host_targets):
+	$(MAKE) -C oculus $(@:oculus-%=%)
+
+# Lambda is an optional external source checkout. The standalone suite only
+# requires this repository and its shared runtime.
+oculus-all-smoke:
+	$(MAKE) -C oculus check
 
 .PHONY: archon-smoke archon-check
 archon-smoke:
@@ -745,6 +769,7 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_dispatcher_test,workspace_dev -- -D warnings
 	bash -n scripts/run-virtualbox.sh
 	python3 -B -m unittest discover -s scripts -p test_virtualbox_proof.py
+	$(MAKE) oculus-all-smoke
 
 clean:
 	cargo clean

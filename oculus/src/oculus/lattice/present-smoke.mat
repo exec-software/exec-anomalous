@@ -1,0 +1,234 @@
+!!! oculus/lattice/present-smoke.mat
+!!! Damage must never under-report, and must not repaint the whole screen.
+!!!
+!!! Two properties in tension, which is why both are proved together. Over-
+!!! reporting is safe and under-reporting leaves a stale pane on the screen, so
+!!! the conservative answer is always available: damage everything, every frame.
+!!! A tracker that did that would pass every correctness check here and be
+!!! worthless, so the second property is that collapsing a pane on one side of
+!!! the surface leaves the other side alone.
+!!!
+!!! The arrangement is built with the real operations rather than by hand, so
+!!! this also exercises divide and collapse against resolution -- the three
+!!! books meeting is where a disagreement between them would show.
+
+book oculus.lattice.present-smoke
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
+read everything from oculus.compositor.damage
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.fraction
+read everything from oculus.lattice.resolve
+read everything from oculus.lattice.arrange
+read everything from oculus.lattice.present
+
+!!! One quarter of a 1200 by 800 output is a 300 by 200 card.
+card-at receives left as override long, top as override long returns spot begin paragraph
+    give build spot with
+        left being (build fraction with basis being left),
+        top being (build fraction with basis being top),
+        width being (build fraction with basis being 2500),
+        height being (build fraction with basis being 2500)
+end paragraph
+
+check-free-damage receives output-area as rectangle begin paragraph
+    variable page as lattice is empty-lattice with nothing
+    value first-place is card-at with left being 0, top being 0
+    value middle-place is card-at with left being 1250, top being 1250
+    value far-place is card-at with left being 7500, top being 7500
+    !!! Give the middle card the lowest slot so the comparison has to look
+    !!! behind the raised card in the table even though its own rank is fixed.
+    value middle is admit-atom with page being page, holder being 0, place being middle-place, occupant being 12
+    value first is admit-atom with page being page, holder being 0, place being first-place, occupant being 11
+    value prepared is move-atom with page being page, subject being middle, destination being 0, place being middle-place
+    value far is admit-atom with page being page, holder being 0, place being far-place, occupant being 13
+    variable before as array of resolved-cell is blank-places with nothing
+    value placed is resolve-lattice with page being page, output-area being output-area, places being before
+    when not prepared or placed does not equal 4 then
+        say "FAILED: the three free cards did not resolve"
+        give nothing
+    end when
+
+    !!! Reverse the stack without moving a pixel. The middle card keeps its
+    !!! rank but changes sides relative to the first card, which overlaps it.
+    value lifted is move-atom with page being page, subject being middle, destination being 0, place being middle-place
+    value raised is move-atom with page being page, subject being first, destination being 0, place being first-place
+    variable reversed as array of resolved-cell is blank-places with nothing
+    evaluate resolve-lattice with page being page, output-area being output-area, places being reversed
+    variable tracker as damage-tracker is fresh-tracker with nothing
+    value accepted-empty is every-change-is-covered with before being before, after being reversed, tracker being tracker
+    evaluate damage-between with before being before, after being reversed, tracker being tracker
+    value complete is every-change-is-covered with before being before, after being reversed, tracker being tracker
+    value overlap is rectangle-at with left being 150, top being 100, width being 150, height being 100
+    value painted is damage-covers with tracker being tracker, area being overlap
+    value pixels is damaged-area with tracker being tracker
+    when lifted and raised and not accepted-empty and complete and painted and pixels equals 15000 then
+        say "a raise repaints exactly the overlap even when one rank stays fixed"
+    otherwise
+        say "FAILED: raising overlapping cards missed pixels or repainted beyond the overlap"
+    end when
+
+    !!! The far card crosses both other ranks without crossing either area.
+    value far-raised is move-atom with page being page, subject being far, destination being 0, place being far-place
+    variable reordered as array of resolved-cell is blank-places with nothing
+    evaluate resolve-lattice with page being page, output-area being output-area, places being reordered
+    evaluate clear-damage with tracker being tracker
+    evaluate damage-between with before being reversed, after being reordered, tracker being tracker
+    when far-raised and tracker.count equals 0 then
+        say "raising a disjoint card leaves the frame clean"
+    otherwise
+        say "FAILED: raising a disjoint card caused damage"
+    end when
+
+    !!! Freeing the last card and admitting its replacement reuses both the
+    !!! slot and rank. Only the occupant has changed.
+    value removed is collapse-cell with page being page, target being far
+    value replacement is admit-atom with page being page, holder being 0, place being far-place, occupant being 14
+    variable replaced as array of resolved-cell is blank-places with nothing
+    evaluate resolve-lattice with page being page, output-area being output-area, places being replaced
+    evaluate clear-damage with tracker being tracker
+    value accepted-stale is every-change-is-covered with before being reordered, after being replaced, tracker being tracker
+    evaluate damage-between with before being reordered, after being replaced, tracker being tracker
+    value far-area is rectangle-at with left being 900, top being 600, width being 300, height being 200
+    value updated is damage-covers with tracker being tracker, area being far-area
+    value total is damaged-area with tracker being tracker
+    when removed and replacement equals far and not accepted-stale and updated and total equals 60000 then
+        say "a replacement in the same slot repaints just its card"
+    otherwise
+        say "FAILED: a replacement at identical bounds left stale content or damaged unrelated cards"
+    end when
+
+    !!! A full drag across the surface leaves the old and new locations disjoint.
+    value moved is move-atom with page being page, subject being first, destination being 0,
+        place being (card-at with left being 7500, top being 5000)
+    variable moved-right as array of resolved-cell is blank-places with nothing
+    evaluate resolve-lattice with page being page, output-area being output-area, places being moved-right
+    evaluate clear-damage with tracker being tracker
+    evaluate damage-between with before being replaced, after being moved-right, tracker being tracker
+    value over-here is rectangle-at with left being 0, top being 0, width being 300, height being 200
+    value over-there is rectangle-at with left being 900, top being 400, width being 300, height being 200
+    value vacated-covered is damage-covers with tracker being tracker, area being over-here
+    value arrival-covered is damage-covers with tracker being tracker, area being over-there
+    when moved and vacated-covered and arrival-covered then
+        say "a moved region damages both its old and new bounds"
+    otherwise
+        say "FAILED: a move left a stale region or missed the destination"
+    end when
+end paragraph
+
+main returns number begin paragraph
+    !!! The clipping arithmetic first, since everything above it depends on
+    !!! half-open edges being right.
+    value left-pane is rectangle-at with left being 0, top being 0, width being 100, height being 50
+    value right-pane is rectangle-at with left being 100, top being 0, width being 100, height being 50
+    value adjacent is rectangles-overlap with first being left-pane, second being right-pane
+    when not adjacent then
+        say "adjacent rectangles do not overlap"
+    otherwise
+        say "FAILED: adjacent rectangles were judged to overlap"
+    end when
+
+    value straddling is rectangle-at with left being 50, top being 0, width being 100, height being 50
+    value genuinely-overlapping is rectangles-overlap with first being left-pane, second being straddling
+    when genuinely-overlapping then
+        say "overlapping rectangles overlap"
+    otherwise
+        say "FAILED: overlapping rectangles were judged not to"
+    end when
+
+    value clipped is clip-to-bounds with area being straddling, bounds being left-pane
+    when clipped.width equals 50 and clipped.origin.x equals 50 then
+        say "clipping keeps only the visible part"
+    otherwise
+        say "FAILED: clipping produced the wrong rectangle"
+    end when
+
+    value spanned is union-rectangles with first being left-pane, second being right-pane
+    when spanned.width equals 200 and spanned.origin.x equals 0 then
+        say "a union spans both rectangles"
+    otherwise
+        say "FAILED: the union is wrong"
+    end when
+
+    !!! Now the bridge. Divide the surface left and right, then divide the
+    !!! right half top and bottom, so there is a side that will change and a
+    !!! side that must not.
+    value output-area is rectangle-at with left being 0, top being 0, width being 1200, height being 800
+    variable page as lattice is empty-lattice with nothing
+    value right-half is divide-cell with page being page, target being 0, way being split-direction.Row
+    value lower-right is divide-cell with page being page, target being right-half, way being split-direction.Column
+
+    variable before as array of resolved-cell is blank-places with nothing
+    evaluate resolve-lattice with page being page, output-area being output-area, places being before
+    value untouched-before is before at 1
+
+    !!! Collapse the lower right pane. The left half cannot have moved.
+    value undone is collapse-cell with page being page, target being lower-right
+    when undone then
+        say "the lower right pane collapsed"
+    otherwise
+        say "FAILED: the lower right pane would not collapse"
+    end when
+
+    variable after as array of resolved-cell is blank-places with nothing
+    evaluate resolve-lattice with page being page, output-area being output-area, places being after
+    value untouched-after is after at 1
+
+    !!! The left half is cell 1 throughout and must be identical.
+    value left-unmoved is rectangles-equal with first being untouched-before.area, second being untouched-after.area
+    when left-unmoved then
+        say "the far side of the surface did not move"
+    otherwise
+        say "FAILED: collapsing one pane moved an unrelated one"
+    end when
+
+    variable tracker as damage-tracker is fresh-tracker with nothing
+    evaluate damage-between with before being before, after being after, tracker being tracker
+
+    when tracker-is-dirty with tracker being tracker then
+        say "a changed arrangement reports damage"
+    otherwise
+        say "FAILED: a changed arrangement reported no damage"
+    end when
+
+    !!! The property that matters: nothing that changed was missed.
+    value nothing-missed is every-change-is-covered with before being before, after being after, tracker being tracker
+    when nothing-missed then
+        say "every region that changed will be redrawn"
+    otherwise
+        say "FAILED: damage under-reported, a stale pane would remain"
+    end when
+
+    !!! And the property that stops the conservative answer from passing:
+    !!! the untouched half must not be inside the damage.
+    value over-damaged is damage-covers with tracker being tracker, area being untouched-after.area
+    when not over-damaged then
+        say "the untouched half is not being redrawn"
+    otherwise
+        say "FAILED: damage covers a region that never changed"
+    end when
+
+    !!! An unchanged arrangement damages nothing at all.
+    variable quiet as damage-tracker is fresh-tracker with nothing
+    evaluate damage-between with before being after, after being after, tracker being quiet
+    when not (tracker-is-dirty with tracker being quiet) then
+        say "an unchanged arrangement reports no damage"
+    otherwise
+        say "FAILED: an unchanged arrangement reported damage"
+    end when
+
+    !!! Marking the whole output replaces the region list rather than adding to
+    !!! it, so a full redraw does not leave stale precision behind.
+    evaluate mark-everything with tracker being tracker, output-area being output-area
+    when tracker.count equals 1 then
+        say "a full redraw is one region"
+    otherwise
+        say "FAILED: a full redraw left more than one region"
+    end when
+
+    evaluate check-free-damage with output-area being output-area
+    say "oculus present smoke passed"
+    give 0
+end paragraph

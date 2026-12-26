@@ -1,0 +1,133 @@
+!!! Dragging: a pane taken out of a tile and dropped on the surface.
+!!!
+!!! The switching between tiled and free is the part that felt wrong in the
+!!! prototype, and it is the part with the most ways to go quietly wrong: an
+!!! orphan nothing points at, a tile that keeps a gap where the pane used to
+!!! be, or an arrangement that stops being a tree because something was dropped
+!!! into itself.
+book oculus.lattice.move-smoke
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
+read everything from oculus.lattice.fraction
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.arrange
+read everything from oculus.lattice.resolve
+
+public somewhere receives left as override long, top as override long returns spot begin paragraph
+    give build spot with
+        left being (build fraction with basis being left),
+        top being (build fraction with basis being top),
+        width being (build fraction with basis being 2500),
+        height being (build fraction with basis being 2500)
+end paragraph
+
+!!! Resolve and answer how many regions were placed, filling the array first.
+public walk-it receives page as lattice, screen as rectangle, places as array of resolved-cell returns override long begin paragraph
+    give resolve-lattice with page being page, output-area being screen, places being places
+end paragraph
+
+public main returns override long begin paragraph
+    variable page as lattice is empty-lattice with nothing
+
+    !!! A surface holding one atom, and that atom divided into two panes.
+    value host is admit-atom with page being page, holder being 0, place being (somewhere with left being 0, top being 0), occupant being 21
+    value right-pane is divide-cell with page being page, target being host, way being split-direction.Row
+    value left-pane is (page.cells at host).first-child
+    when host does not equal no-cell and right-pane does not equal no-cell and left-pane does not equal no-cell then
+        say "a free atom was divided into two panes"
+    otherwise
+        say "FAILED: the arrangement could not be built"
+    end when
+
+    !!! Dropping a region into itself is refused.
+    value into-itself is move-atom with page being page, subject being host, destination being host, place being (somewhere with left being 0, top being 0)
+    when not into-itself then
+        say "a region cannot be dropped into itself"
+    otherwise
+        say "FAILED: a region was dropped into itself"
+    end when
+
+    !!! And dropping it into something it contains, which is the one that needs
+    !!! the ancestry walk rather than an index comparison.
+    !!!
+    !!! The destination has to be a free region for this to be the check that
+    !!! answers, and `divide-cell` makes its second child free -- so the right
+    !!! pane is both free and inside the host. Dropping the host there would
+    !!! make the host its own ancestor, and every walk over the arrangement
+    !!! would then run to its guard instead of ending.
+    !!!
+    !!! The first version of this check used the left pane, which is a Mount,
+    !!! so it was refused for not being free and the ancestry walk was never
+    !!! reached. It passed while asserting nothing: removing the walk entirely
+    !!! left the proof green.
+    value inside-free is places-freely with parent-cell being (page.cells at right-pane)
+    value into-what-it-holds is move-atom with page being page, subject being host, destination being right-pane, place being (somewhere with left being 0, top being 0)
+    when inside-free and not into-what-it-holds then
+        say "a region cannot be dropped into what it contains"
+    otherwise
+        say "FAILED: a move made the arrangement something other than a tree"
+    end when
+
+    !!! A split is not a place to drop an atom: it would hold a placement
+    !!! nothing reads.
+    value onto-a-split is move-atom with page being page, subject being right-pane, destination being host, place being (somewhere with left being 0, top being 0)
+    when not onto-a-split then
+        say "a split refuses a drop"
+    otherwise
+        say "FAILED: an atom was dropped into a split"
+    end when
+
+    !!! Now the drag that should work: the right pane out of the tile and onto
+    !!! the surface, which is the free root.
+    value dragged is move-atom with page being page, subject being right-pane, destination being 0, place being (somewhere with left being 5000, top being 5000)
+    when dragged then
+        say "a pane was dragged out of its tile onto the surface"
+    otherwise
+        say "FAILED: the drag was refused"
+    end when
+
+    !!! The pane it left settles: one child remaining is promoted, so the host
+    !!! stops being a split and the arrangement returns to the shape it had.
+    value settled is page.cells at host
+    value promoted is divides-its-region with parent-cell being settled
+    when not promoted then
+        say "the tile it left settled back to a plain region"
+    otherwise
+        say "FAILED: the tile kept a gap where the pane had been"
+    end when
+
+    !!! And the dragged pane is where it was dropped, not where it was.
+    value screen is rectangle-at with left being 0, top being 0, width being 400, height being 400
+    variable places as array of resolved-cell is blank-places with nothing
+    value placed-count is walk-it with page being page, screen being screen, places being places
+    value landed is places at right-pane
+    value landed-area is landed.area
+    when landed.placed and landed-area.origin.x equals 200 and landed-area.origin.y equals 200 then
+        say "the dragged pane resolved where it was dropped"
+    otherwise
+        say formatted "FAILED: the dragged pane is at {landed-area.origin.x}, {landed-area.origin.y}"
+    end when
+
+    !!! The host is still there and still resolves, which is what says the move
+    !!! left no orphan: an orphan is live, resolves to nothing, and the table
+    !!! still counts it as used.
+    value kept is places at host
+    when kept.placed then
+        say "the region it left is still on the surface"
+    otherwise
+        say "FAILED: the move orphaned the region it left"
+    end when
+
+    !!! Both atoms are children of the root now, so both are reachable from it.
+    value both is holds-cell with page being page, ancestor being 0, descendant being right-pane
+    when both and placed-count is at least 2 then
+        say "the surface holds both atoms"
+    otherwise
+        say formatted "FAILED: the surface placed {placed-count} regions"
+    end when
+
+    say "oculus move smoke passed"
+    give 0
+end paragraph
