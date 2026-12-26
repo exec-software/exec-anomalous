@@ -8,6 +8,24 @@ domain: foundations
 
 # Anomalous — Current State
 
+## Current Android checkpoint — the NDK entry runs in the editor guest
+
+Run `make android-ndk-guest-smoke` with the API 35 x86-64 NDK to boot
+the freestanding entry and compare the editor against the native route.
+Run `make android-ndk-inspect` to review a normal dynamic Android program.
+The two tests cover different executables. The Android 16 reference wrote
+21 bytes and exited zero. Anomalous can describe that program's startup
+but has yet to run its linker. The first reference call established the
+thread pointer with `arch_prctl(ARCH_SET_FS)`.
+
+Keep Linux as a regression while Android leads the next work. macOS,
+iOS and Windows follow in order. Preserve the separate Apple feasibility
+review and the unfinished Linux multi-read case below.
+
+[ADR 0212](../../docs/adr/0212-start-android-with-the-native-ndk.md) ·
+[Run the checks](../../tools/android-ndk/README.md) ·
+[Android log](../Development/2026-12-25%20Android%20NDK%20Log.md)
+
 ## Current Linux ELF checkpoint — cat copies standard input and exits
 
 The unchanged `/usr/bin/cat` copies a 13-byte binary input and a

@@ -347,7 +347,7 @@ Most policy and complexity belongs in restartable user-space vessels:
 - Covenant and Reliquary validation;
 - the compositor and semantic shell;
 - the oracle observability system; and
-- Linux, Windows, and macOS compatibility veils.
+- Linux, Android, macOS, iOS and Windows compatibility veils.
 
 The boundary is pragmatic rather than doctrinaire. A mechanism moves into the
 kernel only when measurements and invariants show that privilege or latency
@@ -514,8 +514,11 @@ Each foreign platform lives behind a veil with an explicit compatibility tier:
 - isolated virtual machine with semantic UI integration; or
 - remote execution.
 
-Linux is the initial TRI-ABI research target. Windows and macOS proceed
-independently, and macOS work has an explicit legal-feasibility gate. macOS uses
+Linux is the initial TRI-ABI research target. After the pinned Linux commands,
+[ADR 0212](../adr/0212-start-android-with-the-native-ndk.md) selects Android,
+macOS, iOS and Windows in order. Android shares ELF layout and core initial
+stack machinery with Linux. Its Bionic interpreter and dependencies have a
+separate, explicit profile. macOS retains a legal-feasibility gate and uses
 Darwin/XNU with Mach and BSD components, as described in
 [Apple's XNU source](https://github.com/apple-oss-distributions/xnu); Linux is not
 its kernel base. No veil is allowed to expand the kernel into a monolithic

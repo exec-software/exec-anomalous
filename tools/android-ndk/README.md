@@ -1,0 +1,80 @@
+# Android x86-64 checks
+
+Use a Linux x86-64 host with the [Anomalous build prerequisites](../../README.md),
+Python 3, GNU binutils and an [Android NDK](https://developer.android.com/ndk/guides/other_build_systems)
+that ships the x86-64 API 35 compiler. Run from the repository root.
+The recorded build used NDK `30.0.16248370`. An ordinary Anomalous build
+needs no Android SDK.
+
+```sh
+export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/30.0.16248370"
+make android-ndk-guest-smoke
+make android-ndk-inspect
+```
+
+## What runs in Anomalous
+
+The first command builds a private copy under `build/android-ndk-guest/`.
+It uses NDK Clang for the entry assembly and
+[startup C code](../../vessels/anomalous-linux-client/src/android_startup.c).
+A successful boot requires the startup checks, a real syscall, handoff
+to the Rust editor and a match with the native application baseline.
+It boots QEMU at 96 and 320 MiB and separately verifies the displayed
+editor strip. Each run leaves a new evidence directory with its compiler
+identity, hashes, ELF files, disassembly, serial logs and framebuffer.
+The temporary build tree is removed on exit.
+
+This is a freestanding, statically linked test using the existing Linux
+record devices. The dynamic program below does not run in this guest.
+
+## Inspect a real Android program
+
+The second command builds [hello.c](hello.c) as a normal PIE and checks
+its identity, interpreter, dependencies and layout. It also builds or
+edits invalid examples that must be rejected. With no runtime directory
+it prints an explicit skip for the four-image process test.
+
+To run both host checks, provide matching x86-64 files named `linker64`,
+`libc.so` and `libdl.so` from one trusted Android runtime. The NDK's
+link-time stubs cannot substitute for these runtime files. For example,
+use a disposable Android 16 API 36 x86-64 emulator you control and select
+its serial explicitly. Adjust the serial to match that emulator.
+
+```sh
+serial=emulator-5554
+export ANOMALOUS_ANDROID_RUNTIME="$(mktemp -d)"
+runtime=/apex/com.android.runtime
+adb -s "$serial" pull "$runtime/bin/linker64" "$ANOMALOUS_ANDROID_RUNTIME/"
+adb -s "$serial" pull "$runtime/lib64/bionic/libc.so" "$ANOMALOUS_ANDROID_RUNTIME/"
+adb -s "$serial" pull "$runtime/lib64/bionic/libdl.so" "$ANOMALOUS_ANDROID_RUNTIME/"
+make android-ndk-inspect
+```
+
+The four ELF files share one 512 MiB input budget. The test independently
+reconstructs all LOAD ranges, checks the copied
+and zeroed bytes, checks the initial stack and rejects swapped or modified
+inputs. It reads no device automatically. Keep runtime binaries and
+reports outside version control.
+
+## Save a plan for review
+
+```sh
+work="$(mktemp -d)"
+cc="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android35-clang"
+"$cc" -Os -fPIE -pie tools/android-ndk/hello.c -o "$work/anomalous-hello"
+cargo xtask android-image-inspect "$work/anomalous-hello"
+printf '0123456789abcdef' > "$work/fixture-16"
+cargo xtask android-process-inspect "$work/anomalous-hello" \
+    "$ANOMALOUS_ANDROID_RUNTIME/linker64" "$ANOMALOUS_ANDROID_RUNTIME/libc.so" \
+    "$ANOMALOUS_ANDROID_RUNTIME/libdl.so" "$work/fixture-16" "$work/plan"
+python3 -m json.tool "$work/plan/report.json"
+```
+
+The 16 bytes are deterministic test data. Never use them as real entropy.
+The process command also writes `stack.bin`. It refuses an existing
+output directory. Each nested ELF report uses the shared Linux layout
+schema. At the top level `executed` and `admitted` are both false.
+The Android identity, ordered dependencies and input hashes are review
+evidence only. See [ADR 0212](../../docs/adr/0212-start-android-with-the-native-ndk.md)
+for the accepted profile and [the reference run](../../notebook/Development/2026-12-25%20Android%20NDK%20Log.md)
+for the next guest target.

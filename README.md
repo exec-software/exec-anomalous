@@ -47,6 +47,11 @@ desktop, or a security boundary for sensitive workloads.
   Two launches copy a 13-byte binary sample and a four-byte text sample,
   reach EOF, close descriptors 0 through 2 and exit successfully.
   All three Linux programs use fixed launch profiles.
+- The [Android NDK proof](tools/android-ndk/README.md) runs an API 35
+  x86-64 startup function and a syscall in the Anomalous guest before
+  handing off to the Rust editor. A separate host tool plans a native
+  Android PIE with its Bionic linker and libraries. Dynamic Android
+  execution and APK launch remain open.
 - An experimental host-only NIL executor runs admitted integer/text programs
   with bounded console output. A separate profile-2 increment adds validated
   static calls, branches, loops and bounded recursion, qualified by 25 final
