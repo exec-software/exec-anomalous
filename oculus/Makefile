@@ -241,3 +241,29 @@ build/move-smoke.nil: src/oculus/lattice/move-smoke.mat $(oculus_books)
 
 move-smoke: build/move-smoke.nil
 	@$(call run_proof,build/move-smoke.nil)
+
+# Build the real Lambda controller and the Matrix compositor in one unit.
+# The development host SDK is separate from the pinned guest toolchain.
+LAMBDA_DIR ?= ../../exec-lambda
+NIL_SDK ?= ../.runtime/oculus-host
+lambda_sources := $(addprefix $(LAMBDA_DIR)/src/,lattice/document.ny lattice/operation.ny \
+    host/permission.ny host/surface.ny surface/layout.ny surface/scene.ny surface/chrome.ny \
+    surface/desktop.ny surface/instruments.ny) \
+    src/oculus/lambda/core.ny src/oculus/lambda/instruments.ny src/oculus/lambda/smoke.ny
+
+.PHONY: lambda-smoke
+lambda-smoke:
+	@test -f "$(LAMBDA_DIR)/src/surface/desktop.ny" || { \
+	    echo "Set LAMBDA_DIR to an exec-lambda checkout with the desktop controller" >&2; exit 1; }
+	@test -x "$(NIL_SDK)/nilcompiler" || { \
+	    echo "Set NIL_SDK to a host SDK supporting record arrays. See oculus/README.md" >&2; exit 1; }
+	@mkdir -p build/lambda
+	"$(NIL_SDK)/nilcompiler" --quiet --no-bundle -I "$(NIL_SDK)/nilstd" -I src \
+	    -o build/lambda/core.nil $(lambda_sources)
+	"$(NIL_SDK)/nilassembler" -o build/lambda/core.o build/lambda/core.nil
+	"$(NIL_SDK)/nillinker" -o build/lambda/core.native build/lambda/core.o
+	@"$(NIL_SDK)/nilinterpreter" build/lambda/core.nil > build/lambda/vm.out || { cat build/lambda/vm.out; exit 1; }
+	@build/lambda/core.native > build/lambda/native.out || { cat build/lambda/native.out; exit 1; }
+	@cat build/lambda/vm.out
+	@diff -u build/lambda/vm.out build/lambda/native.out
+	@grep -Fxq 'oculus lambda smoke passed' build/lambda/vm.out && ! grep -Fq 'FAILED' build/lambda/vm.out
