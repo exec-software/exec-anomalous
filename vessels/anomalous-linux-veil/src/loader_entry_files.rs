@@ -18,12 +18,9 @@ use anomalous_veil_protocol::readonly_stage::{
 };
 use anomalous_veil_protocol::robust_list_stage::caller_robust_list_stage_operation;
 use anomalous_veil_protocol::{caller_fs_stage_operation, stage_operation};
-#[cfg(feature = "loader-echo")]
+#[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
 use anomalous_veil_protocol::{
-    caller_monotonic_operation, loader_clock_policy,
-    loader_exit_policy::echo_exit_group as exit_group, loader_getrandom_policy,
-    loader_prlimit_policy::echo_stack_limit as stack_limit,
-    loader_relro_policy::protect_echo_executable as protect_executable, loader_stdout_policy,
+    caller_monotonic_operation, loader_clock_policy, loader_getrandom_policy,
 };
 use anomalous_veil_protocol::{
     linux_tls_policy, loader_anonymous_policy, loader_execute_policy, loader_mapping_policy,
@@ -31,10 +28,41 @@ use anomalous_veil_protocol::{
     loader_tid_policy, loader_writable_policy, loader_zero_policy, source_mapping,
     source_mapping_execute, source_mapping_lifetime, source_mapping_write, source_mapping_zero,
 };
-#[cfg(not(feature = "loader-echo"))]
+#[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+use anomalous_veil_protocol::{
+    loader_cat_policy::{self, input_file},
+    loader_clock_policy::cat_monotonic_destination as monotonic_destination,
+    loader_exit_policy::cat_exit_group as exit_group,
+    loader_policy::{
+        cat_break_query as break_query, refuse_cat_break_growth as refuse_break_growth,
+    },
+    loader_prlimit_policy::stack_limit,
+    loader_relro_policy::protect_cat_executable as protect_executable,
+    loader_stdout_policy::cat_stdout_stat as stdout_stat,
+};
+#[cfg(feature = "loader-echo")]
+use anomalous_veil_protocol::{
+    loader_clock_policy::monotonic_destination,
+    loader_exit_policy::echo_exit_group as exit_group,
+    loader_policy::{
+        echo_break_query as break_query, refuse_echo_break_growth as refuse_break_growth,
+    },
+    loader_prlimit_policy::echo_stack_limit as stack_limit,
+    loader_relro_policy::protect_echo_executable as protect_executable,
+    loader_stdout_policy::{self, stdout_stat},
+};
+#[cfg(not(any(feature = "loader-echo", feature = "loader-cat")))]
 use anomalous_veil_protocol::{
     loader_exit_policy::exit_group, loader_prlimit_policy::stack_limit,
     loader_relro_policy::protect_executable,
+};
+
+// The cat launch opens exactly one library. Standard streams are
+// independent of this file service, including the regular file on fd 0.
+const library_slots: usize = if cfg!(all(feature = "loader-cat", not(feature = "loader-echo"))) {
+    1
+} else {
+    2
 };
 
 const context_operation: u64 = 24;
@@ -181,7 +209,7 @@ fn write_report(words: [u64; 10]) {
 }
 
 fn report(
-    service: &file_service<'_, 2, native_source>,
+    service: &file_service<'_, library_slots, native_source>,
     owner: client_identity,
     handle: Option<descriptor_handle>,
     mode: u64,
@@ -650,7 +678,7 @@ struct mapping_boundary {
 }
 
 struct mapping_file<'a, 'source> {
-    service: &'a file_service<'source, 2, native_source>,
+    service: &'a file_service<'source, library_slots, native_source>,
     owner: client_identity,
     handle: descriptor_handle,
     snapshot: file_snapshot<'source, native_source>,
@@ -842,7 +870,7 @@ fn complete_address_stage(
     acknowledge_closed_reply(sequence, result, sequence, 0, context)
 }
 
-#[cfg(feature = "loader-echo")]
+#[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
 #[inline(never)]
 fn read_monotonic(sequence: u64) -> [u8; 16] {
     let invalid = (native_status::invalid as u64, 0, 0);
@@ -882,7 +910,14 @@ fn complete_after_close(
     current: invocation,
     context: &caller_context,
     _policy: startup_policy,
+    _mode: u64,
 ) -> (invocation, caller_context) {
+    #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+    let input = if _mode == last_scenario {
+        input_file::short
+    } else {
+        input_file::binary
+    };
     let sequence = current.sequence();
     let acknowledged = context.words[9];
     let (operation, address, result) = match sequence {
@@ -926,38 +961,81 @@ fn complete_after_close(
             let (destination, bytes) = stack_limit(current, acknowledged).unwrap();
             return complete_stack_output(sequence, context, destination, bytes);
         }
-        #[cfg(feature = "loader-echo")]
+        #[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
         26 => {
             let result =
                 loader_getrandom_policy::unsupported_getrandom(current, acknowledged).unwrap();
             return acknowledge_closed_reply(sequence, result, 0, 0, context);
         }
-        #[cfg(feature = "loader-echo")]
+        #[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
         27 | 28 => {
-            let destination =
-                loader_clock_policy::monotonic_destination(current, acknowledged).unwrap();
+            let destination = monotonic_destination(current, acknowledged).unwrap();
             let bytes = read_monotonic(sequence);
             return complete_stack_output(sequence, context, destination, &bytes);
         }
-        #[cfg(feature = "loader-echo")]
+        #[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
         29 | 30 => {
             let result = if sequence == 29 {
-                loader_policy::echo_break_query(_policy, current, acknowledged)
+                break_query(_policy, current, acknowledged)
             } else {
-                loader_policy::refuse_echo_break_growth(_policy, current, acknowledged)
+                refuse_break_growth(_policy, current, acknowledged)
             };
             return acknowledge_closed_reply(sequence, result.unwrap(), 0, 0, context);
         }
-        #[cfg(feature = "loader-echo")]
+        #[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
         31 => {
-            let base = loader_anonymous_policy::echo_heap_mapping(current, acknowledged).unwrap();
+            let base =
+                loader_anonymous_policy::fallback_heap_mapping(current, acknowledged).unwrap();
             return acknowledge_closed_reply(sequence, base, 0, 0, context);
         }
-        #[cfg(feature = "loader-echo")]
+        #[cfg(any(feature = "loader-echo", feature = "loader-cat"))]
         32 => {
-            let (destination, bytes) =
-                loader_stdout_policy::stdout_stat(current, acknowledged).unwrap();
+            let (destination, bytes) = stdout_stat(current, acknowledged).unwrap();
             return complete_stack_output(sequence, context, destination, bytes);
+        }
+        #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+        33 => {
+            let (destination, bytes) = input.stat(current, acknowledged).unwrap();
+            return complete_stack_output(sequence, context, destination, bytes);
+        }
+        #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+        34 => {
+            let result = loader_cat_policy::sequential_advice(current, acknowledged).unwrap();
+            return acknowledge_closed_reply(sequence, result, 0, 0, context);
+        }
+        #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+        35 | 37 => {
+            let (destination, bytes) = input.read(current, acknowledged).unwrap();
+            if bytes.is_empty() {
+                return acknowledge_closed_reply(sequence, 0, 0, 0, context);
+            }
+            let count = bytes.len() as u64;
+            mapping_completion_refusal(sequence, count);
+            assert!(stage_copyout(sequence, destination, bytes, count));
+            return acknowledge_closed_reply(sequence, count, sequence, count, context);
+        }
+        #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+        36 => {
+            let (source, length) = input.write(current, acknowledged).unwrap();
+            let count = length as u64;
+            mapping_completion_refusal(sequence, count);
+            let mut captured = [0; loader_cat_policy::capacity];
+            for (index, byte) in captured[..length].iter_mut().enumerate() {
+                *byte = caller_byte(sequence, source + index as u64).unwrap();
+            }
+            let before = captured;
+            mapping_completion_refusal(sequence, count - 1);
+            for (actual, expected) in captured[..length].iter().zip(before) {
+                // SAFETY: The private initialized copy stays live and
+                // exclusively held across the rejected completion.
+                assert_eq!(unsafe { ptr::read_volatile(actual) }, expected);
+            }
+            return acknowledge_closed_reply(sequence, count, 0, 0, context);
+        }
+        #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+        38..=40 => {
+            assert!(loader_cat_policy::close_stream(current, acknowledged));
+            return acknowledge_closed_reply(sequence, 0, 0, 0, context);
         }
         #[cfg(feature = "loader-echo")]
         33 => {
@@ -989,7 +1067,7 @@ fn complete_after_close(
 
 #[inline(never)]
 fn publish_closed_report(
-    service: &file_service<'_, 2, native_source>,
+    service: &file_service<'_, library_slots, native_source>,
     owner: client_identity,
     mode: u64,
     sequence: u64,
@@ -1003,7 +1081,7 @@ fn publish_closed_report(
 
 #[inline(never)]
 fn close_mapping_file(
-    service: &mut file_service<'_, 2, native_source>,
+    service: &mut file_service<'_, library_slots, native_source>,
     owner: client_identity,
     handle: descriptor_handle,
     snapshot: file_snapshot<'_, native_source>,
@@ -1024,7 +1102,7 @@ fn close_mapping_file(
             && before.context.words[9] == 15
             && before.report[2..] == [16, 15, 10, 1, 3, 1, 832, 0]
     );
-    let verify_open = |service: &file_service<'_, 2, native_source>| {
+    let verify_open = |service: &file_service<'_, library_slots, native_source>| {
         mapping_file {
             service,
             owner,
@@ -1059,13 +1137,15 @@ fn close_mapping_file(
     publish_closed_report(service, owner, mode, next.sequence(), sequence);
     // Each later scenario acknowledges one more actual invocation after
     // descriptor close. Preserve the closed report at every boundary.
-    for _ in 13..=mode {
+    // The final cat lifetime replays the same calls with a shorter input.
+    let stop = mode.min(first_exit_scenario);
+    for _ in 13..=stop {
         let acknowledged = next.sequence();
-        (next, context) = complete_after_close(next, &context, policy);
+        (next, context) = complete_after_close(next, &context, policy, mode);
         publish_closed_report(service, owner, mode, next.sequence(), acknowledged);
     }
     // Earlier scenarios retire with the successor still pending.
-    if mode == last_scenario {
+    if mode >= first_exit_scenario {
         let exit = exit_group(next, context.words[9]).expect("unexpected loader exit");
         retire_with(next.sequence(), exit);
     }
@@ -1091,8 +1171,8 @@ pub(super) fn run(
     let entries = [namespace_entry::new(library_name, snapshot).expect("invalid library entry")];
     let namespace =
         namespace::new(library_prefix, &entries).expect("invalid complete library scope");
-    // The library service reserves 0..=2. Echo handles stdout separately.
-    let mut service = file_service::<2, native_source>::new(owner, initial.words[8], 3)
+    // The library service reserves 0..=2. Standard streams are separate.
+    let mut service = file_service::<library_slots, native_source>::new(owner, initial.words[8], 3)
         .expect("invalid service identity");
     let mut handle = None;
     let mut acknowledged = initial.words[9];

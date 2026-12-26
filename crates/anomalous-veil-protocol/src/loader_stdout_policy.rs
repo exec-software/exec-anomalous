@@ -1,40 +1,57 @@
-//! Policy for the pinned echo launch's captured output stream. Descriptor
+//! Policy for the pinned programs' captured output streams. Descriptor
 //! one is separate from the immutable library file service and its handles.
 
 use crate::{invocation, loader_policy::read_error};
 
 const destination: u64 = 0x7fff_0000_faf0;
 
-// Linux x86-64 stat for a synthetic pipe. Use the launch UID and GID.
-// Device, length, timestamps, block count, padding and reserved fields stay zero.
-const status: [u8; 144] = {
+// Synthetic x86-64 status shared with the separate read-only input file.
+// Device, timestamps, padding and reserved fields stay zero.
+pub(super) const fn stream_status(inode: u64, mode: u32, size: u64, blocks: u64) -> [u8; 144] {
+    const fn put<const N: usize>(bytes: &mut [u8; 144], offset: usize, value: [u8; N]) {
+        let (_, rest) = bytes.split_at_mut(offset);
+        let (field, _) = rest.split_at_mut(N);
+        field.copy_from_slice(&value);
+    }
     let mut bytes = [0; 144];
-    let (_, rest) = bytes.split_at_mut(8);
-    let (inode, rest) = rest.split_at_mut(8);
-    let (links, rest) = rest.split_at_mut(8);
-    let (mode, rest) = rest.split_at_mut(4);
-    let (uid, rest) = rest.split_at_mut(4);
-    let (gid, rest) = rest.split_at_mut(4);
-    let (_, rest) = rest.split_at_mut(20);
-    let (block_size, _) = rest.split_at_mut(8);
-    inode.copy_from_slice(&1u64.to_le_bytes());
-    links.copy_from_slice(&1u64.to_le_bytes());
-    mode.copy_from_slice(&0o010600u32.to_le_bytes());
-    uid.copy_from_slice(&1000u32.to_le_bytes());
-    gid.copy_from_slice(&1000u32.to_le_bytes());
-    block_size.copy_from_slice(&4096u64.to_le_bytes());
+    put(&mut bytes, 8, inode.to_le_bytes());
+    put(&mut bytes, 16, 1u64.to_le_bytes()); // link count
+    put(&mut bytes, 24, mode.to_le_bytes());
+    put(&mut bytes, 28, 1000u32.to_le_bytes()); // launch UID
+    put(&mut bytes, 32, 1000u32.to_le_bytes()); // launch GID
+    put(&mut bytes, 48, size.to_le_bytes());
+    put(&mut bytes, 56, 4096u64.to_le_bytes()); // preferred block size
+    put(&mut bytes, 64, blocks.to_le_bytes());
     bytes
-};
+}
+
+const status: [u8; 144] = stream_status(1, 0o010600, 0, 0);
 
 /// Match the observed fstat after the successful private allocation.
 /// The native stack copy gate still validates the live caller and extent.
 pub fn stdout_stat(request: invocation, acknowledged: u64) -> Option<(u64, &'static [u8; 144])> {
+    stdout_stat_at(request, acknowledged, destination)
+}
+
+/// The cat launch places its stdout status buffer in main's stack frame.
+pub fn cat_stdout_stat(
+    request: invocation,
+    acknowledged: u64,
+) -> Option<(u64, &'static [u8; 144])> {
+    stdout_stat_at(request, acknowledged, 0x7fff_0000_fb30)
+}
+
+fn stdout_stat_at(
+    request: invocation,
+    acknowledged: u64,
+    address: u64,
+) -> Option<(u64, &'static [u8; 144])> {
     let [descriptor, output, ..] = request.arguments();
     (request.sequence() == 32
         && acknowledged == 31
         && request.number() == 5
         && descriptor == 1
-        && output == destination)
+        && output == address)
         .then_some((output, &status))
 }
 
@@ -91,6 +108,29 @@ mod tests {
         0x8002,
         0x201_0000_0001,
     ];
+
+    #[test]
+    fn cat_uses_the_same_pipe_status_at_its_own_destination() {
+        let cat = [1, 0x7fff_0000_fb30, 0x1_0020_4240, 0x4000_71a5, 0, 0];
+        let request = invocation::new(32, 5, cat).unwrap();
+        assert_eq!(cat_stdout_stat(request, 31), Some((cat[1], &status)));
+        assert_eq!(stdout_stat(request, 31), None);
+        assert_eq!(
+            cat_stdout_stat(invocation::new(32, 5, pinned).unwrap(), 31),
+            None
+        );
+        assert_eq!(cat_stdout_stat(request, 30), None);
+        for i in 0..2 {
+            for j in 0..64 {
+                let mut args = cat;
+                args[i] ^= 1 << j;
+                assert_eq!(
+                    cat_stdout_stat(invocation::new(32, 5, args).unwrap(), 31),
+                    None
+                );
+            }
+        }
+    }
 
     #[test]
     fn encodes_the_complete_pipe_status_and_ignores_unused_registers() {

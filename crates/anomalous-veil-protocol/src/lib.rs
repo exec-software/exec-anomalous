@@ -43,6 +43,9 @@ pub mod loader_clock_policy;
 #[cfg(feature = "linux-loader-policy")]
 pub mod loader_stdout_policy;
 
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_cat_policy;
+
 #[cfg(feature = "read-only-files")]
 pub mod file_service;
 

@@ -7,6 +7,7 @@ const base: u64 = 0x1_0020_0000;
 const length: u64 = 0x4000;
 const executable_base: u64 = 0x4000_5000;
 const echo_executable_base: u64 = 0x4000_8000;
+const cat_executable_base: u64 = 0x4000_9000;
 const executable_length: u64 = 4096;
 const interpreter_base: u64 = 0x6003_6000;
 const interpreter_length: u64 = 8192;
@@ -36,6 +37,17 @@ pub fn protect_echo_executable(request: invocation, acknowledged: u64) -> Option
         acknowledged,
         23,
         echo_executable_base,
+        executable_length,
+    )
+}
+
+/// Only the pinned cat image has its relocation page at this address.
+pub fn protect_cat_executable(request: invocation, acknowledged: u64) -> Option<u64> {
+    protect(
+        request,
+        acknowledged,
+        23,
+        cat_executable_base,
         executable_length,
     )
 }
@@ -182,6 +194,48 @@ mod tests {
             args[index] = value;
             let request = invocation::new(23, 10, args).unwrap();
             assert_eq!(protect_echo_executable(request, 22), None);
+        }
+    }
+
+    #[test]
+    fn cat_protects_only_its_own_page_after_the_libc_reply() {
+        let mut cat = executable;
+        cat[0] = 0x4000_9000;
+        for args in [cat, [cat[0], 4096, 1, u64::MAX, 3, 7]] {
+            let request = invocation::new(23, 10, args).unwrap();
+            assert_eq!(protect_cat_executable(request, 22), Some(cat[0]));
+            assert_eq!(protect_executable(request, 22), None);
+            assert_eq!(protect_echo_executable(request, 22), None);
+        }
+        for (sequence, number, acknowledged) in [
+            (22, 10, 21),
+            (24, 10, 23),
+            ((1 << 32) | 23, 10, 22),
+            (23, 9, 22),
+            (23, (1 << 32) | 10, 22),
+            (23, 10, 21),
+            (23, 10, 23),
+            (23, 10, (1 << 32) | 22),
+        ] {
+            let request = invocation::new(sequence, number, cat).unwrap();
+            assert_eq!(protect_cat_executable(request, acknowledged), None);
+        }
+        for (index, value) in [
+            (0, 0x4000_5000),
+            (0, 0x4000_8000),
+            (0, 0x4000_a000),
+            (0, 0x4000_9001),
+            (0, 0x1_4000_9000),
+            (1, 4095),
+            (1, 8192),
+            (1, (1 << 32) | 4096),
+            (2, 3),
+            (2, (1 << 32) | 1),
+        ] {
+            let mut args = cat;
+            args[index] = value;
+            let request = invocation::new(23, 10, args).unwrap();
+            assert_eq!(protect_cat_executable(request, 22), None);
         }
     }
 

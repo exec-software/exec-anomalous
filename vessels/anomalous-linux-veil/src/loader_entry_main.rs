@@ -42,10 +42,17 @@ static mut anomalous_linux_veil_file_source_buffer: [u8; source_read::source_chu
     [0; source_read::source_chunk_limit];
 
 const stack_limit_scenario: u64 = 21;
-const last_scenario: u64 = if cfg!(feature = "loader-echo") {
+const first_exit_scenario: u64 = if cfg!(feature = "loader-echo") {
     31
+} else if cfg!(feature = "loader-cat") {
+    36
 } else {
     stack_limit_scenario
+};
+const last_scenario: u64 = if cfg!(all(feature = "loader-cat", not(feature = "loader-echo"))) {
+    first_exit_scenario + 1
+} else {
+    first_exit_scenario
 };
 const source_boundary_witness: u64 = 0x801ff8;
 
@@ -169,10 +176,10 @@ fn copy_probes(sequence: u64, source: u64) {
     ] {
         let mut arguments = [sequence, source, destination, 1, 0, 0];
         arguments[field] = value;
-        let record = call(caller_read_operation, arguments);
-        assert_eq!(
-            (record.status, record.value, record.auxiliary),
-            (status as u64, 0, 0)
+        loader_entry_files::expect_native_reply(
+            caller_read_operation,
+            arguments,
+            (status as u64, 0, 0),
         );
         for byte in &witness {
             // SAFETY: Volatile access observes the retained private destination
@@ -284,50 +291,29 @@ fn source_probes(sequence: u64, binding: source_binding) {
     let destination = source_buffer() as u64;
     fill_source_buffer(0xa5);
     set_boundary_witness(0xa5);
-    source_probe([0, grant, 0, destination, 1, 0], native_status::invalid);
-    source_probe(
-        [sequence - 1, grant, 0, destination, 1, 0],
-        native_status::invalid,
-    );
-    source_probe(
-        [sequence, grant + 1, 0, destination, 1, 0],
-        native_status::denied,
-    );
-    source_probe(
-        [sequence, grant, 0, destination, 0, 0],
-        native_status::invalid,
-    );
-    source_probe(
-        [
-            sequence,
-            grant,
-            0,
-            destination,
+    // Build each refusal from a fresh valid read. Offset-overflow and
+    // cross-boundary probes also use a longer count.
+    for (field, value, count, status) in [
+        (0, 0, 1, native_status::invalid),
+        (0, sequence - 1, 1, native_status::invalid),
+        (1, grant + 1, 1, native_status::denied),
+        (4, 0, 1, native_status::invalid),
+        (
+            4,
             source_read::source_chunk_limit as u64 + 1,
-            0,
-        ],
-        native_status::invalid,
-    );
-    source_probe(
-        [sequence, grant, u64::MAX, destination, 2, 0],
-        native_status::invalid,
-    );
-    source_probe(
-        [sequence, grant, binding.length(), destination, 1, 0],
-        native_status::invalid,
-    );
-    source_probe(
-        [sequence, grant, 0, 0x400000, 1, 0],
-        native_status::bad_copy,
-    );
-    source_probe(
-        [sequence, grant, 0, source_boundary_witness, 16, 0],
-        native_status::bad_copy,
-    );
-    source_probe(
-        [sequence, grant, 0, destination, 1, 1],
-        native_status::invalid,
-    );
+            1,
+            native_status::invalid,
+        ),
+        (2, u64::MAX, 2, native_status::invalid),
+        (2, binding.length(), 1, native_status::invalid),
+        (3, 0x400000, 1, native_status::bad_copy),
+        (3, source_boundary_witness, 16, native_status::bad_copy),
+        (5, 1, 1, native_status::invalid),
+    ] {
+        let mut args = [sequence, grant, 0, destination, count, 0];
+        args[field] = value;
+        source_probe(args, status);
+    }
     fill_source_buffer(0);
     set_boundary_witness(0);
     check_source_buffer(0, 0);
@@ -418,6 +404,8 @@ extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
     let policy = startup(role);
     #[cfg(feature = "loader-echo")]
     assert!(reserved >= stack_limit_scenario && policy.initial_break() == 0x4000_a000);
+    #[cfg(all(feature = "loader-cat", not(feature = "loader-echo")))]
+    assert!(reserved >= 29 && policy.initial_break() == 0x4000_b000);
     // SAFETY: This is the inspected initialized canary after the policy prefix.
     assert_eq!(
         unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) },

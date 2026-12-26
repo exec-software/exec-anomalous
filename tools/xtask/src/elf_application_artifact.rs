@@ -224,10 +224,19 @@ fn build_vessel_profile(
     let mut rustflags = OsString::from(
         "-C\u{1f}code-model=small\u{1f}-C\u{1f}relocation-model=static\u{1f}-C\u{1f}force-frame-pointers=yes\u{1f}-Z\u{1f}plt=yes",
     );
+    // Keep this larger service inside its existing eight executable pages.
+    // Share repeated instruction sequences while retaining frame pointers.
+    let cat = package == "anomalous-linux-veil" && feature == Some("loader-cat");
+    if cat {
+        rustflags.push("\u{1f}-C\u{1f}llvm-args=--enable-machine-outliner=always");
+    }
     if stack_metadata {
         rustflags.push("\u{1f}-Z\u{1f}emit-stack-sizes");
     }
     let mut environment = vec![("CARGO_ENCODED_RUSTFLAGS", rustflags)];
+    if cat {
+        environment.push(("CARGO_PROFILE_RELEASE_OPT_LEVEL", "z".into()));
+    }
     if let Some(path) = deployment {
         if !path.is_absolute() {
             return Err("ELF deployment path must be absolute".into());
