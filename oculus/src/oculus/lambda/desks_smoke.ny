@@ -6,6 +6,7 @@ import nil.std.collections
 import lambda.surface.desktop
 import lambda.surface.instruments
 import lambda.surface.scene
+import oculus.lambda.scene_cells
 import oculus.lambda.uniscreen
 import oculus.lambda.inspection
 import oculus.lambda.unibar
@@ -59,9 +60,9 @@ fn labels(s: Uniscreen, title: text) -> i32
     })
     let mut count: i32 = 0
     let mut i: i32 = 0
-    while i < vec_length(scene.kind)
-        if vec_get(scene.kind, i).unwrap() == draw_text then
-            let word = vec_get(scene.text, i).unwrap()
+    while i < primitive_count(scene)
+        if scene_cell(scene.kind, i) == draw_text then
+            let word = scene_cell(scene.text, i)
             if vec_get(words, word).unwrap() == title then count = count + 1 end if
         end if
         i = i + 1
@@ -221,7 +222,8 @@ fn check_drawer() -> i32
     type_keys(s, "d")
     errors = errors + expect("drawer shortcut toggles closed", s.panel == "")
     press(s, "settings")
-    click(s, 300, 500)
+    press(s, "category.drawer")
+    press(s, "minus")
     errors = errors + expect("Settings moves the anchor to the midpoint",
         s.panel == "settings" and s.drawer.anchor == 500)
     screen_key(s, 27, false)
@@ -229,8 +231,9 @@ fn check_drawer() -> i32
     errors = errors + expect("the midpoint is still on the edge", s.panel == "drawer")
     screen_cancel(s)
     press(s, "settings")
-    click(s, 300, 500)
-    click(s, 320, 400)
+    press(s, "category.drawer")
+    press(s, "minus")
+    press(s, "left")
     screen_key(s, 27, false)
     errors = errors + expect("upper left folds into a single UNIBAR control",
         s.drawer.edge == "left" and s.drawer.anchor == 250 and key_rect(s, "drawer").y == 0)
@@ -240,15 +243,17 @@ fn check_drawer() -> i32
     errors = errors + expect("the folded drawer opens in the UNIBAR", s.panel == "drawer")
     screen_cancel(s)
     press(s, "settings")
-    click(s, 650, 500)
-    click(s, 660, 400)
+    press(s, "category.drawer")
+    press(s, "plus")
+    press(s, "bottom")
     screen_key(s, 27, false)
     click(s, 500, 980)
     errors = errors + expect("bottom follows its horizontal anchor",
         s.drawer.edge == "bottom" and s.drawer.anchor == 500 and s.panel == "drawer")
     screen_cancel(s)
     press(s, "settings")
-    click(s, 430, 400)
+    press(s, "category.drawer")
+    press(s, "top")
     errors = errors + expect("top edge folds even at the midpoint",
         s.drawer.edge == "top" and labels(s, "In the UNIBAR menu") == 1 and key_rect(s, "drawer").y == 0)
     screen_cancel(s)
@@ -303,15 +308,16 @@ fn check_motion() -> i32
         and not drawer_tick(s, 180) and s.reveal == 1000)
     screen_cancel(s)
     press(s, "settings")
-    click(s, 570, 610)
+    press(s, "motion")
     screen_key(s, 27, false)
     type_keys(s, "d")
     errors = errors + expect("reduced motion puts the controls at their usable positions immediately",
         s.reduce_motion and not drawer_tick(s, 0) and s.reveal == 1000)
     screen_cancel(s)
     press(s, "settings")
-    click(s, 570, 610)
-    click(s, 430, 400)
+    press(s, "motion")
+    press(s, "category.drawer")
+    press(s, "top")
     screen_key(s, 27, false)
     type_keys(s, "d")
     errors = errors + expect("UNIBAR menu does not animate from the old edge",
@@ -322,8 +328,9 @@ end fn
 fn check_relayout() -> i32
     let s = new_screen()
     let book = current_book(s)
-    type_keys(s, "kr")
-    let mut errors = expect("Commands routes the displayed Reactor shortcut", book.ui.menu.visible)
+    type_keys(s, "kreactor")
+    screen_key(s, 13, false)
+    let mut errors = expect("The palette opens the matching Reactor action", book.ui.menu.visible)
     screen_pointer(s, desk_press, 350, 375)
     screen_pointer(s, desk_move, 500, 610)
     resize_screen(s, 900, 700)
@@ -393,13 +400,14 @@ fn check_unibar() -> i32
     errors = errors + expect("switcher selects a desk", s.strip.active == "workspace" and s.panel == "")
     press(s, "commands")
     hit(s, desk_press, "across")
-    screen_pointer(s, desk_release, 300, 580)
+    hit(s, desk_release, "run.across")
     errors = errors + expect("a menu twin cannot release a bar press", s.panel == "commands")
-    click(s, 300, 580)
+    press(s, "run.across")
     errors = errors + expect("Commands uses the same split action", current_book(s).stage.mode == "across" and s.panel == "")
     screen_cancel(s)
     type_keys(s, "nn")
     type_keys(s, "s")
+    press(s, "category.drawer")
     screen_key(s, 1001, false)
     screen_key(s, 1001, false)
     screen_key(s, 27, false)
@@ -422,6 +430,9 @@ fn check_unibar() -> i32
     end for
     hit(s, desk_release, "settings")
     errors = errors + expect("no stale resize release", s.panel == "")
+    resize_screen(s, 1920, 1080)
+    errors = errors + expect("scaled layer names fit the bar", key_rect(s, "desktop").w * s.width / 1000 >= 90
+        and key_rect(s, "wiring").w * s.width / 1000 >= 82)
     return errors
 end fn
 

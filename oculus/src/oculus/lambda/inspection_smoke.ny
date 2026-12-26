@@ -11,6 +11,7 @@ import lambda.surface.desktop
 import lambda.surface.instruments
 import lambda.surface.monitor
 import lambda.surface.scene
+import oculus.lambda.scene_cells
 import oculus.lambda.inspection
 import oculus.lambda.uniscreen
 
@@ -53,9 +54,9 @@ fn displayed(s: Uniscreen, atom: text, state: text, route: text)
     let mut labels: i32 = 0
     let mut i: i32 = 0
     while i < primitive_count(scene)
-        if value_at(scene.kind, i) == draw_text then
-            let y = value_at(scene.y, i)
-            let label = text_of(words, value_at(scene.text, i))
+        if scene_cell(scene.kind, i) == draw_text then
+            let y = scene_cell(scene.y, i)
+            let label = text_of(words, scene_cell(scene.text, i))
             if (y == 412 and label == item.title) or (y == 425 and label == status)
                 or (y == 486 and label == item.module_id + "     /     " + atom)
                 or (y == 586 and label == route) or (y == 661 and label == identity) then

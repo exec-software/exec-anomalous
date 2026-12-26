@@ -89,18 +89,28 @@ fn rule(r: Rail)
     key(r, "block", "", 14, "rule", false, false)
 end fn
 
+# The provider enlarges text with the smaller viewport ratio. Vector keys
+# keep their pixel widths, but the label slots must grow with the type.
+fn type_scale(width: i32, height: i32) -> i32
+    let mut factor = width * 1000 / 1280
+    if height * 1000 / 800 < factor then factor = height * 1000 / 800 end if
+    if factor < 1000 then return 1000 end if
+    return factor
+end fn
+
 # Share the width left over from short labels with the longer workbench
 # names. On a very narrow canvas keep full names in Arrangements.
-fn tab_span(title: text, cap: i32) -> i32
+fn tab_span(title: text, cap: i32, scale: i32) -> i32
     let mut advance: i32 = 9
     if title.len() > 16 then advance = 6 end if
-    let mut span = title.len() as i32 * advance + 20
+    let mut span = title.len() as i32 * advance * scale / 1000 + 20
     if span < 66 then span = 66 end if
     if span > cap then span = cap end if
     return span
 end fn
 
 fn place_tabs(r: Rail, strip: desk_strip, left: i32, right: i32, unit: i32)
+    let scale = type_scale(r.width, r.height)
     let mut extra: i32 = 0
     if strip.tabs.len() < 4 then extra = unit end if
     let count = strip.tabs.len() as i32
@@ -114,7 +124,7 @@ fn place_tabs(r: Rail, strip: desk_strip, left: i32, right: i32, unit: i32)
         let mut flexible: i32 = 0
         used = 0
         for t in strip.tabs
-            let span = tab_span(t.title, cap)
+            let span = tab_span(t.title, cap, scale)
             used = used + span
             if span == cap then flexible = flexible + 1 end if
         end for
@@ -127,13 +137,13 @@ fn place_tabs(r: Rail, strip: desk_strip, left: i32, right: i32, unit: i32)
     if pad > 45 then pad = 45 end if
     r.cursor = left + (right - left - extra - used - count * pad) / 2
     for t in strip.tabs
-        key(r, "tab." + t.id, t.title, tab_span(t.title, cap) + pad, "tab", t.id == strip.active, true)
+        key(r, "tab." + t.id, t.title, tab_span(t.title, cap, scale) + pad, "tab", t.id == strip.active, true)
     end for
     if extra > 0 then key(r, "new", "New desk", unit, "glyph", false, true) end if
 end fn
 
 # When the space between the fixed groups runs out, the Arrangements and
-# Commands inlays still expose all desks and all fitting actions.
+# command palette still expose all desks and all fitting actions.
 pub fn unibar(b: BarState, strip: desk_strip) -> array<Control>
     let tab = b.frame.tab
     let items: array<Control> = []
@@ -141,6 +151,7 @@ pub fn unibar(b: BarState, strip: desk_strip) -> array<Control>
     let wide = b.width >= 1040
     let medium = b.width >= 810
     let small = b.width < 630
+    let scale = type_scale(b.width, b.height)
     let mut unit: i32 = 30
     if not wide then unit = 26 end if
     if b.width >= 480 then
@@ -148,7 +159,7 @@ pub fn unibar(b: BarState, strip: desk_strip) -> array<Control>
         # length of the application name when switching desks.
         let mut span: i32 = 92
         if small then span = 58 end if
-        key(r, "block", shorten(to_upper(tab.application), (span - 10) / 8), span, "owner", false, false)
+        key(r, "block", shorten(to_upper(tab.application), (span - 10) / 8), span * scale / 1000, "owner", false, false)
     end if
     let mut home = "Show desktop"
     if b.held then home = "Return to stage"
@@ -175,20 +186,22 @@ pub fn unibar(b: BarState, strip: desk_strip) -> array<Control>
     let left = r.cursor + 10
     let mut tools = 6 * unit + 10
     if b.frame.drawer_in_menu then tools = tools + unit end if
-    if not small then tools = tools + 148 end if
+    let desktop = 70 * scale / 1000
+    let wiring = 64 * scale / 1000
+    if not small then tools = tools + desktop + wiring + 14 end if
     let right = b.width - tools
     place_tabs(r, strip, left, right, unit)
     r.cursor = right
     if not small then
-        key(r, "desktop", "DESKTOP", 70, "layer", b.frame.layer == "desktop", true)
-        key(r, "wiring", "WIRING", 64, "layer", b.frame.layer == "wiring", true)
+        key(r, "desktop", "DESKTOP", desktop, "layer", b.frame.layer == "desktop", true)
+        key(r, "wiring", "WIRING", wiring, "layer", b.frame.layer == "wiring", true)
         rule(r)
     end if
     if b.frame.drawer_in_menu then key(r, "drawer", "Drawer", unit, "glyph", b.panel == "drawer", true) end if
     key(r, "activity", "Activity", unit, "glyph", b.panel == "activity", true)
     key(r, "terminal", "Terminal", unit, "glyph", b.panel == "terminal", true)
     key(r, "arrangements", "Arrangements", unit, "glyph", b.panel == "arrangements", true)
-    key(r, "commands", "Commands", unit, "glyph", b.panel == "commands", true)
+    key(r, "commands", "Command palette", unit, "glyph", b.panel == "commands", true)
     key(r, "reactor", "Reactor", unit, "glyph", b.reactor, true)
     key(r, "settings", "Settings", unit, "glyph", b.panel == "settings", true)
     return r.items
@@ -219,13 +232,14 @@ pub fn paint_key(scene: Scene, words: vec<text>, b: BarState, c: Control, hover:
     let available = c.w * b.width / 1000
     let mut title = c.title
     let mut size = text_ambient
-    let mut advance: i32 = 7
+    let scale = type_scale(b.width, b.height)
+    let mut advance = (7 * scale + 500) / 1000
     if c.style == "tab" then
         if c.title.len() <= 16 then
             size = text_label
-            advance = 9
+            advance = (9 * scale + 500) / 1000
         else
-            advance = 6
+            advance = (6 * scale + 500) / 1000
         end if
         title = shorten(c.title, (available - 16) / advance)
         if c.selected then
@@ -244,6 +258,6 @@ pub fn paint_key(scene: Scene, words: vec<text>, b: BarState, c: Control, hover:
     if ends_with(title, "…") then length = length - 2 end if
     let mut x = cx - length * advance * 500 / b.width
     if c.style == "owner" then x = c.x + 8000 / b.width end if
-    let y = cy - (text_height(size) + 5) * 500 / b.height
+    let y = cy - (text_height(size) * scale / 1000 + 5) * 500 / b.height
     return bar_caption(out, words, x, y, title, size, ink)
 end fn

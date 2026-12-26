@@ -18,6 +18,7 @@ import oculus.lattice.painting
 import oculus.lambda.core
 import oculus.lambda.instruments
 import lambda.surface.scene
+import oculus.lambda.scene_cells
 
 fn expect(label: text, ok: bool) -> i32
     if ok then
@@ -95,8 +96,8 @@ end fn
 fn shows(frame: instrument_frame, label: text) -> bool
     let mut i: i32 = 0
     while i < primitive_count(frame.scene)
-        if value_at(frame.scene.kind, i) == draw_text then
-            if text_of(frame.labels, value_at(frame.scene.text, i)) == label then return true end if
+        if scene_cell(frame.scene.kind, i) == draw_text then
+            if text_of(frame.labels, scene_cell(frame.scene.text, i)) == label then return true end if
         end if
         i = i + 1
     end while

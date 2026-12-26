@@ -104,6 +104,24 @@ pub fn bar_glyph(scene: Scene, id: text, cx: i32, cy: i32, width: i32, height: i
         stroke(g, -7, 10, -10, 7)
         stroke(g, -12, 2, -12, -2)
         stroke(g, -10, -7, -7, -10)
+    else if id == "find" then
+        g.drawing = ring(g.drawing, depth_surface, ink, cx + offset(-3, width), cy + offset(-3, height), offset(9, short), false)
+        stroke(g, 4, 4, 13, 13)
+    else if id == "shortcuts" then
+        outline(g, -15, -10, 15, 10)
+        for x in [-10, -4, 2, 8]
+            stroke(g, x, -4, x + 2, -4)
+        end for
+        stroke(g, -8, 4, 8, 4)
+    else if id == "display" then
+        outline(g, -14, -12, 14, 7)
+        stroke(g, 0, 7, 0, 13)
+        stroke(g, -7, 13, 7, 13)
+    else if id == "appearance" then
+        stroke(g, -13, -7, 13, -7)
+        stroke(g, -13, 7, 13, 7)
+        solid(g, -8, -11, -3, -2)
+        solid(g, 3, 3, 8, 12)
     else if id == "commands" then
         path(g, [-10, -7, -3, 0, -10, 7])
         stroke(g, 0, 8, 10, 8)

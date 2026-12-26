@@ -71,9 +71,12 @@ presentation=src/oculus/lambda/present_legacy.ny
 if grep -Eq '^[[:space:]]*pub[[:space:]]+fn[[:space:]]+present_motion[[:space:]]*[(]' "$lambda/platform/linux/display.ny"; then
     presentation=src/oculus/lambda/present_layered.ny
 fi
+# Both display APIs can be built with vector or array scene columns.
+scene_storage=$(sed -nE '/^pub struct Scene$/,/^end struct$/s/^[[:space:]]*kind:[[:space:]]*(vec|array)<i32>.*/\1/p' \
+    "$lambda/src/surface/scene.ny")
 sources=("$display"/src/nildisplay/*.matrix "$kit"/code/{anomalous.application,anomalous.desk,anomalous.settings}/open.ny
-    "${upstream[@]}" "$presentation"
-    src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,connected,inspection,canvas,tooltip,uniscreen,layout_record,profile,screen_linux}.ny)
+    "${upstream[@]}" "$presentation" "src/oculus/lambda/scene_$scene_storage.ny"
+    src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,connected,inspection,canvas,commands,tooltip,preferences,uniscreen,layout_record,profile,screen_linux}.ny)
 "$tools/nilcompiler" --quiet --no-bundle -I "$NIL_STDLIB_PATH" -I src -o "$out/screen.nil" "${sources[@]}"
 
 # Match Lambda's fixed package slots. Hold each shared receipt lock until

@@ -3,8 +3,8 @@ module oculus.lambda.canvas
 
 import nil.std.core
 import nil.std.collections
-import lambda.lattice.document
 import lambda.surface.scene
+import oculus.lambda.scene_cells
 import lambda.surface.instruments
 import oculus.lambda.glyphs
 import oculus.lambda.unibar
@@ -69,20 +69,20 @@ end fn
 pub fn lay_canvas(scene: Scene, c: Canvas, quiet: bool)
     let handle = canvas_handle(c, c.mode, quiet)
     if handle <= 0 or handle == c.failed or primitive_count(scene) == 0 then return end if
-    if value_at(scene.kind, 0) != draw_fill or value_at(scene.role, 0) != role_field
-        or value_at(scene.x, 0) != 0 or value_at(scene.y, 0) != 0
-        or value_at(scene.w, 0) != 1000 or value_at(scene.h, 0) != 1000 then return end if
-    vec_set(scene.kind, 0, draw_content)
-    vec_set(scene.role, 0, role_none)
-    vec_set(scene.content, 0, handle)
+    if scene_cell(scene.kind, 0) != draw_fill or scene_cell(scene.role, 0) != role_field
+        or scene_cell(scene.x, 0) != 0 or scene_cell(scene.y, 0) != 0
+        or scene_cell(scene.w, 0) != 1000 or scene_cell(scene.h, 0) != 1000 then return end if
+    set_scene_cell(scene.kind, 0, draw_content)
+    set_scene_cell(scene.role, 0, role_none)
+    set_scene_cell(scene.content, 0, handle)
     # Keep the artwork behind the instruments. Leave the bar, the inlays
     # and every small mask (date cells, strokes, etc.) to their own painter.
     let mut i: i32 = 1
     while i < primitive_count(scene)
-        if value_at(scene.kind, i) == draw_fill and value_at(scene.role, i) == role_field
-            and value_at(scene.depth, i) == depth_surface and value_at(scene.y, i) >= 80
-            and value_at(scene.w, i) >= 120 and value_at(scene.h, i) >= 115 then
-            vec_set(scene.depth, i, depth_inlaid)
+        if scene_cell(scene.kind, i) == draw_fill and scene_cell(scene.role, i) == role_field
+            and scene_cell(scene.depth, i) == depth_surface and scene_cell(scene.y, i) >= 80
+            and scene_cell(scene.w, i) >= 120 and scene_cell(scene.h, i) >= 115 then
+            set_scene_cell(scene.depth, i, depth_inlaid)
         end if
         i = i + 1
     end while

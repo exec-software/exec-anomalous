@@ -14,6 +14,7 @@ import lambda.surface.reactor
 import oculus.lambda.uniscreen
 import oculus.lambda.inspection
 import oculus.lambda.layout_record
+import oculus.lambda.commands
 
 fn require(ok: bool, label: text)
     if not ok then panic(label) end if
@@ -128,6 +129,18 @@ fn reject(data: array<u8>, offset: i64, value: i32, label: text)
     checksum(data)
 end fn
 
+fn shortened(data: array<u8>, cut: i64, version: i32) -> array<u8>
+    let prior: array<u8> = []
+    let mut i: i64 = 0
+    while i < data.len() - cut
+        prior.push(data[i])
+        i = i + 1
+    end while
+    prior[4] = version as u8
+    checksum(prior)
+    return prior
+end fn
+
 fn legacy_layout()
     # A complete v1 record with Geometry on Workspace and an empty Time desk.
     let old: array<u8> = [
@@ -142,22 +155,74 @@ fn legacy_layout()
         and instrument(book.desk, book.names, 0) == desk_geometry and book.pending.len() == 0
         and card_count(s.books[1].desk.page) == 0, "read v1 without wire counts")
     let upgraded = encode_layout(s).unwrap()
-    require(upgraded[4] == 3 as u8 and decode_layout(upgraded).unwrap().canvas.mode == 0, "upgrade old layout")
-    let prior: array<u8> = []
-    let mut i: i64 = 0
-    while i < upgraded.len() - 1
-        prior.push(upgraded[i])
-        i = i + 1
-    end while
-    prior[4] = 2 as u8
-    checksum(prior)
-    require(decode_layout(prior).unwrap().canvas.mode == 0, "v2 keeps its plain background")
+    require(upgraded[4] == 4 as u8 and s.bindings.len() == 0 and decode_layout(upgraded).unwrap().canvas.mode == 0,
+        "v1 upgrades with plain background and default shortcuts")
+    let second = decode_layout(shortened(upgraded, 2, 2)).unwrap()
+    require(second.canvas.mode == 0 and second.bindings.len() == 0, "v2 keeps its plain background and defaults")
     for mode in [0, 1, 2, 3]
         s.canvas.mode = mode
         s.canvas.movie = 42
-        let restored = decode_layout(encode_layout(s).unwrap()).unwrap()
+        let current = encode_layout(s).unwrap()
+        let third = decode_layout(shortened(current, 1, 3)).unwrap()
+        require(third.bindings.len() == 0 and same(current, encode_layout(third).unwrap()), "v3 keeps canvas and defaults")
+        let restored = decode_layout(current).unwrap()
         require(restored.canvas.mode == mode and restored.canvas.movie == 0, "only the mode persists")
     end for
+end fn
+
+fn shortcuts()
+    let s = new_screen()
+    let original = encode_layout(s).unwrap()
+    s.bindings.push(desk_binding { id: "settings", key: 106, mods: 2 })
+    s.bindings.push(desk_binding { id: "theme", key: 0, mods: 0 })
+    let data = encode_layout(s).unwrap()
+    let back = decode_layout(data).unwrap()
+    let map = bind_commands(default_commands(), back.bindings).unwrap()
+    require(back.bindings.len() == 2 and command_for(map, 106, 2) == "settings"
+        and command_for(map, 115, 0) == "" and command_for(map, 116, 0) == ""
+        and same(data, encode_layout(back).unwrap()), "explicit override and unbound shortcut")
+    let empty: array<desk_binding> = []
+    back.bindings = empty
+    require(same(original, encode_layout(back).unwrap()), "reset stores no overrides")
+    # A full record already needs the header, four 44-byte titles, 64 cards
+    # and up to 63 wires per desk, the canvas, override count and checksum.
+    let occupied: i64 = 12 + 4 * (3 + 44 + 64 * 9 + 1 + 63 * 2) + 1 + 1 + 4
+    for row in default_commands()
+        back.bindings.push(desk_binding { id: row.id, key: 0, mods: 0 })
+    end for
+    let all = encode_layout(back).unwrap()
+    require(occupied + all.len() - original.len() <= layout_limit
+        and same(all, encode_layout(decode_layout(all).unwrap()).unwrap()), "all overrides fit on four full desks")
+
+    # Count, settings (8 ID bytes), theme (5 ID bytes), checksum.
+    let start = original.len() - 5
+    reject(data, start, 255, "impossible shortcut count")
+    reject(data, start, 1, "extra shortcut row")
+    reject(data, start + 1, 0, "empty shortcut ID")
+    reject(data, start + 1, 255, "oversized shortcut ID")
+    reject(data, start + 2, 0, "NUL in command ID")
+    reject(data, start + 2, 120, "unknown command ID")
+    reject(data, start + 10, 65, "non-normalized key")
+    reject(data, start + 11, 16, "unknown modifier bit")
+    reject(data, start + 18, 97, "conflict with Activity")
+    reject(data, start + 18, 47, "reserved shortcut")
+    reject(data, start + 19, 2, "modifiers without a key")
+    require(decode_layout(shortened(data, 1, 4)).is_error(), "truncated shortcut with a valid checksum")
+
+    s.bindings[0] = desk_binding { id: "settings", key: 97, mods: 0 }
+    require(encode_layout(s).is_error(), "reject a conflict on save")
+    s.bindings[1] = desk_binding { id: "activity", key: 115, mods: 0 }
+    let swapped = encode_layout(s).unwrap()
+    require(same(swapped, encode_layout(decode_layout(swapped).unwrap()).unwrap()), "exchange two shortcuts together")
+    let mut j: i64 = 0
+    while j < 8
+        swapped[start + 13 + j] = swapped[start + 2 + j]
+        j = j + 1
+    end while
+    checksum(swapped)
+    require(decode_layout(swapped).is_error(), "duplicate command ID")
+    s.bindings[1].id = "unknown"
+    require(encode_layout(s).is_error(), "unknown command on save")
 end fn
 
 fn wire_intent()
@@ -203,7 +268,7 @@ fn wire_intent()
     require(not metrics_allowed(restored.metrics) and wire_count(back.wires) == 0
         and back.pending.len() == 3, "registration cannot replay a grant or connection")
 
-    let start = data.len() - 5 - 7
+    let start = data.len() - 6 - 7
     reject(data, start, 4, "truncated wire list")
     reject(data, start + 1, 255, "out-of-bounds output")
     reject(data, start + 2, 6, "out-of-bounds input")
@@ -225,8 +290,8 @@ fn bad_records()
     require(decode_layout(data).is_error(), "bad CRC")
     data[7] = 1 as u8
     reject(data, 0, 0, "bad magic")
-    reject(data, 4, 4, "unsupported version")
-    reject(data, data.len() - 5, 4, "unknown canvas")
+    reject(data, 4, 5, "unsupported version")
+    reject(data, data.len() - 6, 4, "unknown canvas")
     reject(data, 5, 1, "missing preset")
     reject(data, 5, 5, "too many tabs")
     reject(data, 6, 2, "missing active desk")
@@ -241,19 +306,13 @@ fn bad_records()
     reject(data, 15, 0, "embedded NUL")
     reject(data, 15, 32, "untrimmed title")
     reject(data, 15, 255, "invalid title byte")
-    let last = data.len() - 5 - 1 - 9
+    let last = data.len() - 6 - 1 - 9
     reject(data, last, desk_quit, "a command cannot be restored as an instrument")
     reject(data, last + 2, 4, "offscreen x")
     reject(data, last + 6, 0, "narrow final card")
     require(decode_layout(data).is_ok(), "mutations restored")
-    let shorter: array<u8> = []
-    let mut i: i64 = 0
-    while i < data.len() - 1
-        shorter.push(data[i])
-        i = i + 1
-    end while
-    checksum(shorter)
-    require(decode_layout(shorter).is_error(), "missing canvas with a valid checksum")
+    require(decode_layout(shortened(data, 1, 4)).is_error(), "missing shortcut count")
+    require(decode_layout(shortened(data, 2, 4)).is_error(), "missing canvas with a valid checksum")
     data.push(0 as u8)
     checksum(data)
     require(decode_layout(data).is_error(), "trailing byte")
@@ -284,6 +343,7 @@ end fn
 fn main() -> i32
     round_trip()
     legacy_layout()
+    shortcuts()
     wire_intent()
     bad_records()
     bad_bindings()

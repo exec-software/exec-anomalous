@@ -4,6 +4,7 @@ module oculus.lambda.profile
 
 import nil.std.core
 import nil.std.io
+import anomalous.desk
 import anomalous.settings
 import oculus.lambda.uniscreen
 import oculus.lambda.layout_record
@@ -18,6 +19,7 @@ struct SavedView
     dark: bool
     reduce_motion: bool
     canvas_mode: i32
+    bindings: array<desk_binding>
 end struct
 
 pub struct Profile
@@ -37,17 +39,28 @@ fn remember(s: Uniscreen) -> SavedView
         revisions.push(book.desk.page.revision)
         links.push(book.link_revision)
     end for
+    let bindings: array<desk_binding> = []
+    for row in s.bindings
+        bindings.push(desk_binding { id: row.id, key: row.key, mods: row.mods })
+    end for
     return SavedView { generation: s.strip.generation, revisions: revisions, links: links,
         edge: s.drawer.edge, anchor: s.drawer.anchor, dark: s.dark, reduce_motion: s.reduce_motion,
-        canvas_mode: s.canvas.mode }
+        canvas_mode: s.canvas.mode, bindings: bindings }
 end fn
 
 fn unchanged(s: Uniscreen, saved: SavedView) -> bool
     if s.strip.generation != saved.generation or s.books.len() != saved.revisions.len()
         or s.drawer.edge != saved.edge or s.drawer.anchor != saved.anchor
         or s.dark != saved.dark or s.reduce_motion != saved.reduce_motion
-        or s.canvas.mode != saved.canvas_mode then return false end if
+        or s.canvas.mode != saved.canvas_mode or s.bindings.len() != saved.bindings.len() then return false end if
     let mut i: i64 = 0
+    while i < s.bindings.len()
+        let row = s.bindings[i]
+        let old = saved.bindings[i]
+        if row.id != old.id or row.key != old.key or row.mods != old.mods then return false end if
+        i = i + 1
+    end while
+    i = 0
     while i < s.books.len()
         if s.books[i].desk.page.revision != saved.revisions[i] or s.books[i].link_revision != saved.links[i] then return false end if
         i = i + 1

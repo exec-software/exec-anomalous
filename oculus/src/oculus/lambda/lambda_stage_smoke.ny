@@ -8,6 +8,7 @@ import lambda.lattice.operation
 import lambda.surface.desktop
 import lambda.surface.instruments
 import lambda.surface.scene
+import oculus.lambda.scene_cells
 import oculus.lambda.stage
 
 fn require(ok: bool, label: text)
@@ -22,7 +23,7 @@ end fn
 fn face(scene: Scene, words: vec<text>, title: text) -> bool
     let mut i: i32 = 0
     while i < primitive_count(scene)
-        if edge(scene.kind, i) == draw_text and text_of(words, edge(scene.text, i)) == title then
+        if scene_cell(scene.kind, i) == draw_text and text_of(words, scene_cell(scene.text, i)) == title then
             return true
         end if
         i = i + 1
