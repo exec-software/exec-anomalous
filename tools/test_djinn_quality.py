@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Keep the local guards and the recurring audit aligned."""
 
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -13,9 +14,30 @@ from unittest.mock import patch
 repository = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(repository / ".execute/djinn/code/scripts"))
 import anomalous_quality as quality
+import anomalous
 
 
 class quality_tests(unittest.TestCase):
+    def test_ci_runs_the_guards_and_stops_on_first_failed_target(self):
+        with (
+            patch.dict(os.environ),
+            patch.object(quality, "scan", return_value=0) as scan,
+            patch.object(quality, "format_code", return_value=0) as formatter,
+            patch.object(
+                anomalous.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
+            ) as jobs,
+            patch.object(anomalous.system, "run", side_effect=[0, 29]) as targets,
+        ):
+            self.assertEqual(anomalous.dispatch(repository, "ci", []), 29)
+            scan.assert_called_once_with(repository)
+            formatter.assert_called_once_with(repository, ["--check"])
+            jobs_run = [call.args[0] for call in jobs.call_args_list]
+            self.assertEqual(
+                [a[-1] for a in jobs_run],
+                ["inspect", "tools/test_audit_secrets.py", "build", "check", "test_djinn*.py"],
+            )
+            self.assertEqual([call.args[1] for call in targets.call_args_list], ["test", "check"])
+
     def test_scheduled_sweeps_match_the_project(self):
         canon = (repository / "djinn.anomalous.nildata").read_text()
         minutes = int(re.search(r"^    sweepMinutes is (\d+)$", canon, re.M)[1])

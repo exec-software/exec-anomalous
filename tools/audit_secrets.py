@@ -117,7 +117,10 @@ def main() -> int:
     reports = args.report_dir.resolve()
     if reports.exists() or reports == root or root in reports.parents:
         parser.error("report directory must be new and outside the checkout")
-    version = subprocess.check_output([args.scanner, "version"], text=True).strip().removeprefix("v")
+    try:
+        version = subprocess.check_output([args.scanner, "version"], text=True).strip().removeprefix("v")
+    except FileNotFoundError:
+        parser.error("Gitleaks is missing. Run ./setup.sh --scanner or select an executable with --scanner.")
     if version != SCANNER_VERSION:
         parser.error(f"expected Gitleaks {SCANNER_VERSION}, got a different version")
     config = root / ".gitleaks.toml"
