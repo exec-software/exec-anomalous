@@ -8,6 +8,14 @@ import nil.std.collections
 import anomalous.desk
 import lambda.lattice.document
 import lambda.host.permission
+import lambda.host.metrics
+import lambda.host.wiring
+import lambda.surface.wiring_view
+import lambda.surface.monitor
+import lambda.surface.access
+import lambda.surface.reactor_view
+import oculus.lambda.connected
+import oculus.lambda.core
 import lambda.surface.desktop
 import lambda.surface.scene
 import lambda.surface.instruments
@@ -22,6 +30,11 @@ import oculus.lambda.glyphs
 import oculus.lambda.history
 import oculus.lambda.stage
 
+pub struct saved_wire
+    source: i32
+    target: i32
+end struct
+
 pub struct Workbench
     desk: Desktop
     names: vec<text>
@@ -29,12 +42,17 @@ pub struct Workbench
     stage: Stage
     history: History
     snap: bool
-    wiring: bool
+    lens: WireView
+    wires: Wiring
+    pending: array<saved_wire>
+    link_revision: i64
 end struct
 
 pub fn new_book(page: Desktop, names: vec<text>) -> Workbench
+    let plans: array<saved_wire> = []
     return Workbench { desk: page, names: names, ui: new_launcher(page),
-        stage: empty_stage(), history: empty_history(), snap: false, wiring: false }
+        stage: empty_stage(), history: empty_history(), snap: false, lens: new_wire_view(),
+        wires: new_wiring(false), pending: plans, link_revision: 0 }
 end fn
 
 # A press belongs to a particular presentation, even across A -> B -> A.
@@ -47,6 +65,12 @@ pub struct Press
 end struct
 
 pub struct Uniscreen
+    metrics: Metrics
+    access: Access
+    signal: bool
+    compatible: bool
+    feed: Monitor
+    ms: i64
     strip: desk_strip
     books: array<Workbench>
     drawer: drawer_setting
@@ -87,6 +111,7 @@ fn append_book(screen: Uniscreen, tab: desk_tab, preset: i32)
     if added.is_ok() then
         let (page, names) = new_desktop()
         let book = new_book(page, names)
+        configure_book(screen, book)
         if preset != desk_none then
             choose(book, reactor_open, 0)
             let mut index: i32 = 0
@@ -121,7 +146,8 @@ end fn
 
 pub fn new_screen() -> Uniscreen
     let books: array<Workbench> = []
-    let screen = Uniscreen { strip: empty_strip(), books: books,
+    let screen = Uniscreen { metrics: new_metrics(false), access: new_access(false),
+        signal: false, compatible: false, feed: new_monitor(), ms: 0, strip: empty_strip(), books: books,
         drawer: drawer_setting { edge: "right", anchor: 750 }, reveal: 1000, reduce_motion: false, panel: "", entry: "", reply: "",
         armed: idle_press(), dark: true, quit: false, width: 1280, height: 800 }
     append_book(screen, desk_tab { id: "workspace", title: "Workspace", application: "Workspace",
@@ -133,13 +159,162 @@ pub fn new_screen() -> Uniscreen
     return screen
 end fn
 
+# Registration is a host operation. It cannot be requested by a profile.
+# A new registration starts with a fresh, ungranted session.
+pub fn install_packages(s: Uniscreen, monitor: bool, signal: bool, compatible: bool)
+    screen_cancel(s)
+    s.metrics = new_metrics(monitor)
+    s.access = new_access(monitor)
+    s.signal = signal
+    s.compatible = monitor and signal and compatible
+    s.feed = new_monitor()
+    for book in s.books
+        park_links(book)
+        book.wires = new_wiring(s.compatible)
+        book.ui = new_launcher(book.desk)
+        book.ui.menu = installed_reactor(monitor, signal)
+        book.lens = new_wire_view()
+    end for
+    sync_readings(s, s.ms)
+end fn
+
+pub fn sync_readings(s: Uniscreen, ms: i64)
+    s.ms = ms
+    let allowed = metrics_allowed(s.metrics)
+    if not allowed then
+        if s.feed.count > 0 then s.feed = new_monitor() end if
+        if s.metrics.installed then monitor_status(s.feed, monitor_locked) end if
+    end if
+    for book in s.books
+        if not allowed and wire_count(book.wires) > 0 then park_links(book) end if
+        sync_wiring(book.wires, book.desk, book.names, allowed, s.feed)
+    end for
+end fn
+
+fn clear_gesture(book: Workbench)
+    if book.lens.visible then
+        let stamp = book.lens.last_sample
+        book.lens = new_wire_view()
+        toggle_wires(book.lens)
+        book.lens.last_sample = stamp
+    end if
+end fn
+
+# A connection plan can outlive a grant. The host always asks the person
+# to restore a specific plan, even after they have approved the producer.
+fn park_links(book: Workbench)
+    if wire_count(book.wires) == 0 then return end if
+    let mut i: i32 = 0
+    while i < card_count(book.desk.page)
+        let from = wire_source(book.wires, book.desk, i)
+        if from >= 0 then book.pending.push(saved_wire { source: from, target: i }) end if
+        i = i + 1
+    end while
+    clear_gesture(book)
+end fn
+
+fn remap_links(book: Workbench, next: Desktop)
+    if book.pending.len() > 0 then
+        let plans: array<saved_wire> = []
+        for pair in book.pending
+            let from = surviving_port(book.desk, next, pair.source)
+            let to = surviving_port(book.desk, next, pair.target)
+            if from >= 0 and to >= 0 then plans.push(saved_wire { source: from, target: to }) end if
+        end for
+        book.pending = plans
+    end if
+    # A removal followed by Undo within a single render burst must never
+    # resurrect a live wire. Prune against the old arena before it disappears.
+    if wire_count(book.wires) > 0 then
+        let mut i: i32 = 0
+        while i < card_count(book.desk.page)
+            let from = wire_source(book.wires, book.desk, i)
+            if from >= 0 and (surviving_port(book.desk, next, from) < 0 or surviving_port(book.desk, next, i) < 0) then
+                let _ = disconnect_wire(book.wires, book.desk, i)
+            end if
+            i = i + 1
+        end while
+    end if
+    clear_gesture(book)
+end fn
+
+# The user may explicitly choose a different source for an inactive input.
+# Discard that input's old plan so a later disconnect stays disconnected.
+fn changed_links(book: Workbench, count: i32)
+    if wire_count(book.wires) == count then return end if
+    let plans: array<saved_wire> = []
+    for pair in book.pending
+        if wire_source(book.wires, book.desk, pair.target) < 0 then plans.push(pair) end if
+    end for
+    book.pending = plans
+    book.link_revision = book.link_revision + 1
+end fn
+
+fn review_action(s: Uniscreen, action: text)
+    let book = current_book(s)
+    if book.pending.len() == 0 then return end if
+    let pair = book.pending[0]
+    if action == "restore" then
+        if not metrics_allowed(s.metrics) then return end if
+        if not connect_wire(book.wires, book.desk, book.names, person(), pair.source, pair.target) then
+            s.reply = book.wires.reason
+            return
+        end if
+    end if
+    let rest: array<saved_wire> = []
+    let mut i: i64 = 1
+    while i < book.pending.len()
+        rest.push(book.pending[i])
+        i = i + 1
+    end while
+    book.pending = rest
+    book.link_revision = book.link_revision + 1
+    screen_cancel(s)
+end fn
+
+fn access_choice(s: Uniscreen)
+    if s.access.visible then return end if
+    if s.access.granted != metrics_allowed(s.metrics) then
+        let _ = choose_metrics(s.metrics, person(), s.access.granted)
+        s.access.granted = metrics_allowed(s.metrics)
+        sync_readings(s, s.ms)
+    end if
+end fn
+
+# This preset is a personal arrangement of two independently installed
+# packages. Placing it neither enables a producer nor connects its ports.
+pub fn add_wiring_desk(s: Uniscreen)
+    if s.books.len() >= 4 or not s.metrics.installed or not s.signal then return end if
+    let serial: i64 = s.books.len() + 1
+    let tab = personal_tab(serial, package_for(reactor_signal), reactor_title(reactor_signal), "System usage")
+    let added = add_desk(s.strip, tab)
+    if added.is_error() then return end if
+    let (empty, strings) = new_desktop()
+    let (desk, names) = place_wiring(empty, strings, true, true)
+    if desk.reason != "" or card_count(desk.page) != 3 then return end if
+    screen_cancel(s)
+    let book = new_book(desk, names)
+    configure_book(s, book)
+    toggle_wires(book.lens)
+    s.books.push(book)
+    s.strip = added.unwrap()
+end fn
+
+fn configure_book(s: Uniscreen, book: Workbench)
+    book.ui.menu = installed_reactor(s.metrics.installed, s.signal)
+    book.wires = new_wiring(s.compatible)
+    sync_wiring(book.wires, book.desk, book.names, metrics_allowed(s.metrics), s.feed)
+end fn
+
 pub fn screen_cancel(screen: Uniscreen)
     screen.armed = idle_press()
+    if screen.access.visible then access_key(screen.access, 27) end if
     screen.panel = ""
     screen.reveal = 1000
     screen.entry = ""
     screen.reply = ""
     let book = current_book(screen)
+    clear_gesture(book)
     if book.ui.menu.visible then choose(book, reactor_close, 0) end if
     if book.desk.drag != 0 then
         let (next, words) = desktop_input(book.desk, book.names, desk_cancel, 0, 0)
@@ -168,6 +343,7 @@ end fn
 fn edited(book: Workbench, next: Desktop, names: vec<text>)
     let before = book.desk
     if next.page.revision != before.page.revision then
+        remap_links(book, next)
         let origin = before.origin
         let at = next.preview
         if before.drag == 0 or origin.x != at.x or origin.y != at.y
@@ -190,7 +366,7 @@ end fn
 fn bar_state(s: Uniscreen) -> BarState
     let book = current_book(s)
     let mut layer = "desktop"
-    if book.wiring then layer = "wiring" end if
+    if book.lens.visible then layer = "wiring" end if
     let frame = describe_unibar(s.strip, s.drawer, layer).unwrap()
     return BarState { width: s.width, height: s.height, mode: book.stage.mode,
         held: book.stage.held, undo: can_replay(book.history, true), redo: can_replay(book.history, false),
@@ -251,6 +427,7 @@ fn panel_box(s: Uniscreen) -> Control
     let mut title = system_inlay(s.panel).unwrap_or("Name this workbench")
     if s.panel == "arrangements" then title = "Arrangements" end if
     if s.panel == "commands" then title = "Commands" end if
+    if s.panel == "review" then title = "Saved connection" end if
     let box = button("", title, 245, 245, 510, false)
     box.h = 480
     return box
@@ -262,10 +439,30 @@ fn option(items: array<Control>, id: text, title: text, x: i32, y: i32, enabled:
     items.push(c)
 end fn
 
+fn port_key(id: text, title: text, x: i32, y: i32, span: i32) -> Control
+    let c = button(id, title, x, y, span, false)
+    c.style = "port"
+    c.h = 32
+    return c
+end fn
+
 pub fn controls(s: Uniscreen) -> array<Control>
     let b = bar_state(s)
     let mut items = unibar(b, s.strip)
     if not b.frame.drawer_in_menu then items.push(drawer_button(s)) end if
+    let book = current_book(s)
+    if book.lens.visible and s.panel == "" and not s.access.visible then
+        let y = band(s.height) + 2
+        if book.pending.len() > 0 then
+            items.push(port_key("review", "Review saved  (" + Convert.i64_to_text(book.pending.len()) + ")", 615, y, 170))
+        else if s.compatible and s.books.len() < 4 and not offers_ports(book.desk, book.names) then
+            items.push(port_key("usage", "+ Usage desk", 615, y, 170))
+        end if
+        let mut access = "Monitor access    P"
+        if s.access.granted then access = "Access on    P"
+        else if not s.metrics.installed then access = "Monitor unavailable" end if
+        items.push(port_key("access", access, 820, y, 180))
+    end if
     # Keep personal arrangements next to their package, separate from
     # Lambda's own list of shipped pieces and its active drag preview.
     let ui = current_book(s).ui
@@ -278,7 +475,12 @@ pub fn controls(s: Uniscreen) -> array<Control>
                 y = y + 52
             end if
         end for
-        if s.books.len() < 4 then items.push(button("profile", "+ New profile", 790, y, 200, false)) end if
+        if s.books.len() < 4 then
+            items.push(button("profile", "+ New profile", 790, y, 200, false))
+            if s.compatible and (ui.menu.detail == reactor_monitor or ui.menu.detail == reactor_signal) then
+                if y + 52 <= 930 then items.push(button("usage", "+ Usage desk", 790, y + 52, 200, false)) end if
+            end if
+        end if
     end if
     if s.panel != "" then
         let box = panel_box(s)
@@ -287,6 +489,13 @@ pub fn controls(s: Uniscreen) -> array<Control>
             items.push(button("reactor", "Browse Reactor", box.x + 18, box.y + 95, 230, false))
             items.push(button("rename", "Rename workbench", box.x + 18, box.y + 156, 230, false))
             items.push(button("theme", "Switch theme", box.x + 18, box.y + 217, 230, false))
+        else if s.panel == "review" then
+            option(items, "forget", "Forget link", 270, 595, true)
+            if not s.access.granted then
+                option(items, "access", "Monitor access    P", 505, 595, s.metrics.installed)
+            else
+                option(items, "restore", "Reconnect", 505, 595, book.wires.compatible)
+            end if
         else if s.panel == "arrangements" then
             let mut row: i32 = 353
             for tab in s.strip.tabs
@@ -320,6 +529,7 @@ pub fn controls(s: Uniscreen) -> array<Control>
             items.push(button("plus", "+", 630, 479, 50, false))
             items.push(button("theme", "Switch theme", 275, 594, 165, false))
             items.push(button("motion", "Reduce motion", 495, 594, 180, s.reduce_motion))
+            option(items, "access", "Monitor access    P", 275, 653, true)
         else if s.panel == "rename" then
             items.push(button("save", "Apply name", 275, 520, 145, false))
         end if
@@ -342,6 +552,17 @@ fn target(s: Uniscreen, x: i32, y: i32) -> text
     if found != "" then return found end if
     if over_panel or y < desk_dock_height then return "block" end if
     if s.panel != "" then return "close" end if
+    let book = current_book(s)
+    if not book.ui.menu.visible then
+        # Monitor keeps its access label in Wiring and on a staged card.
+        # Use the same projection that painted the label for the hit test.
+        if on_stage(book.stage) then
+            if not book.lens.visible and access_hit(book.stage.desk, book.stage.names, x, y, s.width) then return "access" end if
+        else
+            if access_hit(book.desk, book.names, x, y, s.width) then return "access" end if
+            if s.signal and not book.lens.visible and wiring_hit(book.desk, book.names, x, y, s.width) then return "wiring" end if
+        end if
+    end if
     return ""
 end fn
 
@@ -381,6 +602,10 @@ end fn
 
 fn activate(s: Uniscreen, id: text)
     if id == "block" or id == "" then return end if
+    if s.panel == "review" and (id == "restore" or id == "forget") then
+        review_action(s, id)
+        return
+    end if
     if id == "save" then
         submit(s)
         return
@@ -404,6 +629,18 @@ fn activate(s: Uniscreen, id: text)
     let picking = menu.visible
     screen_cancel(s)
     if id == previous or id == "close" then return end if
+    if id == "access" then
+        open_access(s.access)
+        return
+    end if
+    if id == "usage" then
+        add_wiring_desk(s)
+        return
+    end if
+    if id == "review" and current_book(s).pending.len() > 0 then
+        s.panel = "review"
+        return
+    end if
     if system_inlay(id).is_ok() or id == "rename" or id == "drawer"
         or id == "arrangements" or id == "commands" then
         s.panel = id
@@ -433,7 +670,10 @@ fn activate(s: Uniscreen, id: text)
     end if
     let book = current_book(s)
     if id == "desktop" or id == "wiring" then
-        book.wiring = id == "wiring"
+        if id == "wiring" and on_stage(book.stage) and offers_ports(book.desk, book.names) then
+            book.stage = choose_stage(book.stage, book.desk, book.names, "home")
+        end if
+        if book.lens.visible != (id == "wiring") then toggle_wires(book.lens) end if
         return
     end if
     if id == "snap" then
@@ -441,14 +681,16 @@ fn activate(s: Uniscreen, id: text)
         return
     end if
     if id == "home" or id == "across" or id == "down" or id == "stage" or id == "collapse" then
-        book.wiring = false
+        book.lens.visible = false
         book.stage = choose_stage(book.stage, book.desk, book.names, id)
         return
     end if
     if id == "undo" or id == "redo" then
         let (history, next, names) = replay(book.history, book.desk, book.names, id == "undo")
         if next.page.revision != book.desk.page.revision then
+            remap_links(book, next)
             book.ui = new_launcher(next)
+            book.ui.menu = installed_reactor(s.metrics.installed, s.signal)
             if on_stage(book.stage) then book.stage = choose_stage(book.stage, book.desk, book.names, "home") end if
         end if
         book.desk = next
@@ -458,7 +700,7 @@ fn activate(s: Uniscreen, id: text)
     end if
     if id == "reactor" or id == "context" then
         if on_stage(book.stage) then book.stage = choose_stage(book.stage, book.desk, book.names, "home") end if
-        book.wiring = false
+        book.lens.visible = false
     end if
     if id == "reactor" then
         if not picking then pick(book, reactor_open, 0) end if
@@ -477,6 +719,11 @@ end fn
 
 pub fn screen_pointer(s: Uniscreen, command: i32, x: i32, y: i32)
     let book = current_book(s)
+    if s.access.visible then
+        access_pointer(s.access, command, x, y)
+        access_choice(s)
+        return
+    end if
     if command == desk_press then
         s.armed = idle_press()
         if x < 0 or x >= 1000 or y < 0 or y >= 1000 then return end if
@@ -499,7 +746,13 @@ pub fn screen_pointer(s: Uniscreen, command: i32, x: i32, y: i32)
         end if
         return
     end if
-    if s.panel != "" or book.wiring or on_stage(book.stage) then return end if
+    if s.panel != "" or on_stage(book.stage) then return end if
+    if book.lens.visible then
+        let count = wire_count(book.wires)
+        wire_pointer(book.lens, book.wires, book.desk, book.names, command, x, y)
+        changed_links(book, count)
+        return
+    end if
     if book.desk.drag == 0 and book.ui.pressed == none_index and not book.ui.menu.visible
         and command != desk_press then return end if
     # A captured drop may finish above the desk, but a new press in the
@@ -533,6 +786,13 @@ end fn
 pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
     s.armed = idle_press()
     let book = current_book(s)
+    if s.access.visible then
+        let mut code = key as i32
+        if key >= 1001 and key <= 1004 then code = 9 end if
+        access_key(s.access, code)
+        access_choice(s)
+        return
+    end if
     if book.ui.menu.visible then
         let mut command = reactor_type
         if key == 27 then command = reactor_escape
@@ -543,8 +803,16 @@ pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
         pick(book, command, key as i32)
         return
     end if
+    if s.panel == "" and book.lens.visible and ((key == 9 and not shifted)
+        or key == 13 or key == 127 or key == 27) then
+        let count = wire_count(book.wires)
+        wire_key(book.lens, book.wires, book.desk, book.names, key as i32)
+        changed_links(book, count)
+        return
+    end if
     if key == 27 then screen_cancel(s)
     else if s.panel == "terminal" or s.panel == "rename" then edit_entry(s, key, shifted)
+    else if key == 112 and (s.panel == "" or s.panel == "review" or s.panel == "settings") then activate(s, "access")
     else if key == 100 then activate(s, "drawer")
     else if key == 101 and (s.panel == "commands" or s.panel == "arrangements") then activate(s, "rename")
     else if key == 110 and s.panel == "arrangements" and s.books.len() < 4 then activate(s, "new")
@@ -553,9 +821,12 @@ pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
     else if s.panel == "settings" and key == 1001 then configure(s, "minus")
     else if s.panel == "settings" and key == 1002 then configure(s, "plus")
     else if s.panel != "" then return
-    else if key == 13 and not book.wiring and card_count(book.desk.page) == 0 then
+    else if key == 13 and not book.lens.visible and card_count(book.desk.page) == 0 then
         let (next, names) = place_sample(book.desk, book.names)
         edited(book, next, names)
+    else if key == 119 then
+        if book.lens.visible then activate(s, "desktop")
+        else activate(s, "wiring") end if
     else if key == 104 then activate(s, "home")
     else if key == 107 then activate(s, "commands")
     else if key == 97 then activate(s, "activity")
@@ -590,36 +861,53 @@ fn inlay(s: Uniscreen, scene: Scene, words: vec<text>) -> Scene
         out = fill(out, depth_inlaid, role_field, 0, top, 1000, 1000 - top)
     end if
     out = line(out, depth_surface, role_line, x, box.y + 83, right - 25, box.y + 83, false)
-    out = caption(out, words, x, box.y + 28, box.title, text_reading, role_ink)
-    if s.panel == "activity" then
+    out = bar_caption(out, words, x, box.y + 28, box.title, text_reading, role_ink)
+    if s.panel == "review" then
+        let book = current_book(s)
+        let pair = book.pending[0]
+        let name = instrument_title(instrument(book.desk, book.names, pair.source))
+        out = bar_caption(out, words, x, 365, "MONITOR    /    USAGE            →            SIGNAL    /    USAGE", text_ambient, role_ink_dim)
+        out = bar_caption(out, words, x, 412, name + "  #" + Convert.i32_to_text(pair.source + 1)
+            + "    →    Peak  #" + Convert.i32_to_text(pair.target + 1), text_reading, role_display)
+        out = bar_caption(out, words, x, 490, "Calculate peak and mean usage over 30 seconds.", text_label, role_ink)
+        let mut status = "Ready to reconnect for this session."
+        if not book.wires.compatible then status = "Compatible Monitor and Signal packages required."
+        else if not s.access.granted then status = "Off until you grant access and reconnect." end if
+        out = bar_caption(out, words, x, 534, status, text_label, role_ink_dim)
+        if s.reply != "" then out = bar_caption(out, words, x, 655, s.reply, text_label, role_accent) end if
+    else if s.panel == "activity" then
         let book = current_book(s)
         let tab = active_desk(s.strip).unwrap()
-        out = caption(out, words, x, 376, shorten(tab.title, 44), text_label, role_ink)
-        out = caption(out, words, x, 450, card_summary(book) + "     Revision "
+        out = bar_caption(out, words, x, 376, shorten(tab.title, 44), text_label, role_ink)
+        out = bar_caption(out, words, x, 450, card_summary(book) + "     Revision "
             + Convert.i32_to_text(book.desk.page.revision), text_label, role_ink)
-        out = caption(out, words, x, 530, Convert.i32_to_text(ledger_permitted(book.desk.policy))
+        out = bar_caption(out, words, x, 530, Convert.i32_to_text(ledger_permitted(book.desk.policy))
             + " permitted of " + Convert.i32_to_text(ledger_length(book.desk.policy))
             + " recorded decisions", text_label, role_ink_dim)
+        if offers_ports(book.desk, book.names) then
+            out = bar_caption(out, words, x, 600, Convert.i32_to_text(wire_count(book.wires)) + " connected    /    "
+                + Convert.i64_to_text(book.pending.len()) + " saved offline    /    "
+                + Convert.i32_to_text(ledger_length(book.wires.policy)) + " wiring decisions", text_label, role_ink)
+        end if
     else if s.panel == "settings" then
-        out = caption(out, words, x, 348, "DRAWER EDGE", text_ambient, role_ink_dim)
-        out = caption(out, words, x + 70, 489, "Anchor    " + Convert.i64_to_text(s.drawer.anchor / 10)
+        out = bar_caption(out, words, x, 348, "DRAWER EDGE", text_ambient, role_ink_dim)
+        out = bar_caption(out, words, x + 70, 489, "Anchor    " + Convert.i64_to_text(s.drawer.anchor / 10)
             + "%", text_label, role_ink)
         let mut location = "Slide from " + s.drawer.edge
         if drawer_in_unibar(s.drawer).unwrap() then location = "In the UNIBAR menu" end if
-        out = caption(out, words, x, 548, location, text_label, role_ink)
+        out = bar_caption(out, words, x, 548, location, text_label, role_ink)
     else if s.panel == "terminal" or s.panel == "rename" then
         let mut hint = "Enter a title and press Return"
         if s.panel == "terminal" then hint = "READ ONLY     /     CURRENT DESK" end if
-        out = caption(out, words, x, 365, hint, text_ambient, role_ink_dim)
-        out = caption(out, words, x, 426, ">  " + s.entry + "_", text_label, role_ink)
+        out = bar_caption(out, words, x, 365, hint, text_ambient, role_ink_dim)
+        out = bar_caption(out, words, x, 426, ">  " + s.entry + "_", text_label, role_ink)
         out = line(out, depth_surface, role_line, x, 465, x + 450, 465, false)
-        if s.reply != "" then out = caption(out, words, x, 580, s.reply, text_label, role_ink) end if
+        if s.reply != "" then out = bar_caption(out, words, x, 580, s.reply, text_label, role_ink) end if
     end if
     return out
 end fn
 
-# The installed reference instruments do not publish ports. Reveal their
-# stable atom IDs in place, without inventing any connections or moving cards.
+# Time and Workspace publish no ports. Show their stable atom IDs in place.
 fn describe_wiring(desk: Desktop, names: vec<text>) -> (Scene, vec<text>)
     let words = vec_new<text>()
     let mut out = new_scene(1000, 1000)
@@ -632,17 +920,39 @@ fn describe_wiring(desk: Desktop, names: vec<text>) -> (Scene, vec<text>)
         let kind = instrument(desk, names, card)
         out = fill(out, depth_surface, role_field, at.x, at.y, at.width, at.height)
         out = corner_marks(out, depth_surface, role_line, at.x, at.y, at.width, at.height, 12)
-        out = caption(out, words, at.x + 12, at.y + 16, instrument_title(kind), text_label, role_ink)
-        out = caption(out, words, at.x + 12, at.y + 48, instrument_id(kind), text_ambient, role_ink_dim)
+        out = bar_caption(out, words, at.x + 12, at.y + 16, instrument_title(kind), text_label, role_ink)
+        out = bar_caption(out, words, at.x + 12, at.y + 48, instrument_id(kind), text_ambient, role_ink_dim)
         i = i + 1
     end while
-    out = caption(out, words, 22, 952, "No ports published on this desk", text_ambient, role_ink_dim)
+    out = bar_caption(out, words, 22, 952, "No ports published on this desk", text_ambient, role_ink_dim)
     return (out, words)
 end fn
 
 fn surface(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
     let book = current_book(s)
-    if book.wiring then
+    if offers_ports(book.desk, book.names) then
+        let p = project_core(book.desk, rectangle_at(0, 0, v.width, v.height))
+        if p.refusal != "" then
+            let words = vec_new<text>()
+            return (bar_caption(new_scene(1000, 1000), words, 20, 110, p.refusal, text_label, role_ink), words)
+        end if
+        if on_stage(book.stage) then
+            return connected_stage(book.stage, book.desk, book.names, v, s.feed, book.wires, s.signal)
+        end if
+        let view = Viewport { width: v.width, height: v.height, dark: s.dark,
+            utc_day: v.utc_day, utc_seconds: v.utc_seconds, pointer_x: v.pointer_x, pointer_y: v.pointer_y }
+        if s.panel != "" or s.access.visible then
+            view.pointer_x = -1
+            view.pointer_y = -1
+        end if
+        let (base, words) = describe_connected_desktop(book.desk, book.names, view, s.feed,
+            book.wires, s.signal, book.lens.visible)
+        let mut stamp = s.ms
+        if s.reduce_motion or s.access.visible or s.panel != "" then stamp = -1 end if
+        let drawn = describe_wires(base, words, view, book.lens, book.wires, book.desk, book.names, stamp)
+        return (describe_launcher(drawn, words, view, book.ui), words)
+    end if
+    if book.lens.visible then
         if on_stage(book.stage) then return describe_wiring(book.stage.desk, book.stage.names) end if
         return describe_wiring(book.desk, book.names)
     end if
@@ -656,7 +966,7 @@ fn surface(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
     let frame = describe_instruments(book.desk, book.names, book.ui, bounds, mouse, v.utc_day, v.utc_seconds, s.dark)
     let words = frame.labels
     if frame.core.refusal != "" then
-        return (caption(frame.scene, words, 20, 110, frame.core.refusal, text_label, role_ink), words)
+        return (bar_caption(frame.scene, words, 20, 110, frame.core.refusal, text_label, role_ink), words)
     end if
     return (frame.scene, words)
 end fn
@@ -669,6 +979,11 @@ pub fn resize_screen(s: Uniscreen, width: i32, height: i32)
         s.height = height
         s.armed = idle_press()
         let book = current_book(s)
+        clear_gesture(book)
+        if s.access.visible then
+            access_key(s.access, 27)
+            open_access(s.access)
+        end if
         if book.ui.pressed != none_index then choose(book, reactor_escape, 0) end if
         if book.desk.drag != 0 then
             let (next, words) = desktop_input(book.desk, book.names, desk_cancel, 0, 0)
@@ -687,12 +1002,22 @@ pub fn screen_scene(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
     # Cover Lambda's standalone reaction strip, including its boundary stroke.
     let mut out = fill(scene, depth_surface, role_field, 0, 0, 1000, desk_dock_height + 2)
     out = line(out, depth_surface, role_line, 0, bottom, 1000, bottom, false)
+    if book.lens.visible and s.panel == "" and not s.access.visible and offers_ports(book.desk, book.names) then
+        let hint = connection_hint(book.lens, book.wires, book.desk, book.names)
+        out = bar_caption(out, words, 18, bottom + 7, shorten(hint, s.width * 58 / 700), text_ambient, role_ink_dim)
+    end if
     let items = controls(s)
     if book.ui.menu.visible and book.ui.menu.detail != desk_none and not book.ui.dragging then
-        out = caption(out, words, 800, 282, "PERSONAL PROFILES", text_ambient, role_ink)
+        out = bar_caption(out, words, 800, 282, "PERSONAL PROFILES", text_ambient, role_ink)
     end if
     for c in items
         let hover = contains_point(c, v.pointer_x, v.pointer_y)
+        if c.style == "port" then
+            let mut ink = role_ink
+            if hover or c.id == "review" then ink = role_accent end if
+            out = bar_caption(out, words, c.x + 5, c.y + 5, c.title, text_ambient, ink)
+            continue
+        end if
         if c.style == "handle" then
             let mut ink = role_ink_dim
             if hover or c.selected then ink = role_accent end if
@@ -705,17 +1030,17 @@ pub fn screen_scene(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
             end if
             if hover and s.panel == "" then
                 let x = bounded(c.x - 32000 / s.width, 1000 - 60000 / s.width)
-                out = caption(out, words, x, c.y - 20000 / s.height, "Drawer", text_ambient, role_ink)
+                out = bar_caption(out, words, x, c.y - 20000 / s.height, "Drawer", text_ambient, role_ink)
             end if
             continue
         end if
         if c.style != "" then
             out = paint_key(out, words, b, c, hover and c.id != "block")
-            if hover and s.panel == "" and (c.style == "glyph" or c.style == "tab") then
+            if hover and s.panel == "" and not s.access.visible and not book.lens.visible and (c.style == "glyph" or c.style == "tab") then
                 let width = (c.title.len() as i32 * 7 + 18) * 1000 / b.width
                 let at = bounded(c.x + c.w / 2 - width / 2, 1000 - width)
                 out = fill(out, depth_surface, role_field, at, bottom + 1, width, 23000 / b.height)
-                out = caption(out, words, at + 7000 / b.width, bottom + 6000 / b.height, c.title, text_ambient, role_ink_dim)
+                out = bar_caption(out, words, at + 7000 / b.width, bottom + 6000 / b.height, c.title, text_ambient, role_ink_dim)
             end if
             continue
         end if
@@ -734,7 +1059,8 @@ pub fn screen_scene(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
         end if
         let mut size = text_label
         if c.title.len() > 22 then size = text_ambient end if
-        out = caption(out, words, c.x + 10, c.y + 10, c.title, size, role)
+        out = bar_caption(out, words, c.x + 10, c.y + 10, c.title, size, role)
     end for
+    if s.access.visible then out = describe_access(out, words, v, s.access) end if
     return (out, words)
 end fn

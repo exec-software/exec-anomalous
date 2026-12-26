@@ -37,7 +37,7 @@ pub fn shorten(title: text, limit: i32) -> text
     return substring(title, 0, limit - 1) + "…"
 end fn
 
-pub fn caption(scene: Scene, words: vec<text>, x: i32, y: i32, label: text, size: i32, role: i32) -> Scene
+pub fn bar_caption(scene: Scene, words: vec<text>, x: i32, y: i32, label: text, size: i32, role: i32) -> Scene
     let handle = vec_length(words)
     let _ = vec_push(words, label)
     return text_at(scene, depth_surface, role, x, y, handle, label.len(), size)
@@ -231,5 +231,5 @@ pub fn paint_key(scene: Scene, words: vec<text>, b: BarState, c: Control, hover:
     let mut x = cx - length * advance * 500 / b.width
     if c.style == "owner" then x = c.x + 8000 / b.width end if
     let y = cy - (text_height(size) + 5) * 500 / b.height
-    return caption(out, words, x, y, title, size, ink)
+    return bar_caption(out, words, x, y, title, size, ink)
 end fn

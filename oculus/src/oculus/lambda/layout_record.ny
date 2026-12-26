@@ -2,6 +2,8 @@
 # OCUL | version | tabs | active index | dark | reduce motion | edge | anchor u16
 # Each tab holds package code, title length, card count, title, then card rows.
 # A row is a registered instrument and four little-endian u16 coordinates.
+# Version 2 appends a u8 wire count and u8 (source, target) row pairs to each
+# desk. Rows are local to that desk and numbered from zero in paint order.
 # CRC-32 covers everything before the final four bytes.
 module oculus.lambda.layout_record
 
@@ -12,6 +14,7 @@ import nil.std.text
 import anomalous.desk
 import lambda.lattice.document
 import lambda.lattice.operation
+import lambda.host.wiring
 import lambda.surface.layout
 import lambda.surface.desktop
 import lambda.surface.reactor
@@ -34,7 +37,7 @@ end fn
 # A host may temporarily hide an unavailable package in its live catalogue.
 # Restoring the arrangement cannot register or enable a producer.
 fn package_code(id: text) -> i32
-    for code in [reactor_time, reactor_workspace, reactor_monitor]
+    for code in [reactor_time, reactor_workspace, reactor_monitor, reactor_signal]
         if package_for(code) == id then return code end if
     end for
     return desk_none
@@ -68,6 +71,55 @@ fn valid_rect(at: Rect) -> bool
     return at.x >= 0 and at.y >= desk_dock_height
         and at.width >= desk_min_width and at.height >= desk_min_height
         and at.x <= 1000 - at.width and at.y <= 1000 - at.height
+end fn
+
+fn valid_wire(book: Workbench, source: i32, target: i32) -> bool
+    let count = card_count(book.desk.page)
+    if source < 0 or source >= count or target < 0 or target >= count then return false end if
+    let kind = instrument(book.desk, book.names, source)
+    return (kind == desk_cpu or kind == desk_memory) and instrument(book.desk, book.names, target) == desk_peak
+end fn
+
+# Resolve each connected input through Lambda's card and atom identities.
+# Save one intent per input, with a live choice taking precedence over an
+# earlier pending choice. Several inputs may listen to the same source.
+fn write_wires(data: array<u8>, book: Workbench, order: vec<i32>) -> text
+    let count = vec_length(order)
+    let rank: array<i32> = []
+    let pending: array<i32> = []
+    let mut i: i32 = 0
+    while i < count
+        rank.push(none_index)
+        pending.push(none_index)
+        i = i + 1
+    end while
+    i = 0
+    while i < count
+        rank[value_at(order, i)] = i
+        i = i + 1
+    end while
+    for pair in book.pending
+        if not valid_wire(book, pair.source, pair.target) then return "Invalid pending wire" end if
+        let previous = pending[pair.target]
+        if previous != none_index and previous != pair.source then return "Conflicting pending wires" end if
+        pending[pair.target] = pair.source
+    end for
+    let start = data.len()
+    data.push(0 as u8)
+    i = 0
+    while i < count
+        let target = value_at(order, i)
+        let mut source = wire_source(book.wires, book.desk, target)
+        if source == none_index then source = pending[target] end if
+        if source != none_index then
+            if not valid_wire(book, source, target) then return "Invalid wire endpoints" end if
+            data.push(rank[source] as u8)
+            data.push(i as u8)
+        end if
+        i = i + 1
+    end while
+    data[start] = ((data.len() - start - 1) / 2) as u8
+    return ""
 end fn
 
 fn write_cards(data: array<u8>, book: Workbench) -> text
@@ -104,7 +156,7 @@ fn write_cards(data: array<u8>, book: Workbench) -> text
         let _ = write_u16_le(data, c, limit, at.height).unwrap()
         i = i + 1
     end while
-    return ""
+    return write_wires(data, book, view.order)
 end fn
 
 pub fn encode_layout(s: Uniscreen) -> Result<array<u8>, text>
@@ -112,7 +164,7 @@ pub fn encode_layout(s: Uniscreen) -> Result<array<u8>, text>
     if tabs < 2 or tabs > 4 or tabs != s.strip.tabs.len() then return Result.Error("Invalid desk count") end if
     let side = edge_code(s.drawer.edge)
     if side < 0 or drawer_in_unibar(s.drawer).is_error() then return Result.Error("Invalid drawer setting") end if
-    let data: array<u8> = [79 as u8, 67 as u8, 85 as u8, 76 as u8, 1 as u8,
+    let data: array<u8> = [79 as u8, 67 as u8, 85 as u8, 76 as u8, 2 as u8,
         tabs as u8, 255 as u8, 0 as u8, 0 as u8, side as u8, 0 as u8, 0 as u8]
     if s.dark then data[7] = 1 as u8 end if
     if s.reduce_motion then data[8] = 1 as u8 end if
@@ -176,12 +228,36 @@ fn read_cards(data: array<u8>, start: i64, limit: i64) -> Result<Workbench, text
     return Result.Ok(new_book(desk, names))
 end fn
 
+# Restoring a fresh page appends the cards in their saved order. Record
+# only the row pairs. The host must obtain fresh permission to connect.
+fn read_wires(data: array<u8>, start: i64, limit: i64, book: Workbench) -> Result<i64, text>
+    if start >= limit then return Result.Error("Missing wire count") end if
+    let count = data[start] as i64
+    let end_pairs = start + 1 + 2 * count
+    if end_pairs > limit or (count > 0 and count >= card_count(book.desk.page)) then
+        return Result.Error("Invalid wire count")
+    end if
+    let mut pos = start + 1
+    while pos < end_pairs
+        let source = data[pos] as i32
+        let target = data[pos + 1] as i32
+        if not valid_wire(book, source, target) then return Result.Error("Invalid wire endpoints") end if
+        for pair in book.pending
+            if pair.target == target then return Result.Error("Duplicate wire input") end if
+        end for
+        book.pending.push(saved_wire { source: source, target: target })
+        pos = pos + 2
+    end while
+    return Result.Ok(end_pairs)
+end fn
+
 pub fn decode_layout(data: array<u8>) -> Result<Uniscreen, text>
     if data.len() < header_size + 4 or data.len() > layout_limit then
         return Result.Error("Invalid layout length")
     end if
+    let version = data[4] as i32
     if data[0] != 79 as u8 or data[1] != 67 as u8 or data[2] != 85 as u8 or data[3] != 76 as u8
-        or data[4] != 1 as u8 then return Result.Error("Unknown layout format") end if
+        or (version != 1 and version != 2) then return Result.Error("Unknown layout format") end if
     let limit = data.len() - 4
     if crc32(data, 0, limit).unwrap() != read_u32_le(data, limit, data.len()).unwrap() then
         return Result.Error("Invalid layout checksum")
@@ -228,8 +304,13 @@ pub fn decode_layout(data: array<u8>) -> Result<Uniscreen, text>
         strip = added.unwrap()
         let book = read_cards(data, pos, end_cards)
         if book.is_error() then return Result.Error(book.unwrap_error()) end if
-        books.push(book.unwrap())
         pos = end_cards
+        if version == 2 then
+            let next = read_wires(data, pos, limit, book.unwrap())
+            if next.is_error() then return Result.Error(next.unwrap_error()) end if
+            pos = next.unwrap()
+        end if
+        books.push(book.unwrap())
         i = i + 1
     end while
     if pos != limit then return Result.Error("Trailing layout bytes") end if

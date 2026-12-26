@@ -3,8 +3,12 @@ module oculus.lambda.profile_smoke
 import nil.std.core
 import nil.std.io
 import nil.std.system
+import lambda.host.metrics
+import lambda.host.permission
+import lambda.host.wiring
 import lambda.lattice.document
 import lambda.surface.desktop
+import lambda.surface.monitor
 import oculus.lambda.uniscreen
 import oculus.lambda.profile
 
@@ -73,6 +77,76 @@ fn verify(p: Profile)
     saved(p, 7)
 end fn
 
+fn press_control(s: Uniscreen, id: text)
+    for c in controls(s)
+        if c.id == id and c.enabled then
+            click_setting(s, c.x + c.w / 2, c.y + c.h / 2)
+            return
+        end if
+    end for
+    panic("Missing profile control " + id)
+end fn
+
+# Exercise the same autosave boundary as the Linux host. No sample ever
+# comes from the machine running the proof.
+fn save_connection(p: Profile)
+    let s = p.screen
+    install_packages(s, true, true, true)
+    add_wiring_desk(s)
+    let book = current_book(s)
+    let revision = book.desk.page.revision
+    require_profile(book.lens.visible and book.link_revision == 0, "Expected a new Wiring desk")
+    saved(p, 2)
+    # P, Tab, Enter grants access for this session. The next Enter selects CPU.
+    screen_key(s, 112, false)
+    screen_key(s, 9, false)
+    screen_key(s, 13, false)
+    screen_key(s, 13, false)
+    require_profile(metrics_allowed(s.metrics) and book.lens.source == 0, "Could not select CPU")
+    saved(p, 2)
+    screen_key(s, 13, false)
+    require_profile(wire_source(book.wires, book.desk, 2) == 0 and book.link_revision == 1
+        and book.desk.page.revision == revision, "Expected a wire-only edit")
+    monitor_update(s.feed, 1000, 218, 485)
+    sync_readings(s, 1000)
+    require_profile(wire_reading(book.wires, book.desk, 2).current == 218, "Missing CPU reading")
+    saved(p, 3)
+    monitor_update(s.feed, 2000, 620, 379)
+    sync_readings(s, 2000)
+    saved(p, 3)
+end fn
+
+fn reopened_connection(p: Profile, pending: i64)
+    let s = p.screen
+    let book = current_book(s)
+    require_profile(s.strip.active == "workbench-3" and card_count(book.desk.page) == 3
+        and instrument(book.desk, book.names, 0) == desk_cpu
+        and instrument(book.desk, book.names, 2) == desk_peak, "Lost Wiring desk")
+    require_profile(book.pending.len() == pending and book.link_revision == 0, "Unexpected saved connections")
+    require_profile(not s.access.granted and granted_count(s.metrics.policy) == 0 and s.feed.count == 0
+        and wire_count(book.wires) == 0 and book.wires.window.count == 0
+        and ledger_length(book.wires.policy) == 0, "Restored live access or readings")
+    install_packages(s, true, true, true)
+    require_profile(not metrics_allowed(s.metrics) and wire_count(book.wires) == 0
+        and not wire_reading(book.wires, book.desk, 2).live, "Registration revived a connection")
+end fn
+
+fn forget_connection(p: Profile)
+    reopened_connection(p, 1)
+    let s = p.screen
+    let book = current_book(s)
+    let revision = book.desk.page.revision
+    require_profile(book.pending[0].source == 0 and book.pending[0].target == 2, "Wrong saved endpoints")
+    press_control(s, "wiring")
+    press_control(s, "review")
+    require_profile(s.panel == "review" and not metrics_allowed(s.metrics), "Review requires no access")
+    saved(p, 3)
+    press_control(s, "forget")
+    require_profile(book.pending.len() == 0 and book.link_revision == 1 and book.desk.page.revision == revision
+        and ledger_length(s.metrics.policy) == 0 and wire_count(book.wires) == 0, "Forget changed access or cards")
+    saved(p, 4)
+end fn
+
 fn refuse_save(p: Profile)
     p.screen.dark = not p.screen.dark
     let issue = save_profile(p)
@@ -100,6 +174,11 @@ fn main() -> i32
     else if action == "drag" then drag_preview(p)
     else if action == "edit" then edit(p)
     else if action == "verify" then verify(p)
+    else if action == "connect" then save_connection(p)
+    else if action == "forget" then forget_connection(p)
+    else if action == "forgotten" then
+        reopened_connection(p, 0)
+        saved(p, 4)
     else if action == "resave" then
         verify(p)
         screen_key(p.screen, 116, false)
