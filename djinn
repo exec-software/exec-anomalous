@@ -1,0 +1,6 @@
+#!/bin/sh
+# Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+set -eu
+cd -P -- "$(dirname -- "$0")"
+export DJINN_ANOMALOUS_STDIO=1
+exec ./.execute/djinn.an "$@" 3<&0 4>&1 5>&2

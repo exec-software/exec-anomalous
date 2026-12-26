@@ -1,0 +1,38 @@
+nildata 1
+object
+  schema is "djinn.project.v1"
+  name is "anomalous"
+  version is "v1"
+  tags is an array
+    item is "rust"
+    item is "freestanding"
+    item is "matrix"
+    item is "ny"
+    item is "x86_64"
+  end array
+  areas is an array
+    item is "boot"
+    item is "kernel"
+    item is "crates"
+    item is "vessels"
+    item is "tools"
+    item is "oculus"
+    item is "eidolon"
+    item is "docs"
+    item is "specs"
+  end array
+  build is an object
+    output is "build"
+    install is "djinn-runtime"
+    inSourceDebug is "target"
+  end object
+  audit is an object
+    enabled is true
+    detectors is an array
+      item is "secrets"
+      item is "integrity"
+    end array
+    gateBuild is true
+    sweepMinutes is 30
+  end object
+end object

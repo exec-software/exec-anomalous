@@ -1,0 +1,53 @@
+!!! djinn.cli — help and error output.  The face of the CLI, kept apart
+!!! from the core so both surfaces can share the core untouched.
+!!!
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book djinn.cli
+
+read everything from nil.std.system
+
+public cli-help returns number begin paragraph
+    say "djinn — the Execute managed pipeline tool"
+    say ""
+    say "usage: djinn <command> [options]"
+    say ""
+    say "commands:"
+    say "  paths                  show the managed layout and where each area lives"
+    say "  inspect                check this project against the hoard; report deviations"
+    say "  format [--check]       format Rust and Djinn Python or check for changes"
+    say "  format --all-python    include every tracked Python file"
+    say "  format FILE            format a Matrix or Ny source file"
+    say "  scan (or audit)        check Git and bundle integrity, source, index and history"
+    say "  version                print the Djinn version"
+    say "  seal                   seal a file or directory into the vault (encrypted)"
+    say "  vault                  inspect and manage the sealed vault"
+    say "  warehouse              manage the warehouse Enigma databases"
+    say "  graph                  the project code graph (census, index, sync, explore)"
+    say "  doc [build|check]      render the documentation site or verify its contents"
+    say "  build                  build the boot image for Anomalous"
+    say "  test                   run the host test suite"
+    say "  check                  run the full Anomalous qualification suite"
+    say "  run                    launch QEMU, or run -- TARGET [ARG ...]"
+    say "  run -- list            list all Anomalous targets"
+    say "  ci                     inspect, test, check, build and boot"
+    say "  clean                  remove the build output"
+    say "  refactor               rename a symbol across the project (graph-driven)"
+    say ""
+    say "options:"
+    say "  --help, -h             show this help"
+    say ""
+    say "exit codes: 0 ok, 1 usage error, 2 deviation found (inspect),"
+    say "            3 hoard missing, 4 sealed-store error"
+    give 0
+end paragraph
+
+public cli-version returns number begin paragraph
+    say "djinn v1-rc.1"
+    give 0
+end paragraph
+
+public cli-unknown receives name as text returns number begin paragraph
+    say formatted "djinn: unknown command '{name}' (try 'djinn help')"
+    give 1
+end paragraph

@@ -1,0 +1,124 @@
+!!! djinn.paths — the managed layout, as data.
+!!!
+!!! Every area of .execute/ is named here once.  Nothing else in the tool
+!!! hardcodes a layout path; they all ask djinn.paths.  When the layout
+!!! changes, it changes here and nowhere else.
+!!!
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book djinn.paths
+
+read everything from nil.std.system
+read everything from nil.std.io
+read everything from nil.std.text
+
+!!! The area names.  The gospel layout: djinn-hoard is the canon, there is
+!!! no separate canon folder.
+constant AREA_HOARD as text is "djinn-hoard"
+constant AREA_DJINN as text is "djinn"
+constant AREA_RUNTIME as text is "djinn-runtime"
+constant AREA_VOID as text is "djinn-void"
+constant AREA_TEMPLATES as text is "djinn-templates"
+constant AREA_LICENSING as text is "djinn-licensing"
+constant AREA_RUNTIME_WAREHOUSE as text is "warehouse"
+constant AREA_RUNTIME_AUDITS as text is "audits"
+constant AREA_RUNTIME_LOGS as text is "logs"
+constant EXEC_DIR as text is ".execute"
+constant TOOL_EXE as text is "djinn.an"
+
+!!! --- Does a directory exist?
+!!!
+!!! The support SDK now provides `nil.std.io.directory_exists` directly, which
+!!! is both accurate for directories of any mode and does not follow a final
+!!! symlink.  The earlier hand-rolled probe over `is_private_directory` and
+!!! `file.exists` has been retired.
+
+public directory-exists receives path as text returns boolean begin paragraph
+    give nil.std.io::directory_exists with path being path
+end paragraph
+
+!!! Find the project root: walk up from the cwd until .execute/ exists.
+!!! A tool that cannot find its project cannot inspect it, so this is the
+!!! first thing every command does.
+public find-project-root returns text begin paragraph
+    variable current as text is get-current-directory with nothing
+    repeat while current does not equal ""
+        variable candidate as text is combine with part1 being current, part2 being EXEC_DIR
+        when directory-exists with path being candidate then
+            give current
+        end when
+        variable upward as text is parent with path being current
+        when upward equals current then
+            give ""
+        end when
+        set current to upward
+    end repeat
+    give ""
+end paragraph
+
+!!! The full path of an area under the project's .execute folder.
+public exec-path receives root as text returns text begin paragraph
+    give combine with part1 being root, part2 being EXEC_DIR
+end paragraph
+
+public area-path receives root as text, area as text returns text begin paragraph
+    variable base as text is exec-path with root being root
+    give combine with part1 being base, part2 being area
+end paragraph
+
+public warehouse-path receives root as text returns text begin paragraph
+    variable base as text is area-path with root being root, area being AREA_RUNTIME
+    give combine with part1 being base, part2 being AREA_RUNTIME_WAREHOUSE
+end paragraph
+
+public audits-path receives root as text returns text begin paragraph
+    variable base as text is area-path with root being root, area being AREA_RUNTIME
+    give combine with part1 being base, part2 being AREA_RUNTIME_AUDITS
+end paragraph
+
+public logs-path receives root as text returns text begin paragraph
+    variable base as text is area-path with root being root, area being AREA_RUNTIME
+    give combine with part1 being base, part2 being AREA_RUNTIME_LOGS
+end paragraph
+
+public hoard-path receives root as text returns text begin paragraph
+    give area-path with root being root, area being AREA_HOARD
+end paragraph
+
+public void-path receives root as text returns text begin paragraph
+    give area-path with root being root, area being AREA_VOID
+end paragraph
+
+public templates-path receives root as text returns text begin paragraph
+    give area-path with root being root, area being AREA_TEMPLATES
+end paragraph
+
+public licensing-path receives root as text returns text begin paragraph
+    give area-path with root being root, area being AREA_LICENSING
+end paragraph
+
+public tool-path receives root as text returns text begin paragraph
+    variable base as text is exec-path with root being root
+    give combine with part1 being base, part2 being TOOL_EXE
+end paragraph
+
+public paths-run returns number begin paragraph
+    variable root as text is find-project-root with nothing
+    when root equals "" then
+        say "djinn: no .execute/ found in this directory or any parent"
+        say "djinn: run ./setup.sh first, or run from inside a managed project"
+        give 3
+    end when
+    say formatted "djinn paths — project root: {root}"
+    say formatted "  hoard:     {hoard-path with root being root}   (the gospel; the canon)"
+    say formatted "  djinn:     {area-path with root being root, area being AREA_DJINN}   (in-source; code in code/)"
+    say formatted "  runtime:   {area-path with root being root, area being AREA_RUNTIME}   (installed builds, versioned)"
+    say formatted "  warehouse: {warehouse-path with root being root}   (Enigma databases, dual-encrypted)"
+    say formatted "  audits:    {audits-path with root being root}"
+    say formatted "  logs:      {logs-path with root being root}"
+    say formatted "  void:      {void-path with root being root}   (trash; never canon)"
+    say formatted "  templates: {templates-path with root being root}   (generated)"
+    say formatted "  licensing: {licensing-path with root being root}   (generated)"
+    say formatted "  tool:      {tool-path with root being root}"
+    give 0
+end paragraph

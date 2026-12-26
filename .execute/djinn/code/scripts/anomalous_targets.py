@@ -1,0 +1,840 @@
+# Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+# SPDX-License-Identifier: MIT
+
+"""Anomalous targets for Djinn. All host tools run from the Cargo workspace root."""
+
+from __future__ import annotations
+
+import glob
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+
+
+def _xtask_commands() -> dict[str, str]:
+    """Map the stable project target names to the commands accepted by xtask."""
+    commands = {
+        "image": "image",
+        "run": "qemu",
+        "smoke": "smoke",
+        "normal-exclusion": "normal-exclusion",
+        "display-demo": "display-demo",
+        "supervised-renderer-demo": "supervised-renderer-demo",
+        "native-renderer-replies-smoke": "smoke-native-renderer-replies",
+        "native-renderer-residency-smoke": "smoke-native-renderer-residency",
+    }
+
+    def register(families, *actions):
+        for family in families:
+            for action in actions:
+                name = f"{family}-{action}"
+                commands[name] = name
+
+    register(
+        (
+            "fault",
+            "circle",
+            "control",
+            "rite",
+            "scheduler",
+            "supervision",
+            "shell-vessel",
+            "memory",
+            "interrupt",
+            "input-wait",
+            "display-vessel",
+            "shell",
+            "workspace-editor",
+        ),
+        "smoke",
+    )
+    register(
+        (
+            "dispatcher",
+            "source-mapping-zero",
+            "application-profile",
+            "owned-dispatcher",
+            "owned-multi-region",
+        ),
+        "image",
+        "smoke",
+    )
+    register(("desktop", "workspace"), "image", "run", "smoke")
+    register(
+        (
+            "source-mapping-write",
+            "source-mapping-execute",
+            "elf-application",
+            "elf-relaunch",
+            "native-relaunch",
+            "elf-document",
+            "native-document",
+            "native-application",
+            "ny-object",
+            "ny-vessel",
+            "owned-workspace",
+            "owned-workspace-cpu",
+        ),
+        "inspect",
+        "image",
+        "smoke",
+    )
+    register(
+        (
+            "native-durable",
+            "native-durable-failure",
+            "native-repeated",
+            "native-interactive",
+            "mixed-workspace",
+            "native-editor-workspace",
+        ),
+        "build",
+        "smoke",
+    )
+    register(
+        (
+            "supervised-renderer",
+            "semantic-surface-transport",
+            "semantic-presentation",
+        ),
+        "inspect",
+        "all-features-link",
+        "smoke",
+    )
+    register(
+        (
+            "conversation-preferences",
+            "conversation-preferences-freestanding",
+            "sidebar-preferences",
+            "sidebar-preferences-freestanding",
+            "desktop-preferences",
+            "desktop-preferences-freestanding",
+            "setup-completion",
+            "program-manifest",
+        ),
+        "proof",
+    )
+
+    # These xtask command families put the verb first for builds and boots.
+    inspected = (
+        "linux-loader-entry",
+        "linux-tls",
+        "shared-veil",
+        "veil-application",
+        "linux-application",
+        "native-runtime",
+        "native-setup",
+        "native-setup-state",
+        "native-setup-completion",
+        "native-setup-bridge",
+        "native-execution",
+        "native-manifest",
+        "native-program",
+        "native-renderer-baseline",
+        "native-renderer-persistence",
+        "native-renderer-conversation",
+        "native-renderer-sidebar",
+        "native-renderer-desktop",
+        "native-renderer-preferences",
+    )
+    register(inspected, "inspect")
+    for family in (
+        *inspected,
+        "android-linker",
+        "linux-loader-echo",
+        "linux-loader-cat",
+        "owned-source",
+        "owned-tls",
+    ):
+        commands[f"{family}-image"] = f"build-{family}"
+        commands[f"{family}-smoke"] = f"smoke-{family}"
+    return commands
+
+
+_xtasks = _xtask_commands()
+_virtualbox = {
+    "virtualbox": "image",
+    "desktop-virtualbox": "desktop-image",
+    "workspace-virtualbox": "workspace-image",
+}
+
+
+def targets() -> dict[str, str]:
+    """Return the named Djinn actions without invoking the toolchain."""
+    descriptions = {
+        "image": "Build the Threshold boot image in build/anomalous.img",
+        "run": "Build and boot the kernel in QEMU",
+        "smoke": "Verify a headless boot in QEMU",
+        "normal-exclusion": "Verify that the normal image excludes test probes",
+        "test": "Run the ABI, ELF adapter, kernel library and xtask unit tests",
+        "check": "Run the full host, freestanding, proof and Oculus checks",
+        "clean": "Clean Cargo output and top-level image and capture files in build/",
+        "threshold-stream-smoke": "Check sector streaming with the normal boot image",
+        "android-ndk-inspect": "Test the Android NDK artifact inspector",
+        "android-ndk-guest-smoke": "Exercise the Android NDK client in the guest",
+        "native-renderer-comparison-smoke": "Compare native renderer reader and replay receipts",
+        "virtualbox": "Build the normal image and launch VirtualBox",
+        "desktop-virtualbox": "Build the desktop image and launch VirtualBox",
+        "workspace-virtualbox": "Build the workspace image and launch VirtualBox",
+        "archon-smoke": "Run the external Matrix submodule smoke suite",
+        "archon-check": "Run the external Matrix submodule checks",
+    }
+    actions = {
+        "all-features-link": "Link the {} with every kernel feature",
+        "inspect": "Inspect the {} artifacts",
+        "image": "Build the {} image",
+        "build": "Build the {} fixture",
+        "run": "Launch the {} in QEMU",
+        "smoke": "Run the {} smoke test",
+        "demo": "Launch the {} demo",
+        "proof": "Run the {} proof",
+    }
+    for name in _xtasks:
+        for action, description in actions.items():
+            if name.endswith("-" + action):
+                subject = name.removesuffix("-" + action).replace("-", " ")
+                descriptions[name] = description.format(subject)
+                break
+    return descriptions
+
+
+class _workspace:
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+
+    def command(self, *argv: str, env=None, private=False):
+        # Keep the shell out of argument handling, including paths with spaces.
+        print("+", shlex.join(argv), flush=True)
+        options = {}
+        if env:
+            options["env"] = {**os.environ, **env}
+        if private:
+            options["umask"] = 0o077
+        subprocess.run(argv, cwd=self.root, check=True, **options)
+
+    def cargo(self, action, *args, env=None):
+        self.command("cargo", action, "--locked", *args, env=env)
+
+    def xtask(self, command, *args):
+        self.cargo("run", "--package", "xtask", "--", command, *args)
+
+    def tests(self, package, *features, library=False):
+        base = ("--package", package)
+        if library:
+            base += ("--lib",)
+        for feature in features or (None,):
+            self.cargo("test", *base, *_features(feature))
+
+    def clippy(self, *args, env=None):
+        self.cargo("clippy", *args, "--", "-D", "warnings", env=env)
+
+    def lint_host(self, package, *features):
+        for feature in features or (None,):
+            self.clippy("--package", package, "--all-targets", *_features(feature))
+
+    def lint_guest(self, package, *features, env=None):
+        for feature in features or (None,):
+            self.clippy("--package", package, "--target", _bare, *_features(feature), env=env)
+
+
+def _features(feature):
+    if feature is None:
+        return ()
+    if feature == "all":
+        return ("--all-features",)
+    return ("--features", feature)
+
+
+_bare = "x86_64-unknown-none"
+_renderer_features = (
+    "native_renderer_desktop",
+    "native_renderer_sidebar",
+    "native_renderer_conversation",
+    "native_renderer_persistence",
+    "native_renderer_baseline",
+)
+_editor_features = ("native_editor_bridge", "native_editor_remote")
+
+# Preserve fixture order. The image inspections create inputs for later checks,
+# notably build/elf-application/deployment.elf for the freestanding ELF loader.
+_program_proofs = (
+    "execution",
+    "flow",
+    "scalar_flow",
+    "conformance",
+    "text",
+    "array",
+    "callable",
+    "record",
+    "global",
+    "enum",
+    "source_debug",
+    "typed_scalars",
+    "nested_records",
+    "hygienic_locals",
+    "indexed_storage",
+    "boolean_control",
+    "cross_book",
+    "cross_language",
+    "class_twins",
+    "disjoint_classes",
+    "choice_records",
+    "binary_v5",
+    "binary_v3",
+    "binary_v3_execution",
+    "binary_v3_integer_text",
+    "binary_v3_text_bytes",
+    "binary_v3_immutable_arrays",
+    "binary_v3_text_array_append",
+    "binary_v3_typed_record_fields",
+    "binary_v3_byte_substring",
+    "binary_v3_event_option",
+    "binary_v3_text_from_byte",
+    "binary_v3_sse_process_line",
+    "binary_v3_sse_feed",
+    "binary_v3_sse_batch_helpers",
+    "binary_v3_accept_stream_conditions",
+    "binary_v3_chat_event_arrays",
+    "binary_v3_chat_packet_results",
+    "binary_v3_nildata_request",
+    "binary_v3_chat_json_decoder",
+    "binary_v3_genuine_json_sse",
+    "binary_v3_monotonic_clock",
+    "typed_faults",
+    "owned_memory",
+    "parallel_time",
+    "fault_ownership",
+    "context_interop",
+    "bundled_contracts",
+    "bundled_stdlib_map",
+    "bundled_byte_access",
+    "bundled_extensions",
+    "bundled_guide_constructs",
+    "telemetry_relay",
+    "bundled_file_time",
+    "bundled_entropy",
+)
+_checked_xtasks = (
+    "supervised-renderer-inspect",
+    "supervised-renderer-all-features-link",
+    "semantic-surface-transport-inspect",
+    "semantic-surface-transport-all-features-link",
+    "semantic-presentation-inspect",
+    "semantic-presentation-all-features-link",
+    "normal-exclusion",
+    "workspace-image",
+    "owned-workspace-cpu-inspect",
+    "dispatcher-image",
+    "owned-dispatcher-image",
+    "application-profile-image",
+    "mixed-workspace-build",
+    "native-editor-workspace-build",
+    "native-application-image",
+    "build-native-runtime",
+    "native-durable-failure-build",
+    "native-repeated-build",
+    "native-interactive-build",
+    "build-native-document",
+    "build-elf-document",
+    "build-native-relaunch",
+    "build-elf-relaunch",
+    "elf-application-image",
+    "build-linux-application",
+    "build-shared-veil",
+    "build-linux-tls",
+    "build-linux-loader-entry",
+    "build-linux-loader-echo",
+    "build-linux-loader-cat",
+    "source-mapping-execute-image",
+    "source-mapping-write-image",
+    "source-mapping-zero-image",
+    "build-veil-application",
+)
+
+# A comma joins features in one build. Separate entries exercise independent
+# configurations, including the cases in which multiple fixtures compete.
+_loader_features = (
+    "linux_tls_test",
+    "linux_loader_entry_test",
+    "linux_loader_echo_test",
+    "linux_loader_cat_test",
+    "android_linker_test",
+    "linux_loader_entry_test,workspace_dev",
+    "linux_loader_entry_test,linux_tls_test,shared_veil_test",
+    "linux_loader_entry_test,application_profile_test",
+    "linux_loader_entry_test,native_editor_workspace_test",
+    "source_mapping_execute_test",
+    "source_mapping_write_test",
+    "source_mapping_zero_test",
+    "source_mapping_execute_test,workspace_dev,linux_tls_test,"
+    "shared_veil_test,application_profile_test,native_editor_workspace_test",
+    "source_mapping_execute_test,fault_test",
+    "linux_tls_test,workspace_dev",
+    "linux_tls_test,shared_veil_test",
+    "linux_tls_test,application_profile_test",
+    "linux_tls_test,native_editor_workspace_test",
+)
+_owned_features = (
+    "owned_source_test",
+    "owned_source_test,workspace_dev",
+    "owned_source_test,application_profile_test",
+    "owned_tls_test",
+    "owned_tls_test,workspace_dev",
+    "owned_tls_test,application_profile_test",
+    "owned_tls_test,owned_source_test",
+)
+_kernel_tests = (
+    "circle_test",
+    "control_test",
+    "rite_test",
+    "scheduler_test",
+    "dispatcher_test",
+    "native_application_test",
+    "native_runtime_test",
+    "native_durable_test",
+    "native_durable_failure_test",
+    "native_repeated_editor_test",
+    "native_interactive_editor_test",
+    "native_document_test",
+    "elf_document_test",
+    "native_relaunch_test",
+    "elf_relaunch_test",
+    "elf_application_test",
+    "linux_application_test",
+    *_loader_features,
+    "shared_veil_test",
+    "veil_application_test",
+    "ny_object_test",
+    "application_profile_test",
+    "mixed_workspace_test",
+    "native_editor_workspace_test",
+    "owned_dispatcher_test",
+    "owned_multi_region_test",
+    *_owned_features,
+    "supervision_test",
+    "shell_vessel_test",
+    "memory_test",
+    "interrupt_test",
+    "input_wait_test",
+    "display_vessel_test",
+    "supervised_renderer_test",
+    "semantic_surface_transport_test",
+    "semantic_surface_presentation_test",
+    "desktop_dev",
+    "workspace_dev",
+    "owned_workspace_test",
+    "owned_workspace_cpu_test",
+)
+_kernel_lints = (
+    "desktop_dev",
+    "workspace_dev",
+    "owned_workspace_test",
+    "owned_workspace_cpu_test",
+    "owned_workspace_cpu_test,owned_dispatcher_test",
+    "owned_workspace_test,owned_dispatcher_test",
+    "dispatcher_test",
+    "dispatcher_test,workspace_dev",
+    "native_application_test",
+    "native_application_test,workspace_dev",
+    "native_runtime_test",
+    "native_runtime_test,workspace_dev",
+    "native_program_test",
+    "native_program_test,workspace_dev",
+    "native_durable_test",
+    "native_durable_failure_test",
+    "native_repeated_editor_test",
+    "native_durable_failure_test,native_repeated_editor_test",
+    "native_repeated_editor_test,native_relaunch_test",
+    "native_durable_failure_test,workspace_dev",
+    "native_durable_failure_test,native_relaunch_test",
+    "native_durable_failure_test,elf_application_test",
+    "native_durable_test,workspace_dev",
+    "native_durable_test,native_relaunch_test",
+    "native_durable_test,elf_application_test",
+    "native_document_test",
+    "native_document_test,workspace_dev",
+    "elf_document_test",
+    "elf_document_test,workspace_dev",
+    "native_relaunch_test",
+    "native_relaunch_test,workspace_dev",
+    "elf_relaunch_test",
+    "elf_relaunch_test,workspace_dev",
+    "elf_application_test",
+    "elf_application_test,workspace_dev",
+    "linux_application_test",
+    "linux_application_test,workspace_dev",
+    *_loader_features,
+    "shared_veil_test",
+    "shared_veil_test,workspace_dev",
+    "veil_application_test",
+    "veil_application_test,workspace_dev",
+    "ny_object_test",
+    "ny_object_test,workspace_dev",
+    "application_profile_test",
+    "mixed_workspace_test",
+    "native_editor_workspace_test",
+    "mixed_workspace_test,ny_object_test",
+    "application_profile_test,workspace_dev",
+    "owned_dispatcher_test",
+    "owned_multi_region_test",
+    "owned_multi_region_test,workspace_dev",
+    "owned_multi_region_test,application_profile_test",
+    *_owned_features,
+    "owned_dispatcher_test,workspace_dev",
+)
+
+
+def _quick_tests(work: _workspace):
+    work.tests("anomalous-abi")
+    work.tests("anomalous-elf-adapter")
+    # The kernel opts out of implicit testing. --lib explicitly enables its tests.
+    work.tests("kernel", library=True)
+    work.tests("xtask")
+
+
+def _host_tests(work: _workspace):
+    work.command("cargo", "fmt", "--all", "--", "--check")
+    work.command("python3", "scripts/native-interactive-proof-test.py")
+    work.command("python3", "scripts/native-editor-workspace-proof-test.py")
+    work.command(
+        "python3",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tools",
+        "-p",
+        "test_verify_linux_process.py",
+    )
+    work.tests("anomalous-abi")
+    work.tests("anomalous-editor-contract", None, "remote_editor")
+    work.tests("anomalous-native-runtime", None, *_renderer_features)
+    work.tests("anomalous-program-manifest", "all")
+    work.tests(
+        "anomalous-program-executor",
+        None,
+        "native_renderer_persistence",
+        "native_renderer_baseline",
+    )
+    work.tests("anomalous-program-flow", None, "host_conformance")
+    work.tests("anomalous-program-executor", "host_conformance")
+    for proof in _program_proofs:
+        work.command("python3", f"scripts/program_{proof}_proof.py", "--self-test")
+    work.tests("anomalous-document-protocol", None, "remote_workspace")
+    work.tests("anomalous-elf-adapter", None, "linux_image", "android_image")
+    work.tests(
+        "anomalous-veil-protocol",
+        None,
+        "linux-policy",
+        "linux-tls-policy",
+        "linux-loader-policy",
+        "read-only-files",
+        "source-read",
+        "linux-loader-policy,read-only-files,source-mapping",
+    )
+    work.tests("anomalous-desktop-renderer", None, "scene_conformance", "transport")
+    for package in ("scene", "service", "recovery", "theme"):
+        work.tests(f"anomalous-desktop-{package}")
+    work.cargo(
+        "run",
+        "--package",
+        "anomalous-desktop-theme",
+        "--example",
+        "export_assets",
+        "--target",
+        "x86_64-unknown-linux-gnu",
+        "--",
+        "--check",
+    )
+    work.tests("anomalous-desktop-workspace", None, *_editor_features)
+    work.tests("anomalous-window-surface")
+    work.tests("anomalous-desktop-compositor", None, *_editor_features)
+    work.cargo(
+        "check",
+        "--package",
+        "anomalous-desktop-workspace",
+        "--package",
+        "anomalous-desktop-compositor",
+        "--features",
+        "anomalous-desktop-workspace/native_editor_bridge",
+    )
+    work.tests("anomalous-workspace-service", None, "native_remote", library=True)
+    (work.root / "target").mkdir(exist_ok=True)
+    work.command(
+        "rustc",
+        "--edition",
+        "2024",
+        "--test",
+        "-D",
+        "warnings",
+        "vessels/anomalous-workspace-service/src/mailbox_copy.rs",
+        "-o",
+        "target/workspace-mailbox-copy-tests",
+    )
+    work.command("target/workspace-mailbox-copy-tests")
+    work.tests("anomalous-desktop-transport", None, "service_adapter")
+    work.tests("anomalous-session")
+    work.tests("anomalous-session-router")
+    work.tests("kernel", None, *_kernel_tests, library=True)
+    work.cargo(
+        "test",
+        "--package",
+        "kernel",
+        "--lib",
+        "--features",
+        "native_setup_state_test",
+        "program_setup_state::tests",
+    )
+    work.tests(
+        "kernel", *(f"{feature}_test" for feature in _renderer_features), "all", library=True
+    )
+    work.tests("xtask")
+
+
+def _lint(work: _workspace):
+    work.lint_host("anomalous-abi")
+    work.lint_host("anomalous-editor-contract", None, "remote_editor")
+    work.lint_guest("anomalous-editor-contract", "remote_editor")
+    work.lint_host("anomalous-native-runtime")
+    for feature in _renderer_features:
+        work.clippy("--package", "anomalous-native-runtime", "--features", feature, "--all-targets")
+    work.lint_host("anomalous-program-manifest", "all")
+    work.lint_host("anomalous-program-flow", None, "host_conformance")
+    work.lint_guest("anomalous-program-flow")
+    work.lint_host("anomalous-program-executor", None, "host_conformance")
+    work.lint_guest("anomalous-program-executor", None, "native_setup_completion")
+    work.lint_guest("anomalous-program-manifest")
+    work.lint_host("anomalous-document-protocol", None, "remote_workspace")
+    for feature in (None, "linux_image", "android_image"):
+        work.lint_host("anomalous-elf-adapter", feature)
+        work.lint_guest("anomalous-elf-adapter", feature)
+
+    deployment = work.root / "build/elf-application/deployment.elf"
+    work.lint_guest("anomalous-elf-loader", env={"ANOMALOUS_ELF_DEPLOYMENT": str(deployment)})
+    for package in (
+        "native-client",
+        "native-runtime-client",
+        "native-program-client",
+        "native-manifest-loader",
+    ):
+        work.lint_guest(f"anomalous-{package}")
+    for feature in (
+        "native_execution",
+        "native_setup",
+        "native_setup_state",
+        "native_setup_completion",
+        "native_setup_bridge",
+    ):
+        work.lint_guest("anomalous-native-manifest-loader", feature)
+        work.lint_guest("kernel", f"{feature}_test")
+    work.lint_guest(
+        "anomalous-native-manifest-loader", "native_renderer_preferences", *_renderer_features
+    )
+    for area, probe in (
+        ("desktop", "probe"),
+        ("sidebar", "sidebar-probe"),
+        ("conversation", "conversation-probe"),
+    ):
+        work.lint_guest("anomalous-program-flow", f"native_{area}_preferences")
+        work.lint_guest("anomalous-program-executor", f"native_{area}_preferences")
+        if area == "conversation":
+            work.lint_guest(
+                "anomalous-program-executor",
+                "native_renderer_persistence",
+                "native_renderer_baseline",
+            )
+        work.lint_guest("desktop-preferences-probe", probe)
+    work.lint_guest("desktop-preferences-probe", "conversation-shared-probe")
+    work.lint_guest(
+        "kernel",
+        "native_renderer_preferences_test",
+        *(f"{feature}_test" for feature in _renderer_features),
+    )
+    work.lint_guest("anomalous-native-document-client")
+    work.lint_guest("anomalous-native-relaunch-client")
+    work.lint_guest(
+        "anomalous-native-durable-client",
+        None,
+        "failure_proof",
+        "repeated_proof",
+        "interactive_proof",
+        "remote_workspace_proof",
+    )
+    build_std = ("-Zbuild-std=core,compiler_builtins", "-Zbuild-std-features=compiler-builtins-mem")
+    work.clippy(
+        *build_std,
+        "--package",
+        "kernel",
+        "--features",
+        "native_interactive_editor_test",
+        "--target",
+        _bare,
+    )
+    work.lint_guest("anomalous-native-durable-client", "all")
+    work.lint_guest("anomalous-linux-client")
+    work.lint_guest(
+        "anomalous-linux-veil",
+        None,
+        "tls",
+        "loader-entry",
+        "loader-echo",
+        "loader-cat",
+        "android-linker",
+    )
+    work.lint_guest("anomalous-linux-client", "tls")
+    work.lint_host("anomalous-veil-protocol", "all")
+    work.lint_guest(
+        "anomalous-veil-protocol",
+        "linux-policy",
+        "linux-tls-policy",
+        "read-only-files",
+        "source-read",
+    )
+    work.lint_host("anomalous-desktop-theme")
+    work.lint_guest("anomalous-desktop-theme")
+    for package in (
+        "anomalous-desktop-workspace",
+        "anomalous-window-surface",
+        "anomalous-desktop-compositor",
+    ):
+        work.lint_host(package)
+        if package == "anomalous-window-surface":
+            work.lint_guest(package)
+            continue
+        for feature in _editor_features:
+            work.lint_host(package, feature)
+            work.lint_guest(package, feature)
+    work.clippy("--package", "anomalous-workspace-service", "--lib")
+    work.clippy("--package", "anomalous-workspace-service", "--lib", "--features", "native_remote")
+    work.lint_guest("anomalous-desktop-workspace")
+    work.lint_guest("anomalous-desktop-compositor")
+    for feature in (None, "owned_cpu_probe", "native_remote"):
+        work.clippy(
+            "-Zjson-target-spec",
+            *build_std,
+            "--release",
+            "--package",
+            "anomalous-workspace-service",
+            "--target",
+            "targets/x86_64-anomalous-workspace.json",
+            "--no-default-features",
+            *_features(feature),
+        )
+    work.lint_host("anomalous-desktop-renderer", "all")
+    work.lint_host("anomalous-desktop-scene")
+    work.lint_host("anomalous-desktop-service")
+    work.lint_host("anomalous-desktop-recovery")
+    work.lint_guest("anomalous-desktop-recovery")
+    work.lint_host("anomalous-desktop-transport", "all")
+    work.lint_host("anomalous-session")
+    work.lint_host("anomalous-session-router")
+    work.clippy(*build_std, "--package", "kernel", "--all-features", "--target", _bare)
+    for vessel in (
+        "semantic-surface-source",
+        "semantic-surface-consumer",
+        "semantic-surface-renderer",
+        "supervised-renderer",
+    ):
+        spec = "renderer" if vessel == "supervised-renderer" else "semantic-surface"
+        work.clippy(
+            "-Zjson-target-spec",
+            *build_std,
+            "--release",
+            "--package",
+            f"anomalous-{vessel}",
+            "--target",
+            f"targets/x86_64-anomalous-{spec}.json",
+            "--no-default-features",
+        )
+    work.lint_host("xtask")
+    work.lint_guest("kernel", *_kernel_lints)
+
+
+def _check(work: _workspace) -> int:
+    _host_tests(work)
+    for command in _checked_xtasks:
+        work.xtask(command)
+    _lint(work)
+    work.command("bash", "-n", "scripts/run-virtualbox.sh")
+    for pattern in ("test_antimatter*.py", "test_virtualbox_proof.py"):
+        work.command("python3", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", pattern)
+    import anomalous_components
+
+    return anomalous_components.run(work.root, "oculus-all-smoke", [])
+
+
+def _compare_renderer(work: _workspace):
+    work.xtask(_xtasks["native-renderer-baseline-image"])
+    with tempfile.TemporaryDirectory(prefix="anomalous-renderer-") as directory:
+        for mode in ("reader", "replay"):
+            receipt = str(Path(directory) / f"{mode}.json")
+            flags = ("--replay",) if mode == "replay" else ()
+            work.command(
+                "python3",
+                "-B",
+                "scripts/preview_native_antimatter.py",
+                "--self-test",
+                *flags,
+                "--receipt",
+                receipt,
+                private=True,
+            )
+            work.command(
+                "python3", "-B", "scripts/compare_antimatter_receipts.py", receipt, private=True
+            )
+
+
+def _clean(work: _workspace):
+    work.cargo("clean")
+    output = work.root / "build"
+    if output.is_symlink():
+        raise OSError(f"Refusing to clean a linked build directory: {output}")
+    for extension in ("bin", "debug", "elf", "img", "log", "o", "png", "ppm"):
+        for filename in glob.glob(f"*.{extension}", root_dir=output):
+            (output / filename).unlink(missing_ok=True)
+
+
+def run(root: Path, name: str, args: list[str]) -> int:
+    """Execute one named action, stopping on the first unsuccessful command."""
+    work = _workspace(root)
+    try:
+        if name in _xtasks:
+            work.xtask(_xtasks[name], *args)
+        elif name not in targets():
+            print(f"Unknown Anomalous target: {name}", file=sys.stderr)
+            return 2
+        elif args:
+            print(f"{name} takes no arguments", file=sys.stderr)
+            return 2
+        elif name == "test":
+            _quick_tests(work)
+        elif name == "check":
+            return _check(work)
+        elif name == "clean":
+            _clean(work)
+        elif name == "threshold-stream-smoke":
+            work.xtask("image")
+            work.command("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img")
+        elif name == "android-ndk-inspect":
+            work.command("python3", "-B", "tools/android-ndk/test_inspect.py")
+        elif name == "android-ndk-guest-smoke":
+            work.command("tools/android-ndk/guest-smoke.sh")
+        elif name == "native-renderer-comparison-smoke":
+            _compare_renderer(work)
+        elif name in _virtualbox:
+            work.xtask(_virtualbox[name])
+            env = None if name == "virtualbox" else {"ANOMALOUS_VM_MODE": name.split("-")[0]}
+            work.command("./scripts/run-virtualbox.sh", env=env)
+        elif name in ("archon-check", "archon-smoke"):
+            # This external project owns its build system and pinned revision.
+            work.command("make", "-C", "grimoire/matrix", name.removeprefix("archon-"))
+    except subprocess.CalledProcessError as error:
+        return error.returncode
+    except OSError as error:
+        print(f"{name}: {error}", file=sys.stderr)
+        return 1
+    return 0
