@@ -130,6 +130,40 @@ fn run_search()
     require(current_book(s).ui.menu.visible and s.panel == "", "preserve Reactor search")
 end fn
 
+fn packages_and_profiles()
+    let s = new_screen()
+    palette(s, "new workspace profile")
+    require(s.tools.rows.len() == 1 and s.tools.rows[0].id == "create.lambda.workspace",
+        "target the application even when a different desk owns focus")
+    screen_key(s, 13, false)
+    require(s.panel == "rename" and s.books.len() == 3 and s.strip.tabs[2].package_id == "lambda.workspace"
+        and s.strip.tabs[2].personal, "profile has a local package identity")
+    type_keys(s, "orbital maps")
+    screen_key(s, 13, false)
+    let book = current_book(s)
+    require(s.strip.tabs[2].title == "orbital maps" and card_count(book.desk.page) == 0, "named empty workbench")
+    palette(s, "place time layout")
+    press(s, "run.preset.lambda.time")
+    require(card_count(book.desk.page) == 2 and instrument(book.desk, book.names, 0) == desk_clock
+        and instrument(book.desk, book.names, 1) == desk_calendar, "the shipped pair enters one personal desk")
+    screen_chord(s, 122, 2)
+    require(card_count(book.desk.page) == 0 and s.strip.tabs[2].title == "orbital maps", "undo a layout as one edit")
+    palette(s, "place monitor layout")
+    require(s.tools.rows.len() == 0, "an absent package contributes no runnable layout")
+    install_packages(s, true, true, true)
+    browser(s, "place monitor layout")
+    screen_key(s, 13, false)
+    screen_chord(s, 109, 2)
+    screen_key(s, 27, false)
+    screen_chord(s, 109, 2)
+    require(card_count(book.desk.page) == 2 and not metrics_allowed(s.metrics), "a preset shortcut carries no grant")
+    perform_command(s, "create.org.anomalous.signal")
+    require(s.books.len() == 4 and s.panel == "rename", "single-piece package can own a profile")
+    screen_key(s, 27, false)
+    palette(s, "new time profile")
+    require(s.tools.rows.len() == 0, "respect desk capacity")
+end fn
+
 fn settings_pages()
     let s = new_screen()
     screen_key(s, 115, false)
@@ -263,6 +297,7 @@ end fn
 
 fn main() -> i32
     run_search()
+    packages_and_profiles()
     settings_pages()
     remapping()
     authority()

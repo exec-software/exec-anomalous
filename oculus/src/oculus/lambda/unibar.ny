@@ -91,7 +91,7 @@ end fn
 
 # The provider enlarges text with the smaller viewport ratio. Vector keys
 # keep their pixel widths, but the label slots must grow with the type.
-fn type_scale(width: i32, height: i32) -> i32
+pub fn type_scale(width: i32, height: i32) -> i32
     let mut factor = width * 1000 / 1280
     if height * 1000 / 800 < factor then factor = height * 1000 / 800 end if
     if factor < 1000 then return 1000 end if
