@@ -27,16 +27,15 @@ on their behalf* cannot give either one a meaningful answer. Here, authority
 carries who is asking and whether anybody is attending, and the kernel checks
 it at every link of a transaction rather than once at the door.
 
-**A program is a shape, not an executable.** A program on Anomalous extends
-what the system can say. The question worth asking of one is not what happens
-when you launch it, but what becomes possible once it is installed. Programs
-expose functionality that other things — other programs, workflows, people,
-agents — compose, rather than owning a window and defending a file format.
+**Programs and data are shapes.** The [Lambda desktop design](specs/system/lambda-desktop.md)
+gives people and agents a common way to inspect and compose application
+modules on tabbed desks. One Uniscreen hosts them all. The UNIBAR follows
+the active application and opens system tools as inlays.
 
-**Data is a shape, not a pile of files.** There are no directories and no
-paths. Every resource is a tagged object, and browsing *is* searching. Filing
-forces one answer to a question that usually has several, and the answer is
-wrong for every use except the one you had in mind while filing.
+**Files live at one root.** The [native file model](specs/system/filesystem.md)
+specifies tags and stable identities. Files have no extensions. The planned
+file manager can hide items, sort them and display nested virtual folders. Several
+folders can show the same object without duplicating it.
 
 ## What is actually proven
 

@@ -1,6 +1,8 @@
 # Oculus
 
-Oculus is the pre-alpha Matrix windowing and composition layer for Anomalous.
+Oculus is the pre-alpha Matrix composition layer for the
+[Uniscreen](../specs/system/lambda-desktop.md), the single root desktop
+surface in Anomalous.
 It resolves the lattice into output pixels, routes input in paint order and
 plans bounded redraws. A Ny adapter connects it to Lambda. The Linux host
 can exercise the desktop model or open the full server-backed application.

@@ -6,6 +6,9 @@
 - Scope: Host-only packaging, derivation and admission of a bounded NIL text profile.
 - Qualification: All 25 final jobs passed; no native loader or interpreter execution is claimed.
 
+[ADR 0184](0184-one-root-and-tagged-files.md) governs native naming.
+The experimental envelope name below labels a host artifact. The native object has no extension.
+
 ## Context
 
 [ADR 0093](0093-carry-a-semantic-manifest-in-the-program-image.md) requires an

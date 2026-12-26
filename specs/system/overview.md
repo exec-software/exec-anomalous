@@ -470,10 +470,14 @@ authentication and biometric integration are not implemented.
 
 Accepted [ADR 0062](../../docs/adr/0062-design-native-object-filesystem.md) selects a
 userspace filesystem with stable object identity, immutable content versions,
-explicit views and separately granted live authority. Names and paths are
-namespace bindings, not file identity. Native components, path length and depth
-have no fixed global ceiling; streamed names and scoped traversal retain finite
-work and memory accounting.
+explicit views and separately granted live authority.
+[ADR 0184](../../docs/adr/0184-one-root-and-tagged-files.md) places all native
+files in one flat root without directories or file extensions. Admission
+validates each object's declared form, its canon. A virtual folder selects
+files by tag and presents them in the chosen sort order. Hiding a file
+changes its visibility without changing access. Mutations target scoped
+object identities and expected versions. Repository paths and foreign
+filesystem paths belong to their respective tools and adapters.
 
 The [filesystem architecture](filesystem.md) defines copy-on-write project
 transactions, structural and checksum validation, snapshots, verified mirror
@@ -524,6 +528,10 @@ foundation, while executable loading, syscall/runtime behavior, and each
 foreign display protocol remain separate compatibility work.
 
 ## Human interface
+
+The [Lambda desktop](lambda-desktop.md) defines one Uniscreen, tabbed
+desks, the contextual UNIBAR, a configurable drawer and system inlays.
+The bootstrap experiments below describe their own bounded fixtures.
 
 The shell renders semantic objects and rites. Neumorphic depth is conveyed
 through design tokens and components, while contrast, focus, labels, shape, and
