@@ -16,9 +16,8 @@
 !!! the lattice, stages something, and resolves again demanding the same
 !!! rectangles.
 !!!
-!!! The three modes are Lambda's, with one renamed. `single` is a reserved word
-!!! in Matrix, so it is `Solo` here -- the second such divergence, after the
-!!! `field` cell becoming `Free`, and recorded for the same reason.
+!!! Lambda's `single` is `Solo` here because the word is reserved in Matrix.
+!!! `Paired` is the existing name for Lambda's split mode at any list length.
 
 book oculus.lattice.stage
 
@@ -32,29 +31,18 @@ read everything from oculus.lattice.fraction
 public stage-mode begin choice
     !!! One molecule and the whole surface. Lambda calls this `single`.
     when Solo
-    !!! An equal column each: the arrangement for two things being compared or
-    !!! watched together.
+    !!! Lambda's split mode. Each staged molecule gets an equal column.
     when Paired
-    !!! The first takes the surface and the second is inset in a corner: the
-    !!! arrangement for one thing being done and another kept an eye on.
+    !!! The first takes the surface. Insets stack up from the lower right.
     when Picture
 end choice
 
-!!! How much of each axis the inset takes under Picture.
-!!!
-!!! A quarter of the width and height, so a sixteenth of the area. Large enough
-!!! to watch and small enough not to be in the way, and a constant rather than
-!!! a setting until somebody asks for one.
-public constant inset-share as override long is 2500
-
-!!! The gap between the inset and the edges it sits against, in basis points.
+!!! Lambda core/stage.ts defines inset size and margin as surface fractions.
+public constant inset-share as override long is 2600
 public constant inset-margin as override long is 200
 
-!!! What is on the surface, and how.
-!!!
-!!! `leading` and `trailing` rather than an array, because every mode uses one
-!!! or two and naming them says which is principal under Picture. `no-cell`
-!!! means nothing is there.
+!!! The two-molecule stage used by the Oculus input path. A host with a longer
+!!! list uses stage-area directly for each position in its ordered list.
 public stage begin record
     field active as boolean
     field mode as stage-mode
@@ -146,76 +134,98 @@ public empty-view returns staged-view begin paragraph
     give build staged-view with leading being nothing-shown, trailing being nothing-shown
 end paragraph
 
-!!! Where the staged things go on this output.
-!!!
-!!! Paired splits the width and gives the second the remainder, for the same
-!!! reason a split does: the two must tile the surface exactly, and rounding
-!!! each half independently leaves a column of pixels between them showing
-!!! whatever was there before.
+solo-area receives output-area as rectangle, position as override long returns rectangle begin paragraph
+    !!! A transition to Solo can leave several cards on the list.
+    when position equals 0 then
+        give output-area
+    end when
+    give empty-rectangle with nothing
+end paragraph
+
+split-area receives output-area as rectangle, total as override long, position as override long returns rectangle begin paragraph
+    !!! Convert the two boundaries directly. Rounding 1/3 to basis
+    !!! points first would move an exact third on a 300-pixel output.
+    value left is output-area.width times position over total
+    value right is output-area.width times (position plus 1) over total
+    when right is at most left then
+        give empty-rectangle with nothing
+    end when
+    give rectangle-at with
+        left being output-area.origin.x plus left,
+        top being output-area.origin.y,
+        width being right minus left,
+        height being output-area.height
+end paragraph
+
+picture-area receives output-area as rectangle, position as override long returns rectangle begin paragraph
+    when position equals 0 then
+        give output-area
+    end when
+    value step-size is inset-share plus inset-margin
+    !!! Reject fully hidden positions before multiplying. The last
+    !!! visible inset can straddle the top edge of the output.
+    value last-visible is (whole-fraction plus inset-share minus 1) over step-size
+    when position is greater than last-visible then
+        give empty-rectangle with nothing
+    end when
+    value top-share is whole-fraction minus position times step-size
+    value left is fraction-of-extent with share being whole-fraction minus step-size, extent being output-area.width
+    value right is fraction-of-extent with share being whole-fraction minus inset-margin, extent being output-area.width
+    value top is fraction-of-extent with share being top-share, extent being output-area.height
+    value bottom is fraction-of-extent with share being top-share plus inset-share, extent being output-area.height
+    when right is at most left or bottom is at most top then
+        give empty-rectangle with nothing
+    end when
+    give rectangle-at with
+        left being output-area.origin.x plus left,
+        top being output-area.origin.y plus top,
+        width being right minus left,
+        height being bottom minus top
+end paragraph
+
+!!! Resolve a zero-based position in Lambda's stage. Offscreen, absent and
+!!! hidden positions share the compositor's canonical empty rectangle.
+public stage-area receives output-area as rectangle, way as stage-mode, total as override long, position as override long returns rectangle begin paragraph
+    when position is less than 0 or position is at least total then
+        give empty-rectangle with nothing
+    end when
+    when rectangle-is-empty with area being output-area then
+        give empty-rectangle with nothing
+    end when
+    when total equals 1 then
+        give output-area
+    end when
+
+    consider way
+        when stage-mode.Paired then
+            give split-area with output-area being output-area, total being total, position being position
+        when stage-mode.Picture then
+            give picture-area with output-area being output-area, position being position
+        otherwise
+            give solo-area with output-area being output-area, position being position
+    end consider
+end paragraph
+
+placement-for receives molecule as override long, area as rectangle returns staged-placement begin paragraph
+    when rectangle-is-empty with area being area then
+        give build staged-placement with molecule being no-cell, area being area, shown being false
+    end when
+    give build staged-placement with molecule being molecule, area being area, shown being true
+end paragraph
+
 public resolve-stage receives staged as stage, output-area as rectangle returns staged-view begin paragraph
     when not staged.active then
         give empty-view with nothing
     end when
-
-    value principal is build staged-placement with
-        molecule being staged.leading,
-        area being output-area,
-        shown being true
-    value nothing-shown is build staged-placement with
-        molecule being no-cell,
-        area being (empty-rectangle with nothing),
-        shown being false
-
-    when staged.trailing equals no-cell then
-        give build staged-view with leading being principal, trailing being nothing-shown
+    variable total as override long is 1
+    when staged.trailing does not equal no-cell then
+        set total to 2
     end when
-
-    consider staged.mode
-        when stage-mode.Paired then
-            value half is fraction-of-extent with share being 5000, extent being output-area.width
-            value rest is remaining-extent with extent being output-area.width, taken being half
-            value first-half is build staged-placement with
-                molecule being staged.leading,
-                area being (rectangle-at with
-                    left being output-area.origin.x,
-                    top being output-area.origin.y,
-                    width being half,
-                    height being output-area.height),
-                shown being true
-            value second-half is build staged-placement with
-                molecule being staged.trailing,
-                area being (rectangle-at with
-                    left being output-area.origin.x plus half,
-                    top being output-area.origin.y,
-                    width being rest,
-                    height being output-area.height),
-                shown being true
-            give build staged-view with leading being first-half, trailing being second-half
-        when stage-mode.Picture then
-            value inset-width is fraction-of-extent with share being inset-share, extent being output-area.width
-            value inset-height is fraction-of-extent with share being inset-share, extent being output-area.height
-            value margin-x is fraction-of-extent with share being inset-margin, extent being output-area.width
-            value margin-y is fraction-of-extent with share being inset-margin, extent being output-area.height
-            !!! Lower right, inset by the margin. Chosen rather than configured
-            !!! because a corner nobody picked is better than a setting nobody
-            !!! has asked for, and this is the corner furthest from where a
-            !!! menu bar and a pointer usually are.
-            value corner-area is rectangle-at with
-                left being output-area.origin.x plus output-area.width minus inset-width minus margin-x,
-                top being output-area.origin.y plus output-area.height minus inset-height minus margin-y,
-                width being inset-width,
-                height being inset-height
-            value watched is build staged-placement with
-                molecule being staged.trailing,
-                area being corner-area,
-                shown being true
-            give build staged-view with leading being principal, trailing being watched
-        otherwise
-            !!! Solo with a trailing molecule: the second is simply not shown.
-            !!! Staging two things and asking for one surface is a request that
-            !!! has an obvious reading, so it is read rather than refused.
-            give build staged-view with leading being principal, trailing being nothing-shown
-    end consider
+    value first-area is stage-area with output-area being output-area, way being staged.mode, total being total, position being 0
+    value second-area is stage-area with output-area being output-area, way being staged.mode, total being total, position being 1
+    give build staged-view with
+        leading being (placement-for with molecule being staged.leading, area being first-area),
+        trailing being (placement-for with molecule being staged.trailing, area being second-area)
 end paragraph
 
 !!! Leave the stage.
