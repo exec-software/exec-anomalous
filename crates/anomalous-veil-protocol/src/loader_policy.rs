@@ -73,7 +73,7 @@ pub fn echo_break_query(
     request: invocation,
     acknowledged: u64,
 ) -> Option<u64> {
-    unchanged_echo_break(policy, request, acknowledged, 29, 0)
+    unchanged_break(policy, request, acknowledged, 29, 0x4000_a000, 0)
 }
 
 /// The 33 requested pages have no backing. A refused raw Linux brk
@@ -84,17 +84,36 @@ pub fn refuse_echo_break_growth(
     request: invocation,
     acknowledged: u64,
 ) -> Option<u64> {
-    unchanged_echo_break(policy, request, acknowledged, 30, 0x4002_b000)
+    unchanged_break(policy, request, acknowledged, 30, 0x4000_a000, 0x4002_b000)
 }
 
-fn unchanged_echo_break(
+/// The one-argument cat launch has a larger data extent than echo.
+pub fn cat_break_query(
+    policy: startup_policy,
+    request: invocation,
+    acknowledged: u64,
+) -> Option<u64> {
+    unchanged_break(policy, request, acknowledged, 29, 0x4000_b000, 0)
+}
+
+/// Keep the launch break when cat's libc asks for another 33 pages.
+pub fn refuse_cat_break_growth(
+    policy: startup_policy,
+    request: invocation,
+    acknowledged: u64,
+) -> Option<u64> {
+    unchanged_break(policy, request, acknowledged, 30, 0x4000_b000, 0x4002_c000)
+}
+
+fn unchanged_break(
     policy: startup_policy,
     request: invocation,
     acknowledged: u64,
     sequence: u64,
+    initial_break: u64,
     address: u64,
 ) -> Option<u64> {
-    (policy.initial_break() == 0x4000_a000
+    (policy.initial_break() == initial_break
         && request.sequence() == sequence
         && acknowledged == sequence - 1
         && request.number() == 12
@@ -265,6 +284,36 @@ mod tests {
 
     fn request(address: u64, mode: u64) -> invocation {
         invocation::new(2, 21, [address, mode, 13, 17, 19, 23]).unwrap()
+    }
+
+    #[test]
+    fn cat_query_and_refusal_preserve_the_larger_launch_break() {
+        let cat = startup_policy::decode(&record(2, 0x4000_b000), 2).unwrap();
+        let echo = startup_policy::decode(&record(2, 0x4000_a000), 2).unwrap();
+        for (seq, target, answer) in [
+            (29, 0, cat_break_query as fn(_, _, _) -> _),
+            (30, 0x4002_c000, refuse_cat_break_growth),
+        ] {
+            let request = |n, number, address| {
+                invocation::new(n, number, [address, u64::MAX, 0, 1, 0x21000, 0]).unwrap()
+            };
+            let query = request(seq, 12, target);
+            assert_eq!(answer(cat, query, seq - 1), Some(0x4000_b000));
+            assert_eq!(answer(echo, query, seq - 1), None);
+            for (n, number, address, ack) in [
+                (seq, 12, target, seq),
+                (seq, 12, target, seq - 2),
+                (seq, 12, target, (1 << 32) | (seq - 1)),
+                (seq + 1, 12, target, seq),
+                (seq | (1 << 32), 12, target, seq - 1),
+                (seq, 12 | (1 << 32), target, seq - 1),
+                (seq, 12, 0x4002_b000, seq - 1),
+                (seq, 12, target + 1, seq - 1),
+                (seq, 12, target | (1 << 32), seq - 1),
+            ] {
+                assert_eq!(answer(cat, request(n, number, address), ack), None);
+            }
+        }
     }
 
     #[test]

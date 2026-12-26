@@ -13,6 +13,11 @@ pub fn echo_exit_group(request: invocation, acknowledged: u64) -> Option<complet
     successful_exit(request, acknowledged, 36)
 }
 
+/// Cat closes the input and both output streams after its EOF observation.
+pub fn cat_exit_group(request: invocation, acknowledged: u64) -> Option<completion> {
+    successful_exit(request, acknowledged, 41)
+}
+
 fn successful_exit(request: invocation, acknowledged: u64, sequence: u64) -> Option<completion> {
     (request.sequence() == sequence
         && acknowledged == sequence - 1
@@ -28,6 +33,39 @@ fn successful_exit(request: invocation, acknowledged: u64, sequence: u64) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cat_requires_zero_exit_after_all_three_closes() {
+        let request = invocation::new(41, 231, [0, 1, u64::MAX, 3, 4, 5]).unwrap();
+        assert_eq!(
+            cat_exit_group(request, 40),
+            Some(completion {
+                result_bits: 0,
+                action: completion_action::retire_caller,
+                stage_token: 0,
+            })
+        );
+        assert_eq!(exit_group(request, 40), None);
+        assert_eq!(echo_exit_group(request, 40), None);
+        for (seq, number, status, ack) in [
+            (26, 231, 0, 25),
+            (36, 231, 0, 35),
+            (40, 231, 0, 39),
+            (42, 231, 0, 41),
+            (41 | (1 << 32), 231, 0, 40),
+            (41, 60, 0, 40),
+            (41, 231 | (1 << 32), 0, 40),
+            (41, 231, 1, 40),
+            (41, 231, 256, 40),
+            (41, 231, 1 << 32, 40),
+            (41, 231, 0, 39),
+            (41, 231, 0, 41),
+            (41, 231, 0, 40 | (1 << 32)),
+        ] {
+            let request = invocation::new(seq, number, [status, 0, 0, 0, 0, 0]).unwrap();
+            assert_eq!(cat_exit_group(request, ack), None);
+        }
+    }
 
     #[test]
     fn successful_exit_retires_without_a_return_or_staged_effect() {

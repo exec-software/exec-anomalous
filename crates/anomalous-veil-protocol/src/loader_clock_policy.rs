@@ -1,4 +1,4 @@
-//! Translate the pinned echo launch's monotonic sample into a Linux timespec.
+//! Translate the pinned programs' monotonic samples into a Linux timespec.
 //! The native clock returns an elapsed duration, with no caller address.
 
 use crate::{invocation, native_status};
@@ -8,12 +8,21 @@ const nanoseconds_per_second: u64 = 1_000_000_000;
 /// The two observed CLOCK_MONOTONIC calls share a destination. Each one
 /// requires the immediate predecessor to have committed.
 pub fn monotonic_destination(request: invocation, acknowledged: u64) -> Option<u64> {
+    destination_at(request, acknowledged, 0x7fff_0000_fba0)
+}
+
+/// Cat runs libc's same fallback path with a different active stack frame.
+pub fn cat_monotonic_destination(request: invocation, acknowledged: u64) -> Option<u64> {
+    destination_at(request, acknowledged, 0x7fff_0000_f990)
+}
+
+fn destination_at(request: invocation, acknowledged: u64, expected: u64) -> Option<u64> {
     let [clock, destination, ..] = request.arguments();
     (matches!(request.sequence(), 27 | 28)
         && acknowledged == request.sequence() - 1
         && request.number() == 228
         && clock == 1
-        && destination == 0x7fff_0000_fba0)
+        && destination == expected)
         .then_some(destination)
 }
 
@@ -44,6 +53,23 @@ mod tests {
     use super::*;
 
     const pinned: [u64; 6] = [1, 0x7fff_0000_fba0, 1, 0x1_001a_7e80, 0, 0];
+
+    #[test]
+    fn cat_clock_requires_its_own_stack_buffer_and_the_current_predecessor() {
+        let cat = [1, 0x7fff_0000_f990, 1, 0x1_001a_7f50, 0, 0];
+        for seq in [27, 28] {
+            let query = invocation::new(seq, 228, cat).unwrap();
+            assert_eq!(cat_monotonic_destination(query, seq - 1), Some(cat[1]));
+            assert_eq!(monotonic_destination(query, seq - 1), None);
+            for ack in [seq, seq - 2, (1 << 32) | (seq - 1)] {
+                assert_eq!(cat_monotonic_destination(query, ack), None);
+            }
+            for args in [pinned, [1, cat[1] + 1, 0, 0, 0, 0], [0, cat[1], 0, 0, 0, 0]] {
+                let wrong = invocation::new(seq, 228, args).unwrap();
+                assert_eq!(cat_monotonic_destination(wrong, seq - 1), None);
+            }
+        }
+    }
 
     #[test]
     fn accepts_only_the_echo_clock_and_destination_and_ignores_unused_registers() {

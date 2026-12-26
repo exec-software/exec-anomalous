@@ -1,4 +1,4 @@
-//! Libc's nonblocking getrandom probe during the pinned echo launch.
+//! Libc's nonblocking getrandom probe during the pinned echo and cat launches.
 //! No entropy service is available. Never copy data or report a short read.
 
 use crate::invocation;
