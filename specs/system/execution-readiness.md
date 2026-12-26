@@ -1,23 +1,24 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker entry (2026-12-26)
+## Android 16 linker thread pointer (2026-12-26)
 
-At 96 and 320 MiB the real x86-64 `linker64` starts in Anomalous with
-an API 35 PIE mapped alongside it. The first call requests a temporary
-thread pointer on the stack. The native observer receives the request
-and retires the pair. FS remains unchanged. Only the stock emulator has
-reached the program's entry point and printed its 21 bytes.
+At 96 and 320 MiB the pinned x86-64 `linker64` starts twice with the
+API 35 PIE mapped alongside it. The first launch leaves `ARCH_SET_FS`
+unanswered. In the second launch the observer reads a 72-byte window
+on the initial stack. The kernel checks the suspended caller's ownership
+again before installing FS. Bionic receives zero and issues `getpid`
+with the new base. The test retires the caller there.
 
-Two independent tests remain available. The freestanding NDK entry runs
-a syscall and hands off to the Rust editor. The host planner checks the
-PIE, linker, libc, libdl and initial stack. Neither supplies a reply to
-the linker. Next, verify ownership and isolation of the temporary thread
-control block and resume to `getpid`. APKs and framework services remain open.
+The freestanding NDK entry and the four-image host plan remain separate
+tests. Only the stock emulator has reached the dynamic program's entry
+point and printed its 21 bytes. Process identity, library loading, APKs
+and framework services remain open.
 
 [ADR 0212](../../docs/adr/0212-start-android-with-the-native-ndk.md) ·
 [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·
+[ADR 0230](../../docs/adr/0230-install-the-android-linker-thread-pointer.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20Log.md)
+[Measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20TLS.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

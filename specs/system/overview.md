@@ -523,8 +523,11 @@ Linux is the initial TRI-ABI research target. After the pinned Linux commands,
 macOS, iOS and Windows in order. Android shares ELF layout and core initial
 stack machinery with Linux. Its Bionic interpreter and dependencies have a
 separate, explicit profile. [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md)
-limits the first Android guest run of `linker64` to observing its initial
-thread-pointer request. Keep foreign policy in each userspace veil.
+records the first `ARCH_SET_FS` request without a reply.
+[ADR 0230](../../docs/adr/0230-install-the-android-linker-thread-pointer.md)
+adds a second launch where the kernel validates the caller's stack and
+installs its temporary thread pointer. The native observer retires the
+caller at `getpid`. Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
 runtime behavior and display protocols need separate tests for each platform.
 

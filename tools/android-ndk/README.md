@@ -102,8 +102,15 @@ The disk image alone lacks the program and interpreter. Keep the local
 `build/android-linker/` directory for the verification commands. They
 reconstruct the launch from retained files without access to the SDK.
 
-Both boots must reach one `arch_prctl(ARCH_SET_FS)` in `linker64`,
-preserve the caller's frame and retire all three tasks. Success ends
-before the interpreter receives a reply. The `hello.c` output remains
-a result from the stock emulator. See [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md)
-and the [guest log](../../notebook/Development/2026-12-26%20Android%20Linker%20Log.md).
+Each boot runs two launches. The first preserves the unanswered
+`arch_prctl(ARCH_SET_FS)` frame and retires the caller. The second
+checks the temporary thread control block, rejects an address outside
+the stack and a mismatched reply token, then installs the requested FS
+base. Expect one successful return followed by an unanswered `getpid`
+with that base. All three tasks retire in each launch.
+
+Regenerate logs from the earlier single-launch test. Verification needs
+both launches and the matching retained files. The dynamic program's
+`hello.c` output remains a result from the stock emulator.
+See [ADR 0230](../../docs/adr/0230-install-the-android-linker-thread-pointer.md)
+and the [guest measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20TLS.md).

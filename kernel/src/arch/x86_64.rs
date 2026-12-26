@@ -47,6 +47,9 @@ use core::arch::{asm, global_asm};
 ))]
 mod active_mapping_test;
 mod address_space;
+#[cfg(test)]
+#[path = "x86_64/linux_loader_entry_runtime/android_stack.rs"]
+mod android_stack;
 #[cfg(any(
     test,
     feature = "application_profile_test",

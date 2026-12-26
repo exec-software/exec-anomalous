@@ -186,7 +186,7 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
     }
     match profile {
         program_profile::android => println!(
-            "Verified Android 16 linker64 requested ARCH_SET_FS at 96/320 MiB. The caller retired without a reply or a change to FS."
+            "Verified Android 16 linker64 at 96/320 MiB. First launch held ARCH_SET_FS. Second launch installed the temporary thread pointer and stopped at getpid."
         ),
         program_profile::true_program => println!(
             "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
