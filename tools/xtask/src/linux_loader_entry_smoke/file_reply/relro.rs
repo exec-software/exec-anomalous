@@ -4,7 +4,8 @@
 use super::*;
 use anomalous_veil_protocol::{
     loader_relro_policy::{
-        protect_echo_executable, protect_executable, protect_interpreter, protect_readonly,
+        protect_cat_executable, protect_echo_executable, protect_executable, protect_interpreter,
+        protect_readonly,
     },
     request_size,
 };
@@ -211,6 +212,7 @@ pub(super) fn verify_reply(
             protection::executable => match flow.profile {
                 program_profile::true_program => protect_executable(request, acknowledged),
                 program_profile::echo => protect_echo_executable(request, acknowledged),
+                program_profile::cat => protect_cat_executable(request, acknowledged),
             },
             protection::interpreter => protect_interpreter(request, acknowledged),
         } == Some(proof.base)

@@ -871,6 +871,7 @@ const all_kernel_features: &[&str] = &[
     linux_tls_smoke::feature,
     linux_loader_entry_smoke::feature,
     linux_loader_entry_smoke::echo_feature,
+    linux_loader_entry_smoke::cat_feature,
     source_execute_smoke::feature,
     source_write_smoke::feature,
     source_zero_smoke::feature,
@@ -2966,6 +2967,30 @@ fn run() -> Result<(), String> {
                 linux_loader_entry_artifact::program_profile::echo,
             )
         }
+        Some("build-linux-loader-cat" | "linux-loader-cat-image") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::build(linux_loader_entry_artifact::program_profile::cat)
+                .map(|_| ())
+        }
+        Some("smoke-linux-loader-cat" | "linux-loader-cat-smoke") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::smoke(linux_loader_entry_artifact::program_profile::cat)
+        }
+        Some("verify-linux-loader-cat-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-linux-loader-cat-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = read_bounded_optional_utf8_file(
+                &path,
+                linux_loader_entry_smoke::transcript_byte_limit,
+            )?;
+            linux_loader_entry_smoke::verify_transcript(
+                &transcript,
+                linux_loader_entry_artifact::program_profile::cat,
+            )
+        }
         Some("linux-tls-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3798,7 +3823,8 @@ fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     // proof. Give payload selectors the same dependency view so lower proof
     // payloads remain excluded even when only the new feature is requested.
     if (expanded.contains(&source_execute_smoke::feature)
-        || expanded.contains(&linux_loader_entry_smoke::echo_feature))
+        || expanded.contains(&linux_loader_entry_smoke::echo_feature)
+        || expanded.contains(&linux_loader_entry_smoke::cat_feature))
         && !expanded.contains(&linux_loader_entry_smoke::feature)
     {
         expanded.push(linux_loader_entry_smoke::feature);
@@ -4358,6 +4384,7 @@ fn build_image_with_layout(
                 "linux-loader-entry-test.img"
             }
             linux_loader_entry_artifact::program_profile::echo => "linux-loader-echo-test.img",
+            linux_loader_entry_artifact::program_profile::cat => "linux-loader-cat-test.img",
         }
     } else if linux_tls_smoke::selected(kernel_features) {
         "linux-tls-test.img"
@@ -17009,6 +17036,9 @@ Usage:\n\
   cargo xtask build-linux-loader-echo build the independent Linux echo image\n\
   cargo xtask smoke-linux-loader-echo boot and verify pinned echo output and exit at two RAM sizes\n\
   cargo xtask verify-linux-loader-echo-transcript LOG verify echo against its retained artifacts\n\
+  cargo xtask build-linux-loader-cat build the independent Linux cat image\n\
+  cargo xtask smoke-linux-loader-cat boot and verify pinned cat at two RAM sizes\n\
+  cargo xtask verify-linux-loader-cat-transcript LOG verify cat against its retained artifacts\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
   cargo xtask smoke-linux-loader-entry prove the first unchanged interpreter SYSCALL and retirement\n\
@@ -21005,10 +21035,17 @@ mod tests {
             (linux_tls_smoke::feature, linux_tls_smoke::selected),
         ];
         for (name, selected) in lower {
-            let echo = linux_loader_entry_smoke::echo_feature;
-            for features in [vec![echo, name], build_feature_dependencies(&[echo, name])] {
-                assert!(linux_loader_entry_smoke::selected(&features), "{name}");
-                assert!(!selected(&features), "echo must precede {name}");
+            for profile in [
+                linux_loader_entry_smoke::echo_feature,
+                linux_loader_entry_smoke::cat_feature,
+            ] {
+                for features in [
+                    vec![profile, name],
+                    build_feature_dependencies(&[profile, name]),
+                ] {
+                    assert!(linux_loader_entry_smoke::selected(&features), "{name}");
+                    assert!(!selected(&features), "{profile} must precede {name}");
+                }
             }
             let features = build_feature_dependencies(&[execute, name]);
             assert!(source_execute_smoke::selected(&features), "{name}");
@@ -21080,28 +21117,33 @@ mod tests {
     }
 
     #[test]
-    fn echo_uses_the_loader_without_changing_other_payloads() {
+    fn pinned_programs_use_the_loader_without_changing_other_payloads() {
         use linux_loader_entry_artifact::program_profile;
-        use linux_loader_entry_smoke::{echo_feature, feature, profile_for, selected};
-        let echo = build_feature_dependencies(&[echo_feature]);
-        assert_eq!(echo, [echo_feature, feature]);
-        assert!(selected(&[echo_feature]));
-        assert!(selected(&echo));
-        assert_eq!(profile_for(&echo), program_profile::echo);
+        use linux_loader_entry_smoke::{cat_feature, echo_feature, feature, profile_for, selected};
         assert_eq!(profile_for(&[feature]), program_profile::true_program);
-        assert_eq!(build_feature_dependencies(&echo), echo);
-        assert!(!linux_tls_smoke::selected(&echo));
-        for higher in [
-            source_execute_smoke::feature,
-            source_write_smoke::feature,
-            source_zero_smoke::feature,
-            "desktop_dev",
-            "fault_test",
+        for (name, profile) in [
+            (echo_feature, program_profile::echo),
+            (cat_feature, program_profile::cat),
         ] {
-            assert!(
-                !selected(&build_feature_dependencies(&[higher, echo_feature])),
-                "{higher}"
-            );
+            let expanded = build_feature_dependencies(&[name]);
+            assert_eq!(expanded, [name, feature]);
+            assert!(selected(&[name]));
+            assert!(selected(&expanded));
+            assert_eq!(profile_for(&expanded), profile);
+            assert_eq!(build_feature_dependencies(&expanded), expanded);
+            assert!(!linux_tls_smoke::selected(&expanded));
+            for higher in [
+                source_execute_smoke::feature,
+                source_write_smoke::feature,
+                source_zero_smoke::feature,
+                "desktop_dev",
+                "fault_test",
+            ] {
+                assert!(
+                    !selected(&build_feature_dependencies(&[higher, name])),
+                    "{higher}"
+                );
+            }
         }
     }
 
@@ -21180,6 +21222,7 @@ mod tests {
             linux_tls_smoke::feature,
             linux_loader_entry_smoke::feature,
             linux_loader_entry_smoke::echo_feature,
+            linux_loader_entry_smoke::cat_feature,
             source_execute_smoke::feature,
             source_write_smoke::feature,
             source_zero_smoke::feature,

@@ -11,6 +11,7 @@ pub(super) fn base(profile: program_profile) -> u64 {
     match profile {
         program_profile::true_program => 0x4000_5000,
         program_profile::echo => 0x4000_8000,
+        program_profile::cat => 0x4000_9000,
     }
 }
 

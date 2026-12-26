@@ -1,28 +1,28 @@
-//! The echo allocator's fallback owns a new 1 MiB extent alongside libc
+//! The libc allocator's fallback owns a new 1 MiB extent alongside libc
 //! and the two anonymous thread pages. Its reply must name this exact owner.
 
 use super::*;
-use anomalous_veil_protocol::{loader_anonymous_policy::echo_heap_mapping, request_size};
+use anomalous_veil_protocol::{loader_anonymous_policy::fallback_heap_mapping, request_size};
 use zero::{physical_frame, words};
 
 pub(super) const event: &str = "kernel.linux_loader_entry_test.heap";
-const seq: u64 = echo::heap;
-const length: u64 = 1 << 20;
+const seq: u64 = libc_startup::heap;
+pub(super) const length: u64 = 1 << 20;
 const page: u64 = memory_frame_size;
 
 fn verify_request(record: &structured_record, flow: &flow, scenario: u64) -> Result<(), String> {
     check(
         flow.pending_after(seq),
-        "echo heap lacks a committed reply followed by a held request",
+        "heap lacks a committed reply followed by a held request",
     )?;
     let request = boundary_invocation(&flow.boundaries[seq as usize - 1])?;
     let previous = &flow.replies[seq as usize - 2];
     let reply = &flow.replies[seq as usize - 1];
     let acknowledged = required_number(previous, events[10], "sequence")?;
     check(
-        echo_heap_mapping(request, acknowledged) == Some(echo::heap_base)
+        fallback_heap_mapping(request, acknowledged) == Some(libc_startup::heap_base)
             && decode_hex(record, event, "request_hex", request_size)? == request.encode(),
-        "echo heap differs from the acknowledged mmap request",
+        "heap differs from the acknowledged mmap request",
     )?;
     check(
         words::<10>(record, event, "service_before_hex")?
@@ -38,9 +38,9 @@ fn verify_request(record: &structured_record, flow: &flow, scenario: u64) -> Res
                 u64::MAX,
                 0,
             ],
-        "echo heap did not preserve the closed file service state",
+        "heap did not preserve the closed file service state",
     )?;
-    // The echo chain checks every returned reply against its scheduler
+    // The command chain checks every returned reply against its scheduler
     // generation. Pin the next pair here even if fstat is still pending.
     check(
         words::<4>(record, event, "prior_correlation_hex")?
@@ -48,8 +48,8 @@ fn verify_request(record: &structured_record, flow: &flow, scenario: u64) -> Res
             && words::<4>(record, event, "correlation_hex")?
                 == words::<4>(reply, events[10], "correlation_hex")?
             && words::<4>(record, event, "next_correlation_hex")?
-                == [scenario - stack_scenario + 1, 0, seq * 2 + 1, seq * 2 + 2],
-        "echo heap lost the growth refusal, mmap or successor correlation",
+                == [flow.generation, 0, seq * 2 + 1, seq * 2 + 2],
+        "heap lost the growth refusal, mmap or successor correlation",
     )
 }
 
@@ -80,12 +80,12 @@ fn verify_backing(
     let ready = words::<8>(record, event, "ready_paths_hex")?;
     check(
         ready[0] & prior[0] == prior[0] && ready[0] & terminal[0] == ready[0],
-        "echo heap lost the caller's shared table ancestry",
+        "heap lost the caller's shared table ancestry",
     )?;
     let paths = words::<8>(record, event, "terminal_paths_hex")?;
     check(
         paths[3] & 0x60 == 0x60,
-        "echo reached stdout fstat without accessing and writing its first heap page",
+        "caller reached stdout fstat without accessing and writing its first heap page",
     )?;
     owned_rw::verify_paths(record, event, length, ready[0], terminal[0])
 }
@@ -104,8 +104,8 @@ pub(super) fn verify(
     let numbers = [
         ("sequence", seq),
         ("next_sequence", seq + 1),
-        ("result_bits", echo::heap_base),
-        ("base", echo::heap_base),
+        ("result_bits", libc_startup::heap_base),
+        ("base", libc_startup::heap_base),
         ("byte_length", length),
         ("verified_zero_bytes", length),
         ("initial_fnv64", initial),
@@ -113,7 +113,7 @@ pub(super) fn verify(
         ("added_table_frames", 4),
         ("added_active_leases", 2),
         ("added_bound_leases", 2),
-        ("parent_slot", echo::heap_base >> 30),
+        ("parent_slot", libc_startup::heap_base >> 30),
         ("entry_before", 0),
         ("entry_after_detach", 0),
     ];
@@ -162,7 +162,7 @@ pub(super) fn verify(
     let nonzero = seam.iter().filter(|byte| **byte != 0).count() as u64;
     check(
         count != 0 && digest != initial && (nonzero..=length - 8 + nonzero).contains(&count),
-        "echo heap terminal byte evidence contradicts its sampled seam or extent",
+        "heap terminal byte evidence contradicts its sampled seam or extent",
     )?;
     // If all nonzero bytes lie at the sampled first page boundary,
     // the terminal digest is fully reproducible from this transcript.
@@ -175,6 +175,6 @@ pub(super) fn verify(
             linux_loader_entry_artifact::fnv64(&image),
         )?;
     }
-    owned_rw::verify_extent(flow, plan, echo::heap_base)?;
+    owned_rw::verify_extent(flow, plan, libc_startup::heap_base)?;
     verify_backing(record, history, executable, interpreter)
 }

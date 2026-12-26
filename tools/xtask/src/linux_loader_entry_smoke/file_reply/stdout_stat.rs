@@ -5,8 +5,7 @@ use super::*;
 use zero::words;
 
 pub(super) const event: &str = "kernel.linux_loader_entry_test.stdout_stat";
-pub(super) const sequence: u64 = echo::heap + 1;
-const address: u64 = 0x7fff_0000_faf0;
+pub(super) const sequence: u64 = libc_startup::heap + 1;
 
 pub(super) fn verify(
     record: &structured_record,
@@ -15,10 +14,16 @@ pub(super) fn verify(
     plan: &[u64; plan_word_count],
     scenario: u64,
 ) -> Result<(), String> {
-    let request = stack_output::journal {
+    let (address, rsp_offset) = match flow.profile {
+        program_profile::echo => (0x7fff_0000_faf0, 8),
+        program_profile::cat => (cat::status_address, cat::status_offset),
+        program_profile::true_program => return Err("true has no stdout status".into()),
+    };
+    let request = staged_output::journal {
         name: event,
         seq: sequence,
         address,
+        target: staged_output::target::stack { rsp_offset },
         length: 144,
         additional: &[],
     }
@@ -31,12 +36,7 @@ pub(super) fn verify(
         words::<4>(heap, heap::event, "next_correlation_hex")?
             == words::<4>(record, event, "correlation_hex")?
             && words::<4>(record, event, "next_correlation_hex")?
-                == [
-                    scenario - stack_scenario + 1,
-                    0,
-                    sequence * 2 + 1,
-                    sequence * 2 + 2,
-                ],
+                == [flow.generation, 0, sequence * 2 + 1, sequence * 2 + 2],
         "stdout fstat lost the heap successor or the following invocation",
     )?;
     // Include all timestamps, reserved fields and padding. st_mode and

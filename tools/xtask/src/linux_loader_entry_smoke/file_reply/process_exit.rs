@@ -12,11 +12,17 @@ pub(super) fn verify(
     limits: &structured_record,
     flow: &flow,
 ) -> Result<(), String> {
-    // Both programs stop in the same libc wrapper. Echo's second argument
+    // All programs stop in the same libc wrapper. Echo's second argument
     // shifts the initial stack and both volatile stack addresses by 16 bytes.
     let (sequence, stack_pointer, arg3, arg4) = match flow.profile {
         program_profile::true_program => (
             stack_limit::next_sequence,
+            0x7fff_0000_fd18,
+            0x7fff_0000_fc4f,
+            0x7fff_0000_fcb8,
+        ),
+        program_profile::cat => (
+            cat::last_call,
             0x7fff_0000_fd18,
             0x7fff_0000_fc4f,
             0x7fff_0000_fcb8,
@@ -84,6 +90,7 @@ pub(super) fn verify(
     let proposal = match flow.profile {
         program_profile::true_program => loader_exit_policy::exit_group(exit, sequence - 1),
         program_profile::echo => loader_exit_policy::echo_exit_group(exit, sequence - 1),
+        program_profile::cat => loader_exit_policy::cat_exit_group(exit, sequence - 1),
     };
     check(
         proposal
@@ -104,9 +111,9 @@ pub(super) fn verify(
         );
     }
 
-    // Echo starts with a held call 26 and advances one call per lifetime.
-    // Its final call must immediately follow the acknowledged stderr close.
-    let generation = sequence - stack_limit::sequence;
+    // Both captured commands must exit immediately after the acknowledged
+    // stderr close. Repeated launches share a sequence but never a generation.
+    let generation = flow.generation;
     let pair = |seq: u64| [generation, 0, seq * 2 - 1, seq * 2];
     let close = &flow.replies[sequence as usize - 2];
     require_number(close, events[10], "sequence", sequence - 1)?;
@@ -116,6 +123,6 @@ pub(super) fn verify(
         after_limits == pair(stack_limit::next_sequence)
             && words::<4>(close, events[10], "correlation_hex")? == pair(sequence - 1)
             && held == pair(sequence),
-        "echo exit is detached from its scheduler generation or final stream close",
+        "command exit is detached from its scheduler generation or final stream close",
     )
 }

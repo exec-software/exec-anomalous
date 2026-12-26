@@ -125,7 +125,7 @@ fn append_successor(end: &mut Vec<structured_record>, lifetime: u64) {
     }
 }
 
-fn fixture() -> (
+pub(super) fn fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
@@ -447,7 +447,7 @@ fn only_the_completed_echo_releases_its_verified_stdout_and_requires_both_closes
     assert!(verify(&rows).is_err());
     shutdown(&mut rows, 31);
     assert_eq!(rows.len(), 984);
-    assert_eq!(verify(&rows).unwrap().stdout, Some(*b"Anomalous\n"));
+    assert_eq!(verify(&rows).unwrap().stdout, Some(b"Anomalous\n".to_vec()));
     for (seq, fd) in [(34, 2), (35, 1)] {
         let at = position(&rows, 31, events[9], Some(seq));
         let mut bad = rows.clone();
