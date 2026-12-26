@@ -24,19 +24,6 @@ read everything from oculus.lattice.resolve
 read everything from oculus.lattice.arrange
 read everything from oculus.lattice.stage
 
-blank-places returns array of resolved-cell begin paragraph
-    variable places as array of resolved-cell is []
-    variable slot as override long is 0
-    repeat while slot is less than cell-capacity
-        append (build resolved-cell with
-            cell being slot,
-            area being (empty-rectangle with nothing),
-            placed being false) to places
-        set slot to slot plus 1
-    end repeat
-    give places
-end paragraph
-
 main returns number begin paragraph
     value output-area is rectangle-at with left being 0, top being 0, width being 1365, height being 769
 

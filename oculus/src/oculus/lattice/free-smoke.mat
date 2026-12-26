@@ -49,15 +49,7 @@ public main returns override long begin paragraph
     end when
 
     value screen is rectangle-at with left being 0, top being 0, width being 400, height being 200
-    variable places as array of resolved-cell is []
-    variable blank as override long is 0
-    repeat while blank is less than cell-capacity
-        append (build resolved-cell with
-            cell being blank,
-            area being (empty-rectangle with nothing),
-            placed being false) to places
-        set blank to blank plus 1
-    end repeat
+    variable places as array of resolved-cell is blank-places with nothing
     value placed-count is resolve-lattice with page being page, output-area being screen, places being places
 
     value one is places at first
@@ -100,15 +92,7 @@ public main returns override long begin paragraph
     !!! quietly moved one would be making a decision that belongs to whoever
     !!! dragged it.
     value fourth is admit-atom with page being page, holder being 0, place being (at-spot with left being 0, top being 0, width being 5000, height being 5000), occupant being 15
-    variable rerun as array of resolved-cell is []
-    variable spare as override long is 0
-    repeat while spare is less than cell-capacity
-        append (build resolved-cell with
-            cell being spare,
-            area being (empty-rectangle with nothing),
-            placed being false) to rerun
-        set spare to spare plus 1
-    end repeat
+    variable rerun as array of resolved-cell is blank-places with nothing
     value second-count is resolve-lattice with page being page, output-area being screen, places being rerun
     value overlapper is rerun at fourth
     value over-area is overlapper.area
@@ -125,6 +109,15 @@ public main returns override long begin paragraph
         say "the walk reached every atom"
     otherwise
         say formatted "FAILED: the walk placed {placed-count} then {second-count}"
+    end when
+
+    value odd is rectangle-at with left being 9, top being 5, width being 102, height being 102
+    value quarter is at-spot with left being 2500, top being 2500, width being 2500, height being 2500
+    value tile is spot-in-region with area being odd, place being quarter
+    when tile.origin.x equals 34 and tile.origin.y equals 30 and tile.width equals 26 and tile.height equals 26 then
+        say "a free atom shares the fractional edge of its neighbour"
+    otherwise
+        say "FAILED: free placement lost the last pixel on an odd boundary"
     end when
 
     say "oculus free smoke passed"

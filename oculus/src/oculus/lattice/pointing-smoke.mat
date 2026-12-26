@@ -1,11 +1,13 @@
 !!! oculus/lattice/pointing-smoke.mat
 !!! A click must land where the person aimed it.
 !!!
-!!! Four properties, and each is a bug somebody has shipped:
+!!! A click follows the same order as painting:
 !!!
 !!!   - The **deepest** region wins, not the first. Every point inside a child
 !!!     is also inside every ancestor, so a walk that answers its first match
 !!!     answers the root for every click on the surface.
+!!!   - Free siblings overlap. The front sibling covers the whole branch
+!!!     behind it, even when that branch has smaller, more deeply nested panes.
 !!!   - Panes that share an edge **partition** it. The boundary column belongs
 !!!     to exactly one of them, rather than to both or to neither.
 !!!   - A staged molecule **takes every click**. The arrangement beneath it is
@@ -31,17 +33,61 @@ read everything from oculus.lattice.stage
 read everything from oculus.lattice.matter
 read everything from oculus.lattice.pointing
 
-blank-places returns array of resolved-cell begin paragraph
-    variable places as array of resolved-cell is []
-    variable slot as override long is 0
-    repeat while slot is less than cell-capacity
-        append (build resolved-cell with
-            cell being slot,
-            area being (empty-rectangle with nothing),
-            placed being false) to places
-        set slot to slot plus 1
-    end repeat
-    give places
+check-overlap receives output-area as rectangle begin paragraph
+    variable page as lattice is empty-lattice with nothing
+    variable places as array of resolved-cell is blank-places with nothing
+    value partial is build spot with
+        left being (build fraction with basis being 0),
+        top being (build fraction with basis being 0),
+        width being (build fraction with basis being 4000),
+        height being (build fraction with basis being 5000)
+    value whole is whole-spot with nothing
+    value small is admit-atom with page being page, holder being 0, place being partial, occupant being 11
+    value cover is admit-atom with page being page, holder being 0, place being whole, occupant being 22
+    !!! Split the back atom *after* admitting the cover. Its nested atom now
+    !!! has the highest slot, the greatest depth and the smallest area.
+    value half is divide-cell with page being page, target being small, way being split-direction.Row
+    value nested is admit-atom with page being page, holder being half, place being whole, occupant being 33
+    value within is build point with x being 300, y being 100
+    value outside is build point with x being 400, y being 100
+    evaluate resolve-lattice with page being page, output-area being output-area, places being places
+    value on-cover is molecule-under with page being page, places being places, where being within
+    when cover does not equal no-cell and on-cover equals 22 then
+        say "a front atom covers the nested panes behind it"
+    otherwise
+        say "FAILED: a click passed through an overlapping atom"
+    end when
+
+    !!! Drop the split onto its existing spot. Only sibling order changes.
+    !!! Its nested atom fills the free half exactly, so size cannot decide
+    !!! between that atom and its holder either.
+    value raised is move-atom with page being page, subject being small, destination being 0, place being partial
+    evaluate resolve-lattice with page being page, output-area being output-area, places being places
+    value picked is region-under with places being places, where being within
+    value on-atom is molecule-under with page being page, places being places, where being within
+    when raised and picked equals nested and on-atom equals 33 then
+        say "raising a split raises its whole branch, including a full-size child"
+    otherwise
+        say "FAILED: raising a split left its nested atom unreachable"
+    end when
+    value beside is molecule-under with page being page, places being places, where being outside
+    when beside equals 22 then
+        say "the exposed part of the back atom still takes clicks"
+    otherwise
+        say "FAILED: the raised split took a click past its right edge"
+    end when
+
+    !!! Replacing a closed atom can reuse its slot before another frame.
+    value closed is collapse-cell with page being page, target being nested
+    value replacement is admit-atom with page being page, holder being half, place being whole, occupant being 44
+    value stale is molecule-under with page being page, places being places, where being within
+    evaluate resolve-lattice with page being page, output-area being output-area, places being places
+    value fresh is molecule-under with page being page, places being places, where being within
+    when closed and replacement equals nested and stale equals no-cell and fresh equals 44 then
+        say "a reused slot takes clicks only once its new occupant is shown"
+    otherwise
+        say "FAILED: a reused slot routed a click to the wrong frame"
+    end when
 end paragraph
 
 main returns number begin paragraph
@@ -181,6 +227,17 @@ main returns number begin paragraph
         say "FAILED: a click reached a pane hidden behind the stage"
     end when
 
+    value picture is stage-alongside with staged being staged, molecule being left-molecule, way being stage-mode.Picture
+    value in-inset is build point with x being 900, y being 500
+    value on-picture is molecule-pointed-at with
+        page being page, places being places, staged being picture,
+        output-area being output-area, where being in-inset
+    when on-picture equals left-molecule then
+        say "the picture inset takes clicks over both the principal and the lattice"
+    otherwise
+        say "FAILED: a click passed through the picture inset"
+    end when
+
     !!! With nothing staged the arrangement answers again.
     variable unstaged as stage is no-stage with nothing
     value back-to-arrangement is molecule-pointed-at with
@@ -210,6 +267,7 @@ main returns number begin paragraph
         say "FAILED: rebasing lost part of the event"
     end when
 
+    evaluate check-overlap with output-area being output-area
     say "oculus pointing smoke passed"
     give 0
 end paragraph

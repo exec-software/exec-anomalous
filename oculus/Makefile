@@ -45,7 +45,11 @@ hello_output := Oculus: hello from the shared Anomalous runtime
 # meant the guard protected three files and left the other six exactly as they
 # were, which is the same fault one level up. No passing message in any of them
 # contains the word, so matching all three spellings costs nothing.
-run_proof = output=$$("$(NY_INTERPRETER)" $(1) 2>&1); printf '%s\n' "$$output"; case "$$output" in *FAILED*|*failed*|*Failed*) printf 'oculus: %s reported a failed check\n' "$(1)" >&2; exit 1;; esac
+define run_proof
+output=$$("$(NY_INTERPRETER)" "$(1)" 2>&1) || { printf '%s\n' "$$output" >&2; exit 1; }; \
+printf '%s\n' "$$output"; \
+case "$$output" in ''|*FAILED*|*failed*|*Failed*) printf 'oculus: %s did not pass\n' "$(1)" >&2; exit 1;; esac
+endef
 
 # --- Hello page (Unit 1) ---
 
@@ -63,7 +67,8 @@ hello: build/hello.nil
 	"$(NY_INTERPRETER)" build/hello.nil
 
 smoke: build/hello.nil
-	"$(NY_INTERPRETER)" build/hello.nil > /tmp/oculus-hello-out 2>&1
+	@output=$$("$(NY_INTERPRETER)" "$<" 2>&1) && test "$$output" = "$(hello_output)" || \
+	    { printf 'unexpected Oculus greeting: %s\n' "$$output" >&2; exit 1; }
 	@printf 'oculus hello smoke passed\n'
 
 # --- Scene model (Unit 2) ---
@@ -138,7 +143,9 @@ build/session-smoke.nil: src/oculus/session/smoke.mat $(oculus_books)
 session-smoke: build/session-smoke.nil
 	@$(call run_proof,build/session-smoke.nil)
 
-check: smoke scene-smoke manager-smoke compositor-smoke input-smoke appearance-smoke session-smoke appearance-smoke input-smoke
+check: smoke scene-smoke manager-smoke compositor-smoke input-smoke \
+    appearance-smoke session-smoke lattice-smoke arrange-smoke present-smoke \
+    stage-smoke pointing-smoke painting-smoke pane-smoke free-smoke move-smoke
 
 clean:
 	rm -rf build

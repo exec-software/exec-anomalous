@@ -28,182 +28,139 @@ read everything from oculus.lattice.fraction
 public resolved-cell begin record
     field cell as override long
     field area as rectangle
-    !!! False while the walk has not reached this cell yet, so a caller can
-    !!! tell "nothing is there" from "this did not resolve".
     field placed as boolean
+    !!! A snapshot for painting, pointing and comparing successive frames.
+    !!! Table indices stay stable when a sibling moves to the front.
+    field paint-order as override long
+    field molecule as override long
 end record
 
-!!! Resolve a whole arrangement against one output.
-!!!
-!!! The root is cell zero and is given the output entire. Every other cell is
-!!! reached from its parent, so a cell whose parent has not been placed yet is
-!!! skipped and revisited -- which is why this repeats until nothing more can
-!!! be placed rather than walking the table once. A table built by the
-!!! arrangement operations is already in parent-before-child order and settles
-!!! on the first pass; one that is not still resolves, and one with a cycle
-!!! stops after the capacity is exhausted rather than spinning.
+unplaced-cell receives slot as override long returns resolved-cell begin paragraph
+    give build resolved-cell with
+        cell being slot,
+        area being (empty-rectangle with nothing),
+        placed being false,
+        paint-order being no-cell,
+        molecule being no-cell
+end paragraph
+
+public blank-places returns array of resolved-cell begin paragraph
+    variable places as array of resolved-cell is []
+    variable slot as override long is 0
+    repeat while slot is less than cell-capacity
+        append (unplaced-cell with slot being slot) to places
+        set slot to slot plus 1
+    end repeat
+    give places
+end paragraph
+
+!!! A suspended sibling list. Finish the whole subtree behind a card before
+!!! visiting the next card in front. Each split keeps its own running share.
+pending-region begin record
+    field slot as override long
+    field holder as override long
+    field taken as override long
+end record
+
 public resolve-lattice receives page as lattice, output-area as rectangle, places as array of resolved-cell returns override long begin paragraph
+    variable pending as array of pending-region is []
     variable index as override long is 0
     repeat while index is less than cell-capacity
-        set places at index to build resolved-cell with
-            cell being index,
-            area being (rectangle-at with left being 0, top being 0, width being 0, height being 0),
-            placed being false
+        set places at index to unplaced-cell with slot being index
+        append (build pending-region with slot being 0, holder being no-cell, taken being 0) to pending
         set index to index plus 1
     end repeat
-
     when page.used is less than 1 then
         give 0
     end when
 
-    !!! The root takes the output entire. An arrangement is always of a whole
-    !!! surface; a lattice that filled part of a screen would be a lattice that
-    !!! had to be told where it sat, which is what the output rectangle is for.
-    set places at 0 to build resolved-cell with
-        cell being 0,
-        area being output-area,
-        placed being true
-    variable placed-count as override long is 1
+    variable count as override long is 0
+    variable top as override long is 0
+    repeat while top is at least 0 and count is less than cell-capacity
+        value next is pending at top
+        set top to top minus 1
+        value slot is next.slot
+        when slot is less than 0 or slot is at least cell-capacity then
+            give count
+        end when
+        value current is page.cells at slot
+        value previous is places at slot
+        when not current.live or previous.placed then
+            give count
+        end when
 
-    variable rounds as override long is 0
-    repeat while rounds is less than cell-capacity
-        variable progressed as boolean is false
-        variable parent-index as override long is 0
-        repeat while parent-index is less than page.used
-            value parent-cell is page.cells at parent-index
-            value parent-resolved is places at parent-index
-            when parent-cell.live and parent-resolved.placed then
-                set progressed to (place-children with
-                    page being page,
-                    parent-index being parent-index,
-                    parent-area being parent-resolved.area,
-                    places being places,
-                    progressed being progressed)
+        variable area as rectangle is output-area
+        when next.holder does not equal no-cell then
+            value holder is page.cells at next.holder
+            value parent-place is places at next.holder
+            value last is current.next-sibling equals no-cell
+            set area to share-of-region with
+                parent-cell being holder,
+                parent-area being parent-place.area,
+                child-cell being current,
+                taken being next.taken,
+                is-last being last
+            when not last then
+                value share is clamp-fraction with raw being current.share.basis
+                set top to top plus 1
+                set pending at top to build pending-region with
+                    slot being current.next-sibling,
+                    holder being next.holder,
+                    taken being next.taken plus share
             end when
-            set parent-index to parent-index plus 1
-        end repeat
-        when not progressed then
-            set rounds to cell-capacity
         end when
-        set rounds to rounds plus 1
-    end repeat
 
-    variable total as override long is 0
-    variable count-index as override long is 0
-    repeat while count-index is less than page.used
-        value counted is places at count-index
-        when counted.placed then
-            set total to total plus 1
+        set places at slot to build resolved-cell with
+            cell being slot,
+            area being area,
+            placed being true,
+            paint-order being count,
+            molecule being current.molecule
+        set count to count plus 1
+        when current.first-child does not equal no-cell and count is less than cell-capacity then
+            set top to top plus 1
+            set pending at top to build pending-region with
+                slot being current.first-child,
+                holder being slot,
+                taken being 0
         end when
-        set count-index to count-index plus 1
     end repeat
-    give total
+    give count
 end paragraph
 
-!!! Place one parent's children inside it. Answers whether anything moved.
-!!!
-!!! A split divides its region along its axis and hands each child a share. The
-!!! last child is given what is left rather than its own computed share, so the
-!!! truncation of every earlier child lands in one place: the children of a
-!!! split tile their parent exactly, with no seam at the far edge and no
-!!! overlap anywhere.
-!!!
-!!! Any other kind hands each child the whole of itself. A mount's content, a
-!!! tile's arrangement and a free region's placements all sit inside the
-!!! region rather than dividing it, so there is nothing to apportion.
-public place-children receives page as lattice, parent-index as override long, parent-area as rectangle, places as array of resolved-cell, progressed as boolean returns boolean begin paragraph
-    value parent-cell is page.cells at parent-index
-    variable moved as boolean is progressed
-    variable child as override long is parent-cell.first-child
-    variable taken as override long is 0
-    variable guard as override long is 0
-
-    repeat while child does not equal no-cell and guard is less than cell-capacity
-        value child-cell is page.cells at child
-        value already is places at child
-        when child-cell.live and not already.placed then
-            value is-last is child-cell.next-sibling equals no-cell
-            value area is (share-of-region with
-                parent-cell being parent-cell,
-                parent-area being parent-area,
-                child-cell being child-cell,
-                child-share being child-cell.share,
-                taken being taken,
-                is-last being is-last)
-            set places at child to build resolved-cell with
-                cell being child,
-                area being area,
-                placed being true
-            set moved to true
-        end when
-        !!! The running total advances whether or not this child was placed on
-        !!! this pass, or a second pass would hand the same share twice. A free
-        !!! region consumes nothing, because its children do not come out of a
-        !!! remaining extent; `taken-by` answers zero for one.
-        set taken to taken plus (taken-by with
-            parent-cell being parent-cell,
-            parent-area being parent-area,
-            child-share being child-cell.share)
-        set child to child-cell.next-sibling
-        set guard to guard plus 1
-    end repeat
-    give moved
-end paragraph
-
-!!! The rectangle one child of a region occupies.
-public share-of-region receives parent-cell as cell, parent-area as rectangle, child-cell as cell, child-share as fraction, taken as override long, is-last as boolean returns rectangle begin paragraph
-    !!! A free region's children sit where they were put. This is the other half
-    !!! of the model rather than a special case of tiling: Lambda's default view
-    !!! is individual atoms at their own placements, and before this branch
-    !!! existed every child of a Free region was handed the whole region and
-    !!! they all landed on top of one another.
-    value freely is places-freely with parent-cell being parent-cell
-    when freely then
+!!! Use cumulative boundaries, as Lambda does. Two quarters of a 102-pixel
+!!! row reach column 51. Truncating each width separately gives only 50.
+public share-of-region receives parent-cell as cell, parent-area as rectangle, child-cell as cell, taken as override long, is-last as boolean returns rectangle begin paragraph
+    when places-freely with parent-cell being parent-cell then
         give spot-in-region with area being parent-area, place being child-cell.place
     end when
-
-    value divides is divides-its-region with parent-cell being parent-cell
-    when not divides then
+    when not (divides-its-region with parent-cell being parent-cell) then
         give parent-area
     end when
 
     value along-row is is-a-row with parent-cell being parent-cell
+    variable extent as override long is parent-area.height
     when along-row then
-        value full-width is parent-area.width
-        variable width as override long is fraction-of-extent with share being child-share.basis, extent being full-width
-        when is-last then
-            set width to remaining-extent with extent being full-width, taken being taken
-        end when
-        give rectangle-at with
-            left being parent-area.origin.x plus taken,
-            top being parent-area.origin.y,
-            width being width,
-            height being parent-area.height
+        set extent to parent-area.width
     end when
-
-    value full-height is parent-area.height
-    variable height as override long is fraction-of-extent with share being child-share.basis, extent being full-height
+    value share is clamp-fraction with raw being child-cell.share.basis
+    value start is fraction-of-extent with share being taken, extent being extent
+    variable end-offset as override long is fraction-of-extent with share being taken plus share, extent being extent
     when is-last then
-        set height to remaining-extent with extent being full-height, taken being taken
+        set end-offset to extent
+    end when
+    when along-row then
+        give rectangle-at with
+            left being parent-area.origin.x plus start,
+            top being parent-area.origin.y,
+            width being end-offset minus start,
+            height being parent-area.height
     end when
     give rectangle-at with
         left being parent-area.origin.x,
-        top being parent-area.origin.y plus taken,
+        top being parent-area.origin.y plus start,
         width being parent-area.width,
-        height being height
-end paragraph
-
-!!! How much of its parent's axis this child consumes.
-public taken-by receives parent-cell as cell, parent-area as rectangle, child-share as fraction returns override long begin paragraph
-    value divides is divides-its-region with parent-cell being parent-cell
-    when not divides then
-        give 0
-    end when
-    value along-row is is-a-row with parent-cell being parent-cell
-    when along-row then
-        give fraction-of-extent with share being child-share.basis, extent being parent-area.width
-    end when
-    give fraction-of-extent with share being child-share.basis, extent being parent-area.height
+        height being end-offset minus start
 end paragraph
 
 !!! Does this kind of region apportion itself among its children?
@@ -236,23 +193,19 @@ end paragraph
 public spot-in-region receives area as rectangle, place as spot returns rectangle begin paragraph
     value left is fraction-of-extent with share being place.left.basis, extent being area.width
     value top is fraction-of-extent with share being place.top.basis, extent being area.height
-    value room-across is area.width minus left
-    value room-down is area.height minus top
-    variable width as override long is fraction-of-extent with share being place.width.basis, extent being area.width
-    variable height as override long is fraction-of-extent with share being place.height.basis, extent being area.height
-    !!! An atom is allowed to be wider than the room left beside it; it is not
-    !!! allowed to be drawn there.
-    when width is greater than room-across then
-        set width to room-across
-    end when
-    when height is greater than room-down then
-        set height to room-down
-    end when
+    !!! Convert both edges, so neighbours sharing a fractional edge also
+    !!! share its pixel. Clamp the components before adding them.
+    value x is clamp-fraction with raw being place.left.basis
+    value y is clamp-fraction with raw being place.top.basis
+    value span-x is clamp-fraction with raw being place.width.basis
+    value span-y is clamp-fraction with raw being place.height.basis
+    value right is fraction-of-extent with share being x plus span-x, extent being area.width
+    value bottom is fraction-of-extent with share being y plus span-y, extent being area.height
     give rectangle-at with
         left being area.origin.x plus left,
         top being area.origin.y plus top,
-        width being width,
-        height being height
+        width being right minus left,
+        height being bottom minus top
 end paragraph
 
 !!! Does this split divide along the width?
