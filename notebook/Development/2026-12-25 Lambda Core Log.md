@@ -66,3 +66,18 @@ The graphical launcher lock test passed alone. Two unchanged Ny object
 verifier tests still failed separately, covering symbol visibility and
 message identity. The separate framework build had six failing checks
 across repository policy, scalar contracts and secure hex, and six skips.
+
+## A shared stage edge in the guest
+
+The pinned freestanding compiler accepts a scalar Matrix paragraph shared
+by the Oculus split layout and the vessel. For a 47-pixel stage starting at
+−11, the middle third spans [4,20). The drawing run now calls that paragraph
+for each boundary. The independent QEMU check still requires (4,7), 16 × 3,
+all 144 RGB8 bytes, exit 44 and the existing 15 imports. The RX image was
+6,726 bytes. The committed guest profile and kernel bounds are unchanged.
+
+In a scratch build, truncating the width before scaling reduced it to 15
+and failed the display call check. Shifting both edges right a pixel left
+the payload length intact and failed the patch geometry check. Both errors
+also failed the host Matrix check. This covers the scalar split in ADR 0182.
+Full lattice tables and the server-backed renderer remain outside the vessel.
