@@ -1,11 +1,13 @@
-//! Delayed fixed-width outputs to the suspended caller's original stack.
+//! Delayed outputs to the suspended caller's original stack or retained heap.
 //! The veil supplies the Linux encoding. Every effect has its own sealed
 //! request, before-image and journal on the native copy path.
 
 use super::close_reply::{closed_report_valid, follows};
 use super::registration::emit_field;
 use super::*;
-use crate::arch::x86_64::linux_loader_reply::{elapsed_nanoseconds, stack_output_address};
+use crate::arch::x86_64::linux_loader_reply::{
+    elapsed_nanoseconds, input_delivery_fits, stack_output_address, stack_output_at_offset,
+};
 
 pub(super) const sequence: u64 = relro::interpreter_sequence + 1;
 pub(super) const clock_sequence: u64 = sequence + 2;
@@ -13,8 +15,17 @@ const repeated_sequence: u64 = clock_sequence + 1;
 pub(super) const repeat_initial_sequence: u64 = repeated_sequence + 1;
 pub(super) const unchanged_sequence: u64 = repeat_initial_sequence + 1;
 pub(super) const stat_sequence: u64 = anonymous_reply::heap_sequence + 1;
-const max_width: usize = 144;
-pub(super) const delivery_count: usize = if echo_profile { target::all.len() } else { 1 };
+pub(super) const input_stat_sequence: u64 = stat_sequence + 1;
+pub(super) const advice_sequence: u64 = input_stat_sequence + 1;
+pub(super) const read_sequence: u64 = advice_sequence + 1;
+pub(super) const max_width: usize = 144;
+pub(super) const delivery_count: usize = if cat_profile {
+    target::all.len()
+} else if echo_profile {
+    4
+} else {
+    1
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum target {
@@ -22,20 +33,26 @@ pub(super) enum target {
     clock,
     repeated_clock,
     stdout_stat,
+    stdin_stat,
+    stdin_read,
 }
 
 impl target {
-    const all: [Self; 4] = [
+    const all: [Self; 6] = [
         Self::limits,
         Self::clock,
         Self::repeated_clock,
         Self::stdout_stat,
+        Self::stdin_stat,
+        Self::stdin_read,
     ];
 
-    const fn width(self) -> usize {
+    fn width(self, result: u64) -> Option<usize> {
         match self {
-            Self::limits | Self::clock | Self::repeated_clock => 16,
-            Self::stdout_stat => max_width,
+            Self::limits | Self::clock | Self::repeated_clock if result == 0 => Some(16),
+            Self::stdout_stat | Self::stdin_stat if result == 0 => Some(max_width),
+            Self::stdin_read if (1..=max_width as u64).contains(&result) => Some(result as usize),
+            _ => None,
         }
     }
 
@@ -46,9 +63,11 @@ impl target {
     pub(super) fn at(scenario: u64, number: u64) -> Option<Self> {
         match number {
             sequence if scenario >= stack_scenario => Some(Self::limits),
-            clock_sequence if echo_profile && scenario >= 23 => Some(Self::clock),
-            repeated_sequence if echo_profile && scenario >= 24 => Some(Self::repeated_clock),
-            stat_sequence if echo_profile && scenario >= 28 => Some(Self::stdout_stat),
+            clock_sequence if command_profile && scenario >= 23 => Some(Self::clock),
+            repeated_sequence if command_profile && scenario >= 24 => Some(Self::repeated_clock),
+            read_sequence if cat_profile && scenario >= 31 => Some(Self::stdin_read),
+            input_stat_sequence if cat_profile && scenario >= 29 => Some(Self::stdin_stat),
+            stat_sequence if command_profile && scenario >= 28 => Some(Self::stdout_stat),
             _ => None,
         }
     }
@@ -67,6 +86,8 @@ impl target {
             Self::clock => clock_sequence,
             Self::repeated_clock => repeated_sequence,
             Self::stdout_stat => stat_sequence,
+            Self::stdin_stat => input_stat_sequence,
+            Self::stdin_read => read_sequence,
         }
     }
 
@@ -86,20 +107,25 @@ pub(super) enum scalar {
     unavailable,
     repeat_initial,
     unchanged,
+    advice,
 }
 
 impl scalar {
     pub(super) fn at(scenario: u64, number: u64) -> Option<Self> {
         match number {
-            n if echo_profile && scenario >= 22 && n == sequence + 1 => Some(Self::unavailable),
-            repeat_initial_sequence if echo_profile && scenario >= 25 => Some(Self::repeat_initial),
-            unchanged_sequence if echo_profile && scenario >= 26 => Some(Self::unchanged),
+            n if command_profile && scenario >= 22 && n == sequence + 1 => Some(Self::unavailable),
+            repeat_initial_sequence if command_profile && scenario >= 25 => {
+                Some(Self::repeat_initial)
+            }
+            advice_sequence if cat_profile && scenario >= 30 => Some(Self::advice),
+            unchanged_sequence if command_profile && scenario >= 26 => Some(Self::unchanged),
             _ => None,
         }
     }
 
     fn last_output(self) -> target {
         match self {
+            Self::advice => target::stdin_stat,
             Self::unavailable => target::limits,
             Self::repeat_initial | Self::unchanged => target::repeated_clock,
         }
@@ -107,6 +133,7 @@ impl scalar {
 
     fn result(self, state: &runtime) -> u64 {
         match self {
+            Self::advice => 0,
             Self::unavailable => (-38i64) as u64,
             // Replay only the bits actually delivered to this caller at call 1.
             // No address from the reported launch plan grants a mapping here.
@@ -116,6 +143,7 @@ impl scalar {
 }
 
 struct held_output {
+    width: usize,
     address: u64,
     before: [u8; max_width],
     request: [u8; 80],
@@ -241,7 +269,7 @@ impl runtime {
         match which {
             target::clock => self.startup_scalar_successor(),
             target::repeated_clock => self.output_successor(target::clock),
-            target::limits | target::stdout_stat => false,
+            target::limits | target::stdout_stat | target::stdin_stat | target::stdin_read => false,
         }
     }
 
@@ -257,6 +285,8 @@ impl runtime {
         match which {
             target::limits => self.readonly_successor(relro::target::interpreter),
             target::stdout_stat => self.heap_successor(),
+            target::stdin_read => self.heap.committed && self.startup_scalar_successor(),
+            target::stdin_stat => self.heap.committed && self.output_successor(target::stdout_stat),
             target::clock | target::repeated_clock => {
                 self.clock_predecessor(which) && self.sample_bound(which)
             }
@@ -275,8 +305,7 @@ impl runtime {
                 held.request == self.request
                     && held.correlation == self.reply_correlations[which.position()]
                     && (self.deliveries[candidate].probe_length != 0
-                        || (value.data == held.address
-                            && value.register_10 == which.width() as u64))
+                        || (value.data == held.address && value.register_10 == held.width as u64))
             })
     }
 
@@ -284,27 +313,54 @@ impl runtime {
     // completion. Recheck against the independent stage probe before commit.
     #[inline(never)]
     pub(super) fn inspect_stack_output(&mut self, which: target, result: u64) -> bool {
-        if result != 0
-            || !self.output_predecessor(which)
+        if !self.output_predecessor(which)
             || !self.copy.is_clear()
             || !self.scratch_is_clear()
             || self.waiting.is_some()
         {
             return false;
         }
-        let width = which.width();
+        let Some(width) = which.width(result) else {
+            return false;
+        };
         let frame = &self.boundaries[which.position()];
         let address = match which {
             target::limits => frame.arguments[3],
-            target::clock | target::repeated_clock | target::stdout_stat => frame.arguments[1],
+            target::clock
+            | target::repeated_clock
+            | target::stdout_stat
+            | target::stdin_stat
+            | target::stdin_read => frame.arguments[1],
         };
-        if !stack_output_address(
-            self.stack_output.base,
-            self.stack_output.bytes,
-            frame.stack_pointer,
-            address,
-            width as u64,
-        ) {
+        let stack = &self.stack_output;
+        let valid = if which == target::stdin_read {
+            input_delivery_fits(
+                self.heap.ready.base,
+                self.heap.ready.byte_length,
+                address,
+                frame.arguments[2],
+                result,
+                max_width,
+            )
+        } else if cat_profile && matches!(which, target::stdout_stat | target::stdin_stat) {
+            stack_output_at_offset(
+                stack.base,
+                stack.bytes,
+                frame.stack_pointer,
+                address,
+                width as u64,
+                0xa8,
+            )
+        } else {
+            stack_output_address(
+                stack.base,
+                stack.bytes,
+                frame.stack_pointer,
+                address,
+                width as u64,
+            )
+        };
+        if !valid {
             return false;
         }
         let mut report = [0; 80];
@@ -338,6 +394,7 @@ impl runtime {
                 && journal.early_rejections == 0
             {
                 journal.held = Some(held_output {
+                    width,
                     address,
                     before,
                     request: self.request,
@@ -352,6 +409,7 @@ impl runtime {
             && held.correlation == correlation
             && self.delivery_index == which.delivery()
             && held.report == report
+            && held.width == width
             && held.address == address
             && held.before == before
             && delivery.staged
@@ -367,7 +425,9 @@ impl runtime {
 
     fn output_committed(&self, which: target) -> bool {
         let position = which.position();
-        let width = which.width();
+        let Some(width) = which.width(self.boundaries[position].result_bits) else {
+            return false;
+        };
         let journal = self.stack_output.journal(which);
         let delivery = &self.deliveries[which.delivery()];
         let Some(held) = journal.held.as_ref() else {
@@ -384,7 +444,7 @@ impl runtime {
             && delivery.before[..width] == held.before[..width]
             && delivery.after[..width] == delivery.bytes[..width]
             && self.path_copies[position].is_clear()
-            && self.boundaries[position].result_bits == 0
+            && held.width == width
             && held.correlation == self.reply_correlations[position]
             && follows(self.reply_correlations[position - 1], held.correlation)
             && follows(held.correlation, self.reply_correlations[position + 1])
@@ -436,6 +496,18 @@ impl runtime {
             && self.stage_bytes.iter().all(|byte| *byte == 0)
     }
 
+    pub(super) fn input_stat_successor(&self) -> bool {
+        target::at(self.scenario, self.last_committed) == Some(target::stdin_stat)
+            && self.output_successor(target::stdin_stat)
+            && self.stage_bytes.iter().all(|byte| *byte == 0)
+    }
+
+    pub(super) fn input_read_successor(&self) -> bool {
+        target::at(self.scenario, self.last_committed) == Some(target::stdin_read)
+            && self.output_successor(target::stdin_read)
+            && self.stage_bytes.iter().all(|byte| *byte == 0)
+    }
+
     pub(super) fn clock_successor(&self) -> bool {
         target::at(self.scenario, self.last_committed).is_some_and(|which| {
             which.is_clock()
@@ -452,6 +524,7 @@ impl runtime {
         let mut report = [0; 80];
         self.read_service_report(&mut report);
         let follows_predecessor = match kind {
+            scalar::advice => self.input_stat_successor(),
             scalar::unavailable => self.stack_output_successor(),
             scalar::repeat_initial => self.clock_successor(),
             scalar::unchanged => self.startup_scalar_successor(),
@@ -475,8 +548,8 @@ impl runtime {
             && self.raw_calls == self.sequence
             && self.caller_returns == self.last_committed
             && self.output_committed(output)
-            && (output == target::limits || self.sample_bound(output))
-            && (matches!(kind, scalar::unavailable | scalar::repeat_initial)
+            && (!output.is_clock() || self.sample_bound(output))
+            && (!matches!(kind, scalar::unchanged)
                 || (self.boundaries[previous - 1].result_bits == kind.result(self)
                     && follows(
                         self.reply_correlations[previous - 1],
@@ -505,13 +578,14 @@ pub(super) fn emit_startup(state: &runtime, serial: &mut serial_port) {
 }
 
 pub(super) fn emit_stat(state: &runtime, serial: &mut serial_port) {
-    if let Some(which) = target::at(state.scenario, stat_sequence) {
-        emit_output(state, serial, which);
+    for number in [stat_sequence, input_stat_sequence, read_sequence] {
+        if let Some(which) = target::at(state.scenario, number) {
+            emit_output(state, serial, which);
+        }
     }
 }
 
 fn emit_output(state: &runtime, serial: &mut serial_port, which: target) {
-    let width = which.width();
     let evidence = &state.stack_output;
     let position = which.position();
     let journal = evidence.journal(which);
@@ -520,12 +594,20 @@ fn emit_output(state: &runtime, serial: &mut serial_port, which: target) {
         .as_ref()
         .unwrap_or_else(|| fail("loader_stack_output_missing"));
     let delivery = &state.deliveries[which.delivery()];
+    let width = delivery.length;
+    let (region, base, size) = if which == target::stdin_read {
+        ("heap", state.heap.ready.base, state.heap.ready.byte_length)
+    } else {
+        ("stack", evidence.base, evidence.bytes)
+    };
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.{}","level":"info","scenario":{},"sequence":{},"next_sequence":{},"address":{},"length":{},"stack_base":{},"stack_bytes":{},"stage_token":{},"result_bits":{},"early_rejections":{},"stage_rejections":{},"completion_rejections":{}"#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.{}","level":"info","scenario":{},"sequence":{},"next_sequence":{},"address":{},"length":{},"{}_base":{},"{}_bytes":{},"stage_token":{},"result_bits":{},"early_rejections":{},"stage_rejections":{},"completion_rejections":{}"#,
         match which {
             target::limits => "stack_limit",
             target::stdout_stat => "stdout_stat",
+            target::stdin_stat => "stdin_stat",
+            target::stdin_read => "stdin_read",
             target::clock | target::repeated_clock => "monotonic_clock",
         },
         state.scenario,
@@ -533,8 +615,10 @@ fn emit_output(state: &runtime, serial: &mut serial_port, which: target) {
         which.number() + 1,
         delivery.address,
         delivery.length,
-        evidence.base,
-        evidence.bytes,
+        region,
+        base,
+        region,
+        size,
         delivery.sequence,
         state.boundaries[position].result_bits,
         journal.early_rejections,

@@ -3,7 +3,7 @@
 use super::execute::execute_controls_valid;
 use super::*;
 use crate::arch::x86_64::linux_loader_reply::{
-    echo_last_call, follows_mapping, frame_words, returned_frame,
+    cat_last_call, echo_last_call, follows_mapping, frame_words, returned_frame,
 };
 use crate::arch::x86_64::owned_mapping::pdpt_graft::anonymous::{
     anonymous_graft, copy_origin, owners,
@@ -30,6 +30,8 @@ const stack_output_sequence: u64 = interpreter_sequence + 1;
 // Keep each build's retained mapping window bounded by its final held call.
 const retirement_sequence: u64 = if cfg!(feature = "linux_loader_echo_test") {
     echo_last_call
+} else if cfg!(feature = "linux_loader_cat_test") {
+    cat_last_call
 } else {
     stack_output_sequence + 1
 };
@@ -558,8 +560,10 @@ impl owned_execution_group<3> {
             let caller = self.authenticated_overlay(allocator, &lifetime, circles)?;
             let slot = self.loader_mapping.as_ref().unwrap();
             let thread = slot.anonymous.as_ref().unwrap();
-            if !cfg!(feature = "linux_loader_echo_test")
-                || slot.heap.is_some()
+            if !cfg!(any(
+                feature = "linux_loader_echo_test",
+                feature = "linux_loader_cat_test"
+            )) || slot.heap.is_some()
                 || context.byte_length != loader_heap_bytes
                 || !ordered(
                     context.close_correlation,

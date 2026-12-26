@@ -14,6 +14,7 @@ const max_consecutive_timer_entries: u64 = 10_000;
 /// Both the retained mapping and the observation array must cover the
 /// final held invocation, including transitions after the heap was granted.
 pub(super) const echo_last_call: u64 = 36;
+pub(super) const cat_last_call: u64 = 41;
 
 /// The scheduler advances one dispatch for each side of each sealed call.
 /// Account for intervening replies without relaxing identity or generation.
@@ -123,12 +124,46 @@ pub(super) fn stack_output_address(
     address: u64,
     width: u64,
 ) -> bool {
+    stack_output_at_offset(base, bytes, rsp, address, width, 8)
+}
+
+/// The caller may place the destination farther up its stack. The offset
+/// is chosen by the measured profile, never by the service that stages data.
+pub(super) fn stack_output_at_offset(
+    base: u64,
+    bytes: u64,
+    rsp: u64,
+    address: u64,
+    width: u64,
+    offset: u64,
+) -> bool {
     width != 0
+        && offset >= 8
         && rsp >= base
-        && rsp.checked_add(8) == Some(address)
+        && rsp.checked_add(offset) == Some(address)
         && base
             .checked_add(bytes)
             .is_some_and(|end| address.checked_add(width).is_some_and(|limit| limit <= end))
+}
+
+/// A short input delivery may populate only a bounded prefix. Validate the
+/// caller’s entire requested buffer independently of the proposed result.
+pub(super) fn input_delivery_fits(
+    base: u64,
+    extent: u64,
+    address: u64,
+    requested: u64,
+    delivered: u64,
+    capacity: usize,
+) -> bool {
+    delivered != 0
+        && delivered <= capacity as u64
+        && delivered <= requested
+        && address >= base
+        && address
+            .checked_add(requested)
+            .zip(base.checked_add(extent))
+            .is_some_and(|(end, limit)| end <= limit)
 }
 
 /// Explicit normalized assembly-frame order; no pointer cast or padding read.
@@ -262,6 +297,62 @@ mod tests {
         // The smaller time reply would fit in this tail.
         assert!(stack_output_address(base, bytes, last, last + 8, 16));
         assert!(!valid(last, last + 8));
+    }
+
+    #[test]
+    fn cat_status_cannot_substitute_the_other_stack_slot() {
+        let base = 0x7fff_0000_0000;
+        let rsp = base + 0xfa88;
+        let output = base + 0xfb30;
+        let valid = |sp, address| stack_output_at_offset(base, 65536, sp, address, 144, 0xa8);
+        assert!(valid(rsp, output));
+        assert!(!valid(rsp, rsp + 8));
+        assert!(!stack_output_address(base, 65536, rsp, output, 144));
+        assert!(!valid(base - 1, base + 0xa7));
+        assert!(!valid(u64::MAX - 0xa7, 0));
+        let last = base + 65536 - 144;
+        assert!(valid(last - 0xa8, last));
+        assert!(!valid(last - 0xa7, last + 1));
+        for delta in 0..8 {
+            assert!(!stack_output_at_offset(
+                base,
+                65536,
+                rsp,
+                rsp + delta,
+                144,
+                delta
+            ));
+        }
+    }
+
+    #[test]
+    fn short_input_still_requires_the_complete_heap_buffer() {
+        let base = 6u64 << 30;
+        let end = base + (1 << 20);
+        let size = 131072;
+        let valid = |address, count, result| {
+            input_delivery_fits(base, end - base, address, count, result, 144)
+        };
+        for length in [1, 4, 13, 144] {
+            assert!(valid(base + 4096, size, length));
+            assert!(valid(end - size, size, length));
+            assert!(!valid(end - size + 1, size, length));
+            assert!(!valid(base - 1, size, length));
+            assert!(!valid(base, length - 1, length));
+            assert!(!valid(u64::MAX, size, length));
+            assert!(!valid(base, u64::MAX, length));
+            assert!(!input_delivery_fits(
+                base,
+                u64::MAX,
+                base,
+                size,
+                length,
+                144
+            ));
+        }
+        for length in [0, 145, u64::MAX] {
+            assert!(!valid(base, size, length));
+        }
     }
 
     #[test]

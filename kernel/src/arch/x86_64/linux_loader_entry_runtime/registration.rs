@@ -409,23 +409,34 @@ impl runtime {
             19 => self.readonly_successor(relro::target::executable),
             20 => self.readonly_successor(relro::target::interpreter),
             21 => self.stack_output_successor(),
-            22 if echo_profile => {
+            22 if command_profile => {
                 self.sequence == stack_output::sequence + 2 && self.startup_scalar_successor()
             }
-            23 | 24 if echo_profile => {
+            23 | 24 if command_profile => {
                 self.sequence == stack_output::clock_sequence + self.scenario - 22
                     && self.clock_successor()
             }
-            25 | 26 if echo_profile => {
+            25 | 26 if command_profile => {
                 self.sequence == stack_output::repeat_initial_sequence + self.scenario - 24
                     && self.startup_scalar_successor()
             }
-            27 if echo_profile => self.heap_successor(),
-            28 if echo_profile => self.stat_successor(),
+            27 if command_profile => self.heap_successor(),
+            28 if command_profile => self.stat_successor(),
+            29 if cat_profile => self.input_stat_successor(),
+            30 if cat_profile => {
+                self.last_committed == stack_output::advice_sequence
+                    && self.startup_scalar_successor()
+            }
+            31 if cat_profile => self.input_read_successor(),
+            32 if cat_profile => self.stdout_successor(),
+            33..=37 if cat_profile => {
+                self.last_committed == stdout::sequence + self.scenario.min(36) - 32
+                    && self.stream_finish_successor()
+            }
             29 if echo_profile => self.stdout_successor(),
             30 | 31 if echo_profile => {
                 self.last_committed == stdout::sequence + self.scenario - 29
-                    && self.stream_close_successor()
+                    && self.stream_finish_successor()
             }
             _ => false,
         }
@@ -445,13 +456,28 @@ impl runtime {
             19 => (relro::executable_sequence, 957, 37),
             20 => (relro::interpreter_sequence, 966, 39),
             21 => (stack_output::sequence, 984, 41),
-            22 if echo_profile => (stack_output::sequence + 1, 988, 43),
-            23 if echo_profile => (stack_output::clock_sequence, 1010, 45),
-            24 if echo_profile => (stack_output::clock_sequence + 1, 1032, 47),
-            25 if echo_profile => (stack_output::repeat_initial_sequence, 1036, 49),
-            26 if echo_profile => (stack_output::unchanged_sequence, 1040, 51),
-            27 if echo_profile => (anonymous_reply::heap_sequence, 1044, 53),
-            28 if echo_profile => (stack_output::stat_sequence, 1062, 55),
+            22 if command_profile => (stack_output::sequence + 1, 988, 43),
+            23 if command_profile => (stack_output::clock_sequence, 1010, 45),
+            24 if command_profile => (stack_output::clock_sequence + 1, 1032, 47),
+            25 if command_profile => (stack_output::repeat_initial_sequence, 1036, 49),
+            26 if command_profile => (stack_output::unchanged_sequence, 1040, 51),
+            27 if command_profile => (anonymous_reply::heap_sequence, 1044, 53),
+            28 if command_profile => (stack_output::stat_sequence, 1062, 55),
+            29 if cat_profile => (stack_output::input_stat_sequence, 1080, 57),
+            30 if cat_profile => (stack_output::advice_sequence, 1084, 59),
+            31 if cat_profile => (stack_output::read_sequence, 1102, 61),
+            32..=37 if cat_profile => {
+                // Each successful caller-byte read costs one native operation.
+                // The remaining dispositions use two queries and four operations.
+                let following = self.scenario.min(36) - 32;
+                let bytes =
+                    self.deliveries[stack_output::target::stdin_read.delivery()].length as u64;
+                (
+                    stdout::sequence + following,
+                    1108 + bytes + 4 * following,
+                    63 + 2 * following,
+                )
+            }
             29 if echo_profile => (stdout::sequence, 1078, 57),
             30 if echo_profile => (stdout::sequence + 1, 1082, 59),
             31 if echo_profile => (stdout::sequence + 2, 1086, 61),

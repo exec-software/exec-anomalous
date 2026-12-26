@@ -48,7 +48,9 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         || state.caller_returns != state.last_committed
         || state.last_committed + 1 != exit.sequence
         || exit.sequence
-            != if echo_profile {
+            != if cat_profile {
+                super::super::linux_loader_reply::cat_last_call
+            } else if echo_profile {
                 stdout::sequence + 3
             } else {
                 stack_output::sequence + 1
