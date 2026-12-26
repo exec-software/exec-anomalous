@@ -60,8 +60,15 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
+# The layered Lambda presenter adds a save point and returns a layer token.
+# Compile exactly one adapter against the selected source checkout.
+presentation=src/oculus/lambda/present_legacy.ny
+if grep -Eq '^[[:space:]]*pub[[:space:]]+fn[[:space:]]+present_motion[[:space:]]*[(]' "$lambda/platform/linux/display.ny"; then
+    presentation=src/oculus/lambda/present_layered.ny
+fi
 sources=("$display"/src/nildisplay/*.matrix "$kit"/code/{anomalous.application,anomalous.desk,anomalous.settings}/open.ny
-    "${upstream[@]}" src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,connected,uniscreen,layout_record,profile,screen_linux}.ny)
+    "${upstream[@]}" "$presentation"
+    src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,connected,uniscreen,layout_record,profile,screen_linux}.ny)
 "$tools/nilcompiler" --quiet --no-bundle -I "$NIL_STDLIB_PATH" -I src -o "$out/screen.nil" "${sources[@]}"
 
 # Match Lambda's fixed package slots. Hold each shared receipt lock until
