@@ -313,3 +313,48 @@ the Plain fallback visible under the pointer. Reselecting the icon loaded
 the repaired picture in the same session. The media paths are host inputs
 until a native picker is available. The built-in field is the only shader
 choice. The guest and authenticated Agnes report placement remain open.
+
+## Commands, Settings and keyboard input, 26 December
+
+Oculus `62addd7` and `1b94439` use the command and binding API from
+Dimension `7b0d554`. It is included in SDK candidate `4e9dba0`.
+The Linux preview has 58 configurable commands, plus targets for the
+other open desks and individual placements. A query filters detached
+descriptions. Invocation checks the current desk again. The host still
+owns the handlers, package registration, consent and link review.
+
+The command tests distinguished placing Calendar from inspecting atom-2.
+From Time they created a Workspace profile, named it, placed the pair
+from Time and undid both placements in one edit. A dormant Monitor
+shortcut had no effect until the package was installed. Using it then
+placed the instruments with access off. Modified Return could neither
+authorize a producer nor reconnect or forget a saved link.
+
+On a private Linux display, assigning A to Settings exposed the Activity
+conflict. Ctrl+J opened Settings after a process restart. Resetting that
+key restored S. The layout tests cover version 4, versions 1–3 with
+defaults, duplicate IDs, invalid assignments and the size of a full
+four-desk record with every command overridden. The SDL provider has no
+per-keyboard identity. A held key is tracked by keycode across devices.
+
+A clean export with Dimension `4e9dba0`, Lambda `c6ee778`, display
+`baa82c5` and runtime `b13a6bd` passed the 16 Matrix suites and ten
+host suites. The desk, Wiring and Canvas previews presented 234, 194 and
+179 primitives. The standard nested provider also presented the desk.
+With Lambda `ffa31a5` the command and Wiring tests passed again in the
+strict VM and native executable. The nested display presented 234
+primitives using that version's vector scene storage.
+
+The [display note](2026-12-26%20Display%20Path.md) separates the nested
+provider's measured output from future hardware controls. The guest
+desktop, a physical AMD display driver and arbitrary third-party command
+handlers remain open.
+
+The 15 separate OS validation targets passed on the starting tree.
+The unchanged `make check` recipe reached the Linux loader guard with
+the installed interpreter and libc differing from the pinned inputs.
+The [retained fixtures](2026-11-20%20Source%20Debug%20Metadata%20Log.md)
+matched all three reviewed digests. With the desktop changes in the
+validation tree, the loader image and the rest of the recipe passed in
+resumed runs, including a restart at the interrupted kernel Clippy job.
+No expected digest or host package changed.
