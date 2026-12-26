@@ -16,6 +16,10 @@ Run these commands from the Anomalous repository root.
 | `make oculus-all-smoke` | Rebuilds as needed and runs all 16 standalone Matrix suites. |
 | `make oculus-lambda-smoke` | Compiles the real exec-lambda controller and scene builder with Oculus, then compares interpreter and native results. |
 | `make oculus-desks-smoke` | Compares desk, Reactor, drawer and inlay behavior in the VM and native executable. |
+| `make oculus-lambda-stage-smoke` | Checks vertical and horizontal splits and Home after edits and removals. |
+| `make oculus-history-smoke` | Checks snapping, replay authorization, revision limits and undo branching. |
+| `make oculus-layout-smoke` | Compares VM and native layout round trips and malformed record handling. |
+| `make oculus-profile-smoke` | Reopens private host profiles in separate safe VM processes and verifies lock and corruption handling. |
 | `make oculus-uniscreen` | Opens the Ny desktop preview in a single resizable Linux display. |
 | `make oculus-uniscreen-smoke` | Presents one Uniscreen frame through the nested display provider and exits. |
 | `make oculus-lambda-web` | Starts Antimatter Next, verifies its readiness token and mounts Lambda as one native Dimension control inside a NIL UI window. |
@@ -31,8 +35,8 @@ window stops the server started by that launch.
 ## Try a workbench
 
 Run `make oculus-uniscreen`. The [Uniscreen](src/oculus/lambda/uniscreen.ny)
-opens with the Time and Workspace presets. Their top commands add Clock and
-Geometry respectively. To combine pieces, open **Reactor**, choose
+starts with the Time and Workspace presets on first use. Their top commands
+add Clock and Geometry respectively. To combine pieces, open **Reactor**, choose
 **Workspace**, select **+ New profile**, type a name and press Enter. Open
 **Reactor** again and choose **Time**. Drag Calendar to the desk. Go back
 to **Workspace** to add Geometry. Its personal profile entry takes you back
@@ -42,7 +46,14 @@ to that live arrangement.
 | --- | --- |
 | Tab or Shift+Tab | Switch desks. A switch cancels any unfinished drag. |
 | R | Browse the Reactor. Type to search, use arrows to select and Enter to open or place. Drag a package to place its layout. |
-| N or + Desk | Add an empty personal desk under the current application. |
+| Home or H | Set the full-screen arrangement aside. The four loose cards light up. Press again to return. |
+| Split across or Split down | Show the selected card and a neighbor side by side or stacked. Stage shows one card. Collapse returns to the desk. |
+| Undo and Redo | Walk this desk's last 50 edits. Selecting a card and changing the stage leave history alone. |
+| Snap | Align facing edges while dragging. The cards remain independent. |
+| Desktop and Wiring | Switch between live content and an inspection of the same instrument identities. These presets have no published ports. |
+| Arrangements | Switch by full name, rename a desk or create one. |
+| Commands or K | Show desk actions, including those that do not fit on a narrow bar. |
+| N or + | Add an empty personal desk under the current application. |
 | E | Name the active workbench. Enter applies and Escape cancels. |
 | A | Show Activity with this desk's card count, revision and permission decisions. |
 | S | Open Settings. Select an edge and adjust the anchor with − or + in 25% steps. Left and right arrows also move the anchor. |
@@ -51,13 +62,34 @@ to that live arrangement.
 | Escape | Dismiss the active inlay, go back in the Reactor or cancel a drag. |
 | T or Q | Toggle theme or exit while the desk has focus. |
 
-This host preview keeps up to four live desks in memory. The two shipped
-presets leave space for two personal desks. Name entry accepts ASCII letters,
-digits, spaces, hyphen, period and colon up to 44 characters. Closing the
-display discards the arrangements and preferences. The kit's model has no
-four-tab limit. The preview does not start a monitoring service or launch
-foreign programs. The server-backed HTML application runs in its own host
-target. The two targets do not yet share live state.
+The two shipped presets leave space for two personal desks in the preview.
+The kit itself has no four-tab limit. Name entry accepts ASCII letters,
+digits, spaces, hyphen, period and colon up to 44 characters. Hover over a
+key to see its name. The **Stage** and **Split** controls present temporary
+views. Use **Home** to edit the free desk while holding a stage. Session
+readings on a stage describe that temporary layout. Activity reports on the
+underlying desk.
+
+### Reopen a desk
+
+The interactive Linux host saves committed changes automatically. Restart
+to recover the selected desk, application bindings, names, instrument order,
+positions and sizes, theme, motion preference and drawer anchor. A restart
+creates fresh policy state and clears inlays, undo history, Snap, Wiring,
+held stages and unfinished gestures.
+
+The default profile lives in `$XDG_STATE_HOME/anomalous-uniscreen` with
+`$HOME/.local/state` as the fallback state directory. Set `OCULUS_STATE_DIR`
+to an absolute path under a trusted parent. Give it a new leaf on first use.
+The host creates a private directory and holds the Dimension lock while
+open. A busy, incomplete or damaged profile stops the launch and preserves
+the existing files. Use `OCULUS_EPHEMERAL=1 make oculus-uniscreen` for an
+isolated session that skips profile storage. The one-frame smoke always
+runs this way.
+
+The preview does not start a monitoring service or launch foreign programs.
+The server-backed HTML application runs in its own host target. The two
+targets do not yet share live state.
 
 ## Dependencies
 
@@ -103,7 +135,7 @@ Use sibling checkouts by default. The overrides below accept absolute paths.
 | Override | Expected source |
 | --- | --- |
 | `LAMBDA_DIR` | exec-lambda with the Ny desktop, chrome, scene and instrument modules |
-| `DIMENSION_DIR` | exec-anomalous-dimension with `anomalous.html` and `anomalous.desk` |
+| `DIMENSION_DIR` | exec-anomalous-dimension with `anomalous.html`, `anomalous.desk` and `anomalous.settings` |
 | `NIL_ROOT` and `DISPLAY_ROOT` | Source trees for the display runtime and provider. Only the Uniscreen targets use these. |
 | `NILWEB_SRC` and `NILWEBVIEW_SRC` | The respective source directories of exec-nil-framework-web and exec-nil-framework-webview |
 | `NILWEBVIEW_PROVIDER` | Trusted absolute path to the Linux GTK4 and WebKitGTK 6 provider. Defaults to `libnilwebview.so` in the host SDK. |
@@ -111,9 +143,13 @@ Use sibling checkouts by default. The overrides below accept absolute paths.
 | `ANTIMATTER_SERVER_INTERPRETER` | Interpreter built from the server’s pinned NIL sources. Independent of the client SDK. |
 | `ANTIMATTER_RENDERER_DIR` | Optional renderer build containing the Lambda entry point. Defaults to Antimatter Next's dist directory. |
 
-The tested inputs include Dimension `8e2b5cf`, nil-web `082af3a`, nil-webview
-`90f953f` and exec-lambda `4d53730` or `8dc01fe`. These targets compile
-the Dimension sources directly. Build the provider with CMake in the WebView checkout.
+The UNIBAR uses Dimension `a2695b2` for `describe_unibar`. The desktop and
+Reactor were tested with exec-lambda `4371f01` and `64ee88f`. The host
+compiles these sources directly. Persistent settings run in the safe VM because the tested native
+backend cannot yet decode the binary settings snapshot with `text.from_bytes`.
+The layout codec and desk controls run in both modes.
+
+The web target uses nil-web `082af3a` and nil-webview `90f953f`. Build the provider with CMake in the WebView checkout.
 It must expose the optional GTK4 child entry point. Point
 `NILWEBVIEW_PROVIDER` at the resulting `build/native/libnilwebview.so`.
 Build the renderer using Antimatter Next's own project instructions. Its
@@ -145,9 +181,14 @@ arrangement policy and rendered result. It does not authenticate an agent.
 - The [instrument presenter](src/oculus/lambda/instruments.ny) keeps the
   scene and transient labels together. Each desk retains a Lambda launcher.
   The presenter accounts for the Reactor, calendar, clock, geometry,
-  revision, focus, hover, empty field and theme during redraws. Stage hit
-  testing works. The free presenter declines a staged page until a stage
-  content presenter is available.
+  revision, focus, hover, empty field and theme during redraws.
+- The [UNIBAR](src/oculus/lambda/unibar.ny) supplies one geometry for
+  drawing and input. The [stage presenter](src/oculus/lambda/stage.ny)
+  projects a temporary Lambda layout and keeps the free page intact.
+- The [profile store](src/oculus/lambda/profile.ny) alternates between two
+  private layout files. A versioned Dimension setting selects the committed
+  file and records its digest. The [codec](src/oculus/lambda/layout_record.ny)
+  validates the record and rebuilds controls from trusted local definitions.
 - The [web client](src/oculus/lambda/web.ny) navigates one application-owned
   control to the server's `/?surface=lambda` route. The host creates one
   window and a dedicated expanding column. `mount_html` puts a WebKit

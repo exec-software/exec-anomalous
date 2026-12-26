@@ -48,6 +48,13 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Lambda** | The desktop layer that composes applications, data and system controls. |
 | **Oculus** | The layer that resolves layout, routes input and presents pixels. |
 | **UNIBAR** | The top bar and its menu. It holds system entries and commands for the current application. |
+| **Home** | The four loose cards on the UNIBAR. Press once to set the stage aside, then again to return to the surviving cards. |
+| **Split across** | Place two regions side by side. |
+| **Split down** | Place one region above the other. |
+| **Collapse** | Dismiss a staged arrangement and return to the desk. The underlying cards stay in place. |
+| **Layer** | A way of working with the same desk. Desktop shows usable content. Wiring exposes the shapes and their ports. |
+| **Arrangements** | The desk switcher. It shows the full names of open desks and provides naming and creation commands. |
+| **Commands** | Actions available for the current desk, including controls that do not fit on the bar. |
 | **Drawer** | A configurable slide-out collection. A placement in the upper half folds it into the UNIBAR menu. |
 | **Inlay** | A system application presented within the Uniscreen. Activity, Settings and Terminal open this way. |
 | **Desk** | A live workspace selected by a tab. The tab is its selector. |
