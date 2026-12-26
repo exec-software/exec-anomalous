@@ -42,7 +42,7 @@ objects=target/android-ndk
     sha256sum "$client/entry.S" "$client/android_startup.c" "$objects/"*.o
 } > "$run/toolchain.txt"
 
-cargo xtask linux-application-smoke 2>&1 | tee "$run/smoke.log"
+cargo run --locked --package xtask -- linux-application-smoke 2>&1 | tee "$run/smoke.log"
 # xtask verified the complete linked RX bytes against the compact deployment,
 # loader and final kernel. Also require the NDK path in that exact client.
 image=build/linux-application/client.elf

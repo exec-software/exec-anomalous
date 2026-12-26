@@ -1,0 +1,187 @@
+# Building and testing Anomalous with Djinn
+
+Run commands from the root of a Git checkout. The [Djinn launcher](../djinn)
+starts the bundled Matrix program and connects the terminal or pipes to
+the host tools. You can test the Rust code, build a boot image and run it
+in QEMU without installing a NIL SDK or initializing submodules.
+
+## Set up a checkout
+
+Use x86-64 Linux with `/proc` mounted, Git, Bash, Python 3.11 or newer,
+`sha256sum`, GNU binutils, a host linker and rustup. On Ubuntu 24.04, install `libz3-4` for the
+bundled executable. The
+[Rust toolchain file](../rust-toolchain.toml) selects the pinned nightly,
+components and `x86_64-unknown-none` target. Allow rustup and Cargo to
+fetch any missing toolchains and dependencies on the first run.
+
+```sh
+./setup.sh
+./djinn inspect
+./djinn run -- list
+./djinn test
+```
+
+[Setup](../setup.sh) creates local working directories, verifies the bundled
+executable against its recorded checksum and runs `inspect`. You can repeat
+`inspect` after changing the [project manifest](../djinn.anomalous.nildata).
+`list` prints the available target names and their descriptions.
+
+The image build also runs a source and history scan. If you already have
+Gitleaks 8.30.1 on `PATH` or have set `GITLEAKS` to its executable, the
+default setup is sufficient. Otherwise install it locally with
+`./setup.sh --scanner`, which needs `curl` and `tar`. Use `./setup.sh --tools`
+to install both the scanner and the formatter. The formatter requires pip.
+
+```sh
+./djinn build
+./djinn run -- smoke
+```
+
+The first command writes `build/anomalous.img`. The second requires
+`qemu-system-x86_64` and builds its own headless test configuration.
+Keep these images on virtual disks.
+
+## Choose a check
+
+| Command | What it exercises |
+| --- | --- |
+| `./djinn test` | Rust tests for the ABI, ELF adapter, kernel library and `xtask`. No guest is started. |
+| `./djinn run -- eidolon-test-reference` | The Python framebuffer codec and its input validation, without an SDK. |
+| `./djinn check` | Rust formatting, host tests, freestanding configurations, artifact and image checks, Clippy, script tests and standalone Oculus proofs. |
+| `./djinn ci` | Scan, format check, project inspection, audit tests, manual build and verification, provider tests, `test`, `check`, the normal image and the QEMU boot smoke test, stopping at the first failure. |
+
+Before running `check`, provide the [pinned Linux loader inputs](../readme.md#pinned-linux-regression-inputs)
+and a [compatible standalone SDK](optional-runtime.md#choose-an-installed-sdk)
+for Oculus. The loader checks validate file contents, so a newer host
+distribution may need paths to retained copies. For `ci`, also install
+the scanner, formatter, QEMU and Python Markdown (`python3-markdown` on
+Ubuntu) for the documentation tests. Run a guest check to verify a boot.
+
+## Format code
+
+Install Ruff 0.14.10 with `./setup.sh --formatter` or point `RUFF` to an
+existing copy. Rustfmt comes from the pinned Rust toolchain. Review the
+resulting Git diff before committing.
+
+| Command | Scope |
+| --- | --- |
+| `./djinn format` | Format the Rust workspace and Djinn Python providers and tests. |
+| `./djinn format --check` | Check that same scope without writing files. Required by the portable workflow. |
+| `./djinn format --all-python` | Extend the formatting pass to all tracked Python files. Add `--check` to preview migration work. |
+| `./djinn format path/to/file.mat` | Apply the starter kit’s Matrix or Ny rules to a selected `.mat`, `.matrix` or `.ny` file. |
+
+## Scan source and history
+
+`./djinn scan` verifies the bundled executable against its recorded SHA-256
+digest and checks the Git object store. Gitleaks 8.30.1 then scans three
+inputs separately. These are the tracked and non-ignored working files,
+staged changes and history reachable from local refs. The image build
+and `ci` stop on any failure. Guest development targets can run independently.
+
+The [source audit workflow](../.github/workflows/source-audit.yml) checks
+pushes and pull requests and requests the same checks on the default
+branch at minutes 13 and 43 of every UTC hour. GitHub may delay a run.
+The workflow uses a full fetch and read-only repository access. Check
+[scheduled runs](https://github.com/exec-software/exec-anomalous/actions/workflows/source-audit.yml?query=event%3Aschedule)
+for the actual start time and result. To rerun manually, select **Run workflow**
+in the source audit. Manual runs and push checks have different event labels.
+
+Use a clean checkout **without initialized submodules** for this scan.
+The audit records the two reviewed Git pins and scans `.gitmodules`.
+Unknown pins, missing directories and populated submodules stop the scan.
+Audit external repositories separately in their own checkouts.
+Detailed reports remain private and temporary. To retain local evidence,
+follow the [contributor instructions](../CONTRIBUTING.md).
+
+## Read the local manual
+
+Install `python3-markdown` for `/usr/bin/python3` on Ubuntu. Run
+`./djinn doc`, then open `.execute/djinn-void/doc/v1/index.html` in a
+browser. Search, the guides, decisions, specifications and screenshots
+work offline. The Rust workspace index links to crate sources on GitHub.
+`./djinn doc check` renders in memory and fails on missing, extra or
+changed output. Only the current version’s generated directory is replaced.
+
+## Guest checks
+
+Choose the boot that matches your change. Each command builds the
+configuration it exercises.
+
+```sh
+./djinn run -- smoke                   # require boot.ready and kernel.interrupts.ready
+./djinn run -- fault-smoke             # check attribution of an invalid opcode
+./djinn run -- threshold-stream-smoke  # exercise BIOS transfer sizes and rejection paths
+./djinn run -- desktop-smoke           # verify desktop rendering and shell handoff
+./djinn run -- workspace-smoke         # test the workspace in QEMU
+```
+
+Use `./djinn run` for an interactive boot. For the graphical workspace,
+`./djinn run -- workspace-image` builds `build/workspace-dev.img` without
+launching the VM. To build and launch it on a graphical host, run
+`./djinn run -- workspace-run`. To force software emulation, use
+`ANOMALOUS_QEMU_ACCEL=tcg ./djinn run -- workspace-run`.
+
+The `virtualbox`, `desktop-virtualbox` and `workspace-virtualbox` targets
+require VirtualBox 7 and `VBoxManage`. They create or update a development
+VM and start it. See the [development guide](development-guide.md#build-and-boot)
+for additional image, inspection and boot targets.
+
+## Optional components
+
+Pass a target and its arguments after `./djinn run --`. Use absolute
+paths for inputs shared across components. The Oculus and Eidolon
+commands run in their respective directories.
+
+```sh
+export NY_RUNTIME_DIR=/absolute/path/to/sdk
+./djinn run -- oculus-all-smoke
+./djinn run -- eidolon-test
+```
+
+The default SDK directory is `runtime/`. The [runtime guide](optional-runtime.md)
+lists current NIL and legacy Ny tool names, native library requirements
+and separate pins for the Ny object and vessel. [Eidolon](../eidolon/README.md)
+needs an LLVM-enabled SDK for native tests. [Oculus](../oculus/README.md#dependencies)
+uses a separate `NIL_SDK` selection for its Linux host controller.
+
+The project targets run directly through Djinn. GNU Make is needed only
+when invoking an external build, such as the [Matrix submodule](../.gitmodules)
+for `archon-check` or `archon-smoke`, or the Linux display provider for
+the Oculus canvas. The [Android guest tests](../tools/android-ndk/README.md)
+require their own NDK and runtime inputs.
+
+## Maintain the build commands
+
+The [Matrix entry point](../.execute/djinn/code/src/main.matrix) checks
+the project manifest. A [Python adapter](../.execute/djinn/code/scripts/anomalous.py)
+dispatches [system](../.execute/djinn/code/scripts/anomalous_targets.py)
+and [component](../.execute/djinn/code/scripts/anomalous_components.py)
+targets. The Rust [image builder](../tools/xtask/) still controls linking,
+image layout and boot assertions. A workspace-wide Cargo build would
+select the host linker for freestanding vessels. Use the named targets
+to preserve their individual build settings.
+
+The provider tests include rendering a small manual with Python Markdown.
+To run the tests and inspect the underlying image builder's commands, use
+the following from the repository root.
+
+```sh
+python3 -B -m unittest discover -s tools -p 'test_djinn*.py'
+cargo run --locked --package xtask -- --help
+```
+
+When changing the Matrix sources, rebuild the bundled executable with
+a [compatible compiler](optional-runtime.md#other-sdk-consumers) using
+`NIL_SDK=/absolute/path/to/sdk sh .execute/djinn/code/scripts/build.sh`.
+After reviewing the changes, run
+`sha256sum .execute/djinn.an > .execute/djinn.sha256` and commit the
+source, executable and checksum together. The
+[architecture decision](adr/0230-use-djinn-for-anomalous-builds.md)
+records the rationale and the division of responsibilities.
+
+Djinn keeps Cargo output in `target/` and image artifacts in `build/`.
+Use real directories for both. `./djinn clean` runs Cargo cleanup and
+removes top-level `.bin`, `.debug`, `.elf`, `.img`, `.log`, `.o`, `.png` and
+`.ppm` files in `build/`. Copy any captures you intend to keep first.
+Use `./djinn run -- oculus-clean` for Oculus build output and
+`./djinn run -- eidolon-clean` for reference and test Python caches.

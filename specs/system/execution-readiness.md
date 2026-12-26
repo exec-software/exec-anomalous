@@ -136,7 +136,7 @@ exit occurs. [Guest log](../../notebook/Development/2026-12-21%20Linux%20Loader%
 ## Frozen conversation baseline for Linux ELF (2026-12-21)
 
 The original reader and the three-page keyboard replay are the native
-comparison targets. Run `make native-renderer-comparison-smoke` with the
+comparison targets. Run `./djinn run -- native-renderer-comparison-smoke` with the
 two provisioned Matrix packages. Exact comparison includes both refusal
 bodies. A separate Linux host check requires the observed HTTP 400 and
 422 responses. Twenty-five successful exchanges match the Linux service
@@ -1507,9 +1507,9 @@ and mediated execution remain separate. The
 [Native Manifest Loader Log](../../notebook/Development/2026-11-11%20Native%20Manifest%20Loader%20Log.md)
 records artifact identities, limitations and retained attempts.
 
-Reproduce the retained proof with `make native-manifest-smoke`.
-`make native-manifest-image` builds its inspected image and external packages;
-`make native-manifest-inspect` inspects the loader artifact. The installed SDK
+Reproduce the retained proof with `./djinn run -- native-manifest-smoke`.
+`./djinn run -- native-manifest-image` builds its inspected image and external packages;
+`./djinn run -- native-manifest-inspect` inspects the loader artifact. The installed SDK
 is unchanged; fixture provenance identifies the separately qualified compiler.
 
 ## Previous host program-manifest admission (2026-11-11)
@@ -2160,15 +2160,15 @@ when the current text equals the last acknowledged baseline.
 Bounded native qualification passed, including model/protocol/tooling checks,
 the host Antimatter save reference and native execution evidence. The
 [Native Document Log](../../notebook/Development/2026-10-04%20Native%20Document%20Log.md) records the
-current checkpoint and evidence. Use `make native-document-inspect`,
-`make native-document-image` and `make native-document-smoke`.
+current checkpoint and evidence. Use `./djinn run -- native-document-inspect`,
+`./djinn run -- native-document-image` and `./djinn run -- native-document-smoke`.
 Close/reopen preserves bytes only while the RAM service survives. Proposed
 [ADR 0057](../../docs/adr/0057-prove-elf-loading-of-the-native-document-contract.md) implements
 the same contract through the userspace ELF loader, with bounded qualification
 complete. The [ELF Document Log](../../notebook/Development/2026-10-04%20ELF%20Document%20Log.md)
 records the final evidence and unchanged native client bytes. Use
-`make elf-document-inspect`, `make elf-document-image` and
-`make elf-document-smoke`. Proposed
+`./djinn run -- elf-document-inspect`, `./djinn run -- elf-document-image` and
+`./djinn run -- elf-document-smoke`. Proposed
 [ADR 0058](../../docs/adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md)
 qualifies bounded native editor replacement with the service retained. All
 50 qualification checks and two development-image restorations passed; the
@@ -2178,8 +2178,8 @@ Its oracle distinguishes discarded queued saves from committed saves with lost
 replies, checks fresh authority and verifies exact recovered bytes. Host tests
 passed: 491 for the relaunch kernel, 531 with all kernel features, 207 for tooling,
 and 18 each for the editor and document protocol. TCG/Intel and KVM/AMD passed at
-96 MiB and 320 MiB with matching captures. Use `make native-relaunch-inspect`,
-`make native-relaunch-image` and `make native-relaunch-smoke`.
+96 MiB and 320 MiB with matching captures. Use `./djinn run -- native-relaunch-inspect`,
+`./djinn run -- native-relaunch-image` and `./djinn run -- native-relaunch-smoke`.
 
 Proposed [ADR 0059](../../docs/adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md)
 implements adjacent native/ELF replacement scenarios against the same known-byte
@@ -2193,8 +2193,8 @@ native baseline in all six backend/size runs, excluding only the event prefix,
 route label and individually bounded timer counts. The
 [ELF Relaunch Log](../../notebook/Development/2026-10-04%20ELF%20Relaunch%20Log.md)
 records the full evidence.
-Use `make elf-relaunch-inspect`, `make elf-relaunch-image` and
-`make elf-relaunch-smoke`. Scoped filesystem persistence with explicit durability
+Use `./djinn run -- elf-relaunch-inspect`, `./djinn run -- elf-relaunch-image` and
+`./djinn run -- elf-relaunch-smoke`. Scoped filesystem persistence with explicit durability
 semantics follows that comparison.
 
 ## Completed native startup and private arena increment
@@ -2209,8 +2209,8 @@ layouts, with guard/NX fault cases followed by a fresh zeroed launch.
 
 All 43 qualification checks and two image restorations passed; the
 [Native Runtime Log](../../notebook/Development/2026-10-04%20Native%20Runtime%20Log.md) retains current receipts
-and failures. Use `make native-runtime-inspect`, `make native-runtime-image`
-and `make native-runtime-smoke`. ADR 0056 implements the bounded native document
+and failures. Use `./djinn run -- native-runtime-inspect`, `./djinn run -- native-runtime-image`
+and `./djinn run -- native-runtime-smoke`. ADR 0056 implements the bounded native document
 follow-up above, now qualified; ADR 0057 also qualifies its bounded ELF
 comparison. This remains
 a Rust proof client, not full Antimatter/Electron.
@@ -2439,7 +2439,7 @@ after a narrow display-capture harness correction. The
 [Owned Sustained Dispatch Log](../../notebook/Development/2026-10-03%20Owned%20Sustained%20Dispatch%20Log.md)
 records the interrupted attempt's diagnostic limit, final hashes and backend
 comparison, and 4.002-GiB peak scope memory with no OOM under a 6-GiB cap.
-`make owned-dispatcher-smoke` runs this separate proof at both RAM sizes.
+`./djinn run -- owned-dispatcher-smoke` runs this separate proof at both RAM sizes.
 That checkpoint selected the application CPU/copy/fault gate now qualified
 within ADR 0048's stated limits above.
 No general loader, stable ABI, FPU/TLS ownership, or native Antimatter execution

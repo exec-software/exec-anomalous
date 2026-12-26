@@ -9,29 +9,30 @@ can exercise the desktop model or open the full server-backed application.
 
 ## Choose a host target
 
-Run these commands from the Anomalous repository root.
+Run [Djinn](../docs/djinn.md) from the Anomalous repository root.
+See [dependencies](#dependencies) for the SDK and Linux display requirements.
 
 | Command | What happens |
 | --- | --- |
-| `make oculus-all-smoke` | Rebuilds as needed and runs all 16 standalone Matrix suites. |
-| `make oculus-lambda-smoke` | Compiles the real exec-lambda controller and scene builder with Oculus, then compares interpreter and native results. |
-| `make oculus-desks-smoke` | Compares desk, Reactor, drawer and inlay behavior in the VM and native executable. |
-| `make oculus-commands-smoke` | Exercises Settings, command search, shortcut capture, conflicts and focus in the VM and native executable. |
-| `make oculus-lambda-stage-smoke` | Checks vertical and horizontal splits and Home after edits and removals. |
-| `make oculus-history-smoke` | Checks snapping, replay authorization, revision limits and undo branching. |
-| `make oculus-layout-smoke` | Compares VM and native layout round trips, migration from versions 1–3 and rejection of malformed records. |
-| `make oculus-profile-smoke` | Reopens private profiles in separate safe VM processes and checks shortcut changes, reset, fresh permissions, locking and corruption handling. |
-| `make oculus-uniscreen` | Opens the Ny desktop preview in a single resizable Linux display. |
-| `make oculus-uniscreen-smoke` | Presents one Uniscreen frame through the nested display provider and exits. |
-| `make oculus-canvas` | Builds the optional Linux provider and opens the full canvas with its controls. |
-| `make oculus-canvas-preview-smoke` | Presents a canvas frame without opening a profile. |
-| `make oculus-canvas-smoke` | Compares VM and native control, fallback, staging and tooltip behavior using synthetic handles. |
-| `make oculus-inspection-smoke` | Checks shape identity, selection, port state and saved wires through Activity and Terminal. |
-| `make oculus-wiring` | Reopens a personal desk with Monitor and Signal, or places them on a new System usage desk. Access starts off. |
-| `make oculus-wiring-smoke` | Uses deterministic samples to check Reactor composition, grants, live readings, staging, disconnect and revocation in the VM and native executable. |
-| `make oculus-wiring-preview-smoke` | Presents one frame with installed packages or the ordinary desks if unavailable. Skips the profile and the Monitor supervisor. |
-| `make oculus-lambda-web` | Starts Antimatter Next, verifies its readiness token and mounts Lambda as one native Dimension control inside a NIL UI window. |
-| `make oculus-lambda-web-smoke` | Runs the browser client under the interpreter and as a native executable against an isolated server profile. Both must see a mounted Lambda document, registered atoms and a response from the same-origin API. Both resize the control, preserve the document and verify an agent-labelled note in the policy ledger, machine inspection and visible editor before removing it. |
+| `./djinn run -- oculus-all-smoke` | Runs all 16 standalone Matrix suites. |
+| `./djinn run -- oculus-lambda-smoke` | Compiles the real exec-lambda controller and scene builder with Oculus, then compares interpreter and native results. |
+| `./djinn run -- oculus-desks-smoke` | Compares desk, Reactor, drawer and inlay behavior in the VM and native executable. |
+| `./djinn run -- oculus-commands-smoke` | Exercises Settings, command search, shortcut capture, conflicts and focus in the VM and native executable. |
+| `./djinn run -- oculus-lambda-stage-smoke` | Checks vertical and horizontal splits and Home after edits and removals. |
+| `./djinn run -- oculus-history-smoke` | Checks snapping, replay authorization, revision limits and undo branching. |
+| `./djinn run -- oculus-layout-smoke` | Compares VM and native layout round trips, migration from versions 1–3 and rejection of malformed records. |
+| `./djinn run -- oculus-profile-smoke` | Reopens private profiles in separate safe VM processes and checks shortcut changes, reset, fresh permissions, locking and corruption handling. |
+| `./djinn run -- oculus-uniscreen` | Opens the Ny desktop preview in a single resizable Linux display. |
+| `./djinn run -- oculus-uniscreen-smoke` | Presents one Uniscreen frame through the nested display provider and exits. |
+| `./djinn run -- oculus-canvas` | Opens the full canvas with its controls using the optional Linux provider. |
+| `./djinn run -- oculus-canvas-preview-smoke` | Presents a canvas frame without opening a profile. |
+| `./djinn run -- oculus-canvas-smoke` | Compares VM and native control, fallback, staging and tooltip behavior using synthetic handles. |
+| `./djinn run -- oculus-inspection-smoke` | Checks shape identity, selection, port state and saved wires through Activity and Terminal. |
+| `./djinn run -- oculus-wiring` | Reopens a personal desk with Monitor and Signal, or places them on a new System usage desk. Access starts off. |
+| `./djinn run -- oculus-wiring-smoke` | Uses deterministic samples to check Reactor composition, grants, live readings, staging, disconnect and revocation in the VM and native executable. |
+| `./djinn run -- oculus-wiring-preview-smoke` | Presents one frame with installed packages or the ordinary desks if unavailable. Skips the profile and the Monitor supervisor. |
+| `./djinn run -- oculus-lambda-web` | Starts Antimatter Next, verifies its readiness token and mounts Lambda as one native Dimension control inside a NIL UI window. |
+| `./djinn run -- oculus-lambda-web-smoke` | Runs the browser client under the interpreter and as a native executable against an isolated server profile. Both must see a mounted Lambda document, registered atoms and a response from the same-origin API. Both resize the control, preserve the document and verify an agent-labelled note in the policy ledger, machine inspection and visible editor before removing it. |
 
 The interactive targets use a graphical Linux session. The display smoke
 tests can run under Xvfb. The web smoke disables the keyring and keeps the server out of the user's
@@ -42,7 +43,7 @@ window stops the server started by that launch.
 
 ## Try a workbench
 
-Run `make oculus-uniscreen`. The [Uniscreen](src/oculus/lambda/uniscreen.ny)
+Run `./djinn run -- oculus-uniscreen`. The [Uniscreen](src/oculus/lambda/uniscreen.ny)
 starts with the Time and Workspace presets on first use. Their top commands
 add Clock and Geometry respectively. To combine pieces, open **Reactor**, choose
 **Workspace**, select **+ New profile**, type a name and press Enter. Open
@@ -148,7 +149,7 @@ precedence over desk actions.
 
 ### Personalize the canvas
 
-Run `make oculus-canvas` or press **C** on a desk. The controls sit along
+Run `./djinn run -- oculus-canvas` or press **C** on a desk. The controls sit along
 the bottom. The desk and stage stay in place while the preview hides them.
 The four source keys follow the icons from left to right.
 
@@ -166,7 +167,7 @@ Use absolute paths to trusted local regular files. The provider recognizes
 content from the file itself, so names can be extensionless.
 
 ```sh
-OCULUS_IMAGE="/absolute/path/to/picture" OCULUS_MOVIE="/absolute/path/to/movie" make oculus-canvas
+OCULUS_IMAGE="/absolute/path/to/picture" OCULUS_MOVIE="/absolute/path/to/movie" ./djinn run -- oculus-canvas
 ```
 
 These paths belong to the host session. Only the mode, theme and motion
@@ -187,7 +188,7 @@ desk and its generation before using an atom ID.
 
 ### Connect two packages
 
-Run `make oculus-wiring` with the approved Monitor and Signal packages.
+Run `./djinn run -- oculus-wiring` with the approved Monitor and Signal packages.
 You can also choose **+ Usage desk** under either package in the Reactor.
 To compose it yourself, open **Signal** and choose **+ New profile**.
 Name it, add **Peak**, then drag **CPU** or **Memory** from **Monitor**.
@@ -230,7 +231,7 @@ The default profile lives in `$XDG_STATE_HOME/anomalous-uniscreen` with
 to an absolute path under a trusted parent. Give it a new leaf on first use.
 The host creates a private directory and holds the Dimension lock while
 open. A busy, incomplete or damaged profile stops the launch and preserves
-the existing files. Use `OCULUS_EPHEMERAL=1 make oculus-uniscreen` for an
+the existing files. Use `OCULUS_EPHEMERAL=1 ./djinn run -- oculus-uniscreen` for an
 isolated session that skips profile storage. The one-frame smoke always
 runs this way.
 
@@ -243,10 +244,11 @@ targets do not yet share live state.
 
 ## Dependencies
 
-The standalone suites use the repository's historical shared runtime, or
-`NY_RUNTIME_DIR` set to an absolute flat SDK path. See the
-[optional runtime notes](../docs/optional-runtime.md). Use `make -B` when
-changing the SDK so all cached programs are recompiled.
+The standalone Matrix suites need `nilcompiler`, `nilinterpreter` and
+`nilstd/` in `runtime/` at the repository root or in the absolute SDK
+directory selected by `NY_RUNTIME_DIR`. See the [shared SDK selection guide](../docs/optional-runtime.md) for Eidolon compatibility. When changing
+SDKs, clear the Oculus build directory with `./djinn run -- oculus-clean`
+before running the suites again.
 
 The controller tests, desk tests and web targets use a separate LLVM-enabled
 Linux host SDK with record arrays. The web client also uses `nil.std.ui` and `webview.v1.mount`. Set
@@ -272,6 +274,7 @@ nested Linux provider is `exec-nil-framework-display` at `baa82c5` and its
 matching runtime is `exec-nil-framework-display-runtime` at `b13a6bd`.
 Use SDL2 and PangoCairo development packages. From the Anomalous root,
 build the two display tools and the provider with the following commands.
+The provider has its own build system in the separate display checkout.
 
 ```sh
 runtime="$(realpath ../exec-nil-framework-display-runtime)"
@@ -281,8 +284,9 @@ make -C ../exec-nil-framework-display build/linux-nested.so
 ```
 
 The optional `linux-canvas.so` also needs EGL, GLES2 and GdkPixbuf
-development packages. The field has a Cairo fallback. Image formats
-include PNG, JPEG, BMP and WebP with the corresponding loaders. Movies
+development packages. Build it in that same external checkout with
+`make -C ../exec-nil-framework-display build/linux-canvas.so`.
+The field has a Cairo fallback. Image formats include PNG, JPEG, BMP and WebP with the corresponding loaders. Movies
 use GStreamer 1.0 at runtime with the GdkPixbuf sink and the demuxer and
 decoder for WebM VP8/VP9, Ogg Theora or MP4 H.264. Run
 `make -C ../exec-nil-framework-display check-canvas` to exercise real
@@ -394,7 +398,7 @@ arrangement policy and rendered result. It does not authenticate an agent.
   child in that column. The host polls both queues and closes the control
   before closing its window. Page messages have no native command authority.
 - [Stage boundaries](src/oculus/lattice/stage-edges.mat) run in both Oculus
-  and the freestanding Ny drawing vessel. `make ny-vessel-smoke` verifies
+  and the freestanding Ny drawing vessel. `./djinn run -- ny-vessel-smoke` verifies
   the guest's computed rectangle and every pixel in QEMU.
 
 Running the full Lambda desktop in the guest still needs a dedicated
