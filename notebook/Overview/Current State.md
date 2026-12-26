@@ -3568,7 +3568,7 @@ user-space runtime and production session host around the bounded router proof.
 
 ## Evidence pointers
 
-- [`README.md`](../../README.md) — current supported build and boot workflow
+- [`readme.md`](../../readme.md) — current supported build and boot workflow
 - [`docs/roadmap.md`](../../docs/roadmap.md) — capability gates
 - [`specs/system/boot.md`](../../specs/system/boot.md) — implemented Threshold path
 - [`specs/system/kernel.md`](../../specs/system/kernel.md) — implemented fault, fixed isolation, memory, and interrupt/input paths
