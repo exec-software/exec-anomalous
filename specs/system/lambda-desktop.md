@@ -111,7 +111,11 @@ unattended agent cannot authorize its own outgoing connection or export.
 
 The [Oculus host targets](../../oculus/README.md) exercise Lambda's Ny
 controller, Matrix geometry and a separate server-backed Antimatter surface
-inside one native HTML control. The [workspace launcher](desktop-launcher.md)
+inside one native HTML control. The interactive Linux preview includes a
+contextual UNIBAR, independent tabs, in-memory Reactor profiles, a movable
+drawer with reduced motion and Activity, Settings and read-only Terminal
+inlays. The web smoke matches a synthetic agent's inspected note to its
+visible editor and verifies its removal. The [workspace launcher](desktop-launcher.md)
 describes the older bounded guest experiment. The fixed
 [Ny vessel](../../docs/adr/0183-qualify-ny-link-admission.md) exercises
 link admission within its own fixture.
