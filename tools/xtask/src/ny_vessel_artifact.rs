@@ -69,19 +69,22 @@ pub(super) const expected_exit_code: i32 = 42;
 /// runtime ABI hooks, three more because it allocates, and the symbols the
 /// vessel's own Anomalous half defines. No libc name may appear beside them,
 /// and no further host symbol may arrive unnoticed -- the surface Ny can reach
-/// is this list: five rites and one cell the host wrote.
+/// is seven rites, one mode cell and a bounded text comparator.
 ///
-/// The two link rites were added by ADR 0176. The whole value of pinning this
+/// The three link rites were added by ADR 0176. The whole value of pinning this
 /// is that widening it is a deliberate act: a vessel that could quietly import
 /// one more host symbol is a vessel whose authority surface nobody is
 /// measuring, so this list failing is the guard working and not an obstacle.
-const expected_object_imports: [&str; 14] = [
+const expected_object_imports: [&str; 17] = [
     "anomalous_rite_console_write",
+    "anomalous_rite_display_fill",
+    "anomalous_rite_endpoint_receive",
     "anomalous_rite_endpoint_send",
     "anomalous_rite_input_read",
     "anomalous_rite_port_declare",
     "anomalous_rite_yield",
     "anomalous_vessel_mode",
+    "anomalous_vessel_text_equal",
     "nyrt_abi_version",
     "nyrt_alloc",
     "nyrt_context_begin",
@@ -96,13 +99,15 @@ const expected_object_imports: [&str; 14] = [
 /// stage cannot be mistaken for this one.
 pub(super) const header_magic: u64 = 0x4e59_5f56_4553_5331;
 /// magic, image length, entry, peer entry, console return, input return,
-/// yield return, exit return, failure, mode cell.
-pub(super) const header_bytes: usize = 10 * 8;
+/// yield return, exit return, failure, mode cell, fill return, declare return,
+/// send return, receive return. Append new addresses at the end so existing
+/// offsets stay fixed for the kernel reader.
+pub(super) const header_bytes: usize = 14 * 8;
 
 pub(super) struct artifact {
     /// The relocation-free wrapper the kernel link consumes.
     pub(super) object: PathBuf,
-    /// The vessel's RX bytes, as they must appear in its single code page.
+    /// The vessel's RX bytes, as they must appear in its code extent.
     pub(super) image: Vec<u8>,
     /// Addresses the kernel harness checks against its own mapping.
     pub(super) entry: u64,
@@ -119,6 +124,13 @@ pub(super) struct artifact {
     /// entry to choose the run. Not an address in the code page, so it is
     /// bounds-checked against the writable profile instead.
     pub(super) mode_cell: u64,
+    /// Where the display stub resumes. The drawing run returns through it, so
+    /// the fixture can require the gate to have come from the stub it thinks
+    /// it is answering rather than from anywhere in the image.
+    pub(super) fill_return: u64,
+    pub(super) declare_return: u64,
+    pub(super) send_return: u64,
+    pub(super) receive_return: u64,
 }
 
 pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, String> {
@@ -146,6 +158,8 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
             nil.as_os_str().into(),
             source.join("vessel.ny").into_os_string(),
             source.join("reply.matrix").into_os_string(),
+            root.join("oculus/src/oculus/lattice/stage-edges.mat")
+                .into_os_string(),
         ],
         &output,
         "compiler",
@@ -267,6 +281,10 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         input_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_input_return")?,
         yield_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_yield_return")?,
         exit_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_exit_return")?,
+        fill_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_fill_return")?,
+        declare_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_declare_return")?,
+        send_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_send_return")?,
+        receive_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_receive_return")?,
         mode_cell: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_mode")?,
     };
     check_layout(&artifact, &symbols)?;
@@ -377,6 +395,10 @@ fn check_layout(artifact: &artifact, symbols: &str) -> Result<(), String> {
         ("input_return", artifact.input_return),
         ("yield_return", artifact.yield_return),
         ("exit_return", artifact.exit_return),
+        ("fill_return", artifact.fill_return),
+        ("declare_return", artifact.declare_return),
+        ("send_return", artifact.send_return),
+        ("receive_return", artifact.receive_return),
     ] {
         if !(image_base..image_base + artifact.image.len() as u64).contains(&address) {
             return Err(format!("Ny vessel {name} lies outside its code page"));
@@ -474,6 +496,10 @@ fn write_wrapper(root: &Path, output: &Path, artifact: &artifact) -> Result<(), 
         artifact.exit_return,
         artifact.failed,
         artifact.mode_cell,
+        artifact.fill_return,
+        artifact.declare_return,
+        artifact.send_return,
+        artifact.receive_return,
     ];
     let mut header = String::from(
         ".section .rodata.ny_vessel_header,\"a\",@progbits\n\

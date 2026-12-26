@@ -4,6 +4,16 @@
 !!! A window carries everything the session manager needs: identity,
 !!! lifecycle state, position/size, workspace assignment, z-order,
 !!! focus state, and a human-readable label.
+!!!
+!!! **Frozen as the arrangement primitive (ADR 0178).** This is a stacking
+!!! window: pixel rectangles and a global z order. The desktop layer is built
+!!! on `oculus.lattice.*` instead, which places things as fractions of a region
+!!! and has no z order to speak of.
+!!!
+!!! It is retained rather than removed because Anomalous still needs it, for
+!!! foreign windows under a veil: a Linux application does not know what a
+!!! lattice is and expects exactly this. What it stopped being is the model the
+!!! desktop is built on. Add nothing here for the desktop's sake.
 
 book oculus.window.record
 

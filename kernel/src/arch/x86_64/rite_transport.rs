@@ -472,6 +472,41 @@ pub(super) unsafe fn write_reply(
     unsafe { write_mailbox_bytes(mailbox_alias, 0, &bytes) }
 }
 
+/// Reserve the largest link answer before a service can change its queue.
+/// Only the stopped vessel owns this physical page throughout the gate.
+#[cfg(any(test, feature = "ny_vessel_test"))]
+pub(super) fn link_reply_fits(mailbox_alias: u64) -> bool {
+    mailbox_span_fits(
+        mailbox_alias,
+        0,
+        call_size + crate::ipc::ipc_payload_capacity,
+    )
+}
+
+/// Publish a checked reply after the correlated service and channel commit.
+/// Clear the old call body even for a refusal. Publish the size word last.
+///
+/// # Safety
+///
+/// The caller holds the live, preflighted alias and exclusive single-CPU
+/// gate interval until publication completes. The vessel cannot run meanwhile.
+#[cfg(all(feature = "ny_vessel_test", not(test)))]
+pub(super) unsafe fn publish_link_reply(mailbox_alias: u64, reply: rite_reply, body: &[u8]) {
+    debug_assert!(link_reply_fits(mailbox_alias));
+    debug_assert_eq!(reply.payload_size as usize, body.len());
+    debug_assert!(body.len() <= crate::ipc::ipc_payload_capacity);
+    let prefix = encode_reply_bytes(reply);
+    // SAFETY: The caller retains the checked page. All spans fit inside
+    // one mailbox. No fallible operation follows a service commit.
+    unsafe {
+        write_mailbox_bytes_unchecked(mailbox_alias, 0, &[0, 0]);
+        clear_mailbox_bytes_unchecked(mailbox_alias, call_size, page_size - call_size);
+        write_mailbox_bytes_unchecked(mailbox_alias, call_size, body);
+        write_mailbox_bytes_unchecked(mailbox_alias, 2, &prefix[2..]);
+        write_mailbox_bytes_unchecked(mailbox_alias, 0, &prefix[..2]);
+    }
+}
+
 pub(super) fn encode_reply_bytes(reply: rite_reply) -> [u8; reply_size] {
     let mut bytes = [0_u8; reply_size];
     bytes[0..2].copy_from_slice(&reply.header_size.to_le_bytes());

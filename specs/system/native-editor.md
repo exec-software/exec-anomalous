@@ -1,10 +1,10 @@
 # Bounded native editor models
 
-The user clarified the application target in
-[ADR 0073](../../docs/adr/0073-run-linux-antimatter-through-the-linux-veil.md): run the
-existing Linux Antimatter build through the Linux compatibility backend.
-The native reference components below supply regression evidence; they are not
-a frontend port or a requirement to convert Antimatter to `.re`.
+[ADR 0073](../../docs/adr/0073-run-linux-antimatter-through-the-linux-veil.md)
+describes running the existing Linux Antimatter build through the Linux
+compatibility backend. The native reference components below supply regression
+evidence. The Linux route requires neither a frontend port nor conversion to
+Reliquary.
 
 The editor models are userspace prerequisites for the native Antimatter direction
 in [ADR 0045](../../docs/adr/0045-select-native-antimatter-ny-and-hag-direction.md).
@@ -89,10 +89,14 @@ rendered pixels independently. Such a trace remains scripted; it does not
 establish keyboard routing or interactive Antimatter execution.
 
 The existing wire profile still admits one printable ASCII line, 31 text bytes,
-and undo depth zero or one. These are fixture-local capacities. They introduce
-no filesystem name, path or depth limit and do not become general editor limits.
+and undo depth zero or one. These capacities apply only to this fixture.
 Qualification evidence belongs in the
 [Repeated Native Editing Log](../../notebook/Development/2026-10-04%20Repeated%20Native%20Editing%20Log.md).
+
+[ADR 0184](../../docs/adr/0184-one-root-and-tagged-files.md) requires native
+editors to save by scoped object identity and expected version. Renaming a
+file, changing its tags or hiding it must leave an open editor bound to the
+same object.
 
 ## Live integration gate
 
@@ -371,4 +375,4 @@ frames, delayed saves, continued editing after a lost committed reply, cold
 recovery and exact retirement of all three owners. The
 [Native Editor Workspace Log](../../notebook/Development/2026-10-07%20Native%20Editor%20Workspace%20Log.md)
 records artifact, regression and resource evidence. It does not establish a
-stable `.re` container or complete Antimatter runtime support.
+stable Reliquary container or complete Antimatter runtime support.

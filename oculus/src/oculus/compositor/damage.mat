@@ -1,23 +1,185 @@
 !!! oculus/compositor/damage.mat
 !!! Damage tracking for incremental redraws.
 !!!
-!!! The compositor tracks which regions of the framebuffer
-!!! changed (are "damaged") so it can redraw only what's
-!!! necessary rather than the full frame every time.
+!!! The compositor tracks which regions of the framebuffer changed -- are
+!!! "damaged" -- so it can redraw only what is necessary rather than the whole
+!!! frame every time.
+!!!
+!!! It said that already, and held one boolean. A tracker that can only say
+!!! "something changed" cannot drive an incremental redraw: the only thing to
+!!! do with it is redraw everything, which is the behaviour it exists to avoid.
+!!!
+!!! **The governing rule here is that damage may over-report and must never
+!!! under-report.** Redrawing a region that did not change costs time. Failing
+!!! to redraw one that did leaves a stale pane on the screen, and the person
+!!! sees a desktop that is simply wrong until something else happens to
+!!! disturb it. So every bound in this book fails towards more drawing: a full
+!!! region list collapses into one rectangle covering everything rather than
+!!! dropping the newest arrival.
 
 book oculus.compositor.damage
 
 read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
 read everything from ny.lang.core
 
-!!! A damage region — a rectangle that needs redrawing.
+!!! How many separate damaged regions are tracked before they are merged.
+!!!
+!!! Small on purpose. Past a handful of rectangles the bookkeeping costs more
+!!! than the pixels saved, and the merge is never wrong -- only less thrifty.
+public constant damage-capacity as override long is 16
 
+!!! A damage region -- a rectangle that needs redrawing.
 public damage-region begin record
     field rect as rectangle
     field priority as override long
 end record
 
-!!! Track accumulated damage across a frame.
+!!! Accumulated damage across a frame.
+!!!
+!!! The boolean this record used to carry is gone. `has-damage` was a second
+!!! place the same fact lived, free to disagree with the regions themselves,
+!!! and a tracker claiming damage with nothing in it would have been believed.
+!!! Ask `tracker-is-dirty` instead, which reads the one record of truth.
 public damage-tracker begin record
-    field has-damage as boolean
+    field regions as array of damage-region
+    field count as override long
+    !!! Set when regions were merged to stay within the capacity, so a caller
+    !!! can tell a precise region list from a conservative one. Nothing
+    !!! downstream must behave differently -- a merged list is still correct --
+    !!! but a frame that is redrawing more than it should is worth being able
+    !!! to see.
+    field coalesced as boolean
 end record
+
+!!! A tracker with nothing damaged.
+public fresh-tracker returns damage-tracker begin paragraph
+    variable regions as array of damage-region is []
+    variable slot as override long is 0
+    repeat while slot is less than damage-capacity
+        append (build damage-region with
+            rect being (empty-rectangle with nothing),
+            priority being 0) to regions
+        set slot to slot plus 1
+    end repeat
+    give build damage-tracker with regions being regions, count being 0, coalesced being false
+end paragraph
+
+!!! Is anything damaged?
+public tracker-is-dirty receives tracker as damage-tracker returns boolean begin paragraph
+    give tracker.count is greater than 0
+end paragraph
+
+!!! Note that a region needs redrawing.
+!!!
+!!! An empty rectangle is ignored rather than recorded: a region with no area
+!!! damages no pixels, and keeping it would spend one of the capacity's slots
+!!! on nothing.
+!!!
+!!! A rectangle overlapping one already tracked is merged into it. Two
+!!! overlapping damage regions redraw their shared part twice, and the union
+!!! is both cheaper and simpler than clipping one against the other.
+public mark-damaged receives tracker as damage-tracker, area as rectangle begin paragraph
+    value nothing-to-do is rectangle-is-empty with area being area
+    when nothing-to-do then
+        give nothing
+    end when
+
+    variable slot as override long is 0
+    repeat while slot is less than tracker.count
+        value tracked is tracker.regions at slot
+        value touching is rectangles-overlap with first being tracked.rect, second being area
+        when touching then
+            set tracker.regions at slot to build damage-region with
+                rect being (union-rectangles with first being tracked.rect, second being area),
+                priority being tracked.priority
+            give nothing
+        end when
+        set slot to slot plus 1
+    end repeat
+
+    when tracker.count is less than damage-capacity then
+        set tracker.regions at tracker.count to build damage-region with
+            rect being area,
+            priority being 0
+        set tracker.count to tracker.count plus 1
+        give nothing
+    end when
+
+    !!! Full. Everything becomes one rectangle covering all of it, plus the
+    !!! newcomer. This redraws more than it must and never less, which is the
+    !!! trade this whole book is built on.
+    variable merged-whole as rectangle is area
+    variable merging as override long is 0
+    repeat while merging is less than tracker.count
+        value tracked is tracker.regions at merging
+        set merged-whole to union-rectangles with first being merged-whole, second being tracked.rect
+        set merging to merging plus 1
+    end repeat
+    set tracker.regions at 0 to build damage-region with rect being merged-whole, priority being 0
+    set tracker.count to 1
+    set tracker.coalesced to true
+end paragraph
+
+!!! The whole of one output needs redrawing.
+!!!
+!!! What a resize, a mode change or a first frame asks for. Clears what was
+!!! tracked, because a rectangle covering everything makes every earlier region
+!!! redundant and leaving them would only cost slots.
+public mark-everything receives tracker as damage-tracker, output-area as rectangle begin paragraph
+    value nothing-to-do is rectangle-is-empty with area being output-area
+    when nothing-to-do then
+        set tracker.count to 0
+        give nothing
+    end when
+    set tracker.regions at 0 to build damage-region with rect being output-area, priority being 0
+    set tracker.count to 1
+    set tracker.coalesced to false
+end paragraph
+
+!!! Forget everything, for the start of a new frame.
+public clear-damage receives tracker as damage-tracker begin paragraph
+    set tracker.count to 0
+    set tracker.coalesced to false
+end paragraph
+
+!!! The total area that will be redrawn.
+!!!
+!!! Counts overlapping regions twice, which cannot happen through
+!!! `mark-damaged` since it merges on overlap. Offered for judging whether a
+!!! frame is worth redrawing incrementally at all: when the damaged area
+!!! approaches the whole output, the bookkeeping is pure overhead.
+public damaged-area receives tracker as damage-tracker returns override long begin paragraph
+    variable total as override long is 0
+    variable slot as override long is 0
+    repeat while slot is less than tracker.count
+        value tracked is tracker.regions at slot
+        set total to total plus (tracked.rect.width times tracked.rect.height)
+        set slot to slot plus 1
+    end repeat
+    give total
+end paragraph
+
+!!! Does the damage cover this rectangle entirely?
+!!!
+!!! The question a correctness check asks: having claimed a region changed, is
+!!! it actually going to be redrawn? Only exact containment within a single
+!!! tracked region counts -- a rectangle covered by two regions between them
+!!! answers false here. That makes this a conservative test rather than a wrong
+!!! one, and it is used to prove that damage never under-reports.
+public damage-covers receives tracker as damage-tracker, area as rectangle returns boolean begin paragraph
+    value nothing-to-cover is rectangle-is-empty with area being area
+    when nothing-to-cover then
+        give true
+    end when
+    variable slot as override long is 0
+    repeat while slot is less than tracker.count
+        value tracked is tracker.regions at slot
+        value covered is rectangle-contains with outer being tracked.rect, inner being area
+        when covered then
+            give true
+        end when
+        set slot to slot plus 1
+    end repeat
+    give false
+end paragraph

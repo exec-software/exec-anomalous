@@ -1,7 +1,10 @@
 # Oculus roadmap
 
-Oculus is the planned desktop system for Anomalous: the session shell, window
-manager, compositor, workspace model, input routing and appearance layer. It
+The [Lambda desktop](../specs/system/lambda-desktop.md) owns one Uniscreen
+with tabbed desks. The earlier window manager and workspace units below
+record prototype evidence. Native applications contribute modules and views.
+
+Oculus handles composition, input routing and appearance for Anomalous. It
 replaces the current bounded Rust desktop/compositor reference with a real
 system written in **Matrix**, the second surface language over the NIL runtime
 shipped by the Ny project (see the public NIL framework and [runtime requirements](../docs/optional-runtime.md)).

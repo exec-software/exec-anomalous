@@ -114,13 +114,26 @@ main returns number begin paragraph
     
     !!! Compose a frame.
     value frame-surface is build surface with width being vp.logical-width, height being vp.logical-height, pixel-format being "RGBA8888"
-    value damage is build damage-tracker with has-damage being true
+    !!! A tracker with real damage in it, rather than a boolean asserting
+    !!! there is some. Marking the whole surface is what a session's first
+    !!! frame actually wants.
+    variable damage as damage-tracker is fresh-tracker with nothing
+    value frame-area is build rectangle with origin being (build point with x being 0, y being 0), width being frame-surface.width, height being frame-surface.height
+    evaluate mark-everything with tracker being damage, output-area being frame-area
     value frame is build frame with revision being 1, surface being frame-surface, damage being damage, output-id being 0, is-dirty being true
     
     when frame.revision is at least 1 then
         say "frame composed"
     otherwise
-        say "frame composition failed"
+        say "FAILED: frame composition"
+    end when
+
+    !!! The first frame must be damaged over its whole surface, or the session
+    !!! comes up showing whatever the framebuffer held before it.
+    when tracker-is-dirty with tracker being frame.damage then
+        say "the first frame is damaged over its surface"
+    otherwise
+        say "FAILED: the first frame reported nothing to draw"
     end when
     
     !!! Initialize the session shell.

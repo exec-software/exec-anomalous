@@ -1,0 +1,219 @@
+!!! oculus/lattice/resolve.mat
+!!! Where an arrangement becomes pixels, and the only place it does.
+!!!
+!!! One function takes a lattice and the rectangle of an output and produces the
+!!! rectangle of every live region in it. That is the seam named in ADR 0178:
+!!! above it the model is written in fractions and knows nothing about any
+!!! particular screen, below it the compositor is handed rectangles and knows
+!!! nothing about arrangement.
+!!!
+!!! Keeping the conversion in one place is what makes both halves honest. A
+!!! model that computed pixels anywhere else would be a model with an opinion
+!!! about resolution, and a compositor that understood fractions would be a
+!!! compositor with an opinion about layout.
+!!!
+!!! The walk is iterative over the table and bounded by its capacity. It cannot
+!!! recurse and it cannot run long, which is the property a per-frame call
+!!! needs and the reason the lattice is a table rather than a recursive type.
+
+book oculus.lattice.resolve
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
+read everything from oculus.lattice.cell
+read everything from oculus.lattice.fraction
+
+!!! A region, and where it landed.
+public resolved-cell begin record
+    field cell as override long
+    field area as rectangle
+    field placed as boolean
+    !!! A snapshot for painting, pointing and comparing successive frames.
+    !!! Table indices stay stable when a sibling moves to the front.
+    field paint-order as override long
+    field molecule as override long
+end record
+
+unplaced-cell receives slot as override long returns resolved-cell begin paragraph
+    give build resolved-cell with
+        cell being slot,
+        area being (empty-rectangle with nothing),
+        placed being false,
+        paint-order being no-cell,
+        molecule being no-cell
+end paragraph
+
+public blank-places returns array of resolved-cell begin paragraph
+    variable places as array of resolved-cell is []
+    variable slot as override long is 0
+    repeat while slot is less than cell-capacity
+        append (unplaced-cell with slot being slot) to places
+        set slot to slot plus 1
+    end repeat
+    give places
+end paragraph
+
+!!! A suspended sibling list. Finish the whole subtree behind a card before
+!!! visiting the next card in front. Each split keeps its own running share.
+pending-region begin record
+    field slot as override long
+    field holder as override long
+    field taken as override long
+end record
+
+public resolve-lattice receives page as lattice, output-area as rectangle, places as array of resolved-cell returns override long begin paragraph
+    variable pending as array of pending-region is []
+    variable index as override long is 0
+    repeat while index is less than cell-capacity
+        set places at index to unplaced-cell with slot being index
+        append (build pending-region with slot being 0, holder being no-cell, taken being 0) to pending
+        set index to index plus 1
+    end repeat
+    when page.used is less than 1 then
+        give 0
+    end when
+
+    variable count as override long is 0
+    variable top as override long is 0
+    repeat while top is at least 0 and count is less than cell-capacity
+        value next is pending at top
+        set top to top minus 1
+        value slot is next.slot
+        when slot is less than 0 or slot is at least cell-capacity then
+            give count
+        end when
+        value current is page.cells at slot
+        value previous is places at slot
+        when not current.live or previous.placed then
+            give count
+        end when
+
+        variable area as rectangle is output-area
+        when next.holder does not equal no-cell then
+            value holder is page.cells at next.holder
+            value parent-place is places at next.holder
+            value last is current.next-sibling equals no-cell
+            set area to share-of-region with
+                parent-cell being holder,
+                parent-area being parent-place.area,
+                child-cell being current,
+                taken being next.taken,
+                is-last being last
+            when not last then
+                value share is clamp-fraction with raw being current.share.basis
+                set top to top plus 1
+                set pending at top to build pending-region with
+                    slot being current.next-sibling,
+                    holder being next.holder,
+                    taken being next.taken plus share
+            end when
+        end when
+
+        set places at slot to build resolved-cell with
+            cell being slot,
+            area being area,
+            placed being true,
+            paint-order being count,
+            molecule being current.molecule
+        set count to count plus 1
+        when current.first-child does not equal no-cell and count is less than cell-capacity then
+            set top to top plus 1
+            set pending at top to build pending-region with
+                slot being current.first-child,
+                holder being slot,
+                taken being 0
+        end when
+    end repeat
+    give count
+end paragraph
+
+!!! Use cumulative boundaries, as Lambda does. Two quarters of a 102-pixel
+!!! row reach column 51. Truncating each width separately gives only 50.
+public share-of-region receives parent-cell as cell, parent-area as rectangle, child-cell as cell, taken as override long, is-last as boolean returns rectangle begin paragraph
+    when places-freely with parent-cell being parent-cell then
+        give spot-in-region with area being parent-area, place being child-cell.place
+    end when
+    when not (divides-its-region with parent-cell being parent-cell) then
+        give parent-area
+    end when
+
+    value along-row is is-a-row with parent-cell being parent-cell
+    variable extent as override long is parent-area.height
+    when along-row then
+        set extent to parent-area.width
+    end when
+    value share is clamp-fraction with raw being child-cell.share.basis
+    value start is fraction-of-extent with share being taken, extent being extent
+    variable end-offset as override long is fraction-of-extent with share being taken plus share, extent being extent
+    when is-last then
+        set end-offset to extent
+    end when
+    when along-row then
+        give rectangle-at with
+            left being parent-area.origin.x plus start,
+            top being parent-area.origin.y,
+            width being end-offset minus start,
+            height being parent-area.height
+    end when
+    give rectangle-at with
+        left being parent-area.origin.x,
+        top being parent-area.origin.y plus start,
+        width being parent-area.width,
+        height being end-offset minus start
+end paragraph
+
+!!! Does this kind of region apportion itself among its children?
+public divides-its-region receives parent-cell as cell returns boolean begin paragraph
+    consider parent-cell.kind
+        when cell-kind.Split then
+            give true
+        otherwise
+            give false
+    end consider
+end paragraph
+
+!!! Do this region's children sit where they were put?
+public places-freely receives parent-cell as cell returns boolean begin paragraph
+    consider parent-cell.kind
+        when cell-kind.Free then
+            give true
+        otherwise
+            give false
+    end consider
+end paragraph
+
+!!! A free placement, turned into a rectangle inside its region.
+!!!
+!!! Clamped, and clamped here rather than where a placement is written, because
+!!! resolution is the seam ADR 0178 names: a malformed lattice is a thing that
+!!! happens, and a rectangle leaving its region is the one outcome that must
+!!! not. An atom dragged past the right edge stops at it instead of painting
+!!! into its neighbour.
+public spot-in-region receives area as rectangle, place as spot returns rectangle begin paragraph
+    value left is fraction-of-extent with share being place.left.basis, extent being area.width
+    value top is fraction-of-extent with share being place.top.basis, extent being area.height
+    !!! Convert both edges, so neighbours sharing a fractional edge also
+    !!! share its pixel. Clamp the components before adding them.
+    value x is clamp-fraction with raw being place.left.basis
+    value y is clamp-fraction with raw being place.top.basis
+    value span-x is clamp-fraction with raw being place.width.basis
+    value span-y is clamp-fraction with raw being place.height.basis
+    value right is fraction-of-extent with share being x plus span-x, extent being area.width
+    value bottom is fraction-of-extent with share being y plus span-y, extent being area.height
+    give rectangle-at with
+        left being area.origin.x plus left,
+        top being area.origin.y plus top,
+        width being right minus left,
+        height being bottom minus top
+end paragraph
+
+!!! Does this split divide along the width?
+public is-a-row receives parent-cell as cell returns boolean begin paragraph
+    consider parent-cell.direction
+        when split-direction.Row then
+            give true
+        otherwise
+            give false
+    end consider
+end paragraph
