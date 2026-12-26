@@ -11,6 +11,21 @@ antimatter=${ANTIMATTER_DIR:-../../exec-antimatter-next}
 webview=${NILWEBVIEW_SRC:-../../exec-nil-framework-webview/src}
 web=${NILWEB_SRC:-../../exec-nil-framework-web/src}
 provider=${NILWEBVIEW_PROVIDER:-"$(realpath "$sdk")/libnilwebview.so"}
+# Antimatter's interpreter must match its own standard library, independently
+# of the SDK compiling the WebView client.
+server_vm=${ANTIMATTER_SERVER_INTERPRETER:-}
+# An opt-in local build of Antimatter's pinned interpreter can accompany
+# the desktop SDK. Never apply it implicitly to a different source tree.
+if [ -z "$server_vm" ] && [ -z "${ANTIMATTER_DIR:-}" ] && [ -x ../.runtime/oculus-server/bin/nilinterpreter ]; then
+    server_vm=../.runtime/oculus-server/bin/nilinterpreter
+fi
+if [ -n "$server_vm" ]; then
+    if [ ! -f "$server_vm" ] || [ ! -x "$server_vm" ]; then
+        echo "Expected an executable ANTIMATTER_SERVER_INTERPRETER" >&2
+        exit 2
+    fi
+    server_vm=$(realpath "$server_vm")
+fi
 case "$provider" in /*) ;; *) echo "Expected an absolute NILWEBVIEW_PROVIDER" >&2; exit 2 ;; esac
 for path in "$provider" "$sdk/nilcompiler" "$sdk/nilassembler" "$sdk/nillinker" \
         "$webview/nilwebview/mount.matrix" "$web/nilweb/template/render.matrix" \
@@ -62,6 +77,7 @@ export ANTIMATTER_PORT="$port" ANTIMATTER_READY_TOKEN="$token"
 # The server has its own pinned NIL ABI and standard library.
 (
     unset NIL_SDK NIL_COMPILER NIL_INTERPRETER NIL_BUILDER NIL_STD NIL_STDLIB_PATH NIL_WEB_ROOT
+    if [ -n "$server_vm" ]; then export NIL_INTERPRETER="$server_vm"; fi
     # A test server must not join the user's inter-instance relay.
     if [ "$mode" = smoke ]; then unset XDG_RUNTIME_DIR; fi
     cd "$antimatter"
@@ -85,9 +101,15 @@ run_smoke() {
     wait "$client" || status=$?
     client=
     cat "$scratch/result"
+    if ! kill -0 "$server" 2>/dev/null; then
+        echo "Antimatter stopped during the smoke. Check its pinned SDK or set ANTIMATTER_SERVER_INTERPRETER." >&2
+        return 1
+    fi
     [ "$status" -eq 0 ] || return "$status"
     grep -Fxq 'Lambda mounted and the same-origin bridge replied' "$scratch/result"
     grep -Fxq 'Lambda resized in its native slot and retained the same document' "$scratch/result"
+    grep -Fxq 'Agnes placed a note matching both inspection and the visible editor' "$scratch/result"
+    grep -Fxq 'Agnes removed the note and the original Lambda field returned' "$scratch/result"
 }
 if [ "$mode" = smoke ]; then
     run_smoke "$sdk/nilinterpreter" --no-ai "$scratch/view.nil" -- "$provider" "$port" smoke
