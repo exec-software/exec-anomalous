@@ -15,8 +15,11 @@ import lambda.host.wiring
 import lambda.lattice.document
 import lambda.surface.wiring_view
 import oculus.lambda.uniscreen
+import oculus.lambda.inspection
 import oculus.lambda.profile
 import oculus.lambda.presentation
+import oculus.lambda.canvas
+import oculus.lambda.tooltip
 import nildisplay
 
 struct screen_event
@@ -179,6 +182,20 @@ fn wire_deadline(screen: Uniscreen, book: Workbench) -> i64
     return book.lens.redraw_at
 end fn
 
+fn optional_field(output: i64, field: text) -> i32
+    let n = dp_output_field(output, field).unwrap_or(0)
+    if n <= 0 or n > 2147483647 then return 0 end if
+    return n as i32
+end fn
+
+fn discover_canvas(output: i64, c: Canvas)
+    c.field = optional_field(output, "canvas_field")
+    c.still = optional_field(output, "canvas_field_still")
+    c.image = optional_field(output, "canvas_image")
+    c.movie = optional_field(output, "canvas_movie")
+    c.paused = optional_field(output, "canvas_movie_still")
+end fn
+
 fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: MonitorLink) -> text
     let screen = profile.screen
     let v = Viewport {
@@ -195,13 +212,21 @@ fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: Mon
     let mut drawing = false
     let mut held = released_keys()
     let mut started: i64 = 0
+    let mut painted: i64 = -1
+    let mut loading = false
+    let mut tip_draw: i64 = -1
+    discover_canvas(output, screen.canvas)
     while not screen.quit
         let ms = now()
         let second = ms / 1000
         let book = current_book(screen)
         let deadline = wire_deadline(screen, book)
         let due = deadline >= 0 and ms >= deadline
-        if not suspended and pending == 0 and (dirty or drawing or second != previous or due) then
+        let mut rate = canvas_rate(screen.canvas, screen.reduce_motion)
+        if loading then rate = 50 end if
+        let moving = rate > 0 and (ms < painted or ms >= painted + rate)
+        let revealing = tip_draw >= 0 and ms >= tip_draw
+        if not suspended and pending == 0 and (dirty or drawing or second != previous or due or moving or revealing) then
             poll_monitor(link, wanted(screen), ms)
             screen.feed = link.feed
             sync_readings(screen, ms)
@@ -218,12 +243,26 @@ fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: Mon
             if primitive_count(scene) == 0 then return "The desktop scene was empty" end if
             issue = present_desktop(output, scene, words)
             if issue != "" then return issue end if
+            painted = ms
+            tip_draw = tip_deadline(screen.tip, ms, screen.reduce_motion)
+            loading = false
+            dirty = false
+            let submitted = canvas_handle(screen.canvas, screen.canvas.mode, screen.reduce_motion)
+            if submitted > 0 and submitted != screen.canvas.failed then
+                # Drop a rejected handle from future frames. Repaint the
+                # dock immediately and wait for explicit reselection to retry.
+                if optional_field(output, "canvas_error") == submitted then
+                    screen.canvas.failed = submitted
+                    dirty = true
+                else if screen.canvas.mode == movie_canvas then
+                    loading = optional_field(output, "canvas_pending") != 0
+                end if
+            end if
             if once then
                 println("Oculus presented " + Convert.i32_to_text(primitive_count(scene)) + " primitives")
                 return ""
             end if
             previous = second
-            dirty = false
         end if
 
         # Drain short input bursts without losing presses or starving paint.
@@ -233,10 +272,13 @@ fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: Mon
         let mut delay: i64 = (second + 1) * 1000 - after
         let next = wire_deadline(screen, book)
         if next >= 0 and next - after < delay then delay = next - after end if
+        if rate > 0 and painted + rate - after < delay then delay = painted + rate - after end if
+        if loading and delay > 50 then delay = 50 end if
+        if tip_draw >= 0 and tip_draw - after < delay then delay = tip_draw - after end if
         if drawing and delay > 16 then delay = 16 end if
         if delay < 0 or delay > 1000 then delay = 0 end if
         if suspended then delay = 60000 end if
-        if pending > 0 then delay = 0 end if
+        if pending > 0 or (dirty and not suspended) then delay = 0 end if
         let waited = dp_wait(session, delay)
         if waited.is_error() then return waited.unwrap_error() end if
         let handle = waited.unwrap()
@@ -269,6 +311,7 @@ fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: Mon
             else if event.pointer != desk_none then
                 v.pointer_x = event.x
                 v.pointer_y = event.y
+                screen.ms = now()
                 screen_pointer(screen, event.pointer, event.x, event.y)
                 dirty = true
             else if event.key != 0 and fresh_key(held, event, screen.access.visible or screen.panel == "review") then
@@ -296,6 +339,7 @@ fn main() -> i32
     if arg_count() < 1 or arg_count() > 4 then return 2 end if
     let mut once = false
     let mut wiring = false
+    let mut preview = false
     let mut directory = ""
     let mut i: i64 = 1
     while i < arg_count()
@@ -305,7 +349,8 @@ fn main() -> i32
             i = i + 1
             directory = arg(i)
             if directory == "" then return 2 end if
-        else if flag == "--wiring" and not wiring then wiring = true
+        else if flag == "--wiring" and not wiring and not preview then wiring = true
+        else if flag == "--canvas" and not wiring and not preview then preview = true
         else return 2 end if
         i = i + 1
     end while
@@ -324,6 +369,7 @@ fn main() -> i32
             if issue == "" then
                 let screen = loaded.profile.screen
                 discover_packages(screen)
+                if preview then screen_key(screen, 99, false) end if
                 if wiring then
                     usage_preset(screen)
                     issue = save_profile(loaded.profile)

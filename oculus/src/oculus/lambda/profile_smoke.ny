@@ -11,6 +11,7 @@ import lambda.surface.desktop
 import lambda.surface.monitor
 import oculus.lambda.uniscreen
 import oculus.lambda.profile
+import oculus.lambda.canvas
 
 fn require_profile(ok: bool, why: text)
     if not ok then panic(why) end if
@@ -114,6 +115,11 @@ fn save_connection(p: Profile)
     monitor_update(s.feed, 2000, 620, 379)
     sync_readings(s, 2000)
     saved(p, 3)
+    screen_key(s, 99, false)
+    screen_key(s, 49, false)
+    screen_key(s, 27, false)
+    require_profile(s.canvas.mode == plain_canvas, "Canvas mode did not change")
+    saved(p, 4)
 end fn
 
 fn reopened_connection(p: Profile, pending: i64)
@@ -123,6 +129,7 @@ fn reopened_connection(p: Profile, pending: i64)
         and instrument(book.desk, book.names, 0) == desk_cpu
         and instrument(book.desk, book.names, 2) == desk_peak, "Lost Wiring desk")
     require_profile(book.pending.len() == pending and book.link_revision == 0, "Unexpected saved connections")
+    require_profile(s.canvas.mode == plain_canvas and s.panel == "", "Lost canvas or reopened a transient control")
     require_profile(not s.access.granted and granted_count(s.metrics.policy) == 0 and s.feed.count == 0
         and wire_count(book.wires) == 0 and book.wires.window.count == 0
         and ledger_length(book.wires.policy) == 0, "Restored live access or readings")
@@ -140,11 +147,11 @@ fn forget_connection(p: Profile)
     press_control(s, "wiring")
     press_control(s, "review")
     require_profile(s.panel == "review" and not metrics_allowed(s.metrics), "Review requires no access")
-    saved(p, 3)
+    saved(p, 4)
     press_control(s, "forget")
     require_profile(book.pending.len() == 0 and book.link_revision == 1 and book.desk.page.revision == revision
         and ledger_length(s.metrics.policy) == 0 and wire_count(book.wires) == 0, "Forget changed access or cards")
-    saved(p, 4)
+    saved(p, 5)
 end fn
 
 fn refuse_save(p: Profile)
@@ -178,7 +185,7 @@ fn main() -> i32
     else if action == "forget" then forget_connection(p)
     else if action == "forgotten" then
         reopened_connection(p, 0)
-        saved(p, 4)
+        saved(p, 5)
     else if action == "resave" then
         verify(p)
         screen_key(p.screen, 116, false)

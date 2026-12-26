@@ -17,6 +17,7 @@ struct SavedView
     anchor: i64
     dark: bool
     reduce_motion: bool
+    canvas_mode: i32
 end struct
 
 pub struct Profile
@@ -37,13 +38,15 @@ fn remember(s: Uniscreen) -> SavedView
         links.push(book.link_revision)
     end for
     return SavedView { generation: s.strip.generation, revisions: revisions, links: links,
-        edge: s.drawer.edge, anchor: s.drawer.anchor, dark: s.dark, reduce_motion: s.reduce_motion }
+        edge: s.drawer.edge, anchor: s.drawer.anchor, dark: s.dark, reduce_motion: s.reduce_motion,
+        canvas_mode: s.canvas.mode }
 end fn
 
 fn unchanged(s: Uniscreen, saved: SavedView) -> bool
     if s.strip.generation != saved.generation or s.books.len() != saved.revisions.len()
         or s.drawer.edge != saved.edge or s.drawer.anchor != saved.anchor
-        or s.dark != saved.dark or s.reduce_motion != saved.reduce_motion then return false end if
+        or s.dark != saved.dark or s.reduce_motion != saved.reduce_motion
+        or s.canvas.mode != saved.canvas_mode then return false end if
     let mut i: i64 = 0
     while i < s.books.len()
         if s.books[i].desk.page.revision != saved.revisions[i] or s.books[i].link_revision != saved.links[i] then return false end if

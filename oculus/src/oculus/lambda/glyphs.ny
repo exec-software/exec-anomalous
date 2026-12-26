@@ -116,7 +116,52 @@ pub fn bar_glyph(scene: Scene, id: text, cx: i32, cy: i32, width: i32, height: i
     else if id == "drawer" then
         outline(g, -13, -11, 13, 11)
         path(g, [-13, -1, -5, -1, -4, 3, 4, 3, 5, -1, 13, -1])
-    else if id == "new" then
+    else if id == "field" or id == "canvas" then
+        path(g, [-11, 7, -4, -10, 11, -3, 6, 11, -11, 7, 11, -3])
+        solid(g, -14, 5, -9, 10)
+        solid(g, -6, -13, -1, -8)
+        solid(g, 9, -5, 14, 0)
+        solid(g, 4, 9, 9, 14)
+    else if id == "image" then
+        outline(g, -14, -11, 14, 11)
+        path(g, [-13, 8, -4, -1, 3, 6, 8, 1, 13, 6])
+        solid(g, 5, -7, 9, -3)
+    else if id == "movie" then
+        outline(g, -14, -11, 14, 11)
+        path(g, [-4, -6, 6, 0, -4, 6, -4, -6])
+    else if id == "plain" then
+        outline(g, -12, -12, 12, 12)
+    else if id == "motion" then
+        stroke(g, -13, -6, -4, -6)
+        stroke(g, -15, 0, -6, 0)
+        stroke(g, -13, 6, -4, 6)
+        path(g, [1, -10, 13, 0, 1, 10, 1, -10])
+    else if id == "rename" then
+        path(g, [-12, 12, -10, 4, 6, -12, 12, -6, -4, 10, -12, 12])
+        stroke(g, 3, -9, 9, -3)
+    else if id == "previous" or id == "next" then
+        let mut dir = 1
+        if id == "previous" then dir = -1 end if
+        path(g, [-4 * dir, -9, 5 * dir, 0, -4 * dir, 9])
+    else if id == "shapes" then
+        path(g, [0, -14, 12, -7, 12, 7, 0, 14, -12, 7, -12, -7, 0, -14])
+        path(g, [-12, -7, 0, 0, 12, -7])
+        stroke(g, 0, 0, 0, 14)
+    else if id == "access" then
+        path(g, [0, -13, 11, -9, 10, 3, 6, 9, 0, 13, -6, 9, -10, 3, -11, -9, 0, -13])
+        path(g, [-5, -1, -1, 3, 6, -4])
+    else if id == "review" or id == "wiring" then
+        outline(g, -14, -10, -6, -2)
+        outline(g, 6, 2, 14, 10)
+        path(g, [-6, -6, 0, -6, 0, 6, 6, 6])
+    else if id == "clock" then
+        g.drawing = ring(g.drawing, depth_surface, ink, cx, cy, offset(12, short), false)
+        path(g, [0, -8, 0, 0, 6, 3])
+    else if id == "geometry" then
+        path(g, [-13, -4, -13, 11, 13, 11, 13, -4, -13, -4])
+        path(g, [-13, -9, -13, -13, 13, -13, 13, -9])
+        stroke(g, 0, -13, 0, -9)
+    else if id == "new" or id == "usage" then
         stroke(g, 0, -10, 0, 10)
         stroke(g, -10, 0, 10, 0)
     else if id == "theme" then

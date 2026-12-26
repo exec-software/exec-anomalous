@@ -3,10 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
+image_path=${OCULUS_IMAGE:-}
+movie_path=${OCULUS_MOVIE:-}
+unset OCULUS_IMAGE OCULUS_MOVIE ND_CANVAS_IMAGE ND_CANVAS_MOVIE
 unset LAMBDA_MONITOR_REQUEST LAMBDA_MONITOR_OUTPUT LAMBDA_MONITOR_DECLARATION LAMBDA_SIGNAL_DECLARATION
 mode=${1:-run}
-if [[ $mode != run && $mode != smoke ]] || (( $# > 2 )) || [[ $# == 2 && $2 != --wiring ]]; then
-    echo "Usage: $0 [run|smoke] [--wiring]" >&2
+if [[ $mode != run && $mode != smoke ]] || (( $# > 2 )) || [[ $# == 2 && $2 != --wiring && $2 != --canvas ]]; then
+    echo "Usage: $0 [run|smoke] [--wiring|--canvas]" >&2
     exit 2
 fi
 args=()
@@ -20,7 +23,7 @@ elif [[ ${OCULUS_EPHEMERAL:-0} != 1 ]]; then
     mkdir -p -- "$(dirname -- "$dir")"
     args=(--state "$dir")
 fi
-if [[ $# == 2 ]]; then args+=(--wiring); fi
+if [[ $# == 2 ]]; then args+=("$2"); fi
 
 runtime=${NIL_ROOT:-../../exec-nil-framework-display-runtime}
 display=${DISPLAY_ROOT:-../../exec-nil-framework-display}
@@ -29,7 +32,9 @@ kit=${DIMENSION_DIR:-../../exec-anomalous-dimension}
 installed=${LAMBDA_LINUX_DIR:-$lambda/build/linux}
 tools="$runtime/build/bin"
 export NIL_STDLIB_PATH="$runtime/nilstd/src" SDL_APP_NAME=Oculus
-for path in "$tools"/{nilcompiler,nilinterpreter} "$display/build/linux-nested.so" \
+backend=linux-nested
+if [[ -f "$display/build/linux-canvas.so" && ${OCULUS_CANVAS:-1} != 0 ]]; then backend=linux-canvas; fi
+for path in "$tools"/{nilcompiler,nilinterpreter} "$display/build/$backend.so" \
             "$kit"/code/{anomalous.application,anomalous.desk,anomalous.settings}/open.ny; do
     [[ -f "$path" ]] || { echo "Missing $path" >&2; exit 1; }
 done
@@ -40,7 +45,7 @@ upstream=("$lambda"/src/lattice/{document,operation}.ny "$lambda"/src/host/{perm
 for unit in "${upstream[@]}"; do
     [[ -f "$unit" ]] || { echo "Missing $unit. Set LAMBDA_DIR to an exec-lambda checkout with Monitor and Signal wiring." >&2; exit 1; }
 done
-provider=$(realpath "$display/build/linux-nested.so")
+provider=$(realpath "$display/build/$backend.so")
 out=$(mktemp -d "${TMPDIR:-/tmp}/oculus-uniscreen.XXXXXXXX")
 out=$(realpath "$out")
 supervisor=''
@@ -68,7 +73,7 @@ if grep -Eq '^[[:space:]]*pub[[:space:]]+fn[[:space:]]+present_motion[[:space:]]
 fi
 sources=("$display"/src/nildisplay/*.matrix "$kit"/code/{anomalous.application,anomalous.desk,anomalous.settings}/open.ny
     "${upstream[@]}" "$presentation"
-    src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,connected,uniscreen,layout_record,profile,screen_linux}.ny)
+    src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,connected,inspection,canvas,tooltip,uniscreen,layout_record,profile,screen_linux}.ny)
 "$tools/nilcompiler" --quiet --no-bundle -I "$NIL_STDLIB_PATH" -I src -o "$out/screen.nil" "${sources[@]}"
 
 # Match Lambda's fixed package slots. Hold each shared receipt lock until
@@ -99,7 +104,9 @@ if [[ $mode == run && -n ${LAMBDA_MONITOR_DECLARATION:-} ]]; then
         unset LAMBDA_MONITOR_DECLARATION
     fi
 fi
-"$tools/nilinterpreter" --no-ai --strict-bounds --memory-mode=safe "$out/screen.nil" -- "$provider" "${args[@]}" &
+# Pass local media to the provider process only. The profile stores a mode.
+ND_CANVAS_IMAGE="$image_path" ND_CANVAS_MOVIE="$movie_path" \
+    "$tools/nilinterpreter" --no-ai --strict-bounds --memory-mode=safe "$out/screen.nil" -- "$provider" "${args[@]}" &
 screen=$!
 status=0
 wait "$screen" || status=$?
