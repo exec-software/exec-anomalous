@@ -27,46 +27,64 @@ from reference.codec import (
 eidolon_root = Path(__file__).parents[1]
 
 
+def _sdk_item(legacy_name: str) -> Path:
+    configured = os.environ.get("NY_RUNTIME_DIR")
+    if configured == "":
+        raise RuntimeError("NY_RUNTIME_DIR must name an SDK directory")
+    runtime = Path(configured).expanduser() if configured else eidolon_root.parent / "runtime"
+    modern = runtime / ("nil" + legacy_name.removeprefix("ny"))
+    # A broken modern installation must not silently select an older executable.
+    return modern if modern.exists() or modern.is_symlink() else runtime / legacy_name
+
+
 def _resolve_tool(environment_name: str, executable_name: str) -> Path | None:
     configured = os.environ.get(environment_name)
     if configured is not None:
-        try:
-            candidate = Path(configured).expanduser().resolve(strict=True)
-        except (OSError, RuntimeError) as error:
-            raise RuntimeError(
-                f"{environment_name} does not name an executable regular file"
-            ) from error
-        if not candidate.is_file() or not os.access(candidate, os.X_OK):
-            raise RuntimeError(
-                f"{environment_name} does not name an executable regular file"
-            )
-        return candidate
-
-    candidates = (
-        eidolon_root.parent / "runtime" / executable_name,
-    )
-    for candidate in candidates:
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return candidate.resolve()
-    return None
+        candidate = Path(configured)
+    else:
+        candidate = _sdk_item(executable_name)
+        if "NY_RUNTIME_DIR" not in os.environ and not os.path.lexists(candidate):
+            return None
+    try:
+        resolved = candidate.expanduser().resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise RuntimeError(
+            f"{environment_name} does not name an executable regular file"
+        ) from error
+    if not resolved.is_file() or not os.access(resolved, os.X_OK):
+        raise RuntimeError(f"{environment_name} does not name an executable regular file")
+    return resolved
 
 
-def _resolve_stdlib() -> Path:
+def _resolve_frontend() -> tuple[Path, Path]:
+    compiler = _resolve_tool("NY_COMPILER", "nycompiler")
+    interpreter = _resolve_tool("NY_INTERPRETER", "nyinterpreter")
+    if compiler is None and interpreter is None:
+        raise unittest.SkipTest("a project SDK is required for Ny conformance")
+    if compiler is None or interpreter is None:
+        raise RuntimeError("the SDK must supply both a compiler and an interpreter")
+    if (compiler.stem, interpreter.stem) in (
+        ("nilcompiler", "nyinterpreter"), ("nycompiler", "nilinterpreter")
+    ):
+        raise RuntimeError("compiler and interpreter must use the same SDK layout")
+    return compiler, interpreter
+
+
+def _resolve_stdlib(compiler: Path | None = None) -> Path:
     configured = os.environ.get("NY_STDLIB")
-    candidate = (
-        Path(configured).expanduser()
-        if configured is not None
-        else eidolon_root.parent / "runtime" / "nystd"
-    )
+    if configured == "":
+        raise RuntimeError("NY_STDLIB must name a standard-library source tree")
+    candidate = Path(configured).expanduser() if configured else _sdk_item("nystd")
     try:
         resolved = candidate.resolve(strict=True)
     except (OSError, RuntimeError) as error:
         raise RuntimeError(
             "NY_STDLIB does not name a complete Ny standard-library source tree"
         ) from error
+    modern = compiler.stem == "nilcompiler" if compiler else resolved.name == "nilstd"
     required_sources = (
         resolved / "prelude.ny",
-        resolved / "ny" / "lang" / "io" / "file.ny",
+        resolved / ("io/file.ny" if modern else "ny/lang/io/file.ny"),
     )
     if not resolved.is_dir() or any(not source.is_file() for source in required_sources):
         raise RuntimeError(
@@ -119,6 +137,31 @@ class ny_tool_resolution_tests(unittest.TestCase):
                     _resolve_tool("NY_RESOLVER_TEST", "nycompiler"),
                     executable.resolve(),
                 )
+
+    def test_modern_tools_take_precedence_without_mixing_layouts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
+            os.environ, {"NY_RUNTIME_DIR": directory}, clear=True
+        ):
+            root = Path(directory)
+            for name in ("nycompiler", "nyinterpreter", "nilcompiler", "nilinterpreter"):
+                tool = root / name
+                tool.touch(mode=0o700)
+            self.assertEqual(_resolve_frontend(), (root / "nilcompiler", root / "nilinterpreter"))
+            os.environ["NY_COMPILER"] = str(root / "nycompiler")
+            with self.assertRaisesRegex(RuntimeError, "same SDK layout"):
+                _resolve_frontend()
+            os.environ["NY_INTERPRETER"] = str(root / "nyinterpreter")
+            self.assertEqual(_resolve_frontend(), (root / "nycompiler", root / "nyinterpreter"))
+
+    def test_incomplete_modern_sdk_never_falls_back_to_a_legacy_tool(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
+            os.environ, {"NY_RUNTIME_DIR": directory}, clear=True
+        ):
+            root = Path(directory)
+            (root / "nycompiler").touch(mode=0o700)
+            (root / "nilcompiler").symlink_to(root / "missing")
+            with self.assertRaisesRegex(RuntimeError, "NY_COMPILER"):
+                _resolve_tool("NY_COMPILER", "nycompiler")
 
     def test_explicit_stdlib_requires_core_sources(self) -> None:
         with tempfile.TemporaryDirectory(prefix="eidolon-stdlib-resolution-") as directory:
@@ -247,18 +290,13 @@ def _replace_first_payload(encoded: bytes, payload: bytes) -> bytes:
 class ny_cli_tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        compiler = _resolve_tool("NY_COMPILER", "nycompiler")
-        interpreter = _resolve_tool("NY_INTERPRETER", "nyinterpreter")
-        if compiler is None or interpreter is None:
-            raise unittest.SkipTest(
-                "a project SDK or sibling Ny build is required for Ny CLI conformance"
-            )
-        stdlib = _resolve_stdlib()
+        compiler, interpreter = _resolve_frontend()
+        stdlib = _resolve_stdlib(compiler)
         print(
             "Ny CLI toolchain: "
-            f"nycompiler={compiler} sha256={_sha256(compiler)}; "
-            f"nyinterpreter={interpreter} sha256={_sha256(interpreter)}; "
-            f"nystd={stdlib}"
+            f"{compiler.name}={compiler} sha256={_sha256(compiler)}; "
+            f"{interpreter.name}={interpreter} sha256={_sha256(interpreter)}; "
+            f"{stdlib.name}={stdlib}"
         )
         temporary = tempfile.TemporaryDirectory(prefix="eidolon-ny-cli-")
         cls.addClassCleanup(temporary.cleanup)

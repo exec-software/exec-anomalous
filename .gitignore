@@ -21,3 +21,24 @@
 
 # Interrupted optional SDK staging is generated and may contain local provenance.
 /runtime.next.*/
+
+# Djinn stores generated state locally. Keep only area markers in Git.
+/.execute/djinn-void/*
+!/.execute/djinn-void/.gitkeep
+/.execute/djinn-runtime/audits/*
+!/.execute/djinn-runtime/audits/.gitkeep
+/.execute/djinn-runtime/logs/*
+!/.execute/djinn-runtime/logs/.gitkeep
+/.execute/djinn-runtime/warehouse/*
+!/.execute/djinn-runtime/warehouse/.gitkeep
+/.execute/djinn-runtime/nil-sdk/
+/.execute/djinn/code/build/
+*.nycrash
+/.execute/djinn-runtime/tools/
+/.ruff_cache/
+
+# The vault key and the local code index belong to this machine.
+/.execute/djinn-runtime/vault/
+/.execute/djinn-runtime/canon.nildata
+/.execute/djinn-runtime/installed.nildata
+/.antimatter/codegraph/

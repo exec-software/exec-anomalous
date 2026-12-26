@@ -1,0 +1,246 @@
+# Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+# SPDX-License-Identifier: MIT
+
+"""Exercise the Djinn host recipes without launching a guest or touching local builds."""
+
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+repository = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(repository / ".execute/djinn/code/scripts"))
+import anomalous_components
+import anomalous_targets
+
+
+xtask = ("cargo", "run", "--locked", "--package", "xtask", "--")
+
+
+class target_tests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="djinn targets ")))
+        self.enterContext(redirect_stdout(StringIO()))
+        self.enterContext(redirect_stderr(StringIO()))
+        self.process = self.enterContext(patch.object(subprocess, "run"))
+
+    def invoke(self, name, *args):
+        return anomalous_targets.run(self.root, name, list(args))
+
+    def commands(self):
+        return [call.args[0] for call in self.process.call_args_list]
+
+    def test_public_actions_have_an_xtask_or_a_dedicated_recipe(self):
+        catalog = anomalous_targets.targets()
+        self.assertTrue(all(catalog.values()))
+        self.assertFalse(catalog.keys() & anomalous_components.targets().keys())
+        special = {
+            "archon-check",
+            "archon-smoke",
+            "android-ndk-inspect",
+            "android-ndk-guest-smoke",
+            "test",
+            "check",
+            "clean",
+            "threshold-stream-smoke",
+            "native-renderer-comparison-smoke",
+            "virtualbox",
+            "desktop-virtualbox",
+            "workspace-virtualbox",
+        }
+        self.assertTrue(special <= catalog.keys())
+        source = (repository / "tools/xtask/src/main.rs").read_text()
+        # The root previously exposed 169 independently named Rust actions.
+        self.assertGreaterEqual(len(catalog.keys() - special), 169)
+        for name in sorted(catalog.keys() - special):
+            with self.subTest(name=name):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name), 0)
+                self.process.assert_called_once()
+                (command,) = self.commands()
+                self.assertEqual(command[:-1], xtask)
+                self.assertIn(f'"{command[-1]}"', source)
+                self.assertEqual(self.process.call_args.kwargs, {"cwd": self.root, "check": True})
+
+    def test_direct_targets_and_aliases_use_literal_arguments(self):
+        for name, verb in (
+            ("image", "image"),
+            ("run", "qemu"),
+            ("workspace-run", "workspace-run"),
+            ("native-setup-state-image", "build-native-setup-state"),
+            ("native-renderer-replies-smoke", "smoke-native-renderer-replies"),
+            ("source-mapping-execute-smoke", "source-mapping-execute-smoke"),
+            ("elf-relaunch-image", "elf-relaunch-image"),
+        ):
+            self.process.reset_mock()
+            argument = "one value; $HOME *"
+            self.assertEqual(self.invoke(name, argument), 0)
+            self.assertEqual(self.commands(), [(*xtask, verb, argument)])
+
+    def test_invalid_requests_never_launch_tools(self):
+        for name, args in (
+            ("unknown", []),
+            ("test", ["other"]),
+            ("clean", ["--all"]),
+            ("archon-smoke", ["--help"]),
+            ("virtualbox", ["extra"]),
+        ):
+            self.assertEqual(self.invoke(name, *args), 2)
+        self.process.assert_not_called()
+
+    def test_quick_tests_are_host_only_and_explicitly_run_the_kernel_library(self):
+        self.assertEqual(self.invoke("test"), 0)
+        cargo = ("cargo", "test", "--locked", "--package")
+        self.assertEqual(
+            self.commands(),
+            [
+                (*cargo, "anomalous-abi"),
+                (*cargo, "anomalous-elf-adapter"),
+                (*cargo, "kernel", "--lib"),
+                (*cargo, "xtask"),
+            ],
+        )
+
+    def test_check_preserves_feature_suites_artifacts_and_component_status(self):
+        with patch.object(anomalous_components, "run", return_value=23) as components:
+            self.assertEqual(self.invoke("check"), 23)
+            components.assert_called_once_with(self.root, "oculus-all-smoke", [])
+        commands = self.commands()
+        self.assertEqual(commands[0], ("cargo", "fmt", "--all", "--", "--check"))
+        self.assertEqual(commands[-1][-2:], ("-p", "test_virtualbox_proof.py"))
+        self.assertTrue((self.root / "target").is_dir())
+        self.assertIn(("target/workspace-mailbox-copy-tests",), commands)
+        self.assertIn(
+            (
+                "cargo",
+                "test",
+                "--locked",
+                "--package",
+                "kernel",
+                "--lib",
+                "--features",
+                "native_setup_state_test",
+                "program_setup_state::tests",
+            ),
+            commands,
+        )
+        proofs = {
+            args[1] for args in commands if args[0] == "python3" and args[-1] == "--self-test"
+        }
+        self.assertEqual(
+            proofs,
+            {
+                str(p.relative_to(repository))
+                for p in (repository / "scripts").glob("program_*_proof.py")
+            },
+        )
+        self.assertIn((*xtask, "semantic-presentation-all-features-link"), commands)
+        loader = next(i for i, args in enumerate(commands) if "anomalous-elf-loader" in args)
+        self.assertLess(commands.index((*xtask, "elf-application-image")), loader)
+        env = self.process.call_args_list[loader].kwargs["env"]
+        self.assertEqual(
+            env["ANOMALOUS_ELF_DEPLOYMENT"], str(self.root / "build/elf-application/deployment.elf")
+        )
+        self.assertIn(
+            (
+                "cargo",
+                "clippy",
+                "--locked",
+                "--package",
+                "kernel",
+                "--target",
+                "x86_64-unknown-none",
+                "--features",
+                "owned_dispatcher_test,workspace_dev",
+                "--",
+                "-D",
+                "warnings",
+            ),
+            commands,
+        )
+        for args in commands:
+            self.assertNotEqual(args[0], "make")
+            if args[0] == "cargo" and args[1] != "fmt":
+                self.assertEqual(args.count("--locked"), 1)
+            if args[0] == "python3" and args[1].startswith("scripts/"):
+                self.assertTrue((repository / args[1]).is_file(), args)
+
+    def test_failed_prerequisite_stops_the_recipe(self):
+        self.process.side_effect = subprocess.CalledProcessError(17, ["cargo"])
+        with patch.object(anomalous_components, "run") as components:
+            for name in ("check", "test", "workspace-virtualbox", "threshold-stream-smoke"):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name), 17)
+                self.process.assert_called_once()
+            components.assert_not_called()
+
+    def test_guest_launch_modes_and_stream_validation(self):
+        for mode in ("desktop", "workspace"):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(mode + "-virtualbox"), 0)
+            self.assertEqual(
+                self.commands(), [(*xtask, mode + "-image"), ("./scripts/run-virtualbox.sh",)]
+            )
+            self.assertEqual(self.process.call_args.kwargs["env"]["ANOMALOUS_VM_MODE"], mode)
+        self.process.reset_mock()
+        self.assertEqual(self.invoke("threshold-stream-smoke"), 0)
+        self.assertEqual(
+            self.commands(),
+            [
+                (*xtask, "image"),
+                ("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img"),
+            ],
+        )
+
+    def test_renderer_comparison_uses_private_receipts_and_cleans_up_on_failure(self):
+        for failure in (False, True):
+            self.process.reset_mock()
+            if failure:
+                self.process.side_effect = [None] * 4 + [
+                    subprocess.CalledProcessError(42, ["compare"])
+                ]
+            self.assertEqual(self.invoke("native-renderer-comparison-smoke"), 42 if failure else 0)
+            build, read, verify, replay, compare = self.commands()
+            self.assertEqual(build, (*xtask, "build-native-renderer-baseline"))
+            self.assertNotIn("--replay", read)
+            self.assertIn("--replay", replay)
+            self.assertEqual(read[-1], verify[-1])
+            self.assertEqual(replay[-1], compare[-1])
+            self.assertNotEqual(read[-1], replay[-1])
+            self.assertFalse(Path(read[-1]).parent.exists())
+            for call in self.process.call_args_list[1:]:
+                self.assertEqual(call.kwargs["umask"], 0o077)
+
+    def test_clean_only_removes_generated_top_level_outputs_after_cargo_succeeds(self):
+        build = self.root / "build"
+        build.mkdir()
+        generated = [
+            build / ("image." + ext)
+            for ext in ("bin", "debug", "elf", "img", "log", "o", "png", "ppm")
+        ]
+        (build / "subdir").mkdir()
+        keep = [build / "subdir/test.img", build / ".private.log", build / "reference.txt"]
+        for path in generated + keep:
+            path.touch()
+        self.process.side_effect = subprocess.CalledProcessError(7, ["cargo"])
+        self.assertEqual(self.invoke("clean"), 7)
+        self.assertTrue(all(path.exists() for path in generated))
+        self.process.side_effect = None
+        self.assertEqual(self.invoke("clean"), 0)
+        self.assertFalse(any(path.exists() for path in generated))
+        self.assertTrue(all(path.exists() for path in keep))
+
+    def test_external_matrix_checks_stay_in_the_pinned_submodule(self):
+        for action in ("check", "smoke"):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke("archon-" + action), 0)
+            self.assertEqual(self.commands(), [("make", "-C", "grimoire/matrix", action)])
+
+
+if __name__ == "__main__":
+    unittest.main()

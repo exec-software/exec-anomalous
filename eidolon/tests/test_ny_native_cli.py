@@ -8,6 +8,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from reference.codec import crc32c, decode_trace, encode_trace, mode_histogram
 from tests.test_ny_cli import _fixture_frames, _resolve_stdlib, _resolve_tool, _sha256
@@ -38,9 +39,16 @@ def _llvm_is_unavailable(completed: subprocess.CompletedProcess[str]) -> bool:
     return any(marker in diagnostic for marker in llvm_unavailable_markers)
 
 
+source_suffixes = (".ny", ".mat", ".matrix")
+
+
+def _stdlib_sources(stdlib: Path) -> list[Path]:
+    return sorted(path for path in stdlib.rglob("*") if path.suffix in source_suffixes)
+
+
 def _stdlib_sha256(stdlib: Path) -> str:
     digest = hashlib.sha256()
-    for source in sorted(stdlib.rglob("*.ny")):
+    for source in _stdlib_sources(stdlib):
         relative = source.relative_to(stdlib).as_posix().encode("utf-8")
         content = source.read_bytes()
         digest.update(len(relative).to_bytes(8, "big"))
@@ -62,11 +70,22 @@ def _pin_toolchain() -> tuple[Path, Path, Path, Path, Path, Path]:
         or linker is None
     ):
         raise AssertionError(
-            "the native CLI harness requires nycompiler, nyinterpreter, "
-            "nyassembler, and nylinker from one shared Ny runtime"
+            "the native CLI harness requires a compiler, interpreter, "
+            "assembler and linker from one shared SDK"
         )
-    stdlib = _resolve_stdlib()
+    stdlib = _resolve_stdlib(compiler)
     sdk_root = compiler.parent
+    prefix = "nil" if compiler.stem == "nilcompiler" else "ny"
+    selected = {
+        prefix + "compiler": compiler,
+        prefix + "interpreter": interpreter,
+        prefix + "assembler": assembler,
+        prefix + "linker": linker,
+    }
+    if stdlib.name != prefix + "std" or any(
+        path.stem != name for name, path in selected.items()
+    ):
+        raise AssertionError("SDK tools and standard library must use one layout")
     if (
         interpreter.parent != sdk_root
         or assembler.parent != sdk_root
@@ -83,7 +102,7 @@ def _pin_toolchain() -> tuple[Path, Path, Path, Path, Path, Path]:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise AssertionError(
-            "the native CLI harness requires the SDK manifest beside nycompiler"
+            "the native CLI harness requires the SDK manifest beside the compiler"
         ) from error
 
     source = manifest.get("source", {})
@@ -110,26 +129,29 @@ def _pin_toolchain() -> tuple[Path, Path, Path, Path, Path, Path]:
         for entry in manifest.get("tools", [])
         if isinstance(entry, dict)
     }
-    for name, path in (
-        ("nycompiler", compiler),
-        ("nyinterpreter", interpreter),
-        ("nyassembler", assembler),
-        ("nylinker", linker),
-    ):
+    for name, path in selected.items():
         entry = tools.get(name)
-        if not isinstance(entry, dict) or entry.get("sha256") != _sha256(path):
+        if (
+            not isinstance(entry, dict)
+            or entry.get("path", path.name) != path.name
+            or entry.get("sha256") != _sha256(path)
+        ):
             raise AssertionError(f"SDK manifest hash mismatch for {name}")
 
     native_runtime = manifest.get("native_runtime")
     if not isinstance(native_runtime, dict):
         raise AssertionError("SDK manifest does not identify the native runtime")
     runtime_relative = native_runtime.get("path")
-    if runtime_relative not in (
-        "nylib/native/libnyruntime.a",
-        "nylib/native/nyruntime.lib",
-    ):
+    allowed_runtimes = {
+        "ny": ("nylib/native/libnyruntime.a", "nylib/native/nyruntime.lib"),
+        "nil": ("nillib/native/libnilruntime.a", "nillib/native/libnil.a"),
+    }
+    if runtime_relative not in allowed_runtimes[prefix]:
         raise AssertionError("SDK manifest has a non-canonical native runtime path")
     runtime = sdk_root / runtime_relative
+    configured_runtime = Path(os.environ.get("NY_RUNTIME", runtime)).expanduser()
+    if configured_runtime.resolve() != runtime or runtime.resolve() != runtime:
+        raise AssertionError("NY_RUNTIME must resolve to the SDK manifest's native runtime")
     if (
         not runtime.is_file()
         or native_runtime.get("bytes") != runtime.stat().st_size
@@ -145,29 +167,93 @@ def _pin_toolchain() -> tuple[Path, Path, Path, Path, Path, Path]:
     if payload_files.get(runtime_relative) != _sha256(runtime):
         raise AssertionError("SDK payload does not pin the native runtime")
     actual_sources = {
-        f"nystd/{source_path.relative_to(stdlib).as_posix()}": _sha256(source_path)
-        for source_path in sorted(stdlib.rglob("*.ny"))
+        source_path.relative_to(sdk_root).as_posix(): _sha256(source_path)
+        for source_path in _stdlib_sources(stdlib)
     }
     manifest_sources = {
         path: digest
         for path, digest in payload_files.items()
-        if isinstance(path, str) and path.startswith("nystd/") and path.endswith(".ny")
+        if isinstance(path, str)
+        and path.startswith(stdlib.name + "/")
+        and path.endswith(source_suffixes)
     }
     if actual_sources != manifest_sources:
-        raise AssertionError("SDK manifest does not exactly pin the nystd source tree")
+        raise AssertionError(f"SDK manifest does not exactly pin the {stdlib.name} source tree")
 
     print(
         "Ny native CLI toolchain: "
         f"sdk={sdk_root}; revision={revision}; "
         f"llvm={manifest.get('build', {}).get('llvm')}; "
-        f"nycompiler_sha256={_sha256(compiler)}; "
-        f"nyinterpreter_sha256={_sha256(interpreter)}; "
-        f"nyassembler_sha256={_sha256(assembler)}; "
-        f"nylinker_sha256={_sha256(linker)}; "
-        f"nyruntime_sha256={_sha256(runtime)}; "
-        f"nystd_sha256={_stdlib_sha256(stdlib)}"
+        f"{prefix}compiler_sha256={_sha256(compiler)}; "
+        f"{prefix}interpreter_sha256={_sha256(interpreter)}; "
+        f"{prefix}assembler_sha256={_sha256(assembler)}; "
+        f"{prefix}linker_sha256={_sha256(linker)}; "
+        f"{prefix}runtime_sha256={_sha256(runtime)}; "
+        f"{stdlib.name}_sha256={_stdlib_sha256(stdlib)}"
     )
     return compiler, interpreter, assembler, linker, runtime, stdlib
+
+
+class ny_native_tool_resolution_tests(unittest.TestCase):
+    def _write_sdk(self, root: Path, prefix: str, archive: str) -> None:
+        def record(path: Path) -> dict:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(path.name, encoding="utf-8")
+            return {
+                "path": path.relative_to(root).as_posix(),
+                "bytes": path.stat().st_size,
+                "sha256": _sha256(path),
+            }
+
+        tools = []
+        for role in ("compiler", "interpreter", "assembler", "linker"):
+            tool = root / (prefix + role)
+            tools.append({"name": tool.name, **record(tool)})
+            tool.chmod(0o700)
+        runtime = record(root / (prefix + "lib") / "native" / archive)
+        stdlib = root / (prefix + "std")
+        io = "io/file.ny" if prefix == "nil" else "ny/lang/io/file.ny"
+        sources = [record(stdlib / path) for path in ("prelude.ny", io, "core.matrix")]
+        manifest = {
+            "source": {"revision": "a" * 40, "worktree_dirty": False},
+            "tools": tools,
+            "native_runtime": runtime,
+            "payload": {"files": [runtime, *sources]},
+        }
+        (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    def test_modern_and_legacy_manifests_pin_the_complete_source_tree(self) -> None:
+        for prefix, archive in (
+            ("ny", "libnyruntime.a"), ("nil", "libnil.a"), ("nil", "libnilruntime.a")
+        ):
+            with self.subTest(archive=archive), tempfile.TemporaryDirectory() as directory, (
+                mock.patch.dict(os.environ, {"NY_RUNTIME_DIR": directory}, clear=True)
+            ), mock.patch("builtins.print"):
+                root = Path(directory)
+                self._write_sdk(root, prefix, archive)
+                *_, runtime, stdlib = _pin_toolchain()
+                self.assertEqual(runtime.name, archive)
+                self.assertEqual(stdlib, root / (prefix + "std"))
+                (stdlib / "core.matrix").write_text("changed", encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, "source tree"):
+                    _pin_toolchain()
+
+    def test_mixed_or_unpinned_native_inputs_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
+            os.environ, {"NY_RUNTIME_DIR": directory}, clear=True
+        ):
+            root = Path(directory)
+            self._write_sdk(root, "nil", "libnil.a")
+            (root / "nyassembler").touch(mode=0o700)
+            with mock.patch.dict(os.environ, {"NY_ASSEMBLER": str(root / "nyassembler")}):
+                with self.assertRaisesRegex(AssertionError, "one layout"):
+                    _pin_toolchain()
+            with mock.patch.dict(os.environ, {"NY_RUNTIME": str(root / "other.a")}):
+                with self.assertRaisesRegex(AssertionError, "NY_RUNTIME"):
+                    _pin_toolchain()
+            (root / "nillinker").write_text("changed", encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "hash mismatch for nillinker"):
+                _pin_toolchain()
 
 
 def _native_compile_command(

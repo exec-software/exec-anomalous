@@ -1,0 +1,49 @@
+nildata 1
+object
+  schema is "djinn.profile.naming.v1"
+  profile is "execute-global"
+  status is "enforced"
+  pattern is "exec-{project}[-{area}[-{subsystem}]]"
+  prefix is "exec"
+  separator is "-"
+  casing is "lower"
+  charset is "ascii-lower-and-digits"
+  maxDepth is 4
+  areaVocabulary is "open-with-warning"
+  products is an array
+    item is an object
+      name is "anomalous"
+      areas is an array
+        item is "vessels"
+        item is "applications"
+        item is "grimoire"
+        item is "canon"
+        item is "dimension"
+      end array
+      vocabulary is "closed"
+      authority is "exec-anomalous ADR 0172"
+    end object
+    item is an object
+      name is "nil"
+      areas is an array
+        item is "framework"
+      end array
+      vocabulary is "open"
+    end object
+    item is an object
+      name is "antimatter"
+      areas is an array
+        item is "staging"
+        item is "next"
+      end array
+      vocabulary is "open"
+    end object
+    item is an object
+      name is "djinn"
+      areas is an array
+        item is "map"
+      end array
+      vocabulary is "open"
+    end object
+  end array
+end object

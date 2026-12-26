@@ -1,10 +1,11 @@
 # Development guide
 
 This guide preserves the implementation checkpoints recorded through October 2026.
-Test results are historical observations, not a fresh qualification of this public
-source export. Start with the [project README](../readme.md) for scope and entry points.
-Legacy SDK commands require the [optional runtime requirements](optional-runtime.md);
-the historical development SDK mentioned below is not included in this source release.
+Test results describe the configurations used at those checkpoints.
+Start with the [project README](../readme.md) for scope and the
+[Djinn guide](djinn.md) for current setup and test commands. The
+[optional runtime guide](optional-runtime.md) covers current NIL tools,
+legacy Ny layouts and separately pinned guest fixtures.
 
 **A general-computing operating system for people and machines.**
 
@@ -549,104 +550,118 @@ These are design goals unless the current-status section says otherwise.
 
 ## Build and boot
 
-The supported bring-up host is currently x86-64 Linux. Install:
+Use x86-64 Linux with Git, Python 3.11 or newer, Bash, rustup, GNU binutils
+(`as`, `ld`, `nm`, `objcopy` and `addr2line`) and `qemu-system-x86_64`.
+The repository pins the Rust nightly, components and freestanding target in
+[rust-toolchain.toml](../rust-toolchain.toml). VirtualBox 7 is optional.
 
-- rustup;
-- GNU Make and Bash;
-- Python 3.11 or newer for the isolated VirtualBox runner and its host tests;
-- GNU binutils (`as`, `ld`, `nm`, `objcopy`, and `addr2line`);
-- QEMU for the automated smoke test; and
-- VirtualBox 7 for the primary interactive workflow.
-
-The repository pins its nightly Rust snapshot and required components in
-[rust-toolchain.toml](../rust-toolchain.toml).
+Run [setup](../setup.sh) once in the repository root. The
+[Djinn launcher](../djinn) invokes `.execute/djinn.an` and passes the
+terminal or pipes to the selected tools. The image build needs Gitleaks
+8.30.1 on `PATH` or selected with `GITLEAKS`. If necessary, replace the
+first command with `./setup.sh --scanner` to install it locally.
 
 ~~~sh
-make check       # format, unit tests, Clippy, and script syntax
-make image       # build build/anomalous.img
-make smoke       # boot headlessly and require the boot.ready event
-make fault-smoke # trigger and verify an exactly attributed invalid opcode
-make circle-smoke # prove the fixed three-generation ring-3 boundary
-make control-smoke # prove task-local authority and attributable copied IPC
-make rite-smoke # prove the accepted fixed feature-only x86-64 rite gate
-make shell-vessel-smoke # compose rites, scheduling, restart, and terminal wake
-make display-vessel-smoke # prove bounded ring-3 framebuffer presentation
-make display-demo # leave the proved public frame visible in a QEMU window
-make supervised-renderer-smoke # prove fault-discard and replacement publication
-make supervised-renderer-demo # display the same inspected supervised frame
-make semantic-surface-transport-smoke # prove one copied native scene delivery
-make semantic-presentation-smoke # verify native rendering and host publication
-make scheduler-smoke # prove bounded preemption and contained user failure
-make dispatcher-smoke # prove sustained preemption, sole-peer progress, and reclamation
-make owned-dispatcher-image # build the separate retained-launch dispatch proof
-make owned-dispatcher-smoke # prove owned-root dispatch and rollback at 96/320 MiB
-make application-profile-image # build the bounded x87/SSE2 application proof
-make application-profile-smoke # prove CPU state, checked copies, and user faults at 96/320 MiB
-make ny-object-inspect # qualify the pinned Ny object and startup; requires its SDK
-make ny-object-image # build the separate Ny object image; requires its SDK
-make ny-object-smoke # prove the Ny startup/failure/peer paths at 96/320 MiB
-make native-application-inspect # inspect the bounded Rust client build artifact
-make native-application-image # build the separate native surface/input proof
-make native-application-smoke # exercise copied editor/service tasks and final display
-make native-runtime-inspect # inspect the copied startup/arena client artifact
-make native-runtime-image # build the separate guarded native arena proof
-make native-runtime-smoke # qualify startup, arena copies, faults and reclamation
-make native-document-inspect # inspect the native document client/service artifact
-make native-document-image # build the bounded RAM document proof
-make native-document-smoke # exercise open/save/reopen and uncertain save outcomes
-make elf-document-inspect # inspect zero-tail compaction and the unchanged loader bounds
-make elf-document-image # build the native/ELF document comparison
-make elf-document-smoke # compare exact saves, uncertain faults and final pixels
-make native-relaunch-inspect # inspect the native editor-replacement artifact
-make native-relaunch-image # build replacement with a retained RAM document service
-make native-relaunch-smoke # verify saved bytes, stale authority and service continuity
-make native-durable-build # inspect and build the separate disk-backed native fixture
-make native-durable-smoke # verify full pair destruction, cold recovery, media and pixels
-make elf-relaunch-inspect # inspect ELF replacement against the native fixture
-make elf-relaunch-image # build adjacent native/ELF retained-service comparisons
-make elf-relaunch-smoke # verify both routes against exact replacement checkpoints
-make elf-application-inspect # inspect client, compact ELF, loader and inert plan
-make elf-application-image # build the separate userspace ELF loading comparison
-make elf-application-smoke # compare native/ELF loading, pixels and cleanup
-make linux-application-inspect # inspect the bounded Linux SYSCALL producer
-make linux-application-image # build the Linux producer/native service comparison
-make linux-application-smoke # compare the same editor trace through Linux syscalls
-make veil-application-inspect # inspect the independent userspace veil and retained clients
-make veil-application-image # build the three-task supervised veil comparison
-make veil-application-smoke # prove policy relocation and dependent-caller containment
-make shared-veil-inspect # inspect unchanged client/service/veil artifacts
-make shared-veil-image # build the five-task shared veil proof
-make shared-veil-smoke # prove two-caller isolation, survival and service-loss containment
-make supervision-smoke # prove one bounded supervised-vessel restart
-make memory-smoke # prove bounded ownership at two emulated RAM sizes
-make interrupt-smoke # prove returning PIT/keyboard IRQs, loss, and privacy
-make normal-exclusion # reject enumerated feature-test symbols and payload markers
-make shell-smoke # inject keyboard commands and verify command-text redaction
-make workspace-image # build the separate native window workspace image
-make workspace-run # launch the persistent workspace development vessel
-make workspace-smoke # verify interactions, composition, and contained fallback
-make workspace-virtualbox # launch the workspace image in VirtualBox
-make desktop-run # build and launch the earlier bootstrap desktop image
-make desktop-smoke # verify native frame, shell input/privacy, and desktop return
-make desktop-virtualbox # build and launch that desktop in VirtualBox
-make run         # interactive QEMU boot
-make virtualbox  # create/update and launch the development VM
+./setup.sh
+./djinn test          # test the ABI, ELF adapter, kernel library and xtask
+./djinn build         # create build/anomalous.img
+./djinn run -- smoke  # boot headlessly and check boot and interrupt readiness
+./djinn run           # boot interactively in QEMU
+./djinn run -- list   # see all named targets
+~~~
+
+For the full `./djinn check` suite, first provision the [pinned Linux
+inputs](../readme.md#pinned-linux-regression-inputs) and the
+[standalone Oculus SDK](../oculus/README.md#dependencies). The suite checks
+formatting and script syntax, runs host tests and Clippy, inspects and
+builds guest images and runs the standalone Matrix suites. Run the
+[QEMU guest checks](djinn.md#guest-checks) separately. Use `./djinn clean`
+to clear Cargo output and top-level generated images, logs and captures
+in `build/`.
+
+Choose the targets relevant to your change. Some need additional inputs.
+
+~~~sh
+./djinn run -- fault-smoke # trigger and verify an exactly attributed invalid opcode
+./djinn run -- circle-smoke # prove the fixed three-generation ring-3 boundary
+./djinn run -- control-smoke # prove task-local authority and attributable copied IPC
+./djinn run -- rite-smoke # prove the accepted fixed feature-only x86-64 rite gate
+./djinn run -- shell-vessel-smoke # compose rites, scheduling, restart, and terminal wake
+./djinn run -- display-vessel-smoke # prove bounded ring-3 framebuffer presentation
+./djinn run -- display-demo # leave the proved public frame visible in a QEMU window
+./djinn run -- supervised-renderer-smoke # prove fault-discard and replacement publication
+./djinn run -- supervised-renderer-demo # display the same inspected supervised frame
+./djinn run -- semantic-surface-transport-smoke # prove one copied native scene delivery
+./djinn run -- semantic-presentation-smoke # verify native rendering and host publication
+./djinn run -- scheduler-smoke # prove bounded preemption and contained user failure
+./djinn run -- dispatcher-smoke # prove sustained preemption, sole-peer progress, and reclamation
+./djinn run -- owned-dispatcher-image # build the separate retained-launch dispatch proof
+./djinn run -- owned-dispatcher-smoke # prove owned-root dispatch and rollback at 96/320 MiB
+./djinn run -- application-profile-image # build the bounded x87/SSE2 application proof
+./djinn run -- application-profile-smoke # prove CPU state, checked copies, and user faults at 96/320 MiB
+./djinn run -- ny-object-inspect # qualify the pinned Ny object and startup; requires its SDK
+./djinn run -- ny-object-image # build the separate Ny object image; requires its SDK
+./djinn run -- ny-object-smoke # prove the Ny startup/failure/peer paths at 96/320 MiB
+./djinn run -- native-application-inspect # inspect the bounded Rust client build artifact
+./djinn run -- native-application-image # build the separate native surface/input proof
+./djinn run -- native-application-smoke # exercise copied editor/service tasks and final display
+./djinn run -- native-runtime-inspect # inspect the copied startup/arena client artifact
+./djinn run -- native-runtime-image # build the separate guarded native arena proof
+./djinn run -- native-runtime-smoke # qualify startup, arena copies, faults and reclamation
+./djinn run -- native-document-inspect # inspect the native document client/service artifact
+./djinn run -- native-document-image # build the bounded RAM document proof
+./djinn run -- native-document-smoke # exercise open/save/reopen and uncertain save outcomes
+./djinn run -- elf-document-inspect # inspect zero-tail compaction and the unchanged loader bounds
+./djinn run -- elf-document-image # build the native/ELF document comparison
+./djinn run -- elf-document-smoke # compare exact saves, uncertain faults and final pixels
+./djinn run -- native-relaunch-inspect # inspect the native editor-replacement artifact
+./djinn run -- native-relaunch-image # build replacement with a retained RAM document service
+./djinn run -- native-relaunch-smoke # verify saved bytes, stale authority and service continuity
+./djinn run -- native-durable-build # inspect and build the separate disk-backed native fixture
+./djinn run -- native-durable-smoke # verify full pair destruction, cold recovery, media and pixels
+./djinn run -- elf-relaunch-inspect # inspect ELF replacement against the native fixture
+./djinn run -- elf-relaunch-image # build adjacent native/ELF retained-service comparisons
+./djinn run -- elf-relaunch-smoke # verify both routes against exact replacement checkpoints
+./djinn run -- elf-application-inspect # inspect client, compact ELF, loader and inert plan
+./djinn run -- elf-application-image # build the separate userspace ELF loading comparison
+./djinn run -- elf-application-smoke # compare native/ELF loading, pixels and cleanup
+./djinn run -- linux-application-inspect # inspect the bounded Linux SYSCALL producer
+./djinn run -- linux-application-image # build the Linux producer/native service comparison
+./djinn run -- linux-application-smoke # compare the same editor trace through Linux syscalls
+./djinn run -- veil-application-inspect # inspect the independent userspace veil and retained clients
+./djinn run -- veil-application-image # build the three-task supervised veil comparison
+./djinn run -- veil-application-smoke # prove policy relocation and dependent-caller containment
+./djinn run -- shared-veil-inspect # inspect unchanged client/service/veil artifacts
+./djinn run -- shared-veil-image # build the five-task shared veil proof
+./djinn run -- shared-veil-smoke # prove two-caller isolation, survival and service-loss containment
+./djinn run -- supervision-smoke # prove one bounded supervised-vessel restart
+./djinn run -- memory-smoke # prove bounded ownership at two emulated RAM sizes
+./djinn run -- interrupt-smoke # prove returning PIT/keyboard IRQs, loss, and privacy
+./djinn run -- normal-exclusion # reject enumerated feature-test symbols and payload markers
+./djinn run -- shell-smoke # inject keyboard commands and verify command-text redaction
+./djinn run -- workspace-image # build the separate native window workspace image
+./djinn run -- workspace-run # launch the persistent workspace development vessel
+./djinn run -- workspace-smoke # verify interactions, composition, and contained fallback
+./djinn run -- workspace-virtualbox # launch the workspace image in VirtualBox
+./djinn run -- desktop-run # build and launch the earlier bootstrap desktop image
+./djinn run -- desktop-smoke # verify native frame, shell input/privacy, and desktop return
+./djinn run -- desktop-virtualbox # build and launch that desktop in VirtualBox
+./djinn run -- virtualbox  # create/update and launch the development VM
 ~~~
 
 The Ny object commands are opt-in and require the shared Anomalous runtime at
 `runtime/` to resolve to the exact immutable generation pinned by ADR 0049. They
 fail explicitly if that runtime or any pinned tool is missing or changed.
-Default `make check` needs no Ny runtime: it includes the pure
-artifact/transcript tests and kernel feature checks, while image construction
-and native Ny proofs run through the explicit commands above. No runtime-dependent
-image check is silently skipped.
+The full check includes the Ny artifact, transcript and kernel feature
+checks. Building or booting the Ny object image needs the separate
+`ny-object-image` or `ny-object-smoke` target above.
 
 The native application proof uses Rust and the experimental native contract.
 `node scripts/native-application-reference.cjs /path/to/exec-antimatter` checks
 its seven-state reference against that checkout's actual CodeMirror and editor
 bridge using existing installed dependencies; it launches no Electron window.
 
-`make workspace-run` exercises the bounded windowing demo. It builds the
+`./djinn run -- workspace-run` exercises the bounded windowing demo. It builds the
 separate `build/workspace-dev.img` and launches **Anomalous Workspace
 Development**. Its persistent ring-3 vessel owns both canonical window state
 and CPU composition. Welcome, System Inspector, Activity, Appearance, and
@@ -790,10 +805,10 @@ the arm unless a valid continuation explicitly rearms it. Activation retains
 the ordinary window/settings command and its full grants. An unmapped key or
 rejected keyboard action still publishes cancellation when a control was armed.
 
-`make workspace-image` builds without launching. A graphical launch uses a
+`./djinn run -- workspace-image` builds without launching. A graphical launch uses a
 private per-run disk and bounded owner-only logs under `build/desktop-runs/`,
 then releases the shared build lock so the VM can stay open during development.
-`make workspace-virtualbox` selects the separate workspace image in the existing
+`./djinn run -- workspace-virtualbox` selects the separate workspace image in the existing
 **Anomalous Dev [Threshold]** VM, which must first be powered off. See the
 [Appearance App Log](../notebook/Development/2026-09-26%20Appearance%20App%20Log.md)
 for current validation status. The [Clay Frame Assets Log](../notebook/Development/2026-09-26%20Clay%20Frame%20Assets%20Log.md)
@@ -802,7 +817,7 @@ record preceding full passes and host limitations; the earlier
 [workspace development log](../notebook/Development/2026-09-26%20Native%20Workspace%20Development%20Log.md)
 records the keyboard-only baseline.
 
-`make desktop-run` opens the opt-in desktop in a QEMU window. Press **Enter**
+`./djinn run -- desktop-run` opens the opt-in desktop in a QEMU window. Press **Enter**
 on the focused **Open shell** control, use `help`, `version`, `about`, `clear`,
 or `echo`, then type **`desktop`** to return to the launcher. QEMU releases
 keyboard/mouse capture with **Ctrl+Alt+G**. Close the window to stop the VM.
@@ -811,11 +826,11 @@ mouse interaction or window lifecycle. This is a native-rendered bootstrap
 launcher with the existing kernel-hosted shell, not the persistent user-space
 desktop service.
 
-`make desktop-image` builds `build/desktop-dev.img` without starting it.
+`./djinn run -- desktop-image` builds `build/desktop-dev.img` without starting it.
 The separate image is preserved when normal regression tests rebuild
 `build/anomalous.img`. Each QEMU launch uses its own private disk copy, so you
 can rebuild and run tests while the desktop stays open. Its bounded private
-logs live under `build/desktop-runs/run-*/`. `make desktop-virtualbox` uses the
+logs live under `build/desktop-runs/run-*/`. `./djinn run -- desktop-virtualbox` uses the
 stable desktop image in the existing **Anomalous Dev [Threshold]** VM, which
 must first be powered off. Desktop
 serial logs stay in private files; they contain static event metadata and
@@ -823,13 +838,13 @@ command kinds, not typed shell text. See proposed
 [ADR 0031](../docs/adr/0031-add-an-interactive-bootstrap-desktop-development-image.md)
 for the bounded runtime and the development log for measured evidence.
 
-`make rite-smoke` builds the fixed x86-64 proof accepted by ADR 0019. Its
+`./djinn run -- rite-smoke` builds the fixed x86-64 proof accepted by ADR 0019. Its
 strict 20-record QEMU transcript covers nine ordered ring-3 calls, six
 payload-free rejections, two commits, one empty-input `would_block`, terminal
 exit without `iretq`, and exact teardown. The gate, fixture, private marker,
 helpers, and event namespace remain absent from the normal image.
 
-`make shell-vessel-smoke` builds the composed proof accepted by ADR 0020.
+`./djinn run -- shell-vessel-smoke` builds the composed proof accepted by ADR 0020.
 Its strict 38-record QEMU transcript covers five rites across two destructive
 incarnations, one real PIT preemption, one contained `#UD`, fresh channel
 sequence after restart, equal fixed human/machine console semantics, terminal
@@ -837,20 +852,20 @@ supervisor selection, and exact reclamation. Private source, output, traces, and
 markers stay out of serial, and the complete feature stays out of the normal
 image.
 
-`make display-vessel-smoke` builds the presentation proof accepted by ADR
+`./djinn run -- display-vessel-smoke` builds the presentation proof accepted by ADR
 0024. Its strict 16-record transcript covers three failure-atomic rejections,
 768 full-width RGB8 commits, terminal exit, and exact reclamation. The retained
 1024x768 strict-P6 capture must match an independent oracle at every pixel.
-`make display-demo` boots the same inspected feature image for end-user visual
+`./djinn run -- display-demo` boots the same inspected feature image for end-user visual
 review; it does not add desktop semantics or framebuffer authority to ring 3.
 
-`make supervised-renderer-smoke` builds the composition proof accepted by ADR
+`./djinn run -- supervised-renderer-smoke` builds the composition proof accepted by ADR
 0026. It compares two protected-source target ELFs byte for byte, inspects a
 6,469-byte two-page executable load image, exercises one real preemption and
 one exact fault across two renderer incarnations, and requires exact teardown before and
 after one full-frame publication. The retained 1024x768 strict-P6 capture must
 match the independent canonical-scene oracle at every pixel.
-`make supervised-renderer-demo` boots that same inspected payload for visual
+`./djinn run -- supervised-renderer-demo` boots that same inspected payload for visual
 review; it does not create a general renderer protocol or grant scene/action
 authority to pixels.
 
@@ -868,10 +883,10 @@ a non-graphical VM process. Serial output is written to
 without starting it, which is useful when another hypervisor currently owns
 hardware virtualization.
 
-After `make control-smoke` leaves the feature image in `build/`, run
+After `./djinn run -- control-smoke` leaves the feature image in `build/`, run
 `ANOMALOUS_VM_MODE=control ./scripts/run-virtualbox.sh` for a bounded headless
 run whose captured lifecycle is checked by the same strict transcript parser.
-Run `make image` afterward to restore the normal interactive disk image.
+Run `./djinn build` afterward to restore the normal interactive disk image.
 
 For an isolated capture of an **already built** image, use the bounded proof
 runner. Its output directory must be new; its private VirtualBox registration
@@ -908,15 +923,16 @@ The portable durable-document foundation is in
 flush-before-acknowledgement, restart epochs and two-slot recovery through a
 five-sector adapter. The separate `native_durable_test` profile now uses that
 policy in userspace over a narrowly granted, feature-private ATA PIO mechanism.
-`make native-durable-smoke` provisions a disposable disk, destroys both tasks,
+`./djinn run -- native-durable-smoke` provisions a disposable disk, destroys both tasks,
 and checks cold recovery through a new VM. Native command-failure cuts and
 lost committed-reply reconciliation remain pending; the earlier RAM profiles
 retain their original semantics.
 
-The image builder is a Rust xtask, so each step is inspectable:
+Use `./djinn run -- list` to find a target. To inspect the underlying
+Rust image builder, ask Cargo for its command reference.
 
 ~~~sh
-cargo xtask --help
+cargo run --locked --package xtask -- --help
 ~~~
 
 ## Repository map
@@ -934,12 +950,14 @@ cargo xtask --help
 | [crates/anomalous-desktop-workspace](../crates/anomalous-desktop-workspace) | Canonical public windows, Appearance choices/selection, and granted human/machine commands |
 | [crates/anomalous-desktop-compositor](../crates/anomalous-desktop-compositor) | Allocation-free RGB composition and shared window/Appearance control geometry |
 | [vessels/anomalous-workspace-service](../vessels/anomalous-workspace-service) | Persistent owner, keyboard/pointer settings policy, bounded rejection recovery, and composition |
-| [tools/xtask](../tools/xtask) | Reproducible image and VM-test orchestration |
+| [Djinn](djinn.md) | Build, test and run commands for the system, Oculus and Eidolon |
+| [djinn.anomalous.nildata](../djinn.anomalous.nildata) | Project identity, languages, source areas and build settings |
+| [tools/xtask](../tools/xtask) | Rust image builder and VM test harness |
 | [eidolon](../eidolon) | Experimental lossless framebuffer-trace codec and Ny proving project |
 | [oculus](../oculus) | Planned Matrix desktop system: session shell, window management, composition |
-| [archon](../archon) | Planned Matrix scanning and security-assessment subsystem: findings, rules, analyzers |
-| [optional runtime requirements](optional-runtime.md) | Generated, Git-ignored shared Ny runtime (compiler, interpreter, standard library) |
-| [scripts/refresh-ny-runtime.sh](../scripts/refresh-ny-runtime.sh) | Build and activate the shared Ny runtime |
+| [grimoire/matrix](../grimoire/matrix) | Optional Archon scanning and security assessment submodule |
+| [Optional runtime requirements](optional-runtime.md) | SDK layouts for Oculus and Eidolon |
+| [scripts/refresh-ny-runtime.sh](../scripts/refresh-ny-runtime.sh) | Build, validate and install a shared SDK from an explicit source checkout |
 | [specs](../specs) | System, boot, and package architecture |
 | [docs/adr](../docs/adr) | Architectural decision records |
 | [docs/nomenclature.md](../docs/nomenclature.md) | Precise occult engineering vocabulary |
@@ -1044,11 +1062,25 @@ boot and kernel code remains authoritative until qualified replacements meet
 the migration gates. The language designation does not qualify Ny for a
 privileged boundary or establish an Anomalous application runtime.
 
-Anomalous keeps one project-wide, generated Ny runtime under `runtime/`, shared
-by every sub-project. Refresh it from the sibling Ny checkout with
-`scripts/refresh-ny-runtime.sh` (or `make -C eidolon sdk`); the runtime and its
-private `.runtime/` generation store are Git-ignored. The current runtime is an
-explicitly marked **development** SDK that carries the Matrix front end.
+Run `./djinn run -- eidolon-test-reference` to exercise the Python codec
+without an SDK. For [Eidolon](../eidolon/README.md) and the standalone
+Oculus tests, use `runtime/` or set `NY_RUNTIME_DIR` to the absolute path
+of an installed SDK. The [runtime guide](optional-runtime.md) lists
+the preferred NIL tool names, legacy Ny alternatives and additional
+requirements for native tests.
+
+To build and replace the shared `runtime/` from a compatible source
+checkout, run the following command from the Anomalous root.
+
+~~~sh
+NY_REPO_DIR=/absolute/path/to/exec-nil-framework ./djinn run -- eidolon-sdk
+~~~
+
+Git ignores `runtime/` and its private `.runtime/` store. The guest
+[Ny object](../tools/xtask/src/ny_object_artifact.rs) and
+[Ny vessel](../tools/xtask/src/ny_vessel_artifact.rs) checks require
+their own pinned generations. Check those requirements before replacing
+a working guest toolchain.
 
 **Matrix** is a second surface language over the same NIL semantic core.
 Host build tools select it using `.mat` or `.matrix` source filenames.
@@ -1057,13 +1089,15 @@ Host build tools select it using `.mat` or `.matrix` source filenames.
 input routing, and appearance.
 
 **Archon** is the planned scanning and security-assessment subsystem, written
-in Matrix under [archon](../archon). It is intended to become a core operating-
-system facility that people and agents use to find security-relevant issues on
-any surface — code, configuration, permissions, dependencies, or runtime state
-— through one machine-readable finding model. It runs standalone today: the
-`archon` command takes paths, picks a rule set by target kind (generic rules
-plus a first Matrix-specific set), and prints findings and a machine-readable
-report line. Its unit-by-unit plan is [grimoire/matrix/roadmap.md](../grimoire/matrix/roadmap.md).
+in Matrix in the [grimoire/matrix](../grimoire/matrix) submodule. Initialize it
+with `git submodule update --init grimoire/matrix` and install GNU Make before
+running `./djinn run -- archon-check` or `./djinn run -- archon-smoke`.
+It is intended to help people and agents find issues in code, configuration,
+permissions, dependencies and runtime state through one machine-readable
+finding model. The standalone `archon` command takes paths, picks a
+rule set by target kind and prints findings and a machine-readable report
+line. After initializing the submodule, see `grimoire/matrix/roadmap.md`
+for its implementation plan.
 Archon introduces a new platform-level abstraction, so operating-system
 integration is gated on an accepted decision record and does not begin here.
 

@@ -10,7 +10,7 @@ domain: foundations
 
 ## Current Android checkpoint — Bionic returns from ARCH_SET_FS
 
-`make android-linker-smoke` keeps the original first-call stop. A fresh
+`./djinn run -- android-linker-smoke` keeps the original first-call stop. A fresh
 launch returns zero to Android 16 `linker64` after installing its
 temporary thread pointer at `0x7fff0000fe28`. The next syscall is
 `getpid` at both RAM sizes. It receives no reply. The next step is to
@@ -18,8 +18,8 @@ bind a process ID to the caller's lifetime in userspace, return it and
 check for `gettid`. Only the stock emulator has printed the dynamic
 program's 21 bytes and exited successfully.
 
-Keep `make android-ndk-guest-smoke` for the freestanding NDK entry and
-Rust editor comparison. Use `make android-ndk-inspect` for the separate
+Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
+Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
 Keep Linux as a regression while Android leads the next work. macOS,
@@ -27,7 +27,7 @@ iOS and Windows follow in order. Start macOS with Darwin and Windows
 with Wine. Follow the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit)
 and keep the Apple feasibility review and Linux multi-read case open.
 
-[ADR 0230](../../docs/adr/0230-install-the-android-linker-thread-pointer.md) ·
+[ADR 0231](../../docs/adr/0231-install-the-android-linker-thread-pointer.md) ·
 [Run the checks](../../tools/android-ndk/README.md) ·
 [Linker measurements](../Development/2026-12-26%20Android%20Linker%20TLS.md)
 

@@ -271,8 +271,8 @@ The final 258-file freeze remained unchanged after a narrow display-capture
 harness correction; normal/workspace images match recovery. The
 [Owned Sustained Dispatch Log](../notebook/Development/2026-10-03%20Owned%20Sustained%20Dispatch%20Log.md)
 records final evidence and the original interrupted-run diagnostic limit.
-Use `make owned-dispatcher-smoke` for that separate two-size proof; the
-previous dispatcher and memory proofs remain regression targets.
+Use `./djinn run -- owned-dispatcher-smoke` for that separate two-size proof.
+The previous dispatcher and memory proofs remain regression targets.
 
 The preceding proposed
 [ADR 0048](adr/0048-prove-bounded-application-cpu-copy-and-fault-profile.md)

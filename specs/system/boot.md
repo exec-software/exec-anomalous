@@ -89,7 +89,7 @@ during transitions and at kernel handoff. A failed transfer or checksum
 stops in the text error path. The loader never executes a partially loaded
 image.
 
-`make threshold-stream-smoke` builds the normal disk, then boots temporary
+`./djinn run -- threshold-stream-smoke` builds the normal disk, then boots temporary
 copies with a self-checking payload in QEMU. The test checks content across
 transfers, partial final sectors, zero-fill, the byte after the declared
 extent, the maximum file size and explicit firmware errors.

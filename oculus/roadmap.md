@@ -4,6 +4,10 @@ The [Lambda desktop](../specs/system/lambda-desktop.md) owns one Uniscreen
 with tabbed desks. The earlier window manager and workspace units below
 record prototype evidence. Native applications contribute modules and views.
 
+For current commands, see the [Oculus host targets](README.md#choose-a-host-target).
+Run `./djinn run -- oculus-all-smoke` from the repository root to exercise
+all standalone suites. Earlier checkpoints below retain their original commands.
+
 Oculus handles composition, input routing and appearance for Anomalous. It
 replaces the current bounded Rust desktop/compositor reference with a real
 system written in **Matrix**, the second surface language over the NIL runtime

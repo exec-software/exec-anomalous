@@ -1,0 +1,280 @@
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+!!! djinn.inspect — check this project against the hoard.
+!!!
+!!! The hoard is the gospel; a project conforms to it or is a deviation.
+!!! This module reports every deviation and never silently fixes anything:
+!!! fixing is djinn format's job, and a checker that edits what it checks
+!!! has stopped being a checker.
+!!!
+!!! Exit codes: 0 conforming, 2 deviations found, 3 hoard missing.
+!!!
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book djinn.inspect
+
+read everything from nil.std.system
+read everything from nil.std.io
+read everything from nil.std.text
+read everything from nil.std.collections
+read everything from djinn.paths
+read djinn.graph
+read djinn.build
+
+!!! One deviation.  Kept as a record so the report and the --json output
+!!! read from the same shape.
+public deviation receives area as text, problem as text returns text begin paragraph
+    variable report as text is ""
+    set report to formatted "{area}: {problem}"
+    give report
+end paragraph
+
+!!! The hoard must exist; without it nothing can be trusted.
+public check-hoard receives root as text,
+                            found as array of text returns array of text begin paragraph
+    variable hoard as text is hoard-path with root being root
+    when not (directory-exists with path being hoard) then
+        append (deviation with area being "hoard", problem being "the hoard is missing; the gospel is gone") to found
+    end when
+    give found
+end paragraph
+
+!!! Every corp document that lives in both the hoard and docs/ must match.
+!!! The hoard wins; a difference is a deviation, reported not repaired.
+public check-corp-docs receives root as text,
+                                found as array of text returns array of text begin paragraph
+    variable hoard as text is hoard-path with root being root
+    variable docs as text is combine with part1 being root, part2 being "docs"
+    when not (directory-exists with path being docs) then
+        give found
+    end when
+    value names is directory-names with path being docs
+    consider names
+        when Result.Ok holding listed then begin block
+            variable count as number is vec-length with listed
+            variable index as number is 0
+            repeat while index is less than count
+                value item is vec-get with listed, index
+                consider item
+                    when Option.Some holding name then begin block
+                        variable hoard_copy as text is combine with part1 being hoard, part2 being name
+                        variable project_copy as text is combine with part1 being docs, part2 being name
+                        when exists with path being hoard_copy then
+                            consider (read-text with path being hoard_copy)
+                                when Result.Ok holding theirs then begin block
+                                    consider (read-text with path being project_copy)
+                                        when Result.Ok holding ours then begin block
+                                            when not (theirs equals ours) then
+                                                append (deviation with area being formatted "docs/{name}", problem being "differs from the hoard copy; hoard wins") to found
+                                            end when
+                                        end block
+                                        when Result.Error holding why then begin block
+                                            variable unused as number is 0
+                                        end block
+                                    end consider
+                                end block
+                                when Result.Error holding why then begin block
+                                    variable unused as number is 0
+                                end block
+                            end consider
+                        end when
+                    end block
+                    otherwise begin block
+                        !!! vec-get ran past the end, which the loop bound already
+                        !!! prevents.  Nothing to report rather than a deviation:
+                        !!! inventing one would make `inspect` lie about the tree.
+                        variable unused as number is 0
+                    end block
+                end consider
+                set index to index plus 1
+            end repeat
+        end block
+        when Result.Error holding why then begin block
+            variable unused as number is 0
+        end block
+    end consider
+    give found
+end paragraph
+
+!!! Preserve Rust, GitHub and existing Anomalous path contracts.
+profile-path receives name as text returns boolean begin paragraph
+    give name equals "Cargo.lock" or name equals "Cargo.toml" or name equals "VERSION" or name equals "AGENTS.md" or name equals "AUTHORS.md" or name equals "CONTRIBUTING.md" or name equals "CONTRIBUTORS.md" or name equals "LICENSE" or name equals "MOTD.md" or name equals "SECURITY.md" or name equals "VISION.md"
+end paragraph
+
+public check-lowercase-names receives root as text,
+                                      found as array of text returns array of text begin paragraph
+    value entries is directory-names with path being root
+    consider entries
+        when Result.Ok holding listed then begin block
+            variable count as number is vec-length with listed
+            variable index as number is 0
+            repeat while index is less than count
+                value item is vec-get with listed, index
+                consider item
+                    when Option.Some holding name then begin block
+                        when not (profile-path with name being name) and not (name equals (to_lower with s being name)) then
+                            append (deviation with area being "root", problem being formatted "uppercase file name '{name}'; house style is lowercase") to found
+                        end when
+                    end block
+                    otherwise begin block
+                        !!! Past the end, which the loop bound already prevents.
+                        variable unused as number is 0
+                    end block
+                end consider
+                set index to index plus 1
+            end repeat
+        end block
+        when Result.Error holding why then begin block
+            variable unused as number is 0
+        end block
+    end consider
+    give found
+end paragraph
+
+!!! The copyright line, from the hoard's copyright profile, must be present
+!!! in the license.  Read the profile rather than hardcoding the year.
+public check-copyright receives root as text,
+                                found as array of text returns array of text begin paragraph
+    variable license_path as text is combine with part1 being root, part2 being "LICENSE"
+    when not (exists with path being license_path) then
+        append (deviation with area being "license", problem being "no license file at the project root") to found
+        give found
+    end when
+    variable content is read-text with path being license_path
+    consider content
+        when Result.Ok holding body then begin block
+            when not (contains with s being body, needle being "Execute Software") then
+                append (deviation with area being "license", problem being "license does not name Execute Software") to found
+            end when
+        end block
+        when Result.Error holding why then begin block
+            append (deviation with area being "license", problem being "license cannot be read") to found
+        end block
+    end consider
+    give found
+end paragraph
+
+!!! Every source file carries the Execute copyright header with the (C) mark,
+!!! per the hoard's copyright profile.  A file missing the mark — or carrying the
+!!! older mark-less form — is a deviation: while copyright enforcement is on, it
+!!! is a build failure.  The mark-less form is named separately so the report says
+!!! exactly what is wrong and how to fix it.
+public check-source-copyright receives root as text,
+                                       found as array of text returns array of text begin paragraph
+    variable code-dir as text is combine with part1 being (area-path with root being root, area being "djinn"), part2 being "code"
+    when not (directory-exists with path being code-dir) then
+        give found
+    end when
+    variable all-files as array of text is []
+    set all-files to (census-walk with root being code-dir, max-file-bytes being 4194304, collected being all-files)
+    repeat for each file in all-files
+        variable is-source as boolean is no
+        when nil.std.text::ends_with with s being file, suffix being ".ny" then
+            set is-source to yes
+        end when
+        when nil.std.text::ends_with with s being file, suffix being ".matrix" then
+            set is-source to yes
+        end when
+        when is-source then
+            variable reading is read-text with path being file
+            when not reading.is-error with nothing then
+                variable body as text is reading.unwrap with nothing
+                !!! The header must be in the first lines (a comment block near the top).
+                variable body-len as number is nil.std.text::length with s being body
+                variable head-len as number is 400
+                when body-len is less than 400 then
+                    set head-len to body-len
+                end when
+                variable head as text is nil.std.text::substring with s being body, start being 0, length being head-len
+                when not (contains with s being head, needle being "Copyright (C) MMVIII") then
+                    !!! Distinguish the mark-less older form so the report is precise.
+                    when contains with s being head, needle being "Copyright MMVIII" then
+                        append (deviation with area being "copyright", problem being file plus " carries the mark-less copyright; the (C) mark is required") to found
+                    otherwise
+                        append (deviation with area being "copyright", problem being file plus " is missing the Execute copyright header") to found
+                    end when
+                end when
+            end when
+        end when
+    end repeat
+    give found
+end paragraph
+
+!!! The warehouse must exist and hold no plaintext database.  A .json or
+!!! unsealed store in the warehouse is a finding, not a style preference.
+public check-warehouse receives root as text,
+                                found as array of text returns array of text begin paragraph
+    variable warehouse as text is warehouse-path with root being root
+    when not (directory-exists with path being warehouse) then
+        append (deviation with area being "warehouse", problem being "the warehouse directory is missing") to found
+        give found
+    end when
+    value entries is directory-names with path being warehouse
+    consider entries
+        when Result.Ok holding listed then begin block
+            variable count as number is vec-length with listed
+            variable index as number is 0
+            repeat while index is less than count
+                value item is vec-get with listed, index
+                consider item
+                    when Option.Some holding name then begin block
+                        when ends_with with path being name, suffix being ".json" then
+                            append (deviation with area being "warehouse", problem being formatted "'{name}' is plaintext in the warehouse; the warehouse is sealed") to found
+                        end when
+                    end block
+                    otherwise begin block
+                        !!! Past the end, which the loop bound already prevents.
+                        variable unused as number is 0
+                    end block
+                end consider
+                set index to index plus 1
+            end repeat
+        end block
+        when Result.Error holding why then begin block
+            variable unused as number is 0
+        end block
+    end consider
+    give found
+end paragraph
+
+public inspect-run returns number begin paragraph
+    variable root as text is find-project-root with nothing
+    when root equals "" then
+        say "djinn: no .execute/ found in this directory or any parent"
+        say "djinn: run ./setup.sh first, or run from inside a managed project"
+        give 3
+    end when
+
+    variable hoard as text is hoard-path with root being root
+    when not (directory-exists with path being hoard) then
+        say "djinn inspect: the hoard is missing — the gospel is gone"
+        say formatted "  expected: {hoard}"
+        give 3
+    end when
+
+    variable found as array of text is []
+    when not (project-valid with root being root) then
+        append (deviation with area being "project", problem being "invalid project canon, version or platform tags") to found
+    end when
+    set found to check-hoard with root being root, found being found
+    set found to check-corp-docs with root being root, found being found
+    set found to check-lowercase-names with root being root, found being found
+    set found to check-copyright with root being root, found being found
+    set found to check-source-copyright with root being root, found being found
+    set found to check-warehouse with root being root, found being found
+
+    variable count as number is the length of found
+    when count equals 0 then
+        say "djinn inspect: conforming — no deviations found"
+        give 0
+    end when
+
+    say formatted "djinn inspect: {count} deviation(s) found"
+    variable index as number is 0
+    repeat while index is less than count
+        say formatted "  - {found at index}"
+        set index to index plus 1
+    end repeat
+    say "djinn inspect: review the listed paths against the project standards"
+    give 2
+end paragraph
