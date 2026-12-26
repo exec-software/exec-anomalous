@@ -77,6 +77,8 @@ pub struct Uniscreen
     reveal: i32
     reduce_motion: bool
     panel: text
+    review_index: i64
+    review_focus: text
     entry: text
     reply: text
     armed: Press
@@ -149,7 +151,7 @@ pub fn new_screen() -> Uniscreen
     let screen = Uniscreen { metrics: new_metrics(false), access: new_access(false),
         signal: false, compatible: false, feed: new_monitor(), ms: 0, strip: empty_strip(), books: books,
         drawer: drawer_setting { edge: "right", anchor: 750 }, reveal: 1000, reduce_motion: false, panel: "", entry: "", reply: "",
-        armed: idle_press(), dark: true, quit: false, width: 1280, height: 800 }
+        review_index: 0, review_focus: "", armed: idle_press(), dark: true, quit: false, width: 1280, height: 800 }
     append_book(screen, desk_tab { id: "workspace", title: "Workspace", application: "Workspace",
         package_id: package_for(reactor_workspace), view_id: "workspace", personal: false,
         action_id: "geometry", action_title: "+ Geometry" }, reactor_workspace)
@@ -252,8 +254,18 @@ end fn
 
 fn review_action(s: Uniscreen, action: text)
     let book = current_book(s)
-    if book.pending.len() == 0 then return end if
-    let pair = book.pending[0]
+    let count = book.pending.len()
+    if count == 0 then return end if
+    if action == "previous" or action == "next" then
+        let mut step: i64 = 1
+        if action == "previous" then step = count - 1 end if
+        s.review_index = (s.review_index + step) % count
+        s.review_focus = ""
+        s.reply = ""
+        return
+    end if
+    if action != "restore" and action != "forget" then return end if
+    let pair = book.pending[s.review_index]
     if action == "restore" then
         if not metrics_allowed(s.metrics) then return end if
         if not connect_wire(book.wires, book.desk, book.names, person(), pair.source, pair.target) then
@@ -262,9 +274,9 @@ fn review_action(s: Uniscreen, action: text)
         end if
     end if
     let rest: array<saved_wire> = []
-    let mut i: i64 = 1
-    while i < book.pending.len()
-        rest.push(book.pending[i])
+    let mut i: i64 = 0
+    while i < count
+        if i != s.review_index then rest.push(book.pending[i]) end if
         i = i + 1
     end while
     book.pending = rest
@@ -310,6 +322,8 @@ pub fn screen_cancel(screen: Uniscreen)
     screen.armed = idle_press()
     if screen.access.visible then access_key(screen.access, 27) end if
     screen.panel = ""
+    screen.review_index = 0
+    screen.review_focus = ""
     screen.reveal = 1000
     screen.entry = ""
     screen.reply = ""
@@ -427,7 +441,13 @@ fn panel_box(s: Uniscreen) -> Control
     let mut title = system_inlay(s.panel).unwrap_or("Name this workbench")
     if s.panel == "arrangements" then title = "Arrangements" end if
     if s.panel == "commands" then title = "Commands" end if
-    if s.panel == "review" then title = "Saved connection" end if
+    if s.panel == "review" then
+        title = "Saved connection"
+        let count = current_book(s).pending.len()
+        if count > 1 then
+            title = title + "    " + Convert.i64_to_text(s.review_index + 1) + " / " + Convert.i64_to_text(count)
+        end if
+    end if
     let box = button("", title, 245, 245, 510, false)
     box.h = 480
     return box
@@ -454,7 +474,7 @@ pub fn controls(s: Uniscreen) -> array<Control>
     if book.lens.visible and s.panel == "" and not s.access.visible then
         let y = band(s.height) + 2
         if book.pending.len() > 0 then
-            items.push(port_key("review", "Review saved  (" + Convert.i64_to_text(book.pending.len()) + ")", 615, y, 170))
+            items.push(port_key("review", "Review saved  (" + Convert.i64_to_text(book.pending.len()) + ")    V", 615, y, 190))
         else if s.compatible and s.books.len() < 4 and not offers_ports(book.desk, book.names) then
             items.push(port_key("usage", "+ Usage desk", 615, y, 170))
         end if
@@ -490,12 +510,18 @@ pub fn controls(s: Uniscreen) -> array<Control>
             items.push(button("rename", "Rename workbench", box.x + 18, box.y + 156, 230, false))
             items.push(button("theme", "Switch theme", box.x + 18, box.y + 217, 230, false))
         else if s.panel == "review" then
-            option(items, "forget", "Forget link", 270, 595, true)
-            if not s.access.granted then
-                option(items, "access", "Monitor access    P", 505, 595, s.metrics.installed)
-            else
-                option(items, "restore", "Reconnect", 505, 595, book.wires.compatible)
+            if book.pending.len() > 1 then
+                items.push(button("previous", "←", 552, 268, 52, false))
+                items.push(button("next", "→", 611, 268, 52, false))
             end if
+            items.push(button("forget", "Forget link", 270, 595, 210, s.review_focus == "forget"))
+            let mut action = button("restore", "Reconnect", 505, 595, 210, s.review_focus == "restore")
+            action.enabled = book.wires.compatible
+            if not s.access.granted then
+                action = button("access", "Monitor access    P", 505, 595, 210, s.review_focus == "access")
+                action.enabled = s.metrics.installed
+            end if
+            items.push(action)
         else if s.panel == "arrangements" then
             let mut row: i32 = 353
             for tab in s.strip.tabs
@@ -602,7 +628,7 @@ end fn
 
 fn activate(s: Uniscreen, id: text)
     if id == "block" or id == "" then return end if
-    if s.panel == "review" and (id == "restore" or id == "forget") then
+    if s.panel == "review" and (id == "restore" or id == "forget" or id == "previous" or id == "next") then
         review_action(s, id)
         return
     end if
@@ -803,6 +829,32 @@ pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
         pick(book, command, key as i32)
         return
     end if
+    if s.panel == "review" then
+        if key == 27 then screen_cancel(s)
+        else if key == 1001 then review_action(s, "previous")
+        else if key == 1002 then review_action(s, "next")
+        else if key == 112 then activate(s, "access")
+        else if key == 9 then
+            # A newly opened review has no selected action. Changing the
+            # recipient also clears focus so Return cannot act on another link.
+            let mut primary = "restore"
+            if not s.access.granted then primary = "access" end if
+            if s.review_focus == primary or (shifted and s.review_focus == "") then s.review_focus = "forget"
+            else s.review_focus = primary end if
+        else if key == 13 and s.review_focus != "" then
+            for c in controls(s)
+                if c.id == s.review_focus and c.enabled then
+                    activate(s, c.id)
+                    return
+                end if
+            end for
+        end if
+        return
+    end if
+    if s.panel == "" and book.lens.visible and key == 118 and book.pending.len() > 0 then
+        activate(s, "review")
+        return
+    end if
     if s.panel == "" and book.lens.visible and ((key == 9 and not shifted)
         or key == 13 or key == 127 or key == 27) then
         let count = wire_count(book.wires)
@@ -812,7 +864,7 @@ pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
     end if
     if key == 27 then screen_cancel(s)
     else if s.panel == "terminal" or s.panel == "rename" then edit_entry(s, key, shifted)
-    else if key == 112 and (s.panel == "" or s.panel == "review" or s.panel == "settings") then activate(s, "access")
+    else if key == 112 and (s.panel == "" or s.panel == "settings") then activate(s, "access")
     else if key == 100 then activate(s, "drawer")
     else if key == 101 and (s.panel == "commands" or s.panel == "arrangements") then activate(s, "rename")
     else if key == 110 and s.panel == "arrangements" and s.books.len() < 4 then activate(s, "new")
@@ -864,7 +916,7 @@ fn inlay(s: Uniscreen, scene: Scene, words: vec<text>) -> Scene
     out = bar_caption(out, words, x, box.y + 28, box.title, text_reading, role_ink)
     if s.panel == "review" then
         let book = current_book(s)
-        let pair = book.pending[0]
+        let pair = book.pending[s.review_index]
         let name = instrument_title(instrument(book.desk, book.names, pair.source))
         out = bar_caption(out, words, x, 365, "MONITOR    /    USAGE            →            SIGNAL    /    USAGE", text_ambient, role_ink_dim)
         out = bar_caption(out, words, x, 412, name + "  #" + Convert.i32_to_text(pair.source + 1)
@@ -874,7 +926,10 @@ fn inlay(s: Uniscreen, scene: Scene, words: vec<text>) -> Scene
         if not book.wires.compatible then status = "Compatible Monitor and Signal packages required."
         else if not s.access.granted then status = "Off until you grant access and reconnect." end if
         out = bar_caption(out, words, x, 534, status, text_label, role_ink_dim)
-        if s.reply != "" then out = bar_caption(out, words, x, 655, s.reply, text_label, role_accent) end if
+        if s.reply != "" then out = bar_caption(out, words, x, 655, s.reply, text_label, role_accent)
+        else
+            out = bar_caption(out, words, x, 665, "Tab to choose    /    Enter to confirm    /    Esc to close", text_ambient, role_ink_dim)
+        end if
     else if s.panel == "activity" then
         let book = current_book(s)
         let tab = active_desk(s.strip).unwrap()
