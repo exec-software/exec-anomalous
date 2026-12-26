@@ -4,6 +4,8 @@
 # A row is a registered instrument and four little-endian u16 coordinates.
 # Version 2 appends a u8 wire count and u8 (source, target) row pairs to each
 # desk. Rows are local to that desk and numbered from zero in paint order.
+# Version 3 adds one canvas mode byte after the last desk. A provider handle,
+# media path or executable shader cannot be supplied by a saved layout.
 # CRC-32 covers everything before the final four bytes.
 module oculus.lambda.layout_record
 
@@ -20,6 +22,8 @@ import lambda.surface.desktop
 import lambda.surface.reactor
 import oculus.lattice.cell
 import oculus.lambda.uniscreen
+import oculus.lambda.inspection
+import oculus.lambda.canvas
 
 pub const layout_limit: i64 = 4096
 const header_size: i64 = 12
@@ -164,7 +168,8 @@ pub fn encode_layout(s: Uniscreen) -> Result<array<u8>, text>
     if tabs < 2 or tabs > 4 or tabs != s.strip.tabs.len() then return Result.Error("Invalid desk count") end if
     let side = edge_code(s.drawer.edge)
     if side < 0 or drawer_in_unibar(s.drawer).is_error() then return Result.Error("Invalid drawer setting") end if
-    let data: array<u8> = [79 as u8, 67 as u8, 85 as u8, 76 as u8, 2 as u8,
+    if s.canvas.mode < plain_canvas or s.canvas.mode > movie_canvas then return Result.Error("Invalid canvas") end if
+    let data: array<u8> = [79 as u8, 67 as u8, 85 as u8, 76 as u8, 3 as u8,
         tabs as u8, 255 as u8, 0 as u8, 0 as u8, side as u8, 0 as u8, 0 as u8]
     if s.dark then data[7] = 1 as u8 end if
     if s.reduce_motion then data[8] = 1 as u8 end if
@@ -195,6 +200,7 @@ pub fn encode_layout(s: Uniscreen) -> Result<array<u8>, text>
         i = i + 1
     end while
     if data[6] == 255 as u8 then return Result.Error("Unknown active desk") end if
+    data.push(s.canvas.mode as u8)
     let footer = data.len()
     if footer + 4 > layout_limit then return Result.Error("Layout exceeds size limit") end if
     let sum = crc32(data, 0, footer).unwrap()
@@ -257,7 +263,7 @@ pub fn decode_layout(data: array<u8>) -> Result<Uniscreen, text>
     end if
     let version = data[4] as i32
     if data[0] != 79 as u8 or data[1] != 67 as u8 or data[2] != 85 as u8 or data[3] != 76 as u8
-        or (version != 1 and version != 2) then return Result.Error("Unknown layout format") end if
+        or version < 1 or version > 3 then return Result.Error("Unknown layout format") end if
     let limit = data.len() - 4
     if crc32(data, 0, limit).unwrap() != read_u32_le(data, limit, data.len()).unwrap() then
         return Result.Error("Invalid layout checksum")
@@ -305,7 +311,7 @@ pub fn decode_layout(data: array<u8>) -> Result<Uniscreen, text>
         let book = read_cards(data, pos, end_cards)
         if book.is_error() then return Result.Error(book.unwrap_error()) end if
         pos = end_cards
-        if version == 2 then
+        if version >= 2 then
             let next = read_wires(data, pos, limit, book.unwrap())
             if next.is_error() then return Result.Error(next.unwrap_error()) end if
             pos = next.unwrap()
@@ -313,6 +319,12 @@ pub fn decode_layout(data: array<u8>) -> Result<Uniscreen, text>
         books.push(book.unwrap())
         i = i + 1
     end while
+    s.canvas.mode = plain_canvas
+    if version == 3 then
+        if pos >= limit or data[pos] as i32 > movie_canvas then return Result.Error("Invalid canvas") end if
+        s.canvas.mode = data[pos] as i32
+        pos = pos + 1
+    end if
     if pos != limit then return Result.Error("Trailing layout bytes") end if
     s.books = books
     s.strip = select_desk(strip, strip.tabs[active].id).unwrap()

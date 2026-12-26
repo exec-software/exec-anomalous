@@ -31,6 +31,12 @@ pub fn contains_point(c: Control, x: i32, y: i32) -> bool
     return x >= c.x and x < c.x + c.w and y >= c.y and y < c.y + c.h
 end fn
 
+pub fn bounded(value: i32, limit: i32) -> i32
+    if value < 0 then return 0 end if
+    if value > limit then return limit end if
+    return value
+end fn
+
 pub fn shorten(title: text, limit: i32) -> text
     if title.len() <= limit then return title end if
     if limit < 2 then return "…" end if
@@ -164,7 +170,7 @@ pub fn unibar(b: BarState, strip: desk_strip) -> array<Control>
     if b.width >= 390 then key(r, "stage", "Stage card", unit, "glyph", b.mode == "stage" and not b.held, b.count > 0) end if
     if wide then
         rule(r)
-        key(r, "context", tab.action_title, 92, "action", false, true)
+        key(r, "context", tab.action_title, unit + 12, "action", false, true)
     end if
     let left = r.cursor + 10
     let mut tools = 6 * unit + 10
@@ -201,6 +207,14 @@ pub fn paint_key(scene: Scene, words: vec<text>, b: BarState, c: Control, hover:
     else if c.selected or hover then ink = role_accent end if
     if c.style == "glyph" then
         return bar_glyph(out, c.id, cx, cy, b.width, b.height, ink)
+    end if
+    if c.style == "action" then
+        let mut glyph = b.frame.tab.action_id
+        if glyph == "reactor" then glyph = "shapes" end if
+        out = bar_glyph(out, glyph, cx - 5000 / b.width, cy, b.width, b.height, ink)
+        let plus = cx + 9000 / b.width
+        out = line(out, depth_surface, ink, plus - 3000 / b.width, cy, plus + 3000 / b.width, cy, false)
+        return line(out, depth_surface, ink, plus, cy - 3000 / b.height, plus, cy + 3000 / b.height, false)
     end if
     let available = c.w * b.width / 1000
     let mut title = c.title

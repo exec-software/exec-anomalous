@@ -7,6 +7,7 @@ import lambda.surface.desktop
 import lambda.surface.instruments
 import lambda.surface.scene
 import oculus.lambda.uniscreen
+import oculus.lambda.inspection
 import oculus.lambda.unibar
 import oculus.lambda.stage
 import oculus.lambda.history
@@ -92,7 +93,7 @@ fn check_tabs() -> i32
         placements(time, 2) and placements(work, 2)
         and card_title(time, 0) == "Clock" and card_title(time, 1) == "Calendar"
         and card_title(work, 0) == "Geometry" and card_title(work, 1) == "Session"
-        and labels(s, "+ Clock") == 1 and labels(s, "+ Geometry") == 0)
+        and key_rect(s, "context").title == "+ Clock" and labels(s, "+ Clock") == 0)
 
     hit(s, desk_press, "tab.workspace")
     errors = errors + expect("press alone keeps Time active", s.strip.active == "time")
@@ -100,7 +101,7 @@ fn check_tabs() -> i32
     errors = errors + expect("release on a different tab cancels", s.strip.active == "time")
     press(s, "tab.workspace")
     errors = errors + expect("matching release selects Workspace",
-        s.strip.active == "workspace" and labels(s, "+ Geometry") == 1 and labels(s, "+ Clock") == 0)
+        s.strip.active == "workspace" and key_rect(s, "context").title == "+ Geometry" and labels(s, "+ Geometry") == 0)
 
     let generation = s.strip.generation
     hit(s, desk_press, "context")
@@ -150,7 +151,7 @@ fn check_reactor() -> i32
     let id = s.strip.active
     errors = errors + expect("personal desk offers its own action",
         s.strip.tabs[2].personal and s.strip.tabs[2].id == id
-        and labels(s, "+ Atom") == 1 and labels(s, "+ Geometry") == 0 and labels(s, "+ Clock") == 0)
+        and key_rect(s, "context").title == "+ Atom" and labels(s, "+ Atom") == 0)
     type_keys(s, "e")
     errors = errors + expect("rename opens an empty entry", s.panel == "rename" and s.entry == "")
     type_keys(s, "study")

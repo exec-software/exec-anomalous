@@ -280,17 +280,20 @@ DIMENSION_DIR ?= ../../exec-anomalous-dimension
 desk_sources := $(filter-out src/oculus/lambda/smoke.ny,$(lambda_sources)) \
     $(addprefix $(LAMBDA_DIR)/src/,host/metrics.ny surface/access.ny surface/wiring_view.ny) \
     $(DIMENSION_DIR)/code/anomalous.desk/open.ny \
-    $(addprefix src/oculus/lambda/,glyphs.ny unibar.ny history.ny stage.ny connected.ny uniscreen.ny)
+    $(addprefix src/oculus/lambda/,glyphs.ny unibar.ny history.ny stage.ny connected.ny inspection.ny canvas.ny tooltip.ny uniscreen.ny)
 layout_sources := $(desk_sources) src/oculus/lambda/layout_record.ny
 profile_sources := $(layout_sources) $(DIMENSION_DIR)/code/anomalous.settings/open.ny src/oculus/lambda/profile.ny
 
 .PHONY: desks-smoke layout-smoke history-smoke lambda-stage-smoke wiring-smoke profile-smoke uniscreen uniscreen-smoke
 wiring-smoke: sources = $(desk_sources) src/oculus/lambda/wiring_smoke.ny
+.PHONY: inspection-smoke canvas-smoke
+inspection-smoke: sources = $(desk_sources) src/oculus/lambda/inspection_smoke.ny
+canvas-smoke: sources = $(desk_sources) src/oculus/lambda/canvas_smoke.ny
 desks-smoke: sources = $(desk_sources) src/oculus/lambda/desks_smoke.ny
 layout-smoke: sources = $(layout_sources) src/oculus/lambda/layout_record_smoke.ny
 lambda-stage-smoke: sources = $(desk_sources) src/oculus/lambda/lambda_stage_smoke.ny
 history-smoke: sources = $(desk_sources) src/oculus/lambda/history_smoke.ny
-desks-smoke layout-smoke history-smoke lambda-stage-smoke wiring-smoke:
+desks-smoke layout-smoke history-smoke lambda-stage-smoke wiring-smoke inspection-smoke canvas-smoke:
 	@mkdir -p build/$@
 	"$(NIL_SDK)/nilcompiler" --quiet --no-bundle -I "$(NIL_SDK)/nilstd" -I src \
 	    -o build/$@/test.nil $(sources)
@@ -309,7 +312,10 @@ profile-smoke:
 	    -o build/$@/profile.nil $(profile_sources) src/oculus/lambda/profile_smoke.ny
 	./scripts/profile-smoke.sh "$(NIL_SDK)/nilinterpreter" build/$@/profile.nil
 
-.PHONY: wiring wiring-preview-smoke
+.PHONY: wiring wiring-preview-smoke canvas canvas-preview-smoke
+canvas canvas-preview-smoke:
+	$(MAKE) -C "$(or $(DISPLAY_ROOT),../../exec-nil-framework-display)" build/linux-canvas.so
+	./scripts/uniscreen.sh $(if $(filter canvas,$@),run,smoke) --canvas
 wiring:
 	./scripts/uniscreen.sh run --wiring
 wiring-preview-smoke:

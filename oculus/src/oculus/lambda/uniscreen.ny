@@ -29,24 +29,9 @@ import oculus.lambda.unibar
 import oculus.lambda.glyphs
 import oculus.lambda.history
 import oculus.lambda.stage
-
-pub struct saved_wire
-    source: i32
-    target: i32
-end struct
-
-pub struct Workbench
-    desk: Desktop
-    names: vec<text>
-    ui: Launcher
-    stage: Stage
-    history: History
-    snap: bool
-    lens: WireView
-    wires: Wiring
-    pending: array<saved_wire>
-    link_revision: i64
-end struct
+import oculus.lambda.inspection
+import oculus.lambda.canvas
+import oculus.lambda.tooltip
 
 pub fn new_book(page: Desktop, names: vec<text>) -> Workbench
     let plans: array<saved_wire> = []
@@ -65,6 +50,9 @@ pub struct Press
 end struct
 
 pub struct Uniscreen
+    canvas: Canvas
+    tip: Tooltip
+    inspecting: text
     metrics: Metrics
     access: Access
     signal: bool
@@ -98,6 +86,24 @@ pub fn current_book(screen: Uniscreen) -> Workbench
         index = index + 1
     end while
     return screen.books[index]
+end fn
+
+# Same read for Activity, the Terminal and an authorized in-process client.
+# Do not cache by page revision. Consent and availability can change alone.
+pub fn inspect_screen(s: Uniscreen) -> Result<desk_snapshot, text>
+    return desk_metadata(s.strip, current_book(s), s.metrics.installed, s.signal, metrics_allowed(s.metrics), s.feed.status)
+end fn
+
+fn inspect_step(s: Uniscreen, backwards: bool)
+    let result = inspect_screen(s)
+    if result.is_error() then return end if
+    let snapshot = result.unwrap()
+    let n = snapshot.shapes.len()
+    if n == 0 then return end if
+    let at = shape_at(snapshot, s.inspecting)
+    let mut step: i64 = 1
+    if backwards then step = n - 1 end if
+    s.inspecting = snapshot.shapes[(at + step) % n].atom_id
 end fn
 
 # A package is installed with the same three choices as opening the Reactor,
@@ -148,7 +154,7 @@ end fn
 
 pub fn new_screen() -> Uniscreen
     let books: array<Workbench> = []
-    let screen = Uniscreen { metrics: new_metrics(false), access: new_access(false),
+    let screen = Uniscreen { canvas: new_canvas(), tip: no_tip(), inspecting: "", metrics: new_metrics(false), access: new_access(false),
         signal: false, compatible: false, feed: new_monitor(), ms: 0, strip: empty_strip(), books: books,
         drawer: drawer_setting { edge: "right", anchor: 750 }, reveal: 1000, reduce_motion: false, panel: "", entry: "", reply: "",
         review_index: 0, review_focus: "", armed: idle_press(), dark: true, quit: false, width: 1280, height: 800 }
@@ -319,9 +325,11 @@ fn configure_book(s: Uniscreen, book: Workbench)
 end fn
 
 pub fn screen_cancel(screen: Uniscreen)
+    screen.tip = no_tip()
     screen.armed = idle_press()
     if screen.access.visible then access_key(screen.access, 27) end if
     screen.panel = ""
+    screen.inspecting = ""
     screen.review_index = 0
     screen.review_focus = ""
     screen.reveal = 1000
@@ -388,11 +396,6 @@ fn bar_state(s: Uniscreen) -> BarState
         reactor: book.ui.menu.visible }
 end fn
 
-fn bounded(value: i32, limit: i32) -> i32
-    if value < 0 then return 0 end if
-    if value > limit then return limit end if
-    return value
-end fn
 
 fn drawer_button(s: Uniscreen) -> Control
     let active = s.panel == "drawer"
@@ -426,6 +429,7 @@ pub fn drawer_tick(s: Uniscreen, elapsed_ms: i64) -> bool
 end fn
 
 fn panel_box(s: Uniscreen) -> Control
+    if s.panel == "canvas" then return canvas_dock(s.width, s.height) end if
     if s.panel == "drawer" then
         let c = drawer_button(s)
         let mut x = bounded(c.x - 90, 730)
@@ -441,6 +445,7 @@ fn panel_box(s: Uniscreen) -> Control
     let mut title = system_inlay(s.panel).unwrap_or("Name this workbench")
     if s.panel == "arrangements" then title = "Arrangements" end if
     if s.panel == "commands" then title = "Commands" end if
+    if s.panel == "shapes" then title = "Shapes" end if
     if s.panel == "review" then
         title = "Saved connection"
         let count = current_book(s).pending.len()
@@ -472,16 +477,18 @@ pub fn controls(s: Uniscreen) -> array<Control>
     if not b.frame.drawer_in_menu then items.push(drawer_button(s)) end if
     let book = current_book(s)
     if book.lens.visible and s.panel == "" and not s.access.visible then
-        let y = band(s.height) + 2
+        let y = band(s.height) + 1
+        let unit = 34000 / s.width
+        let left = 1000 - 2 * unit - 8000 / s.width
         if book.pending.len() > 0 then
-            items.push(port_key("review", "Review saved  (" + Convert.i64_to_text(book.pending.len()) + ")    V", 615, y, 190))
+            items.push(port_key("review", "Review saved  (" + Convert.i64_to_text(book.pending.len()) + ")", left, y, unit))
         else if s.compatible and s.books.len() < 4 and not offers_ports(book.desk, book.names) then
-            items.push(port_key("usage", "+ Usage desk", 615, y, 170))
+            items.push(port_key("usage", "+ Usage desk", left, y, unit))
         end if
-        let mut access = "Monitor access    P"
-        if s.access.granted then access = "Access on    P"
+        let mut access = "Monitor access"
+        if s.access.granted then access = "Access on"
         else if not s.metrics.installed then access = "Monitor unavailable" end if
-        items.push(port_key("access", access, 820, y, 180))
+        items.push(port_key("access", access, left + unit, y, unit))
     end if
     # Keep personal arrangements next to their package, separate from
     # Lambda's own list of shipped pieces and its active drag preview.
@@ -504,11 +511,20 @@ pub fn controls(s: Uniscreen) -> array<Control>
     end if
     if s.panel != "" then
         let box = panel_box(s)
+        if s.panel == "canvas" then
+            canvas_controls(items, box, s.canvas, s.dark, s.reduce_motion)
+            return items
+        end if
         items.push(button("close", "Close", box.x + box.w - 73, box.y + 24, 65, false))
         if s.panel == "drawer" then
             items.push(button("reactor", "Browse Reactor", box.x + 18, box.y + 95, 230, false))
             items.push(button("rename", "Rename workbench", box.x + 18, box.y + 156, 230, false))
             items.push(button("theme", "Switch theme", box.x + 18, box.y + 217, 230, false))
+        else if s.panel == "activity" then
+            option(items, "shapes", "Inspect shapes    I", 270, 660, true)
+        else if s.panel == "shapes" and b.count > 1 then
+            items.push(button("previous", "←", 552, 268, 52, false))
+            items.push(button("next", "→", 611, 268, 52, false))
         else if s.panel == "review" then
             if book.pending.len() > 1 then
                 items.push(button("previous", "←", 552, 268, 52, false))
@@ -556,6 +572,7 @@ pub fn controls(s: Uniscreen) -> array<Control>
             items.push(button("theme", "Switch theme", 275, 594, 165, false))
             items.push(button("motion", "Reduce motion", 495, 594, 180, s.reduce_motion))
             option(items, "access", "Monitor access    P", 275, 653, true)
+            option(items, "canvas", "Canvas    C", 495, 653, true)
         else if s.panel == "rename" then
             items.push(button("save", "Apply name", 275, 520, 145, false))
         end if
@@ -566,6 +583,8 @@ end fn
 fn target(s: Uniscreen, x: i32, y: i32) -> text
     let mut found = ""
     let items = controls(s)
+    let hit = tip_hit(s.tip, items, s.ms, x, y, s.width, s.height)
+    if hit != "" then return hit end if
     let over_panel = s.panel != "" and contains_point(panel_box(s), x, y)
     for c in items
         if contains_point(c, x, y) then
@@ -577,6 +596,7 @@ fn target(s: Uniscreen, x: i32, y: i32) -> text
     end for
     if found != "" then return found end if
     if over_panel or y < desk_dock_height then return "block" end if
+    if s.panel == "canvas" then return "block" end if
     if s.panel != "" then return "close" end if
     let book = current_book(s)
     if not book.ui.menu.visible then
@@ -611,8 +631,19 @@ fn submit(s: Uniscreen)
         s.entry = ""
         if command == "cards" then s.reply = card_summary(current_book(s))
         else if command == "desk" then s.reply = active_desk(s.strip).unwrap().title
+        else if command == "shapes" or starts_with(command, "inspect ") then
+            let mut atom = ""
+            if command != "shapes" then atom = trim(substring(command, 8, command.len() - 8)) end if
+            let snapshot = inspect_screen(s)
+            if snapshot.is_error() then s.reply = snapshot.unwrap_error()
+            else if atom != "" and inspect_shape(snapshot.unwrap(), atom).is_error() then s.reply = "Unknown atom on this desk"
+            else
+                screen_cancel(s)
+                s.panel = "shapes"
+                s.inspecting = atom
+            end if
         else if command == "clear" then s.reply = ""
-        else s.reply = "Commands    desk    cards    clear" end if
+        else s.reply = "desk    cards    shapes    inspect atom-ID    clear" end if
     end if
 end fn
 
@@ -628,6 +659,24 @@ end fn
 
 fn activate(s: Uniscreen, id: text)
     if id == "block" or id == "" then return end if
+    if s.panel == "shapes" and (id == "next" or id == "previous") then
+        inspect_step(s, id == "previous")
+        return
+    end if
+    if s.panel == "canvas" then
+        let mode = canvas_mode(id)
+        if mode >= 0 then
+            if mode == plain_canvas or canvas_handle(s.canvas, mode, s.reduce_motion) > 0 then
+                s.canvas.mode = mode
+                s.canvas.failed = 0
+            end if
+            return
+        end if
+        if id == "motion" then
+            s.reduce_motion = not s.reduce_motion
+            return
+        end if
+    end if
     if s.panel == "review" and (id == "restore" or id == "forget" or id == "previous" or id == "next") then
         review_action(s, id)
         return
@@ -667,10 +716,10 @@ fn activate(s: Uniscreen, id: text)
         s.panel = "review"
         return
     end if
-    if system_inlay(id).is_ok() or id == "rename" or id == "drawer"
+    if system_inlay(id).is_ok() or id == "rename" or id == "drawer" or id == "canvas" or id == "shapes"
         or id == "arrangements" or id == "commands" then
         s.panel = id
-        if id == "terminal" then s.reply = "Commands    desk    cards    clear" end if
+        if id == "terminal" then s.reply = "desk    cards    shapes    inspect atom-ID    clear" end if
         return
     end if
     for tab in s.strip.tabs
@@ -750,10 +799,17 @@ pub fn screen_pointer(s: Uniscreen, command: i32, x: i32, y: i32)
         access_choice(s)
         return
     end if
+    if command == desk_move and s.panel == "" and not book.ui.menu.visible and s.armed.action == ""
+        and book.desk.drag == 0 and book.ui.pressed == none_index and book.lens.pressed == none_index
+        and book.lens.source < 0 then
+        s.tip = hover_tip(s.tip, controls(s), s.ms, x, y, s.width, s.height)
+        if s.tip.id != "" then return end if
+    end if
     if command == desk_press then
         s.armed = idle_press()
         if x < 0 or x >= 1000 or y < 0 or y >= 1000 then return end if
         let hit = target(s, x, y)
+        if not starts_with(hit, "tip.") and hit != "block" then s.tip = no_tip() end if
         if hit != "" then
             s.armed = Press { id: s.strip.active, generation: s.strip.generation,
                 revision: book.desk.page.revision, action: hit, in_bar: y < band(s.height) }
@@ -767,7 +823,10 @@ pub fn screen_pointer(s: Uniscreen, command: i32, x: i32, y: i32)
                 and held.revision == book.desk.page.revision and held.in_bar == (y < band(s.height))
                 and held.action == target(s, x, y)
                 and x >= 0 and x < 1000 and y >= 0 and y < 1000 then
-                activate(s, held.action)
+                if starts_with(held.action, "tip.") then
+                    let action = tip_action(s.tip.id)
+                    if held.action == "tip." + action then activate(s, action) end if
+                else activate(s, held.action) end if
             end if
         end if
         return
@@ -819,6 +878,28 @@ pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
         access_choice(s)
         return
     end if
+    if s.panel == "" and not book.ui.menu.visible and book.desk.drag == 0 and book.lens.source < 0 then
+        if key == 47 or key == 63 then
+            if s.tip.keyboard then s.tip = no_tip()
+            else
+                s.tip = Tooltip { id: "activity", since: s.ms, crossing_until: -1, keyboard: true, alternate: false }
+            end if
+            return
+        end if
+        if s.tip.keyboard then
+            if key == 1001 or key == 1002 then s.tip = cycle_tip(s.tip, controls(s), key == 1001)
+            else if key == 9 or key == 1004 or key == 1003 then
+                s.tip.alternate = not s.tip.alternate and tip_action(s.tip.id) != ""
+            else if key == 13 then
+                let mut action = s.tip.id
+                if s.tip.alternate then action = tip_action(action) end if
+                s.tip = no_tip()
+                activate(s, action)
+            else if key == 27 then s.tip = no_tip() end if
+            return
+        end if
+    end if
+    s.tip = no_tip()
     if book.ui.menu.visible then
         let mut command = reactor_type
         if key == 27 then command = reactor_escape
@@ -864,6 +945,18 @@ pub fn screen_key(s: Uniscreen, key: i64, shifted: bool)
     end if
     if key == 27 then screen_cancel(s)
     else if s.panel == "terminal" or s.panel == "rename" then edit_entry(s, key, shifted)
+    else if key == 105 and (s.panel == "" or s.panel == "activity" or s.panel == "shapes") then activate(s, "shapes")
+    else if s.panel == "shapes" and (key == 9 or key == 1001 or key == 1002) then
+        inspect_step(s, key == 1001 or (key == 9 and shifted))
+    else if key == 99 and (s.panel == "" or s.panel == "settings" or s.panel == "canvas") then activate(s, "canvas")
+    else if s.panel == "canvas" then
+        if key == 13 then screen_cancel(s)
+        else if key == 116 then activate(s, "theme")
+        else if key == 109 then activate(s, "motion")
+        else if key >= 49 and key <= 52 then
+            let options = ["plain", "field", "image", "movie"]
+            activate(s, options[key - 49])
+        end if
     else if key == 112 and (s.panel == "" or s.panel == "settings") then activate(s, "access")
     else if key == 100 then activate(s, "drawer")
     else if key == 101 and (s.panel == "commands" or s.panel == "arrangements") then activate(s, "rename")
@@ -930,6 +1023,27 @@ fn inlay(s: Uniscreen, scene: Scene, words: vec<text>) -> Scene
         else
             out = bar_caption(out, words, x, 665, "Tab to choose    /    Enter to confirm    /    Esc to close", text_ambient, role_ink_dim)
         end if
+    else if s.panel == "shapes" then
+        let result = inspect_screen(s)
+        if result.is_error() then return bar_caption(out, words, x, 385, result.unwrap_error(), text_label, role_accent) end if
+        let shot = result.unwrap()
+        if shot.shapes.len() == 0 then return bar_caption(out, words, x, 385, "Empty desk", text_label, role_ink_dim) end if
+        let at = shape_at(shot, s.inspecting)
+        let item = shot.shapes[at]
+        out = bar_caption(out, words, x, 367, shorten(shot.tab.title, 24) + "     /     "
+            + Convert.i64_to_text(at + 1) + " of " + Convert.i64_to_text(shot.shapes.len()), text_ambient, role_ink_dim)
+        out = bar_caption(out, words, x, 412, item.title, text_reading, role_display)
+        let mut state = item.state
+        if item.staged then state = state + "    /    staged" end if
+        let mut ink = role_ink_dim
+        if item.state == "live" then ink = role_accent end if
+        out = bar_caption(out, words, x + 265, 425, to_upper(state), text_ambient, ink)
+        out = bar_caption(out, words, x, 486, item.module_id + "     /     " + item.atom_id, text_label, role_ink)
+        out = line(out, depth_surface, role_line, x, 546, right - 25, 546, false)
+        out = bar_glyph(out, "shapes", x + 7, 598, s.width, s.height, role_ink)
+        out = bar_caption(out, words, x + 27, 586, shape_route(shot, item), text_label, role_ink)
+        out = bar_caption(out, words, x, 661, item.card_id + "     /     " + shot.tab.id + "     /     rev "
+            + Convert.i64_to_text(shot.revision), text_ambient, role_ink_dim)
     else if s.panel == "activity" then
         let book = current_book(s)
         let tab = active_desk(s.strip).unwrap()
@@ -984,6 +1098,9 @@ fn describe_wiring(desk: Desktop, names: vec<text>) -> (Scene, vec<text>)
 end fn
 
 fn surface(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
+    if s.panel == "canvas" then
+        return (fill(new_scene(1000, 1000), depth_surface, role_field, 0, 0, 1000, 1000), vec_new<text>())
+    end if
     let book = current_book(s)
     if offers_ports(book.desk, book.names) then
         let p = project_core(book.desk, rectangle_at(0, 0, v.width, v.height))
@@ -1033,6 +1150,7 @@ pub fn resize_screen(s: Uniscreen, width: i32, height: i32)
         s.width = width
         s.height = height
         s.armed = idle_press()
+        s.tip = no_tip()
         let book = current_book(s)
         clear_gesture(book)
         if s.access.visible then
@@ -1048,29 +1166,65 @@ pub fn resize_screen(s: Uniscreen, width: i32, height: i32)
     end if
 end fn
 
+fn tip_detail(s: Uniscreen, id: text) -> text
+    let book = current_book(s)
+    if id == "settings" or id == "desktop" then
+        let mut look = "Light"
+        if s.dark then look = "Dark" end if
+        let mut name = canvas_name(s.canvas.mode)
+        let handle = canvas_handle(s.canvas, s.canvas.mode, s.reduce_motion)
+        if handle <= 0 or handle == s.canvas.failed then name = "Plain" end if
+        return name + "    /    " + look
+    end if
+    if id == "activity" or id == "terminal" then
+        let result = inspect_screen(s)
+        if result.is_error() then return "Desk unavailable" end if
+        let snapshot = result.unwrap()
+        let mut n: i64 = 0
+        for link in snapshot.wires
+            if link.connected then n = n + 1 end if
+        end for
+        return Convert.i64_to_text(snapshot.shapes.len()) + " shapes    /    " + Convert.i64_to_text(n) + " connected"
+    end if
+    if id == "wiring" then return Convert.i32_to_text(wire_count(book.wires)) + " connected    /    "
+        + Convert.i64_to_text(book.pending.len()) + " saved offline" end if
+    if id == "commands" then return "Commands for this desk" end if
+    if id == "reactor" then return "Applications and profiles" end if
+    if id == "drawer" then return s.drawer.edge + "    /    " + Convert.i64_to_text(s.drawer.anchor / 10) + "%" end if
+    return active_desk(s.strip).unwrap().title
+end fn
+
 pub fn screen_scene(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
     resize_screen(s, v.width, v.height)
     let book = current_book(s)
     let (scene, words) = surface(s, v)
+    lay_canvas(scene, s.canvas, s.reduce_motion)
     let b = bar_state(s)
     let bottom = band(s.height)
     # Cover Lambda's standalone reaction strip, including its boundary stroke.
-    let mut out = fill(scene, depth_surface, role_field, 0, 0, 1000, desk_dock_height + 2)
+    let mut cover = desk_dock_height + 2
+    if s.panel == "canvas" then cover = bottom end if
+    let mut out = fill(scene, depth_surface, role_field, 0, 0, 1000, cover)
     out = line(out, depth_surface, role_line, 0, bottom, 1000, bottom, false)
-    if book.lens.visible and s.panel == "" and not s.access.visible and offers_ports(book.desk, book.names) then
+    if book.lens.visible and s.panel == "" and not s.access.visible and offers_ports(book.desk, book.names)
+        and (book.lens.source >= 0 or book.lens.note != "") then
         let hint = connection_hint(book.lens, book.wires, book.desk, book.names)
         out = bar_caption(out, words, 18, bottom + 7, shorten(hint, s.width * 58 / 700), text_ambient, role_ink_dim)
     end if
     let items = controls(s)
+    if s.tip.crossing_until >= 0 and s.ms >= s.tip.crossing_until then
+        s.tip = hover_tip(s.tip, items, s.ms, v.pointer_x, v.pointer_y, s.width, s.height)
+    end if
     if book.ui.menu.visible and book.ui.menu.detail != desk_none and not book.ui.dragging then
         out = bar_caption(out, words, 800, 282, "PERSONAL PROFILES", text_ambient, role_ink)
     end if
     for c in items
         let hover = contains_point(c, v.pointer_x, v.pointer_y)
+        if c.style == "canvas" then continue end if
         if c.style == "port" then
             let mut ink = role_ink
-            if hover or c.id == "review" then ink = role_accent end if
-            out = bar_caption(out, words, c.x + 5, c.y + 5, c.title, text_ambient, ink)
+            if hover or c.id == "review" or (c.id == "access" and s.access.granted) then ink = role_accent end if
+            out = bar_glyph(out, c.id, c.x + c.w / 2, c.y + c.h / 2, s.width, s.height, ink)
             continue
         end if
         if c.style == "handle" then
@@ -1090,13 +1244,7 @@ pub fn screen_scene(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
             continue
         end if
         if c.style != "" then
-            out = paint_key(out, words, b, c, hover and c.id != "block")
-            if hover and s.panel == "" and not s.access.visible and not book.lens.visible and (c.style == "glyph" or c.style == "tab") then
-                let width = (c.title.len() as i32 * 7 + 18) * 1000 / b.width
-                let at = bounded(c.x + c.w / 2 - width / 2, 1000 - width)
-                out = fill(out, depth_surface, role_field, at, bottom + 1, width, 23000 / b.height)
-                out = bar_caption(out, words, at + 7000 / b.width, bottom + 6000 / b.height, c.title, text_ambient, role_ink_dim)
-            end if
+            out = paint_key(out, words, b, c, (hover or s.tip.id == c.id) and c.id != "block")
             continue
         end if
         if c.id == "close" then
@@ -1116,6 +1264,14 @@ pub fn screen_scene(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
         if c.title.len() > 22 then size = text_ambient end if
         out = bar_caption(out, words, c.x + 10, c.y + 10, c.title, size, role)
     end for
+    if s.panel == "canvas" then out = paint_canvas_dock(out, words, v, s.canvas, s.reduce_motion, items) end if
+    if s.panel == "" and not s.access.visible and tip_ready(s.tip, s.ms) then
+        for c in items
+            if s.tip.id == c.id and tip_source(c) then
+                out = paint_tip(out, words, v, s.tip, c, s.ms, s.reduce_motion, tip_detail(s, c.id))
+            end if
+        end for
+    end if
     if s.access.visible then out = describe_access(out, words, v, s.access) end if
     return (out, words)
 end fn

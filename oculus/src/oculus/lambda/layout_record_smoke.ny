@@ -12,6 +12,7 @@ import lambda.surface.desktop
 import lambda.surface.monitor
 import lambda.surface.reactor
 import oculus.lambda.uniscreen
+import oculus.lambda.inspection
 import oculus.lambda.layout_record
 
 fn require(ok: bool, label: text)
@@ -141,7 +142,22 @@ fn legacy_layout()
         and instrument(book.desk, book.names, 0) == desk_geometry and book.pending.len() == 0
         and card_count(s.books[1].desk.page) == 0, "read v1 without wire counts")
     let upgraded = encode_layout(s).unwrap()
-    require(upgraded[4] == 2 as u8 and decode_layout(upgraded).is_ok(), "upgrade old layout")
+    require(upgraded[4] == 3 as u8 and decode_layout(upgraded).unwrap().canvas.mode == 0, "upgrade old layout")
+    let prior: array<u8> = []
+    let mut i: i64 = 0
+    while i < upgraded.len() - 1
+        prior.push(upgraded[i])
+        i = i + 1
+    end while
+    prior[4] = 2 as u8
+    checksum(prior)
+    require(decode_layout(prior).unwrap().canvas.mode == 0, "v2 keeps its plain background")
+    for mode in [0, 1, 2, 3]
+        s.canvas.mode = mode
+        s.canvas.movie = 42
+        let restored = decode_layout(encode_layout(s).unwrap()).unwrap()
+        require(restored.canvas.mode == mode and restored.canvas.movie == 0, "only the mode persists")
+    end for
 end fn
 
 fn wire_intent()
@@ -187,7 +203,7 @@ fn wire_intent()
     require(not metrics_allowed(restored.metrics) and wire_count(back.wires) == 0
         and back.pending.len() == 3, "registration cannot replay a grant or connection")
 
-    let start = data.len() - 4 - 7
+    let start = data.len() - 5 - 7
     reject(data, start, 4, "truncated wire list")
     reject(data, start + 1, 255, "out-of-bounds output")
     reject(data, start + 2, 6, "out-of-bounds input")
@@ -209,7 +225,8 @@ fn bad_records()
     require(decode_layout(data).is_error(), "bad CRC")
     data[7] = 1 as u8
     reject(data, 0, 0, "bad magic")
-    reject(data, 4, 3, "unsupported version")
+    reject(data, 4, 4, "unsupported version")
+    reject(data, data.len() - 5, 4, "unknown canvas")
     reject(data, 5, 1, "missing preset")
     reject(data, 5, 5, "too many tabs")
     reject(data, 6, 2, "missing active desk")
@@ -224,7 +241,7 @@ fn bad_records()
     reject(data, 15, 0, "embedded NUL")
     reject(data, 15, 32, "untrimmed title")
     reject(data, 15, 255, "invalid title byte")
-    let last = data.len() - 4 - 1 - 9
+    let last = data.len() - 5 - 1 - 9
     reject(data, last, desk_quit, "a command cannot be restored as an instrument")
     reject(data, last + 2, 4, "offscreen x")
     reject(data, last + 6, 0, "narrow final card")
@@ -236,7 +253,7 @@ fn bad_records()
         i = i + 1
     end while
     checksum(shorter)
-    require(decode_layout(shorter).is_error(), "missing final wire count with a valid checksum")
+    require(decode_layout(shorter).is_error(), "missing canvas with a valid checksum")
     data.push(0 as u8)
     checksum(data)
     require(decode_layout(data).is_error(), "trailing byte")
