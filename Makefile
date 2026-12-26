@@ -348,61 +348,23 @@ workspace-virtualbox: workspace-image
 # were in fact failing, because the Ny toolchain rename left `oculus/Makefile`
 # looking for binaries that no longer exist. A proof nothing runs is a proof
 # that has stopped being one.
-.PHONY: oculus-smoke oculus-scene-smoke oculus-manager-smoke
-.PHONY: oculus-compositor-smoke oculus-input-smoke oculus-appearance-smoke
-.PHONY: oculus-session-smoke oculus-lattice-smoke oculus-arrange-smoke oculus-present-smoke oculus-stage-smoke oculus-pointing-smoke oculus-painting-smoke oculus-pane-smoke oculus-free-smoke oculus-move-smoke oculus-arrange-smoke oculus-all-smoke
-oculus-smoke:
-	$(MAKE) -C oculus smoke
+oculus_suites := smoke scene-smoke manager-smoke compositor-smoke input-smoke \
+    appearance-smoke session-smoke lattice-smoke arrange-smoke present-smoke \
+    stage-smoke pointing-smoke painting-smoke pane-smoke free-smoke move-smoke
+oculus_targets := $(addprefix oculus-,$(oculus_suites))
+oculus_host_targets := oculus-commands-smoke oculus-canvas oculus-canvas-smoke oculus-canvas-preview-smoke oculus-inspection-smoke \
+    oculus-wiring oculus-wiring-smoke oculus-wiring-preview-smoke \
+    oculus-layout-smoke oculus-profile-smoke oculus-lambda-stage-smoke \
+    oculus-desks-smoke oculus-history-smoke oculus-uniscreen oculus-uniscreen-smoke \
+    oculus-lambda-smoke oculus-lambda-web oculus-lambda-web-smoke
+.PHONY: $(oculus_targets) oculus-all-smoke $(oculus_host_targets)
+$(oculus_targets) $(oculus_host_targets):
+	$(MAKE) -C oculus $(@:oculus-%=%)
 
-oculus-scene-smoke:
-	$(MAKE) -C oculus scene-smoke
-
-oculus-manager-smoke:
-	$(MAKE) -C oculus manager-smoke
-
-oculus-compositor-smoke:
-	$(MAKE) -C oculus compositor-smoke
-
-oculus-input-smoke:
-	$(MAKE) -C oculus input-smoke
-
-oculus-appearance-smoke:
-	$(MAKE) -C oculus appearance-smoke
-
-oculus-session-smoke:
-	$(MAKE) -C oculus session-smoke
-
-oculus-lattice-smoke:
-	$(MAKE) -C oculus lattice-smoke
-
-oculus-arrange-smoke:
-	$(MAKE) -C oculus arrange-smoke
-
-oculus-present-smoke:
-	$(MAKE) -C oculus present-smoke
-
-oculus-stage-smoke:
-	$(MAKE) -C oculus stage-smoke
-
-oculus-pointing-smoke:
-	$(MAKE) -C oculus pointing-smoke
-
-oculus-painting-smoke:
-	$(MAKE) -C oculus painting-smoke
-
-oculus-pane-smoke:
-	$(MAKE) -C oculus pane-smoke
-
-oculus-free-smoke:
-	$(MAKE) -C oculus free-smoke
-
-oculus-move-smoke:
-	$(MAKE) -C oculus move-smoke
-
-# The whole windowing layer in one target, which is what `check` runs.
-oculus-all-smoke: oculus-smoke oculus-scene-smoke oculus-manager-smoke \
-	oculus-compositor-smoke oculus-input-smoke oculus-appearance-smoke \
-	oculus-session-smoke oculus-lattice-smoke
+# Lambda is an optional external source checkout. The standalone suite only
+# requires this repository and its shared runtime.
+oculus-all-smoke:
+	$(MAKE) -C oculus check
 
 .PHONY: archon-smoke archon-check
 archon-smoke:

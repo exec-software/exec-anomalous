@@ -45,7 +45,11 @@ hello_output := Oculus: hello from the shared Anomalous runtime
 # meant the guard protected three files and left the other six exactly as they
 # were, which is the same fault one level up. No passing message in any of them
 # contains the word, so matching all three spellings costs nothing.
-run_proof = output=$$("$(NY_INTERPRETER)" $(1) 2>&1); printf '%s\n' "$$output"; case "$$output" in *FAILED*|*failed*|*Failed*) printf 'oculus: %s reported a failed check\n' "$(1)" >&2; exit 1;; esac
+define run_proof
+output=$$("$(NY_INTERPRETER)" "$(1)" 2>&1) || { printf '%s\n' "$$output" >&2; exit 1; }; \
+printf '%s\n' "$$output"; \
+case "$$output" in ''|*FAILED*|*failed*|*Failed*) printf 'oculus: %s did not pass\n' "$(1)" >&2; exit 1;; esac
+endef
 
 # --- Hello page (Unit 1) ---
 
@@ -63,7 +67,8 @@ hello: build/hello.nil
 	"$(NY_INTERPRETER)" build/hello.nil
 
 smoke: build/hello.nil
-	"$(NY_INTERPRETER)" build/hello.nil > /tmp/oculus-hello-out 2>&1
+	@output=$$("$(NY_INTERPRETER)" "$<" 2>&1) && test "$$output" = "$(hello_output)" || \
+	    { printf 'unexpected Oculus greeting: %s\n' "$$output" >&2; exit 1; }
 	@printf 'oculus hello smoke passed\n'
 
 # --- Scene model (Unit 2) ---
@@ -138,7 +143,9 @@ build/session-smoke.nil: src/oculus/session/smoke.mat $(oculus_books)
 session-smoke: build/session-smoke.nil
 	@$(call run_proof,build/session-smoke.nil)
 
-check: smoke scene-smoke manager-smoke compositor-smoke input-smoke appearance-smoke session-smoke appearance-smoke input-smoke
+check: smoke scene-smoke manager-smoke compositor-smoke input-smoke \
+    appearance-smoke session-smoke lattice-smoke arrange-smoke present-smoke \
+    stage-smoke pointing-smoke painting-smoke pane-smoke free-smoke move-smoke
 
 clean:
 	rm -rf build
@@ -234,3 +241,92 @@ build/move-smoke.nil: src/oculus/lattice/move-smoke.mat $(oculus_books)
 
 move-smoke: build/move-smoke.nil
 	@$(call run_proof,build/move-smoke.nil)
+
+# Build the real Lambda controller and the Matrix compositor in one unit.
+# The development host SDK is separate from the pinned guest toolchain.
+LAMBDA_DIR ?= ../../exec-lambda
+NIL_SDK ?= ../.runtime/oculus-host
+# Match the storage declared by Lambda's Scene, independently of its presenter.
+scene_storage := $(shell sed -nE '/^pub struct Scene$$/,/^end struct$$/s/^[[:space:]]*kind:[[:space:]]*(vec|array)<i32>.*/\1/p' \
+    "$(LAMBDA_DIR)/src/surface/scene.ny" 2>/dev/null)
+lambda_sources := $(addprefix $(LAMBDA_DIR)/src/,lattice/document.ny lattice/operation.ny \
+    host/permission.ny host/surface.ny host/catalogue.ny \
+    surface/layout.ny surface/scene.ny surface/chrome.ny surface/desktop.ny \
+    surface/calendar.ny surface/instruments.ny surface/reactor.ny surface/launcher.ny surface/reactor_view.ny) \
+    $(wildcard $(addprefix $(LAMBDA_DIR)/src/,surface/monitor.ny host/wiring.ny surface/peak.ny)) \
+    src/oculus/lambda/scene_$(scene_storage).ny \
+    src/oculus/lambda/core.ny src/oculus/lambda/instruments.ny src/oculus/lambda/smoke.ny
+
+.PHONY: lambda-smoke
+lambda-smoke:
+	@test -f "$(LAMBDA_DIR)/src/surface/desktop.ny" || { \
+	    echo "Set LAMBDA_DIR to an exec-lambda checkout with the desktop controller" >&2; exit 1; }
+	@test -x "$(NIL_SDK)/nilcompiler" || { \
+	    echo "Set NIL_SDK to a host SDK supporting record arrays. See oculus/README.md" >&2; exit 1; }
+	@mkdir -p build/lambda
+	"$(NIL_SDK)/nilcompiler" --quiet --no-bundle -I "$(NIL_SDK)/nilstd" -I src \
+	    -o build/lambda/core.nil $(lambda_sources)
+	"$(NIL_SDK)/nilassembler" -o build/lambda/core.o build/lambda/core.nil
+	"$(NIL_SDK)/nillinker" -o build/lambda/core.native build/lambda/core.o
+	@"$(NIL_SDK)/nilinterpreter" build/lambda/core.nil > build/lambda/vm.out || { cat build/lambda/vm.out; exit 1; }
+	@build/lambda/core.native > build/lambda/native.out || { cat build/lambda/native.out; exit 1; }
+	@cat build/lambda/vm.out
+	@diff -u build/lambda/vm.out build/lambda/native.out
+	@grep -Fxq 'oculus lambda smoke passed' build/lambda/vm.out && ! grep -Fq 'FAILED' build/lambda/vm.out
+
+.PHONY: lambda-web lambda-web-smoke
+lambda-web:
+	./scripts/lambda-web.sh run
+lambda-web-smoke:
+	./scripts/lambda-web.sh smoke
+
+DIMENSION_DIR ?= ../../exec-anomalous-dimension
+desk_sources := $(filter-out src/oculus/lambda/smoke.ny,$(lambda_sources)) \
+    $(addprefix $(LAMBDA_DIR)/src/,host/metrics.ny surface/access.ny surface/wiring_view.ny) \
+    $(DIMENSION_DIR)/code/anomalous.desk/open.ny \
+    $(addprefix src/oculus/lambda/,glyphs.ny unibar.ny history.ny stage.ny connected.ny inspection.ny canvas.ny commands.ny tooltip.ny preferences.ny uniscreen.ny)
+layout_sources := $(desk_sources) src/oculus/lambda/layout_record.ny
+profile_sources := $(layout_sources) $(DIMENSION_DIR)/code/anomalous.settings/open.ny src/oculus/lambda/profile.ny
+
+.PHONY: desks-smoke layout-smoke history-smoke lambda-stage-smoke wiring-smoke profile-smoke uniscreen uniscreen-smoke
+wiring-smoke: sources = $(desk_sources) src/oculus/lambda/wiring_smoke.ny
+.PHONY: inspection-smoke canvas-smoke commands-smoke
+commands-smoke: sources = $(desk_sources) src/oculus/lambda/commands_smoke.ny
+inspection-smoke: sources = $(desk_sources) src/oculus/lambda/inspection_smoke.ny
+canvas-smoke: sources = $(desk_sources) src/oculus/lambda/canvas_smoke.ny
+desks-smoke: sources = $(desk_sources) src/oculus/lambda/desks_smoke.ny
+layout-smoke: sources = $(layout_sources) src/oculus/lambda/layout_record_smoke.ny
+lambda-stage-smoke: sources = $(desk_sources) src/oculus/lambda/lambda_stage_smoke.ny
+history-smoke: sources = $(desk_sources) src/oculus/lambda/history_smoke.ny
+desks-smoke layout-smoke history-smoke lambda-stage-smoke wiring-smoke inspection-smoke canvas-smoke commands-smoke:
+	@mkdir -p build/$@
+	"$(NIL_SDK)/nilcompiler" --quiet --no-bundle -I "$(NIL_SDK)/nilstd" -I src \
+	    -o build/$@/test.nil $(sources)
+	"$(NIL_SDK)/nilassembler" -o build/$@/test.o build/$@/test.nil
+	"$(NIL_SDK)/nillinker" -o build/$@/test.native build/$@/test.o
+	@"$(NIL_SDK)/nilinterpreter" --strict-bounds build/$@/test.nil > build/$@/vm.out || { cat build/$@/vm.out; exit 1; }
+	@build/$@/test.native > build/$@/native.out || { cat build/$@/native.out; exit 1; }
+	@cat build/$@/vm.out
+	@diff -u build/$@/vm.out build/$@/native.out
+	@grep -Fxq 'oculus $(subst -, ,$@) passed' build/$@/vm.out && ! grep -Fq 'FAILED' build/$@/vm.out
+
+# Persistent settings use the safe VM's binary text decoder.
+profile-smoke:
+	@mkdir -p build/$@
+	"$(NIL_SDK)/nilcompiler" --quiet --no-bundle -I "$(NIL_SDK)/nilstd" -I src \
+	    -o build/$@/profile.nil $(profile_sources) src/oculus/lambda/profile_smoke.ny
+	./scripts/profile-smoke.sh "$(NIL_SDK)/nilinterpreter" build/$@/profile.nil
+
+.PHONY: wiring wiring-preview-smoke canvas canvas-preview-smoke
+canvas canvas-preview-smoke:
+	$(MAKE) -C "$(or $(DISPLAY_ROOT),../../exec-nil-framework-display)" build/linux-canvas.so
+	./scripts/uniscreen.sh $(if $(filter canvas,$@),run,smoke) --canvas
+wiring:
+	./scripts/uniscreen.sh run --wiring
+wiring-preview-smoke:
+	./scripts/uniscreen.sh smoke --wiring
+
+uniscreen:
+	./scripts/uniscreen.sh run
+uniscreen-smoke:
+	./scripts/uniscreen.sh smoke

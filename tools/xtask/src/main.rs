@@ -3385,6 +3385,20 @@ impl Drop for workspace_lock {
 }
 
 #[cfg(unix)]
+impl Drop for workspace_lock {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+
+        // A concurrent fork can temporarily retain this file description.
+        // Release ownership at guard drop instead of waiting for its last close.
+        const lock_unlock: std::ffi::c_int = 8;
+        // SAFETY: the guard owns this live descriptor through the call.
+        // LOCK_UN uses the same Unix flock ABI as acquisition below.
+        let _ = unsafe { system_flock(self._file.as_raw_fd(), lock_unlock) };
+    }
+}
+
+#[cfg(unix)]
 unsafe extern "C" {
     #[link_name = "flock"]
     fn system_flock(

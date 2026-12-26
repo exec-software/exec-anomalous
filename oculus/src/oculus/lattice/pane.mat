@@ -85,15 +85,7 @@ public leading-pane returns rectangle begin paragraph
         place being (whole-spot with nothing),
         molecule being trailing.molecule
 
-    variable places as array of resolved-cell is []
-    variable blank as override long is 0
-    repeat while blank is less than cell-capacity
-        append (build resolved-cell with
-            cell being blank,
-            area being (empty-rectangle with nothing),
-            placed being false) to places
-        set blank to blank plus 1
-    end repeat
+    variable places as array of resolved-cell is blank-places with nothing
 
     value screen is rectangle-at with
         left being 0,

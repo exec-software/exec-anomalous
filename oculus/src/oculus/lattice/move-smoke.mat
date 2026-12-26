@@ -100,15 +100,7 @@ public main returns override long begin paragraph
 
     !!! And the dragged pane is where it was dropped, not where it was.
     value screen is rectangle-at with left being 0, top being 0, width being 400, height being 400
-    variable places as array of resolved-cell is []
-    variable blank as override long is 0
-    repeat while blank is less than cell-capacity
-        append (build resolved-cell with
-            cell being blank,
-            area being (empty-rectangle with nothing),
-            placed being false) to places
-        set blank to blank plus 1
-    end repeat
+    variable places as array of resolved-cell is blank-places with nothing
     value placed-count is walk-it with page being page, screen being screen, places being places
     value landed is places at right-pane
     value landed-area is landed.area

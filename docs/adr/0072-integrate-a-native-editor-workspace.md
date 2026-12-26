@@ -4,6 +4,9 @@
 - Date: 2026-10-07
 - Related: ADR 0045, ADR 0048, ADR 0063, ADR 0065, ADR 0067, ADR 0068, ADR 0070, ADR 0071
 
+[ADR 0184](0184-one-root-and-tagged-files.md) governs native naming.
+The file suffix mentioned in this proof is historical. The native object has no extension.
+
 ## Context
 
 ADR 0070 establishes one native owner for three heterogeneous task layouts, but

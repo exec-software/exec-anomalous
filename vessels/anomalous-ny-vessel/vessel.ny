@@ -1,6 +1,7 @@
 module anomalous_ny_vessel
 
 import anomalous.vessel_reply
+import oculus.lattice.stage_edges
 
 # A Ny vessel that issues its own rites, and now hears an answer to one.
 #
@@ -80,7 +81,20 @@ end fn
 # classification argument because there is nowhere to put one: the kernel reads
 # the label off the port's own declaration. Returns 1 if it crossed.
 @interop("host")
-fn anomalous_rite_endpoint_send(bond_slot: i64, endpoint_slot: i64) -> i64
+fn anomalous_rite_endpoint_send(bond_slot: i64, value: text) -> i64
+end fn
+
+# A receive needs an explicit purpose. The host returns empty text only
+# for a denied request. A successful delivery is nonempty and borrowed
+# until the next receive.
+@interop("host")
+fn anomalous_rite_endpoint_receive(endpoint_slot: i64, purpose: i64) -> text
+end fn
+
+# Pure comparison of two bounded texts in the vessel. Plain Ny text
+# equality currently lowers to libc strcmp even in freestanding mode.
+@interop("host")
+fn anomalous_vessel_text_equal(left: text, right: text) -> i64
 end fn
 
 let* vessel_message: text = ""
@@ -89,20 +103,12 @@ let* vessel_scratch: text = ""
 fn main() -> i64
     let mode: i64 = anomalous_vessel_mode()
     if mode == 3 then
-        # The run that draws. A rectangle and a colour, which is the smallest
-        # thing the display rite accepts and the whole reason the stub exists:
-        # until this run there was a way to ask the kernel to paint and nobody
-        # asking.
-        #
-        # The geometry is small on purpose. One patch is the unit the rite
-        # takes, and a run that needed several would be testing the cutting --
-        # which oculus.lattice.painting already proves, pixel by pixel, and
-        # which does not need a vessel to prove again.
-        # The rectangle is stated here rather than resolved from the lattice,
-        # and that is a pin rather than a choice: `layout.matrix` beside this
-        # file computes it, and the toolchain this repository vendors cannot
-        # lower the lattice's own table. See ADR 0182.
-        let drawn: i64 = anomalous_rite_display_fill(4, 7, 16, 3, 3368652)
+        # Draw the middle of three columns on a stage shifted left by 11.
+        # Use the same Matrix edges as Oculus. Rounding to the nearest pixel
+        # or truncating the width separately changes the patch the kernel sees.
+        let left: i64 = stage_edge(-11, 47, 3, 1)
+        let right: i64 = stage_edge(-11, 47, 3, 2)
+        let drawn: i64 = anomalous_rite_display_fill(left, 7, right - left, 3, 3368652)
         # 16 * 3 pixels at three bytes each. Checked here so the answer is
         # something the vessel observed, not something the host asserts about
         # itself.
@@ -144,18 +150,30 @@ fn main() -> i64
         # exactly how a classification would be laundered if link 1 were not
         # there. Ny checks that it was refused, so the refusal is a thing this
         # vessel observed rather than a thing a comment claims.
-        let laundered: i64 = anomalous_rite_port_declare(2, 0)
+        let laundered: i64 = anomalous_rite_port_declare(1, 0)
         if laundered != -1 then
             return 20
         end if
         # And now honestly.
-        let port: i64 = anomalous_rite_port_declare(2, 1)
-        if port == -1 then
+        let port: i64 = anomalous_rite_port_declare(1, 1)
+        if port != 0 then
             return 21
         end if
-        let crossed: i64 = anomalous_rite_endpoint_send(1, 1)
+        let offered: text = "hello"
+        let crossed: i64 = anomalous_rite_endpoint_send(0, offered)
         if crossed != 1 then
             return 22
+        end if
+        # A wrong purpose must leave the value queued. Check the refusal
+        # before the second receive reuses its storage, then compare every
+        # delivered byte with what this program actually sent.
+        let rejected: text = anomalous_rite_endpoint_receive(0, 99)
+        if anomalous_vessel_text_equal(rejected, "") != 1 then
+            return 23
+        end if
+        let delivered: text = anomalous_rite_endpoint_receive(0, 7)
+        if anomalous_vessel_text_equal(delivered, offered) != 1 then
+            return 24
         end if
         return 43
     end if
