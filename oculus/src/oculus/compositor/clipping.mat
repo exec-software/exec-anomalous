@@ -1,11 +1,229 @@
 !!! oculus/compositor/clipping.mat
 !!! Viewport-scoped geometry clipping.
 !!!
-!!! Windows that extend beyond the viewport need to be clipped
-!!! to their visible region. This module handles the intersection
-!!! math for clipping rectangles to a bounds.
+!!! Windows that extend beyond the viewport need to be clipped to their visible
+!!! region. This book handles the intersection arithmetic for clipping
+!!! rectangles to a bounds.
+!!!
+!!! Until now it said exactly that and contained no code: a book declaration,
+!!! two imports, and a description of behaviour that did not exist. The
+!!! rectangle predicates below are what the rest of the compositor was written
+!!! as though it had.
+!!!
+!!! Everything here is total. No operation faults, none can be handed a
+!!! rectangle it refuses, and an impossible intersection answers the empty
+!!! rectangle rather than nothing -- because a clip is asked for on the drawing
+!!! path, where there is no sensible place to put a failure and where "nothing
+!!! is visible" is a perfectly good answer.
 
 book oculus.compositor.clipping
 
 read everything from oculus.window.geometry
 read everything from ny.lang.core
+
+!!! The empty rectangle: no area, at the origin.
+!!!
+!!! One spelling of nothing, so that a caller can compare against it rather
+!!! than deciding for itself which of the several zero-area rectangles means
+!!! "not visible".
+public empty-rectangle returns rectangle begin paragraph
+    value corner is build point with x being 0, y being 0
+    give build rectangle with origin being corner, width being 0, height being 0
+end paragraph
+
+!!! Build a rectangle from its parts.
+!!!
+!!! Here beside `empty-rectangle` rather than in the resolver that first needed
+!!! it. Geometry declares what a rectangle is and deliberately has no
+!!! operations; this book is where rectangles are made and compared, so a
+!!! constructor living in the lattice meant the stage could not make one
+!!! without depending on resolution, which it has nothing to do with.
+public rectangle-at receives left as override long, top as override long, width as override long, height as override long returns rectangle begin paragraph
+    value corner is build point with x being left, y being top
+    give build rectangle with origin being corner, width being width, height being height
+end paragraph
+
+!!! Does this rectangle cover anything at all?
+!!!
+!!! A negative extent counts as empty rather than being treated as a rectangle
+!!! extending backwards. Nothing here produces one, but a caller might, and a
+!!! backwards rectangle that draws is worse than one that does not.
+public rectangle-is-empty receives area as rectangle returns boolean begin paragraph
+    when area.width is at most 0 then
+        give true
+    end when
+    when area.height is at most 0 then
+        give true
+    end when
+    give false
+end paragraph
+
+!!! The larger of two.
+public larger receives first as override long, second as override long returns override long begin paragraph
+    when first is greater than second then
+        give first
+    end when
+    give second
+end paragraph
+
+!!! The smaller of two.
+public smaller receives first as override long, second as override long returns override long begin paragraph
+    when first is less than second then
+        give first
+    end when
+    give second
+end paragraph
+
+!!! One past the right edge.
+public right-edge receives area as rectangle returns override long begin paragraph
+    give area.origin.x plus area.width
+end paragraph
+
+!!! One past the bottom edge.
+public bottom-edge receives area as rectangle returns override long begin paragraph
+    give area.origin.y plus area.height
+end paragraph
+
+!!! The part of two rectangles that is in both.
+!!!
+!!! Half-open on both axes, so a rectangle ending at x and one beginning at x
+!!! do not intersect. That is the convention the lattice resolver already
+!!! produces -- adjacent panes share an edge coordinate and must not be judged
+!!! to overlap there -- and getting it wrong would make every neighbour in a
+!!! split look like it overlapped its sibling by nothing at all.
+public intersect-rectangles receives first as rectangle, second as rectangle returns rectangle begin paragraph
+    value first-empty is rectangle-is-empty with area being first
+    when first-empty then
+        give empty-rectangle with nothing
+    end when
+    value second-empty is rectangle-is-empty with area being second
+    when second-empty then
+        give empty-rectangle with nothing
+    end when
+
+    value left is larger with first being first.origin.x, second being second.origin.x
+    value top is larger with first being first.origin.y, second being second.origin.y
+    value first-right is right-edge with area being first
+    value second-right is right-edge with area being second
+    value right is smaller with first being first-right, second being second-right
+    value first-bottom is bottom-edge with area being first
+    value second-bottom is bottom-edge with area being second
+    value bottom is smaller with first being first-bottom, second being second-bottom
+
+    when right is at most left then
+        give empty-rectangle with nothing
+    end when
+    when bottom is at most top then
+        give empty-rectangle with nothing
+    end when
+
+    value corner is build point with x being left, y being top
+    give build rectangle with
+        origin being corner,
+        width being right minus left,
+        height being bottom minus top
+end paragraph
+
+!!! Do these two cover any of the same ground?
+public rectangles-overlap receives first as rectangle, second as rectangle returns boolean begin paragraph
+    value common-part is intersect-rectangles with first being first, second being second
+    value nothing-common is rectangle-is-empty with area being common-part
+    give not nothing-common
+end paragraph
+
+!!! Clip a rectangle to a bounds: the visible part, or empty.
+!!!
+!!! Named separately from intersection although it is the same arithmetic,
+!!! because the two mean different things at a call site. An intersection is a
+!!! question about two equals; a clip is one rectangle being confined by
+!!! another, and reading `clip-to-bounds` is how a reader knows which of the
+!!! two arguments is the authority.
+public clip-to-bounds receives area as rectangle, bounds as rectangle returns rectangle begin paragraph
+    give intersect-rectangles with first being area, second being bounds
+end paragraph
+
+!!! Is this rectangle wholly inside that one?
+!!!
+!!! An empty rectangle is contained by anything, including another empty one.
+!!! It asks nothing of the space it sits in, so refusing it would make callers
+!!! special-case a case that does not need one.
+public rectangle-contains receives outer as rectangle, inner as rectangle returns boolean begin paragraph
+    value inner-empty is rectangle-is-empty with area being inner
+    when inner-empty then
+        give true
+    end when
+    value outer-empty is rectangle-is-empty with area being outer
+    when outer-empty then
+        give false
+    end when
+    when inner.origin.x is less than outer.origin.x then
+        give false
+    end when
+    when inner.origin.y is less than outer.origin.y then
+        give false
+    end when
+    value inner-right is right-edge with area being inner
+    value outer-right is right-edge with area being outer
+    when inner-right is greater than outer-right then
+        give false
+    end when
+    value inner-bottom is bottom-edge with area being inner
+    value outer-bottom is bottom-edge with area being outer
+    when inner-bottom is greater than outer-bottom then
+        give false
+    end when
+    give true
+end paragraph
+
+!!! Are these the same rectangle?
+!!!
+!!! Exact, field for field. Used to decide whether a region moved between one
+!!! arrangement and the next, which is what damage is computed from, so an
+!!! approximate answer here would be a pane that redraws when it did not need
+!!! to or -- worse -- one that does not when it did.
+public rectangles-equal receives first as rectangle, second as rectangle returns boolean begin paragraph
+    when first.origin.x does not equal second.origin.x then
+        give false
+    end when
+    when first.origin.y does not equal second.origin.y then
+        give false
+    end when
+    when first.width does not equal second.width then
+        give false
+    end when
+    when first.height does not equal second.height then
+        give false
+    end when
+    give true
+end paragraph
+
+!!! The smallest rectangle covering both.
+!!!
+!!! What damage coalescing needs: two regions that both changed can be redrawn
+!!! as one pass over their union, which is cheaper than two passes whenever
+!!! they are close together and never much worse when they are not.
+public union-rectangles receives first as rectangle, second as rectangle returns rectangle begin paragraph
+    value first-empty is rectangle-is-empty with area being first
+    when first-empty then
+        give second
+    end when
+    value second-empty is rectangle-is-empty with area being second
+    when second-empty then
+        give first
+    end when
+
+    value left is smaller with first being first.origin.x, second being second.origin.x
+    value top is smaller with first being first.origin.y, second being second.origin.y
+    value first-right is right-edge with area being first
+    value second-right is right-edge with area being second
+    value right is larger with first being first-right, second being second-right
+    value first-bottom is bottom-edge with area being first
+    value second-bottom is bottom-edge with area being second
+    value bottom is larger with first being first-bottom, second being second-bottom
+
+    value corner is build point with x being left, y being top
+    give build rectangle with
+        origin being corner,
+        width being right minus left,
+        height being bottom minus top
+end paragraph

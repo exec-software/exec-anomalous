@@ -27,12 +27,13 @@ The [system](system/) category holds subsystem architecture specifications:
 | [overview](system/overview.md) | System and control-plane overview |
 | [boot](system/boot.md) | Threshold boot chain and handoff |
 | [kernel](system/kernel.md) | Kernel mechanisms and proofs |
-| [filesystem](system/filesystem.md) | Copy-on-write object filesystem direction |
+| [filesystem](system/filesystem.md) | One native file root, tags, virtual folders and versioned storage |
 | [identity-and-authority](system/identity-and-authority.md) | Identity, authentication, and authority separation |
 | [transaction-authority](system/transaction-authority.md) | The five links at which a transaction is authorized |
 | [execution-readiness](system/execution-readiness.md) | Native ABI, artifact, and launch readiness audit |
 | [package-management](system/package-management.md) | Covenant package and environment transactions |
-| [desktop-launcher](system/desktop-launcher.md) | Desktop launcher contract |
+| [lambda-desktop](system/lambda-desktop.md) | One root canvas, UNIBAR, tabbed desks, Reactor and shared shapes |
+| [desktop-launcher](system/desktop-launcher.md) | Bounded bootstrap workspace launcher |
 | [native-editor](system/native-editor.md) | Native editor and document service contracts |
 | [native-storage-device](system/native-storage-device.md) | Native storage device contract |
 

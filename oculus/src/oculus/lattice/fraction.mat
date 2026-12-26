@@ -1,0 +1,83 @@
+!!! oculus/lattice/fraction.mat
+!!! Where an arrangement is written down, and how it becomes pixels.
+!!!
+!!! A lattice places things as fractions of their region, never at pixel
+!!! coordinates, so that an arrangement survives being reopened on a different
+!!! output. Pixels are what the compositor is handed; they are the result of
+!!! resolving a lattice and never the way one is written.
+!!!
+!!! Fractions are held as basis points -- ten thousandths -- rather than as a
+!!! floating fraction of one. Two reasons, and the second is the one that
+!!! matters here:
+!!!
+!!!   - Precision is sufficient by a wide margin. One basis point of a 4096-wide
+!!!     output is under half a pixel, so the representation is finer than
+!!!     anything that can be displayed.
+!!!   - Integer arithmetic is exact and reproducible. The same lattice resolves
+!!!     to the same pixels every time, on every machine, with no accumulated
+!!!     drift across a nested split. A compositor that redraws only damaged
+!!!     regions depends on that: a rectangle that moves by a pixel because the
+!!!     arithmetic rounded differently is a rectangle that damages the screen
+!!!     for no reason.
+!!!
+!!! Lambda writes fractions as reals in the range zero to one. Conversion
+!!! happens once, at that boundary, and not here.
+
+book oculus.lattice.fraction
+
+read everything from ny.lang.core
+
+!!! The whole of a region. Every fraction is relative to its own parent, so
+!!! this is both "all of it" and the sum a parent's children must reach.
+public constant whole-fraction as override long is 10000
+
+!!! A fraction of a region, in basis points.
+public fraction begin record
+    field basis as override long
+end record
+
+!!! Clamp to the representable range.
+!!!
+!!! Resolution must never produce a rectangle outside its region, and a
+!!! malformed lattice is a thing that happens -- so this is the floor under it
+!!! rather than a check somebody remembers to make.
+public clamp-fraction receives raw as override long returns override long begin paragraph
+    when raw is less than 0 then
+        give 0
+    end when
+    when raw is greater than whole-fraction then
+        give whole-fraction
+    end when
+    give raw
+end paragraph
+
+!!! How many pixels this fraction of that extent is.
+!!!
+!!! Truncating, deliberately. The companion below closes the gap, and together
+!!! they tile exactly: rounding each share independently is what leaves a seam
+!!! or an overlap between neighbours.
+public fraction-of-extent receives share as override long, extent as override long returns override long begin paragraph
+    variable safe-share as override long is clamp-fraction with raw being share
+    when extent is less than 0 then
+        give 0
+    end when
+    give safe-share times extent over whole-fraction
+end paragraph
+
+!!! The rest of an extent after the shares already taken.
+!!!
+!!! What makes a split cover its region exactly. The last child of a split is
+!!! given the remainder rather than its own computed share, so the truncation
+!!! of every earlier child lands in one place instead of accumulating into a
+!!! gap at the edge. Without this a column of five panes is up to four pixels
+!!! short of the bottom of the screen, which is visible and is the kind of
+!!! thing nobody can ever find afterwards.
+public remaining-extent receives extent as override long, taken as override long returns override long begin paragraph
+    when taken is greater than extent then
+        give 0
+    end when
+    when extent is less than 0 then
+        give 0
+    end when
+    give extent minus taken
+end paragraph

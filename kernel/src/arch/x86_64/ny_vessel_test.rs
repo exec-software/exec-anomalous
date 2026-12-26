@@ -28,8 +28,8 @@
 //! its line is ready before the vessel asks. A rite that actually blocks needs
 //! a second task, and that is a separate slice.
 use anomalous_abi::{
-    id_128, rite_call, rite_operation, rite_payload_kind, rite_reply, rite_rights,
-    rite_session_input_delivery_v1, rite_session_input_origin, rite_status,
+    id_128, rite_call, rite_display_patch_v1, rite_operation, rite_payload_kind, rite_reply,
+    rite_rights, rite_session_input_delivery_v1, rite_session_input_origin, rite_status,
 };
 use core::arch::asm;
 use core::fmt::Write;
@@ -38,13 +38,16 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 
 use super::address_space::{address_space, mapping_evidence};
+use super::ny_vessel_links::link_session;
 use super::rite_transport::{
-    call_size, clear_and_verify_bytes, copy_admitted_body, decode_exit_payload,
-    decode_session_input_request, prepare_session_input_delivery_reply, read_call, reply_size,
-    rite_scratch, scratch_is_zero, session_input_delivery_size, session_input_request_size,
+    call_size, clear_and_verify_bytes, copy_admitted_body, decode_display_patch,
+    decode_exit_payload, decode_session_input_request, display_patch_pixels, link_reply_fits,
+    prepare_session_input_delivery_reply, publish_link_reply, read_call, reply_size, rite_scratch,
+    scratch_is_zero, session_input_delivery_size, session_input_request_size,
     transport_payload_limit, write_reply,
 };
 use super::{descriptors, paging};
+use crate::act::{act_authority, actor, classified_rights, consequence};
 use crate::circle::{circle_child_kind, circle_mapping_capacity, circle_table};
 use crate::console::{screen_console, serial_port};
 use crate::identity::{circle_id, fixture_principal_id, task_identity};
@@ -83,12 +86,7 @@ const sanitized_flags: u64 = 0x2;
 const cr0_task_switched: u64 = 1 << 3;
 const status_completed: u64 = 0x40;
 
-/// Which run of the image is being asked for. One run cannot both do the
-/// vessel's work and fail inside Ny, and the evidence the working run banks --
-/// three writes, a delivery, and an exit code Ny chose -- must not be given up
-/// to see the failing one. So the image is entered twice and the host says
-/// which run it wants through a cell in the vessel's own state page, written
-/// before entry exactly as the region is installed.
+/// The host selects the guest code path and its authority independently.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum vessel_mode {
     speaking,
@@ -98,6 +96,20 @@ enum vessel_mode {
     /// own mailbox: a second task proves its point by running at all, not by
     /// running something the vessel does not already contain.
     peering,
+    /// Same guest code and initial grant. The supervisor changes either
+    /// attendance at launch or the send right after the port is live.
+    linking,
+    unattended,
+    revoked,
+    /// The run that draws. A rectangle and a colour through `display_update`,
+    /// which is the whole point of the display stub: the kernel could paint
+    /// before this run existed and nothing written in Ny could ask it to.
+    ///
+    /// It asks twice. The second rectangle has no area, so the stub refuses it
+    /// without troubling the kernel, and Ny checks the refusal -- a vessel that
+    /// cannot tell an impossible request from a stopped machine cannot do
+    /// anything sensible about the first.
+    drawing,
 }
 
 const speaking_phases: [gate_phase; 6] = [
@@ -110,6 +122,24 @@ const speaking_phases: [gate_phase; 6] = [
 ];
 const failing_phases: [gate_phase; 2] = [gate_phase::failure_console_write, gate_phase::task_exit];
 const peering_phases: [gate_phase; 2] = [gate_phase::peer_console_write, gate_phase::task_exit];
+const linking_phases: [gate_phase; 6] = [
+    gate_phase::port_declare_refused,
+    gate_phase::port_declare,
+    gate_phase::endpoint_send,
+    gate_phase::purpose_refused,
+    gate_phase::endpoint_receive,
+    gate_phase::task_exit,
+];
+const denied_send_phases: [gate_phase; 4] = [
+    gate_phase::port_declare_refused,
+    gate_phase::port_declare,
+    gate_phase::send_refused,
+    gate_phase::task_exit,
+];
+/// Draw, then exit. The refused second call is not a phase: the stub answers
+/// it without reaching the gate, which is the point of refusing in the stub,
+/// and a phase for it would assert that a rite happened when none did.
+const drawing_phases: [gate_phase; 2] = [gate_phase::display_fill, gate_phase::task_exit];
 /// The longest run, which is what the observation array has to hold.
 const max_call_count: usize = speaking_phases.len();
 
@@ -122,6 +152,8 @@ impl vessel_mode {
             // it is still written, because a task space this fixture prepares
             // and does not initialize is one it cannot reason about.
             Self::peering => 0,
+            Self::linking | Self::unattended | Self::revoked => 2,
+            Self::drawing => 3,
         }
     }
 
@@ -130,6 +162,10 @@ impl vessel_mode {
             Self::speaking => "speaking",
             Self::failing => "failing",
             Self::peering => "peering",
+            Self::linking => "linking",
+            Self::unattended => "unattended",
+            Self::revoked => "revoked",
+            Self::drawing => "drawing",
         }
     }
 
@@ -138,6 +174,9 @@ impl vessel_mode {
             Self::speaking => &speaking_phases,
             Self::failing => &failing_phases,
             Self::peering => &peering_phases,
+            Self::linking => &linking_phases,
+            Self::unattended | Self::revoked => &denied_send_phases,
+            Self::drawing => &drawing_phases,
         }
     }
 
@@ -145,6 +184,47 @@ impl vessel_mode {
     /// door; everything else starts at the entry.
     const fn entry_is_peer_door(self) -> bool {
         matches!(self, Self::peering)
+    }
+
+    const fn grant(self) -> u64 {
+        let operations = match self {
+            Self::speaking => {
+                rite_rights::console_write
+                    | rite_rights::session_input_read
+                    | rite_rights::task_yield
+            }
+            Self::failing | Self::peering => rite_rights::console_write,
+            Self::drawing => rite_rights::display_update,
+            Self::linking | Self::unattended | Self::revoked => {
+                rite_rights::port_declare
+                    | rite_rights::endpoint_send
+                    | rite_rights::endpoint_receive
+            }
+        };
+        operations | rite_rights::task_exit
+    }
+
+    const fn uses_links(self) -> bool {
+        matches!(self, Self::linking | Self::unattended | Self::revoked)
+    }
+
+    fn authority(self) -> Result<act_authority, &'static str> {
+        if !self.uses_links() {
+            return Ok(act_authority::host());
+        }
+        // Model an outward send on a private loopback. Attendance is a
+        // supervisor fixture input, never a field in the guest mailbox.
+        let mut costs = [consequence::outward as u8; classified_rights];
+        for right in [rite_rights::port_declare, rite_rights::task_exit] {
+            costs[right.trailing_zeros() as usize] = consequence::arrangement as u8;
+        }
+        act_authority::try_new(
+            actor::agent {
+                attended: self != Self::unattended,
+            },
+            costs,
+        )
+        .map_err(|_| "ny_vessel_invalid_actor_policy")
     }
 
     const fn call_count(self) -> usize {
@@ -159,16 +239,17 @@ impl vessel_mode {
             Self::speaking => expected_exit_code,
             Self::failing => expected_failure_exit_code,
             Self::peering => expected_peer_exit_code,
+            Self::linking => expected_linking_exit_code,
+            Self::unattended | Self::revoked => 22,
+            Self::drawing => expected_drawing_exit_code,
         }
     }
 }
 
-/// What this vessel's grant has to cover: the shell minimum it already used,
-/// plus the semantic-session read the input rite needs. Stated here so the
-/// grant in the transcript is the one the vessel's operations require and no
-/// wider.
-const vessel_grant: u64 =
-    rite_rights::shell_minimum | rite_rights::session_input_read | rite_rights::task_yield;
+const link_message: &[u8; 5] = b"hello";
+const declaration_size: usize = mem::size_of::<anomalous_abi::rite_port_declaration_v1>();
+const send_size: usize = mem::size_of::<anomalous_abi::rite_bonded_value_v1>() + link_message.len();
+const request_size: usize = mem::size_of::<anomalous_abi::rite_purposed_request_v1>();
 
 /// What the vessel composes and sends. The vessel writes three times: once
 /// with the message it composed, once to say it saw the first rite commit what
@@ -198,6 +279,12 @@ const expected_failure_exit_code: i32 = 70;
 /// What the peer exits with. Stated in the binding beside the other two, and
 /// outside the range of both so a transcript cannot confuse the three exits.
 const expected_peer_exit_code: i32 = 55;
+/// The Ny branch returns 43 only after checking the recovered bytes.
+const expected_linking_exit_code: i32 = 43;
+/// What the drawing run exits with. Ny has two early returns below it, 30 for
+/// a fill that drew the wrong number of bytes and 31 for an impossible
+/// rectangle that was not refused, so a failure says which half broke.
+const expected_drawing_exit_code: i32 = 44;
 /// What the peer says. It is a constant in the image, so it is quoted rather
 /// than composed and never touches a region.
 const expected_peer_text: &[u8] = b"a peer task spoke while ny waited";
@@ -212,13 +299,31 @@ const failure_message_capacity: usize = 256;
 /// rather than by anything else.
 const expected_exhausted_region_prefix: &[u8] = b"01234567890123456789";
 const console_trace_word: u64 = 0x4e59_5645_5353_4c31;
+/// Trace words shared with the three assembly submission sites.
+const declare_trace_word: u64 = 0x4c49_4e4b_4445_4331;
+const send_trace_word: u64 = 0x4c49_4e4b_5345_4e31;
+const receive_trace_word: u64 = 0x4c49_4e4b_5245_4331;
+/// "NYVESSL5", the display stub's trace.
+const fill_trace_word: u64 = 0x4e59_5645_5353_4c35;
+/// What the drawing run paints, and where. Small on purpose: one patch is the
+/// unit the rite takes, and a run needing several would be testing the cutting,
+/// which `oculus.lattice.painting` already proves pixel by pixel.
+const fill_x: u32 = 4;
+const fill_y: u32 = 7;
+const fill_width: u32 = 16;
+const fill_height: u32 = 3;
+const fill_colour: u32 = 0x0033_66cc;
+/// Three bytes a pixel, which is the figure Ny checks the rite's answer
+/// against. Stated from the rectangle here too, so the two sides agree by
+/// construction rather than by a number copied between them.
+const fill_body_bytes: usize = (fill_width * fill_height * 3) as usize;
 const exit_trace_word: u64 = 0x4e59_5645_5353_4c32;
 const input_trace_word: u64 = 0x4e59_5645_5353_4c33;
 const yield_trace_word: u64 = 0x4e59_5645_5353_4c34;
 
 /// The payload header the build stage writes ahead of the image.
 const header_magic: u64 = 0x4e59_5f56_4553_5331;
-const header_words: usize = 10;
+const header_words: usize = 14;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum gate_phase {
@@ -235,11 +340,39 @@ enum gate_phase {
     failure_console_write,
     /// The peer's one write, through the same stub the vessel's writes use.
     peer_console_write,
+    /// Link 1, asked for too quietly and refused.
+    ///
+    /// The kernel refuses this, not the fixture and not the stub. What makes
+    /// it worth a phase is that the vessel must be able to tell a refusal from
+    /// a success and carry on, which is the difference between a program that
+    /// has a permission model and one that merely has permissions.
+    port_declare_refused,
+    /// Link 1, within what the program was admitted to offer.
+    port_declare,
+    /// Link 3, carrying the classification the port declared.
+    ///
+    /// The label that crosses is the port's, never the sender's claim about
+    /// it, and there is nowhere in this payload for the program to write one.
+    endpoint_send,
+    send_refused,
+    purpose_refused,
+    endpoint_receive,
+    /// The one rite of the drawing run: a rectangle and a colour.
+    display_fill,
     task_exit,
     idle,
 }
 
 impl gate_phase {
+    const fn expected_status(self) -> rite_status {
+        match self {
+            Self::port_declare_refused | Self::send_refused | Self::purpose_refused => {
+                rite_status::denied
+            }
+            _ => rite_status::ok,
+        }
+    }
+
     /// Where this phase sits in the run it belongs to. The chain is the run's
     /// own list of phases, so the order, the length and the rite sequence are
     /// one statement per run rather than three matches that could disagree.
@@ -279,6 +412,13 @@ impl gate_phase {
             Self::input_read => Some(input_trace_word),
             Self::processor_yield => Some(yield_trace_word),
             Self::task_exit => Some(exit_trace_word),
+            // Both declarations carry the same trace, as the console writes
+            // do; the kernel's sequence tells the refused one from the
+            // honest one.
+            Self::port_declare_refused | Self::port_declare => Some(declare_trace_word),
+            Self::endpoint_send | Self::send_refused => Some(send_trace_word),
+            Self::purpose_refused | Self::endpoint_receive => Some(receive_trace_word),
+            Self::display_fill => Some(fill_trace_word),
             Self::idle => None,
         }
     }
@@ -293,6 +433,12 @@ impl gate_phase {
             Self::input_read => Some(rite_operation::session_input_read),
             Self::processor_yield => Some(rite_operation::task_yield),
             Self::task_exit => Some(rite_operation::task_exit),
+            Self::port_declare_refused | Self::port_declare => Some(rite_operation::port_declare),
+            Self::endpoint_send | Self::send_refused => Some(rite_operation::endpoint_send),
+            Self::purpose_refused | Self::endpoint_receive => {
+                Some(rite_operation::endpoint_receive)
+            }
+            Self::display_fill => Some(rite_operation::display_update),
             Self::idle => None,
         }
     }
@@ -326,6 +472,17 @@ impl gate_phase {
             | Self::input_read
             | Self::processor_yield
             | Self::task_exit
+            // The link payloads are declarations and bonded values, not
+            // console text; what crosses in them is checked by shape.
+            | Self::port_declare_refused
+            | Self::port_declare
+            | Self::endpoint_send
+            | Self::send_refused
+            | Self::purpose_refused
+            | Self::endpoint_receive
+            // A patch is a rectangle and its pixels, checked by shape where
+            // the body is decoded.
+            | Self::display_fill
             | Self::idle => None,
         }
     }
@@ -353,19 +510,37 @@ struct vessel_header {
     /// entry to choose the run. The only header address that is not code, so
     /// it is bounded against the writable profile instead.
     mode_cell: u64,
+    /// Where the display stub resumes. Appended after the mode cell rather
+    /// than placed beside the other returns, because the words are read by
+    /// index: inserting one in the middle would have reinterpreted every field
+    /// after it, and that builds cleanly and boots into nonsense.
+    fill_return: u64,
+    declare_return: u64,
+    send_return: u64,
+    receive_return: u64,
 }
 
 #[derive(Clone, Copy)]
 struct vessel_observation {
+    grant: u64,
+    remaining: u64,
     sequence: u64,
     status: rite_status,
+    depth: usize,
+    purpose: u32,
+    bytes: u32,
 }
 
 impl vessel_observation {
     const fn empty() -> Self {
         Self {
+            grant: 0,
+            remaining: 0,
             sequence: 0,
             status: rite_status::faulted,
+            depth: 0,
+            purpose: 0,
+            bytes: 0,
         }
     }
 }
@@ -374,6 +549,9 @@ struct vessel_context {
     circles: circle_table,
     tasks: task_table,
     channel: Option<rite_channel>,
+    /// Only run_once owns this launch's storage. A peer cannot inherit it.
+    links: *mut link_session,
+    admitted_root: u64,
     /// The one console both tasks commit through. `run_once` owns it for the
     /// whole run and each context points at it, because a second task has to
     /// commit its bytes the same way the vessel does and `screen_console` is
@@ -389,6 +567,12 @@ struct vessel_context {
     transition_stack_top: u64,
     scratch: rite_scratch,
     console_copy: [u8; console_capacity],
+    /// Whether every pixel of the drawing run's patch carried the colour Ny
+    /// asked for. Checked where the body is decoded, because that is the only
+    /// place the bytes exist: the fixture presents no surface, so a patch that
+    /// arrived intact and a patch that was drawn are different claims and only
+    /// the first is made here.
+    fill_pixels_matched: bool,
     console_copy_length: usize,
     mode: vessel_mode,
     observations: [vessel_observation; max_call_count],
@@ -565,7 +749,7 @@ pub(super) fn run(mut screen: screen_console) -> ! {
     serial.initialize();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":2,"peer_tasks":1,"calls":10,"commits":10,"console_writes":5,"deliveries":1,"yields":1,"ny_failures":1,"issued_by":"ny","terminal":true}}"#
+        r#"{{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":6,"peer_tasks":1,"calls":26,"commits":20,"denials":6,"revocations":1,"link_deliveries":1,"console_writes":5,"deliveries":1,"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true}}"#
     );
     super::qemu_exit_success();
     super::halt_forever()
@@ -599,18 +783,22 @@ fn run_with_allocator(
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.ny_vessel.ready","level":"info","arch":"x86_64","vector":243,"grant":{},"image_bytes":{},"entry":{},"region_pages":1,"operations":3}}"#,
-        vessel_grant, header.image_length, header.entry
+        vessel_mode::speaking.grant(),
+        header.image_length,
+        header.entry
     );
 
-    // Two runs of the same image. The first is the vessel doing its work; the
-    // second is the vessel failing inside Ny on purpose. One run cannot be
-    // both, and the evidence the first banks -- three writes, a delivery, and
-    // an exit code Ny chose -- must not be given up to see the second, so the
-    // image is entered twice and the host asks for each run through the mode
-    // cell. Each run allocates, maps, speaks and releases on its own, and the
-    // accounting is checked back to the same initial state after both.
+    // Fresh state, mappings and channel on every launch, including the
+    // three runs that execute exactly the same Ny linking branch.
     let mut screen = screen;
-    for mode in [vessel_mode::speaking, vessel_mode::failing] {
+    for mode in [
+        vessel_mode::speaking,
+        vessel_mode::failing,
+        vessel_mode::drawing,
+        vessel_mode::linking,
+        vessel_mode::unattended,
+        vessel_mode::revoked,
+    ] {
         screen = run_once(
             allocator,
             kernel_cr3,
@@ -664,8 +852,6 @@ fn run_once(
     unsafe { write_mode_cell(&space, header, mode)? };
     attach_task_space(&mut circles, circle)?;
     let task = create_task(&mut circles, &mut tasks, circle, space.payload_length)?;
-    let channel =
-        rite_channel::try_new(task, vessel_grant).map_err(|_| "ny_vessel_channel_create_failed")?;
 
     let task_snapshot = tasks
         .snapshot(task)
@@ -686,16 +872,33 @@ fn run_once(
         return Err("ny_vessel_task_ready_state_invalid");
     }
 
+    // prepare_task_space verified the exact embedded RX bytes and page
+    // permissions. Join that image to this ready incarnation and its own
+    // root before making any authority visible to the guest.
+    let admitted_root = space
+        .root
+        .root_address()
+        .map_err(|_| "ny_vessel_missing_admitted_root")?;
+    let channel = rite_channel::try_new_for(task, mode.grant(), mode.authority()?)
+        .map_err(|_| "ny_vessel_channel_create_failed")?;
+    let mut links = if mode.uses_links() {
+        Some(link_session::admit(&mut circles, &tasks, task)?)
+    } else {
+        None
+    };
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.ny_vessel.task.entered","level":"info","origin":"user","run":"{}","mappings":3,"code_permissions":"user_rx","writable_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true}}"#,
-        mode.label()
+        r#"{{"schema":1,"event":"kernel.ny_vessel.task.entered","level":"info","origin":"user","run":"{}","grant":{},"mappings":3,"code_permissions":"user_rx","writable_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true}}"#,
+        mode.label(),
+        mode.grant()
     );
 
     let mut context = vessel_context {
         circles,
         tasks,
         channel: Some(channel),
+        links: links.as_mut().map_or(ptr::null_mut(), ptr::from_mut),
+        admitted_root,
         screen: screen_slot,
         current_task: None,
         phase: *mode.phases().first().ok_or("ny_vessel_run_has_no_phases")?,
@@ -705,6 +908,7 @@ fn run_once(
         transition_stack_top: 0,
         scratch: [0; page_size as usize],
         console_copy: [0; console_capacity],
+        fill_pixels_matched: false,
         console_copy_length: 0,
         mode,
         observations: [vessel_observation::empty(); max_call_count],
@@ -753,6 +957,10 @@ fn run_once(
         return Err("ny_vessel_peer_ran_without_one");
     }
     context.peer = ptr::null_mut();
+    context.links = ptr::null_mut();
+    if let Some(session) = links.as_mut() {
+        session.retire(&mut context.circles, &context.tasks)?;
+    }
     context
         .channel
         .take()
@@ -921,6 +1129,56 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                     context.failure_message_recognised
                 );
             }
+            gate_phase::display_fill => {
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"kernel.ny_vessel.drew","level":"info","sequence":{},"status":"{}","x":{},"y":{},"width":{},"height":{},"pixel_bytes":{},"every_pixel_matched":{},"issued_by":"ny"}}"#,
+                    observation.sequence,
+                    status,
+                    fill_x,
+                    fill_y,
+                    fill_width,
+                    fill_height,
+                    fill_body_bytes,
+                    context.fill_pixels_matched
+                );
+            }
+            gate_phase::port_declare_refused
+            | gate_phase::port_declare
+            | gate_phase::endpoint_send
+            | gate_phase::send_refused
+            | gate_phase::purpose_refused
+            | gate_phase::endpoint_receive => {
+                let operation = match phase.operation() {
+                    Some(rite_operation::port_declare) => "port_declare",
+                    Some(rite_operation::endpoint_send) => "endpoint_send",
+                    Some(rite_operation::endpoint_receive) => "endpoint_receive",
+                    _ => return Err("ny_vessel_invalid_link_operation"),
+                };
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"kernel.ny_vessel.link","level":"info","run":"{}","attended":{},"sequence":{},"status":"{}","operation":"{}","depth":{},"bytes":{},"purpose":{},"grant":{}}}"#,
+                    context.mode.label(),
+                    context.mode.authority()?.who().is_attended(),
+                    observation.sequence,
+                    status,
+                    operation,
+                    observation.depth,
+                    observation.bytes,
+                    observation.purpose,
+                    observation.grant
+                );
+                if observation.grant != observation.remaining {
+                    let _ = writeln!(
+                        serial,
+                        r#"{{"schema":1,"event":"kernel.ny_vessel.revoked","level":"info","run":"{}","after_sequence":{},"withdrawn":{},"remaining":{}}}"#,
+                        context.mode.label(),
+                        observation.sequence,
+                        observation.grant & !observation.remaining,
+                        observation.remaining
+                    );
+                }
+            }
             // What the vessel could not have observed: its address space was
             // left and resumed while this rite was being answered. The count
             // is the fixture's, because the vessel has no way to report it.
@@ -942,7 +1200,7 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                     status,
                     context.mode.label(),
                     context.exit_code.ok_or("ny_vessel_exit_code_missing")?,
-                    context.mode == vessel_mode::speaking
+                    !matches!(context.mode, vessel_mode::peering | vessel_mode::failing)
                 );
             }
             gate_phase::idle => return Err("ny_vessel_idle_observation"),
@@ -974,10 +1232,18 @@ fn validate_observations(
     if observations.len() != mode.call_count() {
         return Err("ny_vessel_observation_count_invalid");
     }
+    let mut expected = mode.grant();
     for (index, observation) in observations.iter().enumerate() {
         let phase = phase_from_index(mode, index).ok_or("ny_vessel_observation_index_invalid")?;
-        if observation.sequence != phase.sequence(mode).ok_or("ny_vessel_sequence_missing")?
-            || observation.status != rite_status::ok
+        if observation.grant != expected {
+            return Err("ny_vessel_wrong_live_grant");
+        }
+        if mode == vessel_mode::revoked && phase == gate_phase::port_declare {
+            expected &= !rite_rights::endpoint_send;
+        }
+        if observation.remaining != expected
+            || observation.sequence != phase.sequence(mode).ok_or("ny_vessel_sequence_missing")?
+            || observation.status != phase.expected_status()
         {
             return Err("ny_vessel_observation_mismatch");
         }
@@ -1017,6 +1283,10 @@ fn read_header() -> Result<vessel_header, &'static str> {
         exit_return: words[7],
         failed: words[8],
         mode_cell: words[9],
+        fill_return: words[10],
+        declare_return: words[11],
+        send_return: words[12],
+        receive_return: words[13],
     };
     let payload_start = ptr::addr_of!(x86_64_ny_vessel_payload_start);
     let payload_end = ptr::addr_of!(x86_64_ny_vessel_payload_end);
@@ -1037,6 +1307,10 @@ fn read_header() -> Result<vessel_header, &'static str> {
             header.yield_return,
             header.exit_return,
             header.failed,
+            header.fill_return,
+            header.declare_return,
+            header.send_return,
+            header.receive_return,
         ]
         .iter()
         .all(|address| (code_address..code_end).contains(address))
@@ -1521,7 +1795,7 @@ fn prepare_peer(
     // The peer writes and exits. Its grant is those two rights and no others,
     // so a peer that tried to read input or yield would be refused by its own
     // channel rather than by a check further in.
-    let channel = rite_channel::try_new(task, rite_rights::console_write | rite_rights::task_exit)
+    let channel = rite_channel::try_new(task, vessel_mode::peering.grant())
         .map_err(|_| "ny_vessel_peer_channel_create_failed")?;
     let privilege_stack = allocate_pages(
         allocator,
@@ -1539,6 +1813,11 @@ fn prepare_peer(
         circles,
         tasks,
         channel: Some(channel),
+        links: ptr::null_mut(),
+        admitted_root: space
+            .root
+            .root_address()
+            .map_err(|_| "ny_vessel_peer_root_missing")?,
         screen,
         current_task: None,
         phase: *vessel_mode::peering
@@ -1551,6 +1830,7 @@ fn prepare_peer(
         transition_stack_top: 0,
         scratch: [0; page_size as usize],
         console_copy: [0; console_capacity],
+        fill_pixels_matched: false,
         console_copy_length: 0,
         mode: vessel_mode::peering,
         observations: [vessel_observation::empty(); max_call_count],
@@ -1667,12 +1947,29 @@ fn check_run_evidence(
                 0,
                 0,
             ),
+            // The patch and the exit status, and nothing else: the drawing
+            // run speaks no console text, asks for no input and never parks.
+            vessel_mode::drawing => (
+                mem::size_of::<rite_display_patch_v1>() + fill_body_bytes + mem::size_of::<u64>(),
+                0,
+                0,
+                0,
+            ),
+            vessel_mode::linking => (
+                2 * declaration_size + send_size + 2 * request_size + 8,
+                0,
+                0,
+                0,
+            ),
+            // Both denial paths must leave the send body unread.
+            vessel_mode::unattended | vessel_mode::revoked => (2 * declaration_size + 8, 0, 0, 0),
         };
     let call_count = mode.call_count();
     if exited.state() != task_state::exited
         || context.phase != gate_phase::idle
         || context.observation_count != call_count
-        || context.body_copy_count != call_count
+        || context.body_copy_count
+            != call_count - usize::from(mode.phases().contains(&gate_phase::send_refused))
         || context.body_bytes_copied != expected_body_bytes
         || context.reply_copy_count != call_count - 1
         || context.console_bytes_committed != expected_console_bytes
@@ -1685,6 +1982,13 @@ fn check_run_evidence(
         return Err("ny_vessel_completion_evidence_invalid");
     }
     match mode {
+        // The drawing run leaves no console text behind to compare: what it
+        // produced went into a patch, and the patch was checked as it was
+        // answered.
+        vessel_mode::drawing
+        | vessel_mode::linking
+        | vessel_mode::unattended
+        | vessel_mode::revoked => {}
         vessel_mode::speaking => {
             if context.console_copy_length != expected_third_text.len()
                 || context.console_copy[..context.console_copy_length] != *expected_third_text
@@ -1713,8 +2017,55 @@ fn check_run_evidence(
         }
     }
     validate_observations(mode, &context.observations[..call_count])?;
+    if mode.uses_links() {
+        let ledger = context
+            .channel
+            .as_ref()
+            .ok_or("ny_vessel_missing_ledger")?
+            .decisions();
+        let authority = mode.authority()?;
+        // A withdrawn right fails before actor policy. Only the unattended
+        // send should have a refusal in the actor ledger. Both consume a
+        // sequence, so the revoked channel has actor entries 1, 2 and 4.
+        let reached_actor = mode
+            .phases()
+            .iter()
+            .filter(|phase| !(mode == vessel_mode::revoked && **phase == gate_phase::send_refused));
+        let expected = reached_actor.clone().count();
+        if ledger.written() != expected as u64
+            || ledger.dropped() != 0
+            || ledger.held().count() != expected
+        {
+            return Err("ny_vessel_incomplete_ledger");
+        }
+        for (phase, entry) in reached_actor.zip(ledger.held()) {
+            let op = phase
+                .operation()
+                .ok_or("ny_vessel_missing_ledger_operation")?;
+            let right = op
+                .required_right()
+                .ok_or("ny_vessel_missing_ledger_right")?;
+            // A service may refuse a declaration or a purpose after attendance
+            // allows the request. Only the unattended send fails at the actor check.
+            if entry.sequence != phase.sequence(mode).ok_or("ny_vessel_missing_sequence")?
+                || entry.operation != op.raw()
+                || entry.who != authority.who()
+                || entry.cost != authority.cost_of(right)
+                || entry.allowed != (*phase != gate_phase::send_refused)
+            {
+                return Err("ny_vessel_wrong_actor_decision");
+            }
+        }
+    }
 
     match mode {
+        // The drawing run leaves no console text behind to compare: what it
+        // produced went into a patch, and the patch was checked as it was
+        // answered.
+        vessel_mode::drawing
+        | vessel_mode::linking
+        | vessel_mode::unattended
+        | vessel_mode::revoked => {}
         vessel_mode::speaking => {
             // The vessel composed its message in the region this fixture
             // installed, so the bytes are still there to be compared against
@@ -1803,6 +2154,11 @@ fn execute_task(
         .root
         .root_address()
         .map_err(|_| "ny_vessel_task_root_extent_missing")?;
+    if context.active_root != context.admitted_root
+        || context.links.is_null() == context.mode.uses_links()
+    {
+        return Err("ny_vessel_admission_mismatch");
+    }
     context.transition_stack_top = transition_stack_top;
 
     let original_task_switched = paging::read_cr0() & cr0_task_switched;
@@ -2061,6 +2417,8 @@ fn valid_gate_frame(context: &vessel_context, frame: &rite_gate_frame) -> bool {
             .checked_add(page_size)
             .is_some_and(|end| end <= memory::address_limit)
         && context.active_root != 0
+        && context.active_root == context.admitted_root
+        && context.links.is_null() != context.mode.uses_links()
         && paging::entry_address(paging::read_cr3()) == context.active_root
         && context.transition_stack_top == selected_stack_top
         && frame_end == selected_stack_top
@@ -2072,6 +2430,13 @@ fn valid_gate_frame(context: &vessel_context, frame: &rite_gate_frame) -> bool {
 /// that is not doing what was inspected.
 fn expected_gate_instruction_pointer(context: &vessel_context) -> Option<u64> {
     match context.phase {
+        gate_phase::port_declare_refused | gate_phase::port_declare => {
+            Some(context.header.declare_return)
+        }
+        gate_phase::endpoint_send | gate_phase::send_refused => Some(context.header.send_return),
+        gate_phase::purpose_refused | gate_phase::endpoint_receive => {
+            Some(context.header.receive_return)
+        }
         // All three writes come from the one stub, so they resume at its
         // single return address; the read has its own stub and the entry's
         // own exit resumes at a third address.
@@ -2086,6 +2451,7 @@ fn expected_gate_instruction_pointer(context: &vessel_context) -> Option<u64> {
         gate_phase::input_read => Some(context.header.input_return),
         gate_phase::processor_yield => Some(context.header.yield_return),
         gate_phase::task_exit => Some(context.header.exit_return),
+        gate_phase::display_fill => Some(context.header.fill_return),
         gate_phase::idle => None,
     }
 }
@@ -2103,11 +2469,13 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
     validate_vessel_call(phase, &call)?;
 
     let before_copies = context.body_copy_count;
+    let mut observation = vessel_observation::empty();
     let completion = {
         let channel = context
             .channel
             .as_mut()
             .ok_or("ny_vessel_channel_not_live")?;
+        observation.grant = channel.granted_rights();
         let decision = channel
             .assess(
                 &context.tasks,
@@ -2116,9 +2484,96 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
             )
             .map_err(|_| "ny_vessel_assessment_failed")?;
         match decision {
-            // Every call this vessel makes is one its grant covers, so a
-            // rejection means the vessel or the grant is not what was
-            // inspected, not that a negative case is being exercised here.
+            decision if mode.uses_links() && phase != gate_phase::task_exit => {
+                // SAFETY: run_once holds this launch's exclusive link state until
+                // the gate is inactive. Linking never dispatches a peer.
+                let links = unsafe { context.links.as_mut() }.ok_or("ny_vessel_no_link_session")?;
+                if !link_reply_fits(context.mailbox_alias) {
+                    return Err("ny_vessel_link_reply_out_of_bounds");
+                }
+                let reply = match decision {
+                    rite_decision::rejected(reply) => {
+                        // Refusal for either reason must precede the copy.
+                        // The ledger distinguishes the two cases on return.
+                        if phase != gate_phase::send_refused || links.depth()? != 0 {
+                            return Err("ny_vessel_unexpected_link_rejection");
+                        }
+                        observation.depth = links.depth()?;
+                        validate_reply(mode, phase, reply)?;
+                        // SAFETY: Preflight covers this exclusive stopped mailbox.
+                        unsafe { publish_link_reply(context.mailbox_alias, reply, &[]) };
+                        reply
+                    }
+                    rite_decision::admitted(admission) => {
+                        if phase == gate_phase::send_refused {
+                            return Err("ny_vessel_forbidden_send_admitted");
+                        }
+                        // SAFETY: The gate holds the task's exclusive mailbox mapping.
+                        unsafe {
+                            copy_admitted_body(
+                                context.mailbox_alias,
+                                mailbox_address,
+                                admission.payload_size(),
+                                &mut context.scratch,
+                                &mut context.body_copy_count,
+                                &mut context.body_bytes_copied,
+                            )
+                        }?;
+                        let result = links.perform(
+                            &context.tasks,
+                            admission.vessel(),
+                            admission.operation(),
+                            &context.scratch[..admission.payload_size() as usize],
+                        );
+                        if !clear_and_verify_bytes(&mut context.scratch) {
+                            return Err("ny_vessel_link_scratch_not_cleared");
+                        }
+                        let mut result = result?;
+                        let body = result
+                            .bytes
+                            .get(..result.length)
+                            .ok_or("ny_vessel_link_result_too_large")?;
+                        if result.status != phase.expected_status()
+                            || (phase == gate_phase::endpoint_receive && body != link_message)
+                        {
+                            return Err("ny_vessel_link_result_invalid");
+                        }
+                        let reply = match (result.status, phase) {
+                            (rite_status::denied, _) => {
+                                admission.reject_after_revalidation(&context.tasks, result.status)
+                            }
+                            (rite_status::ok, gate_phase::port_declare) => {
+                                admission.finish_port_declared(&mut context.tasks, |_, _| {})
+                            }
+                            (rite_status::ok, gate_phase::endpoint_send) => {
+                                admission.finish_ok(&mut context.tasks, |_, _| {})
+                            }
+                            (rite_status::ok, gate_phase::endpoint_receive) => admission
+                                .finish_purposed_delivery(
+                                    &mut context.tasks,
+                                    result.length as u32,
+                                    |_, _| {},
+                                ),
+                            _ => return Err("ny_vessel_link_completion_invalid"),
+                        }
+                        .map_err(|_| "ny_vessel_link_completion_failed")?;
+                        validate_reply(mode, phase, reply)?;
+                        if reply.payload_size as usize != result.length {
+                            return Err("ny_vessel_link_wrong_reply_size");
+                        }
+                        observation.depth = result.depth;
+                        observation.purpose = result.purpose;
+                        // SAFETY: The entire result was preflighted before performing
+                        // the operation. No other task can observe a partial reply.
+                        unsafe { publish_link_reply(context.mailbox_alias, reply, body) };
+                        if !clear_and_verify_bytes(&mut result.bytes) {
+                            return Err("ny_vessel_link_reply_not_cleared");
+                        }
+                        reply
+                    }
+                };
+                (reply, rite_outcome::published_reply)
+            }
             rite_decision::rejected(_) => return Err("ny_vessel_call_rejected"),
             rite_decision::admitted(admission) => complete_admitted(
                 mode,
@@ -2141,22 +2596,39 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                 &mut context.failure_message_recognised,
                 context.kernel_root,
                 &mut context.exit_code,
+                &mut context.fill_pixels_matched,
             )?,
         }
     };
     let (reply, outcome) = completion;
-    if context.body_copy_count != index + 1
-        || context.body_copy_count < before_copies
+    if context.body_copy_count != before_copies + usize::from(phase != gate_phase::send_refused)
         || !scratch_is_zero(&context.scratch)
     {
         return Err("ny_vessel_body_copy_order_invalid");
     }
     validate_reply(mode, phase, reply)?;
 
-    context.observations[index] = vessel_observation {
-        sequence: reply.sequence,
-        status: reply.status,
+    // The guest cannot change its own grant. At this supervisor boundary
+    // the declaration has settled and no new guest call can race us.
+    let channel = context
+        .channel
+        .as_mut()
+        .ok_or("ny_vessel_channel_not_live")?;
+    observation.remaining = if mode == vessel_mode::revoked && phase == gate_phase::port_declare {
+        channel
+            .revoke_rights(
+                &context.tasks,
+                context.current_task.ok_or("ny_vessel_task_missing")?,
+                rite_rights::endpoint_send,
+            )
+            .map_err(|_| "ny_vessel_withdrawal_failed")?
+    } else {
+        channel.granted_rights()
     };
+    observation.sequence = reply.sequence;
+    observation.status = reply.status;
+    observation.bytes = reply.payload_size;
+    context.observations[index] = observation;
     context.observation_count += 1;
 
     // The yield is where a second task gets the processor. It happens here
@@ -2212,10 +2684,84 @@ fn complete_admitted(
     failure_message_recognised: &mut bool,
     kernel_root: u64,
     exit_code: &mut Option<i32>,
+    fill_pixels_matched: &mut bool,
 ) -> Result<(rite_reply, rite_outcome), &'static str> {
     let vessel = admission.vessel();
     match phase {
         gate_phase::idle => Err("ny_vessel_unexpected_admission"),
+        gate_phase::port_declare_refused
+        | gate_phase::port_declare
+        | gate_phase::endpoint_send
+        | gate_phase::send_refused
+        | gate_phase::purpose_refused
+        | gate_phase::endpoint_receive => Err("ny_vessel_link_without_session"),
+        gate_phase::display_fill => {
+            // SAFETY: `mailbox` is the active task space's exclusively owned,
+            // identity-mapped alias for the vessel's mailbox page.
+            unsafe {
+                copy_admitted_body(
+                    mailbox,
+                    mailbox_address,
+                    admission.payload_size(),
+                    scratch,
+                    body_copy_count,
+                    body_bytes_copied,
+                )
+            }?;
+            let patch = decode_display_patch(scratch);
+            let pixels = display_patch_pixels(scratch, admission.payload_size())?;
+            // The geometry is required to be the rectangle Ny asked for, and
+            // the stride to be the one the rectangle implies: a patch whose
+            // row_bytes disagreed with its width would read correctly here and
+            // tear on a real surface.
+            if !patch.has_supported_body()
+                || patch.x() != fill_x
+                || patch.y() != fill_y
+                || patch.width() != fill_width
+                || patch.height() != fill_height
+                || patch.row_bytes() != fill_width * 3
+                || pixels.len() != fill_body_bytes
+            {
+                return Err("ny_vessel_patch_geometry_invalid");
+            }
+            // Every pixel, not the first one. A fill loop that wrote the
+            // colour once and left the rest of the body as it found it would
+            // pass any check of the leading bytes, and the mailbox is reused
+            // between calls, so what it left behind would be a previous rite's
+            // text rather than anything obviously wrong.
+            //
+            // The order is asserted too, by comparing against the colour's
+            // bytes most significant first: a stub that packed them the other
+            // way would draw blue for red, which no count of correct bytes
+            // would notice.
+            let expected = [
+                (fill_colour >> 16) as u8,
+                (fill_colour >> 8) as u8,
+                fill_colour as u8,
+            ];
+            let matched = pixels
+                .chunks_exact(3)
+                .all(|pixel| pixel == expected.as_slice());
+            // The pixels live in the scratch, so the verdict has to be taken
+            // before it is cleared -- and it must be cleared before answering,
+            // because the next rite's body copy refuses to run over a scratch
+            // that still holds the last one.
+            if !clear_and_verify_bytes(scratch) {
+                return Err("ny_vessel_patch_scratch_clear_failed");
+            }
+            *fill_pixels_matched = matched;
+            if !matched {
+                return Err("ny_vessel_patch_pixels_invalid");
+            }
+            let reply = admission
+                .finish_ok(tasks, |_, exact_vessel| {
+                    if exact_vessel != vessel {
+                        fail("ny_vessel_patch_identity_changed");
+                    }
+                })
+                .map_err(|_| "ny_vessel_patch_completion_failed")?;
+            Ok((reply, rite_outcome::reply))
+        }
         gate_phase::first_console_write
         | gate_phase::second_console_write
         | gate_phase::third_console_write
@@ -2435,6 +2981,14 @@ fn validate_vessel_call(phase: gate_phase, call: &rite_call) -> Result<(), &'sta
         gate_phase::input_read => rite_payload_kind::session_input_request,
         gate_phase::processor_yield => rite_payload_kind::none,
         gate_phase::task_exit => rite_payload_kind::exit_status,
+        gate_phase::display_fill => rite_payload_kind::display_patch,
+        gate_phase::port_declare_refused | gate_phase::port_declare => {
+            rite_payload_kind::port_declaration
+        }
+        gate_phase::endpoint_send | gate_phase::send_refused => rite_payload_kind::bonded_value,
+        gate_phase::purpose_refused | gate_phase::endpoint_receive => {
+            rite_payload_kind::purposed_request
+        }
         gate_phase::idle => return Err("ny_vessel_idle_call"),
     };
     // Every phase but the failure write states its exact payload size, because
@@ -2442,6 +2996,11 @@ fn validate_vessel_call(phase: gate_phase, call: &rite_call) -> Result<(), &'sta
     // length is the runtime's, so it is bounded rather than pinned, and its
     // content is checked where the body is copied.
     let expected_size = match phase {
+        gate_phase::port_declare_refused | gate_phase::port_declare => {
+            Some(declaration_size as u32)
+        }
+        gate_phase::endpoint_send | gate_phase::send_refused => Some(send_size as u32),
+        gate_phase::purpose_refused | gate_phase::endpoint_receive => Some(request_size as u32),
         gate_phase::first_console_write
         | gate_phase::second_console_write
         | gate_phase::third_console_write
@@ -2449,6 +3008,9 @@ fn validate_vessel_call(phase: gate_phase, call: &rite_call) -> Result<(), &'sta
             Some(phase.text().ok_or("ny_vessel_phase_has_no_text")?.len() as u32)
         }
         gate_phase::failure_console_write => None,
+        gate_phase::display_fill => {
+            Some((mem::size_of::<rite_display_patch_v1>() + fill_body_bytes) as u32)
+        }
         gate_phase::input_read => Some(session_input_request_size as u32),
         gate_phase::processor_yield => Some(0),
         gate_phase::task_exit => Some(mem::size_of::<u64>() as u32),
@@ -2483,9 +3045,10 @@ fn validate_reply(
     let mut expected = [0u8; 16];
     expected[..8].copy_from_slice(&trace.to_le_bytes());
     expected[8..].copy_from_slice(&trace.to_le_bytes());
-    // Only the read is answered with a payload; everything else this vessel
-    // sends is acknowledged with a bare header.
     let (expected_kind, expected_payload_size) = match phase {
+        gate_phase::port_declare => (rite_payload_kind::port_reference, anomalous_abi::rite_port_reference_v1_size),
+        gate_phase::endpoint_receive => (rite_payload_kind::purposed_delivery, link_message.len() as u32),
+        gate_phase::port_declare_refused | gate_phase::purpose_refused | gate_phase::endpoint_send | gate_phase::send_refused => (rite_payload_kind::none,0),
         gate_phase::input_read => (
             rite_payload_kind::session_input_delivery,
             session_input_delivery_size as u32,
@@ -2496,12 +3059,15 @@ fn validate_reply(
         | gate_phase::failure_console_write
         | gate_phase::peer_console_write
         | gate_phase::processor_yield
+        // A patch is acknowledged with a bare header: the kernel has nothing
+        // to say back about pixels it accepted.
+        | gate_phase::display_fill
         | gate_phase::task_exit => (rite_payload_kind::none, 0),
         gate_phase::idle => return Err("ny_vessel_idle_reply"),
     };
     if !reply.has_supported_header()
         || reply.header_size as usize != reply_size
-        || reply.status != rite_status::ok
+        || reply.status != phase.expected_status()
         || reply.payload_kind != expected_kind
         || reply.payload_size != expected_payload_size
         || reply.reserved != 0

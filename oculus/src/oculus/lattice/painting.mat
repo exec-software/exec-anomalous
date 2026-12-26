@@ -1,0 +1,181 @@
+!!! oculus/lattice/painting.mat
+!!! Cutting a damaged region into pieces the display rite will accept.
+!!!
+!!! The kernel's `display_update` rite carries a `rite_display_patch_v1`: a
+!!! rectangle and a tightly packed RGB8 body. The body is capped, so a damaged
+!!! region larger than the cap has to be cut into pieces, and the cutting is
+!!! this book.
+!!!
+!!! It is worth doing carefully because the failure is invisible. A piece that
+!!! overlaps its neighbour draws some pixels twice, which costs time and
+!!! nothing else. A piece that *misses* pixels leaves a band of the old image
+!!! showing through the new one -- a seam across a repainted pane, in a place
+!!! that depends on the width of the region and so moves every time the window
+!!! does. Nobody traces that back to a division.
+!!!
+!!! So the proof is the same one the resolver has: the pieces must tile the
+!!! region exactly. Here it is easier to state and harder to satisfy, because
+!!! the cap does not divide evenly into anything.
+
+book oculus.lattice.painting
+
+read everything from ny.lang.core
+read everything from oculus.window.geometry
+read everything from oculus.compositor.clipping
+read everything from oculus.compositor.damage
+
+!!! How many pixels one call to the display rite may carry.
+!!!
+!!! **Mirrored from the kernel and not derived from it.** In `anomalous-abi`
+!!! this is `rite_display_patch_pixel_capacity`: the 4,056-byte payload cap
+!!! less the 40-byte version-1 header, divided by three bytes a pixel. Matrix
+!!! cannot read a Rust constant, so the number is copied, and a copy is a thing
+!!! that can drift.
+!!!
+!!! Drifting upward is the dangerous direction: pieces would be built that the
+!!! rite refuses, and the refusal arrives per patch rather than per frame, so
+!!! the symptom is a partly drawn screen rather than an error anybody notices.
+!!! A `patching-capacity-matches` check belongs on the Rust side of the
+!!! boundary, asserting this number against the ABI constant, and is recorded
+!!! here as owed rather than implied.
+public constant patch-pixel-capacity as override long is 1338
+
+!!! One piece of a region, as the rite will be asked to draw it.
+public patch-plan begin record
+    field area as rectangle
+    !!! False when no further piece is needed, so a caller can stop without
+    !!! having been told how many to expect.
+    field needed as boolean
+end record
+
+!!! How many whole rows of this width fit in one patch.
+!!!
+!!! Zero when a single row does not fit, which is a real case: a region wider
+!!! than 1,338 pixels has no whole row that fits, and on any ordinary display
+!!! a full-width damage region is exactly that. The caller must then cut across
+!!! the row as well, which is why this answers zero rather than rounding up to
+!!! one and overflowing the cap.
+public rows-per-patch receives width as override long returns override long begin paragraph
+    when width is at most 0 then
+        give 0
+    end when
+    give patch-pixel-capacity over width
+end paragraph
+
+!!! The next piece to draw, after the pieces already taken.
+!!!
+!!! `taken` counts pixels of the region already planned, walking in reading
+!!! order: left to right along a row, then down. Answering by position rather
+!!! than by keeping a cursor means the caller can plan a frame without holding
+!!! state, and means two callers asking the same question get the same answer.
+!!!
+!!! Three shapes come out of it, and the third is the one that bites:
+!!!
+!!!   - **Whole rows**, when the region is narrow enough that at least one row
+!!!     fits. The piece is as many rows as fit, or as many as remain.
+!!!   - **Part of a row**, when the region is wider than the cap. The piece is
+!!!     a horizontal run within one row.
+!!!   - **The remainder of a row**, when a previous piece ended mid-row. This
+!!!     is the one an obvious implementation gets wrong: it assumes every piece
+!!!     starts at the left edge, and then the last run of each row is either
+!!!     dropped or drawn at the wrong offset.
+public next-patch receives area as rectangle, taken as override long returns patch-plan begin paragraph
+    value nothing-to-draw is rectangle-is-empty with area being area
+    when nothing-to-draw then
+        give build patch-plan with area being (empty-rectangle with nothing), needed being false
+    end when
+
+    value total is area.width times area.height
+    when taken is at least total then
+        give build patch-plan with area being (empty-rectangle with nothing), needed being false
+    end when
+
+    value row is taken over area.width
+    value column is taken remainder area.width
+    value rows-left is area.height minus row
+
+    value whole-rows is rows-per-patch with width being area.width
+    !!! A part-row piece is in progress whenever the last one stopped short of
+    !!! the right edge, whatever the width -- so this is checked before the
+    !!! whole-rows case and not inside it.
+    value mid-row is column is greater than 0
+
+    when mid-row then
+        value rest-of-row is area.width minus column
+        variable run as override long is rest-of-row
+        when run is greater than patch-pixel-capacity then
+            set run to patch-pixel-capacity
+        end when
+        give build patch-plan with
+            area being (rectangle-at with
+                left being area.origin.x plus column,
+                top being area.origin.y plus row,
+                width being run,
+                height being 1),
+            needed being true
+    end when
+
+    when whole-rows is at least 1 then
+        variable band as override long is whole-rows
+        when band is greater than rows-left then
+            set band to rows-left
+        end when
+        give build patch-plan with
+            area being (rectangle-at with
+                left being area.origin.x,
+                top being area.origin.y plus row,
+                width being area.width,
+                height being band),
+            needed being true
+    end when
+
+    !!! Wider than the cap and starting at the left edge: take a capacity-sized
+    !!! run from the start of this row.
+    give build patch-plan with
+        area being (rectangle-at with
+            left being area.origin.x,
+            top being area.origin.y plus row,
+            width being patch-pixel-capacity,
+            height being 1),
+        needed being true
+end paragraph
+
+!!! How many pixels a planned piece covers.
+public patch-pixels receives plan as patch-plan returns override long begin paragraph
+    when not plan.needed then
+        give 0
+    end when
+    give plan.area.width times plan.area.height
+end paragraph
+
+!!! How many calls to the display rite this region will cost.
+!!!
+!!! Offered so a caller can decide whether a region is worth drawing
+!!! incrementally at all. A region approaching the whole surface costs
+!!! hundreds of calls, and at that point damage bookkeeping is overhead on top
+!!! of a full redraw rather than a saving against one.
+public patches-for-region receives area as rectangle returns override long begin paragraph
+    variable count as override long is 0
+    variable taken as override long is 0
+    value total is area.width times area.height
+    variable guard as override long is 0
+    repeat while taken is less than total and guard is at most total
+        value plan is next-patch with area being area, taken being taken
+        when not plan.needed then
+            set taken to total
+        otherwise
+            value pixels is patch-pixels with plan being plan
+            when pixels is at most 0 then
+                !!! A piece covering nothing would never finish the region.
+                !!! Stopping is wrong but looping forever is worse, and the
+                !!! proof asserts this never happens.
+                set taken to total
+            otherwise
+                set taken to taken plus pixels
+                set count to count plus 1
+            end when
+        end when
+        set guard to guard plus 1
+    end repeat
+    give count
+end paragraph
