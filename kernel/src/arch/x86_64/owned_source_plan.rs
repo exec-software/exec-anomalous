@@ -8,10 +8,13 @@
 //! Population must retain the reader and independently validate physical access.
 
 use super::mapping_plan::{mapping_budget, mapping_plan, mapping_request, reserved_request};
-use super::multi_region_plan::{launch_page_budget, launch_region_count, source_capacity};
+use super::multi_region_plan::{launch_region_count, source_capacity, source_launch_profile};
 use super::owned_source::sealed_source_reader;
 use super::user_entry_plan::user_entry_plan;
 use crate::task::executable_interval_set;
+
+#[cfg(any(test, feature = "android_linker_test"))]
+pub(super) const android_source_limit: u64 = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct source_span {
@@ -54,7 +57,15 @@ impl<'a> owned_source_image<'a> {
         input: launch_input<'a>,
         reader: sealed_source_reader<'a>,
     ) -> Result<Self, image_error> {
-        let (plan, admission) = validate_input(&input, reader.length())?;
+        Self::new_for_profile(input, reader, source_launch_profile::multi_region)
+    }
+
+    pub(super) fn new_for_profile(
+        input: launch_input<'a>,
+        reader: sealed_source_reader<'a>,
+        profile: source_launch_profile,
+    ) -> Result<Self, image_error> {
+        let (plan, admission) = validate_input_for(&input, reader.length(), profile)?;
         Ok(Self {
             plan,
             admission,
@@ -89,10 +100,22 @@ pub(super) fn validate_input(
     input: &launch_input<'_>,
     source_length: u64,
 ) -> Result<(mapping_plan, user_entry_plan), image_error> {
+    validate_input_for(input, source_length, source_launch_profile::multi_region)
+}
+
+pub(super) fn validate_input_for(
+    input: &launch_input<'_>,
+    source_length: u64,
+    profile: source_launch_profile,
+) -> Result<(mapping_plan, user_entry_plan), image_error> {
     if input.regions.len() != launch_region_count
-        || input.budget.data_pages > launch_page_budget
+        || input.budget.data_pages > profile.page_budget()
         || input.spans.len() > source_capacity
     {
+        return Err(image_error::budget);
+    }
+    #[cfg(any(test, feature = "android_linker_test"))]
+    if profile == source_launch_profile::android_linker && source_length > android_source_limit {
         return Err(image_error::budget);
     }
     if source_length == 0 {
@@ -100,6 +123,9 @@ pub(super) fn validate_input(
     }
     let plan = mapping_plan::new(input.regions, input.reservations, input.budget)
         .map_err(|_| image_error::mapping)?;
+    if !profile.accepts_pages(plan.data_pages()) {
+        return Err(image_error::budget);
+    }
     for (index, span) in input.spans.iter().enumerate() {
         let end = span
             .destination

@@ -518,7 +518,9 @@ Linux is the initial TRI-ABI research target. After the pinned Linux commands,
 [ADR 0212](../adr/0212-start-android-with-the-native-ndk.md) selects Android,
 macOS, iOS and Windows in order. Android shares ELF layout and core initial
 stack machinery with Linux. Its Bionic interpreter and dependencies have a
-separate, explicit profile. Keep foreign policy in each userspace veil.
+separate, explicit profile. [ADR 0213](../adr/0213-observe-the-android-linker-first-call.md)
+limits the first Android guest run of `linker64` to observing its initial
+thread-pointer request. Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
 runtime behavior and display protocols need separate tests for each platform.
 

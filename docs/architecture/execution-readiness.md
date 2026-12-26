@@ -1,18 +1,23 @@
 # Native execution and compatibility readiness
 
-## Native Android NDK boundary (2026-12-25)
+## Android 16 linker entry (2026-12-26)
 
-The NDK-compiled x86-64 entry checks its initial stack and one raw
-syscall in Anomalous. The Rust editor completes the existing native
-comparison at 96 and 320 MiB. The separate host planner checks an API 35
-PIE with the Android 16 linker, libc and libdl, including the stack and
-disjoint mappings. Only the stock emulator has run that dynamic PIE.
-The next guest boundary is entry to the actual linker and its first
-thread-pointer request. APKs and Android framework execution remain open.
+At 96 and 320 MiB the real x86-64 `linker64` starts in Anomalous with
+an API 35 PIE mapped alongside it. The first call requests a temporary
+thread pointer on the stack. The native observer receives the request
+and retires the pair. FS remains unchanged. Only the stock emulator has
+reached the program's entry point and printed its 21 bytes.
+
+Two independent tests remain available. The freestanding NDK entry runs
+a syscall and hands off to the Rust editor. The host planner checks the
+PIE, linker, libc, libdl and initial stack. Neither supplies a reply to
+the linker. Next, verify ownership and isolation of the temporary thread
+control block and resume to `getpid`. APKs and framework services remain open.
 
 [ADR 0212](../adr/0212-start-android-with-the-native-ndk.md) ·
+[ADR 0213](../adr/0213-observe-the-android-linker-first-call.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Measurements](../../notebook/Development/2026-12-25%20Android%20NDK%20Log.md)
+[Measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20Log.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

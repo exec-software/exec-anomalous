@@ -10,9 +10,9 @@ use anomalous_elf_adapter::{
 };
 use std::{ffi::OsString, path::Path};
 
-const guest_path: &[u8] = b"/data/local/tmp/anomalous-hello";
+pub(super) const guest_path: &str = "/data/local/tmp/anomalous-hello";
 
-fn inspect(bytes: &[u8], kind: role) -> Result<(load_plan<'_>, facts<'_>), String> {
+pub(super) fn inspect(bytes: &[u8], kind: role) -> Result<(load_plan<'_>, facts<'_>), String> {
     let (bias, usage) = match kind {
         role::program => (program_bias, image_role::executable),
         role::linker => (interpreter_bias, image_role::executable),
@@ -87,7 +87,7 @@ pub(super) fn inspect_process(args: Vec<OsString>) -> Result<(), String> {
     let (c, c_tags) = inspect(&c_bytes, role::libc)?;
     let dl_bytes = read(libdl)?;
     let (dl, dl_tags) = inspect(&dl_bytes, role::libdl)?;
-    let (stack, startup) = review_stack(main, loader, &[c, dl], &random, guest_path)?;
+    let (stack, startup) = review_stack(main, loader, &[c, dl], &random, guest_path.as_bytes())?;
     let runtime = [ld_tags, c_tags, dl_tags]
         .map(|node| {
             format!(

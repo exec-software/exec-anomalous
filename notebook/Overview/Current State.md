@@ -8,24 +8,27 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Android checkpoint — the NDK entry runs in the editor guest
+## Current Android checkpoint — Bionic reaches its first syscall
 
-Run `make android-ndk-guest-smoke` with the API 35 x86-64 NDK to boot
-the freestanding entry and compare the editor against the native route.
-Run `make android-ndk-inspect` to review a normal dynamic Android program.
-The two tests cover different executables. The Android 16 reference wrote
-21 bytes and exited zero. Anomalous can describe that program's startup
-but has yet to run its linker. The first reference call established the
-thread pointer with `arch_prctl(ARCH_SET_FS)`.
+`make android-linker-smoke` runs the pinned Android 16 `linker64` with
+the normal API 35 x86-64 PIE mapped in the guest. The first call is
+`arch_prctl(ARCH_SET_FS, 0x7fff0000fe28)` at both RAM sizes. The observer
+retires the caller without installing FS. The next step is to validate
+the temporary stack-backed thread control block and resume to `getpid`.
+The 21-byte output and successful program exit were measured only on Android.
+
+Keep `make android-ndk-guest-smoke` for the freestanding NDK entry and
+Rust editor comparison. Use `make android-ndk-inspect` for the separate
+four-image process plan.
 
 Keep Linux as a regression while Android leads the next work. macOS,
 iOS and Windows follow in order. Start macOS with Darwin and Windows
 with Wine. Follow the [upstream credit and reuse plan](../../docs/architecture/overview.md#upstream-projects-and-credit)
 and keep the Apple feasibility review and Linux multi-read case open.
 
-[ADR 0212](../../docs/adr/0212-start-android-with-the-native-ndk.md) ·
+[ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·
 [Run the checks](../../tools/android-ndk/README.md) ·
-[Android log](../Development/2026-12-25%20Android%20NDK%20Log.md)
+[Linker log](../Development/2026-12-26%20Android%20Linker%20Log.md)
 
 ## Current Linux ELF checkpoint — cat copies standard input and exits
 

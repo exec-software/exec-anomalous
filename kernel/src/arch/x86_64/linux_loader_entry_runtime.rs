@@ -1,4 +1,4 @@
-//! Supervised unchanged interpreter file-service replies and dependent containment.
+//! Supervised interpreter entry, observation, file service and dependent containment.
 //! ELF interpretation and Linux operation policy remain outside this module.
 use super::application_cpu::{self, x86_64_application_enter, x86_64_application_resume_kernel};
 use super::linux_loader_plan::native_plan;
@@ -10,6 +10,7 @@ use super::owned_execution::{
     loader_mapping_context, loader_mapping_observation, owned_execution_group, tls_bases_are_zero,
     user_stack_top,
 };
+use super::prepared_launch::source_launch_profile;
 use super::scheduler_test::scheduler_frame;
 use super::{descriptors, exceptions, interrupts, linux_syscall, paging, task_tls};
 use crate::circle::circle_table;
@@ -29,6 +30,24 @@ use anomalous_veil_protocol::source_read::{source_binding, source_request};
 use anomalous_veil_protocol::{native_status, source_mapping::source_mapping_request};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
+
+#[cfg(feature = "android_linker_test")]
+#[path = "linux_loader_entry_runtime/android.rs"]
+mod android;
+const android_profile: bool = cfg!(feature = "android_linker_test") && !command_profile;
+#[cfg(feature = "android_linker_test")]
+const launch_profile: source_launch_profile = if android_profile {
+    source_launch_profile::android_linker
+} else {
+    source_launch_profile::multi_region
+};
+#[cfg(not(feature = "android_linker_test"))]
+const launch_profile: source_launch_profile = source_launch_profile::multi_region;
+const event_profile: &str = if android_profile {
+    "android_linker_test"
+} else {
+    "linux_loader_entry_test"
+};
 
 // One slot per invocation, including the final suspended successor.
 const boundary_capacity: usize = if echo_profile {
@@ -95,11 +114,19 @@ unsafe extern "C" {
     static x86_64_linux_loader_entry_payload_end: u8;
     static x86_64_linux_loader_entry_data_start: u8;
     static x86_64_linux_loader_entry_data_end: u8;
-    static x86_64_linux_loader_entry_stage_fault: u8;
-    static x86_64_linux_loader_entry_unknown_fault: u8;
     static kernel_rodata_start: u8;
     static kernel_rodata_end: u8;
 }
+#[cfg(any(
+    not(feature = "android_linker_test"),
+    feature = "linux_loader_echo_test",
+    feature = "linux_loader_cat_test"
+))]
+unsafe extern "C" {
+    static x86_64_linux_loader_entry_stage_fault: u8;
+    static x86_64_linux_loader_entry_unknown_fault: u8;
+}
+
 macro_rules! address {
     ($symbol:ident) => {{
         let result: u64;
@@ -277,7 +304,9 @@ struct runtime {
     relro: relro::observations,
     readonly_images: relro::images,
     execute_bytes: [u8; 96],
-    file_binding: source_binding,
+    // Present only in the Linux file-service runtime. Android admission
+    // rejects all service operations before dispatch to their handlers.
+    file_binding: Option<source_binding>,
     file_copy: file_copy_observation,
     file_proof_complete: bool,
     scenario: u64,
@@ -358,6 +387,11 @@ fn linked_span(start: u64, end: u64, limit: u64) -> &'static [u8] {
 }
 
 impl runtime {
+    fn require_file_binding(&self) -> source_binding {
+        self.file_binding
+            .unwrap_or_else(|| fail("loader_file_binding_missing"))
+    }
+
     fn frame_owned(&self, frame: *const scheduler_frame) -> bool {
         self.selected < 3
             && self.execution.frame_owned(self.selected, frame)
@@ -517,7 +551,7 @@ impl runtime {
     fn copy_file_source(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
         let read = match source_request::decode(
             self.sequence,
-            self.file_binding,
+            self.require_file_binding(),
             [
                 value.destination_index,
                 value.source_index,
@@ -614,9 +648,9 @@ impl runtime {
             return (0, read.length as u64, 0);
         }
         let expected_length = if self.file_copy.delivered_bytes == 0 {
-            self.file_binding.length().min(17)
+            self.require_file_binding().length().min(17)
         } else {
-            self.file_binding
+            self.require_file_binding()
                 .length()
                 .saturating_sub(self.file_copy.delivered_bytes)
                 .min(caller_read_capacity as u64)
@@ -654,15 +688,16 @@ impl runtime {
                     .unwrap(),
             )
         };
-        let chunks =
-            1 + (self.file_binding.length() - self.file_binding.length().min(17)).div_ceil(4096);
+        let chunks = 1
+            + (self.require_file_binding().length() - self.require_file_binding().length().min(17))
+                .div_ceil(4096);
         if &self.file_copy.report[..8] != b"ANFSR001"
-            || word(8) != self.file_binding.length()
-            || word(16) != self.file_binding.fnv64()
+            || word(8) != self.require_file_binding().length()
+            || word(16) != self.require_file_binding().fnv64()
             || word(24) != chunks
             || !self.file_copy.ordered
-            || self.file_copy.delivered_bytes != self.file_binding.length()
-            || self.file_copy.delivered_fnv64 != self.file_binding.fnv64()
+            || self.file_copy.delivered_bytes != self.require_file_binding().length()
+            || self.file_copy.delivered_fnv64 != self.require_file_binding().fnv64()
             || self.file_copy.successes != chunks
             || self.file_copy.rejections != 10
             || self.file_copy.attempts != chunks + 10
@@ -927,7 +962,7 @@ impl runtime {
         let invocation = self.request;
         let request = source_mapping_request::decode(
             sequence,
-            self.file_binding,
+            self.require_file_binding(),
             [
                 value.destination_index,
                 value.source_index,
@@ -943,6 +978,7 @@ impl runtime {
                 Err(native_status::invalid)
             }
             Ok(request) => {
+                let binding = self.require_file_binding();
                 let reader = self
                     .file_source
                     .as_ref()
@@ -964,7 +1000,7 @@ impl runtime {
                                 circles: &self.circles,
                                 scheduler: &self.scheduler,
                                 authorization: self.pending.as_ref().unwrap(),
-                                binding: self.file_binding,
+                                binding,
                             },
                             request,
                             &reader,
@@ -1386,6 +1422,11 @@ impl runtime {
         if frame_words(before) != self.reply_frames[index][0] {
             fail("loader_reply_pending_frame");
         }
+        #[cfg(feature = "android_linker_test")]
+        if android_profile {
+            return android::retire(self, value, caller_frame, before);
+        }
+        let binding = self.require_file_binding();
         // Creation, execute and write completions consume distinct one-use owners.
         // Staged file delivery cannot be mixed with a permission transaction.
         let execute_reply = value.data == 0
@@ -1520,7 +1561,7 @@ impl runtime {
                 tasks: &self.tasks,
                 scheduler: &self.scheduler,
                 authorization: self.pending.as_ref().unwrap(),
-                binding: self.file_binding,
+                binding,
                 sequence: self.sequence,
                 incarnation: self.incarnation,
             };
@@ -1563,7 +1604,7 @@ impl runtime {
                 tasks: &self.tasks,
                 scheduler: &self.scheduler,
                 authorization: self.pending.as_ref().unwrap(),
-                binding: self.file_binding,
+                binding,
                 sequence: self.sequence,
                 incarnation: self.incarnation,
             };
@@ -1727,7 +1768,7 @@ impl runtime {
                         allocator,
                         prepared,
                         &self.circles,
-                        self.file_binding,
+                        binding,
                         self.incarnation,
                         observed.before(),
                         self.readonly_images.buffer(target),
@@ -1742,7 +1783,7 @@ impl runtime {
                 &mut self.execution,
                 &self.circles,
                 prepared,
-                self.file_binding,
+                binding,
                 self.incarnation,
                 value.source_index,
             );
@@ -1751,7 +1792,7 @@ impl runtime {
                 &mut self.execution,
                 &self.circles,
                 prepared,
-                self.file_binding,
+                binding,
                 self.incarnation,
                 value.source_index,
             );
@@ -1761,7 +1802,7 @@ impl runtime {
                 &self.circles,
                 &mut self.tls,
                 prepared,
-                self.file_binding,
+                binding,
                 self.incarnation,
                 &mut self.fs,
             );
@@ -1770,7 +1811,7 @@ impl runtime {
                 &mut self.execution,
                 &mut self.circles,
                 prepared,
-                self.file_binding,
+                binding,
                 self.incarnation,
                 &self.mapping_zero.ready,
                 (&mut self.copy_scratch, &mut self.mapping_readback),
@@ -1788,7 +1829,7 @@ impl runtime {
                         allocator,
                         prepared,
                         &self.circles,
-                        self.file_binding,
+                        binding,
                         self.sequence,
                         self.incarnation,
                         request,
@@ -1807,7 +1848,7 @@ impl runtime {
                         allocator,
                         prepared,
                         &self.circles,
-                        self.file_binding,
+                        binding,
                         self.sequence,
                         self.incarnation,
                         request,
@@ -1825,7 +1866,7 @@ impl runtime {
                         allocator,
                         prepared,
                         &self.circles,
-                        self.file_binding,
+                        binding,
                         self.sequence,
                         self.incarnation,
                         value.source_index,
@@ -1903,6 +1944,9 @@ impl runtime {
             self.caller_returns += 1;
             return self.select(0);
         }
+        self.retire_pair(exit)
+    }
+    fn retire_pair(&mut self, exit: Option<process_exit::receipt>) -> *mut scheduler_frame {
         self.scheduler
             .retire_waiting_veil(&mut self.tasks, &mut self.waiting)
             .unwrap_or_else(|_| fail("loader_retire_veil"));
@@ -1950,7 +1994,7 @@ unsafe fn initialize_owners(
     pointer: *mut runtime,
     plan: &native_plan,
     scenario: u64,
-    file_binding: source_binding,
+    file_binding: Option<source_binding>,
 ) {
     // SAFETY: initialize has reserved the aligned storage exclusively. Write
     // each owner in place before activation or forming a runtime reference.
@@ -1967,20 +2011,28 @@ unsafe fn initialize_owners(
         ptr::addr_of_mut!((*pointer).execution).write(owned_execution_group::new());
         ptr::addr_of_mut!((*pointer).cpu).write(application_cpu::cpu_session_group::new());
         ptr::addr_of_mut!((*pointer).tls).write(task_tls::session_group::new());
+        #[cfg(feature = "android_linker_test")]
+        let source = if android_profile {
+            source_controller::new_android
+        } else {
+            source_controller::new
+        };
+        #[cfg(not(feature = "android_linker_test"))]
+        let source = source_controller::new;
         ptr::addr_of_mut!((*pointer).source).write(
-            source_controller::new(0x4c450001, plan.source_length, plan.source_fnv64)
+            source(0x4c450001, plan.source_length, plan.source_fnv64)
                 .unwrap_or_else(|e| fail(e.as_str())),
         );
-        ptr::addr_of_mut!((*pointer).file_source).write(Some(
+        ptr::addr_of_mut!((*pointer).file_source).write(file_binding.map(|binding| {
             source_controller::new_configured(
-                file_binding.grant(),
-                file_binding.length(),
-                file_binding.fnv64(),
+                binding.grant(),
+                binding.length(),
+                binding.fnv64(),
                 file_source_name,
                 file_source_limit,
             )
-            .unwrap_or_else(|e| fail(e.as_str())),
-        ));
+            .unwrap_or_else(|e| fail(e.as_str()))
+        }));
     }
 }
 
@@ -2004,12 +2056,17 @@ fn initialize(
         address!(x86_64_linux_loader_entry_data_end),
         8192,
     );
-    let file_binding = source_binding::decode(
-        native_rw
-            .get(file_binding_offset..file_binding_offset + 32)
-            .unwrap_or_else(|| fail("loader_file_binding_extent")),
-    )
-    .unwrap_or_else(|_| fail("loader_file_binding"));
+    let binding_bytes = native_rw
+        .get(file_binding_offset..file_binding_offset + 32)
+        .unwrap_or_else(|| fail("loader_file_binding_extent"));
+    let file_binding = if android_profile {
+        if binding_bytes != [0; 32] || native_rw[..128] != [0; 128] {
+            fail("android_observer_binding");
+        }
+        None
+    } else {
+        Some(source_binding::decode(binding_bytes).unwrap_or_else(|_| fail("loader_file_binding")))
+    };
     // SAFETY: Exclusive BSS; every field is initialized before a runtime
     // reference exists. Address-sensitive CPU/launch owners stay fixed after
     // activation; ready source ownership may move without any reader or alias.
@@ -2112,16 +2169,14 @@ fn initialize(
         let cpu = &mut *ptr::addr_of_mut!((*pointer).cpu);
         cpu.prepare_linux().unwrap_or_else(|e| fail(e));
         let source = &mut *ptr::addr_of_mut!((*pointer).source);
-        let file_source = (&mut *ptr::addr_of_mut!((*pointer).file_source))
-            .as_mut()
-            .unwrap();
+        let file_source = &mut *ptr::addr_of_mut!((*pointer).file_source);
         if let Err(error) = source.import(allocator) {
             source
                 .finish(allocator)
                 .unwrap_or_else(|e| fail(e.as_str()));
-            file_source
-                .finish(allocator)
-                .unwrap_or_else(|e| fail(e.as_str()));
+            if let Some(file) = file_source.as_mut() {
+                file.finish(allocator).unwrap_or_else(|e| fail(e.as_str()));
+            }
             if !cpu.finish() {
                 fail("loader_import_cpu_restore");
             }
@@ -2134,24 +2189,29 @@ fn initialize(
         {
             fail("loader_source_binding");
         }
-        if let Err(error) = file_source.import(allocator) {
-            file_source
-                .finish(allocator)
-                .unwrap_or_else(|e| fail(e.as_str()));
-            source
-                .finish(allocator)
-                .unwrap_or_else(|e| fail(e.as_str()));
-            if !cpu.finish() {
-                fail("loader_file_import_cpu_restore");
+        if let Some(file_binding) = file_binding {
+            let file_source = file_source
+                .as_mut()
+                .unwrap_or_else(|| fail("loader_source_missing"));
+            if let Err(error) = file_source.import(allocator) {
+                file_source
+                    .finish(allocator)
+                    .unwrap_or_else(|e| fail(e.as_str()));
+                source
+                    .finish(allocator)
+                    .unwrap_or_else(|e| fail(e.as_str()));
+                if !cpu.finish() {
+                    fail("loader_file_import_cpu_restore");
+                }
+                fail(error.as_str());
             }
-            fail(error.as_str());
-        }
-        if !file_source.is_ready()
-            || file_source.length() != file_binding.length()
-            || file_source.observed_fnv64() != file_binding.fnv64()
-            || file_source.chunks() != file_binding.length().div_ceil(4096)
-        {
-            fail("loader_file_source_binding");
+            if !file_source.is_ready()
+                || file_source.length() != file_binding.length()
+                || file_source.observed_fnv64() != file_binding.fnv64()
+                || file_source.chunks() != file_binding.length().div_ceil(4096)
+            {
+                fail("loader_file_source_binding");
+            }
         }
         let execution = &mut *ptr::addr_of_mut!((*pointer).execution);
         let circles = &mut *ptr::addr_of_mut!((*pointer).circles);
@@ -2163,19 +2223,15 @@ fn initialize(
             (native_rx.as_ptr() as u64, native_rx.len() as u64),
             (native_rw.as_ptr() as u64, native_rw.len() as u64),
         );
-        if let Err(error) = execution.prepare_loader_entry(
-            allocator,
-            circles,
-            super::prepared_launch::source_launch_profile::multi_region,
-            image,
-            [native; 2],
-        ) {
+        if let Err(error) =
+            execution.prepare_loader_entry(allocator, circles, launch_profile, image, [native; 2])
+        {
             execution
                 .finish(allocator, tasks, circles)
                 .unwrap_or_else(|e| fail(e));
-            file_source
-                .finish(allocator)
-                .unwrap_or_else(|e| fail(e.as_str()));
+            if let Some(file) = file_source.as_mut() {
+                file.finish(allocator).unwrap_or_else(|e| fail(e.as_str()));
+            }
             source
                 .finish(allocator)
                 .unwrap_or_else(|e| fail(e.as_str()));
@@ -2184,10 +2240,12 @@ fn initialize(
             }
             fail(error);
         }
-        for index in 1..3 {
-            execution
-                .write_data(index, 0, index as u64)
-                .unwrap_or_else(|e| fail(e));
+        if !android_profile {
+            for index in 1..3 {
+                execution
+                    .write_data(index, 0, index as u64)
+                    .unwrap_or_else(|e| fail(e));
+            }
         }
         let identities = core::array::from_fn(|index| {
             execution
@@ -2219,12 +2277,17 @@ fn prepare_lifetime(
     }
     // SAFETY: All retained owners are initialized at their final BSS addresses.
     unsafe { state.execution.activate(allocator) }.unwrap_or_else(|e| fail(e));
-    let source_pages =
-        (plan.source_length.div_ceil(4096) + state.file_binding.length().div_ceil(4096)) as usize;
+    let source_pages = (plan.source_length.div_ceil(4096)
+        + state
+            .file_binding
+            .map_or(0, |binding| binding.length().div_ceil(4096))) as usize;
     let live = allocator.accounting();
     // Pin the caller independently of the measured allocator delta. All
     // profiles use the same 36 companion pages and 28 page-table frames.
-    let caller_pages = if echo_profile {
+    let leases = if android_profile { 22 } else { 23 };
+    let caller_pages = if android_profile {
+        launch_profile.page_budget() as usize
+    } else if echo_profile {
         84
     } else if cat_profile {
         85
@@ -2243,12 +2306,12 @@ fn prepare_lifetime(
         || live.free.checked_add(expected_free_consumed) != Some(initial.free)
         || live.data_owned != expected_data_owned
         || live.table_owned != initial.table_owned + 28
-        || live.active_leases != initial.active_leases + 23
-        || live.bound_leases != initial.bound_leases + 23
+        || live.active_leases != initial.active_leases + leases
+        || live.bound_leases != initial.bound_leases + leases
     {
         let _ = writeln!(
             serial_port::com1(),
-            r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.ownership","level":"error","source_pages":{},"free_consumed":{},"free_consumed_pinned":{},"data_owned":{},"data_owned_pinned":{},"table_owned":{},"table_owned_pinned":{},"active_leases":{},"active_leases_pinned":{},"bound_leases":{},"bound_leases_pinned":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.{event_profile}.ownership","level":"error","source_pages":{},"free_consumed":{},"free_consumed_pinned":{},"data_owned":{},"data_owned_pinned":{},"table_owned":{},"table_owned_pinned":{},"active_leases":{},"active_leases_pinned":{},"bound_leases":{},"bound_leases_pinned":{}}}"#,
             source_pages,
             initial.free.saturating_sub(live.free),
             expected_free_consumed,
@@ -2257,9 +2320,9 @@ fn prepare_lifetime(
             live.table_owned.saturating_sub(initial.table_owned),
             28,
             live.active_leases.saturating_sub(initial.active_leases),
-            23,
+            leases,
             live.bound_leases.saturating_sub(initial.bound_leases),
-            23
+            leases
         );
         fail("loader_live_ownership");
     }
@@ -2354,9 +2417,42 @@ fn enter_lifetime() -> bool {
     }
     // SAFETY: Terminal bootstrap continuation retains all task mappings.
     unsafe { state.tls.finish() }.unwrap_or_else(|e| fail(e.reason()));
+    if !state.tls.storage_is_cleared()
+        || state.terminal != [true; 3]
+        || state.pending.is_some()
+        || state.waiting.is_some()
+        || state.sequence != 0
+        || state.request.iter().any(|b| *b != 0)
+        || !state.copy.is_clear()
+        || !state.scratch_is_clear()
+        || state.entry_budget.total() != state.returns
+    {
+        fail("loader_continuation");
+    }
+    if android_profile {
+        state.raw_calls == 1
+            && state.caller_returns == 0
+            && state.last_committed == 0
+            && state.next_sequence == 2
+            && state.calls == 5
+            && state.started == [true; 3]
+            && state.fault_vector == 0
+            && state.boundaries[0].fs_base == 0
+            && state.terminal_frames[0] == state.reply_frames[0][0]
+            && state.terminal_frames[1] == state.terminal_frames[0]
+            && state.file_binding.is_none()
+            && state.file_source.is_none()
+            && !state.execution.has_loader_mapping()
+            && state.process_exit.is_none()
+    } else {
+        linux_qualified(state)
+    }
+}
+
+fn linux_qualified(state: &runtime) -> bool {
     let scenario = state.scenario;
     let mapping_scenario = matches!(scenario, 0 | 7..=last_scenario);
-    let qualified = !(state.raw_calls != state.caller_returns + 1
+    !(state.raw_calls != state.caller_returns + 1
         || state.raw_calls > boundary_capacity as u64
         || state.next_sequence != state.raw_calls + 1
         || !state.file_proof_complete
@@ -2421,20 +2517,7 @@ fn enter_lifetime() -> bool {
             }
         || state.expected_fault != !matches!(scenario, 0 | 8..=last_scenario)
         || !state.native_buffer_cleared
-        || state.started != [true; 3]);
-    if !state.tls.storage_is_cleared()
-        || state.terminal != [true; 3]
-        || state.pending.is_some()
-        || state.waiting.is_some()
-        || state.sequence != 0
-        || state.request.iter().any(|b| *b != 0)
-        || !state.copy.is_clear()
-        || !state.scratch_is_clear()
-        || state.entry_budget.total() != state.returns
-    {
-        fail("loader_continuation");
-    }
-    qualified
+        || state.started != [true; 3])
 }
 
 #[inline(never)]
@@ -2443,22 +2526,24 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
     // state and dispatch withdrawal were verified. This is a fresh allocator
     // borrow and all retained BSS owners remain at their original addresses.
     let state = unsafe { &mut *storage.0.get().cast::<runtime>() };
-    state.finish_anonymous(allocator);
-    state.inspect_execute_terminal(allocator);
-    state.inspect_write_terminal(allocator);
-    state.inspect_zero_terminal(allocator);
-    state.withdraw_launch_readonly(allocator);
-    // SAFETY: Bootstrap continuation proves all tasks and translations are
-    // quiescent before runtime leases or the execution alias may be released.
-    if state.execution.has_loader_mapping() {
-        let observation = unsafe {
-            state.execution.release_loader_mapping_storage(
-                allocator,
-                &mut state.circles,
-                &mut state.file_source,
-            )
-        };
-        state.mapping_lifetime.terminal_release(observation);
+    if !android_profile {
+        state.finish_anonymous(allocator);
+        state.inspect_execute_terminal(allocator);
+        state.inspect_write_terminal(allocator);
+        state.inspect_zero_terminal(allocator);
+        state.withdraw_launch_readonly(allocator);
+        // SAFETY: Bootstrap continuation proves all tasks and translations are
+        // quiescent before runtime leases or the execution alias may be released.
+        if state.execution.has_loader_mapping() {
+            let observation = unsafe {
+                state.execution.release_loader_mapping_storage(
+                    allocator,
+                    &mut state.circles,
+                    &mut state.file_source,
+                )
+            };
+            state.mapping_lifetime.terminal_release(observation);
+        }
     }
     for id in state.identities {
         if !state
@@ -2479,14 +2564,9 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
             .finish(allocator, &mut state.tasks, &mut state.circles)
     }
     .unwrap_or_else(|e| fail(e));
-    unsafe {
-        state
-            .file_source
-            .as_mut()
-            .unwrap_or_else(|| fail("loader_source_missing"))
-            .finish(allocator)
+    if let Some(file) = state.file_source.as_mut() {
+        unsafe { file.finish(allocator) }.unwrap_or_else(|e| fail(e.as_str()));
     }
-    .unwrap_or_else(|e| fail(e.as_str()));
     unsafe { state.source.finish(allocator) }.unwrap_or_else(|e| fail(e.as_str()));
     let scheduler = state
         .scheduler
@@ -2494,10 +2574,11 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
         .unwrap_or_else(|_| fail("loader_final_scheduler"));
     if allocator.accounting() != initial
         || !state.source.is_released()
-        || !state
+        || state.file_source.is_none() != android_profile
+        || state
             .file_source
             .as_ref()
-            .is_some_and(source_controller::is_released)
+            .is_some_and(|file| !file.is_released())
         || state.circles.accounting() != circle_table::new().accounting()
         || state.tasks.active_count() != 0
         || state.tasks.attached_context_count() != 0
@@ -2574,6 +2655,7 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
     if state.selected != 0
         || state.sequence != 0
         || state.pending.is_some()
+        || (android_profile && state.raw_calls != 0)
         || state.raw_calls >= boundary_capacity as u64
         || state.raw_calls != state.caller_returns
         || !state.copy.is_clear()
@@ -2779,6 +2861,10 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
     }
     state.record_synchronous_entry();
     state.calls += 1;
+    #[cfg(feature = "android_linker_test")]
+    if android_profile {
+        android::check_operation(state, value);
+    }
     let mut reply = (0, 0, 0);
     let selected = match value.accumulator {
         0 => {
@@ -2821,6 +2907,10 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
                     &state.request,
                 )
                 .unwrap_or_else(|_| fail("loader_request_copy"));
+            #[cfg(feature = "android_linker_test")]
+            if android_profile {
+                android::check_delivery(state, value.destination_index);
+            }
             reply = (0, state.sequence, 80);
             frame
         }
@@ -2982,7 +3072,13 @@ pub(super) fn fault(
     state.fault_cr2 = snapshot.fault_address.unwrap_or(0);
     // SAFETY: Provenance above authenticated the complete retained frame.
     state.fault_frame = frame_words(unsafe { ptr::read(frame.cast::<scheduler_frame>()) });
-    if state.selected == 2 && state.authenticated_request(state.sequence) {
+    let observer_fault = state.selected == 2 && state.authenticated_request(state.sequence);
+    #[cfg(any(
+        not(feature = "android_linker_test"),
+        feature = "linux_loader_echo_test",
+        feature = "linux_loader_cat_test"
+    ))]
+    if observer_fault {
         let pending_sequence = state.sequence;
         let pending_correlation = state.pending.as_ref().unwrap().correlation_words();
         let pending_request = state.request;
@@ -3123,6 +3219,8 @@ pub(super) fn fault(
         {
             fail("loader_post_resume_fault_effect");
         }
+    }
+    if observer_fault {
         state.archive_pending();
         state.stage_clear();
         state.clear_scratch();
@@ -3220,16 +3318,29 @@ pub(super) fn run() -> ! {
         address!(x86_64_linux_loader_entry_plan_end),
         super::linux_loader_plan::encoded_size as u64,
     );
+    #[cfg(feature = "android_linker_test")]
+    let decode = if android_profile {
+        native_plan::decode_android
+    } else {
+        native_plan::decode
+    };
+    #[cfg(not(feature = "android_linker_test"))]
+    let decode = native_plan::decode;
     // SAFETY: Sole one-shot bootstrap initialization before owner publication.
     let plan = unsafe {
         plan_storage
             .0
             .get()
             .cast::<native_plan>()
-            .write(native_plan::decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
+            .write(decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    for scenario in first_scenario..=last_scenario {
+    let stop = if android_profile {
+        first_scenario
+    } else {
+        last_scenario
+    };
+    for scenario in first_scenario..=stop {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
             prepare_lifetime(allocator, plan, initial, scenario);
@@ -3239,7 +3350,7 @@ pub(super) fn run() -> ! {
         let qualified = enter_lifetime();
         memory::with_frame_allocator(|allocator| finish_lifetime(allocator, initial))
             .unwrap_or_else(|e| fail(e.reason()));
-        emit_observation(plan, qualified);
+        emit_observation(plan, qualified, initial);
         if !qualified {
             fail("loader_unqualified_run_after_cleanup");
         }
@@ -3262,14 +3373,14 @@ fn emit_frame(serial: &mut serial_port, words: &[u64; 22]) {
         emit_hex(serial, &word.to_le_bytes());
     }
 }
-fn emit_observation(plan: &native_plan, qualified: bool) {
+fn emit_observation(plan: &native_plan, qualified: bool, _initial: frame_accounting) {
     // SAFETY: Each fully cleaned lifetime has withdrawn active dispatch. Emit
     // from retained BSS before the next initialization can overwrite journals.
     // Failed qualification emits diagnostic observations too, but can never
     // emit the passed event; the caller stops before starting another lifetime.
     let state = unsafe { &mut *storage.0.get().cast::<runtime>() };
     let scenario = state.scenario;
-    let binding = &state.file_binding;
+    let binding = state.file_binding;
     // Reported from the plan this proof actually mapped rather than as a
     // literal. It follows the installed images, so a host whose packages have
     // moved changes it, and a number written here by hand would have to be
@@ -3278,7 +3389,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
     let mut serial = serial_port::com1();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.ready","level":"info","scenario":{},"incarnation":{},"caller_task":{},"caller_generation":{},"veil_task":{},"veil_generation":{},"tasks":3,"regions":9,"user_pages":{},"source_bytes":{},"source_fnv64":{},"file_source_bytes":{},"file_source_fnv64":{},"file_source_pages":{},"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"{}"}}"#,
+        r#"{{"schema":1,"event":"kernel.{event_profile}.ready","level":"info","scenario":{},"incarnation":{},"caller_task":{},"caller_generation":{},"veil_task":{},"veil_generation":{},"tasks":3,"regions":9,"user_pages":{},"source_bytes":{},"source_fnv64":{},"file_source_bytes":{},"file_source_fnv64":{},"file_source_pages":{},"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"{}"}}"#,
         scenario,
         state.incarnation,
         state.identities[0].task().slot() + 1,
@@ -3288,9 +3399,9 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         user_pages,
         plan.source_length,
         plan.source_fnv64,
-        binding.length(),
-        binding.fnv64(),
-        binding.length().div_ceil(4096),
+        binding.map_or(0, source_binding::length),
+        binding.map_or(0, source_binding::fnv64),
+        binding.map_or(0, |binding| binding.length().div_ceil(4096)),
         plan.entry,
         plan.stack_pointer,
         plan.reported_main_entry,
@@ -3303,7 +3414,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         let boundary = &state.boundaries[index];
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.boundary","level":"info","scenario":{},"sequence":{},"number":{},"arg0":{},"arg1":{},"arg2":{},"arg3":{},"arg4":{},"arg5":{},"instruction_pointer":{},"syscall_instruction":{},"stack_pointer":{},"rcx":{},"r11":{},"fs_base":{},"result_bits":{},"returned_to_caller":{},"linux_exit_observed":{},"syscall_bytes_verified":true}}"#,
+            r#"{{"schema":1,"event":"kernel.{event_profile}.boundary","level":"info","scenario":{},"sequence":{},"number":{},"arg0":{},"arg1":{},"arg2":{},"arg3":{},"arg4":{},"arg5":{},"instruction_pointer":{},"syscall_instruction":{},"stack_pointer":{},"rcx":{},"r11":{},"fs_base":{},"result_bits":{},"returned_to_caller":{},"linux_exit_observed":{},"syscall_bytes_verified":true}}"#,
             scenario,
             boundary.sequence,
             boundary.number,
@@ -3365,6 +3476,12 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
             let _ = writeln!(serial, r#"","committed":true}}"#);
         }
     }
+    #[cfg(feature = "android_linker_test")]
+    if android_profile {
+        android::emit(state, qualified, _initial, &mut serial);
+        return;
+    }
+    let binding = binding.unwrap_or_else(|| fail("loader_source_missing"));
     if let Some(terminal) = state
         .raw_calls
         .checked_sub(1)
@@ -3572,7 +3689,7 @@ pub(super) fn fail(reason: &'static str) -> ! {
     interrupts::disable_external_interrupts();
     let _ = writeln!(
         serial_port::com1(),
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.failed","level":"fatal","reason":"{reason}"}}"#
+        r#"{{"schema":1,"event":"kernel.{event_profile}.failed","level":"fatal","reason":"{reason}"}}"#
     );
     super::qemu_exit_failure();
     super::halt_forever()

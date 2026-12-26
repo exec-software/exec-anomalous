@@ -229,7 +229,7 @@ impl runtime {
                     tasks: &self.tasks,
                     scheduler: &self.scheduler,
                     authorization: self.pending.as_ref().unwrap(),
-                    binding: self.file_binding,
+                    binding: self.require_file_binding(),
                     sequence: held,
                     incarnation: self.incarnation,
                 },
@@ -292,6 +292,7 @@ impl runtime {
             fail("loader_readonly_retirement");
         }
         let address = self.relro.get(region).before().base;
+        let binding = self.require_file_binding();
         let bytes = self.readonly_images.buffer(region);
         let terminal = memory::with_frame_allocator(|allocator| {
             self.execution.inspect_loader_readonly(
@@ -300,7 +301,7 @@ impl runtime {
                     tasks: &self.tasks,
                     scheduler: &self.scheduler,
                     authorization: self.pending.as_ref().unwrap(),
-                    binding: self.file_binding,
+                    binding,
                     sequence: self.sequence,
                     incarnation: self.incarnation,
                 },

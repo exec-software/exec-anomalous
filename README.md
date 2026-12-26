@@ -49,9 +49,10 @@ desktop, or a security boundary for sensitive workloads.
   All three Linux programs use fixed launch profiles.
 - The [Android NDK proof](tools/android-ndk/README.md) runs an API 35
   x86-64 startup function and a syscall in the Anomalous guest before
-  handing off to the Rust editor. A separate host tool plans a native
-  Android PIE with its Bionic linker and libraries. Dynamic Android
-  execution and APK launch remain open.
+  handing off to the Rust editor. A [separate test](docs/adr/0213-observe-the-android-linker-first-call.md)
+  runs the Android 16 dynamic linker up to its first `ARCH_SET_FS` request.
+  It retires the caller before the Android command reaches its entry point.
+  APK launch remains open.
 - An experimental host-only NIL executor runs admitted integer/text programs
   with bounded console output. A separate profile-2 increment adds validated
   static calls, branches, loops and bounded recursion, qualified by 25 final
