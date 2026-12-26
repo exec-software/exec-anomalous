@@ -169,9 +169,8 @@ pub(crate) enum act_error {
 impl act_authority {
     /// The kernel acting as itself.
     ///
-    /// Every existing grant is this, which is why introducing this link changes no behaviour
-    /// that is already qualified. The host's costs are never consulted — it is attended by
-    /// definition — so they are the least surprising value rather than a claim.
+    /// Legacy channel constructors use this for kernel work. Supervisors
+    /// representing an agent must supply its own classified authority.
     pub(crate) const fn host() -> Self {
         Self {
             who: actor::host,

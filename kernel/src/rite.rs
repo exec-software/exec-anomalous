@@ -330,7 +330,17 @@ pub(crate) struct rite_channel_test_snapshot {
 
 impl rite_channel {
     pub(crate) const fn try_new(vessel: task_identity, rights: u64) -> Result<Self, rite_error> {
-        let grant = match rite_grant::try_new(vessel, rights) {
+        Self::try_new_for(vessel, rights, act_authority::host())
+    }
+
+    /// The supervisor selects the actor and classifies the granted rights.
+    /// Nothing in a call header can change this policy for a live channel.
+    pub(crate) const fn try_new_for(
+        vessel: task_identity,
+        rights: u64,
+        authority: act_authority,
+    ) -> Result<Self, rite_error> {
+        let grant = match rite_grant::try_new_for(vessel, rights, authority) {
             Ok(grant) => grant,
             Err(error) => return Err(error),
         };
@@ -342,6 +352,11 @@ impl rite_channel {
             #[cfg(any(test, feature = "input_wait_test"))]
             session_input_pending: None,
         })
+    }
+
+    #[cfg(any(test, feature = "ny_vessel_test"))]
+    pub(crate) const fn decisions(&self) -> &act_ledger {
+        &self.ledger
     }
 
     #[cfg(test)]
@@ -1222,8 +1237,8 @@ fn validate_call(
      * verdict reaching the ledger is always a decision about a call that was otherwise ready to
      * proceed, rather than one that a payload check was about to refuse anyway.
      *
-     * Every grant made today is the host's, which is attended by definition, so this refuses
-     * nothing that was qualified before it existed.
+     * The supervisor may distinguish attended and unattended agents. This
+     * decision precedes delivery of any body bytes to the service.
      */
     let answer = grant.authority.act(required_right);
     let act = Some((required_right, answer));

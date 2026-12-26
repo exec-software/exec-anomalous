@@ -49,7 +49,11 @@ Each is a `make` target; `make check` runs the full set.
   construction, ring-3 execution, interrupt delivery, preemption, fault
   containment, and supervised replacement of a running component.
 - **Authority.** Capability-oriented circles and rites, with exposure, bond and
-  purpose tables enforced on the IPC path — the five links of a transaction.
+  purpose tables enforced on the IPC path. In `make ny-vessel-smoke` the same
+  Ny image sends and receives a labelled message, retries a denied purpose,
+  and observes its send refused when the supervisor withholds attendance.
+  [ADR 0183](docs/adr/0183-qualify-ny-link-admission.md) describes the five
+  checks and the limits of this test.
 - **Language.** Ny and Matrix programs compile and run as real vessels,
   including an object-level proof that checks the generated startup, the
   computation, failure containment and cleanup against a pinned toolchain.
@@ -69,9 +73,10 @@ exactly like one that works:
   Guest admission and display integration for the full desktop remain open.
 - **Linux applications.** Dynamic startup and general Linux programs are open
   work. What exists is the loader proof above.
-- **The link rites.** `port_declare`, `endpoint_send` and `endpoint_receive`
-  are implemented and tested in the kernel, and nothing dispatches to them from
-  a shipped vessel yet. See [ADR 0176](docs/adr/0176-give-programs-rites-for-the-links-and-keep-the-decisions-with-people.md).
+- **Application admission.** The Ny test supervisor provisions the endpoints,
+  bond, purpose and actor for one inspected image. The normal image excludes
+  this fixture. Authenticating an installed package and a person's decisions,
+  then issuing and revoking those grants in the normal launcher, remains open.
 - **Hardware.** Development and validation target QEMU and VirtualBox.
 
 ## Build and boot
