@@ -91,3 +91,19 @@ Anomalous. Verify ownership of the actual target and restore FS across
 task switches and teardown. The existing Linux proof expects a different
 call order and a dedicated TLS mapping. Neither assumption qualifies
 the early Android stack pointer.
+
+## Regression results, completed 2026-12-26
+
+All 22 targets passed on the source at `663d35a`. The six build trees
+matched across 1,170 non-Markdown files. The full `make check` log
+matched all 419 recipe commands in order, including the new adapter's
+35 tests and both host and freestanding Clippy checks. All 15 additional
+targets in [the repository checklist](../../AGENTS.md) passed.
+
+The six extra targets were both Android checks, the original Linux
+application comparison and the three pinned Linux loader tests for
+`true`, `echo` and `cat`. The Android and ordinary Linux editor images
+were built separately. A second Android build reproduced the same boot
+disk and public frame. The host inspector rejected each of the three
+glibc programs as an Android program, rejected a final file one byte over
+the aggregate input budget, and preserved an existing evidence directory.
