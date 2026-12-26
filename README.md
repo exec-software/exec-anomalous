@@ -64,8 +64,9 @@ exactly like one that works:
 - **The desktop.** The guest demonstrates windows, input, workspaces and
   themes in one workspace vessel. On a Linux host, [Oculus](oculus/README.md)
   exercises Lambda's Ny controller and can open server-backed Antimatter
-  Lambda in a single native WebView. Guest admission and display integration
-  for the full desktop remain open.
+  Lambda in a single child WebView inside a NIL UI window on Linux.
+  Oculus and the freestanding Ny drawing vessel share Matrix split geometry.
+  Guest admission and display integration for the full desktop remain open.
 - **Linux applications.** Dynamic startup and general Linux programs are open
   work. What exists is the loader proof above.
 - **The link rites.** `port_declare`, `endpoint_send` and `endpoint_receive`

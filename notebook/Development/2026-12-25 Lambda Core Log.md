@@ -81,3 +81,41 @@ and failed the display call check. Shifting both edges right a pixel left
 the payload length intact and failed the patch geometry check. Both errors
 also failed the host Matrix check. This covers the scalar split in ADR 0182.
 Full lattice tables and the server-backed renderer remain outside the vessel.
+
+## A GTK4 child in the NIL UI window
+
+The earlier top-level browser result is superseded on Linux x86-64. The
+host SDK now uses NIL `d4441ae` from `feature/webview-ui-pane`. The original
+framework checkout has separate development in progress. The first
+framework change resolves same-named choice constructors within each book.
+The second connects `webview.v1.mount` to a checked row or column and
+retires the child when its UI owner is removed.
+
+The companion revisions were WebView `90f953f`, nil-web `082af3a` and
+Dimension `3f6b6e0`. The GTK4 4.14.5 and WebKitGTK 2.52.6 session used a
+private Xvfb display. A direct provider check counted GTK windows before
+and after mounting. There was one expanding WebKit child and no extra
+window. Occupied slots, reuse, removal during navigation, stale handles
+and a host-first close were exercised. The 17 existing provider cases
+passed across text, binary, AOT and JIT with cleanup verified.
+
+In both interpreter and native runs, isolated template rendering kept
+Unicode model text escaped and the original DOM survived a refused load.
+The server still uses its own template cache. Its 1,128 checks passed, and
+a frozen-cache test saw the original include on the server while an
+isolated render saw an edited include. The opt-in Dimension manifest
+matched the checked exports and the Matrix example compiled to native code.
+
+The actual Antimatter Next working tree based on `ea442dad` served
+`/?surface=lambda`. After confirming application readiness and a successful
+read through the same-origin bridge, the client inset the UI slot by 24
+pixels, then restored it. Both clients observed a 48-pixel change in each
+viewport dimension and the exact same Lambda root DOM object throughout.
+A separate native run resized the 1200 × 780 window to 900 × 640, handled
+the window manager close request and exited zero. The isolated profile
+had no inference source configured. No inference or external service was
+needed. The exec-lambda Core checks also passed against `e59f51e`.
+
+The kit's vessel script ran against Anomalous `4a420e2` with the local
+Dimension rite wrappers. QEMU confirmed all 144 bytes and released the
+frames. The guest still has no browser engine or Lambda admission profile.

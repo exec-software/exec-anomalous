@@ -13,8 +13,8 @@ Run these commands from the Anomalous repository root.
 | --- | --- |
 | `make oculus-all-smoke` | Rebuilds as needed and runs all 16 standalone Matrix suites. |
 | `make oculus-lambda-smoke` | Compiles the real exec-lambda controller and scene builder with Oculus, then compares interpreter and native results. |
-| `make oculus-lambda-web` | Starts Antimatter Next, verifies its readiness token and opens Lambda in one native Dimension WebView. |
-| `make oculus-lambda-web-smoke` | Runs the browser client under the interpreter and as a native executable against an isolated server profile. Both must see a mounted Lambda document, registered atoms and a response from the same-origin API. |
+| `make oculus-lambda-web` | Starts Antimatter Next, verifies its readiness token and mounts Lambda as one native Dimension control inside a NIL UI window. |
+| `make oculus-lambda-web-smoke` | Runs the browser client under the interpreter and as a native executable against an isolated server profile. Both must see a mounted Lambda document, registered atoms and a response from the same-origin API. Both must resize the control and preserve the live document. |
 
 The last two targets require a graphical Linux session. The smoke also runs
 under Xvfb. It disables the keyring and keeps the server out of the user's
@@ -31,14 +31,18 @@ The standalone suites use the repository's historical shared runtime, or
 changing the SDK so all cached programs are recompiled.
 
 The Lambda targets use a separate LLVM-enabled Linux host SDK with record
-arrays and WebView v1. Set `NIL_SDK` to the absolute directory containing
+arrays. The web client also uses `nil.std.ui` and `webview.v1.mount`. Set
+`NIL_SDK` to the absolute directory containing
 `nilcompiler`, `nilinterpreter`, `nilassembler`, `nillinker` and `nilstd/`.
 It defaults to `.runtime/oculus-host` under the Anomalous root. To build a
-development SDK from the sibling NIL Framework checkout, run the following
-from the root. No vessel compiler or guest runtime pins change.
+development SDK from a NIL Framework source tree with child mounting, run
+the following from the root. Set `NIL_SOURCE_DIR` to a matching worktree
+if your main framework checkout is on another branch. The tested revision
+is `d4441ae` on `feature/webview-ui-pane`. No vessel compiler or guest
+runtime pins change.
 
 ```sh
-cmake -S ../exec-nil-framework -B .runtime/oculus-build \
+cmake -S "${NIL_SOURCE_DIR:-../exec-nil-framework}" -B .runtime/oculus-build \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_BINDIR=. \
     -DNIL_ENABLE_LLVM=ON -DNIL_BUILD_EXPERIMENTAL_TOOLS=ON
 cmake --build .runtime/oculus-build --parallel 4
@@ -56,7 +60,10 @@ Use sibling checkouts by default. The overrides below accept absolute paths.
 | `ANTIMATTER_DIR` | exec-antimatter-next with its pinned NIL backend dependencies and a built Lambda renderer |
 | `ANTIMATTER_RENDERER_DIR` | Optional renderer build containing the Lambda entry point. Defaults to Antimatter Next's dist directory. |
 
-Build the provider with CMake in the WebView checkout. Point
+Use Dimension `3f6b6e0`, nil-web `082af3a`, and nil-webview `90f953f` or
+compatible sources. The Dimension module is a source preview outside the
+pinned kit catalog. Build the provider with CMake in the WebView checkout.
+It must expose the optional GTK4 child entry point. Point
 `NILWEBVIEW_PROVIDER` at the resulting `build/native/libnilwebview.so`.
 Build the renderer using Antimatter Next's own project instructions. Its
 server uses that project's toolchain and binds to IPv4 loopback. The
@@ -74,9 +81,14 @@ unless `ANTIMATTER_PORT` is set. A readiness mismatch stops the launch.
   testing works. The free presenter declines a staged page until a stage
   content presenter is available.
 - The [web client](src/oculus/lambda/web.ny) navigates one application-owned
-  control to the server's `/?surface=lambda` route. The provider owns a
-  top-level host window. Page messages have no native command authority.
+  control to the server's `/?surface=lambda` route. The host creates one
+  window and a dedicated expanding column. `mount_html` puts a WebKit
+  child in that column. The host polls both queues and closes the control
+  before closing its window. Page messages have no native command authority.
+- [Stage boundaries](src/oculus/lattice/stage-edges.mat) run in both Oculus
+  and the freestanding Ny drawing vessel. `make ny-vessel-smoke` verifies
+  the guest's computed rectangle and every pixel in QEMU.
 
-These are host integrations. The guest still needs a dedicated application
-profile and a display provider. The [development log](../notebook/Development/2026-12-25%20Lambda%20Core%20Log.md)
+Running the full Lambda desktop in the guest still needs a dedicated
+application profile and display provider. The [development log](../notebook/Development/2026-12-25%20Lambda%20Core%20Log.md)
 records the tested revisions, measurements and limits.
