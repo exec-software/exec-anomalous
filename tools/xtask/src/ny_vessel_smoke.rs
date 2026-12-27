@@ -179,7 +179,7 @@ pub(super) fn smoke() -> Result<(), String> {
                 status.code()
             ));
         }
-        verify_records(transcript)
+        verify_transcript(transcript)
     })?;
     println!(
         "Ny vessel booted and issued its own rites. Ny wrote {expected_first_bytes} bytes it \
@@ -205,10 +205,20 @@ pub(super) fn smoke() -> Result<(), String> {
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    verify_records(transcript)
+    verify_records(transcript, None)
 }
 
-fn verify_records(transcript: &str) -> Result<(), String> {
+/// The caller supplies the injected byte and expected exit independently.
+/// Never choose the peer profile or its expected values from the log.
+pub(super) fn verify_serial_peer_transcript(
+    transcript: &str,
+    input_byte: u8,
+    exit_code: u8,
+) -> Result<(), String> {
+    verify_records(transcript, Some((input_byte, exit_code)))
+}
+
+fn verify_records(transcript: &str, serial_peer: Option<(u8, u8)>) -> Result<(), String> {
     let mut records = Vec::new();
     for (index, line) in transcript.lines().enumerate() {
         let line = line.trim();
@@ -395,22 +405,31 @@ fn verify_records(transcript: &str) -> Result<(), String> {
     // went through `__ny_entry` at all, which is what makes it a peer rather
     // than a second vessel.
     let peer = &records[15];
-    require_control_header(
-        peer,
-        expected_events[15],
-        &[
-            "sequence",
-            "status",
-            "bytes",
-            "composed_by",
-            "issued_by",
-            "from_region",
-            "entered_ny",
-        ],
-    )?;
-    require_number(peer, expected_events[15], "sequence", 1)?;
+    let mut fields = vec![
+        "sequence",
+        "status",
+        "bytes",
+        "composed_by",
+        "issued_by",
+        "from_region",
+        "entered_ny",
+    ];
+    // The serial peer consumes one additional input rite before its write.
+    let extra_delivery = u64::from(serial_peer.is_some());
+    let (peer_bytes, peer_exit) = if let Some((input, exit)) = serial_peer {
+        fields.extend(["input_byte", "output_byte", "grant", "delivery_sequence"]);
+        require_number(peer, expected_events[15], "input_byte", u64::from(input))?;
+        require_number(peer, expected_events[15], "output_byte", u64::from(input))?;
+        require_number(peer, expected_events[15], "grant", 37)?;
+        require_number(peer, expected_events[15], "delivery_sequence", 1)?;
+        (1, u64::from(exit))
+    } else {
+        (expected_peer_bytes, expected_peer_exit_code)
+    };
+    require_control_header(peer, expected_events[15], &fields)?;
+    require_number(peer, expected_events[15], "sequence", 1 + extra_delivery)?;
     require_string(peer, expected_events[15], "status", "ok")?;
-    require_number(peer, expected_events[15], "bytes", expected_peer_bytes)?;
+    require_number(peer, expected_events[15], "bytes", peer_bytes)?;
     require_string(peer, expected_events[15], "composed_by", "image")?;
     require_string(peer, expected_events[15], "issued_by", "binding")?;
     require_bool(peer, expected_events[15], "from_region", false)?;
@@ -536,7 +555,7 @@ fn verify_records(transcript: &str) -> Result<(), String> {
 
     for (index, run, sequence, code, returned) in [
         (14, "speaking", 6, expected_exit_code, true),
-        (16, "peering", 2, expected_peer_exit_code, false),
+        (16, "peering", 2 + extra_delivery, peer_exit, false),
         (20, "failing", 2, expected_failure_exit_code, false),
         (24, "drawing", 2, expected_drawing_exit_code, true),
         (32, "linking", 6, expected_linking_exit_code, true),
@@ -619,12 +638,12 @@ fn verify_records(transcript: &str) -> Result<(), String> {
     for (field, expected) in [
         ("runs", 6),
         ("peer_tasks", 1),
-        ("calls", 26),
-        ("commits", 20),
+        ("calls", 26 + extra_delivery),
+        ("commits", 20 + extra_delivery),
         ("denials", 6),
         ("revocations", 1),
         ("console_writes", 5),
-        ("deliveries", 1),
+        ("deliveries", 1 + extra_delivery),
         ("link_deliveries", 1),
         ("yields", 1),
         ("ny_failures", 1),
@@ -794,14 +813,32 @@ mod tests {
     }
 
     #[test]
+    fn verifies_only_the_requested_serial_peer_and_checks_the_shared_lifecycle() {
+        let mut records = fixture();
+        assert!(verify_serial_peer_transcript(&records.join("\n"), 65, 97).is_err());
+        records[15] = r#"{"schema":1,"event":"kernel.ny_vessel.peer.committed","level":"info","sequence":2,"status":"ok","bytes":1,"composed_by":"image","issued_by":"binding","from_region":false,"entered_ny":false,"input_byte":65,"output_byte":65,"grant":37,"delivery_sequence":1}"#;
+        records[16] = r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":3,"status":"ok","run":"peering","code":97,"returned_from_ny":false}"#;
+        records[47] = r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":6,"peer_tasks":1,"calls":27,"commits":21,"console_writes":5,"deliveries":2,"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#;
+        let transcript = records.join("\r\n");
+        verify_serial_peer_transcript(&transcript, 65, 97).unwrap();
+        assert!(verify_transcript(&transcript).is_err());
+        assert!(verify_serial_peer_transcript(&transcript, 66, 97).is_err());
+        assert!(verify_serial_peer_transcript(&transcript, 65, 98).is_err());
+        reject_field_mutations(records, Some((65, 97)));
+    }
+
+    #[test]
     fn rejects_missing_changed_duplicate_and_unexpected_vessel_fields() {
-        let records = fixture();
+        reject_field_mutations(fixture(), None);
+    }
+
+    fn reject_field_mutations(records: Vec<&str>, serial_peer: Option<(u8, u8)>) {
         for (index, line) in records.iter().enumerate().skip(7) {
             let reject = |changed: String| {
                 let mut lines = records.clone();
                 lines[index] = &changed;
                 assert!(
-                    verify_transcript(&lines.join("\n")).is_err(),
+                    verify_records(&lines.join("\n"), serial_peer).is_err(),
                     "accepted {index} {changed}"
                 );
             };

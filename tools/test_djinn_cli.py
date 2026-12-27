@@ -144,7 +144,8 @@ class djinn_cli_tests(unittest.TestCase):
         (self.root / "tools/source_units.py").write_text(
             'import sys\nassert sys.argv[1:] == ["verify", "oculus"]\nsys.exit(41)\n'
         )
-        self.invoke(launcher, "run", "--", "windows-x64-guest-smoke", status=41)
+        for target in ("windows-x64-guest-smoke", "windows-x64-getkey", "windows-x64-getkey-smoke"):
+            self.invoke(launcher, "run", "--", target, status=41)
         self.assertFalse(self.log.exists())
 
     def test_audit_controls_cannot_be_disabled_in_the_manifest(self):

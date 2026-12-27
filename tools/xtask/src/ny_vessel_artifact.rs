@@ -133,7 +133,11 @@ pub(super) struct artifact {
     pub(super) receive_return: u64,
 }
 
-pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, String> {
+pub(super) fn package_image(
+    root: &Path,
+    build: &Path,
+    serial_peer: bool,
+) -> Result<artifact, String> {
     let output = build.join("ny-vessel");
     fs::create_dir_all(&output).map_err(|e| format!("create Ny vessel directory: {e}"))?;
     let source = root.join("vessels/anomalous-ny-vessel");
@@ -271,11 +275,18 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     )?;
 
     let symbols = listing(root, &elf)?;
+    // Both launch profiles use the same header. Require the matching
+    // entry so a normal peer can never be packaged as a serial client.
+    let peer_symbol = if serial_peer {
+        "anomalous_ny_vessel_serial_peer_entry"
+    } else {
+        "anomalous_ny_vessel_peer_entry"
+    };
     let artifact = artifact {
         object: wrapper,
         image: image_bytes(root, &elf)?,
         entry: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_entry")?,
-        peer_entry: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_peer_entry")?,
+        peer_entry: symbol_u64_from_listing(&symbols, peer_symbol)?,
         failed: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_failed")?,
         console_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_console_return")?,
         input_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_input_return")?,

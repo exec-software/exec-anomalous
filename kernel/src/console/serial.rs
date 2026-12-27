@@ -19,7 +19,10 @@ impl serial_port {
         Self { base: 0x2f8 }
     }
 
-    #[cfg(feature = "native_setup_bridge_test")]
+    #[cfg(any(
+        feature = "native_setup_bridge_test",
+        all(feature = "ny_serial_peer_test", not(test))
+    ))]
     pub(crate) fn receive_raw(&mut self, destination: &mut [u8]) -> Result<(), &'static str> {
         self.receive_frame(destination, false, || {})
     }
@@ -47,7 +50,10 @@ impl serial_port {
         self.receive_frame(destination, false, poll)
     }
 
-    #[cfg(feature = "native_setup_bridge_test")]
+    #[cfg(any(
+        feature = "native_setup_bridge_test",
+        all(feature = "ny_serial_peer_test", not(test))
+    ))]
     fn receive_frame(
         &mut self,
         destination: &mut [u8],

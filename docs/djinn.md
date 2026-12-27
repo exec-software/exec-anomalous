@@ -163,6 +163,16 @@ successful call on the host. The `windows-x64-guest-smoke` target also
 needs Oculus and the pinned Ny vessel SDK. It boots both clients in
 QEMU and checks execution traces against the linked addresses.
 
+Run `./djinn run -- windows-x64-getkey A` to boot the
+[released GetKey application](../tools/windows-x64/README.md#run-getkey).
+Omit the key for an interactive prompt. The driver checks a local
+`ANOMALOUS_GETKEY_EXE` or downloads the pinned archive from LTR Data.
+Use `windows-x64-getkey-inspect` for the PE reader,
+`windows-x64-getkey-smoke` for five guest boots and
+`windows-x64-getkey-wine` for the optional comparison. The guest uses
+the same two SDKs and Oculus as the other Windows proof. GetKey itself
+comes precompiled.
+
 ## Maintain the build commands
 
 The [Matrix entry point](../.execute/djinn/code/src/main.matrix) checks

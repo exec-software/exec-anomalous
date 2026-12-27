@@ -173,6 +173,10 @@ def targets() -> dict[str, str]:
         "check": "Run the full host, freestanding, proof and Oculus checks",
         "clean": "Clean Cargo output and top-level image and capture files in build/",
         "threshold-stream-smoke": "Check sector streaming with the normal boot image",
+        "windows-x64-getkey": "Boot LTR Data GetKey in its own task with one printable ASCII key",
+        "windows-x64-getkey-inspect": "Check the publisher's pinned x64 GetKey executable",
+        "windows-x64-getkey-smoke": "Verify GetKey serial input, console echo and process exits",
+        "windows-x64-getkey-wine": "Compare GetKey on the host with Wine",
         "windows-x64-inspect": "Build and validate the two-import Windows PE32+ fixture",
         "windows-x64-wine-reference": "Check the Windows x64 console client against host Wine",
         "windows-x64-guest-smoke": "Trace the Windows x64 console call in the Ny vessel",
@@ -810,6 +814,11 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name not in targets():
             print(f"Unknown Anomalous target: {name}", file=sys.stderr)
             return 2
+        elif name == "windows-x64-getkey":
+            if len(args) > 1 or (args and not (len(args[0]) == 1 and " " <= args[0] <= "~")):
+                print(f"{name} accepts one optional printable ASCII key", file=sys.stderr)
+                return 2
+            work.command("tools/windows-x64/getkey.sh", "run", *args)
         elif args:
             print(f"{name} takes no arguments", file=sys.stderr)
             return 2
@@ -822,6 +831,8 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name == "threshold-stream-smoke":
             work.xtask("image")
             work.command("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img")
+        elif name.startswith("windows-x64-getkey-"):
+            work.command("tools/windows-x64/getkey.sh", name.removeprefix("windows-x64-getkey-"))
         elif name == "windows-x64-inspect":
             work.command("tools/windows-x64/proof.sh", "inspect")
         elif name == "windows-x64-wine-reference":

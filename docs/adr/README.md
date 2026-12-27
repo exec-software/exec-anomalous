@@ -238,6 +238,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0230 — Use Djinn for Anomalous builds](0230-use-djinn-for-anomalous-builds.md) — Accepted the Matrix command line and Python host adapter while retaining Cargo and the existing boot and artifact checks.
 - [0235 — Version Oculus and Eidolon independently](0235-version-oculus-and-eidolon.md) — Proposed separate releases at the existing component paths.
 - [0243 — Exercise Windows x64 console imports](0243-exercise-windows-x64-console-imports.md) — Accepted a two-import, user-mode console experiment with a Wine reference and two memory sizes.
+- [0255 — Run a released Windows utility as a serial peer](0255-run-a-released-windows-utility-as-a-serial-peer.md) — Accepted one published GetKey x64 executable in a separate task with a serial input, echo and terminal exit.
 
 ### Decision numbers in earlier branches
 

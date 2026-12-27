@@ -538,9 +538,11 @@ runtime behavior and display protocols need separate tests for each platform.
 - **Windows.** Use [Wine](https://gitlab.winehq.org/wine/wine) as a host
   reference. [ADR 0243](../../docs/adr/0243-exercise-windows-x64-console-imports.md)
   qualifies two independently implemented imports in a private Ny vessel.
-  The host validates a pinned PE32+ file and binds the two slots before
-  boot. The guest runs its x64 entry and translates a single synchronous
-  stdout write. Independent process startup and DLL loading remain open.
+  [ADR 0255](../../docs/adr/0255-run-a-released-windows-utility-as-a-serial-peer.md)
+  runs the published GetKey executable in its own supervised task. Five
+  Win32 imports support one byte of input, console echo and terminal
+  exit. A host build binds the imports before boot. General image
+  admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, and the Wine project and its
 contributors, in the relevant design and release notes. Cite the source

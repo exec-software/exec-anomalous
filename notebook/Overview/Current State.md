@@ -8,15 +8,16 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Windows x64 checkpoint — one console write
+## Windows x64 checkpoint — GetKey
 
-The [console experiment](../../tools/windows-x64/README.md) runs a Windows
-x64 entry inside the Ny vessel. The same PE32+ input produces the expected
-23 bytes in Wine and in Anomalous. A second guest client verifies five
-refusals. The [four boots](../Development/2026-12-27%20Windows%20x64%20Console.md)
-check the import calls and resource recovery at 96 and 320 MiB. The host
-binds both imports before boot. An independent Windows process still needs
-a separate loader and service contract.
+The publisher's x64 `getkey.exe` now runs as a separate user task.
+All 95 printable inputs matched Wine for echo and exit status. The
+[qualification log](../Development/2026-12-27%20GetKey%20x64.md)
+records the exact release and checks. [Run it with one key](../../tools/windows-x64/README.md#run-getkey).
+The host binds five imports before boot. GetKey and Ny have separate
+address spaces with the same prepared image layout. Independent PE
+loading remains open. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
+still check the console call and refusal paths.
 
 ## Current Android checkpoint — Bionic reaches its first syscall
 

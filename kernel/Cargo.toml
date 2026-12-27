@@ -23,6 +23,8 @@ control_test = ["smoke_test"]
 rite_test = ["smoke_test"]
 # A Ny vessel on the rite ABI: toolchain-produced code, not assembled here.
 ny_vessel_test = ["smoke_test"]
+# Give the parked vessel's independent peer one serial input delivery.
+ny_serial_peer_test = ["ny_vessel_test"]
 memory_test = ["smoke_test"]
 interrupt_test = ["smoke_test"]
 scheduler_test = ["smoke_test"]

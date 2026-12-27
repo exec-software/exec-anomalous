@@ -92,10 +92,9 @@ enum vessel_mode {
     speaking,
     failing,
     /// The second task, entered at the image's own peer door while the vessel
-    /// is parked at its yield. The same image, its own address space and its
-    /// own mailbox: a second task proves its point by running at all, not by
-    /// running something the vessel does not already contain.
-    peering,
+    /// is parked at its yield. A serial peer receives one printable byte
+    /// through a session input rite in its own address space and mailbox.
+    peering(Option<u8>),
     /// Same guest code and initial grant. The supervisor changes either
     /// attendance at launch or the send right after the port is live.
     linking,
@@ -122,6 +121,11 @@ const speaking_phases: [gate_phase; 6] = [
 ];
 const failing_phases: [gate_phase; 2] = [gate_phase::failure_console_write, gate_phase::task_exit];
 const peering_phases: [gate_phase; 2] = [gate_phase::peer_console_write, gate_phase::task_exit];
+const serial_peer_phases: [gate_phase; 3] = [
+    gate_phase::input_read,
+    gate_phase::peer_console_write,
+    gate_phase::task_exit,
+];
 const linking_phases: [gate_phase; 6] = [
     gate_phase::port_declare_refused,
     gate_phase::port_declare,
@@ -151,7 +155,7 @@ impl vessel_mode {
             // The peer never reaches Ny, so the cell it reads is immaterial;
             // it is still written, because a task space this fixture prepares
             // and does not initialize is one it cannot reason about.
-            Self::peering => 0,
+            Self::peering(_) => 0,
             Self::linking | Self::unattended | Self::revoked => 2,
             Self::drawing => 3,
         }
@@ -161,7 +165,7 @@ impl vessel_mode {
         match self {
             Self::speaking => "speaking",
             Self::failing => "failing",
-            Self::peering => "peering",
+            Self::peering(_) => "peering",
             Self::linking => "linking",
             Self::unattended => "unattended",
             Self::revoked => "revoked",
@@ -173,7 +177,8 @@ impl vessel_mode {
         match self {
             Self::speaking => &speaking_phases,
             Self::failing => &failing_phases,
-            Self::peering => &peering_phases,
+            Self::peering(None) => &peering_phases,
+            Self::peering(Some(_)) => &serial_peer_phases,
             Self::linking => &linking_phases,
             Self::unattended | Self::revoked => &denied_send_phases,
             Self::drawing => &drawing_phases,
@@ -183,7 +188,7 @@ impl vessel_mode {
     /// Where this run is entered. The peer is the same image at a different
     /// door; everything else starts at the entry.
     const fn entry_is_peer_door(self) -> bool {
-        matches!(self, Self::peering)
+        matches!(self, Self::peering(_))
     }
 
     const fn grant(self) -> u64 {
@@ -193,7 +198,8 @@ impl vessel_mode {
                     | rite_rights::session_input_read
                     | rite_rights::task_yield
             }
-            Self::failing | Self::peering => rite_rights::console_write,
+            Self::failing | Self::peering(None) => rite_rights::console_write,
+            Self::peering(Some(_)) => rite_rights::console_write | rite_rights::session_input_read,
             Self::drawing => rite_rights::display_update,
             Self::linking | Self::unattended | Self::revoked => {
                 rite_rights::port_declare
@@ -231,14 +237,14 @@ impl vessel_mode {
         self.phases().len()
     }
 
-    /// What the vessel exits with. The working run returns its own value from
-    /// Ny; the failing run never returns at all, and the status is the one the
-    /// binding chose when the runtime's failure hook reached it.
-    const fn exit_code(self) -> i32 {
-        match self {
+    /// The serial peer chooses its own byte-sized status. Its caller
+    /// checks the reported value against the program's behavior.
+    fn accepts_exit(self, code: i32) -> bool {
+        code == match self {
             Self::speaking => expected_exit_code,
             Self::failing => expected_failure_exit_code,
-            Self::peering => expected_peer_exit_code,
+            Self::peering(None) => expected_peer_exit_code,
+            Self::peering(Some(_)) => return u8::try_from(code).is_ok(),
             Self::linking => expected_linking_exit_code,
             Self::unattended | Self::revoked => 22,
             Self::drawing => expected_drawing_exit_code,
@@ -462,12 +468,16 @@ impl gate_phase {
     /// The bytes this phase must carry. None for the read and the exit, whose
     /// payloads are not console text, and none for the failure write, whose
     /// text belongs to the runtime and is checked by shape instead.
-    const fn text(self) -> Option<&'static [u8]> {
+    fn text(self, mode: &vessel_mode) -> Option<&[u8]> {
         match self {
             Self::first_console_write => Some(expected_first_text),
             Self::second_console_write => Some(expected_second_text),
             Self::third_console_write => Some(expected_third_text),
-            Self::peer_console_write => Some(expected_peer_text),
+            Self::peer_console_write => match mode {
+                vessel_mode::peering(Some(byte)) => Some(core::slice::from_ref(byte)),
+                vessel_mode::peering(None) => Some(expected_peer_text),
+                _ => None,
+            },
             Self::failure_console_write
             | Self::input_read
             | Self::processor_yield
@@ -529,6 +539,8 @@ struct vessel_observation {
     depth: usize,
     purpose: u32,
     bytes: u32,
+    /// Captured from the committed body before private storage is wiped.
+    output_byte: Option<u8>,
 }
 
 impl vessel_observation {
@@ -541,6 +553,7 @@ impl vessel_observation {
             depth: 0,
             purpose: 0,
             bytes: 0,
+            output_byte: None,
         }
     }
 }
@@ -747,9 +760,13 @@ pub(super) fn run(mut screen: screen_console) -> ! {
 
     let mut serial = serial_port::com1();
     serial.initialize();
+    let extra = u32::from(cfg!(feature = "ny_serial_peer_test"));
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":6,"peer_tasks":1,"calls":26,"commits":20,"denials":6,"revocations":1,"link_deliveries":1,"console_writes":5,"deliveries":1,"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true}}"#
+        r#"{{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":6,"peer_tasks":1,"calls":{},"commits":{},"denials":6,"revocations":1,"link_deliveries":1,"console_writes":5,"deliveries":{},"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true}}"#,
+        26 + extra,
+        20 + extra,
+        1 + extra
     );
     super::qemu_exit_success();
     super::halt_forever()
@@ -833,7 +850,26 @@ fn run_once(
     // before the vessel is entered, because the dispatch that hands over does
     // not hold the allocator and must find the second task already standing.
     let mut peer = if mode == vessel_mode::speaking {
-        Some(prepare_peer(allocator, kernel_cr3, header, screen_slot)?)
+        // COM1 was initialized before the ready record. Wait here, with
+        // a finite budget and before entering either task's gate.
+        #[cfg(feature = "ny_serial_peer_test")]
+        let input = {
+            let mut byte = [0];
+            serial.receive_raw(&mut byte)?;
+            if !(b' '..=b'~').contains(&byte[0]) {
+                return Err("ny_vessel_peer_input_not_printable");
+            }
+            Some(byte[0])
+        };
+        #[cfg(not(feature = "ny_serial_peer_test"))]
+        let input = None;
+        Some(prepare_peer(
+            allocator,
+            kernel_cr3,
+            header,
+            screen_slot,
+            input,
+        )?)
     } else {
         None
     };
@@ -1083,7 +1119,10 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                     r#"{{"schema":1,"event":"kernel.ny_vessel.console.committed","level":"info","sequence":{},"status":"{}","bytes":{},"composed_by":"{}","issued_by":"ny","from_region":{},"carries_delivery":{}}}"#,
                     observation.sequence,
                     status,
-                    phase.text().ok_or("ny_vessel_phase_has_no_text")?.len(),
+                    phase
+                        .text(&context.mode)
+                        .ok_or("ny_vessel_phase_has_no_text")?
+                        .len(),
                     composed_by,
                     phase.composed_in_region(),
                     phase.carries_delivery()
@@ -1093,6 +1132,8 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
             // this fixture had the line ready, so no wait was installed. A
             // transcript that claimed otherwise would be claiming a blocking
             // path nothing here exercises.
+            // The peer reports the input and its matching commit together.
+            gate_phase::input_read if context.mode.entry_is_peer_door() => {}
             gate_phase::input_read => {
                 let _ = writeln!(
                     serial,
@@ -1107,6 +1148,21 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
             // task never entered Ny at all, which is what makes it a second
             // task rather than a second vessel.
             gate_phase::peer_console_write => {
+                if let vessel_mode::peering(Some(input)) = context.mode {
+                    let output = observation.output_byte.ok_or("ny_vessel_missing_echo")?;
+                    let _ = writeln!(
+                        serial,
+                        r#"{{"schema":1,"event":"kernel.ny_vessel.peer.committed","level":"info","sequence":{},"status":"{}","bytes":{},"composed_by":"image","issued_by":"binding","from_region":false,"entered_ny":false,"input_byte":{},"output_byte":{},"grant":{},"delivery_sequence":{}}}"#,
+                        observation.sequence,
+                        status,
+                        context.console_copy_length,
+                        input,
+                        output,
+                        observation.grant,
+                        delivery_sequence
+                    );
+                    continue;
+                }
                 let _ = writeln!(
                     serial,
                     r#"{{"schema":1,"event":"kernel.ny_vessel.peer.committed","level":"info","sequence":{},"status":"{}","bytes":{},"composed_by":"image","issued_by":"binding","from_region":false,"entered_ny":false}}"#,
@@ -1200,7 +1256,7 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                     status,
                     context.mode.label(),
                     context.exit_code.ok_or("ny_vessel_exit_code_missing")?,
-                    !matches!(context.mode, vessel_mode::peering | vessel_mode::failing)
+                    !matches!(context.mode, vessel_mode::peering(_) | vessel_mode::failing)
                 );
             }
             gate_phase::idle => return Err("ny_vessel_idle_observation"),
@@ -1694,7 +1750,7 @@ fn run_peer_while_parked(context: &mut vessel_context) -> Result<(), &'static st
     if context.peer_ran
         || handoff.privilege_stack_top == 0
         || handoff.privilege_stack_top & 0x0f != 0
-        || handoff.context.mode != vessel_mode::peering
+        || !handoff.context.mode.entry_is_peer_door()
     {
         return Err("ny_vessel_peer_handoff_invalid");
     }
@@ -1780,7 +1836,9 @@ fn prepare_peer(
     kernel_cr3: u64,
     header: &vessel_header,
     screen: *mut screen_console,
+    input: Option<u8>,
 ) -> Result<peer_handoff, &'static str> {
+    let mode = vessel_mode::peering(input);
     let mut circles = circle_table::new();
     let mut tasks = task_table::new();
     let circle = circles
@@ -1789,13 +1847,11 @@ fn prepare_peer(
     let space = prepare_task_space(allocator, kernel_cr3, header)?;
     // SAFETY: The extent's lease is exclusively held and not yet active, and
     // the header's cell was bounded inside its first page.
-    unsafe { write_mode_cell(&space, header, vessel_mode::peering)? };
+    unsafe { write_mode_cell(&space, header, mode)? };
     attach_task_space(&mut circles, circle)?;
     let task = create_task(&mut circles, &mut tasks, circle, space.payload_length)?;
-    // The peer writes and exits. Its grant is those two rights and no others,
-    // so a peer that tried to read input or yield would be refused by its own
-    // channel rather than by a check further in.
-    let channel = rite_channel::try_new(task, vessel_mode::peering.grant())
+    // Only the serial profile adds the read right. Neither peer can yield.
+    let channel = rite_channel::try_new(task, mode.grant())
         .map_err(|_| "ny_vessel_peer_channel_create_failed")?;
     let privilege_stack = allocate_pages(
         allocator,
@@ -1820,10 +1876,7 @@ fn prepare_peer(
             .map_err(|_| "ny_vessel_peer_root_missing")?,
         screen,
         current_task: None,
-        phase: *vessel_mode::peering
-            .phases()
-            .first()
-            .ok_or("ny_vessel_run_has_no_phases")?,
+        phase: *mode.phases().first().ok_or("ny_vessel_run_has_no_phases")?,
         header: *header,
         mailbox_alias: space.mailbox_alias(),
         active_root: 0,
@@ -1832,7 +1885,7 @@ fn prepare_peer(
         console_copy: [0; console_capacity],
         fill_pixels_matched: false,
         console_copy_length: 0,
-        mode: vessel_mode::peering,
+        mode,
         observations: [vessel_observation::empty(); max_call_count],
         observation_count: 0,
         deliveries_published: 0,
@@ -1938,10 +1991,13 @@ fn check_run_evidence(
                 0,
                 0,
             ),
-            // The peer quotes one constant and exits. It allocates nothing,
-            // reads nothing and yields nothing, which is why its run is two
-            // rites and not eight.
-            vessel_mode::peering => (
+            vessel_mode::peering(Some(_)) => (
+                session_input_request_size + 1 + mem::size_of::<u64>(),
+                1,
+                1,
+                0,
+            ),
+            vessel_mode::peering(None) => (
                 expected_peer_text.len() + mem::size_of::<u64>(),
                 expected_peer_text.len(),
                 0,
@@ -1975,7 +2031,9 @@ fn check_run_evidence(
         || context.console_bytes_committed != expected_console_bytes
         || context.deliveries_published != expected_deliveries
         || context.address_space_round_trips != expected_round_trips
-        || context.exit_code != Some(mode.exit_code())
+        || !context
+            .exit_code
+            .is_some_and(|code| mode.accepts_exit(code))
         || context.terminal_reply_copied
         || !scratch_is_zero(&context.scratch)
     {
@@ -1996,9 +2054,12 @@ fn check_run_evidence(
                 return Err("ny_vessel_last_message_invalid");
             }
         }
-        vessel_mode::peering => {
-            if context.console_copy_length != expected_peer_text.len()
-                || context.console_copy[..context.console_copy_length] != *expected_peer_text
+        vessel_mode::peering(_) => {
+            let expected = gate_phase::peer_console_write
+                .text(&mode)
+                .ok_or("ny_vessel_missing_peer_text")?;
+            if context.console_copy_length != expected.len()
+                || context.console_copy[..context.console_copy_length] != *expected
             {
                 return Err("ny_vessel_peer_message_invalid");
             }
@@ -2091,7 +2152,7 @@ fn check_run_evidence(
         }
         // The peer never allocates, so its region must still be untouched.
         // A peer that had somehow reached Ny would show up here.
-        vessel_mode::peering => {
+        vessel_mode::peering(_) => {
             if !region_is_untouched(arena_alias) {
                 return Err("ny_vessel_peer_region_not_untouched");
             }
@@ -2466,7 +2527,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
     // SAFETY: The active task space retains exclusive ownership of its live,
     // identity-mapped mailbox alias through this gate dispatch.
     let call = unsafe { read_call(context.mailbox_alias) }?;
-    validate_vessel_call(phase, &call)?;
+    validate_vessel_call(mode, phase, &call)?;
 
     let before_copies = context.body_copy_count;
     let mut observation = vessel_observation::empty();
@@ -2628,6 +2689,9 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
     observation.sequence = reply.sequence;
     observation.status = reply.status;
     observation.bytes = reply.payload_size;
+    if phase == gate_phase::peer_console_write && matches!(mode, vessel_mode::peering(Some(_))) {
+        observation.output_byte = Some(context.console_copy[0]);
+    }
     context.observations[index] = observation;
     context.observation_count += 1;
 
@@ -2794,7 +2858,7 @@ fn complete_admitted(
             {
                 return Err("ny_vessel_console_body_invalid");
             }
-            match phase.text() {
+            match phase.text(&mode) {
                 Some(expected) => {
                     if text.as_bytes() != expected {
                         return Err("ny_vessel_console_body_invalid");
@@ -2863,10 +2927,15 @@ fn complete_admitted(
             if !clear_and_verify_bytes(scratch) {
                 return Err("ny_vessel_input_scratch_clear_failed");
             }
+            let input = match &mode {
+                vessel_mode::peering(Some(byte)) => core::slice::from_ref(byte),
+                vessel_mode::speaking => expected_delivered_text,
+                _ => return Err("ny_vessel_input_mode_invalid"),
+            };
             let delivery = rite_session_input_delivery_v1::try_insert_text(
                 rite_session_input_origin::human_text,
                 delivery_sequence,
-                expected_delivered_text,
+                input,
             )
             .ok_or("ny_vessel_input_delivery_invalid")?;
             let reply = admission
@@ -2948,7 +3017,7 @@ fn complete_admitted(
             // through the vessel's private cell because no register survives a
             // submission. On the failing run Ny never returns, and the code is
             // the one the binding chose when the failure hook reached it.
-            if !payload.has_supported_body() || payload.code != mode.exit_code() {
+            if !payload.has_supported_body() || !mode.accepts_exit(payload.code) {
                 return Err("ny_vessel_exit_body_invalid");
             }
             let reply = admission
@@ -2967,7 +3036,11 @@ fn complete_admitted(
     }
 }
 
-fn validate_vessel_call(phase: gate_phase, call: &rite_call) -> Result<(), &'static str> {
+fn validate_vessel_call(
+    mode: vessel_mode,
+    phase: gate_phase,
+    call: &rite_call,
+) -> Result<(), &'static str> {
     let trace = phase.trace_word().ok_or("ny_vessel_trace_missing")?;
     let mut expected = [0u8; 16];
     expected[..8].copy_from_slice(&trace.to_le_bytes());
@@ -3004,9 +3077,12 @@ fn validate_vessel_call(phase: gate_phase, call: &rite_call) -> Result<(), &'sta
         gate_phase::first_console_write
         | gate_phase::second_console_write
         | gate_phase::third_console_write
-        | gate_phase::peer_console_write => {
-            Some(phase.text().ok_or("ny_vessel_phase_has_no_text")?.len() as u32)
-        }
+        | gate_phase::peer_console_write => Some(
+            phase
+                .text(&mode)
+                .ok_or("ny_vessel_phase_has_no_text")?
+                .len() as u32,
+        ),
         gate_phase::failure_console_write => None,
         gate_phase::display_fill => {
             Some((mem::size_of::<rite_display_patch_v1>() + fill_body_bytes) as u32)

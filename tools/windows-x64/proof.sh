@@ -16,7 +16,7 @@ cd "$run"
 {
     clang-18 --version
     lld-link-18 --version
-    sha256sum "$src"/{client.c,kernel32.def,bridge.S,inspect.ny,proof.sh} "$sdk"/{nilcompiler,nilinterpreter}
+    sha256sum "$src"/{client.c,kernel32.def,bridge.S,inspect.ny,proof.sh,vessel.sh} "$sdk"/{nilcompiler,nilinterpreter}
 } >toolchain.txt
 "$sdk/nilcompiler" --quiet --no-bundle -I "$sdk/nilstd" -o inspect.nil "$src/inspect.ny"
 inspect=("$sdk/nilinterpreter" --no-ai --strict-bounds --memory-mode=safe "$run/inspect.nil" --)
@@ -70,36 +70,8 @@ fi
 build_client refusals 62cca687eadff9f434c219f6ca14e07f730fd925072c02f992e4fbe6af58ab78 '512 504 0 400 408' -Dwindows_refusals
 if [[ $mode == inspect ]]; then exit 0; fi
 
-# Isolate both proof images from the ordinary Ny build and its evidence.
-source_root=$run/source
-mkdir -p "$source_root/tools" "$source_root/oculus/src/oculus/lattice"
-trap 'rm -rf -- "$source_root"' EXIT
-cd "$root"
-qemu-system-x86_64 --version >>"$run/toolchain.txt"
-sha256sum runtime/manifest.json >>"$run/toolchain.txt"
-cp -a .cargo Cargo.toml Cargo.lock rust-toolchain.toml VERSION boot crates kernel assets targets vessels "$source_root/"
-cp -a tools/xtask tools/desktop-preferences-probe "$source_root/tools/"
-cp oculus/src/oculus/lattice/stage-edges.mat "$source_root/oculus/src/oculus/lattice/"
-ln -s "$(realpath -e runtime)" "$source_root/runtime"
-export CARGO_TARGET_DIR="$source_root/target"
-xtask=(cargo run --locked --package xtask --)
-
-symbol_address() {
-    awk -v name="$1" '$3 == name { print $1; found++ } END { exit found != 1 }' symbols.txt
-}
-
-# The ordinary Ny transcript would also pass without the bridge. Check
-# execution at the linked PE entry, both imports and the native return.
-require_visits() {
-    local address actual
-    address=$(symbol_address "$1")
-    actual=$(grep -cF "/$address/" "$trace" || true)
-    if [[ $actual != "$2" ]]; then
-        echo "Expected $2 visits to $1, observed $actual" >&2
-        exit 1
-    fi
-    printf '%s %s %s %s\n' "$memory" "$1" "$address" "$actual" | tee -a visits.txt
-}
+source "$src/vessel.sh"
+prepare_vessel
 
 guest_proof() (
     local profile=$1 attempts=$2
@@ -118,11 +90,7 @@ guest_proof() (
     cd "$source_root"
     sha256sum -c "$evidence/client.sha256"
     "${xtask[@]}" ny-vessel-image
-    cp build/ny-vessel/{vessel.elf,vessel_rx.bin} build/ny-vessel-test.img "$evidence/"
-    cd "$evidence"
-    nm -n vessel.elf >symbols.txt
-    objdump -d vessel.elf >vessel.disassembly
-    sha256sum vessel.elf vessel_rx.bin ny-vessel-test.img >verified.sha256
+    retain_vessel "$evidence"
 
     # Compare all bytes on both sides of the IAT. Resolve the expected
     # pointers independently from the linked symbols on this x86-64 host.

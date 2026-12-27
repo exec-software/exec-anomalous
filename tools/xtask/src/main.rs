@@ -3161,11 +3161,18 @@ fn run() -> Result<(), String> {
         Some("ny-vessel-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
-            ny_vessel_artifact::package_image(&root, &root.join("build")).map(|_| ())
+            ny_vessel_artifact::package_image(&root, &root.join("build"), false).map(|_| ())
         }
         Some("ny-vessel-image") => {
             reject_extra_arguments(arguments)?;
             ny_vessel_smoke::build().map(|_| ())
+        }
+        Some("ny-serial-peer-image") => {
+            reject_extra_arguments(arguments)?;
+            let image =
+                build_image_with_context(&[ny_vessel_smoke::feature, "ny_serial_peer_test"], None)?;
+            println!("Ny serial peer image inspected: {}", image.path.display());
+            Ok(())
         }
         Some("ny-vessel-smoke") => {
             reject_extra_arguments(arguments)?;
@@ -3179,6 +3186,30 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             ny_vessel_smoke::verify_transcript(&transcript)
+        }
+        Some("verify-ny-serial-peer-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-ny-serial-peer-transcript requires PATH INPUT_BYTE EXPECTED_EXIT")?;
+            let decimal_byte = |value: OsString| {
+                value
+                    .to_str()
+                    .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+                    .and_then(|s| s.parse::<u8>().ok())
+            };
+            let input = arguments
+                .next()
+                .and_then(decimal_byte)
+                .filter(|byte| (32..=126).contains(byte))
+                .ok_or("INPUT_BYTE must be a decimal value from 32 to 126")?;
+            let exit = arguments
+                .next()
+                .and_then(decimal_byte)
+                .ok_or("EXPECTED_EXIT must be a decimal value from 0 to 255")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            ny_vessel_smoke::verify_serial_peer_transcript(&transcript, input, exit)
         }
         Some("ny-object-image") => {
             reject_extra_arguments(arguments)?;
@@ -4121,7 +4152,11 @@ fn build_image_with_layout(
         None
     };
     let ny_vessel_payload = if ny_vessel_smoke::selected(kernel_features) {
-        Some(ny_vessel_artifact::package_image(&root, &build)?)
+        Some(ny_vessel_artifact::package_image(
+            &root,
+            &build,
+            kernel_features.contains(&"ny_serial_peer_test"),
+        )?)
     } else {
         None
     };

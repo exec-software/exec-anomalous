@@ -25,3 +25,16 @@ compiler and linker. The [Wine project and its contributors](https://www.winehq.
 provide the optional host comparison. The guest uses Anomalous's own
 binding. No Windows DLL, Wine implementation or third-party source is
 included in this experiment.
+
+The [GetKey test](tools/windows-x64/README.md#run-getkey) uses the
+[GetKey x64 utility by Olof Lagerkvist, LTR Data](https://www.ltr-data.se/opencode.html/#CmdUtils).
+The opt-in driver obtains the [2016-02-21 distribution](https://static.ltr-data.se/files/win64/getkey64.zip)
+from its publisher or reads the operator's own copy. The executable and
+generated images containing its code stay local. They are outside the
+repository's MIT license. Consult the publisher's terms before redistribution.
+
+The guest implements a narrow subset of Microsoft's
+[SetConsoleMode](https://learn.microsoft.com/en-us/windows/console/setconsolemode),
+[ReadFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-readfile)
+and [ExitProcess](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-exitprocess)
+interfaces in addition to the two console imports above.

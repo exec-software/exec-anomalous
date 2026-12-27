@@ -42,6 +42,10 @@ class target_tests(unittest.TestCase):
         special = {
             "archon-check",
             "archon-smoke",
+            "windows-x64-getkey",
+            "windows-x64-getkey-inspect",
+            "windows-x64-getkey-wine",
+            "windows-x64-getkey-smoke",
             "windows-x64-inspect",
             "windows-x64-wine-reference",
             "windows-x64-guest-smoke",
@@ -194,6 +198,23 @@ class target_tests(unittest.TestCase):
                 self.process.assert_not_called()
                 self.assertEqual(self.invoke(target), 0)
                 self.assertEqual(self.commands(), [("tools/windows-x64/proof.sh", mode)])
+
+    def test_getkey_accepts_one_printable_input_and_no_executable_argument(self):
+        for args in ((), ("A",), (" ",), ("~",)):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke("windows-x64-getkey", *args), 0)
+            self.assertEqual(self.commands(), [("tools/windows-x64/getkey.sh", "run", *args)])
+        for args in (("other.exe",), ("",), ("ø",), ("\n",), ("A", "B")):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke("windows-x64-getkey", *args), 2)
+            self.process.assert_not_called()
+        for mode in ("inspect", "wine", "smoke"):
+            self.process.reset_mock()
+            name = f"windows-x64-getkey-{mode}"
+            self.assertEqual(self.invoke(name, "A"), 2)
+            self.process.assert_not_called()
+            self.assertEqual(self.invoke(name), 0)
+            self.assertEqual(self.commands(), [("tools/windows-x64/getkey.sh", mode)])
 
     def test_guest_launch_modes_and_stream_validation(self):
         for mode in ("desktop", "workspace"):
