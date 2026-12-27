@@ -1279,6 +1279,19 @@ pub fn screen_chord(s: Uniscreen, key: i64, mods: i64)
         let id = bound_action(s, key, mods)
         if id == "drawer" or (id == "shapes" and (s.panel == "activity" or s.panel == "shapes"))
             or (s.panel == "arrangements" and (id == "new" or id == "rename")) then activate(s, id) end if
+    else if shifted and key >= 1001 and key <= 1004 then
+        # Shift+Arrow follows Lambda's keyboard sizing step. An open stage,
+        # a cable view or an active pointer capture owns its own geometry.
+        if book.lens.visible or on_stage(book.stage) or book.desk.drag != 0
+            or book.desk.selected == none_index then return end if
+        let mut dx: i32 = 0
+        let mut dy: i32 = 0
+        if key == 1001 then dx = -10
+        else if key == 1002 then dx = 10
+        else if key == 1003 then dy = -10
+        else dy = 10 end if
+        let (next, names) = desktop_input(book.desk, book.names, desk_resize, dx, dy)
+        edited(book, next, names)
     else if key == 13 and not book.lens.visible and card_count(book.desk.page) == 0 then
         let (next, names) = place_sample(book.desk, book.names)
         edited(book, next, names)
