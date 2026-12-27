@@ -6,6 +6,7 @@ import nil.std.core
 import nil.std.io
 import anomalous.desk
 import anomalous.settings
+import vessels.cleanup_host
 import oculus.lambda.uniscreen
 import oculus.lambda.layout_record
 
@@ -138,7 +139,35 @@ pub fn save_profile(profile: Profile) -> text
     return profile.failure
 end fn
 
+# The desktop model can request one action. Only the locked Linux host
+# performs I/O. Consume it in the input turn, before another input or tick.
+pub fn profile_cleanup_dispatch(profile: Profile)
+    let s = profile.screen
+    let action = s.cleanup_intent
+    s.cleanup_intent = ""
+    if action == "" or profile.closed or profile.failure != "" or not s.cleanup.available then return end if
+    if action == "cancel" or s.panel != "settings" or s.tools.category != "storage" then
+        cleanup_action(s.cleanup, "cancel")
+    else
+        cleanup_action(s.cleanup, action)
+    end if
+end fn
+
+# The hosted desktop supplies wall time on its existing one-second wake.
+# Keep a manual review and its optional scope stable until the person leaves.
+pub fn profile_cleanup_tick(profile: Profile, now_ms: i64)
+    let panel = profile.screen.cleanup
+    if profile.closed or profile.failure != "" or not panel.available or panel.cadence == 0
+        or panel.ready or panel.include_trash then return end if
+    cleanup_tick(panel, now_ms)
+end fn
+
 pub fn close_profile(profile: Profile) -> text
+    profile.screen.cleanup_intent = ""
+    if profile.screen.cleanup.available then
+        cleanup_action(profile.screen.cleanup, "cancel")
+        profile.screen.cleanup.available = false
+    end if
     close_settings(profile.session)
     profile.closed = true
     if close_settings_store(profile.session.owner).is_error() then return "Profile lock release failed" end if
@@ -191,6 +220,10 @@ pub fn open_profile(directory: text) -> ProfileOpen
     if issue != "" then
         let release = close_profile(p)
         if release != "" then return ProfileOpen { profile: p, issue: release } end if
+    else
+        # Decoding the layout can replace p.screen. Attach only the final
+        # screen, after opening and validating the profile under its lock.
+        cleanup_attach(p.screen.cleanup, directory, p.session.owner.lock_id)
     end if
     return ProfileOpen { profile: p, issue: issue }
 end fn

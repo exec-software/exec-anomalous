@@ -17,11 +17,11 @@ See [dependencies](#dependencies) for the SDK and Linux display requirements.
 | `./djinn run -- oculus-all-smoke` | Runs all 16 standalone Matrix suites. |
 | `./djinn run -- oculus-lambda-smoke` | Compiles the real exec-lambda controller and scene builder with Oculus, then compares interpreter and native results. |
 | `./djinn run -- oculus-desks-smoke` | Compares desk, Reactor, drawer and inlay behavior in the VM and native executable. |
-| `./djinn run -- oculus-commands-smoke` | Exercises Settings, command search, shortcut capture, conflicts and focus in the VM and native executable. |
+| `./djinn run -- oculus-commands-smoke` | Exercises Settings, Storage availability, command search, shortcut capture, conflicts and focus in the VM and native executable. |
 | `./djinn run -- oculus-lambda-stage-smoke` | Checks vertical and horizontal splits and Home after edits and removals. |
 | `./djinn run -- oculus-history-smoke` | Checks snapping, replay authorization, revision limits and undo branching. |
 | `./djinn run -- oculus-layout-smoke` | Compares VM and native layout round trips, migration from versions 1–3 and rejection of malformed records. |
-| `./djinn run -- oculus-profile-smoke` | Reopens private profiles in separate safe VM processes and checks shortcut changes, reset, fresh permissions, locking and corruption handling. |
+| `./djinn run -- oculus-profile-smoke` | Reopens private profiles in separate safe VM processes and checks storage cleanup, schedules, shortcut changes, reset, fresh permissions, locking and corruption handling. |
 | `./djinn run -- oculus-uniscreen` | Opens the Ny desktop preview in a single resizable Linux display. |
 | `./djinn run -- oculus-uniscreen-smoke` | Presents one Uniscreen frame through the nested display provider and exits. |
 | `./djinn run -- oculus-canvas` | Opens the full canvas with its controls using the optional Linux provider. |
@@ -115,11 +115,35 @@ commands. Escape from that search returns to the category you were browsing.
 | Shortcuts | Search by action or assigned key and change the binding. |
 | Display | Read the hosted window size and refresh rate. **Output 1** names the provider's first output. An unknown rate is shown as **Unknown**. |
 | Access | Review Monitor access or open Activity. Reading the current status grants no access. |
+| Storage | Preview and delete retired files, include your discarded items once or set a system cleanup schedule. |
 
 Display is read-only. Resizing the Linux window changes the reported
 surface size. The [display plan](../notebook/Development/2026-12-26%20Display%20Path.md)
 separates physical output discovery, reversible mode changes on test
 hardware and GPU acceleration. Native AMD display control remains open.
+
+### Review storage and set a schedule
+
+Use **Settings → Storage** or search for **Storage cleanup**. The Linux
+preview works only with the saved profile’s managed store. A new store is
+empty until a producer hands over retired data. The amounts show payload
+bytes, which can differ from physical disk space reclaimed. Cleanup cannot
+scan your home directory, empty the Linux desktop trash or remove an
+application’s settings. In an ephemeral session you can see the controls
+but cannot run cleanup.
+
+1. Choose **Preview cleanup** (**P**) to review retired system cache and
+   temporary files. To include discarded items from this profile, turn on
+   **Include my trash once** (**T**) before previewing.
+2. Check the amount shown. **Delete reviewed** (**Shift+Delete**) acts on
+   that review only. Changing the selection requires a new preview.
+   Press **Escape** or leave Storage to abandon the review and clear the
+   trash selection.
+3. To automate system cleanup, choose **System schedule** (**S**) to cycle
+   through **Off**, **Daily** and **Weekly**. New profiles start with it off.
+   The schedule is saved separately from desk layouts. The hosted desktop
+   checks for due work while it is running and active. An open review defers
+   that check. Scheduled runs always exclude trash.
 
 ### Change a shortcut
 
@@ -250,6 +274,10 @@ directory selected by `NY_RUNTIME_DIR`. See the [shared SDK selection guide](../
 SDKs, clear the Oculus build directory with `./djinn run -- oculus-clean`
 before running the suites again.
 
+For hosted desk tests and the Uniscreen, initialize the
+[cleanup package](https://github.com/exec-software/exec-anomalous-vessels-cleanup)
+with `git submodule update --init vessels/cleanup` from the repository root.
+
 The controller tests, desk tests and web targets use a separate LLVM-enabled
 Linux host SDK with record arrays. The web client also uses `nil.std.ui` and `webview.v1.mount`. Set
 `NIL_SDK` to the absolute directory containing
@@ -316,6 +344,7 @@ Use sibling checkouts by default. The overrides below accept absolute paths.
 | Override | Expected source |
 | --- | --- |
 | `LAMBDA_DIR` | exec-lambda with the Ny desktop, Linux registration, monitor and wiring modules |
+| `CLEANUP_DIR` | Alternate checkout of exec-anomalous-vessels-cleanup. Defaults to the pinned `vessels/cleanup` package. |
 | `LAMBDA_LINUX_DIR` | Trusted installation containing Lambda's package verifier, approvals, supervisor and packages. Defaults to `$LAMBDA_DIR/build/linux`. |
 | `DIMENSION_DIR` | exec-anomalous-dimension with `anomalous.application`, `anomalous.html`, `anomalous.desk` and `anomalous.settings` |
 | `NIL_ROOT` and `DISPLAY_ROOT` | Source trees for the display runtime and provider. Only the Uniscreen targets use these. |

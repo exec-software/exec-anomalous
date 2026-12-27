@@ -172,6 +172,8 @@ pub(super) fn ready_numbers() -> Vec<(&'static str, u64)> {
         ("data_frames", 48),
         ("table_frames", 18),
         ("leases", 12),
+        ("protected_inputs", 1),
+        ("pinned_document_versions", 1),
     ]
 }
 fn passed_numbers() -> Vec<(&'static str, u64)> {

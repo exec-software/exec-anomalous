@@ -270,6 +270,7 @@ fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: Mon
         let moving = rate > 0 and (ms < painted or ms >= painted + rate)
         let revealing = tip_draw >= 0 and ms >= tip_draw
         if not suspended and pending == 0 and (dirty or drawing or second != previous or due or moving or revealing) then
+            if second != previous then profile_cleanup_tick(profile, ms) end if
             poll_monitor(link, wanted(screen), ms)
             screen.feed = link.feed
             sync_readings(screen, ms)
@@ -361,6 +362,7 @@ fn run_screen(session: i64, output: i64, once: bool, profile: Profile, link: Mon
                 screen_chord(screen, event.key, event.mods)
                 dirty = true
             end if
+            profile_cleanup_dispatch(profile)
             if event.kind == ND_KEY_PRESSED or event.pointer == desk_release or event.pointer == desk_press then
                 # Release immediately on revocation or removal of the last
                 # source, even if the next display frame is delayed.

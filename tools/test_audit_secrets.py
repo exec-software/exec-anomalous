@@ -132,6 +132,7 @@ class AuditTests(unittest.TestCase):
         pins = {
             "grimoire/effigy": "e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43",
             "grimoire/matrix": "6fccf42111aaf8a383719dbd8067e9e752416311",
+            "vessels/cleanup": "8b76691b674fe85e5e00ecb1323532e3209e41b4",
         }
         for name, revision in pins.items():
             (self.repository / name).mkdir(parents=True)
@@ -162,7 +163,7 @@ class AuditTests(unittest.TestCase):
 
         status, output, scans = self.main(scan)
         self.assertEqual(status, 0)
-        self.assertEqual(json.loads(output)["gitlink_pins"], 2)
+        self.assertEqual(json.loads(output)["gitlink_pins"], len(pins))
         self.assertEqual([call.args[1] for call in scans.call_args_list], ["dir", "git", "staged"])
 
     def test_untracked_name_resembling_an_index_record_is_scanned_verbatim(self):

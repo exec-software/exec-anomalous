@@ -6,6 +6,7 @@ import nil.std.core
 import nil.std.text
 import nil.std.collections
 import anomalous.desk
+import vessels.cleanup_host
 import lambda.lattice.document
 import lambda.host.permission
 import lambda.host.metrics
@@ -54,6 +55,8 @@ end struct
 
 pub struct Uniscreen
     tools: tool_state
+    cleanup: cleanup_panel
+    cleanup_intent: text
     bindings: array<desk_binding>
     output_name: text
     refresh_millihz: i64
@@ -162,7 +165,8 @@ end fn
 pub fn new_screen() -> Uniscreen
     let books: array<Workbench> = []
     let bindings: array<desk_binding> = []
-    let screen = Uniscreen { tools: fresh_tools(), bindings: bindings, output_name: "Output 1", refresh_millihz: 0,
+    let screen = Uniscreen { tools: fresh_tools(), cleanup: cleanup_new(), cleanup_intent: "", bindings: bindings,
+        output_name: "Output 1", refresh_millihz: 0,
         canvas: new_canvas(), tip: no_tip(), inspecting: "", metrics: new_metrics(false), access: new_access(false),
         signal: false, compatible: false, feed: new_monitor(), ms: 0, strip: empty_strip(), books: books,
         drawer: drawer_setting { edge: "right", anchor: 750 }, reveal: 1000, reduce_motion: false, panel: "", entry: "", reply: "",
@@ -333,7 +337,15 @@ fn configure_book(s: Uniscreen, book: Workbench)
     sync_wiring(book.wires, book.desk, book.names, metrics_allowed(s.metrics), s.feed)
 end fn
 
+# A review and its trash selection belong only to the visible Storage page.
+fn leave_storage(s: Uniscreen)
+    if s.panel == "settings" and s.tools.category == "storage" then
+        s.cleanup_intent = "cancel"
+    end if
+end fn
+
 pub fn screen_cancel(screen: Uniscreen)
+    leave_storage(screen)
     screen.tools = fresh_tools()
     screen.tip = no_tip()
     screen.armed = idle_press()
@@ -527,7 +539,7 @@ pub fn controls(s: Uniscreen) -> array<Control>
         end if
         if s.panel == "settings" or s.panel == "commands" then
             tool_controls(items, s.tools, s.panel == "commands", s.width, s.height, s.drawer,
-                s.dark, s.reduce_motion, s.canvas, s.bindings.len() > 0, s.access.granted)
+                s.dark, s.reduce_motion, s.canvas, s.bindings.len() > 0, s.access.granted, s.cleanup)
             return items
         end if
         items.push(button("close", "Close", box.x + box.w - 73, box.y + 24, 65, false))
@@ -728,6 +740,7 @@ fn list_commands(s: Uniscreen)
 end fn
 
 fn show_category(s: Uniscreen, category: text)
+    leave_storage(s)
     s.panel = "settings"
     s.tools = fresh_tools()
     s.tools.category = category
@@ -764,7 +777,16 @@ fn tool_action(s: Uniscreen, id: text) -> bool
         show_category(s, substring(id, 9, id.len() - 9))
         return true
     end if
+    if starts_with(id, "cleanup.") then
+        if s.panel != "settings" or t.category != "storage" or not s.cleanup.available then return true end if
+        if id == "cleanup.preview" then s.cleanup_intent = "preview"
+        else if id == "cleanup.apply" and s.cleanup.ready then s.cleanup_intent = "apply"
+        else if id == "cleanup.trash" then s.cleanup_intent = "trash"
+        else if id == "cleanup.schedule" then s.cleanup_intent = "schedule" end if
+        return true
+    end if
     if id == "find" then
+        leave_storage(s)
         s.tools = fresh_tools()
         s.tools.scoped = true
         s.tools.category = t.category
@@ -928,6 +950,12 @@ fn tools_key(s: Uniscreen, key: i64, mods: i64)
             t.confirm_reset = false
             filter_commands(t)
         end if
+    else if t.category == "storage" then
+        # Never bind Enter or a global command to the destructive operation.
+        if key == 116 and mods == 0 then activate(s, "cleanup.trash")
+        else if key == 112 and mods == 0 then activate(s, "cleanup.preview")
+        else if key == 127 and mods == 1 then activate(s, "cleanup.apply")
+        else if key == 115 and mods == 0 then activate(s, "cleanup.schedule") end if
     else if t.category == "drawer" and key == 1001 then configure(s, "minus")
     else if t.category == "drawer" and key == 1002 then configure(s, "plus")
     else
@@ -1610,7 +1638,7 @@ pub fn screen_scene(s: Uniscreen, v: Viewport) -> (Scene, vec<text>)
     end for
     if s.panel == "settings" or s.panel == "commands" then
         out = paint_tools(out, words, v, items, s.tools, s.panel == "commands", s.drawer, s.dark, s.reduce_motion,
-            s.canvas, s.access.granted, s.output_name, s.refresh_millihz)
+            s.canvas, s.access.granted, s.output_name, s.refresh_millihz, s.cleanup)
     end if
     if s.panel == "canvas" then out = paint_canvas_dock(out, words, v, s.canvas, s.reduce_motion, items) end if
     if s.panel == "" and not s.access.visible and tip_ready(s.tip, s.ms) then

@@ -82,6 +82,7 @@ pub fn default_commands() -> array<desk_command>
     rows.push(command_row("category.drawer", "Drawer settings", "Settings", "edge position anchor unibar", 0, 0))
     rows.push(command_row("category.display", "Display", "Settings", "screen resolution refresh output monitor", 0, 0))
     rows.push(command_row("category.access", "Access and privacy", "Settings", "permissions grants monitor", 0, 0))
+    rows.push(command_row("category.storage", "Storage cleanup", "Settings", "space disk cache temporary files trash schedule", 0, 0))
     rows.push(command_row("theme", "Switch theme", "Appearance", "dark light colors", 116, 0))
     rows.push(command_row("motion", "Reduce motion", "Appearance", "animation pause effects", 0, 0))
     rows.push(command_row("source.plain", "Plain background", "Appearance", "solid canvas", 0, 0))

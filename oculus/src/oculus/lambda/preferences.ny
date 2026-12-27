@@ -5,6 +5,7 @@ import nil.std.core
 import nil.std.text
 import nil.std.collections
 import anomalous.desk
+import vessels.cleanup_host
 import lambda.surface.desktop
 import lambda.surface.scene
 import lambda.surface.instruments
@@ -14,7 +15,7 @@ import oculus.lambda.commands
 import oculus.lambda.canvas
 
 pub fn categories() -> array<text>
-    return ["appearance", "drawer", "shortcuts", "display", "access"]
+    return ["appearance", "drawer", "shortcuts", "display", "access", "storage"]
 end fn
 
 fn category_name(id: text) -> text
@@ -22,6 +23,7 @@ fn category_name(id: text) -> text
     if id == "drawer" then return "Drawer" end if
     if id == "shortcuts" then return "Shortcuts" end if
     if id == "display" then return "Display" end if
+    if id == "storage" then return "Storage" end if
     return "Access"
 end fn
 
@@ -103,7 +105,7 @@ fn result_controls(items: array<Control>, box: Control, t: tool_state, palette: 
 end fn
 
 pub fn tool_controls(items: array<Control>, t: tool_state, palette: bool, w: i32, h: i32, drawer: drawer_setting,
-        dark: bool, quiet: bool, canvas: Canvas, changed: bool, granted: bool)
+        dark: bool, quiet: bool, canvas: Canvas, changed: bool, granted: bool, cleanup: cleanup_panel)
     let box = tool_box(palette, w, h)
     items.push(region(box, "close", "Close", 920, 20, 68, 95, false))
     if palette then
@@ -135,6 +137,19 @@ pub fn tool_controls(items: array<Control>, t: tool_state, palette: bool, w: i32
         plus.enabled = drawer.anchor < 1000
         items.push(minus)
         items.push(plus)
+    else if t.category == "storage" then
+        let trash = region(box, "cleanup.trash", "Include my trash once  [T]", x, 326, span, 102, cleanup.include_trash)
+        let preview = region(box, "cleanup.preview", "Preview cleanup  [P]", x, 431, span, 102, false)
+        let apply = region(box, "cleanup.apply", "Delete reviewed  [Shift+Del]", x, 536, span, 102, cleanup.ready)
+        let schedule = region(box, "cleanup.schedule", "System schedule  [S]", x, 641, span, 102, cleanup.cadence != 0)
+        trash.enabled = cleanup.available
+        preview.enabled = cleanup.available
+        apply.enabled = cleanup.available and cleanup.ready
+        schedule.enabled = cleanup.available
+        items.push(trash)
+        items.push(preview)
+        items.push(apply)
+        items.push(schedule)
     else if t.category == "access" then
         items.push(region(box, "access", "Monitor access", x, 330, span, 137, granted))
         items.push(region(box, "activity", "Activity", x, 480, span, 137, false))
@@ -151,6 +166,10 @@ pub fn tool_controls(items: array<Control>, t: tool_state, palette: bool, w: i32
 end fn
 
 fn symbol(id: text) -> text
+    if id == "cleanup.preview" then return "find" end if
+    if id == "cleanup.trash" then return "drawer" end if
+    if id == "cleanup.apply" then return "trash" end if
+    if id == "cleanup.schedule" then return "clock" end if
     if starts_with(id, "category.") then return substring(id, 9, id.len() - 9) end if
     if starts_with(id, "source.") then return substring(id, 7, id.len() - 7) end if
     if starts_with(id, "inspect.") then return "shapes" end if
@@ -172,7 +191,16 @@ fn symbol(id: text) -> text
     return id
 end fn
 
-fn sublabel(c: Control, canvas: Canvas, dark: bool, quiet: bool, granted: bool) -> text
+fn sublabel(c: Control, canvas: Canvas, dark: bool, quiet: bool, granted: bool, cleanup: cleanup_panel) -> text
+    if c.id == "cleanup.trash" then
+        if cleanup.include_trash then return "On" end if
+        return "Off"
+    end if
+    if c.id == "cleanup.schedule" then
+        if cleanup.cadence == 1 then return "Daily" end if
+        if cleanup.cadence == 7 then return "Weekly" end if
+        return "Off"
+    end if
     if c.id == "theme" then
         if dark then return "Dark" end if
         return "Light"
@@ -292,7 +320,7 @@ end fn
 
 pub fn paint_tools(scene: Scene, words: vec<text>, v: Viewport, items: array<Control>, t: tool_state,
         palette: bool, drawer: drawer_setting, dark: bool, quiet: bool, canvas: Canvas, granted: bool,
-        output_name: text, refresh: i64) -> Scene
+        output_name: text, refresh: i64, cleanup: cleanup_panel) -> Scene
     let box = tool_box(palette, v.width, v.height)
     let bounds = tool_bounds(t, palette, v.width, v.height)
     let px = type_scale(v.width, v.height)
@@ -319,6 +347,14 @@ pub fn paint_tools(scene: Scene, words: vec<text>, v: Viewport, items: array<Con
             let mut location = "Slide from " + drawer.edge
             if drawer_in_unibar(drawer).unwrap() then location = "In the UNIBAR menu" end if
             out = bar_caption(out, words, x, box.y + box.h * 76 / 100, location, text_label, role_ink_dim)
+        else if t.category == "storage" then
+            let space = (right - x) * v.width / px - 30
+            let mut size = text_label
+            if space < 370 then size = text_ambient end if
+            out = bar_caption(out, words, x, box.y + box.h * 804 / 1000,
+                shorten(cleanup.message, space / 7), size, role_ink)
+            out = bar_caption(out, words, x, box.y + box.h * 884 / 1000,
+                shorten("Schedules clear only retired caches and temporary files.", space / 7), text_ambient, role_ink)
         else if t.category == "display" then
             let labels = ["Output", "Surface size", "Refresh rate"]
             let values = [output_name, Convert.i32_to_text(v.width) + " × " + Convert.i32_to_text(v.height), refresh_text(refresh)]
@@ -367,7 +403,7 @@ pub fn paint_tools(scene: Scene, words: vec<text>, v: Viewport, items: array<Con
             if c.selected then out = fill(out, depth_surface, role_accent, c.x + 7, c.y + c.h - 3, c.w - 14, 3) end if
             continue
         else
-            let value = sublabel(c, canvas, dark, quiet, granted)
+            let value = sublabel(c, canvas, dark, quiet, granted, cleanup)
             out = line(out, depth_surface, role_line, c.x, c.y + c.h, c.x + c.w, c.y + c.h, false)
             out = bar_caption(out, words, c.x + c.w - ((value.len() as i32) * 8 + 31) * px / v.width,
                 center - 10 * px / v.height, value, text_label, role_ink)

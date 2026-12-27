@@ -3,9 +3,13 @@
 //! mutable startup bytes never create mappings, tasks or channel grants.
 use super::super::owned_execution::user_data_base;
 use super::*;
+use crate::object_liveness::{
+    object_error, object_owner, object_pin, object_table, object_version,
+};
 use anomalous_document_protocol::{
     arena_byte_count, client_identity, startup_descriptor, startup_size,
 };
+use core::num::NonZeroU64;
 
 #[cfg(feature = "elf_document_test")]
 #[path = "elf_document_profile.rs"]
@@ -428,7 +432,7 @@ fn initialize(
     // Each launch receives distinct task-local route values and a distinct
     // document-service identity. Neither copied value grants authority.
     let handles = core::array::from_fn(|index| 0x301 + scenario as u64 * 0x100 + index as u64);
-    let document = 0xd001 + scenario as u64;
+    let document = document_identity(scenario).get();
     let seed = if scenario == 3 {
         b"const before = 2;"
     } else {
@@ -551,6 +555,89 @@ fn initialize(
     }
 }
 
+/// Pin both immutable launch inputs before the first ring-3 instruction.
+/// The client receives the initial document version through the service.
+/// Subsequent saves remain private to that service. Never infer their
+/// identity, retention or eligibility from the launch descriptor.
+struct launch_objects {
+    table: object_table<2, 2>,
+    program: object_pin,
+    seed: object_pin,
+}
+
+impl launch_objects {
+    fn acquire(state: &mut runtime) -> Self {
+        static instances: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+        let instance = instances
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .ok()
+            .and_then(NonZeroU64::new)
+            .unwrap_or_else(|| fail("document_instance_exhausted"));
+        let mut table = object_table::new(instance);
+        let one = NonZeroU64::MIN;
+        // Separate fixture stores for the admitted payload and RAM service.
+        let program = object_version {
+            store: one,
+            object: one,
+            version: one,
+        };
+        let seed = object_version {
+            store: NonZeroU64::new(2).unwrap(),
+            object: document_identity(state.scenario),
+            version: one,
+        };
+        let client = state.identities[0];
+        let owner = object_owner::user(client);
+        table
+            .register(&state.tasks, program, object_owner::kernel, true)
+            .and_then(|()| table.register(&state.tasks, seed, owner, false))
+            .unwrap_or_else(|_| fail("document_object_registration"));
+        let program_pin = table
+            .pin(&mut state.tasks, object_owner::kernel, program)
+            .unwrap_or_else(|_| fail("document_program_pin"));
+        let seed_pin = table
+            .pin(&mut state.tasks, owner, seed)
+            .unwrap_or_else(|_| fail("document_seed_pin"));
+        for (key, reason) in [
+            (program, object_error::protected),
+            (seed, object_error::busy),
+        ] {
+            let current = table
+                .inspect(key)
+                .unwrap_or_else(|_| fail("document_object_missing"));
+            if current.pin_count() != 1
+                || table.reserve(&mut state.tasks, client, current) != Err(reason)
+            {
+                fail("document_object_exclusion");
+            }
+        }
+        Self {
+            table,
+            program: program_pin,
+            seed: seed_pin,
+        }
+    }
+
+    fn release(mut self, state: &mut runtime) {
+        self.table
+            .unpin(
+                &mut state.tasks,
+                object_owner::user(state.identities[0]),
+                self.seed,
+            )
+            .and_then(|()| {
+                self.table
+                    .unpin(&mut state.tasks, object_owner::kernel, self.program)
+            })
+            .unwrap_or_else(|_| fail("document_object_release"));
+    }
+}
+
+fn document_identity(scenario: usize) -> NonZeroU64 {
+    // initialize admits only the four bounded scenarios.
+    NonZeroU64::new(0xd001 + scenario as u64).unwrap()
+}
+
 #[inline(never)]
 fn run_arena_pair(
     allocator: &mut frame_allocator,
@@ -601,6 +688,7 @@ fn run_arena_pair(
     if first.task() != state.identities[0] || first.context() != scheduler_context::initial {
         fail("runtime_first");
     }
+    let objects = launch_objects::acquire(state);
     let frame = state.select(0);
     let pointer = ptr::from_mut(&mut *state);
     if active
@@ -685,6 +773,9 @@ fn run_arena_pair(
             .withdraw_terminal_context(&mut state.circles, &mut state.tasks, identity)
             .unwrap_or_else(|_| fail("runtime_withdraw"));
     }
+    // Neither a fault nor an exit alone releases a launch dependency.
+    // Both contexts and all channels have now been withdrawn.
+    objects.release(state);
     // SAFETY: Bootstrap restored, tasks terminal and all contexts withdrawn;
     // every mapping/arena/alias lease stays retained until explicit teardown.
     unsafe {
@@ -1099,7 +1190,7 @@ pub(super) fn run() -> ! {
     let mut serial = serial_port::com1();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.native_document_test.ready","level":"info","tasks":2,"scenarios":4,"channels":4,"descriptor_bytes":128,"arena_bytes":32768,"mappings_per_task":4,"data_frames":48,"table_frames":18,"leases":12}}"#
+        r#"{{"schema":1,"event":"kernel.native_document_test.ready","level":"info","tasks":2,"scenarios":4,"channels":4,"descriptor_bytes":128,"arena_bytes":32768,"mappings_per_task":4,"data_frames":48,"table_frames":18,"leases":12,"protected_inputs":1,"pinned_document_versions":1}}"#
     );
     let mut zeroed_bytes = 0;
     for (scenario, record) in execution_order.into_iter().zip(records) {

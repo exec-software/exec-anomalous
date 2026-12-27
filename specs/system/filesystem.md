@@ -56,6 +56,28 @@ handle may pin a version under its existing grant. A snapshot may retain
 historical bytes. Revocation still applies to both. Reclamation requires
 all retained roots and pins to release their references.
 
+## Storage cleanup
+
+[ADR 0239](../../docs/adr/0239-track-object-liveness-for-cleanup.md)
+requires kernel exclusion for an exact version throughout reclamation.
+Only a trusted owner can register provenance. It must account for each
+open, mapping and pending operation before use. Keep a kernel pin while
+any such dependency is live. A missing observation or an uncertain
+publication blocks reuse. A reservation alone cannot authorize a mutation.
+
+Before disclosing totals, restrict the inventory to the caller's scope.
+Require positive evidence of retirement, no retained roots or pins, and
+exclusive bytes. Exclude protected versions. Select only disposable cache
+and temporary data by default. User trash requires its owner's specific
+approval for one review. Schedules start disabled and always exclude trash.
+Freeze versions and generations for both people and agents and revalidate
+their authority and the exact selection at publication. Report confirmed
+payload removal separately from physical space returned by an allocator.
+
+The native document profiles exercise kernel exclusion on launch inputs.
+The hosted cleanup provider uses a separate private store. No general
+native deletion service connects these two profiles yet.
+
 ## Names, canon and visibility
 
 Native names are nonempty, case-sensitive UTF-8 labels. Preserve exact

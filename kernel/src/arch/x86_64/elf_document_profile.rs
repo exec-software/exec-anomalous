@@ -255,7 +255,7 @@ fn emit_ready(image: artifact, loader: evidence) {
     let mut serial = serial_port::com1();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.elf_document_test.ready","level":"info","tasks":2,"routes":2,"scenarios":4,"channels":4,"descriptor_bytes":128,"arena_bytes":32768,"mappings_per_task":4,"data_frames":48,"table_frames":18,"leases":12}}"#
+        r#"{{"schema":1,"event":"kernel.elf_document_test.ready","level":"info","tasks":2,"routes":2,"scenarios":4,"channels":4,"descriptor_bytes":128,"arena_bytes":32768,"mappings_per_task":4,"data_frames":48,"table_frames":18,"leases":12,"protected_inputs":1,"pinned_document_versions":1}}"#
     );
     let _ = writeln!(
         serial,

@@ -57,6 +57,24 @@ distribution may need paths to retained copies. For `ci`, also install
 the scanner, formatter, QEMU and Python Markdown (`python3-markdown` on
 Ubuntu) for the documentation tests. Run a guest check to verify a boot.
 
+## Check Storage Cleanup
+
+For the hosted desktop, work in a separate checkout from the plain source
+audit. Set `NIL_SDK` to the directory containing the host compiler,
+interpreter and `nilstd/`. For the agent provider, set `DIMENSION_DIR`
+to an absolute checkout of [Dimension with cleanup](https://github.com/exec-software/exec-anomalous-dimension/tree/32f0cb08b462cec2c805fa4675911dc7cc3e1211).
+
+```sh
+git submodule update --init vessels/cleanup
+./djinn run -- cleanup-smoke
+./djinn run -- cleanup-atoma-smoke
+```
+
+Both commands create disposable private profiles. The
+[desktop guide](../oculus/README.md#dependencies) lists the additional
+Lambda and display inputs for the hosted Settings checks. The boot image
+does not require the cleanup package.
+
 ## Format code
 
 Install Ruff 0.14.10 with `./setup.sh --formatter` or point `RUFF` to an
@@ -87,7 +105,7 @@ for the actual start time and result. To rerun manually, select **Run workflow**
 in the source audit. Manual runs and push checks have different event labels.
 
 Use a clean checkout **without initialized submodules** for this scan.
-The audit records the two reviewed Git pins and scans `.gitmodules`.
+The audit records the three reviewed Git pins and scans `.gitmodules`.
 Unknown pins, missing directories and populated submodules stop the scan.
 Audit external repositories separately in their own checkouts.
 Detailed reports remain private and temporary. To retain local evidence,

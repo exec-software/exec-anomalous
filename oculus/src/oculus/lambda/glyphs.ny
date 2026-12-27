@@ -113,6 +113,16 @@ pub fn bar_glyph(scene: Scene, id: text, cx: i32, cy: i32, width: i32, height: i
             stroke(g, x, -4, x + 2, -4)
         end for
         stroke(g, -8, 4, 8, 4)
+    else if id == "storage" then
+        outline(g, -13, 1, 13, 11)
+        path(g, [-13, 1, -8, -11, 8, -11, 13, 1])
+        stroke(g, 4, 6, 8, 6)
+    else if id == "trash" then
+        path(g, [-9, -6, -7, 12, 7, 12, 9, -6])
+        stroke(g, -12, -7, 12, -7)
+        stroke(g, -4, -12, 4, -12)
+        stroke(g, -3, -2, -3, 7)
+        stroke(g, 3, -2, 3, 7)
     else if id == "display" then
         outline(g, -14, -12, 14, 7)
         stroke(g, 0, 7, 0, 13)

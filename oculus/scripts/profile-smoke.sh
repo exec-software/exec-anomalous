@@ -26,6 +26,13 @@ read_only() {
 
 directory='' run ephemeral
 (
+    directory="$work/storage profile"
+    run storage
+    run schedule
+    run reopen-schedule
+    read_only disabled
+)
+(
     # Each step reopens the same private profile in a fresh VM.
     directory="$work/wiring profile"
     run connect

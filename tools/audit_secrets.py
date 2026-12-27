@@ -21,6 +21,7 @@ SCANNER_VERSION = "8.30.1"
 PINNED_GITLINKS = {
     "grimoire/effigy": "e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43",
     "grimoire/matrix": "6fccf42111aaf8a383719dbd8067e9e752416311",
+    "vessels/cleanup": "8b76691b674fe85e5e00ecb1323532e3209e41b4",
 }
 
 

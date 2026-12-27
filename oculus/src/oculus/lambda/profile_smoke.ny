@@ -4,6 +4,8 @@ import nil.std.core
 import nil.std.io
 import nil.std.system
 import anomalous.desk
+import vessels.cleanup
+import vessels.cleanup_host
 import lambda.host.metrics
 import lambda.host.permission
 import lambda.host.wiring
@@ -186,6 +188,104 @@ fn forget_connection(p: Profile)
     saved(p, 8)
 end fn
 
+fn storage_key(p: Profile, key: i64, shift: bool)
+    screen_key(p.screen, key, shift)
+    profile_cleanup_dispatch(p)
+end fn
+
+fn storage_press(p: Profile, id: text)
+    press_control(p.screen, id)
+    profile_cleanup_dispatch(p)
+end fn
+
+# Only the proof owner deposits known bytes in this disposable profile.
+# Every preview and delete goes through a real Settings key or pointer event.
+fn storage_review(p: Profile)
+    let s = p.screen
+    let cache: array<u8> = [11 as u8, 12 as u8]
+    let temporary: array<u8> = [42 as u8]
+    let trash: array<u8> = [17 as u8, 18 as u8, 19 as u8, 20 as u8]
+    require_profile(exec_anomalous_vessel_cleanup_deposit(s.cleanup, cleanup_cache, cache)
+        and exec_anomalous_vessel_cleanup_deposit(s.cleanup, cleanup_temporary, temporary)
+        and exec_anomalous_vessel_cleanup_deposit(s.cleanup, cleanup_trash, trash), "Could not stage cleanup data")
+    storage_key(p, 115, false)
+    storage_press(p, "category.storage")
+    storage_key(p, 127, true)
+    storage_press(p, "cleanup.preview")
+    require_profile(s.cleanup.ready and s.cleanup.message == "3 B selected", "Default preview included trash")
+    storage_key(p, 116, false)
+    require_profile(not s.cleanup.ready, "A scope change kept a review")
+    storage_key(p, 112, false)
+    require_profile(s.cleanup.ready and s.cleanup.message == "7 B selected (4 B trash)", "Wrong opt-in preview")
+    storage_key(p, 27, false)
+    require_profile(not s.cleanup.ready and not s.cleanup.include_trash, "Escape retained a review")
+    perform_command(s, "category.storage")
+    storage_key(p, 112, false)
+    storage_key(p, 13, false)
+    storage_key(p, 127, false)
+    require_profile(s.cleanup.ready and s.cleanup.message == "3 B selected", "A plain key committed cleanup")
+    storage_press(p, "cleanup.apply")
+    require_profile(not s.cleanup.ready and s.cleanup.message == "Removed 3 B", "Manual cleanup failed")
+    storage_press(p, "cleanup.trash")
+    storage_press(p, "cleanup.preview")
+    require_profile(s.cleanup.ready and s.cleanup.message == "4 B selected (4 B trash)", "Lost the excluded trash")
+    storage_key(p, 127, true)
+    require_profile(not s.cleanup.ready and not s.cleanup.include_trash and s.cleanup.message == "Removed 4 B",
+        "The one-time trash approval survived deletion")
+    saved(p, 1)
+end fn
+
+fn storage_preferences(p: Profile, restored: bool)
+    let s = p.screen
+    require_profile(s.cleanup.available and not s.cleanup.ready and not s.cleanup.include_trash,
+        "Storage reopens without a review or trash approval")
+    perform_command(s, "category.storage")
+    if restored then
+        require_profile(s.cleanup.cadence == 7 and s.cleanup.due > 0, "Lost the weekly cleanup schedule")
+        let due = s.cleanup.due
+        let payload: array<u8> = [23 as u8]
+        require_profile(exec_anomalous_vessel_cleanup_deposit(s.cleanup, cleanup_cache, payload)
+            and exec_anomalous_vessel_cleanup_deposit(s.cleanup, cleanup_trash, payload), "Stage scheduled data")
+        profile_cleanup_tick(p, due - 1)
+        storage_press(p, "cleanup.preview")
+        require_profile(s.cleanup.ready and s.cleanup.message == "1 B selected", "Early cleanup")
+        profile_cleanup_tick(p, due)
+        require_profile(s.cleanup.ready and s.cleanup.due == due, "Schedule interrupted a review")
+        storage_key(p, 27, false)
+        profile_cleanup_tick(p, due)
+        require_profile(s.cleanup.due > due, "Due cleanup did not advance")
+        perform_command(s, "category.storage")
+        storage_press(p, "cleanup.trash")
+        storage_press(p, "cleanup.preview")
+        require_profile(s.cleanup.ready and s.cleanup.message == "1 B selected (1 B trash)",
+            "Scheduled cleanup did not preserve exactly the discarded user item")
+        storage_key(p, 27, false)
+        perform_command(s, "category.storage")
+        storage_press(p, "cleanup.schedule")
+        require_profile(s.cleanup.cadence == 0, "Could not turn the schedule off")
+        return
+    end if
+    require_profile(s.cleanup.cadence == 0, "A new profile scheduled cleanup")
+    storage_key(p, 127, true)
+    require_profile(not s.cleanup.ready, "Deletion without a review")
+    storage_key(p, 115, false)
+    require_profile(s.cleanup.cadence == 1, "Daily schedule")
+    storage_press(p, "cleanup.schedule")
+    require_profile(s.cleanup.cadence == 7, "Weekly schedule")
+    storage_press(p, "cleanup.trash")
+    require_profile(s.cleanup.include_trash, "Trash opt-in")
+    storage_press(p, "find")
+    require_profile(not s.cleanup.include_trash and not s.cleanup.ready, "Search kept a review")
+    storage_key(p, 27, false)
+    storage_key(p, 116, false)
+    require_profile(s.cleanup.include_trash, "Keyboard opt-in")
+    storage_press(p, "category.display")
+    require_profile(not s.cleanup.include_trash and not s.cleanup.ready, "Leaving Storage kept a review")
+    storage_press(p, "category.storage")
+    storage_press(p, "cleanup.trash")
+    saved(p, 1)
+end fn
+
 fn refuse_save(p: Profile)
     p.screen.dark = not p.screen.dark
     let issue = save_profile(p)
@@ -207,7 +307,14 @@ fn main() -> i32
     if action == "create" then
         require_profile(p.screen.strip.active == "time" and p.version == 1, "Expected a fresh profile")
         require_profile(open_profile(directory).issue != "", "Shared the exclusive lock")
+    else if action == "storage" then storage_review(p)
+    else if action == "schedule" then storage_preferences(p, false)
+    else if action == "reopen-schedule" then storage_preferences(p, true)
+    else if action == "disabled" then
+        require_profile(p.screen.cleanup.cadence == 0 and not p.screen.cleanup.ready
+            and not p.screen.cleanup.include_trash, "A disabled schedule came back")
     else if action == "ephemeral" then
+        require_profile(not p.screen.cleanup.available, "An ephemeral profile opened storage")
         screen_key(p.screen, 116, false)
         saved(p, 0)
     else if action == "drag" then drag_preview(p)
@@ -235,6 +342,8 @@ fn main() -> i32
         refuse_save(p)
     else panic("Unknown profile proof") end if
     require_profile(close_profile(p) == "", "Could not close profile")
+    require_profile(not p.screen.cleanup.available and not p.screen.cleanup.ready and not p.screen.cleanup.include_trash,
+        "Closed profile retained cleanup access")
     require_profile(save_profile(p) != "", "Closed profile accepted a write")
     return 0
 end fn

@@ -198,6 +198,33 @@ fn settings_pages()
     require(not s.reduce_motion, "toggle reflects current state")
 end fn
 
+fn storage_settings()
+    let s = new_screen()
+    palette(s, "storage cleanup")
+    require(s.tools.rows.len() == 1 and s.tools.rows[0].id == "category.storage",
+        "the palette opens Storage without offering deletion")
+    screen_key(s, 13, false)
+    require(s.panel == "settings" and s.tools.category == "storage" and labels(s, "Preview cleanup  [P]") == 1
+        and labels(s, "Off") == 2, "Storage renders with trash and scheduling off")
+    require(not key_rect(s, "cleanup.trash").enabled and not key_rect(s, "cleanup.preview").enabled
+        and not key_rect(s, "cleanup.apply").enabled and not key_rect(s, "cleanup.schedule").enabled,
+        "without a profile the controls are informational")
+    press(s, "cleanup.trash")
+    screen_key(s, 115, false)
+    screen_key(s, 112, false)
+    screen_key(s, 127, true)
+    require(not s.cleanup.include_trash and not s.cleanup.ready and s.cleanup.cadence == 0,
+        "neither a key nor a click can arm cleanup without a profile")
+    screen_key(s, 9, false)
+    require(s.tools.category == "appearance", "Tab wraps to Appearance")
+    screen_key(s, 9, true)
+    require(s.tools.category == "storage", "Shift+Tab selects Storage")
+    screen_key(s, 47, false)
+    type_keys(s, "disk")
+    require(s.tools.scoped and s.tools.rows.len() == 1 and s.tools.rows[0].id == "category.storage",
+        "Settings search can find cleanup")
+end fn
+
 fn remapping()
     let s = new_screen()
     browser(s, "settings")
@@ -299,6 +326,7 @@ fn main() -> i32
     run_search()
     packages_and_profiles()
     settings_pages()
+    storage_settings()
     remapping()
     authority()
     println("oculus commands smoke passed")

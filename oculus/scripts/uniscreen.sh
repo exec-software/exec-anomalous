@@ -29,12 +29,13 @@ runtime=${NIL_ROOT:-../../exec-nil-framework-display-runtime}
 display=${DISPLAY_ROOT:-../../exec-nil-framework-display}
 lambda=${LAMBDA_DIR:-../../exec-lambda}
 kit=${DIMENSION_DIR:-../../exec-anomalous-dimension}
+cleanup_sources=("${CLEANUP_DIR:-../vessels/cleanup}"/code/vessels/{cleanup,cleanup_host}.ny)
 installed=${LAMBDA_LINUX_DIR:-$lambda/build/linux}
 tools="$runtime/build/bin"
 export NIL_STDLIB_PATH="$runtime/nilstd/src" SDL_APP_NAME=Oculus
 backend=linux-nested
 if [[ -f "$display/build/linux-canvas.so" && ${OCULUS_CANVAS:-1} != 0 ]]; then backend=linux-canvas; fi
-for path in "$tools"/{nilcompiler,nilinterpreter} "$display/build/$backend.so" \
+for path in "$tools"/{nilcompiler,nilinterpreter} "$display/build/$backend.so" "${cleanup_sources[@]}" \
             "$kit"/code/{anomalous.application,anomalous.desk,anomalous.settings}/open.ny; do
     [[ -f "$path" ]] || { echo "Missing $path" >&2; exit 1; }
 done
@@ -74,7 +75,7 @@ fi
 # Both display APIs can be built with vector or array scene columns.
 scene_storage=$(sed -nE '/^pub struct Scene$/,/^end struct$/s/^[[:space:]]*kind:[[:space:]]*(vec|array)<i32>.*/\1/p' \
     "$lambda/src/surface/scene.ny")
-sources=("$display"/src/nildisplay/*.matrix "$kit"/code/{anomalous.application,anomalous.desk,anomalous.settings}/open.ny
+sources=("${cleanup_sources[@]}" "$display"/src/nildisplay/*.matrix "$kit"/code/{anomalous.application,anomalous.desk,anomalous.settings}/open.ny
     "${upstream[@]}" "$presentation" "src/oculus/lambda/scene_$scene_storage.ny"
     src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,connected,inspection,canvas,commands,tooltip,preferences,uniscreen,layout_record,profile,screen_linux}.ny)
 "$tools/nilcompiler" --quiet --no-bundle -I "$NIL_STDLIB_PATH" -I src -o "$out/screen.nil" "${sources[@]}"
