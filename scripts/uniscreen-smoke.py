@@ -575,6 +575,103 @@ def exec_anomalous_uniscreen_pointer(vm):
     return move, click
 
 
+def exec_anomalous_uniscreen_check_resize(vm):
+    vm.frame()
+    move, click = exec_anomalous_uniscreen_pointer(vm)
+    original = (491, 589, 0xB74B39)
+    small = (381, 501, 0xB74B39)
+    wider = (391, 511, 0xB74B39)
+    minimum = (766, 421, 0xB84B38)
+    centre = (512, 384)
+
+    def left_card(frame):
+        # Session counts input. Compare only Geometry with the cursor back
+        # in its original place, including the outline and live readings.
+        return b"".join(frame[(y * 1024 + 62) * 3:(y * 1024 + 492) * 3]
+                        for y in range(195, 593))
+
+    before = vm.screen("resize-default", first_card, original)
+    move(480, 581)
+    vm.screen("resize-cursor", (480, 581, 0xD0CDC9))
+    vm.button(True)
+    move(370, 493)
+    vm.screen("resize-preview", first_card, (381, 501, 0xB84C39), (370, 493, 0xD0CDC9))
+    vm.button(False)
+    move(*centre)
+    after = vm.screen("resize-drop", first_card, small)
+    # A stationary grip press must preserve the previous edit.
+    click(370, 493)
+    move(*centre)
+    vm.key("ctrl", "z", frames=2)
+    restored = vm.screen("resize-undo", first_card, original)
+    if left_card(restored) != left_card(before):
+        raise RuntimeError("undo did not restore the full Geometry card")
+    vm.key("ctrl", "y", frames=2)
+    redone = vm.screen("resize-redo", first_card, small)
+    if left_card(redone) != left_card(after):
+        raise RuntimeError("redo did not reproduce the resized Geometry card")
+    vm.key("shift", "down", frames=2)
+    vm.screen("resize-taller", first_card, (381, 511, 0xB74B39))
+    vm.key("shift", "right", frames=2)
+    vm.screen("resize-wider", first_card, wider)
+    move(380, 503)
+    vm.button(True)
+    move(651, 694)
+    vm.screen("resize-overlap", first_card, (662, 702, 0xA44535))
+    vm.key("esc")
+    vm.button(False)
+    move(*centre)
+    vm.screen("resize-cancel", first_card, wider)
+    # Shrink the other card beyond the minimum. Its origin stays fixed
+    # and a release outside the card still commits the clamped preview.
+    move(950, 581)
+    vm.button(True)
+    move(690, 350)
+    vm.button(False)
+    move(*centre)
+    vm.screen("resize-session", (535, 195, 0xB84B38), minimum)
+    vm.key("tab")
+    vm.screen("resize-input-default", first_card, original)
+    for start, end in (((480, 581), (200, 320)), ((950, 581), (700, 280))):
+        move(*start)
+        vm.button(True)
+        move(*end)
+        vm.button(False)
+    move(*centre)
+    vm.screen("resize-input-compact", (518, 31, 0xAA4635), minimum)
+    vm.key("tab")
+    vm.key("ctrl", "z", frames=2)
+    vm.screen("resize-peer-undo", wider, (961, 589, 0x383633))
+    vm.key("ctrl", "y", frames=2)
+    vm.screen("resize-peer-redo", minimum)
+    vm.key("ret")
+    vm.key("shift", "left", frames=2)
+    vm.screen("resize-stage", (49, 94, 0x8A3D2F), (977, 694, 0x863C2E))
+    vm.key("h")
+    vm.screen("resize-home", minimum)
+    move(755, 412)
+    vm.button(True)
+    move(1023, 767)
+    vm.screen("resize-clamp", (1015, 708, 0x813A2D))
+    vm.button(False)
+    move(*centre)
+    limit = (1015, 708, 0x803A2D)
+    vm.screen("resize-limit", limit)
+    vm.key("h")
+    vm.key("esc")
+    vm.screen("resize-released", limit)
+    # A late release after switching desks must affect neither desk.
+    move(1004, 700)
+    vm.button(True)
+    move(881, 566)
+    vm.key("tab")
+    vm.button(False)
+    move(*centre)
+    vm.screen("resize-switch", (518, 31, 0xAA4635), minimum)
+    vm.key("tab")
+    vm.screen("resize-switch-back", workspace_tab, limit)
+
+
 def exec_anomalous_uniscreen_check_shortcuts(vm):
     def keys(*sequence):
         for key in sequence:
@@ -915,6 +1012,8 @@ if __name__ == "__main__":
         exec_anomalous_uniscreen_check_palette_pointer(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_shortcuts(machine)
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_resize(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_shortcut_capacity(machine)
     with boot(Path(sys.argv[1])) as machine:

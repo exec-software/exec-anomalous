@@ -68,7 +68,8 @@ exactly like one that works:
 - **The desktop.** The [Uniscreen guest](oculus/README.md#boot-the-uniscreen-in-anomalous)
   boots two interactive desks, an icon UNIBAR, the command palette and
   session settings in QEMU. Oculus blends vector layers and outline text
-  on the CPU. Use **Ctrl+K** to search commands, settings and shortcut
+  on the CPU. Drag a free card's lower-right grip or press **Shift+Arrow**
+  to resize it. Use **Ctrl+K** to search commands, settings and shortcut
   bindings. In **Settings → Keyboard shortcuts**, record a combination,
   clear it with **Delete** during capture or restore a row with
   **Ctrl+Backspace**. Hover over an icon or press **/** to explore the UNIBAR.

@@ -31,6 +31,8 @@ Desks, the command palette, Reactor and Settings are on the right.
 | / | Explore the UNIBAR. Left and Right browse controls, Tab chooses a related action, Enter runs it and Escape dismisses. |
 | Tab or a desk tab | Switch between independent compositions. |
 | Click or drag a loose card | Select or move it. Escape or switching desks cancels a drag. |
+| Lower-right grip | Drag to resize a free card. The opposite corner stays put. The header shows the proposed size in pixels until release. |
+| Shift+Arrow | Resize the selected free card by 10 pixels. Right and Down grow it. Left and Up shrink it. |
 | Snap cards | Align a dragged card to its neighbour's top or adjoining edge. A click alone keeps its position. |
 | Ctrl+Z / Ctrl+Y | Undo or redo the last drag, placement or arrangement on the active desk. Each desk holds one edit. |
 | Desktop / Wiring | Switch between live cards and a read-only view of their input sources. Escape leaves Wiring. |
@@ -46,6 +48,12 @@ Desks, the command palette, Reactor and Settings are on the right.
 | M | Enable or pause particle drift. Click empty canvas to send a ripple through the field. |
 | Escape | Cancel shortcut capture, dismiss an inlay or leave a stage. |
 | Q from the desk | Return to the bootstrap shell. Type `desktop` and press Enter for a fresh session. |
+
+Try dragging the two diagonal lines on **Geometry**. Its map and readings
+follow the proposed rectangle. Press **Escape** before release to cancel,
+or **Ctrl+Z** after release to undo. The minimum is 235 × 230 pixels.
+Both desks keep their own sizes for this session. Use **Home** to resize
+cards while a stage or split is set aside. Snap applies only to moves.
 
 To remap a shortcut, open **Settings → Keyboard shortcuts**. Click a row
 or press **Enter**, then press the combination you want. Use A–Z, the top
@@ -140,12 +148,12 @@ Run these commands from the Anomalous repository root.
 | --- | --- |
 | `make oculus-all-smoke` | Rebuilds as needed and runs all 16 standalone Matrix suites. |
 | `make oculus-lambda-smoke` | Compiles the real exec-lambda controller and scene builder with Oculus, then compares interpreter and native results. |
-| `make oculus-desks-smoke` | Compares desk, Reactor, drawer and inlay behavior in the VM and native executable. |
+| `make oculus-desks-smoke` | Compares desk, Reactor, drawer and inlay behavior in the VM and native executable, including free card resize, cancellation and replay. |
 | `make oculus-commands-smoke` | Exercises Settings, command search, shortcut capture, conflicts and focus in the VM and native executable. |
 | `make oculus-lambda-stage-smoke` | Checks vertical and horizontal splits and Home after edits and removals. |
 | `make oculus-history-smoke` | Checks snapping, replay authorization, revision limits and undo branching. |
 | `make oculus-layout-smoke` | Compares VM and native layout round trips, migration from versions 1–3 and rejection of malformed records. |
-| `make oculus-profile-smoke` | Reopens private profiles in separate safe VM processes and checks shortcut changes, reset, fresh permissions, locking and corruption handling. |
+| `make oculus-profile-smoke` | Reopens private profiles in separate safe VM processes and checks committed card sizes, shortcut changes, reset, fresh permissions, locking and corruption handling. |
 | `make oculus-uniscreen` | Opens the Ny desktop preview in a single resizable Linux display. |
 | `make oculus-uniscreen-smoke` | Presents one Uniscreen frame through the nested display provider and exits. |
 | `make oculus-canvas` | Builds the optional Linux provider and opens the full canvas with its controls. |
@@ -180,6 +188,7 @@ to that live arrangement.
 | Tab or Shift+Tab | Switch desks. In Wiring, Tab visits ports and Shift+Tab switches desks. A switch cancels any unfinished drag. |
 | R | Browse the Reactor. Type to search, use arrows to select and Enter to open or place. Drag a package to place its layout. |
 | Home or H | Set the full-screen arrangement aside. The four loose cards light up. Press again to return. |
+| Lower-right grip or Shift+Arrow | Resize a free card with the pointer or adjust the selected card one axis at a time. Each key step is one percent of the corresponding desktop dimension. |
 | Split across or Split down | Show the selected card and a neighbor side by side or stacked. Stage shows one card. Collapse returns to the desk. |
 | Undo or Ctrl+Z, Redo or Ctrl+Shift+Z | Walk this desk's last 50 edits. Selecting a card and changing the stage leave history alone. |
 | Snap | Align facing edges while dragging. The cards remain independent. |
@@ -209,6 +218,11 @@ opens its usual inlay. The **Stage** and **Split** controls present temporary
 views. Use **Home** to edit the free desk while holding a stage. Session
 readings on a stage describe that temporary layout. Activity reports on the
 underlying desk.
+
+The hosted desktop keeps card rectangles in thousandths of the desktop.
+The minimum is 235 × 230 in those units. Release the grip to commit one
+edit. **Escape**, switching desks or resizing the output cancels a pending
+drag. A saved profile restores committed sizes on the next launch.
 
 ### Find a command or setting
 
@@ -490,6 +504,10 @@ arrangement policy and rendered result. It does not authenticate an agent.
 - The [Core adapter](src/oculus/lambda/core.ny) projects up to 64 cards,
   including split and picture-in-picture stage views. A captured drag keeps
   its grab offset. Only release commits a placement through Lambda policy.
+  The build selects the [catalogue adapter](src/oculus/lambda/dock_catalogue.ny)
+  when Lambda supplies `unibar_actions.ny` and the
+  [fixed-strip adapter](src/oculus/lambda/dock_legacy.ny) with older sources.
+  Both pass card gestures to the same Lambda desktop controller.
 - The [instrument presenter](src/oculus/lambda/instruments.ny) keeps the
   scene and transient labels together. Each desk retains a Lambda launcher.
   The presenter accounts for the Reactor, calendar, clock, geometry,

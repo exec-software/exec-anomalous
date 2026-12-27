@@ -44,6 +44,10 @@ records modifiers too. Try **Ctrl+Shift+1**, then search for `key 1`.
 **Delete** during capture clears a shortcut. Search for `unbound` to
 find it again. **Ctrl+Backspace** restores the selected default if free.
 Changes stay in the running desktop session.
+On the [free desktop](../../docs/adr/0242-resize-free-cards.md), drag a
+card's lower-right grip or press **Shift+Arrow** to resize it. Use
+**Home** to edit the desk beneath a held stage. The hosted profile saves
+committed sizes. The guest keeps them until the desktop service exits.
 Threshold's framebuffer remains active. The two-workspace demo below
 documents the earlier guest implementation, still available separately. The current
 [native file model](../../docs/adr/0184-one-root-and-tagged-files.md)
