@@ -229,6 +229,34 @@ impl owned_execution_group<3> {
         slot.committed = true;
     }
 
+    // The pinned image has eight load regions followed by the initial
+    // stack. Never substitute the new anonymous pages for the last load.
+    pub(in crate::arch::x86_64) fn android_thread_region(
+        &self,
+        call: &scheduler_call_authorization,
+    ) -> Option<(
+        crate::arch::x86_64::mapping_plan::planned_region,
+        physical_range,
+    )> {
+        let slot = self.android_mapping.as_ref()?;
+        let caller = self.launches[0].as_ref()?;
+        if self.loader_mapping.is_some()
+            || !slot.attached(call.caller(), 0, self.root(0).ok()?)
+            || !slot.successor(call)
+            || caller.task()? != call.caller()
+            || caller.stack_region() != 8
+        {
+            return None;
+        }
+        let base = caller.mapping();
+        let region = *base.plan().regions().nth(7)?;
+        let data = base.data_range(7)?;
+        slot.owner
+            .mapping()
+            .disjoint_from(data)
+            .then_some((region, data))
+    }
+
     pub(in crate::arch::x86_64) fn has_android_mapping(&self) -> bool {
         self.android_mapping.is_some()
     }

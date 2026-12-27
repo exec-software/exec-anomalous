@@ -1,4 +1,4 @@
-//! Verify all four Android linker lifetimes. Keep this in the existing Rust xtask
+//! Verify all six Android linker lifetimes. Keep this in the existing Rust xtask
 //! oracle so both profiles use identical boot, SYSCALL and saved-frame checks.
 use super::*;
 use anomalous_veil_protocol::invocation;
@@ -9,6 +9,7 @@ const held: &str = "kernel.android_linker_test.held";
 const fs_reply: &str = "kernel.android_linker_test.fs_reply";
 const identity_reply: &str = "kernel.android_linker_test.identity_reply";
 const mapping_reply: &str = "kernel.android_linker_test.mapping_reply";
+const tid_reply: &str = "kernel.android_linker_test.tid_reply";
 const passed: &str = "kernel.android_linker_test.passed";
 
 // Properties of the pinned image and stack. Offset 0xd8 locates Bionic's
@@ -16,6 +17,7 @@ const passed: &str = "kernel.android_linker_test.passed";
 const entry_rsp: u64 = stack_end - 0x100;
 const tcb: u64 = entry_rsp - 0xd8;
 const mapping_base: u64 = 0x1_0000_0000;
+const tid_address: u64 = 0x6019_d098;
 const startup_arguments: [u64; 6] = [0x1002, tcb, 0, 0, 0, 0];
 
 const reply_witness: &[&str] = &[
@@ -55,7 +57,7 @@ pub(super) fn verify(
     source: &[u8],
 ) -> Result<run_evidence, String> {
     if transcript.len() > android_transcript_limit {
-        return Err("Android linker transcript exceeds 32 KiB".into());
+        return Err("Android linker transcript exceeds 64 KiB".into());
     }
     let mut lines = transcript.lines().filter(|s| !s.trim().is_empty());
     let mut next = |event: &str| -> Result<structured_record, String> {
@@ -80,7 +82,14 @@ pub(super) fn verify(
         return Err("Android source or launch geometry differs from the retained plan".into());
     }
     let mut vendor = None;
-    for (scenario, returns, native_calls) in [(0, 0, 5), (1, 1, 11), (2, 3, 16), (3, 4, 22)] {
+    for (scenario, returns, native_calls) in [
+        (0, 0, 5),
+        (1, 1, 11),
+        (2, 3, 16),
+        (3, 4, 22),
+        (4, 5, 29),
+        (5, 6, 32),
+    ] {
         let launch = next(ready)?;
         let cpu = verify_launch(&launch, scenario, plan)?;
         if vendor
@@ -95,14 +104,13 @@ pub(super) fn verify(
             .map(|_| next(boundary))
             .collect::<Result<Vec<_>, _>>()?;
         for (sequence, call) in (1..).zip(&calls) {
-            let event = if sequence > returns {
-                held
-            } else if sequence == 1 {
-                fs_reply
-            } else if sequence == 4 {
-                mapping_reply
-            } else {
-                identity_reply
+            let event = match sequence {
+                seq if seq > returns => held,
+                1 => fs_reply,
+                2 | 3 | 6 => identity_reply,
+                4 => mapping_reply,
+                5 => tid_reply,
+                _ => return Err("unexpected Android linker reply".into()),
             };
             verify_call(call, &next(event)?, event, scenario, sequence, plan, source)?;
         }
@@ -228,7 +236,7 @@ fn verify_call(
             0x600b_d395,
             0x213,
             entry_rsp - 0x15c8,
-            [0x6019_d098, mapping_base, 3, 0x22, 0xffff_ffff, 0],
+            [tid_address, mapping_base, 3, 0x22, 0xffff_ffff, 0],
             [
                 tcb,
                 entry_rsp - 0x15a0,
@@ -238,11 +246,44 @@ fn verify_call(
                 0x6000_0040,
             ],
         ),
+        // A different guard calls gettid through the same syscall wrapper.
+        // Its unused arguments and saved registers identify this call site.
+        6 => (
+            186,
+            0x600a_39c6,
+            0x246,
+            entry_rsp - 0x1628,
+            [8, 1, 0, 0xffff_ffff, 0, 0x6019_c8b8],
+            [
+                0x6019_c8b8,
+                entry_rsp - 0x15f0,
+                0x6001_b028,
+                0x6000_0900,
+                0,
+                0x6019_d0a0,
+            ],
+        ),
+        // access() tail-calls faccessat with the zero-extended AT_FDCWD.
+        7 => (
+            269,
+            0x600b_c455,
+            0x246,
+            entry_rsp - 0x15e8,
+            [0xffff_ff9c, 0x6000_ab26, 4, 0xffff_ffff, 1, 0x6019_c8b8],
+            [
+                0x6019_d080,
+                entry_rsp - 0x15d0,
+                0x6001_b028,
+                0x6000_0948,
+                8,
+                0x6019_d0a0,
+            ],
+        ),
         _ => return Err("unexpected Android linker call".into()),
     };
     let committed = event != held;
     let result = match event {
-        identity_reply => 1,
+        identity_reply | tid_reply => 1,
         mapping_reply => mapping_base,
         _ => 0,
     };
@@ -280,9 +321,17 @@ fn verify_call(
             verify_fs_reply(evidence, scenario)?;
         } else if event == mapping_reply {
             verify_mapping_reply(evidence, scenario)?;
+        } else if event == tid_reply {
+            verify_tid_reply(evidence, scenario)?;
         } else {
-            // Only getpid exercises the refusal of the spent FS token.
-            let refused = u64::from(sequence == 2);
+            // getpid and the second gettid reject the spent FS and TID
+            // stage tokens respectively before accepting their scalar result.
+            let rejected_token = match sequence {
+                2 => 1,
+                3 => 0,
+                6 => 5,
+                _ => return Err("unexpected Android identity reply".into()),
+            };
             fields(
                 evidence,
                 identity_reply,
@@ -290,8 +339,8 @@ fn verify_call(
                     ("scenario", scenario),
                     ("sequence", sequence),
                     ("result_bits", result),
-                    ("rejected_token", refused),
-                    ("completion_rejections", refused),
+                    ("rejected_token", rejected_token),
+                    ("completion_rejections", u64::from(rejected_token != 0)),
                     ("fs_base", tcb),
                 ],
                 &[("pending_preserved", true), ("stage_cleared", true)],
@@ -434,6 +483,49 @@ fn verify_mapping_reply(reply: &structured_record, scenario: u64) -> Result<(), 
     )
 }
 
+fn verify_tid_reply(reply: &structured_record, scenario: u64) -> Result<(), String> {
+    let retired_sequence = match scenario {
+        4 => 6,
+        5 => 7,
+        _ => return Err("unexpected Android TID registration".into()),
+    };
+    fields(
+        reply,
+        tid_reply,
+        &[
+            ("scenario", scenario),
+            ("sequence", 5),
+            ("result_bits", 1),
+            ("address", tid_address),
+            ("byte_length", 4),
+            ("stage_token", 5),
+            ("stage_attempts", 3),
+            ("stage_rejections", 2),
+            ("rejected_address", mapping_base),
+            ("completion_rejections", 2),
+            ("rejected_token", 4),
+            ("rejected_result", 2),
+            ("fs_base", tcb),
+            ("region_start", 0x6018_c000),
+            ("region_end", 0x601a_9000),
+            ("word_before", 1),
+            ("word_at_commit", 1),
+            ("word_at_retirement", 1),
+            ("retired_sequence", retired_sequence),
+        ],
+        &[
+            ("writable", true),
+            ("nonexecutable", true),
+            ("original_owner", true),
+            ("pending_preserved", true),
+            ("pointers_preserved", true),
+            ("registration_retired", true),
+            ("stage_cleared", true),
+        ],
+        reply_witness,
+    )
+}
+
 fn verify_retirement(
     record: &structured_record,
     scenario: u64,
@@ -536,6 +628,36 @@ mod tests {
                     0x6000_0040,
                 ],
             ),
+            6 => (
+                186,
+                0x600a_39c8,
+                0x246,
+                0x7fff_0000_e8d8,
+                [8, 1, 0, 4294967295, 0, 0x6019_c8b8],
+                [
+                    0x6019_c8b8,
+                    0x7fff_0000_e910,
+                    0x6001_b028,
+                    0x6000_0900,
+                    0,
+                    0x6019_d0a0,
+                ],
+            ),
+            7 => (
+                269,
+                0x600b_c457,
+                0x246,
+                0x7fff_0000_e918,
+                [4294967196, 0x6000_ab26, 4, 4294967295, 1, 0x6019_c8b8],
+                [
+                    0x6019_d080,
+                    0x7fff_0000_e930,
+                    0x6001_b028,
+                    0x6000_0948,
+                    8,
+                    0x6019_d0a0,
+                ],
+            ),
             _ => unreachable!(),
         };
         let [rbx, rbp, r12, r13, r14, r15] = saved;
@@ -547,27 +669,30 @@ mod tests {
     }
 
     fn fixture() -> (String, [u64; plan_word_count], Vec<u8>) {
-        // Five disjoint initialized SYSCALL sites, no SDK dependency.
-        let source = [0x0f, 0x05, 0x90].repeat(5);
+        // Six initialized sites. Both gettid calls share one SYSCALL.
+        let source = [0x0f, 0x05, 0x90].repeat(6);
         let hash = linux_loader_entry_artifact::fnv64(&source);
         let mut plan = [0; plan_word_count];
-        plan[2..6].copy_from_slice(&[15, hash, 0x6004_4000, 0x7fff_0000_ff00]);
+        plan[2..6].copy_from_slice(&[18, hash, 0x6004_4000, 0x7fff_0000_ff00]);
         plan[12..16].copy_from_slice(&[0x4000_4600, 0x4000_0040, 0x6000_0000, 0x4000_d000]);
-        plan[43..58].copy_from_slice(&[
+        plan[43..61].copy_from_slice(&[
             0x600a_39c6,
             0,
             3,
             0x600b_c015,
             3,
             3,
-            0x600b_c678,
+            0x600b_c455,
             6,
             3,
-            0x600b_d395,
+            0x600b_c678,
             9,
             3,
-            0x600b_d455,
+            0x600b_d395,
             12,
+            3,
+            0x600b_d455,
+            15,
             3,
         ]);
         plan[72..74].copy_from_slice(&[0x600a_39c6, 0x600b_d458]);
@@ -577,12 +702,17 @@ mod tests {
             .take(8)
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        for (scenario, incarnation, raw, calls) in
-            [(0, 1, 1, 5), (1, 2, 2, 11), (2, 3, 4, 16), (3, 4, 5, 22)]
-        {
+        for (scenario, incarnation, raw, calls) in [
+            (0, 1, 1, 5),
+            (1, 2, 2, 11),
+            (2, 3, 4, 16),
+            (3, 4, 5, 22),
+            (4, 5, 6, 29),
+            (5, 6, 7, 32),
+        ] {
             let returns = raw - 1;
             lines.push(format!(
-                r#"{{"schema":1,"event":"{ready}","level":"info","scenario":{scenario},"incarnation":{incarnation},"caller_task":1,"caller_generation":1,"veil_task":3,"veil_generation":1,"tasks":3,"regions":9,"user_pages":438,"source_bytes":15,"source_fnv64":{hash},"file_source_bytes":0,"file_source_fnv64":0,"file_source_pages":0,"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"GenuineIntel"}}"#,
+                r#"{{"schema":1,"event":"{ready}","level":"info","scenario":{scenario},"incarnation":{incarnation},"caller_task":1,"caller_generation":1,"veil_task":3,"veil_generation":1,"tasks":3,"regions":9,"user_pages":438,"source_bytes":18,"source_fnv64":{hash},"file_source_bytes":0,"file_source_fnv64":0,"file_source_pages":0,"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"GenuineIntel"}}"#,
                 plan[4], plan[5], plan[12], plan[13], plan[14], plan[15],
             ));
             let mut evidence = Vec::new();
@@ -594,7 +724,7 @@ mod tests {
                 let fs = if seq == 1 { 0 } else { 0x7fff_0000_fe28_u64 };
                 let returned = seq < raw;
                 let result = match (returned, seq) {
-                    (true, 2 | 3) => 1,
+                    (true, 2 | 3 | 5 | 6) => 1,
                     (true, 4) => 4294967296,
                     _ => 0,
                 };
@@ -635,6 +765,8 @@ mod tests {
                     2 => [3, 4, 5, 6],
                     3 => [5, 6, 7, 8],
                     4 => [7, 8, 9, 10],
+                    5 => [9, 10, 11, 12],
+                    6 => [11, 12, 13, 14],
                     _ => unreachable!(),
                 };
                 let tickets = format!(
@@ -649,12 +781,21 @@ mod tests {
                     ));
                 } else if seq == 4 {
                     evidence.push(format!(
-                        r#"{{"schema":1,"event":"{mapping_reply}","level":"info","scenario":3,"sequence":4,"result_bits":4294967296,"byte_length":12288,"stage_token":4,"stage_attempts":3,"stage_rejections":2,"completion_rejections":1,"rejected_base":4294971392,"fs_base":140733193453096,"added_data_frames":3,"added_table_frames":4,"added_leases":2,"stack_pointer_value":4294967296,"thread_pointer_value":4294967296,{witness},{tickets},"zero_verified":true,"writable":true,"nonexecutable":true,"seam_verified":true,"guard_refused":true,"withdrawn":true,"resources_restored":true,"pending_preserved":true}}"#
+                        r#"{{"schema":1,"event":"{mapping_reply}","level":"info","scenario":{scenario},"sequence":4,"result_bits":4294967296,"byte_length":12288,"stage_token":4,"stage_attempts":3,"stage_rejections":2,"completion_rejections":1,"rejected_base":4294971392,"fs_base":140733193453096,"added_data_frames":3,"added_table_frames":4,"added_leases":2,"stack_pointer_value":4294967296,"thread_pointer_value":4294967296,{witness},{tickets},"zero_verified":true,"writable":true,"nonexecutable":true,"seam_verified":true,"guard_refused":true,"withdrawn":true,"resources_restored":true,"pending_preserved":true}}"#
+                    ));
+                } else if seq == 5 {
+                    evidence.push(format!(
+                        r#"{{"schema":1,"event":"{tid_reply}","level":"info","scenario":{scenario},"sequence":5,"result_bits":1,"address":1612304536,"byte_length":4,"stage_token":5,"stage_attempts":3,"stage_rejections":2,"rejected_address":4294967296,"completion_rejections":2,"rejected_token":4,"rejected_result":2,"fs_base":140733193453096,"region_start":1612234752,"region_end":1612353536,"word_before":1,"word_at_commit":1,"word_at_retirement":1,"retired_sequence":{raw},{witness},{tickets},"writable":true,"nonexecutable":true,"original_owner":true,"pending_preserved":true,"pointers_preserved":true,"registration_retired":true,"stage_cleared":true}}"#
                     ));
                 } else {
-                    let rejected = if seq == 2 { 1 } else { 0 };
+                    let (rejected, refusals) = match seq {
+                        2 => (1, 1),
+                        3 => (0, 0),
+                        6 => (5, 1),
+                        _ => unreachable!(),
+                    };
                     evidence.push(format!(
-                        r#"{{"schema":1,"event":"{identity_reply}","level":"info","scenario":{scenario},"sequence":{seq},"result_bits":1,"rejected_token":{rejected},"completion_rejections":{rejected},"fs_base":140733193453096,{witness},{tickets},"pending_preserved":true,"stage_cleared":true}}"#
+                        r#"{{"schema":1,"event":"{identity_reply}","level":"info","scenario":{scenario},"sequence":{seq},"result_bits":1,"rejected_token":{rejected},"completion_rejections":{refusals},"fs_base":140733193453096,{witness},{tickets},"pending_preserved":true,"stage_cleared":true}}"#
                     ));
                 }
             }
@@ -671,8 +812,8 @@ mod tests {
         let (log, plan, source) = fixture();
         verify(&log, &plan, &source).unwrap();
         let lines = log.lines().collect::<Vec<_>>();
-        assert_eq!(lines.len(), 40);
-        for end in [12, 18, 28] {
+        assert_eq!(lines.len(), 70);
+        for end in [12, 18, 28, 40, 54] {
             assert!(verify(&lines[..end].join("\n"), &plan, &source).is_err());
         }
         for index in 0..lines.len() {
@@ -692,9 +833,9 @@ mod tests {
     }
 
     #[test]
-    fn fourth_launch_fits_the_transcript_and_record_limits() {
+    fn all_six_launches_fit_the_transcript_and_record_limits() {
         let (log, plan, source) = fixture();
-        let full = format!("{log}{}", "\n".repeat(32 * 1024 - log.len()));
+        let full = format!("{log}{}", "\n".repeat(64 * 1024 - log.len()));
         verify(&full, &plan, &source).unwrap();
         assert!(verify(&format!("{full}\n"), &plan, &source).is_err());
 
@@ -743,33 +884,31 @@ mod tests {
             }
             rejects(index, r#""schema":1"#, r#""schema":1,"extra":0"#);
         }
-        // A different qualified CPU, stale ticket, no-op commit and matching
-        // changes to both nonvolatile frame copies must also be caught.
+        // A different qualified CPU, stale ticket and no-op commit must
+        // also be caught.
         rejects(12, "GenuineIntel", "AuthenticAMD");
         rejects(15, r#""rejected_token":2"#, r#""rejected_token":1"#);
         rejects(15, r#""frame_after_hex":"00"#, r#""frame_after_hex":"9e"#);
-        rejects(25, "b0fa0000ff7f0000", "b8fa0000ff7f0000");
-        rejects(26, "30e90000ff7f0000", "38e90000ff7f0000");
-        rejects(37, "30e90000ff7f0000", "38e90000ff7f0000");
-        rejects(38, "60e90000ff7f0000", "68e90000ff7f0000");
-        for index in [10, 15, 16, 23, 24, 34, 35] {
-            rejects(index, "a0fe0000ff7f0000", "b0fe0000ff7f0000");
-        }
+        rejects(67, r#""rejected_token":5"#, r#""rejected_token":4"#);
+        rejects(66, r#""retired_sequence":7"#, r#""retired_sequence":6"#);
     }
 
     #[test]
     fn matching_foreign_ids_and_replayed_ticket_pairs_are_rejected() {
         let (log, plan, source) = fixture();
-        // Alter both syscalls and both saved RAX results together.
-        // Equality alone cannot establish the initial namespace identity.
+        // Change all returned identifiers, including the registration
+        // and the second gettid. Agreement alone cannot establish identity.
         let wrong_id = log
             .replace(r#""result_bits":1"#, r#""result_bits":7"#)
+            .replace(r#""word_before":1"#, r#""word_before":7"#)
+            .replace(r#""word_at_commit":1"#, r#""word_at_commit":7"#)
+            .replace(r#""word_at_retirement":1"#, r#""word_at_retirement":7"#)
             .replace(
                 r#""frame_after_hex":"0100000000000000"#,
                 r#""frame_after_hex":"0700000000000000"#,
             );
-        assert_eq!(wrong_id.matches(r#""result_bits":7"#).count(), 8);
-        assert_eq!(wrong_id.matches(r#""frame_after_hex":"07"#).count(), 4);
+        assert_eq!(wrong_id.matches(r#""result_bits":7"#).count(), 22);
+        assert_eq!(wrong_id.matches(r#""frame_after_hex":"07"#).count(), 11);
         assert!(verify(&wrong_id, &plan, &source).is_err());
 
         // Both sides of the same transition must name the new incarnation,
@@ -778,13 +917,70 @@ mod tests {
         assert_eq!(replay.matches(&words(&[2, 0, 3, 4])).count(), 3);
         assert!(verify(&replay, &plan, &source).is_err());
 
-        // The mmap exchange and the held set_tid_address must stay on
-        // incarnation four, including the common gettid -> mmap ticket.
-        for (a, b, count) in [(7, 8, 2), (9, 10, 1)] {
-            let ticket = words(&[4, 0, a, b]);
+        // Each adjacent return shares a ticket with its successor.
+        // The last ticket in each incarnation names the held call only.
+        for (incarnation, a, b, count) in [
+            (4, 7, 8, 2),
+            (4, 9, 10, 1),
+            (5, 9, 10, 2),
+            (5, 11, 12, 1),
+            (6, 9, 10, 2),
+            (6, 11, 12, 2),
+            (6, 13, 14, 1),
+        ] {
+            let ticket = words(&[incarnation, 0, a, b]);
             assert_eq!(log.matches(&ticket).count(), count);
-            let stale = log.replace(&ticket, &words(&[3, 0, a, b]));
+            let stale = log.replace(&ticket, &words(&[incarnation - 1, 0, a, b]));
             assert!(verify(&stale, &plan, &source).is_err());
+        }
+    }
+
+    fn change_word(line: &mut String, field: &str, index: usize, old: u64, new: u64) {
+        let prefix = format!(r#""{field}":""#);
+        let offset = line.find(&prefix).unwrap() + prefix.len() + 16 * index;
+        assert_eq!(&line[offset..offset + 16], words(&[old]));
+        line.replace_range(offset..offset + 16, &words(&[new]));
+    }
+
+    #[test]
+    fn changing_both_saved_copies_of_a_nonvolatile_register_is_rejected() {
+        let (log, plan, source) = fixture();
+        for line in log.lines().filter(|line| line.contains("frame_before_hex")) {
+            let record = json_parser::new(line).parse_record().unwrap();
+            let frame = reply_frame(&record, "frame_before_hex").unwrap();
+            for index in [1, 4, 11, 12, 13, 14] {
+                let mut changed = line.to_owned();
+                let old = frame[index];
+                for field in ["frame_before_hex", "frame_after_hex"] {
+                    change_word(&mut changed, field, index, old, old ^ 8);
+                }
+                assert!(verify(&log.replace(line, &changed), &plan, &source).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn tid_registration_requires_the_exact_original_word() {
+        let (log, plan, source) = fixture();
+        // Even a matching packet and frame pair cannot select a different
+        // aligned word in the same region or the new temporary TLS mapping.
+        for (boundary_index, reply_index) in [(45, 51), (59, 66)] {
+            for address in [0x6019_d09c, 0x1_0000_0000] {
+                let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
+                for index in [boundary_index, reply_index] {
+                    assert!(lines[index].contains("1612304536"));
+                    lines[index] = lines[index].replace("1612304536", &address.to_string());
+                }
+                let reply = &mut lines[reply_index];
+                for (field, word) in [
+                    ("request_hex", 3),
+                    ("frame_before_hex", 6),
+                    ("frame_after_hex", 6),
+                ] {
+                    change_word(reply, field, word, 0x6019_d098, address);
+                }
+                assert!(verify(&lines.join("\n"), &plan, &source).is_err());
+            }
         }
     }
 
@@ -806,11 +1002,7 @@ mod tests {
             (38, "frame_before_hex", 5),
             (38, "frame_after_hex", 5),
         ] {
-            let record = &mut lines[line];
-            let prefix = format!(r#""{field}":""#);
-            let offset = record.find(&prefix).unwrap() + prefix.len() + 16 * word;
-            assert_eq!(&record[offset..offset + 16], "0000000001000000");
-            record.replace_range(offset..offset + 16, "0000000002000000");
+            change_word(&mut lines[line], field, word, 0x1_0000_0000, 0x2_0000_0000);
         }
         assert!(verify(&lines.join("\n"), &plan, &source).is_err());
     }
@@ -819,12 +1011,12 @@ mod tests {
     fn each_byte_of_requests_frames_correlations_and_tcb_is_checked() {
         let (log, plan, source) = fixture();
         for (field, bytes, count) in [
-            ("request_hex", 80, 12),
-            ("frame_before_hex", 176, 12),
-            ("frame_after_hex", 176, 12),
-            ("correlation_hex", 32, 8),
-            ("next_correlation_hex", 32, 8),
-            ("stack_hex", 72, 3),
+            ("request_hex", 80, 25),
+            ("frame_before_hex", 176, 25),
+            ("frame_after_hex", 176, 25),
+            ("correlation_hex", 32, 19),
+            ("next_correlation_hex", 32, 19),
+            ("stack_hex", 72, 5),
         ] {
             let prefix = format!(r#""{field}":""#);
             assert_eq!(log.matches(&prefix).count(), count);
@@ -844,7 +1036,7 @@ mod tests {
 
     #[test]
     fn all_syscall_sites_require_real_initialized_instructions() {
-        for offset in [1, 4, 7, 10, 13] {
+        for offset in [1, 4, 7, 10, 13, 16] {
             let (log, mut plan, mut source) = fixture();
             let prior = plan[3].to_string();
             source[offset] = 0x90;

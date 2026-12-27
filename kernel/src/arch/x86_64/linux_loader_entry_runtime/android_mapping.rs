@@ -1,4 +1,4 @@
-//! Native operation 35 in the fourth launch. Only the observer recognizes
+//! Native operation 35 from the fourth launch onward. Only the observer recognizes
 //! the foreign syscall. The supervisor checks a single native placement,
 //! observes two fixture addresses and holds the sealed successor.
 use super::*;
@@ -110,7 +110,7 @@ impl receipt {
     }
 
     pub(super) fn qualified(&self, state: &runtime) -> bool {
-        if state.scenario != 3 {
+        if state.scenario < 3 {
             return self == &Self::default() && !state.execution.has_android_mapping();
         }
         let base = state.boundaries[3].result_bits;
@@ -129,7 +129,10 @@ impl receipt {
         stack: &android_stack::witness,
         base: u64,
     ) {
-        if !execution.has_android_mapping() || self.staged.is_some() || self.pointers.is_some() {
+        if !execution.has_android_mapping()
+            || self.staged.is_some()
+            || self.pointers.is_some_and(|words| words != [base; 2])
+        {
             fail("android_mapping_successor");
         }
         let tasks = prepared.tasks();
@@ -171,10 +174,14 @@ impl receipt {
         }
         // Fixed fixture observations only. Neither sampled word determines
         // placement, supplies a dereference address or authorizes a reply.
-        self.pointers = Some([
+        let pointers = [
             read(stack.base + stack.bytes.len() as u64),
             read(0x6019_d380),
-        ]);
+        ];
+        if pointers != [base; 2] {
+            fail("android_mapping_pointer_change");
+        }
+        self.pointers = Some(pointers);
     }
 }
 

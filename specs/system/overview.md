@@ -532,6 +532,10 @@ returns matching IDs to the process leader and holds the first mapping
 request. The [fourth launch](../../docs/adr/0233-map-the-android-linker-thread-storage.md)
 returns three zeroed, writable, non-executable pages. Bionic stores
 their base in two places before the observer holds `set_tid_address`.
+The [next two launches](../../docs/adr/0234-register-the-android-linker-exit-word.md)
+register the four-byte word in the original interpreter image. The fifth
+stops at the second `gettid`. The sixth returns the same thread ID and
+holds `faccessat` for `/dev/urandom`. The registration ends with its caller.
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
 runtime behavior and display protocols need separate tests for each platform.

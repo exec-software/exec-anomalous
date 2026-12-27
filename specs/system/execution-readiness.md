@@ -1,19 +1,23 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker thread storage (2026-12-27)
+## Android 16 linker thread registration (2026-12-27)
 
-The pinned x86-64 `linker64` runs four times per boot at 96 and 320 MiB
-with the API 35 PIE mapped alongside it. The first three launches hold
-`ARCH_SET_FS`, `getpid` and `mmap` respectively. The fourth installs the
-temporary thread pointer, returns 1 from both ID calls and completes
-the private anonymous `mmap` at `0x100000000`.
+The pinned x86-64 `linker64` runs six times per boot at 96 and 320 MiB
+with the API 35 PIE mapped alongside it. The first four launches hold
+`ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
-The caller owns three zeroed, writable, non-executable pages. Bionic
-records the base in its thread structure and its stack-backed thread
-control block. Both values are visible when the observer holds
-`set_tid_address(0x6019d098)`. The proposed exit word is part of the
-original interpreter mapping. It remains unregistered. All three tasks
-retire and the guest restores the original page tree and allocator counts.
+The fifth launch registers the aligned four-byte word at `0x6019d098`
+in the original writable interpreter region. The call returns the same
+thread ID as the earlier `gettid`. The observer holds a second `gettid`.
+The sixth launch returns 1 from that call as well and holds
+`faccessat(AT_FDCWD, "/dev/urandom", R_OK)`. This establishes the request
+only. The guest has neither opened the device nor provided random bytes.
+
+In both launches the caller retains its thread pointer and both links
+to the separate 12 KiB allocation. The registered word remains 1 until
+the supervisor retires the registration. All three tasks retire and the
+guest restores the original page tree and allocator counts. Shared
+thread exit and futex wakeups remain untested.
 
 The freestanding NDK entry and the four-image host plan remain separate
 tests. Only the stock emulator has reached the dynamic program's entry
@@ -25,8 +29,9 @@ loading, APKs and framework services remain open.
 [ADR 0231](../../docs/adr/0231-install-the-android-linker-thread-pointer.md) ·
 [ADR 0232](../../docs/adr/0232-return-the-android-initial-thread-identity.md) ·
 [ADR 0233](../../docs/adr/0233-map-the-android-linker-thread-storage.md) ·
+[ADR 0234](../../docs/adr/0234-register-the-android-linker-exit-word.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Mapping.md)
+[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Registration.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

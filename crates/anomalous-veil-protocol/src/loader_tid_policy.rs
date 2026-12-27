@@ -32,6 +32,31 @@ impl android_initial_thread {
     }
 }
 
+/// Bionic registers the main thread's own TID word after the temporary TLS
+/// mapping. Only RDI is an argument. The native owner checks the live extent.
+pub fn android_set_tid_address(request: invocation, acknowledged: u64) -> Option<u64> {
+    let address = request.arguments()[0];
+    (acknowledged == 4
+        && request.sequence() == 5
+        && request.number() == 218
+        && address == 0x6019_d098)
+        .then_some(address)
+}
+
+/// A second gettid follows the delayed registration acknowledgement. Reuse
+/// this observer's earlier gettid result, independent of unused registers.
+pub fn android_registered_gettid(
+    request: invocation,
+    acknowledged: u64,
+    previous_tid: u64,
+) -> Option<u64> {
+    (acknowledged == 5
+        && request.sequence() == 6
+        && request.number() == 186
+        && previous_tid == initial_task_id)
+        .then_some(previous_tid)
+}
+
 /// Recognize the pinned registration after the FS reply. The embedding still
 /// authenticates the current caller, previous acknowledgement and live owner.
 pub fn set_tid_address(request: invocation, acknowledged: u64) -> Option<u64> {
@@ -84,6 +109,62 @@ mod tests {
                     let leader = android_initial_thread::at_getpid(process, 1).unwrap();
                     assert_eq!(leader.gettid(query, prior), None);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn android_registers_the_linker_word_and_reuses_the_acknowledged_tid() {
+        let leader =
+            android_initial_thread::at_getpid(invocation::new(2, 39, [0; 6]).unwrap(), 1).unwrap();
+        let tid = leader
+            .gettid(invocation::new(3, 186, [0; 6]).unwrap(), 2)
+            .unwrap();
+        for unused in [0, u64::MAX] {
+            let mut args = [unused; 6];
+            args[0] = 0x6019_d098;
+            let registration = invocation::new(5, 218, args).unwrap();
+            assert_eq!(android_set_tid_address(registration, 4), Some(args[0]));
+            assert_eq!(set_tid_address(registration, 4), None);
+            let next = invocation::new(6, 186, [unused; 6]).unwrap();
+            assert_eq!(android_registered_gettid(next, 5, tid), Some(tid));
+            for wrong in [0, 2, tid | (1 << 32)] {
+                assert_eq!(android_registered_gettid(next, 5, wrong), None);
+            }
+        }
+    }
+
+    #[test]
+    fn android_rejects_a_different_word_or_registration_history() {
+        let word = 0x6019_d098;
+        for address in [
+            0,
+            word + 1,
+            word + 4,
+            word | (1 << 32),
+            0x1_0000_0000,
+            tid_address,
+        ] {
+            let request = invocation::new(5, 218, [address, 0, 0, 0, 0, 0]).unwrap();
+            assert_eq!(android_set_tid_address(request, 4), None);
+        }
+        for (sequence, number, ack) in [(5, 218, 4), (6, 186, 5)] {
+            for (seq, nr, prior) in [
+                (sequence - 1, number, ack),
+                (sequence + 1, number, ack),
+                (sequence | (1 << 32), number, ack),
+                (sequence, 39, ack),
+                (sequence, number | (1 << 32), ack),
+                (sequence, number, ack - 1),
+                (sequence, number, ack + 1),
+                (sequence, number, ack | (1 << 32)),
+            ] {
+                let request = invocation::new(seq, nr, [word, 0, 0, 0, 0, 0]).unwrap();
+                assert_eq!(android_set_tid_address(request, prior), None);
+                assert_eq!(
+                    android_registered_gettid(request, prior, initial_task_id),
+                    None
+                );
             }
         }
     }

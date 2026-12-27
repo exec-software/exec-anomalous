@@ -1410,7 +1410,8 @@ impl runtime {
             || self.head.needs_token()
             || self.relro.needs_token();
         #[cfg(feature = "android_linker_test")]
-        let staged = staged || (android_profile && self.android.mapping_pending());
+        let staged = staged
+            || (android_profile && (self.android.mapping_pending() || self.android.word_pending()));
         if !self.authenticated_request(value.destination_index)
             || !matches!(value.data, 0 | 2)
             || value.register_8 != 0
@@ -3001,6 +3002,13 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             reply = state.fs_stage_call(value);
             frame
         }
+        #[cfg(feature = "android_linker_test")]
+        anomalous_veil_protocol::exit_word_stage::caller_exit_word_stage_operation
+            if android_profile && state.selected == 2 && state.started[2] =>
+        {
+            reply = android::stage_word(state, value);
+            frame
+        }
         anomalous_veil_protocol::exit_word_stage::caller_exit_word_stage_operation
             if state.selected == 2 && state.started[2] =>
         {
@@ -3370,7 +3378,7 @@ pub(super) fn run() -> ! {
             .write(decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    let stop = if android_profile { 3 } else { last_scenario };
+    let stop = if android_profile { 5 } else { last_scenario };
     for scenario in first_scenario..=stop {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
