@@ -8,6 +8,7 @@ mod editor_smoke;
 mod graphics_smoke;
 #[path = "workspace_pointer_smoke.rs"]
 mod pointer_smoke;
+mod uniscreen;
 
 pub(super) const feature: &str = "workspace_dev";
 const package: &str = "anomalous-workspace-service";
@@ -17,6 +18,23 @@ const image_capacity: u64 = 0x40000;
 const data_base: u64 = 0x0000_6000_0008_1000;
 const data_capacity: u64 = 0x7000;
 const symbol_prefix: &str = "anomalous_workspace_service";
+
+/// Both services use the same workspace kernel, gate, address space and
+/// payload inspection. Only an explicit Uniscreen command changes the vessel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum service {
+    workspace,
+    uniscreen,
+}
+
+impl service {
+    pub(super) fn image_name(self) -> &'static str {
+        match self {
+            Self::workspace => "workspace-dev.img",
+            Self::uniscreen => "uniscreen-dev.img",
+        }
+    }
+}
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
@@ -97,27 +115,56 @@ pub(super) fn run(guard: workspace_lock) -> Result<(), String> {
     )
 }
 
-pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, String> {
+pub(super) fn build_uniscreen() -> Result<built_image, String> {
+    let image = build_image_for_service(&[feature], None, service::uniscreen)?;
+    println!("Uniscreen guest image inspected: {}", image.path.display());
+    Ok(image)
+}
+
+pub(super) fn run_uniscreen(guard: workspace_lock) -> Result<(), String> {
+    let image = build_uniscreen()?;
+    desktop_dev::launch_image(
+        &image.path,
+        guard,
+        "Anomalous Uniscreen",
+        "Ctrl+K opens the command palette. S opens Settings. Tab switches desks. Q returns to the shell.",
+    )
+}
+
+pub(super) fn package_image(
+    root: &Path,
+    build: &Path,
+    selected_service: service,
+) -> Result<artifact, String> {
     let target = root.join(format!("targets/{target_name}.json"));
     verify_semantic_surface_target_cfg(root, &target)?;
     let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
-    run_checked(
-        root,
-        cargo,
-        [
-            OsString::from("-Zjson-target-spec"),
-            OsString::from("-Zbuild-std=core,compiler_builtins"),
-            OsString::from("-Zbuild-std-features=compiler-builtins-mem"),
-            OsString::from("build"),
-            OsString::from("--release"),
-            OsString::from("--package"),
-            OsString::from(package),
-            OsString::from("--target"),
-            target.into_os_string(),
-            OsString::from("--locked"),
-            OsString::from("--no-default-features"),
-        ],
-    )?;
+    let mut arguments = vec![
+        OsString::from("-Zjson-target-spec"),
+        OsString::from("-Zbuild-std=core,compiler_builtins"),
+        OsString::from("-Zbuild-std-features=compiler-builtins-mem"),
+        OsString::from("build"),
+        OsString::from("--release"),
+        OsString::from("--package"),
+        OsString::from(package),
+        OsString::from("--target"),
+        target.into_os_string(),
+        OsString::from("--locked"),
+        OsString::from("--no-default-features"),
+    ];
+    let output = build.join("uniscreen");
+    let build = match selected_service {
+        service::workspace => {
+            run_checked(root, cargo, arguments)?;
+            build
+        }
+        service::uniscreen => {
+            let inputs = uniscreen::compile(root, &output)?;
+            arguments.extend(["--features".into(), "uniscreen".into()]);
+            run_checked_with_environments(root, cargo, arguments, &inputs)?;
+            output.as_path()
+        }
+    };
     let cargo_elf = root
         .join("target")
         .join(target_name)
@@ -142,6 +189,9 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     }
     let symbol =
         |suffix: &str| symbol_u64_from_listing(&listing, &format!("{symbol_prefix}_{suffix}"));
+    if selected_service == service::uniscreen {
+        uniscreen::check_linked(root, &elf, &listing, &parsed)?;
+    }
     if symbol("entry")? != image_base
         || symbol("image_start")? != image_base
         || symbol("image_payload_end")? != image_base + image.len() as u64
