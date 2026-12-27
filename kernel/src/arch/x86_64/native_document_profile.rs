@@ -364,7 +364,15 @@ impl runtime {
 }
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
+struct launch_evidence {
+    protected_inputs: usize,
+    pinned_document_versions: usize,
+    remaining_pins: usize,
+}
+
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
 struct runtime_record {
+    launch: launch_evidence,
     application: document_evidence,
     arena_copies: u64,
     zeroed_bytes: u64,
@@ -566,14 +574,7 @@ struct launch_objects {
 }
 
 impl launch_objects {
-    fn acquire(state: &mut runtime) -> Self {
-        static instances: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
-        let instance = instances
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .ok()
-            .and_then(NonZeroU64::new)
-            .unwrap_or_else(|| fail("document_instance_exhausted"));
-        let mut table = object_table::new(instance);
+    fn versions(scenario: usize) -> (object_version, object_version) {
         let one = NonZeroU64::MIN;
         // Separate fixture stores for the admitted payload and RAM service.
         let program = object_version {
@@ -583,9 +584,21 @@ impl launch_objects {
         };
         let seed = object_version {
             store: NonZeroU64::new(2).unwrap(),
-            object: document_identity(state.scenario),
+            object: document_identity(scenario),
             version: one,
         };
+        (program, seed)
+    }
+
+    fn acquire(state: &mut runtime) -> Self {
+        static instances: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+        let instance = instances
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .ok()
+            .and_then(NonZeroU64::new)
+            .unwrap_or_else(|| fail("document_instance_exhausted"));
+        let mut table = object_table::new(instance);
+        let (program, seed) = Self::versions(state.scenario);
         let client = state.identities[0];
         let owner = object_owner::user(client);
         table
@@ -618,7 +631,24 @@ impl launch_objects {
         }
     }
 
-    fn release(mut self, state: &mut runtime) {
+    fn release(mut self, state: &mut runtime) -> launch_evidence {
+        // Measure what survived the guest and any service fault. Report
+        // only counts, never the task identities or the object keys.
+        let (program, seed) = Self::versions(state.scenario);
+        let observe = |table: &object_table<2, 2>, key| {
+            table
+                .inspect(key)
+                .unwrap_or_else(|_| fail("document_object_missing"))
+        };
+        let image = observe(&self.table, program);
+        let document = observe(&self.table, seed);
+        if image.origin != object_owner::kernel
+            || image.pin_count() != 1
+            || document.origin != object_owner::user(state.identities[0])
+            || document.protected
+        {
+            fail("document_object_provenance");
+        }
         self.table
             .unpin(
                 &mut state.tasks,
@@ -630,6 +660,16 @@ impl launch_objects {
                     .unpin(&mut state.tasks, object_owner::kernel, self.program)
             })
             .unwrap_or_else(|_| fail("document_object_release"));
+        let remaining_pins =
+            observe(&self.table, program).pin_count() + observe(&self.table, seed).pin_count();
+        if remaining_pins != 0 {
+            fail("document_object_leak");
+        }
+        launch_evidence {
+            protected_inputs: usize::from(image.protected),
+            pinned_document_versions: document.pin_count(),
+            remaining_pins,
+        }
     }
 }
 
@@ -775,7 +815,7 @@ fn run_arena_pair(
     }
     // Neither a fault nor an exit alone releases a launch dependency.
     // Both contexts and all channels have now been withdrawn.
-    objects.release(state);
+    let launch = objects.release(state);
     // SAFETY: Bootstrap restored, tasks terminal and all contexts withdrawn;
     // every mapping/arena/alias lease stays retained until explicit teardown.
     unsafe {
@@ -803,6 +843,7 @@ fn run_arena_pair(
         fail("runtime_final_accounting");
     }
     let record = runtime_record {
+        launch,
         application: e,
         arena_copies: state.arena_copies,
         zeroed_bytes: state.zeroed_bytes,
@@ -1190,7 +1231,7 @@ pub(super) fn run() -> ! {
     let mut serial = serial_port::com1();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.native_document_test.ready","level":"info","tasks":2,"scenarios":4,"channels":4,"descriptor_bytes":128,"arena_bytes":32768,"mappings_per_task":4,"data_frames":48,"table_frames":18,"leases":12,"protected_inputs":1,"pinned_document_versions":1}}"#
+        r#"{{"schema":1,"event":"kernel.native_document_test.ready","level":"info","tasks":2,"scenarios":4,"channels":4,"descriptor_bytes":128,"arena_bytes":32768,"mappings_per_task":4,"data_frames":48,"table_frames":18,"leases":12}}"#
     );
     let mut zeroed_bytes = 0;
     for (scenario, record) in execution_order.into_iter().zip(records) {
@@ -1203,9 +1244,12 @@ pub(super) fn run() -> ! {
         };
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.native_document_test.scenario","level":"info","scenario":{},"starts":{},"zeroed_bytes":{},"calls":{},"timer_ticks":{},"cooperative_switches":{},"surfaces":{},"inputs":{},"requests":{},"replies":{},"surface_deliveries":{},"input_deliveries":{},"request_deliveries":{},"reply_deliveries":{},"surface_acks":{},"input_acks":{},"request_acks":{},"reply_acks":{},"denials":{},"bad_copies":{},"invalid":{},"closed":{},"discarded":{},"rows":{},"exits":{},"faults":{},"fault_kind":"{}","arena_copies":{},"resources_restored":true}}"#,
+            r#"{{"schema":1,"event":"kernel.native_document_test.scenario","level":"info","scenario":{},"starts":{},"protected_inputs":{},"pinned_document_versions":{},"remaining_launch_pins":{},"zeroed_bytes":{},"calls":{},"timer_ticks":{},"cooperative_switches":{},"surfaces":{},"inputs":{},"requests":{},"replies":{},"surface_deliveries":{},"input_deliveries":{},"request_deliveries":{},"reply_deliveries":{},"surface_acks":{},"input_acks":{},"request_acks":{},"reply_acks":{},"denials":{},"bad_copies":{},"invalid":{},"closed":{},"discarded":{},"rows":{},"exits":{},"faults":{},"fault_kind":"{}","arena_copies":{},"resources_restored":true}}"#,
             scenario,
             record.starts,
+            record.launch.protected_inputs,
+            record.launch.pinned_document_versions,
+            record.launch.remaining_pins,
             record.zeroed_bytes,
             e.calls,
             e.timer_ticks,

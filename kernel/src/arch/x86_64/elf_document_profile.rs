@@ -255,7 +255,7 @@ fn emit_ready(image: artifact, loader: evidence) {
     let mut serial = serial_port::com1();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.elf_document_test.ready","level":"info","tasks":2,"routes":2,"scenarios":4,"channels":4,"descriptor_bytes":128,"arena_bytes":32768,"mappings_per_task":4,"data_frames":48,"table_frames":18,"leases":12,"protected_inputs":1,"pinned_document_versions":1}}"#
+        r#"{{"schema":1,"event":"kernel.elf_document_test.ready","level":"info","tasks":2,"routes":2,"scenarios":4,"channels":4,"descriptor_bytes":128,"arena_bytes":32768,"mappings_per_task":4,"data_frames":48,"table_frames":18,"leases":12}}"#
     );
     let _ = writeln!(
         serial,
@@ -274,10 +274,13 @@ fn emit_record(route: usize, scenario: usize, record: runtime_record) {
     };
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.elf_document_test.scenario","level":"info","route":{},"scenario":{},"starts":{},"zeroed_bytes":{},"calls":{},"timer_ticks":{},"cooperative_switches":{},"surfaces":{},"inputs":{},"requests":{},"replies":{},"surface_deliveries":{},"input_deliveries":{},"request_deliveries":{},"reply_deliveries":{},"surface_acks":{},"input_acks":{},"request_acks":{},"reply_acks":{},"denials":{},"bad_copies":{},"invalid":{},"closed":{},"discarded":{},"rows":{},"exits":{},"faults":{},"fault_kind":"{}","arena_copies":{},"resources_restored":true}}"#,
+        r#"{{"schema":1,"event":"kernel.elf_document_test.scenario","level":"info","route":{},"scenario":{},"starts":{},"protected_inputs":{},"pinned_document_versions":{},"remaining_launch_pins":{},"zeroed_bytes":{},"calls":{},"timer_ticks":{},"cooperative_switches":{},"surfaces":{},"inputs":{},"requests":{},"replies":{},"surface_deliveries":{},"input_deliveries":{},"request_deliveries":{},"reply_deliveries":{},"surface_acks":{},"input_acks":{},"request_acks":{},"reply_acks":{},"denials":{},"bad_copies":{},"invalid":{},"closed":{},"discarded":{},"rows":{},"exits":{},"faults":{},"fault_kind":"{}","arena_copies":{},"resources_restored":true}}"#,
         route,
         scenario,
         record.starts,
+        record.launch.protected_inputs,
+        record.launch.pinned_document_versions,
+        record.launch.remaining_pins,
         record.zeroed_bytes,
         e.calls,
         e.timer_ticks,

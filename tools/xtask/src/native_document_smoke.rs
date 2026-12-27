@@ -172,8 +172,6 @@ pub(super) fn ready_numbers() -> Vec<(&'static str, u64)> {
         ("data_frames", 48),
         ("table_frames", 18),
         ("leases", 12),
-        ("protected_inputs", 1),
-        ("pinned_document_versions", 1),
     ]
 }
 fn passed_numbers() -> Vec<(&'static str, u64)> {
@@ -198,6 +196,9 @@ pub(super) fn scenario_numbers(scenario: usize) -> Vec<(&'static str, u64)> {
     vec![
         ("scenario", scenario as u64),
         ("starts", 2),
+        ("protected_inputs", 1),
+        ("pinned_document_versions", 1),
+        ("remaining_launch_pins", 0),
         ("zeroed_bytes", 65536),
         ("calls", if normal { 276 } else { 107 }),
         ("cooperative_switches", if normal { 42 } else { 17 }),

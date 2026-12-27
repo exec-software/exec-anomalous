@@ -61,9 +61,11 @@ reference accounting across views, and crash recovery through publication.
 ## Verification
 
 Run `cargo test -p kernel --lib`, then `./djinn run -- native-document-smoke`
-and `./djinn run -- elf-document-smoke`. The ready evidence requires one
-protected input and one pinned document version per launch. Exercise
-normal completion and faults on both sides of the document save.
+and `./djinn run -- elf-document-smoke`. Each launch reports the
+protected input and pinned document counts observed after both contexts
+are withdrawn, then the remaining pins after release. Require one protected
+input, one pinned version and zero remaining pins in every scenario,
+including faults on both sides of the document save.
 
 In a checkout with the cleanup submodule initialized, run
 `./djinn run -- cleanup-smoke` and `./djinn run -- cleanup-atoma-smoke`
