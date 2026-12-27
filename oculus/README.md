@@ -47,12 +47,22 @@ Desks, the command palette, Reactor and Settings are on the right.
 | Escape | Cancel shortcut capture, dismiss an inlay or leave a stage. |
 | Q from the desk | Return to the bootstrap shell. Type `desktop` and press Enter for a fresh session. |
 
-To remap a shortcut, open **Settings → Keyboard shortcuts**, activate a row
-and press a letter. Its modifier stays fixed. A conflict leaves the old
-binding intact and capture open. Escape cancels capture. **Reset shortcuts**
-restores all thirteen defaults, including Undo, Redo, motion and the drawer.
-Ctrl+Shift+P always opens the palette from a desk.
-All changes end with the session.
+To remap a shortcut, open **Settings → Keyboard shortcuts**. Click a row
+or press **Enter**, then press the combination you want. Use A–Z, the top
+row digits, backtick or slash with optional **Shift**, **Ctrl** or **Alt**.
+Shift can accompany Ctrl or Alt. Bare **/**, **Ctrl+Shift+P** and
+combinations with both Ctrl and Alt are reserved. The guest uses US base
+keys, so the shifted number 1 appears as **Shift + 1**.
+
+| While editing shortcuts | Result |
+| --- | --- |
+| **Escape** during capture | Keep the old binding. If a combination is taken, the editor names its owner and waits for another. |
+| **Delete** or **Clear** during capture | Remove that command's shortcut. The command stays in the catalogue. |
+| **Ctrl+Backspace** on a row or click the return arrow beside its original key | Restore that default if it is free. |
+| **Reset shortcuts** | Review the pending reset. Press **Y** or click **Reset all** to restore all thirteen defaults. **Escape** or **Cancel** keeps your changes. |
+
+**Ctrl+Shift+P** opens the palette from a desk even if its editable
+binding has been cleared. Changes apply to both desks for this session.
 
 Try **/** or search for **Explore UNIBAR** in the palette. Exploration
 starts on Activity with a live event count. Press **Right** four times
@@ -77,10 +87,11 @@ Click a scope or press **/** to cycle through them with the same query.
 footer arrows page through longer lists. **Escape** or a click outside
 returns to the Settings page and row where you started.
 
-In **Keyboard shortcuts**, **/** starts in **Keys**. Search for `key d`
-to find bindings using D, including modified chords. Select Drawer,
-press **Enter**, then **J**. The search now finds the drawer under
-`key j`. Escape cancels a pending remap. Binding changes last for this session.
+In **Keyboard shortcuts**, **/** starts in **Keys**. Search for `key d`,
+select Drawer, press **Enter**, then **Ctrl+Shift+1**. Look up `key 1`
+to see every binding on that base key. Try `unbound` to find cleared
+shortcuts. Immediately after typing `key `, slash completes `key /`
+instead of cycling the scope.
 
 The drawer starts three quarters down the right edge. Press **D**, then
 **Up** and **Enter** to reach **Drawer settings**. Drag anywhere on the

@@ -69,8 +69,14 @@ pub fn exec_anomalous_oculus_command_title(action: i64) -> text
 end fn
 
 # US set 1 make codes. Extended keys never alias letters.
-pub fn exec_anomalous_oculus_input_scan_letter(raw: i64) -> i64
+pub fn exec_anomalous_oculus_input_scan_symbol(raw: i64) -> i64
     let code = raw & 255
+    if code >= 2 then
+        if code <= 10 then return code + 47 end if
+    end if
+    if code == 11 then return 48 end if
+    if code == 41 then return 96 end if
+    if code == 53 then return 47 end if
     if code < 16 then return 0 end if
     if code <= 25 then return exec_anomalous_oculus_text_octet("qwertyuiop", code - 16) end if
     if code < 30 then return 0 end if
@@ -81,9 +87,10 @@ pub fn exec_anomalous_oculus_input_scan_letter(raw: i64) -> i64
     return 0
 end fn
 
-# Each bank holds twelve five-bit letters, leaving the sign bit clear.
-# Dispatch, collision checks and painted keycaps share these overrides.
-const shortcut_bank_size: i64 = 12
+# Seven nine-bit entries per bank. Zero inherits the catalogue default,
+# one clears the binding. Other entries store a six-bit symbol and the
+# three modifiers delivered by the guest keyboard.
+const shortcut_bank_size: i64 = 7
 let* shortcut_bank_first: i64 = 0
 let* shortcut_bank_second: i64 = 0
 
@@ -105,20 +112,7 @@ pub fn exec_anomalous_oculus_shortcut_action(index: i64) -> i64
     return 0
 end fn
 
-pub fn exec_anomalous_oculus_shortcut_modifiers(action: i64) -> i64
-    if action == history_undo then return 2 end if
-    if action == history_redo then return 2 end if
-    return desk_mods(action)
-end fn
-
-pub fn exec_anomalous_oculus_shortcut_key(index: i64) -> i64
-    if index < 0 then return 0 end if
-    if index >= binding_count then return 0 end if
-    let mut bank = shortcut_bank_first
-    if index >= shortcut_bank_size then bank = shortcut_bank_second end if
-    let custom = (bank >> (5 * (index % shortcut_bank_size))) & 31
-    if custom != 0 then return custom + 96 end if
-    let action = exec_anomalous_oculus_shortcut_action(index)
+pub fn exec_anomalous_oculus_shortcut_default_key(action: i64) -> i64
     if action == history_undo then return 122 end if
     if action == history_redo then return 121 end if
     if action == canvas_motion then return 109 end if
@@ -126,36 +120,118 @@ pub fn exec_anomalous_oculus_shortcut_key(index: i64) -> i64
     return desk_key(action)
 end fn
 
+pub fn exec_anomalous_oculus_shortcut_default_mods(action: i64) -> i64
+    if action == history_undo then return 2 end if
+    if action == history_redo then return 2 end if
+    return desk_mods(action)
+end fn
+
+fn exec_anomalous_oculus_shortcut_override(index: i64) -> i64
+    let mut bank = shortcut_bank_first
+    if index >= shortcut_bank_size then bank = shortcut_bank_second end if
+    return (bank >> (9 * (index % shortcut_bank_size))) & 511
+end fn
+
+pub fn exec_anomalous_oculus_shortcut_changed(index: i64) -> i64
+    if index < 0 then return 0 end if
+    if index >= binding_count then return 0 end if
+    if exec_anomalous_oculus_shortcut_override(index) != 0 then return 1 end if
+    return 0
+end fn
+
+pub fn exec_anomalous_oculus_shortcut_key(index: i64) -> i64
+    if index < 0 then return 0 end if
+    if index >= binding_count then return 0 end if
+    let symbol = exec_anomalous_oculus_shortcut_override(index) & 63
+    if symbol == 0 then return exec_anomalous_oculus_shortcut_default_key(exec_anomalous_oculus_shortcut_action(index)) end if
+    if symbol == 1 then return 0 end if
+    if symbol < 32 then return symbol + 45 end if
+    return symbol + 64
+end fn
+
+pub fn exec_anomalous_oculus_shortcut_mods(index: i64) -> i64
+    if index < 0 then return 0 end if
+    if index >= binding_count then return 0 end if
+    let value = exec_anomalous_oculus_shortcut_override(index)
+    if value != 0 then return value >> 6 end if
+    return exec_anomalous_oculus_shortcut_default_mods(exec_anomalous_oculus_shortcut_action(index))
+end fn
+
+pub fn exec_anomalous_oculus_shortcut_index(action: i64) -> i64
+    let mut i: i64 = 0
+    while i < binding_count do
+        if exec_anomalous_oculus_shortcut_action(i) == action then return i end if
+        i = i + 1
+    end while
+    return -1
+end fn
+
+pub fn exec_anomalous_oculus_shortcut_modifiers(action: i64) -> i64
+    return exec_anomalous_oculus_shortcut_mods(exec_anomalous_oculus_shortcut_index(action))
+end fn
+
 pub fn exec_anomalous_oculus_shortcut_resolve(key: i64, mods: i64) -> i64
+    # Modifier makes and non-printing keys must never select an empty row.
+    if key == 0 then return 0 end if
     let mut i: i64 = 0
     while i < binding_count do
         if exec_anomalous_oculus_shortcut_key(i) == key then
-            let action = exec_anomalous_oculus_shortcut_action(i)
-            if exec_anomalous_oculus_shortcut_modifiers(action) == mods then return action end if
+            if exec_anomalous_oculus_shortcut_mods(i) == mods then return exec_anomalous_oculus_shortcut_action(i) end if
         end if
         i = i + 1
     end while
     return 0
 end fn
 
+# Zero means success, a positive value names the current owner, and
+# negative means unsupported or reserved. Check before changing either bank.
+pub fn exec_anomalous_oculus_shortcut_assign(index: i64, key: i64, mods: i64) -> i64
+    if index < 0 then return -1 end if
+    if index >= binding_count then return -1 end if
+    if mods < 0 then return -1 end if
+    if mods >= 6 then return -1 end if
+    let mut value: i64 = 1
+    if key == 0 then
+        if mods != 0 then return -1 end if
+    else
+        if key < 47 then return -1 end if
+        if key > 122 then return -1 end if
+        if key == 47 then
+            if mods == 0 then return -1 end if
+        end if
+        if key == 112 then
+            if mods == 3 then return -1 end if
+        end if
+        if key <= 57 then value = key - 45
+        else if key >= 96 then value = key - 64
+        else return -1 end if
+        value = value + (mods << 6)
+        let action = exec_anomalous_oculus_shortcut_action(index)
+        let existing = exec_anomalous_oculus_shortcut_resolve(key, mods)
+        if existing != 0 then
+            if existing != action then return existing end if
+        end if
+        if key == exec_anomalous_oculus_shortcut_default_key(action) then
+            if mods == exec_anomalous_oculus_shortcut_default_mods(action) then value = 0 end if
+        end if
+    end if
+    let shift = 9 * (index % shortcut_bank_size)
+    let change = (value << shift) - (exec_anomalous_oculus_shortcut_override(index) << shift)
+    if index < shortcut_bank_size then shortcut_bank_first = shortcut_bank_first + change
+    else shortcut_bank_second = shortcut_bank_second + change end if
+    return 0
+end fn
+
+pub fn exec_anomalous_oculus_shortcut_restore(index: i64) -> i64
+    let action = exec_anomalous_oculus_shortcut_action(index)
+    return exec_anomalous_oculus_shortcut_assign(index, exec_anomalous_oculus_shortcut_default_key(action), exec_anomalous_oculus_shortcut_default_mods(action))
+end fn
+
 pub fn exec_anomalous_oculus_shortcut_rebind(index: i64, key: i64) -> i64
     if index < 0 then return 0 end if
     if index >= binding_count then return 0 end if
-    if key < 97 then return 0 end if
-    if key > 122 then return 0 end if
-    let action = exec_anomalous_oculus_shortcut_action(index)
-    let existing = exec_anomalous_oculus_shortcut_resolve(key, exec_anomalous_oculus_shortcut_modifiers(action))
-    if existing != 0 then
-        if existing != action then return 0 end if
-    end if
-    let mut bank = shortcut_bank_first
-    if index >= shortcut_bank_size then bank = shortcut_bank_second end if
-    let shift = 5 * (index % shortcut_bank_size)
-    let previous = (bank >> shift) & 31
-    bank = bank - (previous << shift) + ((key - 96) << shift)
-    if index < shortcut_bank_size then shortcut_bank_first = bank
-    else shortcut_bank_second = bank end if
-    return 1
+    if exec_anomalous_oculus_shortcut_assign(index, key, exec_anomalous_oculus_shortcut_mods(index)) == 0 then return 1 end if
+    return 0
 end fn
 
 pub fn exec_anomalous_oculus_shortcut_reset()
@@ -168,6 +244,9 @@ end fn
 let* query: i64 = 0
 let* query_tail: i64 = 0
 let* length: i64 = 0
+# Only the fifth character of a "key " query can be a non-letter key.
+# Token 28 names that ASCII byte without widening every five-bit token.
+let* query_symbol: i64 = 0
 
 fn exec_anomalous_oculus_palette_token(key: i64) -> i64
     if key == 32 then return 27 end if
@@ -183,6 +262,7 @@ end fn
 pub fn exec_anomalous_oculus_palette_query_clear()
     query = 0
     query_tail = 0
+    query_symbol = 0
     length = 0
 end fn
 
@@ -191,6 +271,27 @@ fn exec_anomalous_oculus_palette_query_token(index: i64) -> i64
     if index >= length then return 0 end if
     if index < 12 then return (query >> (index * 5)) & 31 end if
     return (query_tail >> ((index - 12) * 5)) & 31
+end fn
+
+pub fn exec_anomalous_oculus_palette_query_char(index: i64) -> i64
+    let code = exec_anomalous_oculus_palette_query_token(index)
+    if code == 0 then return 0 end if
+    if code == 27 then return 32 end if
+    if code == 28 then return query_symbol end if
+    return code + 64
+end fn
+
+fn exec_anomalous_oculus_palette_key_prefix() -> i64
+    if exec_anomalous_oculus_palette_query_char(0) != 75 then return 0 end if
+    if exec_anomalous_oculus_palette_query_char(1) != 69 then return 0 end if
+    if exec_anomalous_oculus_palette_query_char(2) != 89 then return 0 end if
+    if exec_anomalous_oculus_palette_query_char(3) != 32 then return 0 end if
+    return 1
+end fn
+
+pub fn exec_anomalous_oculus_palette_key_pending() -> i64
+    if length != 4 then return 0 end if
+    return exec_anomalous_oculus_palette_key_prefix()
 end fn
 
 pub fn exec_anomalous_oculus_palette_query_edit(key: i64)
@@ -202,9 +303,18 @@ pub fn exec_anomalous_oculus_palette_query_edit(key: i64)
         else query_tail = query_tail & ((one << ((length - 12) * 5)) - 1) end if
         return
     end if
-    let code = exec_anomalous_oculus_palette_token(key)
-    if code == 0 then return end if
     if length >= 24 then return end if
+    let mut code = exec_anomalous_oculus_palette_token(key)
+    if code == 0 then
+        if exec_anomalous_oculus_palette_key_pending() == 0 then return end if
+        # Slash, digits and backtick use their unshifted base symbols.
+        if key != 96 then
+            if key < 47 then return end if
+            if key > 57 then return end if
+        end if
+        query_symbol = key
+        code = 28
+    end if
     if code == 27 then
         if length == 0 then return end if
         if exec_anomalous_oculus_palette_query_token(length - 1) == 27 then return end if
@@ -216,23 +326,6 @@ end fn
 
 pub fn exec_anomalous_oculus_palette_query_size() -> i64
     return length
-end fn
-
-pub fn exec_anomalous_oculus_palette_query_char(index: i64) -> i64
-    let code = exec_anomalous_oculus_palette_query_token(index)
-    if code == 0 then return 0 end if
-    if code == 27 then return 32 end if
-    return code + 64
-end fn
-
-fn exec_anomalous_oculus_palette_key_filter(size: i64) -> i64
-    # "key d" searches the active letter, including modified bindings.
-    if size != 5 then return 0 end if
-    if exec_anomalous_oculus_palette_query_char(0) != 75 then return 0 end if
-    if exec_anomalous_oculus_palette_query_char(1) != 69 then return 0 end if
-    if exec_anomalous_oculus_palette_query_char(2) != 89 then return 0 end if
-    if exec_anomalous_oculus_palette_query_char(3) != 32 then return 0 end if
-    return exec_anomalous_oculus_palette_query_char(4) + 32
 end fn
 
 pub fn exec_anomalous_oculus_palette_settings_action(action: i64) -> i64
@@ -296,14 +389,33 @@ fn exec_anomalous_oculus_palette_contains(field: text, start: i64, stop: i64) ->
     return 0
 end fn
 
+# Return the requested base key, zero for an explicitly cleared row or
+# -1 for an ordinary text query. Trailing space is already trimmed.
+fn exec_anomalous_oculus_palette_key_filter(size: i64) -> i64
+    if size == 7 then
+        if exec_anomalous_oculus_palette_contains("unbound", 0, size) == 1 then return 0 end if
+    end if
+    if size != 5 then return -1 end if
+    if exec_anomalous_oculus_palette_key_prefix() == 0 then return -1 end if
+    let key = exec_anomalous_oculus_palette_query_char(4)
+    if key >= 65 then
+        if key <= 90 then return key + 32 end if
+    end if
+    return key
+end fn
+
 # Stable ranks follow Dimension. Zero excludes a row.
 pub fn exec_anomalous_oculus_command_rank(action: i64) -> i64
     let mut size = length
     if exec_anomalous_oculus_palette_query_token(size - 1) == 27 then size = size - 1 end if
     if size == 0 then return 3 end if
-    let letter = exec_anomalous_oculus_palette_key_filter(size)
-    if letter != 0 then
-        if exec_anomalous_oculus_shortcut_resolve(letter, exec_anomalous_oculus_shortcut_modifiers(action)) == action then return 3 end if
+    let key = exec_anomalous_oculus_palette_key_filter(size)
+    if key >= 0 then
+        # Search all modifier variants, but never treat a command that
+        # has no editable slot as an unbound shortcut.
+        let slot = exec_anomalous_oculus_shortcut_index(action)
+        if slot < 0 then return 0 end if
+        if exec_anomalous_oculus_shortcut_key(slot) == key then return 3 end if
         return 0
     end if
     let name = exec_anomalous_oculus_command_title(action)

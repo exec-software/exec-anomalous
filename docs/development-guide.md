@@ -631,6 +631,7 @@ make uniscreen-render-smoke # exercise the CPU rasterizer and outlines
 make uniscreen-drawer-smoke # check all 4,004 placements and shortcut overrides in the strict host VM
 make uniscreen-tooltip-smoke # check UNIBAR focus, hover and panel bounds in the strict host VM
 make uniscreen-palette-smoke # check search ranks, scopes and remapped bindings in the strict host VM
+make uniscreen-shortcut-smoke # check make codes, modifiers, explicit clears and conflict-safe reset
 make vesper-smoke # test the Ny classifier with the host SDK, no GPU required
 make vesper-probe # optional read-only Linux check on the AMD reference machine
 make vesper-edid-smoke # exercise the Ny decoder and synthetic connector files
@@ -686,9 +687,12 @@ banks. The tooltip tests follow the keyboard through the enabled controls
 and the pointer across neighbouring icons into a related action. They
 check cancellation, release outside the panel and idle input accounting.
 The palette tests cover multiword lookup, paging by pointer and keyboard,
-focus restoration and remapping an action without invoking it. The optional
-`make uniscreen-drawer-smoke`, `make uniscreen-tooltip-smoke` and
-`make uniscreen-palette-smoke` use the same host SDK as the Vesper tests
+focus restoration and remapping an action without invoking it. Shortcut
+tests exercise keyboard and pointer capture, rejected resets, palette
+recovery and a full-screen round trip after changing all thirteen bindings.
+The optional `make uniscreen-drawer-smoke`, `make uniscreen-tooltip-smoke`,
+`make uniscreen-palette-smoke` and `make uniscreen-shortcut-smoke`
+use the same host SDK as the Vesper tests
 below. They need no display or guest image. Set
 `ANOMALOUS_UNISCREEN_CAPTURE` to an existing directory to keep PPM captures.
 Use `ANOMALOUS_QEMU_ACCEL=tcg` for the software path or `kvm` to require KVM.
