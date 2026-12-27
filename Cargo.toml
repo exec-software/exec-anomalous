@@ -9,6 +9,7 @@ members = [
     "crates/anomalous-program-flow",
     "crates/anomalous-document-protocol",
     "crates/anomalous-elf-adapter",
+    "crates/anomalous-macho-adapter",
     "crates/anomalous-veil-protocol",
     "crates/anomalous-desktop-renderer",
     "crates/anomalous-desktop-theme",
@@ -54,6 +55,7 @@ anomalous-program-manifest = { path = "crates/anomalous-program-manifest" }
 anomalous-program-flow = { path = "crates/anomalous-program-flow" }
 anomalous-veil-protocol = { path = "crates/anomalous-veil-protocol", default-features = false }
 anomalous-elf-adapter = { path = "crates/anomalous-elf-adapter" }
+anomalous-macho-adapter = { path = "crates/anomalous-macho-adapter" }
 anomalous-abi = { path = "crates/anomalous-abi" }
 anomalous-desktop-theme = { path = "crates/anomalous-desktop-theme" }
 anomalous-window-surface = { path = "crates/anomalous-window-surface" }

@@ -22,9 +22,29 @@ Rust editor comparison. Use `make android-ndk-inspect` for the separate
 four-image process plan.
 
 Keep Linux as a regression while Android leads the next work. macOS,
-iOS and Windows follow in order. Start macOS with Darwin and Windows
-with Wine. Follow the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit)
-and keep the Apple feasibility review and Linux multi-read case open.
+iOS and Windows follow in order. Read Darwin and Wine as the published
+reference for their interfaces and implement those interfaces here, per
+[ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourselves.md)
+and the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit).
+Keep the Apple feasibility review and Linux multi-read case open.
+
+## macOS — host adapter only, nothing runs
+
+An inert host adapter admits one thin x86-64 Mach-O program or dynamic
+linker and describes what loading it would require. It maps, relocates
+and executes nothing, and no Apple binary has been read. The Darwin trap
+classes and the carry-flag return contract are implemented and tested
+beside it.
+
+A Darwin caller cannot yet be answered at all: the veil completion writes
+one register and never the caller's saved flags, so every BSD failure and
+every two-value success is inexpressible. Closing that needs a kernel
+boundary change and its own record. The next step is a self-built
+`LC_UNIXTHREAD` image issuing raw `write` and `exit` traps, which needs no
+Apple bytes.
+
+[ADR 0241](../../docs/adr/0241-admit-a-bounded-thin-mach-o-subset.md) ·
+[Adapter log](../Development/2026-12-27%20Darwin%20Mach-O%20Adapter%20Log.md)
 
 [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·
 [Run the checks](../../tools/android-ndk/README.md) ·

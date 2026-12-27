@@ -530,22 +530,43 @@ runtime behavior and display protocols need separate tests for each platform.
 
 ### Upstream projects and credit
 
-- **macOS.** Start with [Apple's Darwin sources](https://opensource.apple.com/releases/).
-  Use [XNU](https://github.com/apple-oss-distributions/xnu) to study Mach
-  and BSD interfaces and [dyld](https://github.com/apple-oss-distributions/dyld)
-  for Mach-O loading and dynamic linking. Evaluate reuse component by component
-  under the existing macOS feasibility review. Track Apple frameworks separately.
-- **Windows.** Start with the [Wine project](https://gitlab.winehq.org/wine/wine).
-  Evaluate reuse of its PE loader and Windows API implementations. Identify
-  which Unix services each component expects and test whether the Linux veil
-  or a native service can supply them.
+Under [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourselves.md),
+upstream projects are read as the published reference for an interface.
+Anomalous implements the interface. Where a component is closed, restricted, or
+licensed on terms this MIT tree cannot carry, reimplementation is the route and
+not a fallback.
 
-Credit Apple and the Darwin contributors, and the Wine project and its
-contributors, in the relevant design and release notes. Cite the source
-when it informs a design. For code we adapt or ship, record the upstream
-URL, revision, source files, local changes and applicable licenses. Preserve
-the required notices and review redistribution obligations before inclusion.
-These are planned sources of work. Neither project ships with Anomalous today.
+- **macOS.** Read [Apple's Darwin sources](https://opensource.apple.com/releases/)
+  as specification. [XNU](https://github.com/apple-oss-distributions/xnu)
+  describes the Mach and BSD interfaces and
+  [dyld](https://github.com/apple-oss-distributions/dyld) describes Mach-O
+  loading and dynamic linking. Derive from the published headers, the SDK
+  interface declarations and measured behaviour of real binaries rather than by
+  transcribing implementation source; reading APSL-covered source is licensed,
+  but it weakens any later showing that an implementation is independent.
+  No APSL-covered file belongs in this repository: the license is
+  GPL-incompatible and carries per-file source availability on external
+  deployment. `libSystem` and the dyld shared cache are not redistributable
+  under any license and can only ever be development oracles taken from media
+  the operator owns. Track Apple frameworks separately.
+- **Windows.** Read the [Wine project](https://gitlab.winehq.org/wine/wine) for
+  its description of the PE format and the Windows API, and for which Unix
+  services each component expects — then test whether the Linux veil or a
+  native service can supply them. Wine is LGPL-2.1-or-later, so its source
+  cannot be relicensed into this tree and ADR 0240 applies to it as written.
+  Its value here is the problem description, which is considerable.
+
+Credit Apple and the Darwin contributors, the Android Open Source Project, and
+the Wine project and its contributors, in [the project notices](../../notice.md)
+and in the relevant design and release notes. Cite the source when it informs a
+design. Record the upstream URL, revision, source files and applicable license
+for anything adapted, and review redistribution obligations before inclusion
+rather than after.
+
+Credit is owed and is given. It does not discharge a copyleft or
+source-availability obligation, and the notices file says so in terms, so that
+it cannot later be mistaken for compliance. These are planned sources of
+knowledge. No upstream compatibility project ships with Anomalous today.
 
 ## Human interface
 

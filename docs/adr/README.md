@@ -238,6 +238,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0230 — Use Djinn for Anomalous builds](0230-use-djinn-for-anomalous-builds.md) — Accepted the Matrix command line and Python host adapter while retaining Cargo and the existing boot and artifact checks.
 
 - [0240 — Implement restricted foreign ABIs ourselves](0240-implement-restricted-foreign-abis-ourselves.md) — Accepted standing rule that closed or non-redistributable foreign components are reimplemented, with pinned vendor binaries used only as measurement oracles.
+- [0241 — Admit a bounded thin Mach-O subset](0241-admit-a-bounded-thin-mach-o-subset.md) — Proposed inert host adapter for one thin x86-64 image, separating reservation from zero fill and recording the Darwin carry-flag return contract.
 
 ### Decision numbers in earlier branches
 
