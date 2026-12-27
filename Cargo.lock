@@ -333,6 +333,7 @@ dependencies = [
  "anomalous-desktop-transport",
  "anomalous-document-protocol",
  "anomalous-elf-adapter",
+ "anomalous-macho-adapter",
  "anomalous-native-runtime",
  "anomalous-session",
  "anomalous-veil-protocol",

@@ -102,7 +102,12 @@ class target_tests(unittest.TestCase):
             [
                 (*cargo, "anomalous-abi"),
                 (*cargo, "anomalous-elf-adapter"),
+                (*cargo, "anomalous-macho-adapter", "--features", "darwin_trap"),
                 (*cargo, "kernel", "--lib"),
+                # The Darwin personality is feature-exclusive (ADR 0243): its
+                # host expectations do not compile unless it is selected, so a
+                # featureless kernel run is not coverage of them.
+                (*cargo, "kernel", "--lib", "--features", "darwin_application_test"),
                 (*cargo, "xtask"),
             ],
         )

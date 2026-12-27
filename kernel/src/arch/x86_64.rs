@@ -84,6 +84,8 @@ mod circle_test;
     not(test)
 ))]
 mod control_test;
+#[cfg(feature = "darwin_application_test")]
+mod darwin_application_fixture;
 mod descriptors;
 #[cfg(all(
     feature = "dispatcher_test",

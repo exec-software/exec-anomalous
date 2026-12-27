@@ -155,6 +155,69 @@ End to end on a synthetic dynamic image, reported without any Apple input:
 `LC_MAIN` names a file offset no one but a dynamic linker can turn into an
 address, so the report says who resolves it instead of inventing one.
 
+## Into the kernel: a personality, not a mode
+
+The guest path starts here, and the shape was decided by reading rather than
+assumed. Android reached its checkpoint as a 143-line observer *inside*
+`linux_loader_entry_runtime`, because Android is Linux at the trap boundary.
+Darwin is not, so it goes beside Linux instead of inside it (ADR 0243).
+
+Reading for the seam found it already in the right place and narrower than
+feared:
+
+- `artifact.linux` is a `bool`, but all twelve use sites are the same predicate
+  — foreign application rather than native loader — and the field is already
+  `#[cfg(feature = "linux_application_test")]`. Because Darwin features do not
+  enable that one, the field and its sites simply do not compile into a Darwin
+  kernel. **No widening of the Linux path is needed at all.** That is the
+  concrete payoff of "alongside": the Linux proofs are untouched.
+- `linux_syscall.rs` says in its own header that it is "feature-private
+  long-mode SYSCALL entry ownership, not Linux service policy". A Darwin caller
+  on x86-64 issues the same instruction and arrives the same way, so the entry
+  is reused as it stands. The name is history, not meaning.
+- `application_profile_runtime.rs` already permits the carry flag in its user
+  flags mask, so ADR 0242 needs no privilege decision changed.
+
+### What landed
+
+`darwin_application_fixture.rs`, beside `linux_tls_fixture.rs` and following
+its pattern: pure expectations, no hardware, all of it checked on the host.
+It answers two questions.
+
+*What can this kernel actually enter?* `entry_for` takes the segments and the
+entry and either answers the instruction pointer or names a refusal:
+`entry_needs_linker` for an `LC_MAIN` offset nothing here can resolve,
+`entry_not_executable`, `unaligned`, `outside_user_space`, `stack_overlap`,
+`stack_unusable`, `reservation_displaced`. It takes segments rather than a
+`load_plan` so the adapter needs no constructor existing only for a test.
+
+*What is the first trap?* `held_trap` admits a BSD write to standard output
+with a bounded count and nothing in the registers Darwin does not use, and
+refuses a Mach trap and the bare Linux number — the class byte is what tells
+the last two apart on x86-64, and a test pins that.
+
+A real constraint surfaced immediately. This kernel places native code at
+`user_code_base` 0x400000, while a stock Darwin `__TEXT` sits at 0x1_0000_0000
+because `__PAGEZERO` withholds the first four gibibytes. An `LC_UNIXTHREAD`
+entry is absolute, so the image cannot be slid to suit the kernel; the kernel
+has to host the addresses the image names. The fixture encodes that rather
+than leaving it to be discovered during a boot.
+
+### A gap in the suite, found by looking
+
+`anomalous-macho-adapter` appeared **nowhere** in the check script. Its unit
+tests had never run inside `./djinn check` — the earlier green runs exercised
+the adapter only indirectly, through the `darwin-image-inspect` Python target.
+True as reported, but thinner than it sounded. The adapter now has the same
+coverage the ELF adapter has: tests at each feature, and host and guest lints
+at each feature. The kernel's Darwin personality is tested too, which needs its
+own line because the feature is exclusive and the module does not compile
+without it.
+
+Checked that the Darwin tests *ran* rather than trusting a green total: 756
+kernel tests without the feature and 776 with it, and all eleven named in the
+output. This crate is exactly where a check is not coverage.
+
 ## Numbers checked against the published table
 
 The BSD numbers were first written from memory, which is not good enough for
@@ -266,6 +329,8 @@ asserted against.
 | `cargo clippy --package xtask --all-targets -- -D warnings` | pass |
 | `cargo test -p anomalous-macho-adapter --features darwin_trap` | pass, 58 tests |
 | `./djinn check` on the settled tree | **pass, exit 0**, 129,865 lines |
+| `cargo test -p kernel --lib --features darwin_application_test` | pass, 776 tests, 11 of them Darwin |
+| `cargo test -p kernel --lib` (no feature) | pass, 756 tests, no Darwin module |
 | `./djinn run -- oculus-all-smoke` | pass, after linking `runtime/` |
 
 The first full `./djinn check` failed here, not in the guest: clippy's
