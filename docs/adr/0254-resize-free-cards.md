@@ -55,3 +55,9 @@ with both Lambda source layouts. Verify capture and release separately,
 including a different final pointer position, and reopen the hosted
 profile in a fresh process. The [Oculus guide](../../oculus/README.md)
 lists the controls and build dependencies.
+
+The [gesture replay](../../tools/lambda-gestures/README.md) has fixed
+strip coordinates and expected card IDs. Compile its live experiment
+with the legacy dock adapter and a matching Lambda version. The measured
+UNIBAR dispatches actions outside that replay's input path, so its
+gestures are checked by the hosted desk tests.

@@ -21,7 +21,12 @@ python3 -B -m unittest test_replay
 ./compare.py --experiment
 ```
 
-The Oculus tree needs `lambda/core.ny` and the Matrix modules it imports.
+The experiment replays fixed-strip coordinates. Use Lambda revision
+`fcebdb3` or another version in which `desktop_input` handles strip presses.
+Measured UNIBAR builds dispatch those actions separately. Use
+`./djinn run -- oculus-desks-smoke` from the Anomalous root to check those
+builds. The Oculus tree needs `lambda/core.ny`, the Matrix modules it imports
+and `lambda/dock_legacy.ny` when Core imports the dock adapter.
 The SDK and host sources are separate development dependencies. The unit
 tests only need Python. A live run works without a graphical session.
 
