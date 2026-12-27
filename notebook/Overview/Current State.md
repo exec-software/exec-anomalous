@@ -17,8 +17,11 @@ Use the working Linux Antimatter Next bundle as the application reference and
 use the native build as the reference when Linux ELF work resumes.
 
 The [Uniscreen](../../specs/system/lambda-desktop.md) design calls for tabbed desks, an
-application-sensitive UNIBAR and packages of modules. The two-workspace
-demo below documents the earlier guest implementation. The current
+application-sensitive UNIBAR and packages of modules. The
+[first Ny guest](../Development/2026-12-27%20Uniscreen%20Guest.md) now runs
+with `make uniscreen-run`. Its two interactive desks, command palette and
+session settings run under Threshold in QEMU. The two-workspace demo below
+documents the earlier guest implementation, still available separately. The current
 [native file model](../../docs/adr/0184-one-root-and-tagged-files.md)
 uses one flat root and tag-based views. Host and compatibility examples
 retain their original paths and suffixes.

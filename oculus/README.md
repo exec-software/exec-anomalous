@@ -7,6 +7,46 @@ It resolves the lattice into output pixels, routes input in paint order and
 plans bounded redraws. A Ny adapter connects it to Lambda. The Linux host
 can exercise the desktop model or open the full server-backed application.
 
+## Boot the Uniscreen in Anomalous
+
+From the OS repository root run `make uniscreen-run`. The
+[pinned guest SDK](../docs/optional-runtime.md#uniscreen-guest) builds the
+Ny presenter and Matrix split calculation into a freestanding ring-3
+workspace service. QEMU boots `build/uniscreen-dev.img` through Threshold.
+Use `make uniscreen-image` to build only and `make uniscreen-smoke` to
+exercise keyboard, mouse, scanout and shell recovery without a display.
+The older `make workspace-run` and Linux `make oculus-uniscreen` are separate.
+
+The **Workspace** desk starts with Geometry and Session. The **Input**
+desk shows the pointer and last keyboard make code. Session counts events
+delivered to the presenter after motion coalescing. The UNIBAR names the
+selected instrument. Hover over a tool to see its name and binding.
+
+| Guest control | Action |
+| --- | --- |
+| Tab or a desk tab | Switch between independent compositions. |
+| Click or drag a loose card | Select or move it. Escape or switching desks cancels a drag. |
+| Left / Right, Enter | Select a region, then stage its card. |
+| Split icons, Home or H, Collapse | Split across or down. Home sets a stage aside and restores it. Collapse clears it. |
+| Ctrl+K or Ctrl+Shift+P | Search commands, desks and instruments by up to 12 letters or spaces. Use Up, Down and Enter or click a result. |
+| R | Open Reactor and place a built-in instrument in the selected region. Selecting its neighbor swaps them. |
+| A or I | Inspect the current shapes, event count, pointer and last make code. |
+| S | Open Appearance, Keyboard shortcuts or the read-only Display page. |
+| C or T | Choose a plain or pointer-responsive canvas, or switch theme. |
+| Escape | Cancel shortcut capture, dismiss an inlay or leave a stage. |
+| Q from the desk | Return to the bootstrap shell. Type `desktop` and press Enter for a fresh session. |
+
+To remap a shortcut, open **Settings → Keyboard shortcuts**, activate a row
+and press a letter. Its modifier stays fixed. A conflict leaves the old
+binding intact and capture open. Escape cancels capture. **Reset shortcuts**
+restores all nine defaults. Ctrl+Shift+P always opens the palette from a desk.
+All changes end with the session.
+
+The guest uses a fixed 1024 × 768 RGB8 output, a US set-1 keyboard and a
+relative pointer. It redraws on input. GPU shaders, image and movie providers,
+persistent profiles, Wiring, and the server-backed HTML control are outside
+this guest profile. The controls below describe the Linux targets.
+
 ## Choose a host target
 
 Run these commands from the Anomalous repository root.
@@ -328,6 +368,10 @@ The host compiles the sibling sources directly. The build and launcher
 select the scene adapter for exec-lambda `c6ee778` (arrays) or `ffa31a5`
 (vectors). Both provide layered presentation. The launcher also recognizes
 the earlier single-frame presenter.
+The host selects the Peak adapter from the source signature. A stage-aware
+Lambda receives the explicit stage flag. Older checkouts keep the original
+call. History replay initializes transient selection and Home state through
+Lambda's own desktop constructor.
 Persistent settings run in the safe VM because the tested native
 backend cannot yet decode the binary settings snapshot with `text.from_bytes`.
 The layout codec and desk controls run in both modes.

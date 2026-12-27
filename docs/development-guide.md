@@ -624,6 +624,9 @@ make normal-exclusion # reject enumerated feature-test symbols and payload marke
 make shell-smoke # inject keyboard commands and verify command-text redaction
 make workspace-image # build the separate native window workspace image
 make workspace-run # launch the persistent workspace development vessel
+make uniscreen-image # compile and inspect the Ny desktop in a separate guest image
+make uniscreen-run # open the Anomalous Uniscreen in QEMU
+make uniscreen-smoke # drive the guest through QMP and inspect the pixels
 make workspace-smoke # verify interactions, composition, and contained fallback
 make workspace-virtualbox # launch the workspace image in VirtualBox
 make desktop-run # build and launch the earlier bootstrap desktop image
@@ -645,6 +648,20 @@ The native application proof uses Rust and the experimental native contract.
 `node scripts/native-application-reference.cjs /path/to/exec-antimatter` checks
 its seven-state reference against that checkout's actual CodeMirror and editor
 bridge using existing installed dependencies; it launches no Electron window.
+
+`make uniscreen-run` builds `build/uniscreen-dev.img` using the pinned
+[freestanding SDK](optional-runtime.md#uniscreen-guest). It boots Threshold
+and the workspace development kernel with the Oculus Ny entry. No display
+server or Lambda checkout is required in the image. Use **Ctrl+K** to search,
+**Tab** to switch desks, **S** for Settings and **Q** from a desk to return
+to the bootstrap shell. Type `desktop` there to start a fresh session.
+See [guest controls](../oculus/README.md#boot-the-uniscreen-in-anomalous).
+
+`make uniscreen-smoke` uses a disposable disk snapshot, an isolated QMP
+socket and no network device. It checks kernel acknowledgements, QEMU RGB
+pixels, orderly withdrawal and an identical first frame on relaunch. Set
+`ANOMALOUS_UNISCREEN_CAPTURE` to an existing directory to keep PPM captures.
+Use `ANOMALOUS_QEMU_ACCEL=tcg` for the software path or `kvm` to require KVM.
 
 `make workspace-run` exercises the bounded windowing demo. It builds the
 separate `build/workspace-dev.img` and launches **Anomalous Workspace
