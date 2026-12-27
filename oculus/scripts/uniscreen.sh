@@ -76,7 +76,8 @@ scene_storage=$(sed -nE '/^pub struct Scene$/,/^end struct$/s/^[[:space:]]*kind:
     "$lambda/src/surface/scene.ny")
 sources=("$display"/src/nildisplay/*.matrix "$kit"/code/{anomalous.application,anomalous.desk,anomalous.settings}/open.ny
     "${upstream[@]}" "$presentation" "src/oculus/lambda/scene_$scene_storage.ny"
-    src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,connected,inspection,canvas,commands,tooltip,preferences,uniscreen,layout_record,profile,screen_linux}.ny)
+    "$(./scripts/peak-adapter.sh "$lambda")"
+    src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,connected,inspection,canvas,desk_actions,commands,tooltip,preferences,uniscreen,layout_record,profile,screen_linux}.ny)
 "$tools/nilcompiler" --quiet --no-bundle -I "$NIL_STDLIB_PATH" -I src -o "$out/screen.nil" "${sources[@]}"
 
 # Match Lambda's fixed package slots. Hold each shared receipt lock until

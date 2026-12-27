@@ -11,7 +11,7 @@ import lambda.host.wiring
 import lambda.surface.desktop
 import lambda.surface.instruments
 import lambda.surface.monitor
-import lambda.surface.peak
+import oculus.lambda.peak_adapter
 import lambda.surface.scene
 import lambda.surface.wiring_view
 import oculus.lambda.unibar
@@ -85,7 +85,7 @@ pub fn connected_stage(stage: Stage, desk: Desktop, names: vec<text>, v: Viewpor
             end if
             out = fill(out, depth_surface, role_field, at.x, at.y, at.width, at.height)
             out = corner_marks(out, depth_surface, role_line, at.x, at.y, at.width, at.height, 13)
-            out = peak_face(out, words, at, wire_reading(wires, desk, target), input,
+            out = staged_peak(out, words, at, wire_reading(wires, desk, target), input,
                 signal, wires.compatible, wires.allowed, v.width, v.height)
             out = bar_caption(out, words, at.x + 22, at.y + 17, title, text_ambient, role_ink)
         end if

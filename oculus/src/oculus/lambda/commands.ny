@@ -5,6 +5,7 @@ module oculus.lambda.commands
 import nil.std.core
 import nil.std.text
 import anomalous.desk
+import oculus.lambda.desk_actions
 import lambda.surface.desktop
 import lambda.surface.reactor
 
@@ -49,43 +50,47 @@ pub fn command_package(id: text) -> i32
     return desk_none
 end fn
 
+fn shared_row(action: i64, group: text, keywords: text) -> desk_command
+    return command_row(desk_id(action), desk_title(action), group, keywords, desk_key(action), desk_mods(action))
+end fn
+
 pub fn default_commands() -> array<desk_command>
     let rows: array<desk_command> = []
-    rows.push(command_row("reactor", "Browse Reactor", "System", "open applications modules atoms presets", 114, 0))
-    rows.push(command_row("canvas", "Personalize canvas", "Appearance", "background wallpaper shader movie image", 99, 0))
-    rows.push(command_row("category.shortcuts", "Keyboard shortcuts", "Settings", "hotkeys bindings remap keys", 0, 0))
-    rows.push(command_row("shapes", "Inspect shapes", "Activity", "atoms data ports connections", 105, 0))
-    rows.push(command_row("across", "Split across", "Layout", "horizontal side by side", 0, 0))
-    rows.push(command_row("down", "Split down", "Layout", "vertical stack", 0, 0))
-    rows.push(command_row("settings", "Settings", "System", "preferences configure", 115, 0))
-    rows.push(command_row("commands", "Command palette", "System", "search actions find", 107, 2))
-    rows.push(command_row("activity", "Activity", "System", "desk decisions status", 97, 0))
+    rows.push(shared_row(action_reactor, "System", "open applications modules atoms presets"))
+    rows.push(shared_row(action_canvas, "Appearance", "background wallpaper shader movie image"))
+    rows.push(shared_row(action_category_shortcuts, "Settings", "hotkeys bindings remap keys"))
+    rows.push(shared_row(action_shapes, "Activity", "atoms data ports connections"))
+    rows.push(shared_row(action_across, "Layout", "horizontal side by side"))
+    rows.push(shared_row(action_down, "Layout", "vertical stack"))
+    rows.push(shared_row(action_settings, "System", "preferences configure"))
+    rows.push(shared_row(action_commands, "System", "search actions find"))
+    rows.push(shared_row(action_activity, "System", "desk decisions status"))
     rows.push(command_row("terminal", "Terminal", "System", "read only console", 96, 0))
     rows.push(command_row("drawer", "Toggle drawer", "System", "open side panel", 100, 0))
     rows.push(command_row("arrangements", "Desk arrangements", "Desks", "browse profile workbench views", 0, 0))
     rows.push(command_row("new", "New desk", "Desks", "create workbench profile tab", 110, 0))
     rows.push(command_row("rename", "Rename desk", "Desks", "edit title workbench name", 101, 0))
-    rows.push(command_row("home", "Home", "Layout", "hold restore stage reveal desktop", 104, 0))
-    rows.push(command_row("stage", "Stage card", "Layout", "focus maximize selected", 0, 0))
-    rows.push(command_row("collapse", "Close region", "Layout", "collapse exit split stage", 0, 0))
+    rows.push(shared_row(action_home, "Layout", "hold restore stage reveal desktop"))
+    rows.push(shared_row(action_stage, "Layout", "focus maximize selected"))
+    rows.push(shared_row(action_collapse, "Layout", "collapse exit split stage"))
     rows.push(command_row("snap", "Snap edges", "Layout", "align toggle", 0, 0))
     rows.push(command_row("undo", "Undo", "Edit", "history", 122, 2))
     rows.push(command_row("redo", "Redo", "Edit", "history", 122, 3))
-    rows.push(command_row("next_shape", "Select next shape", "Edit", "cycle card focus", 0, 0))
+    rows.push(shared_row(action_next_shape, "Edit", "cycle card focus"))
     rows.push(command_row("remove", "Remove selected card", "Edit", "delete shape atom", 0, 0))
     rows.push(command_row("wiring", "Toggle wiring", "Connections", "ports desktop layer", 119, 0))
     rows.push(command_row("desktop", "Show desktop", "Layout", "leave wiring layer", 0, 0))
     rows.push(command_row("usage", "New usage desk", "Desks", "system monitor signal cpu memory peak", 0, 0))
     rows.push(command_row("review", "Review saved links", "Connections", "reconnect forget offline wiring", 118, 0))
     rows.push(command_row("access", "Monitor access", "Access", "permission privacy consent revoke usage", 112, 0))
-    rows.push(command_row("category.appearance", "Appearance", "Settings", "personalization colors", 0, 0))
+    rows.push(shared_row(action_category_appearance, "Settings", "personalization colors"))
     rows.push(command_row("category.drawer", "Drawer settings", "Settings", "edge position anchor unibar", 0, 0))
-    rows.push(command_row("category.display", "Display", "Settings", "screen resolution refresh output monitor", 0, 0))
+    rows.push(shared_row(action_category_display, "Settings", "screen resolution refresh output monitor"))
     rows.push(command_row("category.access", "Access and privacy", "Settings", "permissions grants monitor", 0, 0))
-    rows.push(command_row("theme", "Switch theme", "Appearance", "dark light colors", 116, 0))
+    rows.push(shared_row(action_theme, "Appearance", "dark light colors"))
     rows.push(command_row("motion", "Reduce motion", "Appearance", "animation pause effects", 0, 0))
-    rows.push(command_row("source.plain", "Plain background", "Appearance", "solid canvas", 0, 0))
-    rows.push(command_row("source.field", "Particle field", "Appearance", "shader animated canvas background", 0, 0))
+    rows.push(shared_row(action_source_plain, "Appearance", "solid canvas"))
+    rows.push(shared_row(action_source_field, "Appearance", "shader animated canvas background"))
     rows.push(command_row("source.image", "Image background", "Appearance", "photo wallpaper canvas", 0, 0))
     rows.push(command_row("source.movie", "Movie background", "Appearance", "video wallpaper loop canvas", 0, 0))
     for edge in ["left", "top", "right", "bottom"]
@@ -112,7 +117,7 @@ pub fn default_commands() -> array<desk_command>
             i = i + 1
         end while
     end for
-    rows.push(command_row("quit", "Exit desktop preview", "System", "quit session", 113, 0))
+    rows.push(shared_row(action_quit, "System", "quit session"))
     return rows
 end fn
 
