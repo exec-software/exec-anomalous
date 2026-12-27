@@ -196,3 +196,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0234 — Observe the preferred display timing](0234-observe-the-preferred-display-timing.md) — Accepted for Uniscreen. Vesper EDID decodes a limited firmware observation independently of scanout.
 - [0235 — Advance the canvas on idle wakes](0235-advance-the-canvas-on-idle-wakes.md) — Accepted for Uniscreen. Motion is optional and yields to input.
 - [0236 — Project one drawer into the guest](0236-project-one-drawer-into-the-guest.md) — Accepted. Edge and UNIBAR placements share one menu, command and shortcut.
+- [0237 — Explore the painted UNIBAR](0237-explore-the-painted-unibar.md) — Accepted. Pointer and keyboard exploration share enabled controls, live bindings and related actions.

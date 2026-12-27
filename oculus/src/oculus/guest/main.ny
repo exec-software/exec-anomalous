@@ -1,6 +1,7 @@
 module oculus.guest.main
 import oculus.guest.draw
 import oculus.guest.drawer
+import oculus.guest.tooltip
 import oculus.guest.paint
 import oculus.guest.model
 import oculus.lambda.desk_actions
@@ -45,6 +46,7 @@ let* pressed: i64 = 0
 let* hovered_origin: i64 = 0
 let* pressed_origin: i64 = 0
 let* holding: i64 = 0
+let* pointer_moved: i64 = 0
 let* choice: i64 = 0
 let* choices: i64 = 0
 let* chosen: i64 = 0
@@ -129,6 +131,7 @@ fn exec_anomalous_oculus_desk_card_position(index: i64) -> i64
 end fn
 
 fn exec_anomalous_oculus_desk_switch()
+    exec_anomalous_oculus_tooltip_clear()
     desk = 1 - desk
     let prev = past
     let next = future
@@ -160,6 +163,7 @@ fn exec_anomalous_oculus_desk_switch()
 end fn
 
 fn exec_anomalous_oculus_inlay_open(next: i64)
+    exec_anomalous_oculus_tooltip_clear()
     if surface == drawer_toggle then exec_anomalous_oculus_drawer_finish() end if
     surface = next
     if next == drawer_toggle then exec_anomalous_oculus_drawer_begin() end if
@@ -208,6 +212,10 @@ fn exec_anomalous_oculus_command_invoke(action: i64)
     end if
     let previous = surface
     exec_anomalous_oculus_inlay_open(0)
+    if action == explore_unibar then
+        exec_anomalous_oculus_tooltip_explore(action_activity)
+        return
+    end if
     if action == dismiss then return end if
     if action == previous then return end if
     let before = exec_anomalous_oculus_desk_snapshot()
@@ -306,12 +314,50 @@ fn exec_anomalous_oculus_drawer_drag()
     end if
 end fn
 
+fn exec_anomalous_oculus_tooltip_key(raw: i64, code: i64, key: i64, mods: i64) -> i64
+    if surface != 0 then return 0 end if
+    if holding == 0 then
+        if raw == 53 then
+            if exec_anomalous_oculus_tooltip_keyboard() == 1 then exec_anomalous_oculus_tooltip_clear()
+            else exec_anomalous_oculus_command_invoke(explore_unibar) end if
+            return 1
+        end if
+    end if
+    if exec_anomalous_oculus_tooltip_keyboard() == 0 then
+        let active = exec_anomalous_oculus_tooltip_visible()
+        exec_anomalous_oculus_tooltip_clear()
+        if code == 1 then return active end if
+        return 0
+    end if
+    # Modifier make codes arrive separately. Keep focus until the actual
+    # key and preserve both ways into the command palette.
+    if mods == 3 then
+        if key == 112 then exec_anomalous_oculus_command_invoke(action_commands) end if
+    else if mods == 2 then
+        if exec_anomalous_oculus_shortcut_resolve(key, mods) == action_commands then exec_anomalous_oculus_command_invoke(action_commands) end if
+    else if mods == 0 then
+        if code == 1 then exec_anomalous_oculus_tooltip_clear()
+        else if code == 75 then exec_anomalous_oculus_tooltip_cycle(-1)
+        else if code == 77 then exec_anomalous_oculus_tooltip_cycle(1)
+        else if code == 15 then exec_anomalous_oculus_tooltip_select()
+        else if code == 72 then exec_anomalous_oculus_tooltip_select()
+        else if code == 80 then exec_anomalous_oculus_tooltip_select()
+        else if code == 28 then
+            let target = exec_anomalous_oculus_tooltip_target()
+            exec_anomalous_oculus_tooltip_clear()
+            exec_anomalous_oculus_command_invoke(target)
+        end if
+    end if
+    return 1
+end fn
+
 fn exec_anomalous_oculus_input_keyboard(raw: i64)
     let code = raw & 127
     let key = exec_anomalous_oculus_input_scan_letter(raw)
     let mods = (raw >> 8) & 7
     let capture = pressed
     pressed = 0
+    if exec_anomalous_oculus_tooltip_key(raw, code, key, mods) == 1 then return end if
     if editing != 0 then
         if code == 1 then
             editing = 0
@@ -613,6 +659,11 @@ fn exec_anomalous_oculus_desk_paint()
 end fn
 
 fn exec_anomalous_oculus_shortcut_keycap(action: i64, right: i64, y: i64)
+    if action == explore_unibar then
+        exec_anomalous_oculus_draw_border(right - 18, y - 5, 18, 18, exec_anomalous_oculus_theme_rule())
+        exec_anomalous_oculus_text_label(right - 11, y, 11, exec_anomalous_oculus_theme_ink(), "/")
+        return
+    end if
     let mut i: i64 = 0
     while i < binding_count do
         if exec_anomalous_oculus_shortcut_action(i) == action then
@@ -628,6 +679,11 @@ fn exec_anomalous_oculus_shortcut_keycap(action: i64, right: i64, y: i64)
         end if
         i = i + 1
     end while
+end fn
+
+fn exec_anomalous_oculus_unibar_key(x: i64, y: i64, w: i64, h: i64, action: i64)
+    exec_anomalous_oculus_input_hit_region(x, y, w, h, action)
+    exec_anomalous_oculus_tooltip_bar_key(action, x, w)
 end fn
 
 fn exec_anomalous_oculus_unibar_tool(x: i64, action: i64)
@@ -652,7 +708,7 @@ fn exec_anomalous_oculus_unibar_tool(x: i64, action: i64)
         if layout == 2 then active = 1 - home end if
     end if
     let mut c = exec_anomalous_oculus_theme_dim()
-    if enabled == 1 then exec_anomalous_oculus_input_hit_region(x - 12, 4, 24, 24, action) end if
+    if enabled == 1 then exec_anomalous_oculus_unibar_key(x - 12, 4, 24, 24, action) end if
     if py < 33 then
         if hovered == action then
             exec_anomalous_oculus_draw_box(
@@ -710,7 +766,17 @@ end fn
 
 # Keep each system action recognizable across the bar and the drawer.
 fn exec_anomalous_oculus_system_glyph(x: i64, y: i64, action: i64, c: i64)
-    if action == action_activity then
+    if action == action_shapes then
+        exec_anomalous_oculus_draw_border(x - 6, y - 5, 8, 8, c)
+        exec_anomalous_oculus_draw_rounded(x - 1, y - 1, 8, 8, 4, c)
+        exec_anomalous_oculus_draw_rounded(x, y, 6, 6, 3, exec_anomalous_oculus_theme_field())
+    else if action == action_category_shortcuts then
+        exec_anomalous_oculus_draw_border(x - 7, y - 5, 15, 11, c)
+        exec_anomalous_oculus_draw_box(x - 4, y - 2, 2, 2, c)
+        exec_anomalous_oculus_draw_box(x - 1, y - 2, 2, 2, c)
+        exec_anomalous_oculus_draw_box(x + 2, y - 2, 2, 2, c)
+        exec_anomalous_oculus_draw_box(x - 4, y + 2, 9, 1, c)
+    else if action == action_activity then
         exec_anomalous_oculus_draw_stroke(x - 6, y, x - 3, y, c)
         exec_anomalous_oculus_draw_stroke(x - 3, y, x - 1, y - 6, c)
         exec_anomalous_oculus_draw_stroke(x - 1, y - 6, x + 2, y + 5, c)
@@ -773,13 +839,116 @@ fn exec_anomalous_oculus_desk_owner_kind() -> i64
     return left_kind
 end fn
 
+fn exec_anomalous_oculus_tooltip_detail(x: i64, y: i64, action: i64)
+    let dim = exec_anomalous_oculus_theme_dim()
+    if action == action_settings then
+        let mut theme = "Dark"
+        if exec_anomalous_oculus_theme_light() == 1 then theme = "Light" end if
+        exec_anomalous_oculus_text_label(x, y, 11, dim, theme)
+        let mut mode = "Plain background"
+        if particles == 1 then mode = "Particle field" end if
+        exec_anomalous_oculus_text_label(x + 46, y, 11, dim, "/")
+        exec_anomalous_oculus_text_label(x + 65, y, 11, dim, mode)
+    else if action == desktop_layer then
+        let mut state = "Plain background"
+        if particles == 1 then
+            state = "Particle field    /    Paused"
+            if exec_anomalous_oculus_canvas_motion_enabled() == 1 then state = "Particle field    /    Motion on" end if
+        end if
+        exec_anomalous_oculus_text_label(x, y, 11, dim, state)
+    else if action == action_activity then
+        exec_anomalous_oculus_text_label(x, y, 11, dim, "Input events")
+        exec_anomalous_oculus_text_number(x + 83, y, 11, dim, events)
+    else if action == drawer_toggle then
+        let mut edge = "Top"
+        if exec_anomalous_oculus_drawer_edge() == drawer_left then edge = "Left" end if
+        if exec_anomalous_oculus_drawer_edge() == drawer_right then edge = "Right" end if
+        exec_anomalous_oculus_text_label(x, y, 11, dim, edge)
+        exec_anomalous_oculus_text_label(x + 48, y, 11, dim, "/    Folded into UNIBAR")
+    else if action == action_commands then
+        exec_anomalous_oculus_text_label(x, y, 11, dim, "Find actions, desks and shortcuts")
+    else if action == wiring_layer then
+        exec_anomalous_oculus_text_label(x, y, 11, dim, "Live input routes    /    Read only")
+    else if action == action_reactor then
+        exec_anomalous_oculus_text_label(x, y, 11, dim, "4 instruments    /    2 desks")
+    else if action == action_shapes then
+        exec_anomalous_oculus_text_label(x, y, 11, dim, exec_anomalous_oculus_command_title(workspace_tab + desk))
+        exec_anomalous_oculus_text_label(x + 84, y, 11, dim, "/")
+        exec_anomalous_oculus_text_label(x + 104, y, 11, dim, exec_anomalous_oculus_command_title(first_atom + exec_anomalous_oculus_desk_owner_kind()))
+    else if action == desk_list then
+        exec_anomalous_oculus_text_label(x, y, 11, dim, "Active desk")
+        exec_anomalous_oculus_text_label(x + 78, y, 11, dim, exec_anomalous_oculus_command_title(workspace_tab + desk))
+    else
+        let mut a = left_kind
+        let mut b = right_kind
+        if action != workspace_tab + desk then
+            a = other_left
+            b = other_right
+        end if
+        exec_anomalous_oculus_text_label(x, y, 11, dim, exec_anomalous_oculus_command_title(first_atom + a))
+        exec_anomalous_oculus_text_label(x + 82, y, 11, dim, "/")
+        exec_anomalous_oculus_text_label(x + 102, y, 11, dim, exec_anomalous_oculus_command_title(first_atom + b))
+    end if
+end fn
+
+fn exec_anomalous_oculus_tooltip_paint()
+    let action = exec_anomalous_oculus_tooltip_source()
+    let option = exec_anomalous_oculus_tooltip_related(action)
+    let x = exec_anomalous_oculus_tooltip_left()
+    let y = tooltip_top
+    let w = tooltip_width
+    let h = exec_anomalous_oculus_tooltip_height()
+    let ink = exec_anomalous_oculus_theme_ink()
+    let accent = exec_anomalous_oculus_theme_accent()
+    let dim = exec_anomalous_oculus_theme_dim()
+    let field = exec_anomalous_oculus_theme_field()
+    let centre = exec_anomalous_oculus_tooltip_anchor()
+    exec_anomalous_oculus_draw_layer(0, y, 1024, 735, 62)
+    exec_anomalous_oculus_draw_box(x - 3, y, w + 6, h + 4, 0)
+    exec_anomalous_oculus_draw_layer(x, y, w, h, 255)
+    exec_anomalous_oculus_draw_box(x, y, w, h, field)
+    exec_anomalous_oculus_draw_border(x, y, w, h, exec_anomalous_oculus_theme_rule())
+    exec_anomalous_oculus_draw_corners(x, y, w, h, dim)
+    exec_anomalous_oculus_draw_box(centre - 9, y, 18, 2, accent)
+    exec_anomalous_oculus_input_hit_region(x, y, w, h, 0)
+    if exec_anomalous_oculus_tooltip_keyboard() == 1 then
+        if exec_anomalous_oculus_tooltip_target() == action then
+            exec_anomalous_oculus_draw_box(x, y + 9, 2, 20, accent)
+        end if
+    end if
+    let top = y + 13 + exec_anomalous_oculus_tooltip_lift()
+    exec_anomalous_oculus_text_label(x + 15, top, 13, ink, exec_anomalous_oculus_command_title(action))
+    exec_anomalous_oculus_shortcut_keycap(action, x + w - 15, top + 1)
+    if option == 0 then return end if
+    exec_anomalous_oculus_tooltip_detail(x + 15, y + 38, action)
+    let row = tooltip_option_y
+    exec_anomalous_oculus_input_hit_region(x, row, w, tooltip_option_height, option)
+    let mut focus = exec_anomalous_oculus_tooltip_target()
+    if exec_anomalous_oculus_tooltip_keyboard() == 0 then
+        if hovered == option then focus = option end if
+    end if
+    let mut tone = ink
+    if focus == option then
+        tone = accent
+        exec_anomalous_oculus_draw_box(x + 1, row, w - 2, tooltip_option_height - 1, exec_anomalous_oculus_theme_tint(accent, 10))
+        exec_anomalous_oculus_draw_box(x, row, 2, tooltip_option_height, accent)
+    end if
+    exec_anomalous_oculus_draw_box(x + 15, row, w - 30, 1, exec_anomalous_oculus_theme_rule())
+    let mut icon = option
+    if option == drawer_settings then icon = action_settings end if
+    exec_anomalous_oculus_system_glyph(x + 22, row + 18, icon, tone)
+    exec_anomalous_oculus_text_label(x + 42, row + 12, 12, ink, exec_anomalous_oculus_command_title(option))
+    exec_anomalous_oculus_shortcut_keycap(option, x + w - 15, row + 13)
+end fn
+
 fn exec_anomalous_oculus_unibar_paint()
+    exec_anomalous_oculus_tooltip_bar_begin()
     exec_anomalous_oculus_draw_layer(0, 0, 1024, 33, 255)
     exec_anomalous_oculus_input_hit_region(0, 0, 1024, 33, 0)
     exec_anomalous_oculus_draw_box(0, 0, 1024, 33, exec_anomalous_oculus_theme_field())
     exec_anomalous_oculus_draw_box(
         0, 32, 1024, 1, exec_anomalous_oculus_theme_tint(exec_anomalous_oculus_theme_line_tone(), 20))
-    exec_anomalous_oculus_input_hit_region(0, 0, 88, 33, action_shapes)
+    exec_anomalous_oculus_unibar_key(0, 0, 88, 33, action_shapes)
     let mut colour = exec_anomalous_oculus_theme_dim()
     if py < 33 then
         if hovered == action_shapes then colour = exec_anomalous_oculus_theme_ink() end if
@@ -801,7 +970,7 @@ fn exec_anomalous_oculus_unibar_paint()
     let mut i: i64 = 0
     while i < 2 do
         let left = 420 + i * 92
-        exec_anomalous_oculus_input_hit_region(left, 0, 92, 33, workspace_tab + i)
+        exec_anomalous_oculus_unibar_key(left, 0, 92, 33, workspace_tab + i)
         let mut tone = exec_anomalous_oculus_theme_dim()
         if i == desk then
             tone = exec_anomalous_oculus_theme_ink()
@@ -815,8 +984,8 @@ fn exec_anomalous_oculus_unibar_paint()
         i = i + 1
     end while
     let offset = 26 * exec_anomalous_oculus_drawer_folded()
-    exec_anomalous_oculus_input_hit_region(770 - offset, 4, 59, 24, desktop_layer)
-    exec_anomalous_oculus_input_hit_region(830 - offset, 4, 52, 24, wiring_layer)
+    exec_anomalous_oculus_unibar_key(770 - offset, 4, 59, 24, desktop_layer)
+    exec_anomalous_oculus_unibar_key(830 - offset, 4, 52, 24, wiring_layer)
     let mut desktop = exec_anomalous_oculus_theme_dim()
     let mut routes = exec_anomalous_oculus_theme_dim()
     if wiring == 0 then
@@ -836,19 +1005,18 @@ fn exec_anomalous_oculus_unibar_paint()
     exec_anomalous_oculus_unibar_tool(952, action_commands)
     exec_anomalous_oculus_unibar_tool(978, action_reactor)
     exec_anomalous_oculus_unibar_tool(1004, action_settings)
-    if surface == drawer_toggle then return end if
-    if py >= 33 then return end if
-    if hovered <= 0 then return end if
-    if hovered == dismiss then return end if
-    let mut left = px - 32
-    if left < 8 then left = 8 end if
-    if left > 828 then left = 828 end if
-    exec_anomalous_oculus_draw_layer(left, 39, 188, 36, 255)
-    exec_anomalous_oculus_draw_box(left, 39, 188, 36, exec_anomalous_oculus_theme_field())
-    exec_anomalous_oculus_draw_border(left, 39, 188, 36, exec_anomalous_oculus_theme_rule())
-    exec_anomalous_oculus_text_label(
-        left + 12, 53, 12, exec_anomalous_oculus_theme_ink(), exec_anomalous_oculus_command_title(hovered))
-    exec_anomalous_oculus_shortcut_keycap(hovered, left + 175, 53)
+    exec_anomalous_oculus_tooltip_bar_end()
+    if pointer_moved == 1 then
+        pointer_moved = 0
+        if surface == 0 then
+            if holding == 0 then
+                let mut action: i64 = 0
+                if py < tooltip_top then action = hovered end if
+                exec_anomalous_oculus_tooltip_point(action, px, py)
+            end if
+        end if
+    end if
+    if exec_anomalous_oculus_tooltip_visible() == 1 then exec_anomalous_oculus_tooltip_paint() end if
 end fn
 
 # Expose exactly one trigger. A folded drawer gets the UNIBAR tool instead.
@@ -1152,7 +1320,7 @@ fn exec_anomalous_oculus_palette_paint()
         exec_anomalous_oculus_draw_box(270 + pen / 64, 140, 1, 16, exec_anomalous_oculus_theme_accent())
     end if
     let mut action: i64 = 1
-    while action <= drawer_settings do
+    while action < drawer_edge_start do
         let mut available: i64 = 1
         if action == action_commands then available = 0 end if
         if action == dismiss then available = 0 end if
@@ -1308,6 +1476,9 @@ fn exec_anomalous_oculus_inlay_paint()
         exec_anomalous_oculus_inlay_row(drawer_settings)
         exec_anomalous_oculus_text_tracked(224, 471, 10, exec_anomalous_oculus_theme_dim(), "CURRENT SESSION", 105)
         exec_anomalous_oculus_text_label(224, 502, 13, exec_anomalous_oculus_theme_ink(), "1024 x 768")
+        exec_anomalous_oculus_text_label(528, 502, 13, exec_anomalous_oculus_theme_ink(), exec_anomalous_oculus_command_title(explore_unibar))
+        exec_anomalous_oculus_shortcut_keycap(explore_unibar, 798, 503)
+        exec_anomalous_oculus_text_label(528, 527, 11, exec_anomalous_oculus_theme_dim(), "Left or Right to browse, Tab for more")
         if exec_anomalous_oculus_theme_light(
             ) == 0 then exec_anomalous_oculus_text_label(224, 527, 11, exec_anomalous_oculus_theme_dim(), "Dark theme")
         else exec_anomalous_oculus_text_label(224, 527, 11, exec_anomalous_oculus_theme_dim(), "Light theme") end if
@@ -1422,18 +1593,22 @@ fn exec_anomalous_oculus_input_pointer_event(raw: i64)
     let previous = py * 1024 + px
     px = pos % 1024
     py = pos / 1024
+    if previous != pos then pointer_moved = 1 end if
     exec_anomalous_oculus_drawer_drag()
     if next == holding then return end if
     # A button may arrive with motion. Recompute the painted target before
     # capture or release, even when both edges come in a single input burst.
     if previous != pos then exec_anomalous_oculus_surface_frame() end if
     if next == 1 then
-        if hovered == 0 then
-            if py >= 33 then
-                if exec_anomalous_oculus_canvas_wakes() > 0 then
-                    ripple_x = px
-                    ripple_y = py
-                    ripple_age = 1
+        if exec_anomalous_oculus_tooltip_contains(px, py) == 0 then
+            exec_anomalous_oculus_tooltip_clear()
+            if hovered == 0 then
+                if py >= 33 then
+                    if exec_anomalous_oculus_canvas_wakes() > 0 then
+                        ripple_x = px
+                        ripple_y = py
+                        ripple_age = 1
+                    end if
                 end if
             end if
         end if
@@ -1447,6 +1622,9 @@ fn exec_anomalous_oculus_input_pointer_event(raw: i64)
         anchor_y = py
     else
         let target = pressed
+        # Motion during capture keeps the original option alive. Recheck
+        # the release position even if the mouse stops outside the tip.
+        if exec_anomalous_oculus_tooltip_visible() == 1 then pointer_moved = 1 end if
         # Position previews are tentative until the original button is
         # released. Cancelling or changing desks leaves both records intact.
         let before = exec_anomalous_oculus_desk_snapshot()
@@ -1469,6 +1647,31 @@ fn exec_anomalous_oculus_input_pointer_event(raw: i64)
     end if
 end fn
 
+# The service returns -2 only after a complete wait without input. Keep
+# partial dwell waits private. Neither the desk nor the counter advances.
+fn exec_anomalous_oculus_input_wait() -> i64
+    if holding != 0 then return exec_anomalous_vessel_workspace_input(0) end if
+    if surface == drawer_toggle then
+        return exec_anomalous_vessel_workspace_input(exec_anomalous_oculus_drawer_pending())
+    end if
+    let cadence = exec_anomalous_oculus_canvas_wakes()
+    while running == 1 do
+        let mut wakes = exec_anomalous_oculus_tooltip_wakes()
+        if cadence != 0 then wakes = cadence end if
+        let event = exec_anomalous_vessel_workspace_input(wakes)
+        if event != -2 then return event end if
+        let mut motion: i64 = 0
+        if cadence != 0 then
+            motion = 1
+            exec_anomalous_oculus_tooltip_step()
+        end if
+        let changed = exec_anomalous_oculus_tooltip_elapsed(wakes, motion)
+        if cadence != 0 then return -2 end if
+        if changed == 1 then return -2 end if
+    end while
+    return -1
+end fn
+
 fn main() -> i64
     preferred_timing = exec_anomalous_vesper_edid_timing(
         exec_anomalous_vessel_workspace_display_word(6),
@@ -1484,14 +1687,10 @@ fn main() -> i64
         exec_anomalous_vessel_workspace_display_word(5))
     while running == 1 do
         exec_anomalous_oculus_surface_frame()
-        let mut wakes = exec_anomalous_oculus_canvas_wakes()
-        if surface == drawer_toggle then
-            if holding == 0 then wakes = exec_anomalous_oculus_drawer_pending() end if
-        end if
-        let event = exec_anomalous_vessel_workspace_input(wakes)
+        let event = exec_anomalous_oculus_input_wait()
         if event == -2 then
             if surface == drawer_toggle then exec_anomalous_oculus_drawer_advance()
-            else
+            else if exec_anomalous_oculus_canvas_wakes() != 0 then
                 canvas_phase = (canvas_phase + 1) % 512
                 if ripple_age > 0 then ripple_age = (ripple_age + 1) % 20 end if
             end if

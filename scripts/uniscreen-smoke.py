@@ -387,6 +387,11 @@ def exec_anomalous_uniscreen_check_quiet(vm, state):
     raise RuntimeError(f"unexpected idle presentation during {state}")
 
 
+def exec_anomalous_uniscreen_event_count(pixels):
+    return bytes(pixels[(y * 1024 + x) * 3] >= 128
+                 for y in range(371, 418) for x in range(698, 799))
+
+
 def exec_anomalous_uniscreen_check_motion(vm):
     vm.frame()
     vm.motion(-92, -115)
@@ -402,11 +407,8 @@ def exec_anomalous_uniscreen_check_motion(vm):
     if before[:32 * 3072] != after[:32 * 3072]:
         raise RuntimeError("idle motion changed the Unibar")
 
-    def event_count(pixels):
-        return bytes(pixels[(y * 1024 + x) * 3] >= 128
-                     for y in range(371, 418) for x in range(698, 799))
-
-    if not any(event_count(before)) or event_count(before) != event_count(after):
+    count = exec_anomalous_uniscreen_event_count(before)
+    if not any(count) or count != exec_anomalous_uniscreen_event_count(after):
         raise RuntimeError("idle motion counted as input")
 
     vm.button(True)
@@ -440,7 +442,9 @@ def exec_anomalous_uniscreen_check_motion(vm):
     vm.key("l")
     vm.frame(3)
     vm.key("ctrl", "k", frames=0)
-    vm.screen("motion-palette", palette_edge, palette_selection)
+    # Scanout can reach the palette header while the lower rows still
+    # show the moving desktop. Wait for the dim layer's last pixel too.
+    vm.screen("motion-palette", palette_edge, palette_selection, (1023, 767, 0x211F1D))
     exec_anomalous_uniscreen_check_quiet(vm, "command palette")
     for key in "motion":
         vm.key(key)
@@ -451,6 +455,94 @@ def exec_anomalous_uniscreen_check_motion(vm):
     vm.key("q", frames=0)
     vm.wait('"reason":"task_exit"')
     vm.wait('"resources_restored":true')
+
+
+def exec_anomalous_uniscreen_check_explore(vm):
+    vm.frame()
+    activity = (900, 33, 0x923F30)
+    primary = (768, 51, 0xA34433)
+    secondary = (768, 114, 0xB04836)
+    settings = (1003, 33, 0x863B2D)
+    vm.key("slash")
+    vm.screen("explore-activity", activity, primary)
+    # Focus owns ordinary keys. Q must not return to the shell.
+    vm.key("q")
+    vm.screen("explore-still-active", activity, primary)
+    for _ in range(4):
+        vm.key("right")
+    vm.screen("explore-settings", settings, primary)
+    vm.key("tab")
+    vm.screen("explore-personalize", settings, secondary, (768, 51, 0x3A3835))
+    vm.key("ret")
+    vm.screen("explore-canvas", (792, 314, 0xC44E3A), (213, 184, 0xB74A37))
+    vm.key("esc")
+    vm.key("slash")
+    vm.key("left")
+    vm.screen("explore-wiring", (855, 33, 0x974031))
+    for _ in range(6):
+        vm.key("right")
+    vm.screen("explore-wrap", (44, 33, 0x893C2E))
+    vm.key("right")  # Home, Undo and Redo are disabled on a fresh desk.
+    vm.screen("explore-snap", (202, 33, 0x9A4132))
+    vm.key("ctrl", "k", frames=2)
+    for letter in "unibar":
+        vm.key(letter)
+    vm.screen("explore-search", palette_edge, palette_selection)
+    vm.key("ret")
+    vm.screen("explore-from-search", activity, primary)
+    for key in ("esc", "s", "up", "ret", "left", "left", "esc", "slash", "left"):
+        vm.key(key)
+    vm.screen("explore-drawer", (874, 33, 0x954031))
+    vm.key("tab")
+    vm.key("ret")
+    vm.screen("explore-drawer-settings", (406, 273, 0xC44E3A))
+
+
+def exec_anomalous_uniscreen_check_hover(vm):
+    vm.frame()
+    settings = (1003, 33, 0x863B2D)
+    option = (768, 114, 0xB04836)
+    for dx, dy in ((120, -115), (120, -115), (120, -115), (120, -23), (12, 0)):
+        vm.motion(dx, dy)
+    before = vm.screen("hover-pending", (1004, 16, 0xFFFAF8))
+    vm.frame()
+    after = vm.screen("hover-settings", settings, (768, 114, 0x3D3B38))
+    if exec_anomalous_uniscreen_event_count(before) != exec_anomalous_uniscreen_event_count(after):
+        raise RuntimeError("hover counted as input")
+    exec_anomalous_uniscreen_check_quiet(vm, "stationary tooltip")
+    # Cross Reactor on the way to Personalize canvas, then cancel the press.
+    vm.motion(-26, 4)
+    vm.motion(-110, 90)
+    vm.screen("hover-diagonal", settings, option)
+    vm.button(True)
+    vm.key("esc")
+    vm.button(False)
+    vm.screen("hover-cancelled", first_card, (1003, 33, 0x342723))
+    vm.motion(120, -94)
+    vm.motion(16, 0)
+    vm.frame()
+    vm.screen("hover-again", settings)
+    vm.motion(-26, 4)
+    vm.frame(2)  # Grace expires, then the newly hovered tool opens.
+    reactor = (972, 33, 0x8A3C2E)
+    vm.screen("hover-reactor", reactor)
+    vm.motion(-80, 25)
+    vm.button(True)
+    vm.button(False)
+    vm.screen("hover-body", reactor, first_card)
+    vm.motion(-30, 65)
+    vm.button(True)
+    vm.motion(0, 45)
+    vm.button(False)
+    vm.screen("hover-released", first_card, (868, 155, 0xE8E5E0), (972, 33, 0x362723))
+    vm.motion(120, -120)
+    vm.motion(16, -19)
+    vm.frame()
+    vm.motion(-26, 4)
+    vm.motion(-110, 90)
+    vm.button(True)
+    vm.button(False)
+    vm.screen("hover-canvas", (792, 314, 0xC44E3A), (213, 184, 0xB74A37))
 
 
 def exec_anomalous_uniscreen_check_drawer(vm):
@@ -580,6 +672,10 @@ def exec_anomalous_uniscreen_panel(width, height):
 
 
 if __name__ == "__main__":
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_explore(machine)
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_hover(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_drawer(machine)
     with boot(Path(sys.argv[1])) as machine:

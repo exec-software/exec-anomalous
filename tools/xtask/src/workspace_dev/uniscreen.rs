@@ -50,6 +50,7 @@ pub(super) fn compile(root: &Path, output: &Path) -> Result<[(&'static str, OsSt
             source.join("guest/main.ny").into_os_string(),
             source.join("guest/model.ny").into_os_string(),
             source.join("guest/drawer.ny").into_os_string(),
+            source.join("guest/tooltip.ny").into_os_string(),
             source.join("guest/paint.ny").into_os_string(),
             source.join("guest/draw.ny").into_os_string(),
             vesper.into_os_string(),
