@@ -251,15 +251,24 @@ adapter has no independent action catalogue. A lost input stream cancels
 capture. The service submits a complete frame before waiting for more input.
 
 Geometry, Session, Pointer and Keyboard are built in. The software canvas
-responds to input. Guest storage, media and shader providers, Wiring, full
-semantic inspection, the server-backed HTML control and authenticated agent
-dispatch remain open.
+responds to input. The 33-pixel UNIBAR groups arrangement tools, desk tabs,
+layer selection and system actions. The guest Wiring view identifies the
+source feeding each card. Editing connections, guest storage, media and
+GPU shader providers, full semantic inspection, the server-backed HTML
+control and authenticated agent dispatch remain open.
+
+Each desk retains one reversible change to placement, geometry or stage.
+Commit a drag only on release. Snap affects a move, never a stationary
+click. Resolve the eleven editable bindings through one map for input,
+conflict detection and hints. The recovery palette chord stays fixed.
 
 Oculus builds an ordered scene from the canvas, card groups, inlay,
 UNIBAR, hints and pointer. Clip each group to its own bounds and apply
 opacity once to its composed contents. The CPU rasterizes geometry and
-outline text into RGB8 rows. Keep the desk visible under a modal inlay
-while suppressing input to the obscured cards.
+proportional outline text into RGB8 rows. Keep the desk visible under a
+modal inlay while suppressing input to the obscured cards. The
+[renderer decision](../../docs/adr/0233-render-lambda-in-bounded-rows.md)
+defines the blur boundary below Settings and the palette's dimming layer.
 
 **Settings → Display** distinguishes the observed PCI adapter from the
 renderer and the active scanout path. [Vesper Radeon](../../docs/adr/0231-separate-display-discovery-from-composition.md)

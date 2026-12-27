@@ -3,15 +3,19 @@
 use super::*;
 
 const imports: &[&str] = &[
-    "guest_byte",
-    "guest_display_word",
-    "guest_glyph",
-    "guest_input",
-    "guest_layer",
-    "guest_line",
-    "guest_present",
-    "guest_rect",
-    "guest_round",
+    "exec_anomalous_vessel_workspace_advance",
+    "exec_anomalous_vessel_workspace_blur",
+    "exec_anomalous_vessel_workspace_byte",
+    "exec_anomalous_vessel_workspace_display_word",
+    "exec_anomalous_vessel_workspace_glyph",
+    "exec_anomalous_vessel_workspace_input",
+    "exec_anomalous_vessel_workspace_layer",
+    "exec_anomalous_vessel_workspace_line",
+    "exec_anomalous_vessel_workspace_present",
+    "exec_anomalous_vessel_workspace_radial",
+    "exec_anomalous_vessel_workspace_rect",
+    "exec_anomalous_vessel_workspace_round",
+    "exec_anomalous_vessel_workspace_vignette",
     "nyrt_abi_version",
     "nyrt_context_begin",
     "nyrt_context_end",
@@ -29,9 +33,7 @@ pub(super) fn compile(root: &Path, output: &Path) -> Result<[(&'static str, OsSt
     let source = root.join("oculus/src/oculus");
     let vesper = root.join("vesper/radeon/code/vesper/radeon.ny");
     if !vesper.is_file() {
-        return Err(
-            "initialize the driver with git submodule update --init vesper/radeon".into(),
-        );
+        return Err("initialize the driver with git submodule update --init vesper/radeon".into());
     }
     ny_vessel_artifact::run_stage(
         root,
@@ -168,6 +170,12 @@ mod tests {
         assert!(check(&symbols).is_ok());
         assert!(check(&symbols.replace("__ny_entry ", "absent ")).is_err());
         assert!(check(&symbols.replace("__ny_host_fail T", "__ny_host_fail W")).is_err());
-        assert!(check(&symbols.replace("guest_present T 1000", "guest_present T 2000")).is_err());
+        assert!(
+            check(&symbols.replace(
+                "exec_anomalous_vessel_workspace_present T 1000",
+                "exec_anomalous_vessel_workspace_present T 2000"
+            ))
+            .is_err()
+        );
     }
 }

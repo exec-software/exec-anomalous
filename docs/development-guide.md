@@ -668,6 +668,28 @@ also compares the kernel PCI observation with the rendered adapter label
 on boots with one and two VGA devices. Set
 `ANOMALOUS_UNISCREEN_CAPTURE` to an existing directory to keep PPM captures.
 Use `ANOMALOUS_QEMU_ACCEL=tcg` for the software path or `kvm` to require KVM.
+The smoke exercises desk history, drag cancellation, snap, shortcut conflicts,
+remapping, read-only Wiring and both themes. To compare captures, use
+Pillow on the development host and an Antimatter reference for the same
+theme and view at 1024 × 768 with device scale 1. The optional reference
+command executes the trusted Antimatter checkout's React components. It
+uses Node, that checkout's installed esbuild and built chrome stylesheet,
+and a local Chrome executable (override with `CHROME`).
+
+```sh
+mkdir -p build/guest-frames
+ANOMALOUS_UNISCREEN_CAPTURE="$PWD/build/guest-frames" make uniscreen-smoke
+reference=build/antimatter-frames
+node scripts/uniscreen-reference.cjs ../exec-antimatter "$reference"
+python3 scripts/uniscreen-compare.py surface "$reference/dark-surface.png" build/guest-frames/dark-surface.ppm
+python3 scripts/uniscreen-compare.py palette "$reference/dark-palette.png" build/guest-frames/dark-palette.ppm
+python3 scripts/uniscreen-compare.py settings "$reference/dark-settings.png" build/guest-frames/dark-settings.ppm
+```
+
+The reference directory contains six PNGs and a browser and source record.
+The [measurement notes](../notebook/Development/2026-12-27%20Lambda%20Rendering.md)
+describe the fixture and explain how to interpret the regional scores.
+The guest build and smoke tests have no Pillow dependency.
 
 The optional Vesper host targets use `NIL_SDK`, defaulting to
 `.runtime/oculus-host`. The directory must contain `nilcompiler`,

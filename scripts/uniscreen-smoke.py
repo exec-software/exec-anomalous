@@ -129,15 +129,18 @@ def boot(image, *devices):
             process.wait(timeout=10)
 
 
-accent = 0xFF772C
-panel = 0x1D222B
-rule = 0x414B5B
-sheet = (263, 111, accent)
+# Fixed points in the 1x scanout, after layer opacity and the edge vignette.
+workspace_tab = (428, 31, 0xA94635)
+first_card = (65, 195, 0x994132)
+moved_card = (91, 220, 0x9F4334)
+palette_edge = (251, 123, 0xB14836)
+palette_selection = (257, 183, 0x353331)
+snapped_card = (105, 195, 0xAA584E)
+conflict_ink = (271, 669, 0xAC4636)
 
 
-def check_display(vm, multiple=False):
-    # Check both ends of the private handoff. Hash only the 22 character
-    # cells of the adapter value, independent of pointer and desk state.
+def exec_anomalous_uniscreen_check_display(vm, multiple=False):
+    # Check both ends of the private handoff. Hash only the adapter value, independent of pointer and desk state.
     events = [json.loads(line) for line in vm.log.read_text().splitlines()
               if '"event":"workspace.display_pci"' in line]
     expected = (2, 0, 0, 0) if multiple else (1, 0x1234, 0x1111, 0x030000)
@@ -148,24 +151,105 @@ def check_display(vm, multiple=False):
         raise RuntimeError(f"unexpected PCI snapshot {events}")
     for key in ("s", "down", "down", "ret"):
         vm.key(key)
-    pixels = vm.screen("dual" if multiple else "display", sheet,
-                       (270, 330, rule), (276, 330, 0x10141B))
-    label = b"".join(pixels[(y * 1024 + 489) * 3:(y * 1024 + 753) * 3]
-                     for y in range(322, 346))
+    pixels = vm.screen("dual" if multiple else "display", (224, 185, 0xB94B38), (224, 217, 0x403E3B),
+                       (213, 548, 0xBC4C38))
+    # Threshold the ink to keep the softly blurred desk out of the mask.
+    label = bytes(pixels[(y * 1024 + x) * 3] >= 128
+                  for y in range(224, 245) for x in range(479, 709))
     values = {
-        "QEMU standard VGA": "9b4687170b6d88f0daafd6e0bd3602709d3b6b16120351bdd642b914c2715cd1",
-        "Multiple PCI displays": "d11f73b46821372ecf47895a36f4ef27f878ecdab681f3ab20d385fc4e27b94e",
+        "QEMU standard VGA": "3cd49256f99a0f621f7f740a1e81bb49ede545fd5d208b8c4cf74e4beeaeea92",
+        "Multiple PCI displays": "a431add655f2e902184fde4de368258ff110836a56c44b5bd1a8c259d8ca314b",
     }
     name = "Multiple PCI displays" if multiple else "QEMU standard VGA"
     if sha256(label).hexdigest() != values[name]:
         raise RuntimeError(f"expected rendered adapter name {name}")
 
 
-def exercise(vm):
+def exec_anomalous_uniscreen_check_layers(vm):
     vm.frame()
-    original = vm.screen("workspace", (379, 45, accent), (92, 196, accent),
-                         (560, 196, rule), (512, 384, 0xEEEAE2))
-    coverage = {original[i:i + 3] for y in range(217, 232) for x in range(86, 182)
+    vm.key("ctrl", "k", frames=2)
+    vm.screen("dark-palette", palette_edge, palette_selection)
+    for key in "wiring":
+        vm.key(key)
+    vm.key("ret")
+    vm.screen("wiring", (830, 14, 0x5E3229), (370, 296, 0xC44E3A), (370, 458, 0x96928C))
+    vm.key("esc")
+    vm.key("s")
+    vm.screen("dark-settings", (213, 184, 0xB74A37), (228, 184, 0x33312E))
+    vm.key("esc")
+    vm.key("c")
+    vm.key("down")
+    vm.key("ret")
+    vm.key("esc")
+    vm.screen("dark-surface", (0, 767, 0x242220), (512, 100, 0x292725), (512, 384, 0xE8E5E0))
+    vm.key("t")
+    vm.screen("light-surface", (0, 767, 0xE4E1DA), (512, 100, 0xEDEAE4), (512, 384, 0x484440))
+    vm.key("s")
+    vm.screen("light-settings", (213, 184, 0xA14238), (228, 184, 0xE1DDD7))
+    vm.key("esc")
+    vm.key("ctrl", "k", frames=2)
+    vm.screen("light-palette", (251, 123, 0xA2463C), (257, 183, 0xDFDCD5))
+    for key in "snap":
+        vm.key(key)
+    vm.key("ret")
+    vm.motion(-88, 0)
+    vm.button(True)
+    vm.motion(34, 6)
+    vm.button(False)
+    vm.screen("snap", snapped_card, (196, 13, 0xA7564C))
+    vm.key("tab")
+    vm.key("ctrl", "z", frames=2)
+    vm.key("tab")
+    vm.screen("retained", snapped_card, (428, 31, 0xA34A40))
+    vm.key("ctrl", "z", frames=2)
+    vm.screen("snap-undo", (65, 195, 0xAB5B51), (196, 13, 0xA7564C))
+    vm.key("t")
+    vm.key("c")
+    vm.key("down")
+    vm.key("down")
+    vm.key("ret")
+    vm.key("esc")
+    vm.button(True)
+    vm.motion(25, 25)
+    vm.button(False)
+    exec_anomalous_uniscreen_check_history_bindings(vm)
+
+
+def exec_anomalous_uniscreen_check_history_bindings(vm):
+    # The three Ctrl shortcuts share the same editor and conflict checks.
+    for key in ("s", "down", "ret", "up", "up", "up", "up", "up", "ret"):
+        vm.key(key)
+    for key in ("z", "y"):
+        vm.key(key)
+        vm.screen(f"reserved-{key}", (213, 445, 0xC44E3A), conflict_ink)
+    for key in ("esc", "down", "down", "ret", "u", "esc"):
+        vm.key(key)
+    vm.key("ctrl", "z", frames=2)
+    vm.screen("previous-undo", moved_card)
+    vm.key("ctrl", "u", frames=2)
+    vm.screen("remapped-undo", first_card)
+    vm.key("ctrl", "y", frames=2)
+    vm.screen("remapped-redo", moved_card)
+    # Place the card six pixels from both targets with Snap off, then
+    # re-enable it. A stationary click must not replace the last edit.
+    for placing in (True, False):
+        vm.key("ctrl", "k", frames=2)
+        for key in "snap":
+            vm.key(key)
+        vm.key("ret")
+        vm.button(True)
+        if placing:
+            vm.motion(9, -19)
+        vm.button(False)
+    vm.key("ctrl", "u", frames=2)
+    vm.screen("stationary-click-undo", moved_card)
+
+
+def exec_anomalous_uniscreen_check_session(vm):
+    vm.frame()
+    original = vm.screen("workspace", workspace_tab, first_card, (533, 195, 0x403D3A),
+                         (512, 384, 0xE8E5E0), (747, 258, 0xB84B39))
+    coverage = {original[i:i + 3] for y in range(212, 225) for x in range(83, 172)
                 for i in [(y * 1024 + x) * 3]}
     if len(coverage) < 12:
         raise RuntimeError("missing antialiased title outlines")
@@ -173,60 +257,64 @@ def exercise(vm):
     vm.motion(-88, 0)
     vm.button(True)
     vm.motion(25, 25)
-    vm.screen("held-drag", (115, 221, 0xDF6C2C), (449, 409, accent))
+    vm.screen("held-drag", (91, 220, 0x893E30), (449, 409, 0xFFFAF8))
     vm.button(False)
-    vm.screen("drag", (115, 221, accent), (449, 409, 0xEEEAE2))
+    vm.screen("drag", moved_card, (449, 409, 0xFFFAF8))
+    vm.key("ctrl", "z", frames=2)
+    vm.screen("undo", first_card, (168, 14, 0x736F6A))
+    vm.key("ctrl", "y", frames=2)
+    vm.screen("redo", moved_card, (141, 14, 0x716D69))
     vm.button(True)
     vm.motion(18, 7)
     vm.key("tab")
     vm.button(False)
-    vm.screen("input", (520, 45, accent), (92, 196, accent))
+    vm.screen("input", (518, 31, 0xAA4635), first_card)
     vm.key("tab")
-    vm.screen("cancelled", (115, 221, accent), (379, 45, accent))
+    vm.screen("cancelled", moved_card, workspace_tab)
     vm.key("tab")
     vm.key("ctrl", "k", frames=2)
-    vm.screen("palette", sheet, (253, 266, accent), (92, 196, 0x71381C))
+    vm.screen("palette", palette_edge, palette_selection, (65, 195, 0x603026))
     vm.key("q")
     vm.key("ret")
-    vm.screen("empty", sheet, (253, 266, panel))
+    vm.screen("empty", palette_edge, (257, 183, 0x292725))
     vm.key("backspace")
     for key in "down":
         vm.key(key)
-    vm.screen("filtered", sheet, (253, 266, accent), (346, 202, accent))
+    vm.screen("filtered", palette_edge, palette_selection, (304, 141, 0xB94B38))
     vm.key("ret")
-    vm.screen("split", (82, 75, accent), (82, 399, rule), (109, 15, accent))
+    vm.screen("split", (50, 74, 0x873C2E), (50, 398, 0x3A3936), (259, 11, 0x9B4132))
     vm.key("h")
-    vm.screen("home", (92, 196, accent), (16, 14, accent))
+    vm.screen("home", first_card, (96, 11, 0x8B3C2F))
     vm.key("h")
-    vm.screen("held", (82, 75, accent), (82, 399, rule))
+    vm.screen("held", (50, 74, 0x873C2E), (50, 398, 0x3A3936))
     vm.key("right")
     vm.key("ret")
-    vm.screen("stage", (81, 95, accent), (193, 15, accent))
+    vm.screen("stage", (50, 94, 0x8A3D2F), (311, 11, 0x9F4333))
     vm.key("tab")
-    vm.screen("independent", (115, 221, accent))
+    vm.screen("independent", moved_card)
     vm.key("r")
     vm.key("down")
     vm.key("down")
     vm.key("ret")
-    vm.screen("placed", (115, 221, accent), (113, 242, 0xEEEAE2))
+    vm.screen("placed", moved_card, (138, 246, 0xC4C2BD))
     vm.key("s")
-    vm.screen("settings", sheet, (253, 222, accent))
+    vm.screen("settings", (213, 184, 0xB74A37), (228, 184, 0x33312E))
     vm.key("down")
     vm.key("ret")
-    vm.screen("shortcuts", sheet, (253, 222, accent), (738, 220, rule))
+    vm.screen("shortcuts", (213, 178, 0xB64A37), (780, 187, 0x3F3D3A))
     for _ in range(3):
         vm.key("down")
     vm.key("ret")
     vm.key("s")  # taken by Settings
-    vm.screen("conflict", sheet, (253, 351, accent), (390, 661, 0xFE772C))
+    vm.screen("conflict", (213, 294, 0xC44E3A), conflict_ink)
     vm.key("j")
     vm.key("esc")
     vm.key("t")
-    vm.screen("old-key", (0, 0, panel))
+    vm.screen("old-key", (0, 0, 0x242220), moved_card)
     vm.key("j")
-    vm.screen("light", (0, 0, 0xF8F7F4), (115, 221, 0xB63D04))
+    vm.screen("light", (0, 0, 0xE4E1DA), (91, 220, 0xA9564D))
     vm.key("ctrl", "shift", "p", frames=3)
-    vm.screen("recovery-palette", (263, 111, 0xB63D04))
+    vm.screen("recovery-palette", (251, 123, 0xA2463C), (257, 183, 0xDFDCD5))
     vm.key("esc")
     vm.key("q", frames=0)
     vm.wait('"reason":"task_exit"')
@@ -236,29 +324,38 @@ def exercise(vm):
         vm.key(key, frames=0)
     vm.key("ret")
     vm.wait('"kind":"desktop","status":"ok"')
-    restarted = vm.screen("restarted", (379, 45, accent), (92, 196, accent))
+    restarted = vm.screen("restarted", workspace_tab, first_card)
     if original != restarted:
         raise RuntimeError("desktop relaunch did not restore the initial guest frame")
     # Keep each relative event inside one PS/2 packet. A held press that
     # moves to a different icon must activate neither of the two commands.
-    for _ in range(4):
-        vm.motion(-100, -90)
-    vm.motion(-35, 0)
+    for _ in range(3):
+        vm.motion(-91, -92)
+    vm.motion(0, -92)
     vm.button(True)
-    vm.motion(42, 0)
+    vm.motion(26, 0)
     vm.button(False)
-    vm.screen("cancelled-button", (92, 196, accent), (119, 23, 0xEEEAE2))
-    vm.motion(-42, 0)
+    vm.screen("cancelled-button", first_card, (265, 16, 0xFFFAF8))
+    vm.motion(-26, 0)
     vm.button(True)
     vm.button(False)
-    vm.screen("across", (67, 15, accent), (495, 108, rule), (557, 75, rule))
-    check_display(vm)
+    vm.screen("across", (233, 11, 0x994131), (490, 74, 0xAA4735), (532, 74, 0x3D3A37))
+    exec_anomalous_uniscreen_check_display(vm)
+    vm.key("esc")
+    # A disabled control must not dismiss Settings.
+    vm.motion(-74, 0)
+    vm.key("s")
+    vm.button(True)
+    vm.button(False)
+    vm.screen("still-settings", (213, 184, 0xB74A37))
 
 
 if __name__ == "__main__":
     with boot(Path(sys.argv[1])) as machine:
-        exercise(machine)
+        exec_anomalous_uniscreen_check_session(machine)
     with boot(Path(sys.argv[1]), "-device", "secondary-vga") as machine:
         machine.frame()
-        check_display(machine, multiple=True)
+        exec_anomalous_uniscreen_check_display(machine, multiple=True)
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_layers(machine)
     print("Uniscreen guest smoke passed")

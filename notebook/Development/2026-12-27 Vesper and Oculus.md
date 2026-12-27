@@ -1,5 +1,10 @@
 # Vesper and Oculus
 
+This records the initial vector build. See the
+[Lambda rendering pass](2026-12-27%20Lambda%20Rendering.md) for the
+current guest measurements and [ADR 0232](../../docs/adr/0232-name-packages-and-symbols-by-hierarchy.md)
+for the corrected package layout.
+
 [ADR 0231](../../docs/adr/0231-separate-display-discovery-from-composition.md)
 records the driver boundary. The public [Vesper source](https://github.com/exec-software/exec-anomalous-vesper-radeon/tree/d7733fbfe8dbe105a04aa591dcdd01abdd82fc1d)
 was cloned into the OS as a gitlink. Djinn inspection, the integrity and

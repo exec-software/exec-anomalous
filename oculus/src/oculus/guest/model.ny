@@ -11,10 +11,22 @@ pub const reset_bindings: i64 = 26
 pub const dismiss: i64 = 27
 pub const first_card: i64 = 28
 pub const second_card: i64 = 29
-pub const bind_start: i64 = 30
-pub const binding_count: i64 = 9
+pub const history_undo: i64 = 30
+pub const history_redo: i64 = 31
+pub const snap_toggle: i64 = 32
+pub const desktop_layer: i64 = 33
+pub const wiring_layer: i64 = 34
+pub const desk_list: i64 = 35
+pub const bind_start: i64 = 50
+pub const binding_count: i64 = 11
 
-pub fn title(action: i64) -> text
+pub fn exec_anomalous_oculus_command_title(action: i64) -> text
+    if action == history_undo then return "Undo" end if
+    if action == history_redo then return "Redo" end if
+    if action == snap_toggle then return "Snap cards" end if
+    if action == desktop_layer then return "Desktop" end if
+    if action == wiring_layer then return "Wiring" end if
+    if action == desk_list then return "Desks" end if
     if action == workspace_tab then return "Workspace" end if
     if action == input_tab then return "Input" end if
     if action == first_atom then return "Geometry" end if
@@ -28,14 +40,14 @@ pub fn title(action: i64) -> text
 end fn
 
 # US set 1 make codes. Extended keys never alias letters.
-pub fn scan_letter(raw: i64) -> i64
+pub fn exec_anomalous_oculus_input_scan_letter(raw: i64) -> i64
     let code = raw & 255
     if code < 16 then return 0 end if
-    if code <= 25 then return octet("qwertyuiop", code - 16) end if
+    if code <= 25 then return exec_anomalous_oculus_text_octet("qwertyuiop", code - 16) end if
     if code < 30 then return 0 end if
-    if code <= 38 then return octet("asdfghjkl", code - 30) end if
+    if code <= 38 then return exec_anomalous_oculus_text_octet("asdfghjkl", code - 30) end if
     if code < 44 then return 0 end if
-    if code <= 50 then return octet("zxcvbnm", code - 44) end if
+    if code <= 50 then return exec_anomalous_oculus_text_octet("zxcvbnm", code - 44) end if
     if code == 57 then return 32 end if
     return 0
 end fn
@@ -44,7 +56,10 @@ end fn
 # command, and dispatch, collision checks and painted keycaps share this map.
 let* overrides: i64 = 0
 
-pub fn binding_action(index: i64) -> i64
+pub fn exec_anomalous_oculus_shortcut_action(index: i64) -> i64
+    # Guest-only bindings follow the nine shared catalogue entries.
+    if index == binding_count - 2 then return history_undo end if
+    if index == binding_count - 1 then return history_redo end if
     let mut action: i64 = 1
     let mut seen: i64 = 0
     while action <= action_quit do
@@ -57,31 +72,40 @@ pub fn binding_action(index: i64) -> i64
     return 0
 end fn
 
-pub fn binding_key(index: i64) -> i64
-    let custom = (overrides >> (5 * index)) & 31
-    if custom != 0 then return custom + 96 end if
-    return desk_key(binding_action(index))
+pub fn exec_anomalous_oculus_shortcut_modifiers(action: i64) -> i64
+    if action == history_undo then return 2 end if
+    if action == history_redo then return 2 end if
+    return desk_mods(action)
 end fn
 
-pub fn resolve(key: i64, mods: i64) -> i64
+pub fn exec_anomalous_oculus_shortcut_key(index: i64) -> i64
+    let custom = (overrides >> (5 * index)) & 31
+    if custom != 0 then return custom + 96 end if
+    let action = exec_anomalous_oculus_shortcut_action(index)
+    if action == history_undo then return 122 end if
+    if action == history_redo then return 121 end if
+    return desk_key(action)
+end fn
+
+pub fn exec_anomalous_oculus_shortcut_resolve(key: i64, mods: i64) -> i64
     let mut i: i64 = 0
     while i < binding_count do
-        if binding_key(i) == key then
-            let action = binding_action(i)
-            if desk_mods(action) == mods then return action end if
+        if exec_anomalous_oculus_shortcut_key(i) == key then
+            let action = exec_anomalous_oculus_shortcut_action(i)
+            if exec_anomalous_oculus_shortcut_modifiers(action) == mods then return action end if
         end if
         i = i + 1
     end while
     return 0
 end fn
 
-pub fn rebind(index: i64, key: i64) -> i64
+pub fn exec_anomalous_oculus_shortcut_rebind(index: i64, key: i64) -> i64
     if index < 0 then return 0 end if
     if index >= binding_count then return 0 end if
     if key < 97 then return 0 end if
     if key > 122 then return 0 end if
-    let action = binding_action(index)
-    let existing = resolve(key, desk_mods(action))
+    let action = exec_anomalous_oculus_shortcut_action(index)
+    let existing = exec_anomalous_oculus_shortcut_resolve(key, exec_anomalous_oculus_shortcut_modifiers(action))
     if existing != 0 then
         if existing != action then return 0 end if
     end if
@@ -91,7 +115,7 @@ pub fn rebind(index: i64, key: i64) -> i64
     return 1
 end fn
 
-pub fn reset_keys()
+pub fn exec_anomalous_oculus_shortcut_reset()
     overrides = 0
 end fn
 
@@ -99,7 +123,7 @@ end fn
 let* query: i64 = 0
 let* length: i64 = 0
 
-fn token(key: i64) -> i64
+fn exec_anomalous_oculus_palette_token(key: i64) -> i64
     if key == 32 then return 27 end if
     if key >= 97 then
         if key <= 122 then return key - 96 end if
@@ -110,47 +134,99 @@ fn token(key: i64) -> i64
     return 0
 end fn
 
-pub fn clear_query()
+pub fn exec_anomalous_oculus_palette_query_clear()
     query = 0
     length = 0
 end fn
 
-pub fn edit_query(key: i64)
+pub fn exec_anomalous_oculus_palette_query_edit(key: i64)
     if key == 8 then
         if length == 0 then return end if
         query = query >> 5
         length = length - 1
         return
     end if
-    let code = token(key)
+    let code = exec_anomalous_oculus_palette_token(key)
     if code == 0 then return end if
     if length >= 12 then return end if
     query = (query << 5) + code
     length = length + 1
 end fn
 
-pub fn query_size() -> i64
+pub fn exec_anomalous_oculus_palette_query_size() -> i64
     return length
 end fn
 
-pub fn query_char(index: i64) -> i64
+pub fn exec_anomalous_oculus_palette_query_char(index: i64) -> i64
     let code = (query >> (5 * (length - index - 1))) & 31
     if code == 27 then return 32 end if
     return code + 64
 end fn
 
-pub fn matches(action: i64) -> i64
+pub fn exec_anomalous_oculus_command_matches(action: i64) -> i64
     if length == 0 then return 1 end if
-    let name = title(action)
+    let name = exec_anomalous_oculus_command_title(action)
     let mask = (1 << (5 * length)) - 1
     let mut word: i64 = 0
     let mut i: i64 = 0
     while i < 96 do
-        let key = octet(name, i)
+        let key = exec_anomalous_oculus_text_octet(name, i)
         if key == 0 then return 0 end if
-        word = ((word & (mask >> 5)) << 5) + token(key)
+        word = ((word & (mask >> 5)) << 5) + exec_anomalous_oculus_palette_token(key)
         if word == query then return 1 end if
         i = i + 1
     end while
     return 0
+end fn
+
+pub fn exec_anomalous_oculus_command_category(action: i64) -> text
+    if action <= action_collapse then return "ARRANGEMENT" end if
+    if action == history_undo then return "ARRANGEMENT" end if
+    if action == history_redo then return "ARRANGEMENT" end if
+    if action == snap_toggle then return "ARRANGEMENT" end if
+    if action == action_next_shape then return "CARDS" end if
+    if action == action_activity then return "SYSTEM" end if
+    if action == action_reactor then return "ATOMS" end if
+    if action == action_shapes then return "CARDS" end if
+    if action == action_quit then return "SYSTEM" end if
+    if action < action_quit then return "SETTINGS" end if
+    if action >= first_atom then
+        if action <= last_atom then return "ATOMS" end if
+    end if
+    return "DESKTOP"
+end fn
+
+pub fn exec_anomalous_oculus_command_detail(action: i64) -> text
+    if action == action_across then return "Divide the selected region left and right." end if
+    if action == action_down then return "Divide the selected region top and bottom." end if
+    if action == action_stage then return "Give the selected card the full desk." end if
+    if action == action_collapse then return "Release the cards from their arrangement." end if
+    if action == action_next_shape then return "Move focus to the other card." end if
+    if action == action_home then return "Set the stage aside or bring it back." end if
+    if action == action_activity then return "Inspect live keyboard and pointer activity." end if
+    if action == action_settings then return "Personalize the desktop and its controls." end if
+    if action == action_category_appearance then return "Theme, backdrop and canvas effects." end if
+    if action == action_category_shortcuts then return "Browse, change or reset key assignments." end if
+    if action == action_category_display then return "Adapter, renderer and current output." end if
+    if action == action_theme then return "Switch between light and dark." end if
+    if action == action_reactor then return "Place an instrument on this desk." end if
+    if action == action_shapes then return "See which shapes belong to the active desk." end if
+    if action == action_canvas then return "Choose a theme and a background." end if
+    if action == action_source_plain then return "Use the Lambda field with a soft vignette." end if
+    if action == action_source_field then return "Draw a field that responds to the pointer." end if
+    if action == action_quit then return "End this session and return to the shell." end if
+    if action == history_undo then return "Restore this desk before the last edit." end if
+    if action == history_redo then return "Reapply the last edit on this desk." end if
+    if action == snap_toggle then return "Toggle alignment to the neighbouring card." end if
+    if action == desktop_layer then return "Return to the cards on this desk." end if
+    if action == wiring_layer then return "Inspect the inputs behind the live cards." end if
+    if action == desk_list then return "Switch between this session's desks." end if
+    if action == reset_bindings then return "Restore all default shortcuts." end if
+    if action == workspace_tab then return "Switch to the Workspace desk." end if
+    if action == input_tab then return "Switch to the Input desk." end if
+    if action == first_atom then return "Measure the current card against the display." end if
+    if action == first_atom + 1 then return "Count delivered input events." end if
+    if action == first_atom + 2 then return "Track the pointer across the surface." end if
+    if action == last_atom then return "Inspect the last make code and modifiers." end if
+    return ""
 end fn

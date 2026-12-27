@@ -22,11 +22,17 @@ The **Workspace** desk starts with Geometry and Session. The **Input**
 desk shows the pointer and last keyboard make code. Session counts events
 delivered to the presenter after motion coalescing. The UNIBAR names the
 selected instrument. Hover over a tool to see its name and binding.
+The 33-pixel UNIBAR groups Home, history, Snap and the four arrangement
+tools on the left. Desk tabs sit in the middle. Desktop, Wiring, Activity,
+Desks, the command palette, Reactor and Settings are on the right.
 
 | Guest control | Action |
 | --- | --- |
 | Tab or a desk tab | Switch between independent compositions. |
 | Click or drag a loose card | Select or move it. Escape or switching desks cancels a drag. |
+| Snap cards | Align a dragged card to its neighbour's top or adjoining edge. A click alone keeps its position. |
+| Ctrl+Z / Ctrl+Y | Undo or redo the last drag, placement or arrangement on the active desk. Each desk holds one edit. |
+| Desktop / Wiring | Switch between live cards and a read-only view of their input sources. Escape leaves Wiring. |
 | Left / Right, Enter | Select a region, then stage its card. |
 | Split icons, Home or H, Collapse | Split across or down. Home sets a stage aside and restores it. Collapse clears it. |
 | Ctrl+K or Ctrl+Shift+P | Search commands, desks and instruments by up to 12 letters or spaces. Use Up, Down and Enter or click a result. |
@@ -40,13 +46,15 @@ selected instrument. Hover over a tool to see its name and binding.
 To remap a shortcut, open **Settings → Keyboard shortcuts**, activate a row
 and press a letter. Its modifier stays fixed. A conflict leaves the old
 binding intact and capture open. Escape cancels capture. **Reset shortcuts**
-restores all nine defaults. Ctrl+Shift+P always opens the palette from a desk.
+restores all eleven defaults, including Undo and Redo. Ctrl+Shift+P always opens the palette from a desk.
 All changes end with the session.
 
-Oculus composites the canvas, desk cards, shadows, inlays, UNIBAR, hints and
-pointer in order. Dragging a card makes the whole group translucent. An
-inlay dims the live desk behind it. Text comes from [outline geometry](../vessels/anomalous-workspace-service/src/uniscreen_outlines.md).
-The compositor rasterizes into bounded rows on the CPU.
+Oculus composites the canvas, desk cards, shadows, inlays, UNIBAR, hints,
+edge shading and pointer in order. Dragging a card makes the whole group
+translucent. Settings blurs the desk beneath its controls. The palette
+dims the desk. The CPU rasterizes the geometry, gradients and
+[proportional outline text](../vessels/anomalous-workspace-service/src/uniscreen_outlines.md)
+into bounded rows. See the [Lambda comparison](../notebook/Development/2026-12-27%20Lambda%20Rendering.md).
 
 Open **Settings → Display** to see the PCI adapter, renderer and scanout.
 [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
@@ -56,7 +64,7 @@ association unresolved. In every case Threshold's framebuffer stays active.
 
 The guest uses a fixed 1024 × 768 RGB8 output, a US set-1 keyboard and a
 relative pointer. It redraws on input. GPU shaders, image and movie providers,
-persistent profiles, Wiring, and the server-backed HTML control are outside
+persistent profiles, editing connections and the server-backed HTML control are outside
 this guest profile. The controls below describe the Linux targets.
 
 ## Choose a host target

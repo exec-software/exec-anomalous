@@ -3808,7 +3808,8 @@ fn build_image_for_service(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        native_editor_workspace::selected(kernel_features)
+        service == workspace_dev::service::uniscreen
+            || native_editor_workspace::selected(kernel_features)
             || shared_veil_smoke::selected(kernel_features)
             || linux_tls_smoke::selected(kernel_features)
             || linux_loader_entry_smoke::selected(kernel_features)
@@ -4144,7 +4145,7 @@ fn link_kernel(
         kernel_elf.clone().into_os_string(),
         kernel_archive.into_os_string(),
     ];
-    // The shared-veil, native-runtime and native-document proofs remove archive sections
+    // Uniscreen and the larger native proofs remove archive sections
     // unreachable from kernel_main/entry relocations within Threshold's existing
     // 384 KiB staging bound. Other profiles retain their original link behavior;
     // post-link inspection still requires every selected, qualified payload.
