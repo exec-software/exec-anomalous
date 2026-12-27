@@ -47,6 +47,8 @@ def format_code(root: Path, args: list[str]) -> int:
     check = ["--check"] if "--check" in args else []
     scripts = root / ".execute/djinn/code/scripts"
     paths = sorted(scripts.glob("anomalous*.py")) + sorted((root / "tools").glob("test_djinn*.py"))
+    if (root / "tools/source_units.py").is_file():
+        paths.append(root / "tools/source_units.py")
     if "--all-python" in args:
         names = subprocess.check_output(["git", "ls-files", "-z", "*.py"], cwd=root)
         paths = [root / os.fsdecode(n) for n in names.split(b"\0") if n]

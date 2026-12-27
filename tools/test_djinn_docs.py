@@ -75,6 +75,27 @@ class documentation_tests(unittest.TestCase):
         with contextlib.redirect_stdout(self.log), contextlib.redirect_stderr(self.log):
             return docs.run(self.root, list(args))
 
+    def test_cross_repository_docs_resolve_only_when_mounted(self):
+        url = docs.repository + "-grimoire-eidolon/blob/main/docs/source-unit.md"
+        self.write("readme.md", f"# System\n\n[Codec]({url}#format)\n")
+        self.assertEqual(self.invoke(), 0, self.log.getvalue())
+        self.assertIn(f'href="{url}#format"', (self.site / "index.html").read_text())
+        self.write(
+            "eidolon/docs/source-unit.md",
+            f"# Format\n\n[System]({docs.repository}/blob/main/readme.md)\n",
+        )
+        self.assertEqual(self.invoke(), 0, self.log.getvalue())
+        self.assertIn(
+            'href="eidolon/docs/source-unit.html#format"', (self.site / "index.html").read_text()
+        )
+        self.assertIn(
+            'href="../../index.html"', (self.site / "eidolon/docs/source-unit.html").read_text()
+        )
+        self.assertEqual(
+            docs.remote("oculus/src/hello.mat"),
+            docs.repository + "-grimoire-oculus/blob/main/src/hello.mat",
+        )
+
     def test_local_navigation_images_search_and_rust_source_index(self):
         self.assertEqual(self.invoke(), 0, self.log.getvalue())
         self.assertEqual(self.invoke("check"), 0, self.log.getvalue())

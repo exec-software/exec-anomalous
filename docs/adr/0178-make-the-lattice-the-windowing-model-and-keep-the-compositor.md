@@ -11,7 +11,7 @@
 [ADR 0185](0185-compose-the-uniscreen-from-desks.md) selects one Uniscreen
 and tabbed desks. The gap described below records the starting point.
 Oculus now exercises lattice resolution, pointing and presentation on the
-[host](../../oculus/README.md). This proposal's remaining migration details
+[host](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md). This proposal's remaining migration details
 are separate from the desktop decision.
 
 ## Context
