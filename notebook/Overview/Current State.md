@@ -31,7 +31,10 @@ adds opt-in particle motion with **M**, click ripples and a separate
 monitor preference under **Settings → Display**. The
 [guest drawer](../Development/2026-12-27%20Guest%20Drawer.md)
 opens with **D**. Drag its miniature in **Settings → Drawer settings**
-to move between any edge and the UNIBAR.
+to move between any edge and the UNIBAR. Hover or press **/** to
+[explore the UNIBAR](../../docs/adr/0237-explore-the-painted-unibar.md).
+Activity shows the event count. Settings shows the current theme and
+background. Use **Tab → Enter** there to open Canvas directly.
 Threshold's framebuffer remains active. The two-workspace demo below
 documents the earlier guest implementation, still available separately. The current
 [native file model](../../docs/adr/0184-one-root-and-tagged-files.md)

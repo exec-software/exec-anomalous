@@ -20,11 +20,12 @@ pub const desk_list: i64 = 35
 pub const canvas_motion: i64 = 36
 pub const drawer_toggle: i64 = 37
 pub const drawer_settings: i64 = 38
+pub const explore_unibar: i64 = 39
 # Private Settings controls. The four edge IDs follow the placement order.
-pub const drawer_edge_start: i64 = 39
-pub const drawer_position: i64 = 43
-pub const drawer_slide: i64 = 44
-pub const drawer_map: i64 = 45
+pub const drawer_edge_start: i64 = 40
+pub const drawer_position: i64 = 44
+pub const drawer_slide: i64 = 45
+pub const drawer_map: i64 = 46
 pub const bind_start: i64 = 50
 pub const binding_count: i64 = 13
 
@@ -39,6 +40,7 @@ pub fn exec_anomalous_oculus_canvas_motion_toggle()
 end fn
 
 pub fn exec_anomalous_oculus_command_title(action: i64) -> text
+    if action == explore_unibar then return "Explore UNIBAR" end if
     if action == history_undo then return "Undo" end if
     if action == history_redo then return "Redo" end if
     if action == snap_toggle then return "Snap cards" end if
@@ -253,6 +255,7 @@ pub fn exec_anomalous_oculus_command_category(action: i64) -> text
 end fn
 
 pub fn exec_anomalous_oculus_command_detail(action: i64) -> text
+    if action == explore_unibar then return "Left or Right to browse, Tab for the related action." end if
     if action == action_across then return "Divide the selected region left and right." end if
     if action == action_down then return "Divide the selected region top and bottom." end if
     if action == action_stage then return "Give the selected card the full desk." end if

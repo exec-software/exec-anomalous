@@ -68,7 +68,9 @@ exactly like one that works:
 - **The desktop.** The [Uniscreen guest](oculus/README.md#boot-the-uniscreen-in-anomalous)
   boots two interactive desks, an icon UNIBAR, the command palette and
   session settings in QEMU. Oculus blends vector layers and outline text
-  on the CPU. Press **D** to open the drawer or reposition it by dragging
+  on the CPU. Hover over an icon or press **/** to explore the UNIBAR.
+  Use **Tab** on a tooltip to reach a related action such as **Personalize
+  canvas** from Settings. Press **D** to open the drawer or reposition it by dragging
   on the preview in **Settings → Drawer settings**. Press **M** for particle
   motion and click the canvas for a ripple.
   [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)

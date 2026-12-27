@@ -629,6 +629,7 @@ make uniscreen-run # open the Anomalous Uniscreen in QEMU
 make uniscreen-smoke # drive the guest through QMP and inspect the pixels
 make uniscreen-render-smoke # exercise the CPU rasterizer and outlines
 make uniscreen-drawer-smoke # check all 4,004 placements and shortcut overrides in the strict host VM
+make uniscreen-tooltip-smoke # check UNIBAR focus, hover and panel bounds in the strict host VM
 make vesper-smoke # test the Ny classifier with the host SDK, no GPU required
 make vesper-probe # optional read-only Linux check on the AMD reference machine
 make vesper-edid-smoke # exercise the Ny decoder and synthetic connector files
@@ -659,7 +660,8 @@ Initialize the drivers with `git submodule update --init vesper/radeon vesper/ed
 `make uniscreen-run` builds `build/uniscreen-dev.img` using the pinned
 [freestanding SDK](optional-runtime.md#uniscreen-guest). It boots Threshold
 and the workspace development kernel with the Oculus Ny entry. No display
-server or Lambda checkout is required in the image. Use **Ctrl+K** to search,
+server or Lambda checkout is required in the image. Use **/** to explore
+the UNIBAR, **Ctrl+K** to search,
 **Tab** to switch desks, **D** for the drawer, **M** to toggle particle motion, **C** for the
 canvas, **S** for Settings and **Q** from a desk to return
 to the bootstrap shell. Type `desktop` there to start a fresh session.
@@ -675,8 +677,12 @@ The motion test checks drift, a click ripple, input accounting and idle
 suppression while the pointer is held, while Canvas is open and on Plain.
 The drawer test changes placement by keyboard and pointer, checks the old
 edge and the folded UNIBAR trigger, and remaps the drawer across shortcut
-banks. The optional `make uniscreen-drawer-smoke` uses the same host SDK as
-the Vesper tests below. It needs no display or guest image. Set
+banks. The tooltip tests follow the keyboard through the enabled controls
+and the pointer across neighbouring icons into a related action. They
+check cancellation, release outside the panel and idle input accounting.
+The optional `make uniscreen-drawer-smoke` and `make uniscreen-tooltip-smoke`
+use the same host SDK as the Vesper tests below. They need no display or
+guest image. Set
 `ANOMALOUS_UNISCREEN_CAPTURE` to an existing directory to keep PPM captures.
 Use `ANOMALOUS_QEMU_ACCEL=tcg` for the software path or `kvm` to require KVM.
 The smoke exercises desk history, drag cancellation, snap, shortcut conflicts,

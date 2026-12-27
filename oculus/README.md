@@ -21,13 +21,14 @@ The older `make workspace-run` and Linux `make oculus-uniscreen` are separate.
 The **Workspace** desk starts with Geometry and Session. The **Input**
 desk shows the pointer and last keyboard make code. Session counts events
 delivered to the presenter after motion coalescing. The UNIBAR names the
-selected instrument. Hover over a tool to see its name and binding.
+selected instrument. Hover over a tool to see its name and current binding.
 The 33-pixel UNIBAR groups Home, history, Snap and the four arrangement
 tools on the left. Desk tabs sit in the middle. Desktop, Wiring, Activity,
 Desks, the command palette, Reactor and Settings are on the right.
 
 | Guest control | Action |
 | --- | --- |
+| / | Explore the UNIBAR. Left and Right browse controls, Tab chooses a related action, Enter runs it and Escape dismisses. |
 | Tab or a desk tab | Switch between independent compositions. |
 | Click or drag a loose card | Select or move it. Escape or switching desks cancels a drag. |
 | Snap cards | Align a dragged card to its neighbour's top or adjoining edge. A click alone keeps its position. |
@@ -51,6 +52,13 @@ binding intact and capture open. Escape cancels capture. **Reset shortcuts**
 restores all thirteen defaults, including Undo, Redo, motion and the drawer.
 Ctrl+Shift+P always opens the palette from a desk.
 All changes end with the session.
+
+Try **/** or search for **Explore UNIBAR** in the palette. Exploration
+starts on Activity with a live event count. Press **Right** four times
+to reach Settings, then **Tab → Enter** to open **Personalize canvas**.
+With a pointer, pause over Settings and move into the same row to click
+it. You can cross another icon briefly without losing the tooltip. The
+delay follows guest idle wakes and varies with the machine.
 
 Palette rows show the current binding. Search for `key d` to find what
 uses D, including modified chords. The search follows remaps. For example,

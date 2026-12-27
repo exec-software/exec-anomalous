@@ -265,6 +265,15 @@ The guest command palette displays the current binding and accepts
 `key` followed by a space and one letter to look up available commands
 using that letter, including modified shortcuts.
 
+The guest exposes [elevated tooltips](../../docs/adr/0237-explore-the-painted-unibar.md)
+through hover, the fixed **/** key and **Explore UNIBAR** in the palette.
+Keyboard exploration starts on Activity and wraps through the enabled
+controls in paint order. A folded drawer joins that order immediately
+before Activity. Tab selects the related action while exploring and
+switches desks again after dismissal. Show the live binding on either
+action. Hover and crossing delays consume completed idle waits and must
+leave the input count unchanged.
+
 The [guest drawer](../../docs/adr/0236-project-one-drawer-into-the-guest.md)
 starts on the right at anchor 750. An edge handle and a folded UNIBAR
 icon are mutually exclusive. The same drawer offers Reactor, Desks,
