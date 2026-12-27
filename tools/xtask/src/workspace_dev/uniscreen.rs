@@ -35,6 +35,10 @@ pub(super) fn compile(root: &Path, output: &Path) -> Result<[(&'static str, OsSt
     if !vesper.is_file() {
         return Err("initialize the driver with git submodule update --init vesper/radeon".into());
     }
+    let edid = root.join("vesper/edid/code/vesper/edid.ny");
+    if !edid.is_file() {
+        return Err("initialize the driver with git submodule update --init vesper/edid".into());
+    }
     ny_vessel_artifact::run_stage(
         root,
         &sdk.join("nilcompiler"),
@@ -48,6 +52,7 @@ pub(super) fn compile(root: &Path, output: &Path) -> Result<[(&'static str, OsSt
             source.join("guest/paint.ny").into_os_string(),
             source.join("guest/draw.ny").into_os_string(),
             vesper.into_os_string(),
+            edid.into_os_string(),
             source.join("lambda/desk_actions.ny").into_os_string(),
             source.join("lattice/stage-edges.mat").into_os_string(),
         ],

@@ -17,8 +17,19 @@ pub const snap_toggle: i64 = 32
 pub const desktop_layer: i64 = 33
 pub const wiring_layer: i64 = 34
 pub const desk_list: i64 = 35
+pub const canvas_motion: i64 = 36
 pub const bind_start: i64 = 50
-pub const binding_count: i64 = 11
+pub const binding_count: i64 = 12
+
+let* canvas_live: i64 = 0
+
+pub fn exec_anomalous_oculus_canvas_motion_enabled() -> i64
+    return canvas_live
+end fn
+
+pub fn exec_anomalous_oculus_canvas_motion_toggle()
+    canvas_live = 1 - canvas_live
+end fn
 
 pub fn exec_anomalous_oculus_command_title(action: i64) -> text
     if action == history_undo then return "Undo" end if
@@ -27,6 +38,10 @@ pub fn exec_anomalous_oculus_command_title(action: i64) -> text
     if action == desktop_layer then return "Desktop" end if
     if action == wiring_layer then return "Wiring" end if
     if action == desk_list then return "Desks" end if
+    if action == canvas_motion then
+        if canvas_live == 1 then return "Pause motion" end if
+        return "Enable motion"
+    end if
     if action == workspace_tab then return "Workspace" end if
     if action == input_tab then return "Input" end if
     if action == first_atom then return "Geometry" end if
@@ -52,14 +67,15 @@ pub fn exec_anomalous_oculus_input_scan_letter(raw: i64) -> i64
     return 0
 end fn
 
-# Each populated slot is a replacement letter. Modifiers stay with the
+# Twelve five-bit slots hold replacement letters. Modifiers stay with the
 # command, and dispatch, collision checks and painted keycaps share this map.
 let* overrides: i64 = 0
 
 pub fn exec_anomalous_oculus_shortcut_action(index: i64) -> i64
     # Guest-only bindings follow the nine shared catalogue entries.
-    if index == binding_count - 2 then return history_undo end if
-    if index == binding_count - 1 then return history_redo end if
+    if index == 9 then return history_undo end if
+    if index == 10 then return history_redo end if
+    if index == 11 then return canvas_motion end if
     let mut action: i64 = 1
     let mut seen: i64 = 0
     while action <= action_quit do
@@ -84,6 +100,7 @@ pub fn exec_anomalous_oculus_shortcut_key(index: i64) -> i64
     let action = exec_anomalous_oculus_shortcut_action(index)
     if action == history_undo then return 122 end if
     if action == history_redo then return 121 end if
+    if action == canvas_motion then return 109 end if
     return desk_key(action)
 end fn
 
@@ -184,6 +201,7 @@ pub fn exec_anomalous_oculus_command_category(action: i64) -> text
     if action == history_undo then return "ARRANGEMENT" end if
     if action == history_redo then return "ARRANGEMENT" end if
     if action == snap_toggle then return "ARRANGEMENT" end if
+    if action == canvas_motion then return "SETTINGS" end if
     if action == action_next_shape then return "CARDS" end if
     if action == action_activity then return "SYSTEM" end if
     if action == action_reactor then return "ATOMS" end if
@@ -214,6 +232,10 @@ pub fn exec_anomalous_oculus_command_detail(action: i64) -> text
     if action == action_canvas then return "Choose a theme and a background." end if
     if action == action_source_plain then return "Use the Lambda field with a soft vignette." end if
     if action == action_source_field then return "Draw a field that responds to the pointer." end if
+    if action == canvas_motion then
+        if canvas_live == 1 then return "Hold the particle field in place." end if
+        return "Let the particle field drift and ripple on click."
+    end if
     if action == action_quit then return "End this session and return to the shell." end if
     if action == history_undo then return "Restore this desk before the last edit." end if
     if action == history_redo then return "Reapply the last edit on this desk." end if

@@ -81,14 +81,15 @@ struct runtime {
     prefer_pointer: bool,
 }
 
-pub(super) fn run(framebuffer: framebuffer_info) -> ! {
+pub(super) fn run(framebuffer: framebuffer_info, timing: [u64; 2]) -> ! {
     let mut serial = serial_port::com1();
     loop {
         if !interrupts::interrupts_enabled() || !active.load(Ordering::Acquire).is_null() {
             fatal("workspace_entry_state");
         }
         interrupts::disable_interrupts();
-        let result = memory::with_frame_allocator(|allocator| run_owned(allocator, framebuffer));
+        let result =
+            memory::with_frame_allocator(|allocator| run_owned(allocator, framebuffer, timing));
         let (reason, frames) = match result {
             Ok(Ok(value)) => value,
             Ok(Err(reason)) => fatal(reason),
@@ -135,6 +136,7 @@ fn symbol(value: *const u8) -> u64 {
 fn run_owned(
     allocator: &mut frame_allocator<'_>,
     framebuffer: framebuffer_info,
+    _timing: [u64; 2],
 ) -> Result<(&'static str, u64), &'static str> {
     let initial = allocator.accounting();
     let kernel_cr3 = paging::read_cr3();
@@ -262,12 +264,22 @@ fn run_owned(
         // This observation neither identifies the owner of the boot surface
         // nor changes its rights. The service has no PCI or I/O permission.
         let [id, decode, class, header, board, state] = display_pci::snapshot();
-        context.destination_index = u64::from(id);
-        context.source_index = u64::from(decode);
-        context.data = u64::from(class);
-        context.counter = u64::from(header);
+        // Only one candidate may receive the firmware timing. The lower
+        // halves retain the original PCI words. No identifier from EDID
+        // or pointer to firmware memory crosses this boundary.
+        let [first, last] = if state == 1 { _timing } else { [0; 2] };
+        let high = 0xffff_ffff_0000_0000;
+        context.destination_index = u64::from(id) | (first << 32);
+        context.source_index = u64::from(decode) | (first & high);
+        context.data = u64::from(class) | (last << 32);
+        context.counter = u64::from(header) | (last & high);
         context.register_8 = u64::from(board);
         context.register_9 = u64::from(state);
+        let _ = writeln!(
+            serial_port::com1(),
+            r#"{{"schema":1,"event":"workspace.display_timing","level":"info","source":"vbe_ddc","available":{}}}"#,
+            first != 0 && last != 0
+        );
         let _ = writeln!(
             serial_port::com1(),
             r#"{{"schema":1,"event":"workspace.display_pci","level":"info","state":{state},"vendor":{},"device":{},"class":{},"scanout":"threshold"}}"#,

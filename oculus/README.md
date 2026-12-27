@@ -9,7 +9,7 @@ can exercise the desktop model or open the full server-backed application.
 
 ## Boot the Uniscreen in Anomalous
 
-From the OS repository root run `git submodule update --init vesper/radeon`
+From the OS repository root run `git submodule update --init vesper/radeon vesper/edid`
 and then `make uniscreen-run`. The
 [pinned guest SDK](../docs/optional-runtime.md#uniscreen-guest) builds the
 Ny presenter and Matrix split calculation into a freestanding ring-3
@@ -39,15 +39,21 @@ Desks, the command palette, Reactor and Settings are on the right.
 | R | Open Reactor and place a built-in instrument in the selected region. Selecting its neighbor swaps them. |
 | A or I | Inspect the current shapes, event count, pointer and last make code. |
 | S | Open Appearance, Keyboard shortcuts or the read-only Display page. |
-| C or T | Choose a plain or pointer-responsive canvas, or switch theme. |
+| C or T | Open Canvas to choose a background and motion, or press T to switch theme. |
+| M | Enable or pause particle drift. Click empty canvas to send a ripple through the field. |
 | Escape | Cancel shortcut capture, dismiss an inlay or leave a stage. |
 | Q from the desk | Return to the bootstrap shell. Type `desktop` and press Enter for a fresh session. |
 
 To remap a shortcut, open **Settings → Keyboard shortcuts**, activate a row
 and press a letter. Its modifier stays fixed. A conflict leaves the old
 binding intact and capture open. Escape cancels capture. **Reset shortcuts**
-restores all eleven defaults, including Undo and Redo. Ctrl+Shift+P always opens the palette from a desk.
+restores all twelve defaults, including Undo, Redo and motion. Ctrl+Shift+P always opens the palette from a desk.
 All changes end with the session.
+
+Motion starts paused. Try **C → Enable motion → Escape** or search for
+**motion** in the palette. Both desks share the preference. The field
+holds still during a drag, in Wiring and under an inlay. Plain keeps the
+preference for the next time you choose Particle field.
 
 Oculus composites the canvas, desk cards, shadows, inlays, UNIBAR, hints,
 edge shading and pointer in order. Dragging a card makes the whole group
@@ -60,10 +66,14 @@ Open **Settings → Display** to see the PCI adapter, renderer and scanout.
 [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
 is the AMD display familiar. Its discovery code runs inside the guest.
 QEMU normally exposes its own VGA adapter. Multiple candidates leave the
-association unresolved. In every case Threshold's framebuffer stays active.
+association unresolved. [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)
+shows the monitor's preferred timing when firmware supplies a supported
+descriptor for a single candidate. Unavailable means the guest could
+not establish a preference. Threshold's framebuffer stays active.
 
 The guest uses a fixed 1024 × 768 RGB8 output, a US set-1 keyboard and a
-relative pointer. It redraws on input. GPU shaders, image and movie providers,
+relative pointer. It redraws on input and during enabled particle motion.
+GPU shaders, image and movie providers,
 persistent profiles, editing connections and the server-backed HTML control are outside
 this guest profile. The controls below describe the Linux targets.
 

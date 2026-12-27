@@ -118,7 +118,12 @@ static loader_chunk_probe: [u8; 40 * 1024] = [0xa5; 40 * 1024];
 /// remain readable until the kernel establishes its own memory manager. Any
 /// advertised framebuffer must name its complete writable aperture, and the
 /// loader must transfer exclusive software write access for the kernel's use.
-pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> ! {
+pub unsafe extern "C" fn kernel_main(
+    omen_address: *const boot_omen_record,
+    #[cfg(feature = "workspace_display_probe")] _timing_low: u64,
+    #[cfg(feature = "workspace_display_probe")] _timing_high: u64,
+    #[cfg(feature = "workspace_display_probe")] _timing_tag: u64,
+) -> ! {
     let mut serial = console::serial_port::com1();
     serial.initialize();
 
@@ -399,9 +404,10 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
                 framebuffer: Option<boot_omen::framebuffer_info>,
                 input_available: bool,
                 serial: &mut console::serial_port,
+                timing: [u64; 2],
             ) {
                 if let Some(framebuffer) = framebuffer.filter(|_| input_available) {
-                    arch::run_workspace(framebuffer);
+                    arch::run_workspace(framebuffer, timing);
                 }
                 let screen = if let Some(framebuffer) = framebuffer {
                     // SAFETY: No workspace presenter was constructed, and boot
@@ -412,7 +418,17 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
                 };
                 shell::run(screen, serial, input_available)
             }
-            enter_workspace_or_shell(framebuffer, input_available, &mut serial);
+            // The opt-in Threshold supplies two redacted scalars. A different
+            // boot path or an unsuccessful DDC read carries no timing.
+            #[cfg(feature = "workspace_display_probe")]
+            let timing = if _timing_tag == 0x3143_4444 {
+                [_timing_low, _timing_high]
+            } else {
+                [0; 2]
+            };
+            #[cfg(not(feature = "workspace_display_probe"))]
+            let timing = [0; 2];
+            enter_workspace_or_shell(framebuffer, input_available, &mut serial, timing);
         }
 
         #[cfg(all(feature = "desktop_dev", not(test)))]

@@ -5,12 +5,13 @@ import oculus.guest.model
 import oculus.lambda.desk_actions
 import oculus.lattice.stage_edges
 import vesper.radeon
+import vesper.edid
 
 @interop("host")
 fn exec_anomalous_vessel_workspace_blur() -> i64
 end fn
 @interop("host")
-fn exec_anomalous_vessel_workspace_input() -> i64
+fn exec_anomalous_vessel_workspace_input(wakes: i64) -> i64
 end fn
 @interop("host")
 fn exec_anomalous_vessel_workspace_present() -> i64
@@ -30,6 +31,10 @@ let* other_left: i64 = 2
 let* other_right: i64 = 3
 let* surface: i64 = 0
 let* particles: i64 = 1
+let* canvas_phase: i64 = 0
+let* ripple_age: i64 = 0
+let* ripple_x: i64 = 0
+let* ripple_y: i64 = 0
 let* px: i64 = 512
 let* py: i64 = 384
 let* events: i64 = 0
@@ -44,6 +49,7 @@ let* editing: i64 = 0
 let* conflict: i64 = 0
 let* running: i64 = 1
 let* adapter: i64 = 0
+let* preferred_timing: i64 = 0
 
 # Each desk owns a composition. The inlay, pointer and preferences
 # belong to the one Uniscreen above them.
@@ -152,6 +158,7 @@ end fn
 
 fn exec_anomalous_oculus_inlay_open(next: i64)
     surface = next
+    ripple_age = 0
     choice = 0
     editing = 0
     conflict = 0
@@ -210,8 +217,13 @@ fn exec_anomalous_oculus_command_invoke(action: i64)
     else if action == input_tab then
         if desk != 1 then exec_anomalous_oculus_desk_switch() end if
     else if action == action_theme then exec_anomalous_oculus_theme_switch()
-    else if action == action_source_plain then particles = 0
+    else if action == action_source_plain then
+        particles = 0
+        ripple_age = 0
     else if action == action_source_field then particles = 1
+    else if action == canvas_motion then
+        exec_anomalous_oculus_canvas_motion_toggle()
+        ripple_age = 0
     else if action == reset_bindings then
         exec_anomalous_oculus_shortcut_reset()
         exec_anomalous_oculus_inlay_open(action_category_shortcuts)
@@ -236,10 +248,19 @@ fn exec_anomalous_oculus_command_invoke(action: i64)
     else
         exec_anomalous_oculus_inlay_open(action)
     end if
-    if previous == action_category_appearance then
-        if action == action_theme then exec_anomalous_oculus_inlay_open(previous) end if
-        if action == action_source_plain then exec_anomalous_oculus_inlay_open(previous) end if
-        if action == action_source_field then exec_anomalous_oculus_inlay_open(previous) end if
+    if previous != action_category_appearance then
+        if previous != action_canvas then return end if
+    end if
+    if action == action_theme then surface = previous
+    else if action == action_source_plain then
+        surface = previous
+        choice = 1
+    else if action == action_source_field then
+        surface = previous
+        choice = 2
+    else if action == canvas_motion then
+        surface = previous
+        choice = 3
     end if
 end fn
 
@@ -304,12 +325,39 @@ fn exec_anomalous_oculus_input_hit_region(x: i64, y: i64, w: i64, h: i64, action
     hovered = action
 end fn
 
-# A stable, irregular field. Render links before points so lines never
-# cut through a node. The pointer displaces each nearby point in place.
+# Idle wakes are opportunities to advance one step, not a wall clock.
+# A zero budget keeps the service blocked on real input.
+fn exec_anomalous_oculus_canvas_wakes() -> i64
+    if particles == 0 then return 0 end if
+    if surface != 0 then return 0 end if
+    if wiring != 0 then return 0 end if
+    if holding != 0 then return 0 end if
+    return 5 * exec_anomalous_oculus_canvas_motion_enabled()
+end fn
+
+# Two parabolic half-cycles give a continuous slope at the wrap point.
+# The range is [-16384, 16384]. Subtract the initial offset so enabling
+# motion leaves each vertex exactly where it was in the still scene.
+fn exec_anomalous_oculus_canvas_wave(phase: i64) -> i64
+    let t = phase & 255
+    let value = t * (256 - t)
+    if (phase & 256) != 0 then return 0 - value end if
+    return value
+end fn
+
+# Quantize before subtracting so different seeds cross pixel boundaries
+# independently, including the steps immediately either side of phase zero.
+fn exec_anomalous_oculus_canvas_drift(seed: i64, rate: i64, scale: i64) -> i64
+    let now = exec_anomalous_oculus_canvas_wave(seed + rate * canvas_phase) / scale
+    return now - exec_anomalous_oculus_canvas_wave(seed) / scale
+end fn
+
+# The displacement stays within 32 by 16 pixels. Both coordinates still
+# fit the packed plane, including the 64-pixel margin on its left.
 fn exec_anomalous_oculus_canvas_vertex(i: i64) -> i64
     let seed = (i * i * 7919 + i * 15731 + 947) % 104729
-    let u = (i % 12) * 90 + seed % 87 - 20
-    let v = (i / 12) * 98 + seed / 97 % 93 + 16
+    let u = (i % 12) * 90 + seed % 87 - 20 + exec_anomalous_oculus_canvas_drift(seed, 2, 1024)
+    let v = (i / 12) * 98 + seed / 97 % 93 + 16 + exec_anomalous_oculus_canvas_drift(seed + 128, 3, 2048)
     let dx = px - u
     let dy = py - v
     let distance = (dx * dx + dy * dy) / 380
@@ -328,15 +376,40 @@ fn exec_anomalous_oculus_canvas_connect(a: i64, b: i64, tone: i64)
         exec_anomalous_oculus_theme_tint(tone, 24 - d / 950))
 end fn
 
+# One bounded pulse on the empty canvas. Rotation advances by 1/48 of
+# a turn per segment, with a quadratic fade as the pulse expands.
+fn exec_anomalous_oculus_canvas_ripple()
+    let fade = 20 - ripple_age
+    let accent = exec_anomalous_oculus_theme_accent()
+    let ink = exec_anomalous_oculus_theme_tint(accent, fade * fade / 5)
+    exec_anomalous_oculus_canvas_glow(ripple_x, ripple_y, 96, 96, accent, fade * fade / 4)
+    let mut dx = ripple_age * 17 * 1000000
+    let mut dy: i64 = 0
+    let mut i: i64 = 0
+    while i < 48 do
+        let nx = (dx * 991445 - dy * 130526) / 1000000
+        let ny = (dy * 991445 + dx * 130526) / 1000000
+        exec_anomalous_oculus_draw_stroke(
+            ripple_x + dx / 1000000, ripple_y + dy / 1000000,
+            ripple_x + nx / 1000000, ripple_y + ny / 1000000, ink)
+        dx = nx
+        dy = ny
+        i = i + 1
+    end while
+end fn
+
 fn exec_anomalous_oculus_canvas_paint()
     exec_anomalous_oculus_draw_layer(0, 33, 1024, 735, 255)
     exec_anomalous_oculus_draw_box(0, 33, 1024, 735, exec_anomalous_oculus_theme_field())
     if particles == 0 then return end if
     let mut cool: i64 = 0x35b6a7
     if exec_anomalous_oculus_theme_light() == 1 then cool = 0x167b78 end if
-    exec_anomalous_oculus_canvas_glow(921, 69, 657, 536, exec_anomalous_oculus_theme_accent(), 42)
-    exec_anomalous_oculus_canvas_glow(99, 691, 599, 517, cool, 33)
+    let drift = exec_anomalous_oculus_canvas_wave(canvas_phase) / 384
+    let lift = exec_anomalous_oculus_canvas_drift(128, 1, 512)
+    exec_anomalous_oculus_canvas_glow(921 + drift, 69 - lift, 657, 536, exec_anomalous_oculus_theme_accent(), 42)
+    exec_anomalous_oculus_canvas_glow(99 - drift, 691 + lift, 599, 517, cool, 33)
     exec_anomalous_oculus_canvas_glow(px, py, 220, 220, exec_anomalous_oculus_theme_accent(), 17)
+    if ripple_age > 0 then exec_anomalous_oculus_canvas_ripple() end if
     let mut i: i64 = 0
     while i < 96 do
         let a = exec_anomalous_oculus_canvas_vertex(i)
@@ -366,7 +439,8 @@ fn exec_anomalous_oculus_canvas_paint()
         if i % 4 == 1 then colour = exec_anomalous_oculus_theme_accent()
         else if i % 7 == 0 then colour = cool end if
         if colour != exec_anomalous_oculus_theme_line_tone() then
-            exec_anomalous_oculus_canvas_glow(x, y, 9, 9, colour, 54)
+            let glow = 54 + exec_anomalous_oculus_canvas_drift(i * 83, 5, 1536)
+            exec_anomalous_oculus_canvas_glow(x, y, 9, 9, colour, glow)
         end if
         exec_anomalous_oculus_draw_rounded(x - 1, y - 1, 3, 3, 1, colour)
         i = i + 1
@@ -728,8 +802,8 @@ fn exec_anomalous_oculus_inlay_row(action: i64)
     let mut tall: i64 = 55
     let mut target = action
     if surface == action_category_shortcuts then
-        y = 173 + index * 38
-        tall = 36
+        y = 173 + index * 35
+        tall = 33
         if action >= bind_start then target = exec_anomalous_oculus_shortcut_action(action - bind_start) end if
     end if
     if surface == action_category_display then y = 537 end if
@@ -750,7 +824,7 @@ fn exec_anomalous_oculus_inlay_row(action: i64)
         if index == choice then tone = exec_anomalous_oculus_theme_accent() end if
     end if
     let mut top = y + 11
-    if tall == 36 then top = y + 13 end if
+    if tall == 33 then top = y + 12 end if
     exec_anomalous_oculus_text_label(224, top, 13, tone, exec_anomalous_oculus_command_title(target))
     if tall > 42 then
         exec_anomalous_oculus_text_label(
@@ -795,7 +869,7 @@ fn exec_anomalous_oculus_palette_paint()
         exec_anomalous_oculus_draw_box(270 + pen / 64, 140, 1, 16, exec_anomalous_oculus_theme_accent())
     end if
     let mut action: i64 = 1
-    while action <= desk_list do
+    while action <= canvas_motion do
         let mut available: i64 = 1
         if action == action_commands then available = 0 end if
         if action == dismiss then available = 0 end if
@@ -850,6 +924,29 @@ fn exec_anomalous_oculus_inlay_inspect()
     exec_anomalous_oculus_text_number(224, 530, 26, exec_anomalous_oculus_theme_ink(), last_code & 127)
 end fn
 
+fn exec_anomalous_oculus_display_preferred(x: i64, y: i64)
+    let ink = exec_anomalous_oculus_theme_ink()
+    let dim = exec_anomalous_oculus_theme_dim()
+    if preferred_timing == 0 then
+        exec_anomalous_oculus_text_label(x, y, 14, dim, "Unavailable")
+        return
+    end if
+    let rate = (preferred_timing >> 24) + 5
+    exec_anomalous_oculus_text_number(x, y, 14, ink, preferred_timing & 4095)
+    exec_anomalous_oculus_text_label(x + 40, y, 14, dim, "x")
+    exec_anomalous_oculus_text_number(x + 55, y, 14, ink, (preferred_timing >> 12) & 4095)
+    exec_anomalous_oculus_text_label(x + 99, y, 14, dim, "/")
+    exec_anomalous_oculus_text_number(x + 116, y, 14, ink, rate / 1000)
+    let mut pen = x + 124
+    if rate >= 10000 then pen = pen + 8 end if
+    if rate >= 100000 then pen = pen + 8 end if
+    if rate >= 1000000 then pen = pen + 8 end if
+    exec_anomalous_oculus_text_label(pen, y, 14, ink, ".")
+    exec_anomalous_oculus_text_number(pen + 4, y, 14, ink, rate / 100 % 10)
+    exec_anomalous_oculus_text_number(pen + 12, y, 14, ink, rate / 10 % 10)
+    exec_anomalous_oculus_text_label(pen + 25, y, 14, dim, "Hz")
+end fn
+
 fn exec_anomalous_oculus_inlay_display()
     exec_anomalous_oculus_text_tracked(224, 155, 10, exec_anomalous_oculus_theme_dim(), "CURRENT OUTPUT", 105)
     exec_anomalous_oculus_draw_border(224, 185, 204, 153, exec_anomalous_oculus_theme_rule())
@@ -860,16 +957,20 @@ fn exec_anomalous_oculus_inlay_display()
     exec_anomalous_oculus_text_tracked(480, 202, 10, exec_anomalous_oculus_theme_dim(), "PCI ADAPTER", 90)
     exec_anomalous_oculus_text_label(
         480, 227, 16, exec_anomalous_oculus_theme_ink(), exec_anomalous_vesper_radeon_description(adapter))
-    exec_anomalous_oculus_text_tracked(480, 279, 10, exec_anomalous_oculus_theme_dim(), "DISPLAY DRIVER", 90)
-    exec_anomalous_oculus_text_label(480, 305, 16, exec_anomalous_oculus_theme_ink(), "Vesper Radeon / probe only")
-    exec_anomalous_oculus_draw_box(224, 386, 576, 1, exec_anomalous_oculus_theme_rule())
-    exec_anomalous_oculus_text_tracked(224, 417, 10, exec_anomalous_oculus_theme_dim(), "RENDERER", 90)
-    exec_anomalous_oculus_text_label(374, 415, 14, exec_anomalous_oculus_theme_ink(), "Oculus / CPU vectors")
+    exec_anomalous_oculus_text_tracked(480, 279, 10, exec_anomalous_oculus_theme_dim(), "DISCOVERY", 90)
+    exec_anomalous_oculus_text_label(480, 305, 16, exec_anomalous_oculus_theme_ink(), "Vesper / Radeon + EDID")
+    exec_anomalous_oculus_draw_box(224, 367, 576, 1, exec_anomalous_oculus_theme_rule())
+    exec_anomalous_oculus_text_tracked(224, 384, 10, exec_anomalous_oculus_theme_dim(), "RENDERER", 90)
+    exec_anomalous_oculus_text_label(374, 382, 14, exec_anomalous_oculus_theme_ink(), "Oculus / CPU vectors")
+    exec_anomalous_oculus_text_tracked(224, 417, 10, exec_anomalous_oculus_theme_dim(), "EDID PREFERRED", 90)
+    exec_anomalous_oculus_display_preferred(374, 415)
     exec_anomalous_oculus_text_tracked(224, 455, 10, exec_anomalous_oculus_theme_dim(), "SCANOUT", 90)
     exec_anomalous_oculus_text_label(374, 453, 14, exec_anomalous_oculus_theme_ink(), "Threshold framebuffer")
     exec_anomalous_oculus_text_tracked(224, 493, 10, exec_anomalous_oculus_theme_dim(), "MODE", 90)
     exec_anomalous_oculus_text_label(374, 491, 14, exec_anomalous_oculus_theme_ink(), "Fixed   /   4:3   /   RGB8")
     exec_anomalous_oculus_inlay_row(action_settings)
+    exec_anomalous_oculus_text_label(
+        224, 613, 11, exec_anomalous_oculus_theme_dim(), "EDID describes the display preference. Output stays fixed.")
 end fn
 
 fn exec_anomalous_oculus_inlay_heading() -> text
@@ -949,11 +1050,18 @@ fn exec_anomalous_oculus_inlay_paint()
         exec_anomalous_oculus_inlay_row(action_theme)
         exec_anomalous_oculus_inlay_row(action_source_plain)
         exec_anomalous_oculus_inlay_row(action_source_field)
-        if exec_anomalous_oculus_theme_light(
-            ) == 1 then exec_anomalous_oculus_text_label(224, 405, 13, exec_anomalous_oculus_theme_ink(), "Light theme")
-        else exec_anomalous_oculus_text_label(224, 405, 13, exec_anomalous_oculus_theme_ink(), "Dark theme") end if
+        exec_anomalous_oculus_inlay_row(canvas_motion)
+        let mut theme = "Dark theme"
+        if exec_anomalous_oculus_theme_light() == 1 then theme = "Light theme" end if
+        exec_anomalous_oculus_text_label(224, 465, 13, exec_anomalous_oculus_theme_ink(), theme)
+        let mut state = "Motion paused"
+        if exec_anomalous_oculus_canvas_motion_enabled() == 1 then
+            state = "Motion enabled"
+            if particles == 0 then state = "Motion enabled for Particle field" end if
+        end if
+        exec_anomalous_oculus_text_label(340, 465, 13, exec_anomalous_oculus_theme_ink(), state)
         exec_anomalous_oculus_text_label(
-            224, 429, 11, exec_anomalous_oculus_theme_dim(), "Applies to both desks for this session.")
+            224, 489, 11, exec_anomalous_oculus_theme_dim(), "Applies to both desks for this session.")
     end if
     exec_anomalous_oculus_draw_box(224, 645, 576, 1, exec_anomalous_oculus_theme_rule())
     if conflict == 1 then exec_anomalous_oculus_text_label(
@@ -1021,6 +1129,17 @@ fn exec_anomalous_oculus_input_pointer_event(raw: i64)
     # A button may arrive with motion. Recompute the painted target before
     # capture or release, even when both edges come in a single input burst.
     if previous != pos then exec_anomalous_oculus_surface_frame() end if
+    if next == 1 then
+        if hovered == 0 then
+            if py >= 33 then
+                if exec_anomalous_oculus_canvas_wakes() > 0 then
+                    ripple_x = px
+                    ripple_y = py
+                    ripple_age = 1
+                end if
+            end if
+        end if
+    end if
     holding = next
     if holding == 1 then
         pressed = hovered
@@ -1044,6 +1163,11 @@ fn exec_anomalous_oculus_input_pointer_event(raw: i64)
 end fn
 
 fn main() -> i64
+    preferred_timing = exec_anomalous_vesper_edid_timing(
+        exec_anomalous_vessel_workspace_display_word(6),
+        exec_anomalous_vessel_workspace_display_word(7),
+        exec_anomalous_vessel_workspace_display_word(8),
+        exec_anomalous_vessel_workspace_display_word(9))
     adapter = exec_anomalous_vesper_radeon_probe(
         exec_anomalous_vessel_workspace_display_word(0),
         exec_anomalous_vessel_workspace_display_word(1),
@@ -1053,17 +1177,22 @@ fn main() -> i64
         exec_anomalous_vessel_workspace_display_word(5))
     while running == 1 do
         exec_anomalous_oculus_surface_frame()
-        let event = exec_anomalous_vessel_workspace_input()
-        events = events + 1
-        if event < 0 then
-            holding = 0
-            last_code = 0
-            exec_anomalous_oculus_inlay_open(0)
-        else if event >= 1000000 then
-            exec_anomalous_oculus_input_pointer_event(event)
+        let event = exec_anomalous_vessel_workspace_input(exec_anomalous_oculus_canvas_wakes())
+        if event == -2 then
+            canvas_phase = (canvas_phase + 1) % 512
+            if ripple_age > 0 then ripple_age = (ripple_age + 1) % 20 end if
         else
-            last_code = event
-            exec_anomalous_oculus_input_keyboard(event)
+            events = events + 1
+            if event < 0 then
+                holding = 0
+                last_code = 0
+                exec_anomalous_oculus_inlay_open(0)
+            else if event >= 1000000 then
+                exec_anomalous_oculus_input_pointer_event(event)
+            else
+                last_code = event
+                exec_anomalous_oculus_input_keyboard(event)
+            end if
         end if
     end while
     return 0

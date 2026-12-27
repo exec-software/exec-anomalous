@@ -45,7 +45,8 @@ inspection and the other image profiles unchanged.
 The compositor needs no additional full-screen backing store. Filtering
 costs CPU time when an inlay is open. Text currently covers printable
 ASCII, with integer origins and no shaping or hinting. Browser text and
-edge coverage can differ. The canvas redraws on input. GPU execution,
+edge coverage can differ. The canvas redraws on input by default.
+[ADR 0235](0235-advance-the-canvas-on-idle-wakes.md) adds optional motion. GPU execution,
 new display modes and editable guest connections remain separate work.
 
 ## Verification

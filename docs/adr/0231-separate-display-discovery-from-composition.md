@@ -18,6 +18,10 @@ workspace transport. Keep the existing fixed output through Threshold.
 
 ## Discovery contract
 
+[ADR 0234](0234-observe-the-preferred-display-timing.md) subsequently
+assigned the upper halves of the first four scalars to timing data.
+The six PCI words below remain in the low halves.
+
 Only the Uniscreen image builder selects `workspace_display_probe`.
 At service entry, the single x86-64 boot processor samples segment zero
 through the PCI configuration address selector with interrupts masked.

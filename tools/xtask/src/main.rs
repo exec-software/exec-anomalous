@@ -3956,7 +3956,7 @@ fn build_image_for_service(
         return Err("linked kernel addresses violate the Threshold manifest contract".into());
     }
 
-    let stage_2_elf = link_stage_2(&root, &build)?;
+    let stage_2_elf = link_stage_2(&root, &build, service == workspace_dev::service::uniscreen)?;
     let stage_2 = binary_from_elf(&root, &stage_2_elf, &build.join("threshold_stage_2.bin"))?;
     let stage_2_extent = inspect_extent(
         &stage_2,
@@ -6558,20 +6558,20 @@ fn elf_u64(bytes: &[u8], offset: usize) -> Result<u64, String> {
     ]))
 }
 
-fn link_stage_2(root: &Path, build: &Path) -> Result<PathBuf, String> {
+fn link_stage_2(root: &Path, build: &Path, uniscreen: bool) -> Result<PathBuf, String> {
     let threshold_root = root.join("boot/threshold/x86_64");
     let stage_2_object = build.join("threshold_stage_2.o");
-    run_checked(
-        root,
-        "as",
-        [
-            OsString::from("--64"),
-            OsString::from("-g"),
-            OsString::from("-o"),
-            stage_2_object.clone().into_os_string(),
-            threshold_root.join("stage_2.S").into_os_string(),
-        ],
-    )?;
+    let mut flags = vec![OsString::from("--64"), OsString::from("-g")];
+    if uniscreen {
+        flags.push(OsString::from("--defsym"));
+        flags.push(OsString::from("uniscreen_edid=1"));
+    }
+    flags.extend([
+        OsString::from("-o"),
+        stage_2_object.clone().into_os_string(),
+        threshold_root.join("stage_2.S").into_os_string(),
+    ]);
+    run_checked(root, "as", flags)?;
 
     let stage_2_elf = build.join("threshold_stage_2.elf");
     run_checked(

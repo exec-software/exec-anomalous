@@ -47,6 +47,9 @@ class guest:
         self.count += advance
         self.wait("workspace_service.frame_presented", self.count)
 
+    def presented(self):
+        return self.log.read_text(errors="replace").count("workspace_service.frame_presented")
+
     def key(self, *keys, frames=1):
         self.command("send-key", keys=[{"type": "qcode", "data": k} for k in keys],
                      **{"hold-time": 32})
@@ -139,10 +142,17 @@ snapped_card = (105, 195, 0xAA584E)
 conflict_ink = (271, 669, 0xAC4636)
 
 
-def exec_anomalous_uniscreen_check_display(vm, multiple=False):
+def exec_anomalous_uniscreen_check_display(vm, scenario="display"):
     # Check both ends of the private handoff. Hash only the adapter value, independent of pointer and desk state.
-    events = [json.loads(line) for line in vm.log.read_text().splitlines()
-              if '"event":"workspace.display_pci"' in line]
+    multiple = scenario == "dual"
+    lines = vm.log.read_text().splitlines()
+    events = [json.loads(line) for line in lines if '"event":"workspace.display_pci"' in line]
+    timings = [json.loads(line) for line in lines if '"event":"workspace.display_timing"' in line]
+    available = scenario in ("display", "wide")
+    if len(timings) != len(events) or any(
+        e["source"] != "vbe_ddc" or e["available"] is not available for e in timings
+    ):
+        raise RuntimeError(f"unexpected EDID handoff {timings}")
     expected = (2, 0, 0, 0) if multiple else (1, 0x1234, 0x1111, 0x030000)
     if not events or any(
         tuple(e[k] for k in ("state", "vendor", "device", "class")) != expected
@@ -151,18 +161,28 @@ def exec_anomalous_uniscreen_check_display(vm, multiple=False):
         raise RuntimeError(f"unexpected PCI snapshot {events}")
     for key in ("s", "down", "down", "ret"):
         vm.key(key)
-    pixels = vm.screen("dual" if multiple else "display", (224, 185, 0xB94B38), (224, 217, 0x403E3B),
+    pixels = vm.screen(scenario, (224, 185, 0xB94B38), (224, 217, 0x403E3B),
                        (213, 548, 0xBC4C38))
     # Threshold the ink to keep the softly blurred desk out of the mask.
-    label = bytes(pixels[(y * 1024 + x) * 3] >= 128
+    label = bytes(pixels[(y * 1024 + x) * 3] >= 170
                   for y in range(224, 245) for x in range(479, 709))
     values = {
-        "QEMU standard VGA": "3cd49256f99a0f621f7f740a1e81bb49ede545fd5d208b8c4cf74e4beeaeea92",
-        "Multiple PCI displays": "a431add655f2e902184fde4de368258ff110836a56c44b5bd1a8c259d8ca314b",
+        "QEMU standard VGA": "34baba823ead7bcff6775b572f861186a67103a228bff41b7fa1941786910b91",
+        "Multiple PCI displays": "966965709bcc933bc3c8751bc00112c57dcfd79845616ff8b69cf9039862ca8e",
     }
     name = "Multiple PCI displays" if multiple else "QEMU standard VGA"
     if sha256(label).hexdigest() != values[name]:
         raise RuntimeError(f"expected rendered adapter name {name}")
+    # These are the rendered preferences, independent of the fixed scanout.
+    # The base descriptor quantizes the requested clock in 10 kHz units.
+    timing = bytes(pixels[(y * 1024 + x) * 3] >= 128
+                   for y in range(410, 435) for x in range(373, 585))
+    expected_timing = {
+        "display": "89c5a43aa0c237c7ff838cdb6b2090f25312dfb12be2058f3c971f1fe35ea657",  # 1280 x 800
+        "wide": "1e69ea54f45638e7e83e68a1a60b59bc34cf9ed92156ff12d44ced199f5bc082",  # 1920 x 1080
+    }.get(scenario, "6744a67e86127f29c751ad96945dfdc5f3df5cbcbde44e119f5e59907080faca")  # Unavailable
+    if sha256(timing).hexdigest() != expected_timing:
+        raise RuntimeError(f"wrong preferred timing in {scenario}")
 
 
 def exec_anomalous_uniscreen_check_layers(vm):
@@ -217,7 +237,7 @@ def exec_anomalous_uniscreen_check_layers(vm):
 
 def exec_anomalous_uniscreen_check_history_bindings(vm):
     # The three Ctrl shortcuts share the same editor and conflict checks.
-    for key in ("s", "down", "ret", "up", "up", "up", "up", "up", "ret"):
+    for key in ("s", "down", "ret", *("up",) * 6, "ret"):
         vm.key(key)
     for key in ("z", "y"):
         vm.key(key)
@@ -350,12 +370,108 @@ def exec_anomalous_uniscreen_check_session(vm):
     vm.screen("still-settings", (213, 184, 0xB74A37))
 
 
+def exec_anomalous_uniscreen_check_quiet(vm, state):
+    # Synchronize after the state has reached scanout. Motion may have
+    # delivered additional frames while the key was in flight.
+    # A screendump may already see the top rows of a frame before its
+    # final row and serial acknowledgement. Allow that one completion.
+    vm.count = vm.presented()
+    for _ in range(2):
+        time.sleep(0.65)
+        count = vm.presented()
+        if count == vm.count:
+            return
+        if count != vm.count + 1:
+            break
+        vm.count = count
+    raise RuntimeError(f"unexpected idle presentation during {state}")
+
+
+def exec_anomalous_uniscreen_check_motion(vm):
+    vm.frame()
+    vm.motion(-92, -115)
+    vm.motion(0, -117)
+    vm.key("m")
+    vm.frame(2)
+    before = vm.screen("drift-a")
+    vm.frame(4)
+    after = vm.screen("drift-b")
+    field = slice(64 * 3072, 190 * 3072)
+    if sum(a != b for a, b in zip(before[field], after[field])) < 300:
+        raise RuntimeError("particle field did not move")
+    if before[:32 * 3072] != after[:32 * 3072]:
+        raise RuntimeError("idle motion changed the Unibar")
+
+    def event_count(pixels):
+        return bytes(pixels[(y * 1024 + x) * 3] >= 128
+                     for y in range(371, 418) for x in range(698, 799))
+
+    if not any(event_count(before)) or event_count(before) != event_count(after):
+        raise RuntimeError("idle motion counted as input")
+
+    vm.button(True)
+    vm.screen("ripple", (403, 152, 0x984334), (437, 152, 0x984334))
+    exec_anomalous_uniscreen_check_quiet(vm, "held pointer")
+    vm.button(False)
+    vm.frame(3)
+    vm.key("c", frames=0)
+    vm.screen("canvas-live", (792, 314, 0xC44E3A), (213, 184, 0xB74A37))
+    exec_anomalous_uniscreen_check_quiet(vm, "Canvas inlay")
+    for key in ("down", "ret", "esc"):
+        vm.key(key)
+    vm.screen("plain-motion", (512, 100, 0x292725), (0, 767, 0x242220))
+    exec_anomalous_uniscreen_check_quiet(vm, "plain background")
+    for key in ("c", "down", "down", "ret", "esc"):
+        vm.key(key)
+    vm.frame(3)
+    vm.key("m", frames=0)
+    vm.key("s", frames=0)
+    vm.screen("motion-settings", (213, 184, 0xB74A37), (228, 184, 0x33312E))
+    vm.count = vm.presented()
+    vm.key("esc")
+    vm.screen("paused", first_card)
+    exec_anomalous_uniscreen_check_quiet(vm, "paused field")
+    # Exercise the final five-bit shortcut slot, then pause that same
+    # running field through the searchable command catalogue.
+    for key in ("s", "down", "ret", "up", "up", "ret", "l", "esc", "m"):
+        vm.key(key)
+    vm.screen("old-motion-key", first_card)
+    exec_anomalous_uniscreen_check_quiet(vm, "retired motion binding")
+    vm.key("l")
+    vm.frame(3)
+    vm.key("ctrl", "k", frames=0)
+    vm.screen("motion-palette", palette_edge, palette_selection)
+    exec_anomalous_uniscreen_check_quiet(vm, "command palette")
+    for key in "motion":
+        vm.key(key)
+    vm.screen("motion-command", palette_edge, palette_selection)
+    vm.key("ret")
+    vm.screen("motion-command-paused", first_card)
+    exec_anomalous_uniscreen_check_quiet(vm, "palette pause")
+    vm.key("q", frames=0)
+    vm.wait('"reason":"task_exit"')
+    vm.wait('"resources_restored":true')
+
+
+def exec_anomalous_uniscreen_panel(width, height):
+    return ("-global", "VGA.edid=on", "-global", f"VGA.xres={width}",
+            "-global", f"VGA.yres={height}", "-global", "VGA.refresh_rate=75000")
+
+
 if __name__ == "__main__":
     with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_motion(machine)
+    with boot(Path(sys.argv[1]), *exec_anomalous_uniscreen_panel(1280, 800)) as machine:
         exec_anomalous_uniscreen_check_session(machine)
     with boot(Path(sys.argv[1]), "-device", "secondary-vga") as machine:
         machine.frame()
-        exec_anomalous_uniscreen_check_display(machine, multiple=True)
+        exec_anomalous_uniscreen_check_display(machine, "dual")
+    with boot(Path(sys.argv[1]), "-global", "VGA.edid=off") as machine:
+        machine.frame()
+        exec_anomalous_uniscreen_check_display(machine, "missing")
+    with boot(Path(sys.argv[1]), *exec_anomalous_uniscreen_panel(1920, 1080)) as machine:
+        machine.frame()
+        exec_anomalous_uniscreen_check_display(machine, "wide")
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_layers(machine)
     print("Uniscreen guest smoke passed")
