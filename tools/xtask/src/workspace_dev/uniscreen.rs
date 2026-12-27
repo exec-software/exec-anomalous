@@ -27,10 +27,10 @@ pub(super) fn compile(root: &Path, output: &Path) -> Result<[(&'static str, OsSt
     remove_optional_file(&nil)?;
     remove_optional_file(&object)?;
     let source = root.join("oculus/src/oculus");
-    let vesper = root.join("familiar/vesper/code/vesper.ny");
+    let vesper = root.join("vesper/radeon/code/vesper/radeon.ny");
     if !vesper.is_file() {
         return Err(
-            "initialize the driver with git submodule update --init familiar/vesper".into(),
+            "initialize the driver with git submodule update --init vesper/radeon".into(),
         );
     }
     ny_vessel_artifact::run_stage(

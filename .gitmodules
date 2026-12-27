@@ -4,6 +4,6 @@
 [submodule "grimoire/matrix"]
 	path = grimoire/matrix
 	url = https://github.com/exec-software/exec-anomalous-grimoire-matrix.git
-[submodule "familiar/vesper"]
-	path = familiar/vesper
-	url = https://github.com/exec-software/exec-anomalous-familiar-vesper.git
+[submodule "vesper/radeon"]
+	path = vesper/radeon
+	url = https://github.com/exec-software/exec-anomalous-vesper-radeon.git

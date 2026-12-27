@@ -652,7 +652,7 @@ The native application proof uses Rust and the experimental native contract.
 its seven-state reference against that checkout's actual CodeMirror and editor
 bridge using existing installed dependencies; it launches no Electron window.
 
-Initialize the driver with `git submodule update --init familiar/vesper`.
+Initialize the driver with `git submodule update --init vesper/radeon`.
 `make uniscreen-run` builds `build/uniscreen-dev.img` using the pinned
 [freestanding SDK](optional-runtime.md#uniscreen-guest). It boots Threshold
 and the workspace development kernel with the Oculus Ny entry. No display
@@ -671,7 +671,7 @@ Use `ANOMALOUS_QEMU_ACCEL=tcg` for the software path or `kvm` to require KVM.
 
 The optional Vesper host targets use `NIL_SDK`, defaulting to
 `.runtime/oculus-host`. The directory must contain `nilcompiler`,
-`nilinterpreter` and `nilstd/`. The [host probe](../familiar/vesper/readme.md)
+`nilinterpreter` and `nilstd/`. The [host probe](../vesper/radeon/readme.md)
 requires Linux sysfs and the reference GPU bound to amdgpu. It reports
 the first listed panel mode as an estimate. Neither the host test nor
 the guest uses the driver's discovery result to change display mode.

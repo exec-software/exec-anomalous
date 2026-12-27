@@ -1,7 +1,7 @@
 # Vesper and Oculus
 
 [ADR 0231](../../docs/adr/0231-separate-display-discovery-from-composition.md)
-records the driver boundary. The public [Vesper source](https://github.com/exec-software/exec-anomalous-familiar-vesper/tree/d7733fbfe8dbe105a04aa591dcdd01abdd82fc1d)
+records the driver boundary. The public [Vesper source](https://github.com/exec-software/exec-anomalous-vesper-radeon/tree/d7733fbfe8dbe105a04aa591dcdd01abdd82fc1d)
 was cloned into the OS as a gitlink. Djinn inspection, the integrity and
 secret audit, the NIL project check and the host tests passed there.
 

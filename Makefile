@@ -324,8 +324,8 @@ uniscreen-smoke: uniscreen-image uniscreen-render-smoke
 	python3 -B scripts/uniscreen-smoke.py build/uniscreen-dev.img
 
 vesper-smoke vesper-probe:
-	@test -x familiar/vesper/scripts/amd-display.sh || { echo "Run git submodule update --init familiar/vesper" >&2; exit 1; }
-	NIL_SDK="$${NIL_SDK:-$(CURDIR)/.runtime/oculus-host}" familiar/vesper/scripts/amd-display.sh $(@:vesper-%=%)
+	@test -x vesper/radeon/scripts/amd-display.sh || { echo "Run git submodule update --init vesper/radeon" >&2; exit 1; }
+	NIL_SDK="$${NIL_SDK:-$(CURDIR)/.runtime/oculus-host}" vesper/radeon/scripts/amd-display.sh $(@:vesper-%=%)
 
 owned-workspace-cpu-image:
 	cargo xtask owned-workspace-cpu-image
