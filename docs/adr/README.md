@@ -239,6 +239,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 
 - [0240 — Implement restricted foreign ABIs ourselves](0240-implement-restricted-foreign-abis-ourselves.md) — Accepted standing rule that closed or non-redistributable foreign components are reimplemented, with pinned vendor binaries used only as measurement oracles.
 - [0241 — Admit a bounded thin Mach-O subset](0241-admit-a-bounded-thin-mach-o-subset.md) — Proposed inert host adapter for one thin x86-64 image, separating reservation from zero fill and recording the Darwin carry-flag return contract.
+- [0242 — Widen the caller return to carry a Darwin failure](0242-widen-the-caller-return-to-carry-a-darwin-failure.md) — Proposed design for returning the carry flag and a second register to a Darwin caller, widening the existing twenty-two-register containment proof rather than relaxing it.
 
 ### Decision numbers in earlier branches
 

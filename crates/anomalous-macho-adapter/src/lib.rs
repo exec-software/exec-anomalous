@@ -358,7 +358,7 @@ impl<'a> Iterator for commands<'a> {
             Ok(value) => value as usize,
             Err(e) => return Some(Err(e)),
         };
-        if size < 8 || size % 8 != 0 {
+        if size < 8 || !size.is_multiple_of(8) {
             return Some(Err(error::command_size));
         }
         let Some(stop) = self.offset.checked_add(size) else {
@@ -580,7 +580,7 @@ fn check_segment(entry: &segment, file_bytes: usize) -> Result<(), error> {
     if entry.vm_size < entry.file_size {
         return Err(error::segment_geometry);
     }
-    if entry.vm_address % page_bytes != 0 {
+    if !entry.vm_address.is_multiple_of(page_bytes) {
         return Err(error::segment_geometry);
     }
     entry

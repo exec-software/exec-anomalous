@@ -16,6 +16,10 @@
 //! returns `kern_return_t` in RAX, where zero is success. The two classes
 //! therefore need different reply encodings, not one with a flag.
 //!
+//! The class encoding is **x86-64 only**. On arm64 a Darwin BSD call carries
+//! the plain number with no class prefix, so nothing here transfers to that
+//! architecture unchanged.
+//!
 //! Implemented from published headers and measured behaviour. No Apple source
 //! is transcribed; see ADR 0240 and the project notice.
 
@@ -35,13 +39,16 @@ pub const kern_success: u32 = 0;
 /// The handful of BSD numbers the first checkpoint needs. Darwin inherits the
 /// 4.3BSD numbering, so these are unrelated to the Linux numbers for the same
 /// names. Listed because they are measured against, not because the set is
-/// complete.
+/// complete. Each was read from the published number table rather than from
+/// memory.
 pub mod unix_number {
     pub const exit: u32 = 1;
     pub const read: u32 = 3;
     pub const write: u32 = 4;
     pub const open: u32 = 5;
     pub const close: u32 = 6;
+    /// Entry 71 is also spelled `mmap` in the published table, but it is the
+    /// retired 4.3BSD call and resolves to `nosys`. 197 is the live one.
     pub const mmap: u32 = 197;
 }
 
@@ -109,7 +116,8 @@ pub fn classify(selector: u64) -> Option<trap> {
     Some(trap { class, number })
 }
 
-/// Build the selector a BSD call arrives as.
+/// Build the selector a BSD call arrives as on x86-64. An arm64 caller passes
+/// the bare number instead, so this encoding must not be applied there.
 pub fn unix_selector(number: u32) -> u64 {
     (class_unix << class_shift) | u64::from(number & number_mask as u32)
 }

@@ -93,6 +93,19 @@ maximum, and exactly one entry inside an executable segment.
 resolve once it has chosen a load address, so the first guest checkpoint should
 use `LC_UNIXTHREAD`, which names an address directly.
 
+## Numbers checked against the published table
+
+The BSD numbers were first written from memory, which is not good enough for
+constants that ship. Read back from the published number table: `exit` 1,
+`read` 3, `write` 4, `open` 5, `close` 6, `mmap` 197. All six were already
+correct. Entry 71 is also spelled `mmap` there but is the retired 4.3BSD call
+and resolves to `nosys`; the comment now says so, so nobody revives it.
+
+One asymmetry worth carrying forward: the class prefix is **x86-64 only**. An
+arm64 Darwin caller passes the bare BSD number with no class in the top byte.
+Nothing in `darwin_trap` transfers to arm64 unchanged, and it now says so at
+the module and at `unix_selector`.
+
 ## Provenance
 
 Derived from published headers and SDK interface declarations plus measured
@@ -161,6 +174,13 @@ asserted against.
 | same, with no independent reader reachable | pass, comparison reported as skipped |
 | `cargo check -p xtask` | pass |
 | `cargo fmt --all --check` | pass |
+| `cargo clippy --package anomalous-macho-adapter --all-targets --features darwin_trap -- -D warnings` | pass |
+| `cargo clippy --package xtask --all-targets -- -D warnings` | pass |
+
+The first full `./djinn check` failed here, not in the guest: clippy's
+`manual_is_multiple_of` rejected two alignment tests written as `% n != 0`.
+A plain `cargo check` does not run clippy and said nothing. Both are now
+`is_multiple_of`, which reads better anyway.
 
 Twenty-four adapter tests cover the image geometry and its refusals, ten the
 trap classes and reply encodings, and seven the fixture: byte stability, the
