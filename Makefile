@@ -323,8 +323,8 @@ uniscreen-render-smoke:
 uniscreen-smoke: uniscreen-image uniscreen-render-smoke
 	python3 -B scripts/uniscreen-smoke.py build/uniscreen-dev.img
 
-.PHONY: uniscreen-drawer-smoke uniscreen-tooltip-smoke uniscreen-palette-smoke uniscreen-shortcut-smoke
-uniscreen-drawer-smoke uniscreen-tooltip-smoke uniscreen-palette-smoke uniscreen-shortcut-smoke:
+.PHONY: uniscreen-drawer-smoke uniscreen-tooltip-smoke uniscreen-palette-smoke uniscreen-shortcut-smoke uniscreen-card-smoke
+uniscreen-drawer-smoke uniscreen-tooltip-smoke uniscreen-palette-smoke uniscreen-shortcut-smoke uniscreen-card-smoke:
 	@set -eu; sdk="$${NIL_SDK:-$(CURDIR)/.runtime/oculus-host}"; o=oculus/src/oculus; \
 		part=$(@:uniscreen-%-smoke=%); \
 		if [ "$$part" = palette ] || [ "$$part" = shortcut ]; then set -- "$$o/guest/palette_smoke_text.ny"; \
