@@ -7,6 +7,7 @@ import lambda.lattice.document
 import lambda.lattice.operation
 import lambda.host.permission
 import lambda.surface.desktop
+import oculus.lambda.dock_adapter
 import lambda.surface.reactor
 import lambda.surface.launcher
 import oculus.window.geometry
@@ -104,6 +105,14 @@ fn shows(frame: instrument_frame, label: text) -> bool
     return false
 end fn
 
+# The fixed strip places cards on press. Lambda's newer bar exposes
+# placement only as a command and deliberately ignores raw strip presses.
+fn exec_anomalous_oculus_test_place(d: Desktop, names: vec<text>, frame: core_frame,
+        x: i64, y: i64, action: i32) -> (Desktop, vec<text>)
+    if catalogue_bar then return desktop_input(d, names, action, 0, 0) end if
+    return core_pointer(d, names, frame, desk_press, x, y)
+end fn
+
 fn check_instruments() -> i32
     let (desk, strings) = new_desktop()
     let bounds = rectangle_at(17, 9, 1280, 800)
@@ -116,7 +125,7 @@ fn check_instruments() -> i32
     errors = errors + expect("the sample installs three instruments through six permitted operations",
         card_count(sample.desk.page) == 3 and ledger_permitted(sample.desk.policy) == 6
         and shows(live, "23:59") and shows(live, "540") and shows(live, "1280 × 800")
-        and shows(live, "Remove") and within_accent_budget(audit(live.scene))
+        and (shows(live, "Remove") != catalogue_bar) and within_accent_budget(audit(live.scene))
         and damage_covers(instrument_damage(blank, live), bounds))
     if errors != 0 then return errors end if
 
@@ -161,12 +170,16 @@ fn check_instruments() -> i32
         and damage_covers(travel, session) == false and damage_covers(commit, session)
         and damage_covers(commit, dial) == false and patches_cover(commit))
 
-    let theme = instrument_input(dropped.desk, dropped.names, done, desk_press, 1041, 41)
+    # At this 1280 x 800 output Theme moves from the fixed strip to its
+    # 28-pixel key. The former Quit target is no longer a quit command.
+    let mut theme_x: i64 = 1041
+    if catalogue_bar then theme_x = 975 end if
+    let theme = instrument_input(dropped.desk, dropped.names, done, desk_press, theme_x, 24)
     let dark = describe_core(theme.desk, theme.names, bounds, away, 0, theme.dark)
     let quit = instrument_input(theme.desk, theme.names, dark, desk_press, 1194, 41)
-    errors = errors + expect("theme repaints the entire Core and Quit is a host request",
-        theme.dark and shows(dark, "Light") and damage_covers(instrument_damage(done, dark), bounds)
-        and quit.quit and quit.dark and ledger_length(quit.desk.policy) == 7)
+    errors = errors + expect("theme repaints the entire Core and only a visible Quit key can exit",
+        theme.dark and (shows(dark, "Light") != catalogue_bar) and damage_covers(instrument_damage(done, dark), bounds)
+        and quit.quit != catalogue_bar and quit.dark and ledger_length(quit.desk.policy) == 7)
     return errors
 end fn
 
@@ -197,10 +210,12 @@ fn check_search() -> i32
     let bounds = rectangle_at(17, 9, 1280, 800)
     let away = point { x: -1, y: -1 }
     let blank = describe_instruments(desk, names, ui, bounds, away, 30, 0, false)
-    let opened = instrument_input(desk, names, blank, desk_press, 657, 41)
+    let mut reactor_x: i64 = 657
+    if catalogue_bar then reactor_x = 1219 end if
+    let opened = instrument_input(desk, names, blank, desk_press, reactor_x, 24)
     let shelf = describe_instruments(opened.desk, opened.names, ui, bounds, away, 30, 0, false)
     let mut errors = expect("the Reactor opens over the same Core with both shipped packages",
-        shows(blank, "Reactor") and not blank.menu.visible and shelf.menu.visible
+        shows(blank, "Reactor") != catalogue_bar and not blank.menu.visible and shelf.menu.visible
         and shows(shelf, "Time") and shows(shelf, "Workspace") and opened.desk.page.revision == 0
         and damage_covers(instrument_damage(blank, shelf), bounds))
     let stale = instrument_input(desk, names, blank, desk_press, 1194, 41)
@@ -305,12 +320,11 @@ fn main() -> i32
     let mut errors = expect("the Core starts empty",
         empty.refusal == "" and core_card_at(empty, 105, 147) == -1)
 
-    # Two real dock presses. Each creates a card and adds its instrument.
-    let (clock, s1) = core_pointer(desk, initial, empty, desk_press, 51, 31)
+    let (clock, s1) = exec_anomalous_oculus_test_place(desk, initial, empty, 51, 31, desk_clock)
     let one = project_core(clock, bounds)
-    let (both, s2) = core_pointer(clock, s1, one, desk_press, 290, 30)
+    let (both, s2) = exec_anomalous_oculus_test_place(clock, s1, one, 290, 30, desk_geometry)
     let start = project_core(both, bounds)
-    errors = errors + expect("dock creates two instruments through four permitted operations",
+    errors = errors + expect("place two instruments through four permitted operations",
         start.refusal == "" and card_count(both.page) == 2 and ledger_permitted(both.policy) == 4)
     if errors != 0 then return 1 end if
 

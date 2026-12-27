@@ -52,18 +52,28 @@ fn type_keys(s: Uniscreen, keys: text)
     end while
 end fn
 
-# Count only labels actually referenced by text primitives in the frame.
+# Count visible labels. The standalone Core bar is covered by the full
+# Uniscreen's field before its own tab labels are painted.
 fn labels(s: Uniscreen, title: text) -> i32
     let (scene, words) = screen_scene(s, Viewport {
         width: 1280, height: 800, utc_day: 0, utc_seconds: 0,
         pointer_x: -1, pointer_y: -1, dark: s.dark
     })
     let mut count: i32 = 0
+    let mut covered: i32 = 0
     let mut i: i32 = 0
     while i < primitive_count(scene)
-        if scene_cell(scene.kind, i) == draw_text then
+        if scene_cell(scene.kind, i) == draw_fill and scene_cell(scene.role, i) == role_field
+            and scene_cell(scene.x, i) == 0 and scene_cell(scene.y, i) == 0
+            and scene_cell(scene.w, i) == 1000 and scene_cell(scene.h, i) == desk_dock_height + 2 then
+            count = count - covered
+            covered = 0
+        else if scene_cell(scene.kind, i) == draw_text then
             let word = scene_cell(scene.text, i)
-            if vec_get(words, word).unwrap() == title then count = count + 1 end if
+            if vec_get(words, word).unwrap() == title then
+                count = count + 1
+                if scene_cell(scene.y, i) < desk_dock_height + 2 then covered = covered + 1 end if
+            end if
         end if
         i = i + 1
     end while
@@ -436,9 +446,84 @@ fn check_unibar() -> i32
     return errors
 end fn
 
+fn exec_anomalous_oculus_test_resize() -> i32
+    let s = new_screen()
+    let book = current_book(s)
+    let page = book.desk.page
+    let at = desktop_rect(book.desk, desktop_layout(book.desk), 1)
+    let x = at.x + at.width - 8
+    let y = at.y + at.height - 8
+    press(s, "snap")
+    screen_pointer(s, desk_press, x, y)
+    screen_pointer(s, desk_move, 0, 0)
+    let mut errors = expect("resize keeps the opposite corner and minimum size",
+        book.desk.drag == drag_resize and book.desk.preview.x == at.x and book.desk.preview.y == at.y
+        and book.desk.preview.width == desk_min_width and book.desk.preview.height == desk_min_height)
+    screen_pointer(s, desk_move, 1000, 1000)
+    screen_key(s, 1001, true)
+    errors = errors + expect("resize preview clips to the field and owns input",
+        book.desk.drag == drag_resize and book.desk.preview.width == 1000 - at.x
+        and book.desk.preview.height == 1000 - at.y and placements(book, 2))
+    screen_key(s, 27, false)
+    screen_pointer(s, desk_release, 1000, 1000)
+    errors = errors + expect("Escape cancels a resize without history",
+        book.desk.drag == 0 and placements(book, 2) and not can_replay(book.history, true))
+    screen_pointer(s, desk_press, x, y)
+    screen_pointer(s, desk_move, x - 35, y - 45)
+    resize_screen(s, 1024, 768)
+    screen_pointer(s, desk_release, x - 35, y - 45)
+    screen_pointer(s, desk_press, x, y)
+    switch_to(s, "workspace")
+    screen_pointer(s, desk_release, x - 25, y - 35)
+    switch_to(s, "time")
+    errors = errors + expect("output and tab switches cancel a captured corner",
+        placements(book, 2) and placements(s.books[0], 2) and book.desk.drag == 0)
+    press(s, "across")
+    click(s, x, y)
+    screen_key(s, 1002, true)
+    errors = errors + expect("split view owns its bounds", on_stage(book.stage) and placements(book, 2))
+    press(s, "home")
+    screen_pointer(s, desk_press, x, y)
+    screen_pointer(s, desk_move, x - 64, y - 52)
+    errors = errors + expect("Home permits a live resize without committing",
+        book.stage.held and book.desk.drag == drag_resize and placements(book, 2)
+        and book.desk.preview.width == at.width - 64 and book.desk.preview.height == at.height - 52)
+    screen_pointer(s, desk_release, x - 46, y - 29)
+    let changed = desktop_rect(book.desk, desktop_layout(book.desk), 1)
+    errors = errors + expect("release uses the final size under Snap and records one edit",
+        book.snap and book.desk.drag == 0 and changed.x == at.x and changed.y == at.y
+        and changed.width == at.width - 46 and changed.height == at.height - 29
+        and book.desk.page.revision == page.revision + 1 and vec_length(book.desk.policy.seen_link) == 5
+        and book.history.past.len() == 1)
+    screen_key(s, 1002, true)
+    screen_key(s, 1003, true)
+    errors = errors + expect("Shift+Arrow changes one axis at a time",
+        value_at(book.desk.page.card_width, 1) == changed.width + 10
+        and value_at(book.desk.page.card_height, 1) == changed.height - 10)
+    press(s, "wiring")
+    screen_key(s, 1001, true)
+    press(s, "desktop")
+    press(s, "settings")
+    screen_key(s, 1004, true)
+    screen_key(s, 27, false)
+    errors = errors + expect("Wiring and Settings cannot resize the underlying desk",
+        book.history.past.len() == 3 and book.desk.page.revision == page.revision + 3)
+    press(s, "undo")
+    press(s, "undo")
+    press(s, "undo")
+    errors = errors + expect("undo restores the original free card",
+        not can_replay(book.history, true) and value_at(book.desk.page.card_width, 1) == at.width
+        and value_at(book.desk.page.card_height, 1) == at.height)
+    press(s, "redo")
+    errors = errors + expect("redo restores both dimensions without changing the other desk",
+        value_at(book.desk.page.card_width, 1) == changed.width
+        and value_at(book.desk.page.card_height, 1) == changed.height and placements(s.books[0], 2))
+    return errors
+end fn
+
 fn main() -> i32
     let errors = check_tabs() + check_reactor() + check_inlays() + check_drawer() + check_personal_profiles() + check_motion() + check_unibar() + check_relayout()
-    if errors != 0 then return 1 end if
+    if errors + exec_anomalous_oculus_test_resize() != 0 then return 1 end if
     println("oculus desks smoke passed")
     return 0
 end fn

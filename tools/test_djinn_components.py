@@ -169,6 +169,21 @@ class component_tests(unittest.TestCase):
                 (self.oculus / "build/lambda" / output).read_text(), "oculus lambda smoke passed\n"
             )
 
+    def test_core_and_desks_select_one_dock_for_each_unibar_generation(self):
+        surface = self.host("array")
+        for adapter in ("legacy", "catalogue"):
+            if adapter == "catalogue":
+                for unit in ("unibar_actions.ny", "unibar_glyphs.ny", "unibar.ny"):
+                    (surface / unit).touch()
+            for proof in ("lambda-smoke", "desks-smoke"):
+                sources = components._host_sources(self.oculus, proof)
+                self.assertEqual(
+                    [unit.name for unit in sources if unit.name.startswith("dock_")],
+                    [f"dock_{adapter}.ny"],
+                )
+                for unit in ("unibar_actions.ny", "unibar_glyphs.ny", "unibar.ny"):
+                    self.assertEqual(surface / unit in sources, adapter == "catalogue")
+
     def test_host_proofs_follow_the_selected_peak_presenter(self):
         surface = self.host("vec")
         for adapter, args in (("legacy", "x: i32"), ("staged", "x: i32,\n  staged: bool")):

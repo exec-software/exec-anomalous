@@ -44,6 +44,8 @@ jobs:
           tests.test_ny_cli.ny_tool_resolution_tests
           tests.test_ny_native_cli.ny_native_tool_resolution_tests
           tests.test_ny_codec.ny_codec_tool_resolution_tests
+      - name: Test the gesture replay inputs and adapter selection
+        run: python3 -B -m unittest discover -s tools/lambda-gestures -p 'test_replay.py'
       - name: Check shell and reference-harness syntax
         shell: bash
         run: |

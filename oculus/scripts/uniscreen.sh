@@ -42,6 +42,11 @@ upstream=("$lambda"/src/lattice/{document,operation}.ny "$lambda"/src/host/{perm
     "$lambda"/src/surface/{layout,scene,chrome,desktop,calendar,monitor}.ny "$lambda/src/host/wiring.ny"
     "$lambda"/src/surface/{peak,instruments,reactor,launcher,reactor_view,access,wiring_view}.ny
     "$lambda"/platform/linux/{display,monitor,registration}.ny)
+dock=src/oculus/lambda/dock_legacy.ny
+if [[ -f "$lambda/src/surface/unibar_actions.ny" ]]; then
+    dock=src/oculus/lambda/dock_catalogue.ny
+    upstream+=("$lambda"/src/surface/{unibar_actions,unibar_glyphs,unibar}.ny)
+fi
 for unit in "${upstream[@]}"; do
     [[ -f "$unit" ]] || { echo "Missing $unit. Set LAMBDA_DIR to an exec-lambda checkout with Monitor and Signal wiring." >&2; exit 1; }
 done
@@ -75,7 +80,7 @@ fi
 scene_storage=$(sed -nE '/^pub struct Scene$/,/^end struct$/s/^[[:space:]]*kind:[[:space:]]*(vec|array)<i32>.*/\1/p' \
     "$lambda/src/surface/scene.ny")
 sources=("$display"/src/nildisplay/*.matrix "$kit"/code/{anomalous.application,anomalous.desk,anomalous.settings}/open.ny
-    "${upstream[@]}" "$presentation" "src/oculus/lambda/scene_$scene_storage.ny"
+    "${upstream[@]}" "$presentation" "$dock" "src/oculus/lambda/scene_$scene_storage.ny"
     "$(./scripts/peak-adapter.sh "$lambda")"
     src/oculus/lambda/{core,instruments,glyphs,unibar,history,stage,connected,inspection,canvas,desk_actions,commands,tooltip,preferences,uniscreen,layout_record,profile,screen_linux}.ny)
 "$tools/nilcompiler" --quiet --no-bundle -I "$NIL_STDLIB_PATH" -I src -o "$out/screen.nil" "${sources[@]}"

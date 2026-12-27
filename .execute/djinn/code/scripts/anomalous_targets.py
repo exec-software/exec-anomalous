@@ -157,7 +157,7 @@ def _xtask_commands() -> dict[str, str]:
 
 _xtasks = _xtask_commands()
 _uniscreen_proofs = {
-    f"uniscreen-{part}-smoke": part for part in ("drawer", "tooltip", "palette", "shortcut")
+    f"uniscreen-{part}-smoke": part for part in ("drawer", "tooltip", "palette", "shortcut", "card")
 }
 _vesper = {
     "vesper": "vesper/radeon/scripts/amd-display.sh",

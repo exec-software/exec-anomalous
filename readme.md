@@ -91,6 +91,7 @@ git submodule update --init vesper/radeon vesper/edid vessels/atoma
 ./djinn run -- uniscreen-run
 ```
 
+Drag a free card's lower-right grip or press **Shift+Arrow** to resize it.
 Press **Tab** to switch desks or **Ctrl+K** to find commands, settings and
 shortcut bindings. Hover over an icon or press **/** to explore the UNIBAR.
 Use **Tab** on a tooltip to reach a related action such as **Personalize

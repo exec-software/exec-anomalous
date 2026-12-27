@@ -645,6 +645,7 @@ Choose the targets relevant to your change. Some need additional inputs.
 ./djinn run -- uniscreen-run # open the Anomalous Uniscreen in QEMU
 ./djinn run -- uniscreen-smoke # drive the guest through QMP and inspect the pixels
 ./djinn run -- uniscreen-render-smoke # exercise the CPU rasterizer and outlines
+./djinn run -- uniscreen-card-smoke # check resize limits, fixed origins and snapping after a resize
 ./djinn run -- uniscreen-drawer-smoke # check all 4,004 placements and shortcut overrides in the strict host VM
 ./djinn run -- uniscreen-tooltip-smoke # check UNIBAR focus, hover and panel bounds in the strict host VM
 ./djinn run -- uniscreen-palette-smoke # check search ranks, scopes and remapped bindings in the strict host VM
@@ -698,6 +699,11 @@ on boots with one and two VGA devices. It checks two advertised timings,
 disabled EDID and ambiguous display discovery against the same fixed output.
 The motion test checks drift, a click ripple, input accounting and idle
 suppression while the pointer is held, while Canvas is open and on Plain.
+The resize test compares Geometry's pixels after undo and redo, exercises
+both grips on both desks, and checks the minimum, the far edge, stage
+isolation, Home, Escape and release after a desk switch. Use
+`./djinn run -- oculus-desks-smoke` and `./djinn run -- oculus-profile-smoke` for hosted
+gesture handling and saved sizes.
 The drawer test changes placement by keyboard and pointer, checks the old
 edge and the folded UNIBAR trigger, and remaps the drawer across shortcut
 banks. The tooltip tests follow the keyboard through the enabled controls
