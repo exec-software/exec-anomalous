@@ -47,7 +47,7 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Canvas** | The drawable area of the Uniscreen. Background sources include a plain fill, a particle field, an image, a muted looping movie or a shader. Live content sits above it. The guest currently implements the fill and interactive field. |
 | **Lambda** | The desktop layer that composes applications, data and system controls. |
 | **Oculus** | The desktop compositor. It resolves layout, routes input and combines visual layers into an output frame. |
-| **Vesper** | The driver area. Its first project is the AMD display familiar (driver), [exec-anomalous-vesper-radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon). Its first target is the Radeon 8060S. The [initial implementation](adr/0231-separate-display-discovery-from-composition.md) identifies adapters only. |
+| **Vesper** | The driver area. [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon) identifies adapters and targets the Radeon 8060S. [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid) decodes the monitor's preferred timing independently of the adapter. [Threshold retains the boot display](adr/0234-observe-the-preferred-display-timing.md). |
 | **Scanout** | The display engine reading a completed frame for an output. Threshold supplies the initial framebuffer until a display driver takes ownership. |
 | **UNIBAR** | The top bar and its menu. It holds system entries and commands for the current application. |
 | **Elevated tooltip** | A temporary panel above the desk that names a control and can offer a shortcut, current details and a related action. |

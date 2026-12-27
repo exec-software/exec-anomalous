@@ -143,11 +143,13 @@ extern "C" fn exec_anomalous_vessel_workspace_vignette(
 #[unsafe(no_mangle)]
 extern "C" fn exec_anomalous_vessel_workspace_display_word(index: i64) -> i64 {
     with_transport(|session| {
-        session
-            .display_words
-            .get(index as usize)
-            .copied()
-            .unwrap_or(0) as i64
+        // PCI occupies six low halves. The first four high halves carry
+        // the optional DDC timing. Widen each dword without sign extension.
+        match index {
+            0..=5 => i64::from(session.display_words[index as usize] as u32),
+            6..=9 => (session.display_words[index as usize - 6] >> 32) as i64,
+            _ => 0,
+        }
     })
 }
 
@@ -262,18 +264,31 @@ extern "C" fn exec_anomalous_vessel_workspace_byte(text: *const u8, index: i64) 
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn exec_anomalous_vessel_workspace_input() -> i64 {
-    with_transport(|session| session.input().unwrap_or_else(|_| withdraw()))
+extern "C" fn exec_anomalous_vessel_workspace_input(wakes: i64) -> i64 {
+    if !(0..=16).contains(&wakes) {
+        withdraw();
+    }
+    with_transport(|session| session.input(wakes).unwrap_or_else(|_| withdraw()))
 }
 
 impl transport {
-    fn input(&mut self) -> Result<i64, ()> {
+    fn input(&mut self, wakes: i64) -> Result<i64, ()> {
+        let mut remaining = wakes;
         loop {
             let input = match self.pending.take() {
                 Some(next) => next,
                 None => match self.bridge.input()? {
                     Some(event) => event,
                     None => {
+                        // Recheck input even after the final yield. Zero
+                        // keeps the blocking input-only path. Each wake
+                        // is an interrupt opportunity, not a clock.
+                        if wakes != 0 {
+                            if remaining == 0 {
+                                return Ok(-2);
+                            }
+                            remaining -= 1;
+                        }
                         self.bridge.idle()?;
                         continue;
                     }

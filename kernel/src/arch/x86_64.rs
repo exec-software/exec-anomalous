@@ -1087,8 +1087,12 @@ fn write_debug_exit(value: u32) {
         feature = "desktop_dev"
     ))
 ))]
-pub fn run_workspace(framebuffer: crate::boot_omen::framebuffer_info) -> ! {
-    workspace_runtime::run(framebuffer)
+pub fn run_workspace(framebuffer: crate::boot_omen::framebuffer_info, _timing: [u64; 2]) -> ! {
+    workspace_runtime::run(
+        framebuffer,
+        #[cfg(not(feature = "owned_workspace_test"))]
+        _timing,
+    )
 }
 #[cfg(all(
     feature = "workspace_dev",

@@ -259,8 +259,15 @@ control and authenticated agent dispatch remain open.
 
 Each desk retains one reversible change to placement, geometry or stage.
 Commit a drag only on release. Snap affects a move, never a stationary
-click. Resolve the eleven editable bindings through one map for input,
+click. Resolve the twelve editable bindings through one map for input,
 conflict detection and hints. The recovery palette chord stays fixed.
+
+Particle motion defaults to paused. Expose the same toggle in Canvas,
+command search and keyboard settings. Both desks share the session
+preference. Idle steps change the field and advance a click ripple without
+adding input events. Stop idle presentation on Plain, during pointer
+capture, behind an inlay and in Wiring. See the
+[motion decision](../../docs/adr/0235-advance-the-canvas-on-idle-wakes.md).
 
 Oculus builds an ordered scene from the canvas, card groups, inlay,
 UNIBAR, hints and pointer. Clip each group to its own bounds and apply
@@ -273,6 +280,9 @@ defines the blur boundary below Settings and the palette's dimming layer.
 **Settings → Display** distinguishes the observed PCI adapter from the
 renderer and the active scanout path. [Vesper Radeon](../../docs/adr/0231-separate-display-discovery-from-composition.md)
 classifies a private, read-only observation. Ambiguous adapters stay
-unassigned. Retain Threshold's framebuffer in every case. The profile
+unassigned. [Vesper EDID](../../docs/adr/0234-observe-the-preferred-display-timing.md)
+reports the first supported preferred timing separately from current
+output. Display shows Unavailable for missing, invalid, unsupported or
+ambiguous observations. Retain Threshold's framebuffer in every case. The profile
 cannot change the video mode or program AMD hardware. It adds no public
 Dimension API or new package grants.
