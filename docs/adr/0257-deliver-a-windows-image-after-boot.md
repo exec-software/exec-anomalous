@@ -76,7 +76,12 @@ manifest detects accidental changes and carries no signature.
 
 The existing Rust xtask transcript checker handles the two additional
 records so the boot, task and cleanup checks stay common across profiles.
-Older transcript formats remain separate. The PE reader and resolver
+Older transcript formats remain separate. Dispatch these read-only Ny
+vessel and peer checks alongside the other host inspectors. They read
+only the file named by the caller. Acquiring the workspace build lock
+made verification of a completed launch fail whenever a separate image
+build was active. Commands that create or modify shared artifacts still
+require that lock. The PE reader and resolver
 remain in Ny. This adds no public Dimension operation or service.
 
 ## Tradeoffs
@@ -93,7 +98,9 @@ remain specific to this proof.
 Use the [separate build and launch commands](../../tools/windows-x64/README.md#build-once-and-launch-a-separate-file).
 Build with `ANOMALOUS_GETKEY_EXE` set to a missing file and the hosted
 SDK unset. Launch twice with different keys, compare the disk hashes and
-replay a successful 50-record transcript. Run the guest smoke test and
+replay a successful 50-record transcript. With a concurrent build holding
+the workspace lock, verify that replay succeeds, a changed log fails and
+a second image build still refuses the lock. Run the guest smoke test and
 compare the printable sweep with Wine. Require all seven refusal cases to
 stop before GetKey entry. See the [measurements](../../notebook/Development/2026-12-27%20GetKey%20external%20image.md).
 
