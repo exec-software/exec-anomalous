@@ -1,8 +1,8 @@
-# ADR 0236 — Supply the Android linker's entropy request
+# ADR 0237 — Supply the Android linker's entropy request
 
 - Status — Accepted for the pinned Android 16 x86-64 test
 - Date — 2026-12-27
-- Related — [ADR 0235](0235-check-the-android-linker-device-path.md)
+- Related — [ADR 0236](0236-check-the-android-linker-device-path.md)
 
 ## Context
 

@@ -23,7 +23,7 @@ the supervisor draws five words from guest RDRAND, checks the write
 by reading it back and clears its temporary buffers. An unavailable
 source stops this test before any write. The guest opens no device.
 The next request, a private anonymous read/write `mmap` for 1,104 bytes,
-stays pending. See [ADR 0236](../../docs/adr/0236-supply-the-android-linker-entropy-request.md)
+stays pending. See [ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md)
 for the source's trust limits.
 
 In the last four launches the caller retains its thread pointer and
@@ -43,8 +43,8 @@ loading, APKs and framework services remain open.
 [ADR 0232](../../docs/adr/0232-return-the-android-initial-thread-identity.md) ·
 [ADR 0233](../../docs/adr/0233-map-the-android-linker-thread-storage.md) ·
 [ADR 0234](../../docs/adr/0234-register-the-android-linker-exit-word.md) ·
-[ADR 0235](../../docs/adr/0235-check-the-android-linker-device-path.md) ·
-[ADR 0236](../../docs/adr/0236-supply-the-android-linker-entropy-request.md) ·
+[ADR 0236](../../docs/adr/0236-check-the-android-linker-device-path.md) ·
+[ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
 [Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Entropy.md)
 

@@ -1,4 +1,4 @@
-# ADR 0235 — Check the Android linker's device path
+# ADR 0236 — Check the Android linker's device path
 
 - Status — Accepted for the pinned Android 16 x86-64 test
 - Date — 2026-12-27

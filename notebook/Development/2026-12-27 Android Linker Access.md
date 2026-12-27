@@ -15,7 +15,7 @@ It neither opened a device nor provided random bytes. The API 35
 command remained mapped and its entry point did not execute.
 
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Decision](../../docs/adr/0235-check-the-android-linker-device-path.md) ·
+[Decision](../../docs/adr/0236-check-the-android-linker-device-path.md) ·
 [Previous registration measurement](2026-12-27%20Android%20Linker%20Registration.md)
 
 ## Seven launches per boot

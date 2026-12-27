@@ -13,7 +13,7 @@ anonymous read/write memory. The observer held that request. The API 35
 program remained mapped without reaching its entry point.
 
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Decision](../../docs/adr/0236-supply-the-android-linker-entropy-request.md) ·
+[Decision](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
 [Previous access measurement](2026-12-27%20Android%20Linker%20Access.md)
 
 ## Eight launches per boot

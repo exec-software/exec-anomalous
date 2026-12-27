@@ -33,7 +33,7 @@ iOS and Windows follow in order. Start macOS with Darwin and Windows
 with Wine. Follow the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit)
 and keep the Apple feasibility review and Linux multi-read case open.
 
-[ADR 0236](../../docs/adr/0236-supply-the-android-linker-entropy-request.md) ·
+[ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
 [Run the checks](../../tools/android-ndk/README.md) ·
 [Linker measurements](../Development/2026-12-27%20Android%20Linker%20Entropy.md)
 

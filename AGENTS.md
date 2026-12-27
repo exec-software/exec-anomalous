@@ -80,8 +80,11 @@ completed development slices in an uncommitted working tree. Preserve unrelated
 work and keep each checkpoint reviewable.
 
 Extracted codices follow the gigarepo layout (ADR 0172): they are git
-submodules under category folders such as `grimoire/`. Use a plain clone
-for the image build and source audit. In a separate checkout for Archon,
+submodules under category folders such as `grimoire/`. The existing `oculus/`
+and `eidolon/` paths are the [two exceptions](docs/source-units.md).
+A plain clone suffices for the image build and source audit.
+Run `./setup.sh --components` for the integrated checks.
+In a separate checkout for Archon,
 run `git submodule update --init grimoire/matrix`.
 Both `./djinn run -- archon-smoke` and
 `./djinn run -- archon-check` require GNU Make and an initialized
@@ -93,7 +96,7 @@ gitlink here.
 
 Run these [Djinn commands](docs/djinn.md) from the repository root before
 handing off a code change. The full check needs the [pinned Linux inputs](readme.md#pinned-linux-regression-inputs)
-and a compatible [Oculus SDK](oculus/README.md#dependencies).
+and a compatible [Oculus SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
 
 ```sh
 ./djinn check

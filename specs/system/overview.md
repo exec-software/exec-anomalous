@@ -536,10 +536,10 @@ The [next two launches](../../docs/adr/0234-register-the-android-linker-exit-wor
 register the four-byte word in the original interpreter image. The fifth
 stops at the second `gettid`. The sixth returns the same thread ID and
 holds `faccessat` for `/dev/urandom`. The registration ends with its caller.
-The [seventh launch](../../docs/adr/0235-check-the-android-linker-device-path.md)
+The [seventh launch](../../docs/adr/0236-check-the-android-linker-device-path.md)
 reads the complete pathname from the suspended caller. The observer
 returns success for this fixed access check and holds the first
-`getrandom` request. The [eighth launch](../../docs/adr/0236-supply-the-android-linker-entropy-request.md)
+`getrandom` request. The [eighth launch](../../docs/adr/0237-supply-the-android-linker-entropy-request.md)
 uses guest RDRAND to supply 40 bytes at the prepared reply and holds the
 second `mmap`. The observer receives only a receipt. No device opens.
 The provider is confined to the x86-64 Android linker test.

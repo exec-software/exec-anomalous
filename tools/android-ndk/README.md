@@ -151,5 +151,5 @@ launches and their matching retained files. Its input limit is 96 KiB
 per boot and 4 KiB per record.
 
 The dynamic program's `hello.c` output remains a result from the stock
-emulator. See [ADR 0236](../../docs/adr/0236-supply-the-android-linker-entropy-request.md)
+emulator. See [ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md)
 and the [guest measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Entropy.md).

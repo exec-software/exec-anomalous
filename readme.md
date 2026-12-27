@@ -122,7 +122,7 @@ it. Searches and changes to the view preserve the file's identity and history.
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
 - The [Android NDK test](tools/android-ndk/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0236-supply-the-android-linker-entropy-request.md)
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0237-supply-the-android-linker-entropy-request.md)
   sets up the initial thread, checks the `/dev/urandom` pathname and
   delivers 40 bytes from guest RDRAND to Bionic. The linker stops at a
   second `mmap` request for 1,104 bytes. The dynamic program has yet to
@@ -138,7 +138,16 @@ Start with [Anomalous Dimension](https://github.com/exec-software/exec-anomalous
 the public application development kit. Each interface has a manifest that
 distinguishes tested operations from declarations.
 
-The [Ny vessel](tools/xtask/src/ny_vessel_artifact.rs) requires its pinned
+Oculus and Eidolon are [independently versioned source units](docs/source-units.md).
+From the Anomalous root, fetch the two reviewed revisions and test
+Eidolon's Python reference codec without a language SDK.
+
+```sh
+./setup.sh --components
+./djinn run -- eidolon-test-reference
+```
+
+The [Ny vessel](tools/xtask/src/ny_vessel_artifact.rs) uses Oculus and requires its pinned
 SDK generation in `runtime/`. With that generation installed, run
 `./djinn run -- ny-vessel-smoke` to exercise [port and endpoint operations](docs/adr/0176-give-programs-rites-for-the-links-and-keep-the-decisions-with-people.md)
 in QEMU. The supervisor supplies endpoints, a bond, a purpose, and an actor
@@ -150,10 +159,10 @@ after the port opens. Normal boot excludes this fixture. The general launcher
 still needs to authenticate packages and user decisions, issue grants, and
 revoke them.
 
-The [Oculus windowing layer](oculus/src/oculus/lattice/) implements the
+The [Oculus windowing layer](https://github.com/exec-software/exec-anomalous-grimoire-oculus/tree/main/src/oculus/lattice/) implements the
 layout model for [Lambda](docs/adr/0178-make-the-lattice-the-windowing-model-and-keep-the-compositor.md).
 Its Matrix tests cover splitting a region, placing panes, and dragging a pane
-between tiled and free layouts. On Linux, [Oculus](oculus/README.md) runs
+between tiled and free layouts. On Linux, [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md) runs
 Lambda's Ny controller and can open server-backed Antimatter Lambda in one
 child WebView inside a NIL UI window. Oculus and the freestanding Ny drawing
 vessel share the Matrix code that calculates split boundaries. The QEMU
@@ -163,7 +172,7 @@ See the [native layout decision](docs/adr/0182-unpin-the-vendored-nil-toolchain-
 and the separate work on [HAG device access](docs/adr/0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md).
 
 To run the standalone layout tests on the host, select an installed
-[NIL SDK](https://github.com/exec-software/exec-nil-framework)
+[NIL SDK](https://github.com/exec-software/exec-nilf)
 containing `nilcompiler`, `nilinterpreter` and `nilstd/`.
 
 ```sh
@@ -187,9 +196,10 @@ scheduled checks. Build the [searchable manual](docs/djinn.md#read-the-local-man
 with `./djinn doc` after installing Python Markdown.
 
 The full `./djinn check` suite also builds guest images, checks formatting,
-runs Clippy and exercises the standalone Oculus suites. Provision the
+runs Clippy and exercises the standalone Oculus suites. Run
+`./setup.sh --components` and provision the
 [pinned Linux inputs](#pinned-linux-regression-inputs) and a compatible
-[Oculus SDK](oculus/README.md#dependencies) first. Oculus looks in `runtime/`
+[Oculus SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies) first. Oculus looks in `runtime/`
 by default. Set `NY_RUNTIME_DIR` to an absolute SDK path to override it.
 Use `./djinn clean` to clear Cargo output and generated images and logs at
 the top of `build/`.
@@ -197,7 +207,7 @@ the top of `build/`.
 Ny and Matrix are the languages for new services and applications. Rust and
 assembly remain the reference for the boot path. See the
 [optional runtime guide](docs/optional-runtime.md) for current and legacy
-SDK paths. The [Eidolon codec](eidolon/README.md#try-the-reference-codec)
+SDK paths. The [Eidolon codec](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/readme.md#try-the-reference-codec)
 has a Python reference implementation you can test without an SDK.
 
 This repository includes the bootloader, kernel, core specifications, and

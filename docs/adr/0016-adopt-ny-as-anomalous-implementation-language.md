@@ -45,7 +45,7 @@ user-space components and, after the gates below, for systems components where
 it can express and verify the required ownership and ABI invariants.
 
 The first production-shaped proving project is
-[Eidolon](../../eidolon/README.md), the proposed lossless framebuffer-trace
+[Eidolon](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/readme.md), the proposed lossless framebuffer-trace
 codec in ADR 0017. It begins outside every privileged boundary and exercises
 checked bytes, bitwise operations, temporal state, file streams, pointers,
 native code generation, diagnostics, AI-oriented annotations, and eventually
