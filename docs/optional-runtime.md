@@ -1,7 +1,7 @@
 # Optional language runtime and reference inputs
 
 The public home for Ny and Matrix is the
-[NIL framework](https://github.com/exec-software/exec-nil-framework).
+[NIL Framework](https://github.com/exec-software/exec-nilf).
 Some older Anomalous language experiments retain a historical SDK
 contract with `nycompiler`, `nyinterpreter`, `nyassembler`, and `nylinker` plus
 `nystd/` and `nylib/`. The current public NIL SDK uses different command names
@@ -14,9 +14,9 @@ Oculus provides an opt-in desktop guest. Archon remains experimental.
 
 ## Uniscreen guest
 
-Initialize the display drivers with
-`git submodule update --init vesper/radeon vesper/edid`.
-Only their portable Ny sources enter the guest. Linux hardware checks use a
+Initialize the display and agent packages with
+`git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
+Their portable Ny sources enter the guest. Linux hardware checks use a
 separate host SDK and are optional.
 
 Use the same immutable `runtime/` generation as the freestanding Ny rite
