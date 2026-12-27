@@ -10,7 +10,7 @@ parentheses.
 | **Threshold** | The Anomalous-owned boot loader and its firmware frontends |
 | **boot_omen** | Versioned data handed from Threshold to the kernel |
 | **vessel** | Supervised, restartable user-space service or daemon |
-| **familiar** | A vessel that mediates a device or driver protocol |
+| **familiar** | A driver vessel that mediates a device protocol. Driver repositories use `exec-anomalous-familiar-<project>` and mount at `familiar/<project>`. |
 | **circle** | Isolated protection domain containing memory and authority |
 | **rite** | Discoverable, versioned operation schema |
 | **invocation** | A request to perform a rite, carrying identity and trace context |
@@ -44,9 +44,11 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | Term | Use it for |
 | --- | --- |
 | **Uniscreen** | The one root desktop surface. A host may supply one native window. |
-| **Canvas** | The drawable area of the Uniscreen. Its background can be plain, a particle field, a still image or a muted looping movie. Live content sits above it. |
+| **Canvas** | The drawable area of the Uniscreen. Background sources include a plain fill, a particle field, an image, a muted looping movie or a shader. Live content sits above it. The guest currently implements the fill and interactive field. |
 | **Lambda** | The desktop layer that composes applications, data and system controls. |
-| **Oculus** | The layer that resolves layout, routes input and presents pixels. |
+| **Oculus** | The desktop compositor. It resolves layout, routes input and combines visual layers into an output frame. |
+| **Vesper** | The AMD display familiar (driver), [exec-anomalous-familiar-vesper](https://github.com/exec-software/exec-anomalous-familiar-vesper). Its first target is the Radeon 8060S. The [initial implementation](adr/0231-separate-display-discovery-from-composition.md) identifies adapters only. |
+| **Scanout** | The display engine reading a completed frame for an output. Threshold supplies the initial framebuffer until a display driver takes ownership. |
 | **UNIBAR** | The top bar and its menu. It holds system entries and commands for the current application. |
 | **Elevated tooltip** | A temporary panel above the desk that names a control and can offer a shortcut, current details and a related action. |
 | **Home** | The four loose cards on the UNIBAR. Press once to set the stage aside, then again to return to the surviving cards. |

@@ -29,6 +29,9 @@ use core::mem;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
+#[cfg(feature = "workspace_display_probe")]
+#[path = "display_pci.rs"]
+mod display_pci;
 #[path = "workspace_mailbox.rs"]
 mod workspace_mailbox;
 
@@ -253,6 +256,26 @@ fn run_owned(
     let frame = (privilege.end().ok_or("workspace_privilege_extent")?
         - mem::size_of::<scheduler_frame>() as u64) as *mut scheduler_frame;
     let mut context = scheduler_frame::initial(image_address);
+    #[cfg(feature = "workspace_display_probe")]
+    {
+        // The development service starts with six SysV integer arguments.
+        // This observation neither identifies the owner of the boot surface
+        // nor changes its rights. The service has no PCI or I/O permission.
+        let [id, decode, class, header, board, state] = display_pci::snapshot();
+        context.destination_index = u64::from(id);
+        context.source_index = u64::from(decode);
+        context.data = u64::from(class);
+        context.counter = u64::from(header);
+        context.register_8 = u64::from(board);
+        context.register_9 = u64::from(state);
+        let _ = writeln!(
+            serial_port::com1(),
+            r#"{{"schema":1,"event":"workspace.display_pci","level":"info","state":{state},"vendor":{},"device":{},"class":{},"scanout":"threshold"}}"#,
+            id & 0xffff,
+            id >> 16,
+            class >> 8
+        );
+    }
     context.stack_pointer = stack_top;
     context.flags = user_flags;
     // SAFETY: The bound privilege extent owns this aligned complete frame.
