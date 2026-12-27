@@ -42,7 +42,9 @@ The asterisk denotes a search pattern. A search for
 `exec_anomalous_vessel_` for vessel symbols, then by the vessel name.
 Radeon's Ny module is `vesper.radeon`. Its operations include
 `exec_anomalous_vesper_radeon_probe` and
-`exec_anomalous_vesper_radeon_description`. Preserve names mandated by
+`exec_anomalous_vesper_radeon_description`. In the desktop, search for
+`exec_anomalous_oculus_` and narrow to `exec_anomalous_oculus_unibar_`
+or `exec_anomalous_oculus_shortcut_`. Preserve names mandated by
 an external interface. Coordinate callers and tests when changing a symbol.
 
 ## Package and consume a component
@@ -64,3 +66,5 @@ release nor proof that a package is installed.
 See [ADR 0172](adr/0172-adopt-the-gigarepo-layout-and-the-grimoire-term.md),
 [versioning](adr/0174-adopt-the-rolling-version-scheme.md) and the
 [driver boundary](adr/0231-separate-display-discovery-from-composition.md).
+[ADR 0232](adr/0232-name-packages-and-symbols-by-hierarchy.md) records
+the naming decision and how to check a new integration.
