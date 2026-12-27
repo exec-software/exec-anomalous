@@ -327,6 +327,11 @@ vesper-smoke vesper-probe:
 	@test -x vesper/radeon/scripts/amd-display.sh || { echo "Run git submodule update --init vesper/radeon" >&2; exit 1; }
 	NIL_SDK="$${NIL_SDK:-$(CURDIR)/.runtime/oculus-host}" vesper/radeon/scripts/amd-display.sh $(@:vesper-%=%)
 
+.PHONY: vesper-edid-smoke vesper-edid-probe
+vesper-edid-smoke vesper-edid-probe:
+	@test -x vesper/edid/scripts/edid.sh || { echo "Run git submodule update --init vesper/edid" >&2; exit 1; }
+	NIL_SDK="$${NIL_SDK:-$(CURDIR)/.runtime/oculus-host}" vesper/edid/scripts/edid.sh $(@:vesper-edid-%=%)
+
 owned-workspace-cpu-image:
 	cargo xtask owned-workspace-cpu-image
 

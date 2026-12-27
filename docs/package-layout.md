@@ -15,7 +15,7 @@ identifies one member. Search or sort by a common prefix to list a family.
 
 | Area | Repository prefix | Example or purpose |
 | --- | --- | --- |
-| Vesper | `exec-anomalous-vesper-` | [Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon) lives at `vesper/radeon` |
+| Vesper | `exec-anomalous-vesper-` | [Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon) at `vesper/radeon` and [EDID](https://github.com/exec-software/exec-anomalous-vesper-edid) at `vesper/edid` |
 | Rite | `exec-anomalous-rite-` | Every independently packaged rite uses this prefix |
 | Reliquary | `exec-anomalous-reliquary-` | Antimatter and Fission applications |
 | Grimoire | `exec-anomalous-grimoire-` | Effigy and Matrix codices |
@@ -42,7 +42,8 @@ The asterisk denotes a search pattern. A search for
 `exec_anomalous_vessel_` for vessel symbols, then by the vessel name.
 Radeon's Ny module is `vesper.radeon`. Its operations include
 `exec_anomalous_vesper_radeon_probe` and
-`exec_anomalous_vesper_radeon_description`. In the desktop, search for
+`exec_anomalous_vesper_radeon_description`. The monitor timing decoder
+is `exec_anomalous_vesper_edid_timing` in `vesper.edid`. In the desktop, search for
 `exec_anomalous_oculus_` and narrow to `exec_anomalous_oculus_unibar_`
 or `exec_anomalous_oculus_shortcut_`. Preserve names mandated by
 an external interface. Coordinate callers and tests when changing a symbol.
@@ -55,8 +56,8 @@ an external interface. Coordinate callers and tests when changing a symbol.
 2. Run Djinn inspection, the integrity and secret audit, and the component
    tests. Publish the component revision and verify a clean checkout.
 3. Pin that revision in Anomalous, update the build entry, and exercise the
-   consuming artifact. Existing Radeon checkouts can initialize the pin with
-   `git submodule update --init vesper/radeon`.
+   consuming artifact. Initialize both display drivers with
+   `git submodule update --init vesper/radeon vesper/edid`.
 
 The planned CI pipeline will discover packages by area and collect their
 versions. Planned system updates will use those packages. Today the root

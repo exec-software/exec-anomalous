@@ -7,3 +7,6 @@
 [submodule "vesper/radeon"]
 	path = vesper/radeon
 	url = https://github.com/exec-software/exec-anomalous-vesper-radeon.git
+[submodule "vesper/edid"]
+	path = vesper/edid
+	url = https://github.com/exec-software/exec-anomalous-vesper-edid.git
