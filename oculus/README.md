@@ -36,7 +36,7 @@ Desks, the command palette, Reactor and Settings are on the right.
 | Desktop / Wiring | Switch between live cards and a read-only view of their input sources. Escape leaves Wiring. |
 | Left / Right, Enter | Select a region, then stage its card. |
 | Split icons, Home or H, Collapse | Split across or down. Home sets a stage aside and restores it. Collapse clears it. |
-| Ctrl+K or Ctrl+Shift+P | Search commands, desks and instruments by up to 12 letters or spaces. Use Up, Down and Enter or click a result. |
+| Ctrl+K or Ctrl+Shift+P | Search commands, preferences and bindings. Use Up, Down and Enter or click a result. |
 | Atoma, in the command palette | See the default agent and its connection status. The native guest opens this view offline. |
 | R | Open Reactor and place a built-in instrument in the selected region. Selecting its neighbor swaps them. |
 | A or I | Inspect the current shapes, event count, pointer and last make code. |
@@ -61,9 +61,26 @@ With a pointer, pause over Settings and move into the same row to click
 it. You can cross another icon briefly without losing the tooltip. The
 delay follows guest idle wakes and varies with the machine.
 
-Palette rows show the current binding. Search for `key d` to find what
-uses D, including modified chords. The search follows remaps. For example,
-after moving the drawer to J, type `key j` to find it.
+In Settings, click **Find a setting** or press **/**. Try `screen resolution`
+to find Display or `remap keys` to open Keyboard shortcuts. The palette
+accepts up to 24 letters and spaces. Words can appear in any order across
+titles, groups and keywords. Exact titles come first, followed by prefixes.
+
+| Palette scope | What Enter does |
+| --- | --- |
+| All | Run the selected command on this desk. |
+| Settings | Open a preference page or apply the selected setting. |
+| Keys | Start editing the selected binding, even when its command is unavailable. |
+
+Click a scope or press **/** to cycle through them with the same query.
+**Tab** and **Shift+Tab** move through results. **Left** and **Right** or the
+footer arrows page through longer lists. **Escape** or a click outside
+returns to the Settings page and row where you started.
+
+In **Keyboard shortcuts**, **/** starts in **Keys**. Search for `key d`
+to find bindings using D, including modified chords. Select Drawer,
+press **Enter**, then **J**. The search now finds the drawer under
+`key j`. Escape cancels a pending remap. Binding changes last for this session.
 
 The drawer starts three quarters down the right edge. Press **D**, then
 **Up** and **Enter** to reach **Drawer settings**. Drag anywhere on the
