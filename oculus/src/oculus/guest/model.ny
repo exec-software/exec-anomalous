@@ -18,8 +18,15 @@ pub const desktop_layer: i64 = 33
 pub const wiring_layer: i64 = 34
 pub const desk_list: i64 = 35
 pub const canvas_motion: i64 = 36
+pub const drawer_toggle: i64 = 37
+pub const drawer_settings: i64 = 38
+# Private Settings controls. The four edge IDs follow the placement order.
+pub const drawer_edge_start: i64 = 39
+pub const drawer_position: i64 = 43
+pub const drawer_slide: i64 = 44
+pub const drawer_map: i64 = 45
 pub const bind_start: i64 = 50
-pub const binding_count: i64 = 12
+pub const binding_count: i64 = 13
 
 let* canvas_live: i64 = 0
 
@@ -38,6 +45,8 @@ pub fn exec_anomalous_oculus_command_title(action: i64) -> text
     if action == desktop_layer then return "Desktop" end if
     if action == wiring_layer then return "Wiring" end if
     if action == desk_list then return "Desks" end if
+    if action == drawer_toggle then return "Drawer" end if
+    if action == drawer_settings then return "Drawer settings" end if
     if action == canvas_motion then
         if canvas_live == 1 then return "Pause motion" end if
         return "Enable motion"
@@ -67,15 +76,18 @@ pub fn exec_anomalous_oculus_input_scan_letter(raw: i64) -> i64
     return 0
 end fn
 
-# Twelve five-bit slots hold replacement letters. Modifiers stay with the
-# command, and dispatch, collision checks and painted keycaps share this map.
-let* overrides: i64 = 0
+# Each bank holds twelve five-bit letters, leaving the sign bit clear.
+# Dispatch, collision checks and painted keycaps share these overrides.
+const shortcut_bank_size: i64 = 12
+let* shortcut_bank_first: i64 = 0
+let* shortcut_bank_second: i64 = 0
 
 pub fn exec_anomalous_oculus_shortcut_action(index: i64) -> i64
     # Guest-only bindings follow the nine shared catalogue entries.
     if index == 9 then return history_undo end if
     if index == 10 then return history_redo end if
     if index == 11 then return canvas_motion end if
+    if index == 12 then return drawer_toggle end if
     let mut action: i64 = 1
     let mut seen: i64 = 0
     while action <= action_quit do
@@ -95,12 +107,17 @@ pub fn exec_anomalous_oculus_shortcut_modifiers(action: i64) -> i64
 end fn
 
 pub fn exec_anomalous_oculus_shortcut_key(index: i64) -> i64
-    let custom = (overrides >> (5 * index)) & 31
+    if index < 0 then return 0 end if
+    if index >= binding_count then return 0 end if
+    let mut bank = shortcut_bank_first
+    if index >= shortcut_bank_size then bank = shortcut_bank_second end if
+    let custom = (bank >> (5 * (index % shortcut_bank_size))) & 31
     if custom != 0 then return custom + 96 end if
     let action = exec_anomalous_oculus_shortcut_action(index)
     if action == history_undo then return 122 end if
     if action == history_redo then return 121 end if
     if action == canvas_motion then return 109 end if
+    if action == drawer_toggle then return 100 end if
     return desk_key(action)
 end fn
 
@@ -126,14 +143,19 @@ pub fn exec_anomalous_oculus_shortcut_rebind(index: i64, key: i64) -> i64
     if existing != 0 then
         if existing != action then return 0 end if
     end if
-    let shift = 5 * index
-    let previous = (overrides >> shift) & 31
-    overrides = overrides - (previous << shift) + ((key - 96) << shift)
+    let mut bank = shortcut_bank_first
+    if index >= shortcut_bank_size then bank = shortcut_bank_second end if
+    let shift = 5 * (index % shortcut_bank_size)
+    let previous = (bank >> shift) & 31
+    bank = bank - (previous << shift) + ((key - 96) << shift)
+    if index < shortcut_bank_size then shortcut_bank_first = bank
+    else shortcut_bank_second = bank end if
     return 1
 end fn
 
 pub fn exec_anomalous_oculus_shortcut_reset()
-    overrides = 0
+    shortcut_bank_first = 0
+    shortcut_bank_second = 0
 end fn
 
 # Twelve 5-bit characters keep the substring filter inside one scalar.
@@ -180,8 +202,23 @@ pub fn exec_anomalous_oculus_palette_query_char(index: i64) -> i64
     return code + 64
 end fn
 
+fn exec_anomalous_oculus_palette_key_filter() -> i64
+    # "key d" searches the active letter, including modified bindings.
+    if length != 5 then return 0 end if
+    if exec_anomalous_oculus_palette_query_char(0) != 75 then return 0 end if
+    if exec_anomalous_oculus_palette_query_char(1) != 69 then return 0 end if
+    if exec_anomalous_oculus_palette_query_char(2) != 89 then return 0 end if
+    if exec_anomalous_oculus_palette_query_char(3) != 32 then return 0 end if
+    return exec_anomalous_oculus_palette_query_char(4) + 32
+end fn
+
 pub fn exec_anomalous_oculus_command_matches(action: i64) -> i64
     if length == 0 then return 1 end if
+    let letter = exec_anomalous_oculus_palette_key_filter()
+    if letter != 0 then
+        if exec_anomalous_oculus_shortcut_resolve(letter, exec_anomalous_oculus_shortcut_modifiers(action)) == action then return 1 end if
+        return 0
+    end if
     let name = exec_anomalous_oculus_command_title(action)
     let mask = (1 << (5 * length)) - 1
     let mut word: i64 = 0
@@ -197,6 +234,7 @@ pub fn exec_anomalous_oculus_command_matches(action: i64) -> i64
 end fn
 
 pub fn exec_anomalous_oculus_command_category(action: i64) -> text
+    if action == drawer_settings then return "SETTINGS" end if
     if action <= action_collapse then return "ARRANGEMENT" end if
     if action == history_undo then return "ARRANGEMENT" end if
     if action == history_redo then return "ARRANGEMENT" end if
@@ -243,6 +281,8 @@ pub fn exec_anomalous_oculus_command_detail(action: i64) -> text
     if action == desktop_layer then return "Return to the cards on this desk." end if
     if action == wiring_layer then return "Inspect the inputs behind the live cards." end if
     if action == desk_list then return "Switch between this session's desks." end if
+    if action == drawer_toggle then return "Open your desktop tools." end if
+    if action == drawer_settings then return "Choose an edge, position and slide animation." end if
     if action == reset_bindings then return "Restore all default shortcuts." end if
     if action == workspace_tab then return "Switch to the Workspace desk." end if
     if action == input_tab then return "Switch to the Input desk." end if

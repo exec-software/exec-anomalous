@@ -1,5 +1,6 @@
 module oculus.guest.main
 import oculus.guest.draw
+import oculus.guest.drawer
 import oculus.guest.paint
 import oculus.guest.model
 import oculus.lambda.desk_actions
@@ -41,6 +42,8 @@ let* events: i64 = 0
 let* last_code: i64 = 0
 let* hovered: i64 = 0
 let* pressed: i64 = 0
+let* hovered_origin: i64 = 0
+let* pressed_origin: i64 = 0
 let* holding: i64 = 0
 let* choice: i64 = 0
 let* choices: i64 = 0
@@ -157,9 +160,13 @@ fn exec_anomalous_oculus_desk_switch()
 end fn
 
 fn exec_anomalous_oculus_inlay_open(next: i64)
+    if surface == drawer_toggle then exec_anomalous_oculus_drawer_finish() end if
     surface = next
+    if next == drawer_toggle then exec_anomalous_oculus_drawer_begin() end if
+    if next == drawer_settings then
+        choice = exec_anomalous_oculus_drawer_edge()
+    else choice = 0 end if
     ripple_age = 0
-    choice = 0
     editing = 0
     conflict = 0
     pressed = 0
@@ -189,6 +196,16 @@ fn exec_anomalous_oculus_command_invoke(action: i64)
         conflict = 0
         return
     end if
+    if action >= drawer_edge_start then
+        if surface != drawer_settings then return end if
+        if action > drawer_slide then return end if
+        choice = action - drawer_edge_start
+        if action == drawer_slide then exec_anomalous_oculus_drawer_motion_toggle()
+        else if action < drawer_position then
+            let moved = exec_anomalous_oculus_drawer_move(choice, exec_anomalous_oculus_drawer_anchor())
+        end if
+        return
+    end if
     let previous = surface
     exec_anomalous_oculus_inlay_open(0)
     if action == dismiss then return end if
@@ -208,6 +225,8 @@ fn exec_anomalous_oculus_command_invoke(action: i64)
     else if action == desktop_layer then wiring = 0
     else if action == wiring_layer then wiring = 1
     else if action == desk_list then exec_anomalous_oculus_inlay_open(desk_list)
+    else if action == drawer_toggle then exec_anomalous_oculus_inlay_open(drawer_toggle)
+    else if action == drawer_settings then exec_anomalous_oculus_inlay_open(drawer_settings)
     else if action == action_quit then running = 0
     else if action == action_home then
         if layout != 0 then home = 1 - home end if
@@ -228,6 +247,7 @@ fn exec_anomalous_oculus_command_invoke(action: i64)
         exec_anomalous_oculus_shortcut_reset()
         exec_anomalous_oculus_inlay_open(action_category_shortcuts)
     else if action >= first_atom then
+        if action > second_card then return end if
         if action == first_card then selected = 0
         else if action == second_card then selected = 1
         else
@@ -264,6 +284,28 @@ fn exec_anomalous_oculus_command_invoke(action: i64)
     end if
 end fn
 
+fn exec_anomalous_oculus_drawer_set_position(anchor: i64)
+    let mut next = anchor
+    if next < 0 then next = 0 end if
+    if next > 1000 then next = 1000 end if
+    let moved = exec_anomalous_oculus_drawer_move(exec_anomalous_oculus_drawer_edge(), next)
+    choice = drawer_position - drawer_edge_start
+end fn
+
+fn exec_anomalous_oculus_drawer_adjust(direction: i64, mods: i64)
+    let mut delta: i64 = 250
+    if mods == 1 then delta = 1 end if
+    exec_anomalous_oculus_drawer_set_position(exec_anomalous_oculus_drawer_anchor() + direction * delta)
+end fn
+
+fn exec_anomalous_oculus_drawer_drag()
+    if pressed == drawer_position then exec_anomalous_oculus_drawer_set_position((px - 532) * 4)
+    else if pressed == drawer_map then
+        exec_anomalous_oculus_drawer_place_at(px, py)
+        choice = exec_anomalous_oculus_drawer_edge()
+    end if
+end fn
+
 fn exec_anomalous_oculus_input_keyboard(raw: i64)
     let code = raw & 127
     let key = exec_anomalous_oculus_input_scan_letter(raw)
@@ -287,6 +329,23 @@ fn exec_anomalous_oculus_input_keyboard(raw: i64)
         else if home != 0 then exec_anomalous_oculus_command_invoke(action_home)
         else exec_anomalous_oculus_command_invoke(action_collapse) end if
         return
+    end if
+    if surface == drawer_toggle then
+        if code == 15 then
+            exec_anomalous_oculus_inlay_open(0)
+            exec_anomalous_oculus_desk_switch()
+            return
+        end if
+    end if
+    if surface == drawer_settings then
+        if code == 75 then
+            exec_anomalous_oculus_drawer_adjust(-1, mods)
+            return
+        end if
+        if code == 77 then
+            exec_anomalous_oculus_drawer_adjust(1, mods)
+            return
+        end if
     end if
     if surface != 0 then
         if code == 28 then exec_anomalous_oculus_command_invoke(chosen)
@@ -323,6 +382,9 @@ fn exec_anomalous_oculus_input_hit_region(x: i64, y: i64, w: i64, h: i64, action
     if px >= x + w then return end if
     if py >= y + h then return end if
     hovered = action
+    # Origins distinguish the same command in the drawer and UNIBAR.
+    # The stride also accommodates partially exposed panel coordinates.
+    hovered_origin = y * 4096 + x
 end fn
 
 # Idle wakes are opportunities to advance one step, not a wall clock.
@@ -642,41 +704,67 @@ fn exec_anomalous_oculus_unibar_tool(x: i64, action: i64)
         exec_anomalous_oculus_draw_border(x - 6, 11, 12, 10, c)
         exec_anomalous_oculus_draw_stroke(x - 2, 14, x + 2, 18, c)
         exec_anomalous_oculus_draw_stroke(x + 2, 14, x - 2, 18, c)
-    else if action == action_activity then
-        exec_anomalous_oculus_draw_stroke(x - 6, 16, x - 3, 16, c)
-        exec_anomalous_oculus_draw_stroke(x - 3, 16, x - 1, 10, c)
-        exec_anomalous_oculus_draw_stroke(x - 1, 10, x + 2, 21, c)
-        exec_anomalous_oculus_draw_stroke(x + 2, 21, x + 4, 15, c)
-        exec_anomalous_oculus_draw_stroke(x + 4, 15, x + 6, 15, c)
+    else exec_anomalous_oculus_system_glyph(x, 16, action, c)
+    end if
+end fn
+
+# Keep each system action recognizable across the bar and the drawer.
+fn exec_anomalous_oculus_system_glyph(x: i64, y: i64, action: i64, c: i64)
+    if action == action_activity then
+        exec_anomalous_oculus_draw_stroke(x - 6, y, x - 3, y, c)
+        exec_anomalous_oculus_draw_stroke(x - 3, y, x - 1, y - 6, c)
+        exec_anomalous_oculus_draw_stroke(x - 1, y - 6, x + 2, y + 5, c)
+        exec_anomalous_oculus_draw_stroke(x + 2, y + 5, x + 4, y - 1, c)
+        exec_anomalous_oculus_draw_stroke(x + 4, y - 1, x + 6, y - 1, c)
     else if action == desk_list then
-        exec_anomalous_oculus_draw_border(x - 6, 11, 5, 5, c)
-        exec_anomalous_oculus_draw_border(x + 1, 11, 5, 5, c)
-        exec_anomalous_oculus_draw_border(x - 6, 17, 5, 5, c)
-        exec_anomalous_oculus_draw_box(x + 1, 17, 5, 5, c)
+        exec_anomalous_oculus_draw_border(x - 6, y - 5, 5, 5, c)
+        exec_anomalous_oculus_draw_border(x + 1, y - 5, 5, 5, c)
+        exec_anomalous_oculus_draw_border(x - 6, y + 1, 5, 5, c)
+        exec_anomalous_oculus_draw_box(x + 1, y + 1, 5, 5, c)
     else if action == action_commands then
-        exec_anomalous_oculus_draw_stroke(x - 5, 13, x - 2, 16, c)
-        exec_anomalous_oculus_draw_stroke(x - 2, 16, x - 5, 19, c)
-        exec_anomalous_oculus_draw_box(x, 19, 5, 1, c)
+        exec_anomalous_oculus_draw_stroke(x - 5, y - 3, x - 2, y, c)
+        exec_anomalous_oculus_draw_stroke(x - 2, y, x - 5, y + 3, c)
+        exec_anomalous_oculus_draw_box(x, y + 3, 5, 1, c)
     else if action == action_reactor then
-        exec_anomalous_oculus_draw_stroke(x - 6, 18, x - 3, 14, c)
-        exec_anomalous_oculus_draw_stroke(x - 3, 14, x + 3, 12, c)
-        exec_anomalous_oculus_draw_stroke(x + 3, 12, x + 5, 13, c)
-        exec_anomalous_oculus_draw_stroke(x + 5, 13, x + 5, 15, c)
-        exec_anomalous_oculus_draw_stroke(x + 5, 15, x + 2, 18, c)
-        exec_anomalous_oculus_draw_stroke(x + 2, 18, x - 4, 20, c)
-        exec_anomalous_oculus_draw_stroke(x - 4, 20, x - 6, 18, c)
-        exec_anomalous_oculus_draw_box(x - 1, 15, 2, 2, c)
+        exec_anomalous_oculus_draw_stroke(x - 6, y + 2, x - 3, y - 2, c)
+        exec_anomalous_oculus_draw_stroke(x - 3, y - 2, x + 3, y - 4, c)
+        exec_anomalous_oculus_draw_stroke(x + 3, y - 4, x + 5, y - 3, c)
+        exec_anomalous_oculus_draw_stroke(x + 5, y - 3, x + 5, y - 1, c)
+        exec_anomalous_oculus_draw_stroke(x + 5, y - 1, x + 2, y + 2, c)
+        exec_anomalous_oculus_draw_stroke(x + 2, y + 2, x - 4, y + 4, c)
+        exec_anomalous_oculus_draw_stroke(x - 4, y + 4, x - 6, y + 2, c)
+        exec_anomalous_oculus_draw_box(x - 1, y - 1, 2, 2, c)
     else if action == action_settings then
-        exec_anomalous_oculus_draw_rounded(x - 3, 13, 6, 6, 3, c)
-        exec_anomalous_oculus_draw_rounded(x - 2, 14, 4, 4, 2, exec_anomalous_oculus_theme_field())
-        exec_anomalous_oculus_draw_box(x - 1, 10, 2, 1, c)
-        exec_anomalous_oculus_draw_box(x - 1, 21, 2, 1, c)
-        exec_anomalous_oculus_draw_box(x - 6, 15, 1, 2, c)
-        exec_anomalous_oculus_draw_box(x + 5, 15, 1, 2, c)
-        exec_anomalous_oculus_draw_stroke(x - 4, 12, x - 3, 11, c)
-        exec_anomalous_oculus_draw_stroke(x + 4, 12, x + 3, 11, c)
-        exec_anomalous_oculus_draw_stroke(x - 4, 19, x - 3, 20, c)
-        exec_anomalous_oculus_draw_stroke(x + 4, 19, x + 3, 20, c)
+        exec_anomalous_oculus_draw_rounded(x - 3, y - 3, 6, 6, 3, c)
+        exec_anomalous_oculus_draw_rounded(x - 2, y - 2, 4, 4, 2, exec_anomalous_oculus_theme_field())
+        exec_anomalous_oculus_draw_box(x - 1, y - 6, 2, 1, c)
+        exec_anomalous_oculus_draw_box(x - 1, y + 5, 2, 1, c)
+        exec_anomalous_oculus_draw_box(x - 6, y - 1, 1, 2, c)
+        exec_anomalous_oculus_draw_box(x + 5, y - 1, 1, 2, c)
+        exec_anomalous_oculus_draw_stroke(x - 4, y - 4, x - 3, y - 5, c)
+        exec_anomalous_oculus_draw_stroke(x + 4, y - 4, x + 3, y - 5, c)
+        exec_anomalous_oculus_draw_stroke(x - 4, y + 3, x - 3, y + 4, c)
+        exec_anomalous_oculus_draw_stroke(x + 4, y + 3, x + 3, y + 4, c)
+    else if action == drawer_toggle then
+        exec_anomalous_oculus_draw_border(x - 6, y - 5, 12, 10, c)
+        exec_anomalous_oculus_draw_box(x - 5, y, 3, 1, c)
+        exec_anomalous_oculus_draw_box(x + 2, y, 3, 1, c)
+        exec_anomalous_oculus_draw_stroke(x - 2, y, x - 1, y + 2, c)
+        exec_anomalous_oculus_draw_stroke(x + 2, y, x + 1, y + 2, c)
+        exec_anomalous_oculus_draw_box(x - 1, y + 2, 3, 1, c)
+    else if action == action_theme then
+        exec_anomalous_oculus_draw_rounded(x - 6, y - 6, 12, 12, 6, c)
+        exec_anomalous_oculus_draw_rounded(x - 5, y - 5, 10, 10, 5, exec_anomalous_oculus_theme_field())
+        exec_anomalous_oculus_draw_box(x, y - 5, 2, 10, c)
+        exec_anomalous_oculus_draw_box(x + 2, y - 4, 2, 8, c)
+        exec_anomalous_oculus_draw_box(x + 4, y - 2, 1, 4, c)
+    else if action == action_canvas then
+        exec_anomalous_oculus_draw_border(x - 7, y - 5, 14, 11, c)
+        exec_anomalous_oculus_draw_stroke(x - 6, y + 4, x - 2, y, c)
+        exec_anomalous_oculus_draw_stroke(x - 2, y, x, y + 2, c)
+        exec_anomalous_oculus_draw_stroke(x, y + 2, x + 3, y - 1, c)
+        exec_anomalous_oculus_draw_stroke(x + 3, y - 1, x + 6, y + 2, c)
+        exec_anomalous_oculus_draw_box(x - 4, y - 3, 2, 2, c)
     end if
 end fn
 
@@ -726,26 +814,29 @@ fn exec_anomalous_oculus_unibar_paint()
             left + 46, 11, 13, tone, exec_anomalous_oculus_command_title(workspace_tab + i))
         i = i + 1
     end while
-    exec_anomalous_oculus_input_hit_region(770, 4, 59, 24, desktop_layer)
-    exec_anomalous_oculus_input_hit_region(830, 4, 52, 24, wiring_layer)
+    let offset = 26 * exec_anomalous_oculus_drawer_folded()
+    exec_anomalous_oculus_input_hit_region(770 - offset, 4, 59, 24, desktop_layer)
+    exec_anomalous_oculus_input_hit_region(830 - offset, 4, 52, 24, wiring_layer)
     let mut desktop = exec_anomalous_oculus_theme_dim()
     let mut routes = exec_anomalous_oculus_theme_dim()
     if wiring == 0 then
         desktop = exec_anomalous_oculus_theme_accent()
         exec_anomalous_oculus_draw_border(
-            770, 7, 59, 19, exec_anomalous_oculus_theme_tint(exec_anomalous_oculus_theme_accent(), 50))
+            770 - offset, 7, 59, 19, exec_anomalous_oculus_theme_tint(exec_anomalous_oculus_theme_accent(), 50))
     else
         routes = exec_anomalous_oculus_theme_accent()
         exec_anomalous_oculus_draw_border(
-            830, 7, 52, 19, exec_anomalous_oculus_theme_tint(exec_anomalous_oculus_theme_accent(), 50))
+            830 - offset, 7, 52, 19, exec_anomalous_oculus_theme_tint(exec_anomalous_oculus_theme_accent(), 50))
     end if
-    exec_anomalous_oculus_text_tracked(776, 13, 10, desktop, "DESKTOP", 32)
-    exec_anomalous_oculus_text_tracked(836, 13, 10, routes, "WIRING", 32)
+    exec_anomalous_oculus_text_tracked(776 - offset, 13, 10, desktop, "DESKTOP", 32)
+    exec_anomalous_oculus_text_tracked(836 - offset, 13, 10, routes, "WIRING", 32)
+    if offset != 0 then exec_anomalous_oculus_unibar_tool(drawer_slot, drawer_toggle) end if
     exec_anomalous_oculus_unibar_tool(900, action_activity)
     exec_anomalous_oculus_unibar_tool(926, desk_list)
     exec_anomalous_oculus_unibar_tool(952, action_commands)
     exec_anomalous_oculus_unibar_tool(978, action_reactor)
     exec_anomalous_oculus_unibar_tool(1004, action_settings)
+    if surface == drawer_toggle then return end if
     if py >= 33 then return end if
     if hovered <= 0 then return end if
     if hovered == dismiss then return end if
@@ -759,6 +850,197 @@ fn exec_anomalous_oculus_unibar_paint()
         left + 12, 53, 12, exec_anomalous_oculus_theme_ink(), exec_anomalous_oculus_command_title(hovered))
     exec_anomalous_oculus_shortcut_keycap(hovered, left + 175, 53)
 end fn
+
+# Expose exactly one trigger. A folded drawer gets the UNIBAR tool instead.
+fn exec_anomalous_oculus_drawer_handle()
+    if exec_anomalous_oculus_drawer_folded() == 1 then return end if
+    let x = exec_anomalous_oculus_drawer_handle_x()
+    let y = exec_anomalous_oculus_drawer_handle_y()
+    exec_anomalous_oculus_draw_layer(0, 33, 1024, 735, 255)
+    exec_anomalous_oculus_input_hit_region(x - 14, y - 14, 28, 28, drawer_toggle)
+    let mut tone = exec_anomalous_oculus_theme_dim()
+    if hovered == drawer_toggle then tone = exec_anomalous_oculus_theme_accent() end if
+    if exec_anomalous_oculus_drawer_edge() == drawer_bottom then
+        exec_anomalous_oculus_draw_rounded(x - 14, 760, 28, 4, 2, tone)
+    else
+        let mut left: i64 = 4
+        if exec_anomalous_oculus_drawer_edge() == drawer_right then left = 1016 end if
+        exec_anomalous_oculus_draw_rounded(left, y - 14, 4, 28, 2, tone)
+    end if
+    if hovered != drawer_toggle then return end if
+    let mut hint_x = x - 60
+    if hint_x < 24 then hint_x = 24 end if
+    if hint_x > 880 then hint_x = 880 end if
+    let mut hint_y = y - 17
+    if hint_y > 704 then hint_y = 704 end if
+    exec_anomalous_oculus_draw_box(hint_x, hint_y, 120, 34, exec_anomalous_oculus_theme_field())
+    exec_anomalous_oculus_draw_border(hint_x, hint_y, 120, 34, exec_anomalous_oculus_theme_rule())
+    exec_anomalous_oculus_text_label(hint_x + 12, hint_y + 12, 12, exec_anomalous_oculus_theme_ink(), "Drawer")
+    exec_anomalous_oculus_shortcut_keycap(drawer_toggle, hint_x + 108, hint_y + 13)
+end fn
+
+fn exec_anomalous_oculus_drawer_item(x: i64, y: i64, action: i64)
+    let index = choices
+    choices = choices + 1
+    if index == choice then chosen = action end if
+    exec_anomalous_oculus_input_hit_region(x, y, 264, 35, action)
+    let mut tone = exec_anomalous_oculus_theme_dim()
+    if hovered == action then
+        exec_anomalous_oculus_draw_box(x, y, 264, 35, exec_anomalous_oculus_theme_tint(exec_anomalous_oculus_theme_line_tone(), 10))
+        tone = exec_anomalous_oculus_theme_ink()
+    end if
+    if index == choice then
+        exec_anomalous_oculus_draw_box(x, y, 264, 35, exec_anomalous_oculus_theme_tint(exec_anomalous_oculus_theme_line_tone(), 16))
+        exec_anomalous_oculus_draw_box(x, y, 2, 35, exec_anomalous_oculus_theme_accent())
+        tone = exec_anomalous_oculus_theme_accent()
+    end if
+    let mut icon = action
+    if action == drawer_settings then icon = action_settings end if
+    exec_anomalous_oculus_system_glyph(x + 20, y + 17, icon, tone)
+    exec_anomalous_oculus_text_label(x + 41, y + 12, 13, exec_anomalous_oculus_theme_ink(), exec_anomalous_oculus_command_title(action))
+    exec_anomalous_oculus_shortcut_keycap(action, x + 250, y + 13)
+end fn
+
+fn exec_anomalous_oculus_drawer_paint()
+    let x = exec_anomalous_oculus_drawer_x()
+    let y = exec_anomalous_oculus_drawer_y()
+    let dim = exec_anomalous_oculus_theme_dim()
+    exec_anomalous_oculus_draw_layer(0, 33, 1024, 735, 62)
+    exec_anomalous_oculus_draw_box(x - 4, y - 2, drawer_width + 8, drawer_height + 8, 0)
+    exec_anomalous_oculus_draw_layer(x, y, drawer_width, drawer_height, 249)
+    exec_anomalous_oculus_draw_box(x, y, drawer_width, drawer_height, exec_anomalous_oculus_theme_field())
+    exec_anomalous_oculus_draw_border(x, y, drawer_width, drawer_height, exec_anomalous_oculus_theme_rule())
+    exec_anomalous_oculus_draw_corners(x, y, drawer_width, drawer_height, exec_anomalous_oculus_theme_accent())
+    exec_anomalous_oculus_input_hit_region(x, y, drawer_width, drawer_height, 0)
+    exec_anomalous_oculus_text_tracked(x + 24, y + 20, 11, exec_anomalous_oculus_theme_ink(), "DRAWER", 108)
+    exec_anomalous_oculus_text_label(x + 100, y + 20, 11, dim, exec_anomalous_oculus_command_title(workspace_tab + desk))
+    exec_anomalous_oculus_input_hit_region(x + 245, y + 9, 28, 28, dismiss)
+    exec_anomalous_oculus_draw_stroke(x + 255, y + 19, x + 263, y + 27, dim)
+    exec_anomalous_oculus_draw_stroke(x + 263, y + 19, x + 255, y + 27, dim)
+    exec_anomalous_oculus_drawer_item(x + 12, y + 47, action_reactor)
+    exec_anomalous_oculus_drawer_item(x + 12, y + 84, desk_list)
+    exec_anomalous_oculus_drawer_item(x + 12, y + 121, action_canvas)
+    exec_anomalous_oculus_drawer_item(x + 12, y + 158, action_theme)
+    exec_anomalous_oculus_draw_box(x + 24, y + 200, 240, 1, exec_anomalous_oculus_theme_rule())
+    exec_anomalous_oculus_drawer_item(x + 12, y + 207, drawer_settings)
+end fn
+
+fn exec_anomalous_oculus_drawer_edge_option(edge: i64, name: text)
+    let x = 224 + 146 * edge
+    let action = drawer_edge_start + edge
+    exec_anomalous_oculus_input_hit_region(x, 174, 138, 48, action)
+    let mut fill = exec_anomalous_oculus_theme_tint(exec_anomalous_oculus_theme_line_tone(), 6)
+    if hovered == action then fill = exec_anomalous_oculus_theme_tint(exec_anomalous_oculus_theme_line_tone(), 13) end if
+    let mut tone = exec_anomalous_oculus_theme_dim()
+    if exec_anomalous_oculus_drawer_edge() == edge then
+        tone = exec_anomalous_oculus_theme_accent()
+        fill = exec_anomalous_oculus_theme_tint(tone, 10)
+    end if
+    exec_anomalous_oculus_draw_box(x, 174, 138, 48, fill)
+    if choice == edge then exec_anomalous_oculus_draw_border(x, 174, 138, 48, tone) end if
+    exec_anomalous_oculus_draw_border(x + 18, 190, 23, 16, tone)
+    if edge == drawer_left then exec_anomalous_oculus_draw_box(x + 18, 190, 5, 16, tone)
+    else if edge == drawer_right then exec_anomalous_oculus_draw_box(x + 36, 190, 5, 16, tone)
+    else if edge == drawer_top then exec_anomalous_oculus_draw_box(x + 18, 190, 23, 5, tone)
+    else exec_anomalous_oculus_draw_box(x + 18, 201, 23, 5, tone) end if
+    exec_anomalous_oculus_text_label(x + 55, 193, 13, exec_anomalous_oculus_theme_ink(), name)
+end fn
+
+# A quarter-scale projection of the actual menu and trigger positions.
+fn exec_anomalous_oculus_drawer_preview(x: i64, y: i64)
+    let dim = exec_anomalous_oculus_theme_dim()
+    let accent = exec_anomalous_oculus_theme_accent()
+    let rule = exec_anomalous_oculus_theme_rule()
+    let field = exec_anomalous_oculus_theme_field()
+    exec_anomalous_oculus_draw_box(x, y, 256, 192, exec_anomalous_oculus_theme_tint(exec_anomalous_oculus_theme_line_tone(), 7))
+    exec_anomalous_oculus_draw_box(x, y, 256, 9, rule)
+    exec_anomalous_oculus_draw_border(x, y, 256, 192, dim)
+    exec_anomalous_oculus_draw_box(x + 106, y + 7, 22, 2, accent)
+    exec_anomalous_oculus_draw_box(x + 8, y + 4, 17, 1, dim)
+    let mut i: i64 = 0
+    while i < 2 do
+        let left = x + 16 + i * 117
+        exec_anomalous_oculus_draw_box(left, y + 49, 107, 99, field)
+        exec_anomalous_oculus_draw_corners(left, y + 49, 107, 99, rule)
+        exec_anomalous_oculus_draw_box(left + 8, y + 56, 23, 2, rule)
+        i = i + 1
+    end while
+    let a = x + exec_anomalous_oculus_drawer_x() / 4
+    let b = y + exec_anomalous_oculus_drawer_y() / 4
+    exec_anomalous_oculus_draw_box(a, b, drawer_width / 4, drawer_height / 4, exec_anomalous_oculus_theme_tint(accent, 18))
+    exec_anomalous_oculus_draw_border(a, b, drawer_width / 4, drawer_height / 4, accent)
+    i = 0
+    while i < 5 do
+        exec_anomalous_oculus_draw_box(a + 7, b + 12 + i * 10, 3, 3, accent)
+        exec_anomalous_oculus_draw_box(a + 15, b + 13 + i * 10, 39 - (i % 3) * 7, 1, dim)
+        i = i + 1
+    end while
+    exec_anomalous_oculus_draw_rounded(x + exec_anomalous_oculus_drawer_handle_x() / 4 - 3, y + exec_anomalous_oculus_drawer_handle_y() / 4 - 3, 7, 7, 3, accent)
+end fn
+
+fn exec_anomalous_oculus_drawer_settings_paint()
+    let dim = exec_anomalous_oculus_theme_dim()
+    let ink = exec_anomalous_oculus_theme_ink()
+    let rule = exec_anomalous_oculus_theme_rule()
+    let accent = exec_anomalous_oculus_theme_accent()
+    choices = 7
+    chosen = drawer_edge_start + choice
+    if choice == 6 then chosen = drawer_toggle end if
+    exec_anomalous_oculus_text_tracked(224, 145, 10, dim, "SCREEN EDGE", 105)
+    exec_anomalous_oculus_drawer_edge_option(drawer_left, "Left")
+    exec_anomalous_oculus_drawer_edge_option(drawer_right, "Right")
+    exec_anomalous_oculus_drawer_edge_option(drawer_top, "Top")
+    exec_anomalous_oculus_drawer_edge_option(drawer_bottom, "Bottom")
+    exec_anomalous_oculus_input_hit_region(drawer_map_x, drawer_map_y, drawer_map_width, drawer_map_height, drawer_map)
+    exec_anomalous_oculus_drawer_preview(drawer_map_x, drawer_map_y)
+    let anchor = exec_anomalous_oculus_drawer_anchor()
+    exec_anomalous_oculus_text_tracked(532, 277, 10, dim, "POSITION", 100)
+    exec_anomalous_oculus_text_number(719, 274, 14, ink, anchor / 10)
+    let mut point: i64 = 728
+    if anchor >= 100 then point = point + 8 end if
+    if anchor == 1000 then point = point + 8 end if
+    exec_anomalous_oculus_text_letter(point, 274, 14, ink, 46)
+    exec_anomalous_oculus_text_letter(point + 4, 274, 14, ink, 48 + anchor % 10)
+    exec_anomalous_oculus_text_letter(point + 15, 274, 14, ink, 37)
+    exec_anomalous_oculus_input_hit_region(520, 298, 274, 36, drawer_position)
+    let knob = 532 + anchor / 4
+    exec_anomalous_oculus_draw_box(532, 315, 251, 2, rule)
+    if knob > 532 then exec_anomalous_oculus_draw_box(532, 315, knob - 532, 2, accent) end if
+    let mut mark: i64 = 0
+    while mark <= 4 do
+        exec_anomalous_oculus_draw_box(532 + 250 * mark / 4, 312, 1, 8, dim)
+        mark = mark + 1
+    end while
+    if choice == 4 then exec_anomalous_oculus_draw_rounded(knob - 10, 306, 20, 20, 10, ink) end if
+    exec_anomalous_oculus_draw_rounded(knob - 7, 309, 14, 14, 7, accent)
+    if exec_anomalous_oculus_drawer_edge() < drawer_top then
+        exec_anomalous_oculus_text_label(532, 341, 11, dim, "Top")
+        exec_anomalous_oculus_text_label(744, 341, 11, dim, "Bottom")
+    else
+        exec_anomalous_oculus_text_label(532, 341, 11, dim, "Left")
+        exec_anomalous_oculus_text_label(754, 341, 11, dim, "Right")
+    end if
+    exec_anomalous_oculus_input_hit_region(520, 388, 274, 52, drawer_slide)
+    if choice == 5 then exec_anomalous_oculus_draw_border(520, 388, 274, 52, dim) end if
+    exec_anomalous_oculus_text_label(532, 409, 13, ink, "Slide animation")
+    let mut toggle = rule
+    if exec_anomalous_oculus_drawer_motion() == 1 then toggle = accent end if
+    exec_anomalous_oculus_draw_rounded(744, 404, 38, 20, 10, toggle)
+    exec_anomalous_oculus_draw_rounded(747 + 18 * exec_anomalous_oculus_drawer_motion(), 407, 14, 14, 7, exec_anomalous_oculus_theme_field())
+    let mut state = "Opens from the right"
+    if exec_anomalous_oculus_drawer_folded() == 1 then state = "Opens in the UNIBAR"
+    else if exec_anomalous_oculus_drawer_edge() == drawer_bottom then state = "Opens from the bottom"
+    else if exec_anomalous_oculus_drawer_edge() == drawer_left then state = "Opens from the left" end if
+    exec_anomalous_oculus_text_centred(352, 478, 12, ink, state)
+    exec_anomalous_oculus_input_hit_region(224, 536, 576, 50, drawer_toggle)
+    exec_anomalous_oculus_draw_box(224, 536, 576, 50, exec_anomalous_oculus_theme_tint(exec_anomalous_oculus_theme_line_tone(), 10))
+    if choice == 6 then exec_anomalous_oculus_draw_box(224, 536, 2, 50, accent) end if
+    exec_anomalous_oculus_system_glyph(247, 561, drawer_toggle, accent)
+    exec_anomalous_oculus_text_label(270, 556, 13, ink, "Open drawer")
+    exec_anomalous_oculus_shortcut_keycap(drawer_toggle, 782, 557)
+    exec_anomalous_oculus_text_label(224, 609, 11, dim, "Drag on the preview to place the drawer. Upper positions fold into the UNIBAR.")
+end fn
+
 
 # A row is both a keyboard choice and a pointer target. The filter counts
 # every match, but replay needs only the nine rows on the current page.
@@ -788,6 +1070,7 @@ fn exec_anomalous_oculus_inlay_row(action: i64)
             269, y + 10, 12, exec_anomalous_oculus_theme_ink(),
             exec_anomalous_oculus_command_title(action))
         let group = exec_anomalous_oculus_command_category(action)
+        exec_anomalous_oculus_shortcut_keycap(action, 652, y + 12)
         exec_anomalous_oculus_text_tracked(
             755 - exec_anomalous_oculus_text_measure(group, 9, 81), y + 13, 9,
             exec_anomalous_oculus_theme_dim(), group, 81)
@@ -802,7 +1085,7 @@ fn exec_anomalous_oculus_inlay_row(action: i64)
     let mut tall: i64 = 55
     let mut target = action
     if surface == action_category_shortcuts then
-        y = 173 + index * 35
+        y = 173 + index * 33
         tall = 33
         if action >= bind_start then target = exec_anomalous_oculus_shortcut_action(action - bind_start) end if
     end if
@@ -869,7 +1152,7 @@ fn exec_anomalous_oculus_palette_paint()
         exec_anomalous_oculus_draw_box(270 + pen / 64, 140, 1, 16, exec_anomalous_oculus_theme_accent())
     end if
     let mut action: i64 = 1
-    while action <= canvas_motion do
+    while action <= drawer_settings do
         let mut available: i64 = 1
         if action == action_commands then available = 0 end if
         if action == dismiss then available = 0 end if
@@ -897,9 +1180,11 @@ fn exec_anomalous_oculus_palette_paint()
     exec_anomalous_oculus_draw_box(
         253, 557, 518, 1, exec_anomalous_oculus_theme_tint(exec_anomalous_oculus_theme_line_tone(), 23))
     exec_anomalous_oculus_text_tracked(
-        269, 568, 10, exec_anomalous_oculus_theme_dim(), "ENTER TO RUN     ESC TO CLOSE", 55)
+        269, 568, 10, exec_anomalous_oculus_theme_dim(), "ENTER TO RUN     ESC TO CLOSE     SHORTCUT SEARCH   'KEY D'", 44)
     exec_anomalous_oculus_text_number(717, 568, 10, exec_anomalous_oculus_theme_dim(), choices)
-    exec_anomalous_oculus_text_label(732, 568, 10, exec_anomalous_oculus_theme_dim(), "results")
+    let mut noun = "results"
+    if choices == 1 then noun = "result" end if
+    exec_anomalous_oculus_text_label(732, 568, 10, exec_anomalous_oculus_theme_dim(), noun)
 end fn
 
 fn exec_anomalous_oculus_inlay_inspect()
@@ -975,6 +1260,7 @@ end fn
 
 fn exec_anomalous_oculus_inlay_heading() -> text
     if surface == action_settings then return "SETTINGS" end if
+    if surface == drawer_settings then return "DRAWER" end if
     if surface == action_category_shortcuts then return "KEYBOARD SHORTCUTS" end if
     if surface == action_category_display then return "DISPLAY" end if
     if surface == action_reactor then return "REACTOR" end if
@@ -987,8 +1273,13 @@ end fn
 
 fn exec_anomalous_oculus_inlay_paint()
     hovered = dismiss
+    hovered_origin = -1
     choices = 0
     chosen = 0
+    if surface == drawer_toggle then
+        exec_anomalous_oculus_drawer_paint()
+        return
+    end if
     if surface == action_commands then
         exec_anomalous_oculus_draw_layer(0, 33, 1024, 735, 115)
         exec_anomalous_oculus_draw_box(0, 33, 1024, 735, exec_anomalous_oculus_theme_edge())
@@ -1014,11 +1305,13 @@ fn exec_anomalous_oculus_inlay_paint()
         exec_anomalous_oculus_inlay_row(action_category_appearance)
         exec_anomalous_oculus_inlay_row(action_category_shortcuts)
         exec_anomalous_oculus_inlay_row(action_category_display)
-        exec_anomalous_oculus_text_tracked(224, 411, 10, exec_anomalous_oculus_theme_dim(), "CURRENT SESSION", 105)
-        exec_anomalous_oculus_text_label(224, 442, 13, exec_anomalous_oculus_theme_ink(), "1024 x 768")
+        exec_anomalous_oculus_inlay_row(drawer_settings)
+        exec_anomalous_oculus_text_tracked(224, 471, 10, exec_anomalous_oculus_theme_dim(), "CURRENT SESSION", 105)
+        exec_anomalous_oculus_text_label(224, 502, 13, exec_anomalous_oculus_theme_ink(), "1024 x 768")
         if exec_anomalous_oculus_theme_light(
-            ) == 0 then exec_anomalous_oculus_text_label(224, 467, 11, exec_anomalous_oculus_theme_dim(), "Dark theme")
-        else exec_anomalous_oculus_text_label(224, 467, 11, exec_anomalous_oculus_theme_dim(), "Light theme") end if
+            ) == 0 then exec_anomalous_oculus_text_label(224, 527, 11, exec_anomalous_oculus_theme_dim(), "Dark theme")
+        else exec_anomalous_oculus_text_label(224, 527, 11, exec_anomalous_oculus_theme_dim(), "Light theme") end if
+    else if surface == drawer_settings then exec_anomalous_oculus_drawer_settings_paint()
     else if surface == action_category_shortcuts then
         exec_anomalous_oculus_text_tracked(224, 145, 10, exec_anomalous_oculus_theme_dim(), "COMMAND", 105)
         exec_anomalous_oculus_text_tracked(748, 145, 10, exec_anomalous_oculus_theme_dim(), "BINDING", 77)
@@ -1064,7 +1357,10 @@ fn exec_anomalous_oculus_inlay_paint()
             224, 489, 11, exec_anomalous_oculus_theme_dim(), "Applies to both desks for this session.")
     end if
     exec_anomalous_oculus_draw_box(224, 645, 576, 1, exec_anomalous_oculus_theme_rule())
-    if conflict == 1 then exec_anomalous_oculus_text_label(
+    if surface == drawer_settings then exec_anomalous_oculus_text_label(
+        224, 667, 12, exec_anomalous_oculus_theme_dim(),
+        "Up / Down    Enter to select     Left / Right to position     Shift for fine steps")
+    else if conflict == 1 then exec_anomalous_oculus_text_label(
         224, 667, 12, exec_anomalous_oculus_theme_accent(),
         "Already bound. Try another letter or press Esc to cancel.")
     else if editing != 0 then exec_anomalous_oculus_text_label(
@@ -1112,6 +1408,7 @@ fn exec_anomalous_oculus_surface_frame()
     hovered = 0
     exec_anomalous_oculus_canvas_paint()
     exec_anomalous_oculus_desk_paint()
+    if surface == 0 then exec_anomalous_oculus_drawer_handle() end if
     if surface != 0 then exec_anomalous_oculus_inlay_paint() end if
     exec_anomalous_oculus_unibar_paint()
     exec_anomalous_oculus_canvas_falloff()
@@ -1125,6 +1422,7 @@ fn exec_anomalous_oculus_input_pointer_event(raw: i64)
     let previous = py * 1024 + px
     px = pos % 1024
     py = pos / 1024
+    exec_anomalous_oculus_drawer_drag()
     if next == holding then return end if
     # A button may arrive with motion. Recompute the painted target before
     # capture or release, even when both edges come in a single input burst.
@@ -1143,6 +1441,8 @@ fn exec_anomalous_oculus_input_pointer_event(raw: i64)
     holding = next
     if holding == 1 then
         pressed = hovered
+        pressed_origin = hovered_origin
+        exec_anomalous_oculus_drawer_drag()
         anchor_x = px
         anchor_y = py
     else
@@ -1158,7 +1458,14 @@ fn exec_anomalous_oculus_input_pointer_event(raw: i64)
             end if
         end if
         pressed = 0
-        if target == hovered then exec_anomalous_oculus_command_invoke(target) end if
+        if target != hovered then return end if
+        # Loose cards follow the pointer. Every stationary control needs
+        # the same painted region on both edges, even with a shared ID.
+        if pressed_origin != hovered_origin then
+            if target < first_card then return end if
+            if target > second_card then return end if
+        end if
+        exec_anomalous_oculus_command_invoke(target)
     end if
 end fn
 
@@ -1177,10 +1484,17 @@ fn main() -> i64
         exec_anomalous_vessel_workspace_display_word(5))
     while running == 1 do
         exec_anomalous_oculus_surface_frame()
-        let event = exec_anomalous_vessel_workspace_input(exec_anomalous_oculus_canvas_wakes())
+        let mut wakes = exec_anomalous_oculus_canvas_wakes()
+        if surface == drawer_toggle then
+            if holding == 0 then wakes = exec_anomalous_oculus_drawer_pending() end if
+        end if
+        let event = exec_anomalous_vessel_workspace_input(wakes)
         if event == -2 then
-            canvas_phase = (canvas_phase + 1) % 512
-            if ripple_age > 0 then ripple_age = (ripple_age + 1) % 20 end if
+            if surface == drawer_toggle then exec_anomalous_oculus_drawer_advance()
+            else
+                canvas_phase = (canvas_phase + 1) % 512
+                if ripple_age > 0 then ripple_age = (ripple_age + 1) % 20 end if
+            end if
         else
             events = events + 1
             if event < 0 then

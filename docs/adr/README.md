@@ -195,3 +195,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0233 — Render Lambda in bounded rows](0233-render-lambda-in-bounded-rows.md) — Accepted for Uniscreen. Ny composes the desktop and the existing row adapter renders proportional outlines, gradients and filtered backdrops.
 - [0234 — Observe the preferred display timing](0234-observe-the-preferred-display-timing.md) — Accepted for Uniscreen. Vesper EDID decodes a limited firmware observation independently of scanout.
 - [0235 — Advance the canvas on idle wakes](0235-advance-the-canvas-on-idle-wakes.md) — Accepted for Uniscreen. Motion is optional and yields to input.
+- [0236 — Project one drawer into the guest](0236-project-one-drawer-into-the-guest.md) — Accepted. Edge and UNIBAR placements share one menu, command and shortcut.
