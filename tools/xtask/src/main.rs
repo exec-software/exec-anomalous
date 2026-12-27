@@ -7474,6 +7474,7 @@ fn inspect_normal_feature_exclusion(
     mixed_workspace::verify_absent(&symbol_listing, &bytes)?;
     native_editor_workspace::verify_absent(&symbol_listing, &bytes)?;
     ny_object_artifact::verify_absent(&symbol_listing, &bytes)?;
+    ny_vessel_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_runtime_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_manifest_artifact::verify_absent(&symbol_listing, &bytes)?;

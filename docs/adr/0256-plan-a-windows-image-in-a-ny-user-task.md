@@ -98,9 +98,17 @@ public Dimension interface. The normal image is unchanged.
 
 Follow the [GetKey guide](../../tools/windows-x64/README.md#check-the-application).
 Run `cargo test --locked -p kernel --lib ny_peer_plan` and
-`cargo test --locked -p xtask ny_vessel_smoke`. The guest smoke test
+`cargo test --locked -p xtask ny_vessel`. The guest smoke test
 checks empty template slots and traces the Ny planner before the original
 program. A changed import name must be declined with zero transfers.
 Swapping two paired imports must produce seven transfers and a policy
 mismatch. Neither refusal may reach application entry. Compare the
 printable-key sweep with Wine and rerun the ordinary Ny vessel proof.
+
+Run `./djinn run -- normal-exclusion` without a publisher file. The
+existing xtask normal-image audit checks linked task and carrier symbols,
+the native payload header, test messages and the combination of three
+NUL-terminated import names shared by the PE and planner. The checks
+also cover a detached input without the wrapper's symbol names. These
+markers detect accidental inclusion of the reviewed artifacts. They
+do not identify every possible executable.

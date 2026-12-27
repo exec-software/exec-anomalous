@@ -624,3 +624,73 @@ fn run_stage(
     }
     Ok(())
 }
+
+/// Check both the linked labels and the stripped kernel. The normal build
+/// needs neither an SDK nor the publisher file to recognize the test inputs.
+pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
+    if [
+        "ny_vessel_test",
+        "ny_peer_plan",
+        "x86_64_ny_vessel_",
+        "x86_64_enter_ny_vessel_",
+        "x86_64_ny_plan_",
+    ]
+    .iter()
+    .any(|name| symbols.contains(name))
+    {
+        return Err("normal kernel contains a Ny vessel test symbol".into());
+    }
+    for marker in [
+        &header_magic.to_le_bytes()[..],
+        expected_first_message,
+        b"kernel.ny_vessel.",
+        b"ny_plan_policy_mismatch",
+    ] {
+        if count_subslice(bytes, marker) != 0 {
+            return Err("normal kernel contains Ny vessel test data".into());
+        }
+    }
+    // A detached PE or planner can lack the native wrapper and its labels.
+    // Require the combination so a single API name in prose is harmless.
+    if [
+        b"KERNEL32.dll\0".as_slice(),
+        b"SetConsoleMode\0",
+        b"GetStdHandle\0",
+    ]
+    .iter()
+    .all(|name| count_subslice(bytes, name) != 0)
+    {
+        return Err("normal kernel contains the Windows test import set".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normal_image_excludes_native_and_planned_vessel_artifacts() {
+        verify_absent("kernel_main T 100000 10\n", b"GetStdHandle\0").unwrap();
+        for symbol in [
+            "x86_64_enter_ny_vessel_task",
+            "x86_64_ny_vessel_header_start",
+            "x86_64_ny_plan_input_end",
+            "x86_64_ny_plan_code_start",
+            "x86_64_ny_plan_exit",
+            "ny_peer_plan",
+            "ny_vessel_test",
+        ] {
+            assert!(verify_absent(&format!("{symbol} R 120000 8\n"), b"").is_err());
+        }
+        for marker in [
+            &header_magic.to_le_bytes()[..],
+            expected_first_message,
+            b"kernel.ny_vessel.image.prepared",
+            b"ny_plan_policy_mismatch",
+            b"xxSetConsoleMode\0yyGetStdHandle\0zzKERNEL32.dll\0",
+        ] {
+            assert!(verify_absent("", marker).is_err());
+        }
+    }
+}
