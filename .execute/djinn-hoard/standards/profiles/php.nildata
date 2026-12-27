@@ -1,0 +1,30 @@
+nildata 1
+object
+  schema is "djinn.profile.language.v1"
+  language is "php"
+  status is "draft"
+  draftReason is "written from the language decisions and the spec fixture; the prose standard is the authority"
+  document is "languages/php.md"
+  base is "PSR-12, modified"
+  extensions is an array
+    item is ".php"
+  end array
+  specFixture is "spec/language-spec.php"
+  formatting is an object
+    style is "camel-style"
+    indent is "four-spaces"
+    tabs are "forbidden"
+    wrapColumn is 100
+    longParameterList is an object
+      oneLineWhileFits is true
+      wrapEachParameterOnOwnLine is true
+      aligned is true
+    end object
+  end object
+  naming is an object
+    case is "camel"
+    contextInName is true
+    contextRule is "project-system-area-section: a name says what it belongs to before it says what it is"
+  end object
+  copyright is "every source file"
+end object

@@ -47,7 +47,7 @@ the submodule path is the category folder plus the name:
 | --- | --- | --- |
 | *(none — main repo)* | Kernel, boot chain, core specs and records | `.` |
 | `vessels` | Services that run on the kernel and are part of the OS | `vessels/<name>` |
-| `vesper` | Device drivers, added by [ADR 0231](0231-separate-display-discovery-from-composition.md) | `vesper/<name>` |
+| `vesper` | Device drivers, added by [ADR 0243](0243-separate-display-discovery-from-composition.md) | `vesper/<name>` |
 | `rite` | Independently packaged rites | `rite/<name>` |
 | `reliquary` | Packaged applications such as Antimatter and Fission | `reliquary/<name>` |
 | `applications` | Support applications that ship with the OS (Antimatter, etc.) | `applications/<name>` |

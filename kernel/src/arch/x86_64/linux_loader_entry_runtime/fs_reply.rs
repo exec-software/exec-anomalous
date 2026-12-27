@@ -91,7 +91,7 @@ impl fs_observation {
     }
 
     pub(super) fn qualified(&self, state: &runtime) -> bool {
-        if matches!(state.scenario, 14 | 15) {
+        if matches!(state.scenario, 14..=last_scenario) {
             self.terminal_allowed(next_sequence)
                 && self.after == self.retired_fs
                 && self.staged.is_some()
@@ -100,7 +100,7 @@ impl fs_observation {
                 && self.rejections == 2
                 && self.completion_rejections == 2
                 && self.next_correlation == state.reply_correlations[reply_index + 1]
-                && (state.scenario == 15
+                && (state.scenario >= 15
                     || (state.raw_calls == next_sequence
                         && state.last_committed == sequence
                         && state.caller_returns == sequence
@@ -177,7 +177,7 @@ impl runtime {
 
     #[inline(never)]
     pub(super) fn fs_stage_call(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
-        if !matches!(self.scenario, 14 | 15)
+        if !matches!(self.scenario, 14..=last_scenario)
             || !self.authenticated_request(sequence)
             || self.raw_calls != sequence
             || self.last_committed != mapping_sequence
@@ -239,13 +239,14 @@ impl runtime {
             return Err(native_status::invalid);
         }
         let authority = self.pending.as_ref().unwrap();
+        let binding = self.require_file_binding();
         let (owner, bytes) = witness(
             &mut self.execution,
             lifetime_context {
                 tasks: &self.tasks,
                 scheduler: &self.scheduler,
                 authorization: authority,
-                binding: self.file_binding,
+                binding,
                 sequence,
                 incarnation: self.incarnation,
             },
@@ -364,7 +365,7 @@ pub(super) fn commit(
 
 #[inline(never)]
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.scenario, 14 | 15) || state.fault_vector != 0 {
+    if !matches!(state.scenario, 14..=last_scenario) || state.fault_vector != 0 {
         return;
     }
     let fs = &state.fs;

@@ -21,6 +21,20 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22.20.0'
+      - name: Install the documentation renderer
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes python3-markdown libz3-4
+      - name: Verify the Djinn bundle and project layout
+        run: ./setup.sh --formatter
+      - name: Check workspace and tooling formatting
+        run: ./djinn format --check
+      - name: Build and verify the manual
+        run: |
+          ./djinn doc
+          ./djinn doc check
+      - name: Test the Djinn command interface
+        run: /usr/bin/python3 -m unittest discover -s tools -p 'test_djinn*.py'
       - name: Test the source-audit boundary
         run: python3 tools/test_audit_secrets.py
       - name: Test the independent codec and explicit tool selection
@@ -28,12 +42,14 @@ jobs:
         run: >-
           python3 -m unittest -v tests.test_codec
           tests.test_ny_cli.ny_tool_resolution_tests
+          tests.test_ny_native_cli.ny_native_tool_resolution_tests
           tests.test_ny_codec.ny_codec_tool_resolution_tests
       - name: Check shell and reference-harness syntax
         shell: bash
         run: |
           set -euo pipefail
-          for script in scripts/*.sh; do bash -n "$script"; done
+          for script in scripts/*.sh tools/android-ndk/*.sh; do bash -n "$script"; done
+          for script in djinn setup.sh .execute/djinn/code/scripts/build.sh; do sh -n "$script"; done
           node --check scripts/native-application-reference.cjs
           node --check scripts/native-document-reference.cjs
       - name: Check optional tooling refuses implicit source selection
@@ -65,4 +81,4 @@ jobs:
           assert match, 'Missing static README generator'
           assert ast.literal_eval(match[1]) == (root / 'assets/desktop/frames/README.md').read_text()
           PY
-      # No SDK, compiler build, model, guest VM, or exact-byte host fixture is run.
+      # Rustfmt uses the pinned toolchain. No guest or host fixture is needed.

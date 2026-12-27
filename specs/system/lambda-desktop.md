@@ -261,7 +261,7 @@ control and authenticated agent dispatch remain open.
 Each desk retains one reversible change to placement, geometry or stage.
 Commit a drag only on release. Snap affects a move, never a stationary
 click. Resolve the thirteen editable bindings through one map for input,
-conflict detection and hints. The [guest shortcut editor](../../docs/adr/0241-record-guest-shortcut-chords.md)
+conflict detection and hints. The [guest shortcut editor](../../docs/adr/0253-record-guest-shortcut-chords.md)
 records one US base letter, number-row digit, slash or backtick together
 with the Shift, Ctrl and Alt state. Reserve bare slash for exploration
 and search, Ctrl+Shift+P for palette recovery and Ctrl+Alt combinations
@@ -278,7 +278,7 @@ Use `key` followed by a space and one base key to find every modifier
 variant in the current scope. The query `unbound` matches explicitly
 cleared slots. A command with no editable slot is never an unbound result.
 
-The [guest search](../../docs/adr/0239-scope-guest-command-search.md)
+The [guest search](../../docs/adr/0251-scope-guest-command-search.md)
 accepts 24 letters and spaces. **All** searches available commands,
 **Settings** limits results to preference actions, and **Keys** searches
 editable bindings independently of command availability. A binding result
@@ -293,7 +293,7 @@ after `key `, where it supplies the slash key. Escape or dismissal
 outside the palette restores the originating Settings page and selection.
 Shortcut capture takes priority over search.
 
-The guest exposes [elevated tooltips](../../docs/adr/0237-explore-the-painted-unibar.md)
+The guest exposes [elevated tooltips](../../docs/adr/0249-explore-the-painted-unibar.md)
 through hover, the fixed **/** key and **Explore UNIBAR** in the palette.
 Keyboard exploration starts on Activity and wraps through the enabled
 controls in paint order. A folded drawer joins that order immediately
@@ -302,7 +302,7 @@ switches desks again after dismissal. Show the live binding on either
 action. Hover and crossing delays consume completed idle waits and must
 leave the input count unchanged.
 
-The [guest drawer](../../docs/adr/0236-project-one-drawer-into-the-guest.md)
+The [guest drawer](../../docs/adr/0248-project-one-drawer-into-the-guest.md)
 starts on the right at anchor 750. An edge handle and a folded UNIBAR
 icon are mutually exclusive. The same drawer offers Reactor, Desks,
 Canvas, theme switching and placement settings. In Settings, dragging
@@ -317,20 +317,20 @@ command search and keyboard settings. Both desks share the session
 preference. Idle steps change the field and advance a click ripple without
 adding input events. Stop idle presentation on Plain, during pointer
 capture, behind an inlay and in Wiring. See the
-[motion decision](../../docs/adr/0235-advance-the-canvas-on-idle-wakes.md).
+[motion decision](../../docs/adr/0247-advance-the-canvas-on-idle-wakes.md).
 
 Oculus builds an ordered scene from the canvas, card groups, inlay,
 UNIBAR, hints and pointer. Clip each group to its own bounds and apply
 opacity once to its composed contents. The CPU rasterizes geometry and
 proportional outline text into RGB8 rows. Keep the desk visible under a
 modal inlay while suppressing input to the obscured cards. The
-[renderer decision](../../docs/adr/0233-render-lambda-in-bounded-rows.md)
+[renderer decision](../../docs/adr/0245-render-lambda-in-bounded-rows.md)
 defines the blur boundary below Settings and the palette's dimming layer.
 
 **Settings → Display** distinguishes the observed PCI adapter from the
-renderer and the active scanout path. [Vesper Radeon](../../docs/adr/0231-separate-display-discovery-from-composition.md)
+renderer and the active scanout path. [Vesper Radeon](../../docs/adr/0243-separate-display-discovery-from-composition.md)
 classifies a private, read-only observation. Ambiguous adapters stay
-unassigned. [Vesper EDID](../../docs/adr/0234-observe-the-preferred-display-timing.md)
+unassigned. [Vesper EDID](../../docs/adr/0246-observe-the-preferred-display-timing.md)
 reports the first supported preferred timing separately from current
 output. Display shows Unavailable for missing, invalid, unsupported or
 ambiguous observations. Retain Threshold's framebuffer in every case. The profile

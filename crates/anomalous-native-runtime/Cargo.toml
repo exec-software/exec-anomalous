@@ -8,5 +8,12 @@ rust-version.workspace = true
 description = "Bounded native startup descriptor and private userspace arena"
 publish = false
 
+[features]
+native_renderer_baseline = ["native_renderer_persistence"]
+native_renderer_desktop = []
+native_renderer_sidebar = ["native_renderer_desktop"]
+native_renderer_conversation = ["native_renderer_sidebar"]
+native_renderer_persistence = ["native_renderer_conversation"]
+
 [lib]
 path = "src/lib.rs"

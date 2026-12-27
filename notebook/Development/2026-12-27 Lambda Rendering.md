@@ -1,6 +1,6 @@
 # Lambda rendering in the Uniscreen guest
 
-[ADR 0233](../../docs/adr/0233-render-lambda-in-bounded-rows.md) records
+[ADR 0245](../../docs/adr/0245-render-lambda-in-bounded-rows.md) records
 the rendering decision. The [guest controls](../../oculus/README.md#boot-the-uniscreen-in-anomalous)
 and [capture instructions](../../docs/development-guide.md) cover the
 interactive image and the optional reference tools.

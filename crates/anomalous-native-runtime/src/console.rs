@@ -61,6 +61,22 @@ pub fn validate_console_text(bytes: &[u8]) -> Result<&str, console_error> {
     if bytes.len() > maximum_write_bytes {
         return Err(console_error::length);
     }
+    validate_text(bytes)
+}
+
+/// A renderer packet has its own negotiated limit. This does not increase
+/// the console write contract.
+pub fn validate_renderer_text(bytes: &[u8]) -> Result<&str, console_error> {
+    if bytes.is_empty() {
+        return Err(console_error::empty);
+    }
+    if bytes.len() > crate::renderer_bridge::selected_body_bytes {
+        return Err(console_error::length);
+    }
+    validate_text(bytes)
+}
+
+fn validate_text(bytes: &[u8]) -> Result<&str, console_error> {
     // Decode first: UTF-8 continuation bytes overlap the byte values used by
     // C1 controls, whereas the policy concerns decoded characters.
     let text = core::str::from_utf8(bytes).map_err(|_| console_error::encoding)?;

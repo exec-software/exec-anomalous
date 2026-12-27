@@ -26,6 +26,7 @@ parentheses.
 | **Grimoire** *(superseded by Dimension; still the repository category)* | Library (static or dynamic): linked code other artifacts bind against, carrying no execution authority of its own |
 | **Dimension** | A collection of APIs and code a program **opens** to gain capability and **closes** to release it (library, framework, SDK — static and dynamic alike). Reflective by construction: what may be said after opening one is discoverable at run time |
 | **Canon** | The declared form (schema) that admission validates to determine what an object is |
+| **Goblin** *(proposed)* | The Anomalous shell (command language): the Matrix-inspired language for interactive and scripted commands, filling the PowerShell slot. Matrix-inspired, not Matrix — a Matrix book invoked as a command is still a Matrix program. Overlaps Canticle's slot directly; see [ADR 0181](adr/0181-name-the-anomalous-shell-goblin.md) |
 | **Virtual folder** | A view of files selected by tags and ordered for display. A file can appear in several views while keeping one stable ID. |
 
 Under [ADR 0184](adr/0184-one-root-and-tagged-files.md), all native files
@@ -47,7 +48,7 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Canvas** | The drawable area of the Uniscreen. Background sources include a plain fill, a particle field, an image, a muted looping movie or a shader. Live content sits above it. The guest currently implements the fill and interactive field. |
 | **Lambda** | The desktop layer that composes applications, data and system controls. |
 | **Oculus** | The desktop compositor. It resolves layout, routes input and combines visual layers into an output frame. |
-| **Vesper** | The driver area. [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon) identifies adapters and targets the Radeon 8060S. [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid) decodes the monitor's preferred timing independently of the adapter. [Threshold retains the boot display](adr/0234-observe-the-preferred-display-timing.md). |
+| **Vesper** | The driver area. [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon) identifies adapters and targets the Radeon 8060S. [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid) decodes the monitor's preferred timing independently of the adapter. [Threshold retains the boot display](adr/0246-observe-the-preferred-display-timing.md). |
 | **Scanout** | The display engine reading a completed frame for an output. Threshold supplies the initial framebuffer until a display driver takes ownership. |
 | **UNIBAR** | The top bar and its menu. It holds system entries and commands for the current application. |
 | **Elevated tooltip** | A temporary panel above the desk that names a control and can offer a shortcut, current details and a related action. |

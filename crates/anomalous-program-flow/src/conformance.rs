@@ -833,6 +833,29 @@ pub fn validate_bundled_entropy<'a, 'w>(
     )
 }
 
+/// Validate the bounded bundled file time edition against an explicit service ceiling.
+pub fn validate_bundled_file_time<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_with(
+        edition,
+        ceiling,
+        workspace,
+        crate::bundled_file_time::derivation_profile,
+        |workspace, edition| {
+            crate::bundled_file_time::parse(
+                edition,
+                scratch,
+                workspace,
+                validation_purpose::conformance,
+            )
+        },
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

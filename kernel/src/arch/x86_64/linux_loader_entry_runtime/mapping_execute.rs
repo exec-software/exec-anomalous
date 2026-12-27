@@ -37,7 +37,7 @@ impl execute_observation {
     }
 
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if matches!(scenario, 8..=15) {
+        if matches!(scenario, 8..=last_scenario) {
             self.committed
                 && self.request.is_some_and(|request| request.sequence() == 12)
                 && self.next_sequence == 13
@@ -99,7 +99,7 @@ impl runtime {
             value.register_9,
         ];
         let result = (|| -> Result<(u64, u64), native_status> {
-            if !matches!(self.scenario, 8..=15)
+            if !matches!(self.scenario, 8..=last_scenario)
                 || self.sequence != 12
                 || self.mapping_execute.ready.is_some()
                 || self.mapping_execute.committed
@@ -131,12 +131,12 @@ impl runtime {
             copied.map_err(|_| native_status::bad_copy)?;
             let retained_context = source_mapping_retained_context::new(
                 self.mapping_creation.ok_or(native_status::invalid)?,
-                self.file_binding,
+                self.require_file_binding(),
                 source_mapping_handle::new(1, self.incarnation)?,
             )?;
             let request = source_mapping_execute_request::decode(
                 sequence,
-                self.file_binding,
+                self.require_file_binding(),
                 retained_context,
                 words,
             )?;
@@ -144,7 +144,7 @@ impl runtime {
                 tasks: &self.tasks,
                 scheduler: &self.scheduler,
                 authorization: self.pending.as_ref().unwrap(),
-                binding: self.file_binding,
+                binding: self.require_file_binding(),
                 sequence,
                 incarnation: self.incarnation,
             };
@@ -206,7 +206,7 @@ fn emit_words(serial: &mut serial_port, words: &[u64]) {
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.scenario, 8..=15) {
+    if !matches!(state.scenario, 8..=last_scenario) {
         return;
     }
     if state.fault_vector != 0 {
@@ -239,17 +239,17 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         || terminal.byte_length != ready.byte_length
         || terminal.source_offset != ready.source_offset
         || terminal.page_count != ready.page_count
-        || terminal.verified_bytes != state.file_binding.length()
-        || terminal.source_fnv64 != state.file_binding.fnv64()
-        || ready.destination_fnv64 != state.file_binding.fnv64()
-        || if matches!(state.scenario, 10..=15) {
+        || terminal.verified_bytes != state.require_file_binding().length()
+        || terminal.source_fnv64 != state.require_file_binding().fnv64()
+        || ready.destination_fnv64 != state.require_file_binding().fnv64()
+        || if matches!(state.scenario, 10..=last_scenario) {
             state
                 .mapping_write
                 .terminal
                 .as_ref()
                 .is_none_or(|write| terminal.destination_fnv64 != write.destination_fnv64)
         } else {
-            terminal.destination_fnv64 != state.file_binding.fnv64()
+            terminal.destination_fnv64 != state.require_file_binding().fnv64()
         }
         || terminal.addresses != ready.addresses
         || !state.scratch_is_clear()
@@ -298,7 +298,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     let _ = write!(serial, r#"","frame_after_hex":""#);
     emit_frame(serial, &state.reply_frames[11][1]);
     let _ = write!(serial, "\"");
-    if matches!(state.scenario, 10..=15) {
+    if matches!(state.scenario, 10..=last_scenario) {
         let _ = write!(
             serial,
             r#", "terminal_destination_fnv64":{}"#,

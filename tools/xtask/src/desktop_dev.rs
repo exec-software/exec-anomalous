@@ -16,6 +16,7 @@ const event_markers: &[&[u8]] = &[
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !linux_loader_entry_smoke::requested(features)
         && !features.iter().any(|candidate| {
             matches!(
                 *candidate,
@@ -39,6 +40,17 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | native_runtime_smoke::feature
                     | "native_program_test"
                     | "native_manifest_test"
+                    | native_execution_smoke::feature
+                    | native_setup_smoke::feature
+                    | native_setup_state_smoke::feature
+                    | native_setup_completion_smoke::feature
+                    | native_setup_bridge_smoke::feature
+                    | native_setup_bridge_smoke::preferences::feature
+                    | native_setup_bridge_smoke::desktop::feature
+                    | native_setup_bridge_smoke::sidebar::feature
+                    | native_setup_bridge_smoke::conversation::feature
+                    | native_setup_bridge_smoke::baseline::feature
+                    | native_setup_bridge_smoke::persistence::feature
                     | native_document_smoke::feature
                     | elf_document_smoke::feature
                     | native_relaunch_smoke::feature
@@ -47,7 +59,6 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "veil_application_test"
                     | "shared_veil_test"
                     | "linux_tls_test"
-                    | "linux_loader_entry_test"
                     | "source_mapping_execute_test"
                     | "supervision_test"
                     | "shell_vessel_test"

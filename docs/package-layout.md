@@ -17,7 +17,7 @@ identifies one member. Search or sort by a common prefix to list a family.
 | --- | --- | --- |
 | Vesper | `exec-anomalous-vesper-` | [Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon) at `vesper/radeon` and [EDID](https://github.com/exec-software/exec-anomalous-vesper-edid) at `vesper/edid` |
 | Rite | `exec-anomalous-rite-` | Every independently packaged rite uses this prefix |
-| Vessels | `exec-anomalous-vessels-` | Atoma at `vessels/atoma` |
+| Vessels | `exec-anomalous-vessels-` | [Atoma](https://github.com/exec-software/exec-anomalous-vessels-atoma) at `vessels/atoma` |
 | Reliquary | `exec-anomalous-reliquary-` | Antimatter and Fission applications |
 | Grimoire | `exec-anomalous-grimoire-` | Effigy and Matrix codices |
 
@@ -57,8 +57,11 @@ an external interface. Coordinate callers and tests when changing a symbol.
 2. Run Djinn inspection, the integrity and secret audit, and the component
    tests. Publish the component revision and verify a clean checkout.
 3. Pin that revision in Anomalous, update the build entry, and exercise the
-   consuming artifact. Initialize both display drivers with
-   `git submodule update --init vesper/radeon vesper/edid`.
+   consuming artifact. Record the path, URL and commit in the
+   [source audit](../tools/audit_secrets.py). To build the [Uniscreen
+   guest](../oculus/README.md#boot-the-uniscreen-in-anomalous), initialize
+   the two display drivers and the default agent with
+   `git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
 
 The planned CI pipeline will discover packages by area and collect their
 versions. Planned system updates will use those packages. Today the root
@@ -67,6 +70,6 @@ release nor proof that a package is installed.
 
 See [ADR 0172](adr/0172-adopt-the-gigarepo-layout-and-the-grimoire-term.md),
 [versioning](adr/0174-adopt-the-rolling-version-scheme.md) and the
-[driver boundary](adr/0231-separate-display-discovery-from-composition.md).
-[ADR 0232](adr/0232-name-packages-and-symbols-by-hierarchy.md) records
+[driver boundary](adr/0243-separate-display-discovery-from-composition.md).
+[ADR 0244](adr/0244-name-packages-and-symbols-by-hierarchy.md) records
 the naming decision and how to check a new integration.

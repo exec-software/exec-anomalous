@@ -7,6 +7,9 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  # Match audit.sweepMinutes in djinn.anomalous.nildata, away from the top of the hour.
+  schedule:
+    - cron: '13,43 * * * *'
 
 permissions:
   contents: read
@@ -20,6 +23,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify Git objects and the checked-in Djinn executable
+        run: |
+          git fsck --full --no-dangling
+          sha256sum --check .execute/djinn.sha256
       - name: Test the audit boundary
         run: python3 tools/test_audit_secrets.py
       - name: Install checksum-pinned scanner

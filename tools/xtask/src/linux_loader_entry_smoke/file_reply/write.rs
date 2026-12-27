@@ -1,7 +1,7 @@
 //! The real Linux writable reply follows the preserved creation/RX/RO chain.
 //! Five physical samples supplement the owner's complete tree and byte checks;
 //! they do not independently sample every leaf in the six-page RW interval.
-//! The next captured syscall remains opaque and receives no Linux reply.
+//! The later RELRO observation checks the full six-page interval.
 use super::*;
 
 pub(super) const event: &str = "kernel.linux_loader_entry_test.write";
@@ -47,6 +47,7 @@ fn verify_paths(
     caller: u64,
     candidate: u64,
     zero_replaced_tail: bool,
+    readonly_prefix: bool,
 ) -> Result<(), String> {
     const accessed: u64 = 1 << 5;
     const dirty: u64 = 1 << 6;
@@ -98,8 +99,14 @@ fn verify_paths(
                     "replaced writable terminal neighbour lacks RW/NX backing",
                 )?;
             } else {
+                // Only the first of the two sampled RW endpoints is in RELRO.
+                let reduced = if readonly_prefix && page == 2 && level == 3 {
+                    2
+                } else {
+                    0
+                };
                 check(
-                    terminal[index] & !allowed == ready[index] & !allowed
+                    terminal[index] & !allowed == ready[index] & !allowed & !reduced
                         && (zero_replaced_tail && level == 1
                             || terminal[index] & ready[index] & accessed
                                 == ready[index] & accessed),
@@ -220,10 +227,7 @@ pub(super) fn verify(
         require_bool(record, event, field, true)?;
     }
     check(
-        matches!(
-            (flow.raw_calls(), flow.replies.len()),
-            (15, 14) | (16, 15) | (17, 16) | (18, 17) | (19, 18) | (20, 19)
-        ),
+        flow.pending_after(14),
         "writable lifetime lacks actual replies followed by an opaque unreplied boundary",
     )?;
     verify_mapping_return(mapping_boundary(flow)?)?;
@@ -342,5 +346,6 @@ pub(super) fn verify(
         caller,
         candidate,
         zero_replaced_tail,
+        flow.raw_calls() > relro::sequence,
     )
 }

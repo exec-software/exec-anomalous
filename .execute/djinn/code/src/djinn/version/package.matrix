@@ -1,0 +1,12 @@
+!!! djinn.version — placeholder; implemented next.
+!!!
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book djinn.version
+
+read everything from nil.std.system
+
+public version-run returns number begin paragraph
+    say "djinn version: not implemented yet"
+    give 1
+end paragraph

@@ -38,6 +38,7 @@ impl service {
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !linux_loader_entry_smoke::requested(features)
         && !features.iter().any(|value| {
             matches!(
                 *value,
@@ -56,6 +57,17 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "native_runtime_test"
                     | "native_program_test"
                     | "native_manifest_test"
+                    | native_execution_smoke::feature
+                    | native_setup_smoke::feature
+                    | native_setup_state_smoke::feature
+                    | native_setup_completion_smoke::feature
+                    | native_setup_bridge_smoke::feature
+                    | native_setup_bridge_smoke::preferences::feature
+                    | native_setup_bridge_smoke::desktop::feature
+                    | native_setup_bridge_smoke::sidebar::feature
+                    | native_setup_bridge_smoke::conversation::feature
+                    | native_setup_bridge_smoke::baseline::feature
+                    | native_setup_bridge_smoke::persistence::feature
                     | "native_durable_test"
                     | "native_durable_failure_test"
                     | "native_repeated_editor_test"
@@ -69,7 +81,6 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "veil_application_test"
                     | "shared_veil_test"
                     | "linux_tls_test"
-                    | "linux_loader_entry_test"
                     | "source_mapping_execute_test"
                     | "source_mapping_write_test"
                     | "source_mapping_zero_test"
@@ -116,7 +127,7 @@ pub(super) fn run(guard: workspace_lock) -> Result<(), String> {
 }
 
 pub(super) fn build_uniscreen() -> Result<built_image, String> {
-    let image = build_image_for_service(&[feature], None, service::uniscreen)?;
+    let image = build_image_for_service(&[feature], None, service::uniscreen, None)?;
     println!("Uniscreen guest image inspected: {}", image.path.display());
     Ok(image)
 }

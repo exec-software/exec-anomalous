@@ -35,7 +35,11 @@ pub(super) fn verify_intent(
     Ok(request)
 }
 
-fn verify_extent(flow: &flow, plan: &[u64; plan_word_count]) -> Result<(), String> {
+pub(super) fn verify_extent(
+    flow: &flow,
+    plan: &[u64; plan_word_count],
+    address: u64,
+) -> Result<(), String> {
     let original = mapping_boundary(flow)?;
     let original_base = required_number(original, events[9], "result_bits")?;
     let original_pages = required_number(original, events[9], "arg1")?.div_ceil(page);
@@ -43,7 +47,7 @@ fn verify_extent(flow: &flow, plan: &[u64; plan_word_count]) -> Result<(), Strin
         pages
             .checked_mul(page)
             .and_then(|length| start.checked_add(length))
-            .is_some_and(|end| end <= base || start >= base + directory_bytes)
+            .is_some_and(|end| end <= address || start >= address + directory_bytes)
     };
     check(
         disjoint(original_base, original_pages)
@@ -59,6 +63,7 @@ fn verify_backing(
     closed: &structured_record,
     zero: &structured_record,
     writable: &structured_record,
+    readonly_prefix: bool,
 ) -> Result<(), String> {
     let table = required_number(record, event, "table_base")?;
     let data = required_number(record, event, "data_base")?;
@@ -107,26 +112,51 @@ fn verify_backing(
         words::<24>(closed, close::event, "paths_before_hex")?,
         prior_ready,
         prior_terminal,
+        readonly_prefix,
     )?;
+    verify_paths(
+        record,
+        event,
+        byte_length,
+        prior_ready[0],
+        prior_terminal[0],
+    )
+}
+
+// Both anonymous owners publish one private directory and one leaf table.
+// Verify the first and last leaves against their independently checked leases.
+pub(super) fn verify_paths(
+    record: &structured_record,
+    name: &str,
+    length: u64,
+    root_ready: u64,
+    root_terminal: u64,
+) -> Result<(), String> {
+    let table = required_number(record, name, "table_base")?;
+    let data = required_number(record, name, "data_base")?;
     let installed = (table + 2 * page) | table_flags;
-    require_number(record, event, "installed_entry", installed)?;
-    let parent_terminal = required_number(record, event, "parent_terminal")?;
+    require_number(record, name, "installed_entry", installed)?;
+    let parent_terminal = required_number(record, name, "parent_terminal")?;
     check(
         parent_terminal & !accessed == installed,
         "anonymous parent edge changed beyond hardware Accessed",
     )?;
-    let ready = words::<8>(record, event, "ready_paths_hex")?;
-    let terminal = words::<8>(record, event, "terminal_paths_hex")?;
-    for (slot, (ready_path, terminal_path)) in ready
+    let ready = words::<8>(record, name, "ready_paths_hex")?;
+    let terminal = words::<8>(record, name, "terminal_paths_hex")?;
+    check(
+        terminal[2] == terminal[6],
+        "anonymous endpoints disagree on their shared leaf table",
+    )?;
+    for ((ready_path, terminal_path), offset) in ready
         .chunks_exact(4)
         .zip(terminal.chunks_exact(4))
-        .enumerate()
+        .zip([0, length - page])
     {
         let directory_entry = (table + 3 * page) | table_flags;
-        let leaf = (data + slot as u64 * page) | nx | table_flags;
+        let leaf = (data + offset) | nx | table_flags;
         check(
-            ready_path == [prior_ready[0], installed, directory_entry, leaf]
-                && terminal_path[0] == prior_terminal[0]
+            ready_path == [root_ready, installed, directory_entry, leaf]
+                && terminal_path[0] == root_terminal
                 && terminal_path[1] == parent_terminal
                 && terminal_path[2] & !accessed == directory_entry
                 && terminal_path[3] & !(accessed | dirty) == leaf,
@@ -317,6 +347,12 @@ pub(super) fn verify(
             && (count != 0 || digest == initial_hash),
         "terminal anonymous byte witness is inconsistent with its lease",
     )?;
-    verify_extent(flow, plan)?;
-    verify_backing(record, closed, zero, writable)
+    verify_extent(flow, plan, base)?;
+    verify_backing(
+        record,
+        closed,
+        zero,
+        writable,
+        flow.raw_calls() > relro::sequence,
+    )
 }

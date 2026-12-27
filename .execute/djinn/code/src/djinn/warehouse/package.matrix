@@ -1,0 +1,214 @@
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+!!! djinn.warehouse — the at-rest encryption layer over the Enigma shards.
+!!!
+!!! The Enigma databases live under djinn-runtime/warehouse/.  Their shard names
+!!! are content-addressed (the hex SHA-256 of the payload), so a name exposes
+!!! nothing — not that it is a shard, not what it holds.  What this module adds
+!!! is the encryption at rest: a shard's payload never sits on disk in the
+!!! clear, so the warehouse is safe to commit to a public tree.
+!!!
+!!! The scheme is an envelope, two layers deep (the "dual" in dual-encrypted):
+!!!
+!!!   per-database key (from djinn.seal)  --wraps-->  per-shard key
+!!!   per-shard key                       --encrypts-->  the shard payload
+!!!
+!!! Each shard gets its own random per-shard key.  That key is itself encrypted
+!!! under the per-database key and stored alongside the shard, wrapped.  The
+!!! shard payload is encrypted with the per-shard key.  Two independent keys
+!!! stand between a reader and the plaintext: steal the warehouse and you have
+!!! the wrapped per-shard keys and the ciphertext, but not the per-database key
+!!! (which lives in the vault, behind a passphrase), and not the plaintext.
+!!!
+!!! Why an envelope and not one key over everything: rotating the per-database
+!!! key re-wraps the small per-shard keys without re-encrypting a single shard,
+!!! and a per-shard key that leaks compromises one shard and not the database.
+!!!
+!!! The shard's content-address (its digest) is bound in as additional
+!!! authenticated data, so a ciphertext cannot be swapped for another shard's
+!!! ciphertext and read as this one — the digest the manifest names must match
+!!! the plaintext the AEAD recovers.
+!!!
+!!! Everything is hex text in and hex text out: Matrix cannot carry an Ny byte
+!!! vector across a function boundary, so the byte-level cryptography is reached
+!!! through the hex interfaces nil.std.security provides, and the crypto stays
+!!! in verified Ny.  A function reports failure by returning the empty text.
+!!!
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+
+book djinn.warehouse
+
+read everything from nil.std.system
+read everything from nil.std.security
+read everything from nil.std.text
+read everything from nil.std.core
+read everything from nil.std.collections
+read everything from nil.std.io
+read everything from djinn.paths
+
+!!! The length of a per-shard key, in bytes.  256 bits, matching the database
+!!! and root keys.
+constant WAREHOUSE_SHARD_KEY_BYTES as number is 32
+
+!!! The length of the AEAD nonce, in bytes.  ChaCha20-Poly1305 uses 96 bits.
+constant WAREHOUSE_NONCE_BYTES as number is 12
+
+!!! The three pieces a sealed shard persists together: the wrapped per-shard
+!!! key, the nonce it was wrapped and sealed under, and the ciphertext.  Kept
+!!! as one record so the pieces cannot be mismatched across shards.
+public sealed-shard begin record
+    field wrapped-key as text
+    field nonce       as text
+    field ciphertext  as text
+end record
+
+!!! --- Per-shard keys --------------------------------------------------------
+
+!!! Generate a fresh per-shard key as hex.  A new random key per shard means a
+!!! key that leaks compromises one shard and not the others, and not the
+!!! database.
+public new-shard-key returns text begin paragraph
+    variable drawn is random-hex with byte-count being WAREHOUSE_SHARD_KEY_BYTES
+    when drawn.is-error with nothing then
+        give ""
+    end when
+    give drawn.unwrap with nothing
+end paragraph
+
+!!! Generate a fresh AEAD nonce as hex.  A nonce is per-encryption; it is not
+!!! secret, but it must never repeat under the same key.
+public new-nonce returns text begin paragraph
+    variable drawn is random-hex with byte-count being WAREHOUSE_NONCE_BYTES
+    when drawn.is-error with nothing then
+        give ""
+    end when
+    give drawn.unwrap with nothing
+end paragraph
+
+!!! --- Wrapping the per-shard key --------------------------------------------
+
+!!! Wrap a per-shard key under the per-database key, with a nonce.  Returns the
+!!! wrapped key as hex, or "" on failure.  The wrapped key is what sits beside
+!!! the shard on disk; the per-shard key itself never does.
+public wrap-shard-key receives shard-key-hex as text,
+                               database-key-hex as text,
+                               nonce-hex as text returns text begin paragraph
+    variable wrapped is chacha20-poly1305-encrypt-hex with key-hex being database-key-hex, nonce-hex being nonce-hex, aad-hex being "", plaintext-hex being shard-key-hex
+    when wrapped.is-error with nothing then
+        give ""
+    end when
+    give wrapped.unwrap with nothing
+end paragraph
+
+!!! Unwrap a per-shard key under the per-database key.  Returns the per-shard
+!!! key as hex, or "" when the tag does not verify — which means the wrong
+!!! database key, or a wrapped key that was altered.
+public unwrap-shard-key receives wrapped-key-hex as text,
+                                 database-key-hex as text,
+                                 nonce-hex as text returns text begin paragraph
+    variable shard-key is chacha20-poly1305-decrypt-hex with key-hex being database-key-hex, nonce-hex being nonce-hex, aad-hex being "", ciphertext-hex being wrapped-key-hex
+    when shard-key.is-error with nothing then
+        give ""
+    end when
+    give shard-key.unwrap with nothing
+end paragraph
+
+!!! --- Encrypting and decrypting a shard payload -----------------------------
+
+!!! Encrypt a shard payload under a per-shard key, binding the shard's content
+!!! address (its digest) as additional authenticated data.  Returns the
+!!! ciphertext-with-tag as hex, or "" on failure.
+!!!
+!!! The digest is bound in so a ciphertext cannot be swapped for another
+!!! shard's: the AEAD will not open a ciphertext unless the digest presented
+!!! with it is the one it was sealed under.  This is what keeps the manifest's
+!!! content-address honest even though the payload on disk is ciphertext.
+public encrypt-shard receives payload-hex as text,
+                              shard-key-hex as text,
+                              nonce-hex as text,
+                              digest-hex as text returns text begin paragraph
+    variable sealed is chacha20-poly1305-encrypt-hex with key-hex being shard-key-hex, nonce-hex being nonce-hex, aad-hex being digest-hex, plaintext-hex being payload-hex
+    when sealed.is-error with nothing then
+        give ""
+    end when
+    give sealed.unwrap with nothing
+end paragraph
+
+!!! Decrypt a shard payload under a per-shard key, verifying the bound digest.
+!!! Returns the payload as hex, or "" when the tag does not verify or the
+!!! digest does not match — a damaged shard, a swapped shard, or the wrong key.
+public decrypt-shard receives ciphertext-hex as text,
+                              shard-key-hex as text,
+                              nonce-hex as text,
+                              digest-hex as text returns text begin paragraph
+    variable payload is chacha20-poly1305-decrypt-hex with key-hex being shard-key-hex, nonce-hex being nonce-hex, aad-hex being digest-hex, ciphertext-hex being ciphertext-hex
+    when payload.is-error with nothing then
+        give ""
+    end when
+    give payload.unwrap with nothing
+end paragraph
+
+!!! --- The full envelope, one shard ------------------------------------------
+!!!
+!!! Seal a shard payload end to end: generate a per-shard key, wrap it under
+!!! the per-database key, encrypt the payload under the per-shard key with the
+!!! digest bound in.  Returns the three hex pieces a caller must persist — the
+!!! wrapped per-shard key, the nonce, and the ciphertext — or "" on failure.
+!!!
+!!! The result is a record so the three pieces stay together and cannot be
+!!! mismatched: a wrapped key from one shard beside a ciphertext from another
+!!! would not open, and should not be able to.
+public seal-shard receives payload-hex as text,
+                           database-key-hex as text,
+                           digest-hex as text returns sealed-shard begin paragraph
+    variable result as sealed-shard is build sealed-shard with wrapped-key being "", nonce being "", ciphertext being ""
+
+    variable shard-key is (new-shard-key with nothing)
+    when shard-key equals "" then
+        give result
+    end when
+    variable nonce is (new-nonce with nothing)
+    when nonce equals "" then
+        give result
+    end when
+
+    variable wrapped is (wrap-shard-key with shard-key-hex being shard-key, database-key-hex being database-key-hex, nonce-hex being nonce)
+    when wrapped equals "" then
+        give result
+    end when
+
+    variable ciphertext is (encrypt-shard with payload-hex being payload-hex, shard-key-hex being shard-key, nonce-hex being nonce, digest-hex being digest-hex)
+    when ciphertext equals "" then
+        give result
+    end when
+
+    set result.wrapped-key to wrapped
+    set result.nonce to nonce
+    set result.ciphertext to ciphertext
+    give result
+end paragraph
+
+!!! Open a sealed shard: unwrap the per-shard key under the per-database key,
+!!! decrypt the payload under it, verifying the bound digest.  Returns the
+!!! payload as hex, or "" when any layer fails.
+public open-shard receives sealed as sealed-shard,
+                           database-key-hex as text,
+                           digest-hex as text returns text begin paragraph
+    variable shard-key is (unwrap-shard-key with wrapped-key-hex being sealed.wrapped-key, database-key-hex being database-key-hex, nonce-hex being sealed.nonce)
+    when shard-key equals "" then
+        give ""
+    end when
+    give (decrypt-shard with ciphertext-hex being sealed.ciphertext, shard-key-hex being shard-key, nonce-hex being sealed.nonce, digest-hex being digest-hex)
+end paragraph
+
+!!! --- The warehouse command -------------------------------------------------
+!!!
+!!! `djinn warehouse` manages the warehouse Enigma databases.  The envelope
+!!! layer above is the encryption at rest; wiring it to the Enigma shard store's
+!!! reads and writes — sealing a shard as the store writes one, opening it as
+!!! the store reads one — is the next layer over this foundation.
+public warehouse-run returns number begin paragraph
+    say "djinn warehouse: the envelope encryption layer is ready (per-shard key wrapped by the database key, payload sealed with the digest bound in);"
+    say "            the wiring to the Enigma shard store is the next layer."
+    give 1
+end paragraph

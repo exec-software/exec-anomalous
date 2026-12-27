@@ -23,6 +23,7 @@ members = [
     "crates/anomalous-session-router",
     "kernel",
     "tools/xtask",
+    "tools/desktop-preferences-probe",
     "vessels/anomalous-semantic-surface-consumer",
     "vessels/anomalous-semantic-surface-renderer",
     "vessels/anomalous-semantic-surface-source",

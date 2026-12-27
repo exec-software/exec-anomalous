@@ -1,0 +1,27 @@
+[package]
+name = "desktop-preferences-probe"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "desktop-preferences-probe"
+test = false
+bench = false
+required-features = ["probe"]
+
+[features]
+probe = ["anomalous-program-executor/native_desktop_preferences"]
+sidebar-probe = ["probe", "anomalous-program-executor/native_sidebar_preferences"]
+conversation-probe = ["probe", "anomalous-program-executor/native_conversation_preferences"]
+conversation-shared-probe = [
+    "conversation-probe",
+    "anomalous-program-executor/native_sidebar_preferences",
+]
+
+[dependencies]
+anomalous-program-executor = { path = "../../crates/anomalous-program-executor", optional = true }
+anomalous-program-flow.workspace = true

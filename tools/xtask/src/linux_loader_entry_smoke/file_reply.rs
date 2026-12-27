@@ -1,20 +1,59 @@
-//! Independent physical oracle for sixteen bounded loader lifetimes.
+//! Independent physical oracle for the pinned Linux program lifetimes.
 //! Path classification and descriptor arithmetic are derived here from the
 //! declared fixture, not from userspace's service implementation or counters.
 
 use super::*;
 use anomalous_veil_protocol::invocation;
+// Only these programs use glibc file replies. Keep their exhaustive policy
+// matches separate from the Bionic observer, which has no file service.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum program_profile {
+    true_program,
+    echo,
+    cat,
+}
 
+impl program_profile {
+    fn page_total(self) -> u64 {
+        use linux_loader_entry_artifact::program_profile as artifact;
+        match self {
+            Self::true_program => artifact::true_program,
+            Self::echo => artifact::echo,
+            Self::cat => artifact::cat,
+        }
+        .page_total()
+    }
+}
+
+mod cat;
 mod close;
+mod echo;
+mod executable_relro;
 mod execute;
+mod heap;
+mod interpreter_relro;
+mod libc_startup;
 mod owned_rw;
+mod process_exit;
+mod registration;
+mod relro;
 mod retained_reply;
+mod robust_list;
+mod rseq;
+mod stack_limit;
+mod staged_output;
+mod stdout_stat;
+mod stdout_write;
 mod tid;
 mod tls;
 mod write;
 mod zero;
 
-const boundary_limit: usize = 32;
+const boundary_limit: usize = cat::last_call as usize;
+const stack_scenario: u64 = 21;
+const echo_last_scenario: u64 = 31;
+const last_scenario: u64 = cat::exit_scenario + 1;
+const cat_first_scenario: u64 = 29;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -229,7 +268,6 @@ fn boundary_header(
     require_number(record, events[9], "sequence", sequence)?;
     require_number(record, events[9], "fs_base", fs_base)?;
     require_bool(record, events[9], "returned_to_caller", returned)?;
-    require_bool(record, events[9], "linux_exit_observed", false)?;
     require_bool(record, events[9], "syscall_bytes_verified", true)?;
     if let Some(file) = execute_source {
         execute::verify_boundary(record, plan, source, file)
@@ -252,6 +290,8 @@ fn boundary_invocation(boundary: &structured_record) -> Result<invocation, Strin
 }
 
 struct flow {
+    profile: program_profile,
+    generation: u64,
     replies: Vec<structured_record>,
     boundaries: Vec<structured_record>,
     open_sequence: u64,
@@ -259,6 +299,7 @@ struct flow {
     deliveries: Vec<delivery>,
     copy_bytes: u64,
     scoped_misses: usize,
+    stdout: Option<Vec<u8>>,
 }
 
 struct delivery {
@@ -278,17 +319,38 @@ fn staged_scenario(scenario: u64) -> bool {
 }
 
 fn mapping_scenario(scenario: u64) -> bool {
-    matches!(scenario, 0 | 7..=15)
+    matches!(scenario, 0 | 7..=last_scenario)
 }
 
 fn mapping_extensions(scenario: u64) -> u64 {
     match scenario {
-        8..=15 => scenario - 7,
+        8..=last_scenario => scenario.min(cat::exit_scenario) - 7,
         _ => 0,
     }
 }
 
 impl flow {
+    // Cat's first lifetime already includes the complete allocator startup.
+    // Scheduler generations count launches, while call numbers count effects.
+    fn scheduler_generation(profile: program_profile, scenario: u64) -> u64 {
+        let first = match profile {
+            program_profile::cat => cat_first_scenario,
+            program_profile::echo => stack_scenario,
+            program_profile::true_program => 0,
+        };
+        scenario - first + 1
+    }
+
+    fn pending_after(&self, sequence: u64) -> bool {
+        let raw = self.raw_calls();
+        let last_call = match self.profile {
+            program_profile::true_program => stack_limit::next_sequence,
+            program_profile::cat => cat::last_call,
+            program_profile::echo => echo::last_call,
+        };
+        (sequence + 1..=last_call).contains(&raw) && self.replies.len() as u64 == raw - 1
+    }
+
     fn raw_calls(&self) -> u64 {
         self.boundaries.len() as u64
     }
@@ -301,7 +363,45 @@ pub(super) fn verify(
     file: &[u8],
     faults: [u64; 2],
 ) -> Result<run_evidence, String> {
-    verify_lifetimes(transcript, plan, source, file, faults, 16)
+    verify_lifetimes(transcript, plan, source, file, faults, stack_scenario + 1)
+}
+
+pub(super) fn verify_echo(
+    transcript: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+    faults: [u64; 2],
+) -> Result<run_evidence, String> {
+    // Select the echo lifetimes out of band. Neither a missing true
+    // prefix nor a transcript-provided flag can switch the program profile.
+    verify_for(
+        transcript,
+        plan,
+        source,
+        file,
+        faults,
+        program_profile::echo,
+        stack_scenario..echo_last_scenario + 1,
+    )
+}
+
+pub(super) fn verify_cat(
+    transcript: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+    faults: [u64; 2],
+) -> Result<run_evidence, String> {
+    verify_for(
+        transcript,
+        plan,
+        source,
+        file,
+        faults,
+        program_profile::cat,
+        cat_first_scenario..last_scenario + 1,
+    )
 }
 
 fn verify_lifetimes(
@@ -312,14 +412,39 @@ fn verify_lifetimes(
     faults: [u64; 2],
     lifetime_count: u64,
 ) -> Result<run_evidence, String> {
+    verify_for(
+        transcript,
+        plan,
+        source,
+        file,
+        faults,
+        program_profile::true_program,
+        0..lifetime_count,
+    )
+}
+
+fn verify_for(
+    transcript: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+    faults: [u64; 2],
+    profile: program_profile,
+    scenarios: std::ops::Range<u64>,
+) -> Result<run_evidence, String> {
+    let (bytes, count) = match profile {
+        program_profile::true_program => (transcript_byte_limit, 1040),
+        program_profile::echo => (1088 * 1024, 984),
+        program_profile::cat => (1024 * 1024, 966),
+    };
     check(
-        transcript.len() <= transcript_byte_limit,
-        "loader transcript exceeds 704 KiB proof budget",
+        transcript.len() <= bytes,
+        "loader transcript exceeds program byte budget",
     )?;
     let mut records = Vec::new();
     for line in transcript.lines().filter(|line| !line.trim().is_empty()) {
         check(
-            line.len() <= line_limit && records.len() < 660,
+            line.len() <= line_limit && records.len() < count,
             "file-reply record budget exhausted",
         )?;
         records.push(json_parser::new(line.trim()).parse_record()?);
@@ -339,15 +464,19 @@ fn verify_lifetimes(
     )?;
     let mut cursor = 8;
     let mut incarnations = Vec::new();
-    for scenario in 0..lifetime_count {
+    // Clean service lifetimes in this transcript still share one boot clock.
+    let mut last_elapsed_ns = 0;
+    let mut stdout = None;
+    for scenario in scenarios {
         let ready = next(&records, &mut cursor, events[8], scenario)?;
-        let incarnation = verify_ready(&ready, plan, file)?;
+        let incarnation = verify_ready(&ready, plan, file, profile, scenario)?;
         check(
             !incarnations.contains(&incarnation),
             "service incarnation reused across clean lifetimes",
         )?;
         incarnations.push(incarnation);
-        let flow = verify_flow(&records, &mut cursor, scenario, plan, source, file)?;
+        let flow =
+            verify_program_flow(&records, &mut cursor, scenario, plan, source, file, profile)?;
         let full_source = next(&records, &mut cursor, events[17], scenario)?;
         let source_attempts = verify_file_source(&full_source, file)?;
         for delivered in &flow.deliveries {
@@ -360,66 +489,238 @@ fn verify_lifetimes(
         verify_mapping_cancel(&mapping, &flow, file, scenario)?;
         let mapping_lifetime = next(&records, &mut cursor, mapping_lifetime_event, scenario)?;
         verify_mapping_lifetime(&mapping_lifetime, &flow, file, scenario)?;
-        if matches!(scenario, 8..=15) {
-            let record = next(&records, &mut cursor, execute::event, scenario)?;
-            execute::verify(&record, &flow, file)?;
-            if scenario >= 9 {
-                let retained = next(&records, &mut cursor, retained_reply::event, scenario)?;
-                retained_reply::verify(&retained, &record, &flow, file)?;
-                if scenario >= 10 {
-                    let writable = next(&records, &mut cursor, write::event, scenario)?;
-                    write::verify(&writable, &record, &retained, &flow, file)?;
-                    if scenario >= 11 {
-                        let anonymous = next(&records, &mut cursor, zero::event, scenario)?;
-                        zero::verify(&anonymous, &writable, &flow, file)?;
-                        if scenario >= 12 {
-                            let closed = next(&records, &mut cursor, close::event, scenario)?;
-                            close::verify(&closed, &anonymous, &flow, scenario)?;
-                            if scenario >= 13 {
-                                let owned = next(&records, &mut cursor, owned_rw::event, scenario)?;
-                                owned_rw::verify(
-                                    &owned, &closed, &anonymous, &writable, &flow, plan, scenario,
-                                )?;
-                                if scenario >= 14 {
-                                    let tls = next(&records, &mut cursor, tls::event, scenario)?;
-                                    tls::verify(&tls, &owned, &flow, scenario)?;
-                                    if scenario == 15 {
-                                        let tid =
-                                            next(&records, &mut cursor, tid::event, scenario)?;
-                                        tid::verify(&tid, &tls, &owned, &flow)?;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        verify_mapping_extensions(
+            &records,
+            &mut cursor,
+            scenario,
+            &flow,
+            file,
+            plan,
+            &mut last_elapsed_ns,
+        )?;
         let containment = next(&records, &mut cursor, containment_event, scenario)?;
         verify_containment(&containment, &flow, scenario, faults)?;
         let passed = next(&records, &mut cursor, events[18], scenario)?;
         verify_passed(&passed, &flow, source_attempts, scenario)?;
+        // Earlier lifetimes also exercise the write without exiting.
+        // Deliver only the final caller's verified capture to the smoke test.
+        if (profile == program_profile::echo && scenario == echo_last_scenario)
+            || (profile == program_profile::cat && scenario == last_scenario)
+        {
+            stdout = Some(
+                flow.stdout
+                    .ok_or("command exited without captured output")?,
+            );
+        }
     }
     check(
         cursor == records.len(),
         "file-reply transcript has unexpected trailing records",
     )?;
     Ok(run_evidence {
+        stdout,
         total_frames: required_number(&records[4], events[4], "total_frames")?,
         free_frames: required_number(&records[4], events[4], "free_frames")?,
         unavailable_frames: required_number(&records[4], events[4], "unavailable_frames")?,
     })
 }
 
+// Each retained lifetime adds one effect to the same ordered chain. Keep the
+// earlier reports available for cross-checking ownership and correlations.
+fn verify_mapping_extensions(
+    records: &[structured_record],
+    cursor: &mut usize,
+    scenario: u64,
+    flow: &flow,
+    file: &[u8],
+    plan: &[u64; plan_word_count],
+    last_elapsed_ns: &mut u64,
+) -> Result<(), String> {
+    let mut take = |name| next(records, cursor, name, scenario);
+    if scenario < 8 {
+        return Ok(());
+    }
+    let execute = take(execute::event)?;
+    execute::verify(&execute, flow, file)?;
+    if scenario < 9 {
+        return Ok(());
+    }
+    let retained = take(retained_reply::event)?;
+    retained_reply::verify(&retained, &execute, flow, file)?;
+    if scenario < 10 {
+        return Ok(());
+    }
+    let writable = take(write::event)?;
+    write::verify(&writable, &execute, &retained, flow, file)?;
+    if scenario < 11 {
+        return Ok(());
+    }
+    let anonymous = take(zero::event)?;
+    zero::verify(&anonymous, &writable, flow, file)?;
+    if scenario < 12 {
+        return Ok(());
+    }
+    let closed = take(close::event)?;
+    close::verify(&closed, &anonymous, flow, scenario)?;
+    if scenario < 13 {
+        return Ok(());
+    }
+    let owned = take(owned_rw::event)?;
+    owned_rw::verify(&owned, &closed, &anonymous, &writable, flow, plan, scenario)?;
+    if scenario < 14 {
+        return Ok(());
+    }
+    let tls = take(tls::event)?;
+    tls::verify(&tls, &owned, flow, scenario)?;
+    if scenario < 15 {
+        return Ok(());
+    }
+    let tid = take(tid::event)?;
+    tid::verify(&tid, &tls, &owned, flow, scenario)?;
+    if scenario < 16 {
+        return Ok(());
+    }
+    let robust_list = take(robust_list::event)?;
+    robust_list::verify(&robust_list, &tid, &owned, flow, scenario)?;
+    if scenario >= 17 {
+        rseq::verify(&robust_list, flow)?;
+    }
+    if scenario < 18 {
+        return Ok(());
+    }
+    let protected = take(relro::event)?;
+    relro::verify(&protected, &writable, &owned, flow, scenario)?;
+    if scenario < 19 {
+        return Ok(());
+    }
+    let executable = take(executable_relro::event)?;
+    let history = executable_relro::history {
+        write: &writable,
+        zero: &anonymous,
+        anonymous: &owned,
+        libc: &protected,
+    };
+    history.verify(&executable, flow, plan, scenario)?;
+    if scenario < 20 {
+        return Ok(());
+    }
+    let interpreter = take(interpreter_relro::event)?;
+    history.verify_interpreter(&interpreter, &executable, flow, plan, scenario)?;
+    if scenario >= 21 {
+        let limits = take(stack_limit::event)?;
+        stack_limit::verify(&limits, &interpreter, flow, plan, scenario)?;
+        match flow.profile {
+            program_profile::true_program => {
+                let retirement = take(process_exit::event)?;
+                process_exit::verify(&retirement, &limits, flow)?;
+            }
+            program_profile::cat | program_profile::echo => {
+                libc_startup::verify_chain(flow, &limits, scenario)?;
+                if scenario >= 23 {
+                    let first = take(libc_startup::clock_event)?;
+                    let earlier = libc_startup::verify_clock(&first, flow, plan, scenario, 27)?;
+                    check(
+                        earlier >= *last_elapsed_ns,
+                        "boot clock moved backwards across lifetimes",
+                    )?;
+                    *last_elapsed_ns = earlier;
+                    if scenario >= 24 {
+                        let second = take(libc_startup::clock_event)?;
+                        let later = libc_startup::verify_clock(&second, flow, plan, scenario, 28)?;
+                        check(later >= earlier, "monotonic clock moved backwards")?;
+                        *last_elapsed_ns = later;
+                        check(
+                            zero::words::<2>(&second, libc_startup::clock_event, "before_hex")?
+                                == zero::words::<2>(
+                                    &first,
+                                    libc_startup::clock_event,
+                                    "after_hex",
+                                )?,
+                            "repeated clock read lost the preceding stack output",
+                        )?;
+                    }
+                }
+                if scenario >= 27 {
+                    let heap = take(heap::event)?;
+                    heap::verify(
+                        &heap,
+                        &history,
+                        &executable,
+                        &interpreter,
+                        flow,
+                        plan,
+                        scenario,
+                    )?;
+                    if scenario >= 28 {
+                        verify_standard_io(&mut take, &heap, flow, plan, scenario)?;
+                    }
+                }
+                if (flow.profile == program_profile::echo && scenario == echo_last_scenario)
+                    || (flow.profile == program_profile::cat && scenario >= cat::exit_scenario)
+                {
+                    let retirement = take(process_exit::event)?;
+                    process_exit::verify(&retirement, &limits, flow)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// Echo writes after its first fstat. Cat reuses the same stack slot for
+// stdin and later writes from its committed read buffer.
+fn verify_standard_io(
+    take: &mut impl FnMut(&'static str) -> Result<structured_record, String>,
+    heap: &structured_record,
+    flow: &flow,
+    plan: &[u64; plan_word_count],
+    scenario: u64,
+) -> Result<(), String> {
+    let status = take(stdout_stat::event)?;
+    stdout_stat::verify(&status, heap, flow, plan, scenario)?;
+    let predecessor = if flow.profile == program_profile::cat {
+        let input = take(cat::input_event)?;
+        cat::verify_stdin(&input, &status, flow, plan, scenario)?;
+        if scenario < 31 {
+            return Ok(());
+        }
+        let read = take(cat::read_event)?;
+        cat::verify_read(&read, heap, flow, plan, scenario)?;
+        read
+    } else {
+        status
+    };
+    if flow.stdout.is_some() {
+        let write = take(stdout_write::event)?;
+        stdout_write::verify(&write, &predecessor, flow, scenario)?;
+    }
+    Ok(())
+}
+
 fn verify_ready(
     record: &structured_record,
     plan: &[u64; plan_word_count],
     file: &[u8],
+    profile: program_profile,
+    scenario: u64,
 ) -> Result<u64, String> {
+    if profile == program_profile::cat {
+        check(
+            plan[5] == 0x7fff_0000_fea0 && plan[12] == 0x4000_3ac0 && plan[15] == 0x4000_b000,
+            "unexpected cat stack, entry or break in retained plan",
+        )?;
+        require_number(record, events[8], "incarnation", scenario + 1)?;
+    } else if profile == program_profile::echo {
+        check(
+            plan[5] == 0x7fff_0000_fe90 && plan[12] == 0x4000_3010 && plan[15] == 0x4000_a000,
+            "unexpected echo stack, entry or break in retained plan",
+        )?;
+        require_number(record, events[8], "incarnation", scenario + 1)?;
+    }
     let numbers = [
         ("tasks", 3),
         ("regions", 9),
-        ("user_pages", linux_loader_entry_artifact::mapped_page_total),
+        ("user_pages", profile.page_total()),
         ("source_bytes", plan[2]),
         ("source_fnv64", plan[3]),
         ("file_source_bytes", file.len() as u64),
@@ -517,15 +818,18 @@ fn verify_mapping_return(boundary: &structured_record) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_flow(
+fn verify_program_flow(
     records: &[structured_record],
     cursor: &mut usize,
     scenario: u64,
     plan: &[u64; plan_word_count],
     source: &[u8],
     file: &[u8],
+    profile: program_profile,
 ) -> Result<flow, String> {
     let mut flow = flow {
+        profile,
+        generation: flow::scheduler_generation(profile, scenario),
         replies: Vec::new(),
         boundaries: Vec::new(),
         open_sequence: 0,
@@ -533,17 +837,26 @@ fn verify_flow(
         deliveries: Vec::new(),
         copy_bytes: 0,
         scoped_misses: 0,
+        stdout: None,
     };
     for sequence in 1..=boundary_limit as u64 {
         let boundary = next(records, cursor, events[9], scenario)?;
         let returned = boolean(&boundary, events[9], "returned_to_caller")?;
+        let exited = match profile {
+            program_profile::true_program => {
+                scenario == stack_scenario && sequence == stack_limit::next_sequence
+            }
+            program_profile::echo => scenario == echo_last_scenario && sequence == echo::last_call,
+            program_profile::cat => scenario >= cat::exit_scenario && sequence == cat::last_call,
+        };
+        require_bool(&boundary, events[9], "linux_exit_observed", exited)?;
         boundary_header(
             &boundary,
             sequence,
             returned,
             plan,
             source,
-            (matches!(scenario, 8..=15) && sequence >= 13).then_some(file),
+            (matches!(scenario, 8..=last_scenario) && sequence >= 13).then_some(file),
             if scenario >= 14 && sequence >= tls::next_sequence {
                 tls::fs_base
             } else {
@@ -552,6 +865,12 @@ fn verify_flow(
         )?;
         let number = required_number(&boundary, events[9], "number")?;
         let result = required_number(&boundary, events[9], "result_bits")?;
+        let verify_command = |frame| {
+            libc_startup::verify_invocation(
+                profile, &boundary, frame, sequence, returned, plan[15], scenario,
+            )
+            .map_err(|reason| format!("{profile:?} call {sequence}: {reason}"))
+        };
         let copied;
         if returned {
             check(
@@ -570,7 +889,7 @@ fn verify_flow(
                 "copy_bytes",
                 "copy_hex",
             ];
-            if matches!(scenario, 8..=15)
+            if matches!(scenario, 8..=last_scenario)
                 && (11..=11 + mapping_extensions(scenario)).contains(&sequence)
             {
                 reply_fields.push("correlation_hex");
@@ -586,10 +905,17 @@ fn verify_flow(
                 after[0] == result && before[1..] == after[1..],
                 "file reply changed caller frame outside RAX",
             )?;
-            if scenario >= 12 && matches!(sequence, 16..=19) {
-                require_number(&reply, events[10], "copy_bytes", 0)?;
+            if (profile == program_profile::echo && sequence == stdout_write::sequence)
+                || (profile == program_profile::cat && sequence == cat::write)
+            {
+                flow.stdout = Some(stdout_write::verify_copy(&reply, profile, scenario)?);
+                copied = Vec::new();
+            } else {
+                if scenario >= 12 && sequence >= 16 {
+                    require_number(&reply, events[10], "copy_bytes", 0)?;
+                }
+                copied = pathname(&reply, &boundary, plan, source, sequence)?;
             }
-            copied = pathname(&reply, &boundary, plan, source, sequence)?;
             flow.copy_bytes += required_number(&reply, events[10], "copy_bytes")?;
             if sequence <= 3 {
                 verify_boundary(&boundary, plan, source, sequence)?;
@@ -602,7 +928,7 @@ fn verify_flow(
                     "first mmap lacks completed file evidence or copied an unexpected pathname",
                 )?;
                 verify_mapping_return(&boundary)?;
-            } else if matches!(scenario, 8..=15) && sequence == 12 {
+            } else if matches!(scenario, 8..=last_scenario) && sequence == 12 {
                 check(
                     copied.is_empty(),
                     "execute reply copied an unexpected pathname",
@@ -632,8 +958,20 @@ fn verify_flow(
                 require_number(&boundary, events[9], "result_bits", owned_rw::base)?;
             } else if scenario >= 14 && sequence == tls::sequence {
                 require_number(&boundary, events[9], "result_bits", 0)?;
-            } else if scenario == 15 && sequence == tid::sequence {
+            } else if scenario >= 15 && sequence == tid::sequence {
                 require_number(&boundary, events[9], "result_bits", tid::value)?;
+            } else if scenario >= 16 && sequence == robust_list::sequence {
+                require_number(&boundary, events[9], "result_bits", 0)?;
+            } else if scenario >= 17 && sequence == rseq::sequence {
+                require_number(&boundary, events[9], "result_bits", rseq::enosys)?;
+            } else if (scenario >= 18 && sequence == relro::sequence)
+                || (scenario >= 19 && sequence == executable_relro::sequence)
+                || (scenario >= 20 && sequence == interpreter_relro::sequence)
+                || (scenario >= 21 && sequence == stack_limit::sequence)
+            {
+                require_number(&boundary, events[9], "result_bits", 0)?;
+            } else if profile != program_profile::true_program && sequence > stack_limit::sequence {
+                verify_command(&before)?;
             } else if path_shape(&boundary)? {
                 check(
                     !copied.is_empty(),
@@ -664,7 +1002,7 @@ fn verify_flow(
             flow.replies.push(reply);
         } else {
             check(
-                sequence > 4 && sequence < boundary_limit as u64,
+                sequence > 4 && (sequence < boundary_limit as u64 || exited),
                 "terminal before useful file progress or at observation exhaustion",
             )?;
             let terminal = next(records, cursor, events[16], scenario)?;
@@ -694,6 +1032,9 @@ fn verify_flow(
                 before == after,
                 "terminal operation changed its suspended caller frame",
             )?;
+            if profile != program_profile::true_program {
+                verify_command(&before)?;
+            }
             if scenario >= 12 {
                 require_number(&terminal, events[16], "copy_bytes", 0)?;
             }
@@ -707,7 +1048,7 @@ fn verify_flow(
                 &boundary,
                 events[9],
                 "result_bits",
-                if matches!(scenario, 0 | 8..=15) {
+                if !exited && matches!(scenario, 0 | 8..=last_scenario) {
                     (-38i64) as u64
                 } else {
                     0
@@ -735,9 +1076,6 @@ fn verify_flow(
                     copied.is_empty(),
                     "post-mapping observation processed a pathname before retirement",
                 )?;
-                // The next actual syscall is evidence, not a guessed policy.
-                // Its typed register capture and unchanged frame were checked
-                // above; even a normally supported syscall must retire here.
             } else {
                 let delivered = flow
                     .deliveries
@@ -755,7 +1093,7 @@ fn verify_flow(
             check(
                 flow.deliveries.len()
                     == match scenario {
-                        0 | 7..=15 => 4,
+                        0 | 7..=last_scenario => 4,
                         1 | 2 => 1,
                         3 | 4 => 2,
                         _ => 3,
@@ -1242,13 +1580,17 @@ fn verify_containment(
         record,
         containment_event,
         "fault_vector",
-        if matches!(scenario, 0 | 8..=15) { 0 } else { 6 },
+        if matches!(scenario, 0 | 8..=last_scenario) {
+            0
+        } else {
+            6
+        },
     )?;
     require_number(
         record,
         containment_event,
         "fault_instruction_pointer",
-        if matches!(scenario, 0 | 8..=15) {
+        if matches!(scenario, 0 | 8..=last_scenario) {
             0
         } else {
             faults[if staged_scenario(scenario) { 0 } else { 1 }]
@@ -1270,7 +1612,7 @@ fn verify_containment(
         record,
         containment_event,
         "expected_fault",
-        !matches!(scenario, 0 | 8..=15),
+        !matches!(scenario, 0 | 8..=last_scenario),
     )?;
     require_bool(record, containment_event, "peer_survived", true)
 }
@@ -1299,6 +1641,7 @@ fn verify_passed(
         .iter()
         .filter(|delivery| !delivery.metadata)
         .count() as u64;
+    let clock_reads = u64::from(scenario >= 23) + u64::from(scenario >= 24);
     let queries = raw - 3 - u64::from(unknown_scenario(scenario))
         + source_reads
         + 3 * u64::from(mapping_scenario(scenario))
@@ -1307,9 +1650,17 @@ fn verify_passed(
         + u64::from(scenario >= 11)
         + u64::from(scenario >= 13)
         + u64::from(scenario >= 14)
-        + u64::from(scenario == 15);
+        + u64::from(scenario >= 15)
+        + u64::from(scenario >= 16)
+        + u64::from(scenario >= 17)
+        + u64::from(scenario >= 18)
+        + u64::from(scenario >= 19)
+        + u64::from(scenario >= 20)
+        + scenario
+            .min(cat::exit_scenario)
+            .saturating_sub(stack_scenario - 1);
     let requests = raw - u64::from(unknown_scenario(scenario));
-    let completions = raw - u64::from(!matches!(scenario, 0 | 8..=15));
+    let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
     // return/retirement. Each delivery adds nine stage calls and four rejected
     // completions. Only data reads add a provider call and provider context;
@@ -1336,7 +1687,19 @@ fn verify_passed(
     // counts, for eight additional calls and two additional context queries.
     // Scenario 14 adds three FS stage calls, two refused completions and a
     // context recheck. Its reply and next request use the ordinary counts.
-    // Scenario 15 repeats those counts for the independent TID registration.
+    // Scenarios 15 and 16 repeat those counts for the TID and robust list.
+    // Scenario 17 adds one context recheck to the ordinary request, completion
+    // and query counts. Its scalar rseq refusal has no staging or copy calls.
+    // Each RELRO reply adds a recheck, three stage calls and two refused completions.
+    // The stack-limit query adds its own recheck, one early refusal and a
+    // nine-stage/four-refusal journal without another file delivery or read.
+    // The scalar error adds only its recheck and ordinary request, completion
+    // and context gates. Each clock read adds four sample calls and a
+    // 14-call output journal, again without another file delivery. The
+    // break query, growth refusal and heap mmap each add one context recheck.
+    // The stdout status rechecks context and uses the same 14 journal
+    // gates as the stack limit. It does not reopen the library service.
+    // Closing each stream adds one recheck besides the ordinary gates.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
@@ -1360,7 +1723,19 @@ fn verify_passed(
         + u64::from(scenario >= 12)
         + 4 * u64::from(scenario >= 13)
         + 5 * u64::from(scenario >= 14)
-        + 5 * u64::from(scenario == 15);
+        + 5 * u64::from(scenario >= 15)
+        + 5 * u64::from(scenario >= 16)
+        + 5 * u64::from(scenario >= 18)
+        + 5 * u64::from(scenario >= 19)
+        + 5 * u64::from(scenario >= 20)
+        + 14 * u64::from(scenario >= stack_scenario)
+        + 18 * clock_reads
+        + 14 * u64::from(scenario >= 28)
+        // The successful stdout reads already contribute to copy_bytes.
+        // Cat stages a second status and then the first read into its heap.
+        + 2 * u64::from(flow.stdout.is_some())
+        + 14 * u64::from(flow.profile == program_profile::cat && scenario >= 29)
+        + 14 * u64::from(flow.profile == program_profile::cat && scenario >= 31);
     let numbers = [
         ("raw_calls", raw),
         ("caller_returns", raw - 1),
@@ -1397,7 +1772,29 @@ mod tests {
 
     use super::*;
 
+    fn verify_flow(
+        records: &[structured_record],
+        cursor: &mut usize,
+        scenario: u64,
+        plan: &[u64; plan_word_count],
+        source: &[u8],
+        file: &[u8],
+    ) -> Result<flow, String> {
+        verify_program_flow(
+            records,
+            cursor,
+            scenario,
+            plan,
+            source,
+            file,
+            program_profile::true_program,
+        )
+    }
+
     const faults: [u64; 2] = [0x400500, 0x400502];
+    // Keep the caller's own table arena separate from both grafts.
+    const caller_root: u64 = 0x80_0000;
+    const caller_pdpt: u64 = caller_root + 0x1207;
     const fn patterned_file() -> [u8; 8193] {
         let mut bytes = [0; 8193];
         let mut index = 0;
@@ -2441,6 +2838,8 @@ mod tests {
             .unwrap()
             .clone();
         let flow = flow {
+            profile: program_profile::true_program,
+            generation: 1,
             replies: Vec::new(),
             boundaries: vec![terminal],
             open_sequence: 0,
@@ -2448,6 +2847,7 @@ mod tests {
             deliveries: Vec::new(),
             copy_bytes: 0,
             scoped_misses: 0,
+            stdout: None,
         };
         // A source one byte longer than the mapping's whole extent, so the
         // hash is required to cover the extent and stop. The extent follows
@@ -3096,10 +3496,22 @@ mod tests {
         assert!(verify_fixture(&changed, &changed_plan, &corrupt).is_err());
     }
 
+    mod break_tests;
+    mod cat_tests;
+    mod clock_tests;
     mod close_tests;
+    mod echo_tests;
+    mod executable_relro_tests;
     mod execute_tests;
+    mod heap_tests;
+    mod interpreter_relro_tests;
     mod owned_rw_tests;
+    mod relro_tests;
     mod retained_reply_tests;
+    mod robust_list_tests;
+    mod rseq_tests;
+    mod stack_limit_tests;
+    mod stdout_tests;
     mod tid_tests;
     mod tls_tests;
     mod write_tests;

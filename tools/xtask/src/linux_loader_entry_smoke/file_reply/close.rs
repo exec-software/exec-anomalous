@@ -26,6 +26,7 @@ pub(super) fn preserved_paths(
     ready: [u64; 24],
     before: [u64; 24],
     terminal: [u64; 24],
+    readonly_prefix: bool,
 ) -> Result<(), String> {
     for (index, ((ready, before), terminal)) in
         ready.into_iter().zip(before).zip(terminal).enumerate()
@@ -38,9 +39,12 @@ pub(super) fn preserved_paths(
             } else {
                 0
             };
+        // The second sample is the first page of the six-page private range.
+        // It must still be writable at close and at anonymous publication.
+        let reduced = if readonly_prefix && index == 7 { 2 } else { 0 };
         check(
             ready & !runtime_bits == before & !runtime_bits
-                && before & !runtime_bits == terminal & !runtime_bits
+                && before & !runtime_bits & !reduced == terminal & !runtime_bits
                 && ready & before & runtime_bits == ready & runtime_bits
                 && before & terminal & runtime_bits == before & runtime_bits,
             "close disturbed the published paths or lost an Accessed or Dirty witness",
@@ -171,5 +175,6 @@ pub(super) fn verify(
         words::<24>(anonymous, zero::event, "paths_ready_hex")?,
         words::<24>(record, event, "paths_before_hex")?,
         words::<24>(anonymous, zero::event, "paths_terminal_hex")?,
+        flow.raw_calls() > relro::sequence,
     )
 }

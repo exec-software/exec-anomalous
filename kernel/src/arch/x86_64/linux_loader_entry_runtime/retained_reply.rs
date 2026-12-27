@@ -31,7 +31,7 @@ impl retained_reply_observation {
     }
 
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if matches!(scenario, 9..=15) {
+        if matches!(scenario, 9..=last_scenario) {
             self.committed
                 && self.owner.sequence == 13
                 && self.after.is_some()
@@ -89,7 +89,7 @@ fn emit_words(serial: &mut serial_port, words: &[u64]) {
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.scenario, 9..=15) || state.fault_vector != 0 {
+    if !matches!(state.scenario, 9..=last_scenario) || state.fault_vector != 0 {
         return;
     }
     let value = &state.retained_reply;
@@ -113,16 +113,20 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         || value.owner.result != state.boundaries[12].result_bits
         || !preserved(execute, before, false)
         || !preserved(before, after, false)
-        || !preserved(after, terminal, matches!(state.scenario, 10..=15))
-        || (matches!(state.scenario, 10..=15)
+        || !preserved(
+            after,
+            terminal,
+            matches!(state.scenario, 10..=last_scenario),
+        )
+        || (matches!(state.scenario, 10..=last_scenario)
             && state
                 .mapping_write
                 .terminal
                 .as_ref()
                 .is_none_or(|write| terminal.destination_fnv64 != write.destination_fnv64))
-        || before.verified_bytes != state.file_binding.length()
-        || before.source_fnv64 != state.file_binding.fnv64()
-        || before.destination_fnv64 != state.file_binding.fnv64()
+        || before.verified_bytes != state.require_file_binding().length()
+        || before.source_fnv64 != state.require_file_binding().fnv64()
+        || before.destination_fnv64 != state.require_file_binding().fnv64()
         || !state.scratch_is_clear()
         || state.mapping_readback != [0; 4096]
         || state.execution.has_loader_mapping()
@@ -165,7 +169,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     let _ = write!(serial, r#"","frame_after_hex":""#);
     emit_frame(serial, &state.reply_frames[12][1]);
     let _ = write!(serial, "\"");
-    if matches!(state.scenario, 10..=15) {
+    if matches!(state.scenario, 10..=last_scenario) {
         let _ = write!(
             serial,
             r#", "terminal_destination_fnv64":{}"#,

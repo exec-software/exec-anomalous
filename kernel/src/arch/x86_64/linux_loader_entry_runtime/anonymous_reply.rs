@@ -1,11 +1,12 @@
-//! Metadata staging and sealed reply for one independent anonymous owner.
+//! Sealed replies for thread storage and the later allocation after startup.
 
 use super::close_reply::{closed_report_valid, follows};
 use super::mapping_zero::preserved_path;
 use super::*;
 use crate::arch::x86_64::owned_execution::loader_mapping_lifetime::{
     lifetime_context, loader_anonymous_base, loader_anonymous_context,
-    loader_anonymous_observation, loader_anonymous_terminal_observation, loader_zero_observation,
+    loader_anonymous_observation, loader_anonymous_terminal_observation, loader_heap_base,
+    loader_heap_bytes, loader_heap_sequence, loader_zero_observation,
 };
 use crate::scheduler::prepared_scheduler_call_reply;
 use anomalous_veil_protocol::anonymous_mapping::anonymous_mapping_call;
@@ -16,7 +17,15 @@ const close_sequence: u64 = sequence - 1;
 const reply_index: usize = sequence as usize - 1;
 const byte_length: u64 = 2 * paging::page_size;
 
+pub(super) const heap_sequence: u64 = loader_heap_sequence;
+const heap_index: usize = heap_sequence as usize - 1;
+
+pub(super) fn heap_scenario(scenario: u64) -> bool {
+    command_profile && scenario >= 27
+}
+
 struct staged_placement {
+    sequence: u64,
     base: u64,
     correlation: [u64; 4],
     close_correlation: [u64; 4],
@@ -51,7 +60,7 @@ impl anonymous_observation {
 
     pub(super) fn observe_next(&mut self, active_sequence: u64, correlation: [u64; 4]) {
         if !self.committed
-            || active_sequence != next_sequence
+            || self.ready.sequence.checked_add(1) != Some(active_sequence)
             || self.next_correlation != [0; 4]
             || !follows(self.ready.correlation, correlation)
         {
@@ -60,8 +69,27 @@ impl anonymous_observation {
         self.next_correlation = correlation;
     }
 
+    pub(super) fn heap_qualified(&self, state: &runtime) -> bool {
+        if !heap_scenario(state.scenario) {
+            return !self.committed && self.staged.is_none() && self.ready.sequence == 0;
+        }
+        self.committed
+            && self.ready.sequence == heap_sequence
+            && self.ready.base == loader_heap_base
+            && self.seam.is_some()
+            && self.next_correlation == state.reply_correlations[heap_index + 1]
+            && self.ready.correlation == state.reply_correlations[heap_index]
+            && self.ready.close_correlation == state.reply_correlations[heap_index - 1]
+            && self.staged.as_ref().is_some_and(|staged| {
+                staged.sequence == heap_sequence
+                    && staged.correlation == self.ready.correlation
+                    && staged.close_correlation == self.ready.close_correlation
+                    && staged.base == self.ready.base
+            })
+    }
+
     pub(super) fn qualified(&self, state: &runtime) -> bool {
-        if matches!(state.scenario, 13..=15) {
+        if matches!(state.scenario, 13..=last_scenario) {
             self.terminal_allowed(next_sequence)
                 && self.seam.is_some()
                 && self.ready.sequence == sequence
@@ -92,8 +120,62 @@ impl anonymous_observation {
 }
 
 impl runtime {
+    // The veil selects the Linux policy. Only the pinned successor of the
+    // unchanged scalar can propose this fixed, independently backed extent.
+    pub(super) fn inspect_heap_reply(&mut self, result: u64) -> bool {
+        if !heap_scenario(self.scenario)
+            || !self.authenticated_request(heap_sequence)
+            || !self.startup_scalar_successor()
+            || !self.anonymous.committed
+            || self.heap.staged.is_some()
+            || self.heap.committed
+            || result != loader_heap_base
+            || self.waiting.is_some()
+            || !self.copy.is_clear()
+            || !self.scratch_is_clear()
+            || self.mapping_readback != [0; 4096]
+            || self.stage_bytes.iter().any(|&byte| byte != 0)
+        {
+            return false;
+        }
+        let mut report = [0; 80];
+        self.read_service_report(&mut report);
+        if !closed_report_valid(&report, self.scenario, heap_sequence, heap_sequence - 1) {
+            return false;
+        }
+        self.heap.staged = Some(staged_placement {
+            sequence: heap_sequence,
+            base: result,
+            correlation: self.reply_correlations[heap_index],
+            close_correlation: self.reply_correlations[heap_index - 1],
+            request: self.request,
+            report,
+        });
+        true
+    }
+
+    pub(super) fn heap_successor(&self) -> bool {
+        let prior = self.heap.ready.correlation;
+        heap_scenario(self.scenario)
+            && self.heap.committed
+            && self.sequence == heap_sequence + 1
+            && self.raw_calls == self.sequence
+            && self.last_committed == heap_sequence
+            && self.caller_returns == self.last_committed
+            && self.boundaries[heap_index].result_bits == loader_heap_base
+            && self.boundaries[heap_index].fs_base == self.fs.after
+            && self.boundaries[heap_index + 1].fs_base == self.fs.after
+            && self.path_copies[heap_index].is_clear()
+            && prior == self.reply_correlations[heap_index]
+            && follows(self.reply_correlations[heap_index - 1], prior)
+            && self.pending.as_ref().is_some_and(|authority| {
+                authority.correlation_words() == self.heap.next_correlation
+                    && follows(prior, self.heap.next_correlation)
+            })
+    }
+
     fn anonymous_request_ready(&self) -> bool {
-        matches!(self.scenario, 13..=15)
+        matches!(self.scenario, 13..=last_scenario)
             && self.authenticated_request(sequence)
             && self.raw_calls == sequence
             && self.last_committed == close_sequence
@@ -178,7 +260,7 @@ impl runtime {
             tasks: &self.tasks,
             scheduler: &self.scheduler,
             authorization: self.pending.as_ref().unwrap(),
-            binding: self.file_binding,
+            binding: self.require_file_binding(),
             sequence,
             incarnation: self.incarnation,
         };
@@ -189,6 +271,7 @@ impl runtime {
             geometry.byte_length(),
         )?;
         self.anonymous.staged = Some(staged_placement {
+            sequence,
             base,
             correlation,
             close_correlation,
@@ -221,14 +304,19 @@ impl runtime {
     }
 
     #[inline(never)]
-    pub(super) fn capture_anonymous_copy(&mut self) {
-        let ready = &self.anonymous.ready;
+    pub(super) fn capture_anonymous_copy(&mut self, heap: bool) {
+        let observed = if heap {
+            &mut self.heap
+        } else {
+            &mut self.anonymous
+        };
+        let ready = &observed.ready;
         if !closed_report_valid(
             &self.service_report,
             self.scenario,
             self.sequence,
             self.last_committed,
-        ) || self.anonymous.seam.is_some()
+        ) || observed.seam.is_some()
         {
             fail("loader_anonymous_terminal_report");
         }
@@ -260,34 +348,40 @@ impl runtime {
         {
             fail("loader_anonymous_guard_copy");
         }
-        self.anonymous.seam = Some(seam);
+        observed.seam = Some(seam);
     }
 
     #[inline(never)]
     pub(super) fn finish_anonymous(&mut self, allocator: &mut frame_allocator<'_>) {
-        if !self.anonymous.committed {
-            return;
-        }
-        let terminal = self
-            .execution
-            .inspect_loader_anonymous_terminal(
-                allocator,
-                &mut self.copy_scratch,
-                &self.anonymous.ready,
-            )
-            .unwrap_or_else(|_| fail("loader_anonymous_terminal"));
-        if self.anonymous.seam != Some(terminal.seam) || !self.scratch_is_clear() {
-            fail("loader_anonymous_terminal_copy");
-        }
-        self.anonymous.terminal = Some(terminal);
-        // SAFETY: Bootstrap was restored and all execution owners fenced.
-        self.anonymous.entry_after_detach = Some(
-            unsafe {
-                self.execution
-                    .release_loader_anonymous_storage(allocator, &mut self.circles)
+        // Both observations were captured while the caller was suspended.
+        // Removing the newest directory restores the exact older composition.
+        for observed in [&mut self.heap, &mut self.anonymous] {
+            if !observed.committed {
+                continue;
             }
-            .unwrap_or_else(|_| fail("loader_anonymous_release")),
-        );
+            let terminal = self
+                .execution
+                .inspect_loader_anonymous_terminal(
+                    allocator,
+                    &mut self.copy_scratch,
+                    &observed.ready,
+                )
+                .unwrap_or_else(|_| fail("loader_anonymous_terminal"));
+            if observed.seam != Some(terminal.seam)
+                || self.copy_scratch.iter().any(|&byte| byte != 0)
+            {
+                fail("loader_anonymous_terminal_copy");
+            }
+            observed.terminal = Some(terminal);
+            // SAFETY: Bootstrap was restored and all execution owners fenced.
+            observed.entry_after_detach = Some(
+                unsafe {
+                    self.execution
+                        .release_loader_anonymous_storage(allocator, &mut self.circles)
+                }
+                .unwrap_or_else(|_| fail("loader_anonymous_release")),
+            );
+        }
     }
 }
 
@@ -305,11 +399,15 @@ pub(super) fn commit(
 ) {
     let staged = observed.staged.as_ref().unwrap();
     let context = loader_anonymous_context {
-        sequence,
+        sequence: staged.sequence,
         incarnation,
         binding,
         close_correlation: staged.close_correlation,
-        byte_length,
+        byte_length: if staged.sequence == heap_sequence {
+            loader_heap_bytes
+        } else {
+            byte_length
+        },
         result_base: staged.base,
         zero,
     };
@@ -331,7 +429,7 @@ pub(super) fn commit(
 
 #[inline(never)]
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.scenario, 13..=15) || state.fault_vector != 0 {
+    if !matches!(state.scenario, 13..=last_scenario) || state.fault_vector != 0 {
         return;
     }
     let observed = &state.anonymous;
@@ -380,7 +478,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
             .zip(&old.paths)
             .enumerate()
             .all(|(idx, ((a, b), c))| {
-                preserved_path(a, b, idx != 0) && preserved_path(b, c, idx != 0)
+                preserved_path(a, b, idx != 0) && state.prior_path_to_terminal(idx, b, c)
             })
         || ready.prior_source_fnv64 != old.source_fnv64
         || observed.entry_after_detach != Some(0)
@@ -398,6 +496,49 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     );
 }
 
+#[inline(never)]
+pub(super) fn emit_heap(state: &runtime, serial: &mut serial_port) {
+    if !heap_scenario(state.scenario) {
+        return;
+    }
+    let observed = &state.heap;
+    let terminal = observed
+        .terminal
+        .as_ref()
+        .unwrap_or_else(|| fail("loader_heap_terminal_missing"));
+    let ready = &observed.ready;
+    let [before, after] = &state.reply_frames[heap_index];
+    if !observed.heap_qualified(state)
+        || ready.verified_zero_bytes != loader_heap_bytes
+        || ready.byte_length != loader_heap_bytes
+        || ready.base != state.boundaries[heap_index].result_bits
+        || after[0] != ready.base
+        || before[1..] != after[1..]
+        // The heap's immediate successor is always call 32. Its frame
+        // stays terminal only in the launch that stops before the copy.
+        || state.terminal_frames != [state.reply_frames[state.caller_returns as usize][0]; 2]
+        || !state.path_copies[heap_index].is_clear()
+        || !state.path_copies[heap_index + 1].is_clear()
+        || !ready
+            .paths
+            .iter()
+            .zip(&terminal.paths)
+            .all(|(a, b)| preserved_path(a, b, true))
+        || observed.entry_after_detach != Some(0)
+        || !state.scratch_is_clear()
+    {
+        fail("loader_heap_observation_identity");
+    }
+    emit_placement(
+        serial,
+        state.scenario,
+        observed,
+        observed.staged.as_ref().unwrap(),
+        terminal,
+        state.mapping_zero.ready.candidate_root,
+    );
+}
+
 fn emit_placement(
     serial: &mut serial_port,
     scenario: u64,
@@ -407,24 +548,39 @@ fn emit_placement(
     primary_root: u64,
 ) {
     let ready = &observed.ready;
+    let heap = ready.sequence == heap_sequence;
+    let name = if heap { "heap" } else { "anonymous" };
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.anonymous","level":"info","scenario":{scenario},"sequence":17,"next_sequence":18,"result_bits":{},"base":{},"byte_length":{},"stage_attempts":{},"stage_rejections":{},"completion_rejections":{},"verified_zero_bytes":{},"initial_fnv64":{},"terminal_fnv64":{},"terminal_nonzero_bytes":{},"prior_source_fnv64":{}"#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.{name}","level":"info","scenario":{scenario},"sequence":{},"next_sequence":{},"result_bits":{},"base":{},"byte_length":{}"#,
+        ready.sequence,
+        ready.sequence + 1,
         ready.base,
         ready.base,
-        ready.byte_length,
-        observed.attempts,
-        observed.rejections,
-        observed.completion_rejections,
-        ready.verified_zero_bytes,
-        ready.zero_fnv64,
-        terminal.data_fnv64,
-        terminal.nonzero_bytes,
-        ready.prior_source_fnv64
+        ready.byte_length
     );
+    if !heap {
+        let _ = write!(
+            serial,
+            r#","stage_attempts":{},"stage_rejections":{},"completion_rejections":{}"#,
+            observed.attempts, observed.rejections, observed.completion_rejections
+        );
+    }
     let _ = write!(
         serial,
-        r#","caller_root":{},"primary_root":{},"candidate_root":{},"table_base":{},"data_base":{},"added_data_frames":{},"added_table_frames":{},"added_active_leases":{},"added_bound_leases":{},"parent_slot":5,"entry_before":{},"installed_entry":{},"parent_terminal":{},"entry_after_detach":{}"#,
+        r#","verified_zero_bytes":{},"initial_fnv64":{},"terminal_fnv64":{},"terminal_nonzero_bytes":{}"#,
+        ready.verified_zero_bytes, ready.zero_fnv64, terminal.data_fnv64, terminal.nonzero_bytes
+    );
+    if !heap {
+        let _ = write!(
+            serial,
+            r#","prior_source_fnv64":{}"#,
+            ready.prior_source_fnv64
+        );
+    }
+    let _ = write!(
+        serial,
+        r#","caller_root":{},"primary_root":{},"candidate_root":{},"table_base":{},"data_base":{},"added_data_frames":{},"added_table_frames":{},"added_active_leases":{},"added_bound_leases":{},"parent_slot":{},"entry_before":{},"installed_entry":{},"parent_terminal":{},"entry_after_detach":{}"#,
         ready.caller_root,
         primary_root,
         ready.candidate_root,
@@ -434,6 +590,7 @@ fn emit_placement(
         ready.table_frames,
         ready.leases,
         ready.leases,
+        ready.base >> 30,
         ready.parent_before,
         ready.parent_ready,
         terminal.parent_terminal,
@@ -443,10 +600,20 @@ fn emit_placement(
         ("ready_paths_hex", ready.paths.as_flattened()),
         ("terminal_paths_hex", terminal.paths.as_flattened()),
         ("prior_paths_hex", ready.prior_paths.as_flattened()),
-        ("close_correlation_hex", ready.close_correlation.as_slice()),
+        (
+            if heap {
+                "prior_correlation_hex"
+            } else {
+                "close_correlation_hex"
+            },
+            ready.close_correlation.as_slice(),
+        ),
         ("correlation_hex", ready.correlation.as_slice()),
         ("next_correlation_hex", observed.next_correlation.as_slice()),
     ] {
+        if heap && field == "prior_paths_hex" {
+            continue;
+        }
         let _ = write!(serial, r#","{field}":""#);
         for word in words {
             emit_hex(serial, &word.to_le_bytes());
@@ -461,6 +628,13 @@ fn emit_placement(
         let _ = write!(serial, r#","{field}":""#);
         emit_hex(serial, data);
         let _ = write!(serial, "\"");
+    }
+    if heap {
+        let _ = writeln!(
+            serial,
+            r#","committed":true,"whole_tree_verified":true,"guard_copy_rejected":true,"translations_invalidated":true,"terminal_release":true}}"#
+        );
+        return;
     }
     let _ = writeln!(
         serial,

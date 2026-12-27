@@ -126,7 +126,7 @@ pub(super) fn fixture() -> (
         ("initial_fnv64", initial_hash),
         ("terminal_fnv64", initial_hash),
         ("terminal_nonzero_bytes", 0),
-        ("caller_root", 0x1000),
+        ("caller_root", caller_root),
         ("primary_root", 0x2000),
         ("candidate_root", table),
         ("table_base", table),

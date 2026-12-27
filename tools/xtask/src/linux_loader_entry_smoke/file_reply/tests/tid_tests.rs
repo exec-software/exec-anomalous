@@ -7,7 +7,7 @@ const scenario: u64 = 15;
 const arguments: [u64; 6] = [tid::address, tls::fs_base, 1610846408, 136, 136, 0];
 const report_magic: u64 = u64::from_le_bytes(*b"ANFSPR01");
 
-fn fixture() -> (
+pub(super) fn fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
@@ -158,7 +158,7 @@ fn tid_reply_preserves_prior_lifetimes_and_leaves_sequence_twenty_opaque() {
     let (mut records, plan, source, file) = fixture();
     assert_eq!(records.len(), 622);
     let verify = |rows: &[structured_record]| {
-        super::verify(&transcript(rows), &plan, &source, &file, faults)
+        verify_lifetimes(&transcript(rows), &plan, &source, &file, faults, 16)
     };
     verify(&records).unwrap();
     assert!(verify(&records[..position(&records, scenario, events[8], None)]).is_err());
@@ -201,7 +201,7 @@ fn registration_preserves_request_word_and_binds_the_retired_mapping() {
     let evidence = extract(tid::event);
     let anonymous = extract(owned_rw::event);
     let fs = extract(tls::event);
-    let verify = |row: &structured_record| tid::verify(row, &fs, &anonymous, &flow);
+    let verify = |row: &structured_record| tid::verify(row, &fs, &anonymous, &flow, scenario);
     verify(&evidence).unwrap();
     for (field, value) in [
         ("address", tid::address + 4),
@@ -209,6 +209,7 @@ fn registration_preserves_request_word_and_binds_the_retired_mapping() {
         ("physical_address", tid::address),
         ("word_at_commit", 1),
         ("word_at_retirement", u64::from(u32::MAX) + 1),
+        ("word_at_retirement", 0),
     ] {
         let mut changed = evidence.clone();
         number(&mut changed, field, value);
@@ -235,7 +236,4 @@ fn registration_preserves_request_word_and_binds_the_retired_mapping() {
         string(&mut changed, field, &value);
         assert!(verify(&changed).is_err(), "{field}");
     }
-    let mut changed = evidence;
-    number(&mut changed, "word_at_retirement", 0);
-    verify(&changed).unwrap();
 }

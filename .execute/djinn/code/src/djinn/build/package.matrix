@@ -1,0 +1,121 @@
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+!!! The freestanding Rust driver owns the host / guest split. A workspace
+!!! build would try to link kernel vessels for the development host.
+book djinn.build
+
+read everything from nil.std.system
+read everything from nil.std.system.process
+read everything from nil.std.io
+read everything from nil.std.text
+read everything from nil.std.core
+read everything from nil.std.collections
+read everything from djinn.paths
+
+text-field receives doc as nil.std.nildata.Value, key as text returns text begin paragraph
+    value result is nil.std.nildata::object_get with `value` being doc, key being key
+    when result.is-error with nothing then give "" end when
+    value slot is result.unwrap with nothing
+    when slot.is-none with nothing then give "" end when
+    value content is nil.std.nildata::text_value with `value` being slot.unwrap with nothing
+    when content.is-error with nothing then give "" end when
+    give content.unwrap with nothing
+end paragraph
+
+!!! The hosted workflow and local build share an explicit policy. Reject
+!!! missing or weakened controls instead of silently substituting defaults.
+policy-field receives config as nil.std.nildata.Value, key as text returns text begin paragraph
+    value entry is nil.std.nildata::object_get with `value` being config, key being key
+    when entry.is-error with nothing then give "" end when
+    value item is entry.unwrap with nothing
+    when item.is-none with nothing then give "" end when
+    value serialized is nil.std.nildata::to_json with `value` being item.unwrap with nothing
+    when serialized.is-error with nothing then give "" end when
+    give serialized.unwrap with nothing
+end paragraph
+
+policy-valid receives doc as nil.std.nildata.Value returns boolean begin paragraph
+    value entry is nil.std.nildata::object_get with `value` being doc, key being "audit"
+    when entry.is-error with nothing then give no end when
+    value item is entry.unwrap with nothing
+    when item.is-none with nothing then give no end when
+    value config is item.unwrap with nothing
+    when (policy-field with config being config, key being "enabled") does not equal "true" then give no end when
+    when (policy-field with config being config, key being "gateBuild") does not equal "true" then give no end when
+    when (policy-field with config being config, key being "sweepMinutes") does not equal "30" then give no end when
+    value detectors is policy-field with config being config, key being "detectors"
+    give detectors equals ("[" plus quote plus "secrets" plus quote plus "," plus quote plus "integrity" plus quote plus "]")
+end paragraph
+
+!!! Only this profile permits a freestanding build. Read the actual nildata
+!!! object, including tag types, instead of matching portions of its text.
+public project-valid receives root as text returns boolean begin paragraph
+    when root equals "" then give no end when
+    value path is combine with part1 being root, part2 being "djinn.anomalous.nildata"
+    value data is nil.std.io::read_regular_bytes with path being path, maximum_bytes being 1048576
+    when data.is-error with nothing then give no end when
+    value parsed is nil.std.nildata::loads with source being (nil.std.text::from_bytes with data being data.unwrap with nothing)
+    when parsed.is-error with nothing then give no end when
+    value doc is parsed.unwrap with nothing
+    when (text-field with doc being doc, key being "schema") does not equal "djinn.project.v1" then give no end when
+    when (text-field with doc being doc, key being "name") does not equal "anomalous" then give no end when
+    value project-version is read-text with path being (combine with part1 being root, part2 being "VERSION")
+    when project-version.is-error with nothing then give no end when
+    value declared is (text-field with doc being doc, key being "version")
+    when declared equals "" or declared does not equal (nil.std.text::trim with s being project-version.unwrap with nothing) then give no end when
+    value result is nil.std.nildata::object_get with `value` being doc, key being "tags"
+    when result.is-error with nothing then give no end when
+    value slot is result.unwrap with nothing
+    when slot.is-none with nothing then give no end when
+    value tags is slot.unwrap with nothing
+    value limit is nil.std.nildata::size with `value` being tags
+    when limit.is-error with nothing then give no end when
+    variable index as number is 0
+    variable rust as boolean is no
+    variable freestanding as boolean is no
+    repeat while index is less than (limit.unwrap with nothing)
+        value entry is nil.std.nildata::array_get with `value` being tags, index being index
+        when entry.is-error with nothing then give no end when
+        value item is entry.unwrap with nothing
+        when item.is-none with nothing then give no end when
+        value tag is nil.std.nildata::text_value with `value` being item.unwrap with nothing
+        when tag.is-error with nothing then give no end when
+        value name is tag.unwrap with nothing
+        when name equals "rust" then set rust to yes end when
+        when name equals "freestanding" then set freestanding to yes end when
+        set index to index plus 1
+    end repeat
+    give rust and freestanding and (policy-valid with doc being doc)
+end paragraph
+
+public build-command-run returns number begin paragraph
+    value root is find-project-root with nothing
+    when not (project-valid with root being root) then
+        say "djinn: expected djinn.anomalous.nildata with matching VERSION, rust + freestanding tags and the required audit policy"
+        give 2
+    end when
+    !!! Load only the provider delivered beside this executable. Pass the
+    !!! project and all arguments separately without a shell command string.
+    variable launch as array of text is ["-I", "-S", "-B", "-c"]
+    append ("import os, pathlib, runpy, sys" plus newline plus
+        "tool = pathlib.Path(os.readlink('/proc/%d/exe' % os.getppid()))" plus newline plus
+        "scripts = tool.parent / 'djinn/code/scripts'" plus newline plus
+        "provider = scripts / 'anomalous.py'" plus newline plus
+        "if provider.resolve() != provider or tool.parent.parent != pathlib.Path(sys.argv[1]).resolve(): raise SystemExit('djinn: use the bundle shipped by this project')" plus newline plus
+        "sys.path.insert(0, str(scripts))" plus newline plus
+        "runpy.run_path(str(provider), run_name='__main__')") to launch
+    append root to launch
+    variable index as number is 0
+    repeat while index is less than (arg_count with nothing)
+        append (arg with index being index) to launch
+        set index to index plus 1
+    end repeat
+    value child is nil.std.system.process::run_wait with "python3", launch
+    when child.is-error with nothing then
+        say ("djinn: " plus child.unwrap_error with nothing)
+        give 1
+    end when
+    value report is child.unwrap with nothing
+    when report.stdout does not equal "" then say report.stdout end when
+    when report.stderr does not equal "" then say report.stderr end when
+    give report.exit_code
+end paragraph

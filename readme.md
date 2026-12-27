@@ -1,0 +1,328 @@
+# Anomalous
+
+Anomalous is an x86-64 operating system from [Execute Software](https://executesoftware.com)
+for people and software agents. Its desktop and automation APIs are designed
+around a shared view of system state. A person and an agent should be able to
+inspect the same actions and understand why the system allowed or refused a
+request.
+
+The **pre-alpha** build boots in QEMU. You can explore the native desktop,
+switch workspaces, and return to the kernel shell. Use a virtual machine for
+development and keep sensitive data off the guest. General application support,
+remote agent access, and production security are still in development.
+
+[Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
+
+## Lambda desktop preview
+
+These screenshots show the Linux-hosted development build of Lambda running
+through Oculus. QEMU can run the [Uniscreen guest](#run-uniscreen-in-qemu)
+with a pinned SDK or the [Workspace demo](#boot-in-qemu) with the bundled tools.
+
+![Lambda’s Time desk with a clock and calendar on a dark particle canvas](assets/desktop/lambda-time.png)
+
+The **Time** desk pairs a clock with a calendar. On **Workspace**, press
+**Ctrl+K**, search for `place` and choose **Place Time layout**. The clock
+and calendar join the Geometry and Session cards on the same desk. Drag
+the cards into position and press **T** to switch themes.
+
+| Find a layout in the command palette | Arrange the four cards on one desk |
+| --- | --- |
+| [![Lambda command palette showing Place Time layout](assets/desktop/lambda-commands.png)](assets/desktop/lambda-commands.png) | [![Lambda in the light theme with Clock, Calendar, Geometry and Session arranged in two rows](assets/desktop/lambda-workspace.png)](assets/desktop/lambda-workspace.png) |
+
+## Boot in QEMU
+
+Use x86-64 Linux with Git, Python 3.11 or newer, Bash, GNU binutils, a
+host linker, rustup and `qemu-system-x86_64`. The [toolchain file](rust-toolchain.toml)
+selects the Rust nightly, components and freestanding target. The starter
+commands use the bundled Djinn executable (`libz3-4` on Ubuntu 24.04).
+They need no separate NIL SDK,
+optional submodules or model weights.
+
+The build scans the checkout with Gitleaks 8.30.1. The example installs
+it locally using `curl` and `tar`. If that version is already on `PATH`
+or selected with `GITLEAKS`, use `./setup.sh` without the flag.
+
+```sh
+git clone https://github.com/exec-software/exec-anomalous.git
+cd exec-anomalous
+./setup.sh --scanner
+./djinn build
+./djinn run -- smoke
+```
+
+[Djinn](docs/djinn.md) builds `build/anomalous.img`. The smoke test builds
+its own configuration, boots it headlessly and checks the serial log for
+`boot.ready` and `kernel.interrupts.ready`. Keep these development images off
+physical disks.
+
+Run `./djinn run` for an interactive QEMU boot. On a host with a graphical
+display, launch the standalone Workspace demo with the following command.
+
+```sh
+./djinn run -- workspace-run
+```
+
+This builds `build/workspace-dev.img` and starts QEMU. Linux hosts try KVM
+first and fall back to software emulation. To select software emulation
+explicitly, run `ANOMALOUS_QEMU_ACCEL=tcg ./djinn run -- workspace-run`.
+
+![Anomalous in QEMU with the dark theme and a chart open in Graphics Lab](assets/desktop/workspace.png)
+
+| Try this | Keys |
+| --- | --- |
+| Open the application launcher | **F1**, then arrow keys and **Enter** |
+| Reproduce the Graphics Lab screenshot from a fresh session | **F2** for Graphics Lab, **F3** for the chart, **C** for the dark theme |
+| Change the layout or switch workspaces | **T** to cycle layouts, **1** or **2** to switch |
+| Return to the shell from the desktop | **Esc** outside the editor or menu, then type `desktop` to start a fresh session |
+
+Close QEMU to stop the guest. The [development guide](docs/development-guide.md)
+covers mouse controls, the in-memory editor, additional boot tests, and the
+optional VirtualBox workflow.
+
+## Run Uniscreen in QEMU
+
+For the native Ny desktop, install the [pinned guest SDK](docs/optional-runtime.md#uniscreen-guest)
+in `runtime/`. From the same checkout, fetch the display drivers and default
+agent, then launch the desktop.
+
+```sh
+git submodule update --init vesper/radeon vesper/edid vessels/atoma
+./djinn run -- uniscreen-run
+```
+
+Press **Tab** to switch desks or **Ctrl+K** to find commands, settings and
+shortcut bindings. Hover over an icon or press **/** to explore the UNIBAR.
+Use **Tab** on a tooltip to reach a related action such as **Personalize
+canvas** from Settings. **D** opens the drawer. Drag the preview in
+**Settings → Drawer settings** to change its position. Press **M** to
+enable particle motion and click the canvas for a ripple. **Q** from the
+desk returns to the shell.
+
+[Oculus](oculus/README.md#boot-the-uniscreen-in-anomalous) composites
+the desktop on the CPU. **Settings → Display** shows the PCI adapter
+identified by [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
+and the preferred timing reported by [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)
+when available. The guest keeps the boot framebuffer. Search the palette
+for [Atoma](https://github.com/exec-software/exec-anomalous-vessels-atoma)
+to see the default agent's status. Native agent transport and operation
+dispatch are still in development.
+
+Use `./djinn run -- uniscreen-smoke` for the [headless input, frame and
+shell checks](docs/development-guide.md#uniscreen-desktop).
+
+## Design goals
+
+A person can ask an agent to act on their behalf and then step away. The
+[authorization model](docs/adr/0175-enforce-authority-at-every-link-of-a-transaction.md)
+distinguishes the caller, the action, and whether someone is present.
+The kernel checks permissions as data moves between components.
+
+Applications are designed to expose operations that a person, another program,
+or an agent can combine in a workflow. The [Lambda desktop design](specs/system/lambda-desktop.md)
+represents programs and data as shapes on tabbed desks. One Uniscreen hosts
+the desks. The UNIBAR follows the active application and opens system tools
+as inlays.
+
+The [storage specification](specs/system/filesystem.md) describes recovery
+and a single root with stable file identities, tags, and no filename
+extensions. The planned file manager will let people hide or sort items
+and show the same file in several nested virtual folders without duplicating
+it. Searches and changes to the view preserve the file's identity and history.
+
+## How the system fits together
+
+- [Threshold](boot/) loads the [Rust kernel](kernel/) from a BIOS disk image.
+  The kernel tests exercise memory ownership, interrupts, task isolation,
+  preemption, and recovery after a fault.
+- The [workspace service](vessels/anomalous-workspace-service/) hosts the
+  Ny presenter in the Uniscreen image. In the earlier Workspace demo, it
+  draws the desktop and runs the launcher's built-in applications in one process.
+- The [control ABI](crates/anomalous-abi/) defines the messages used to
+  inspect state and request operations. The [session router](crates/anomalous-session-router/)
+  and [desktop service](crates/anomalous-desktop-service/) exercise routing
+  and presentation on the host.
+- The [NIL executor](crates/anomalous-program-executor/) runs selected programs
+  on the host. A separate [native test program](vessels/anomalous-ny-vessel/)
+  combines Ny and Matrix to exercise console I/O, drawing, and failure
+  handling with a [pinned toolchain](tools/xtask/src/ny_vessel_artifact.rs).
+  General native execution has [additional requirements](specs/system/execution-readiness.md).
+- The [ELF adapter](crates/anomalous-elf-adapter/) runs three unchanged,
+  dynamically linked Linux programs under fixed launch profiles in QEMU.
+  [`true`](docs/adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md)
+  exits successfully, [`echo`](docs/adr/0210-capture-linux-echo-output-and-exit.md)
+  writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
+  copies binary and text input. General Linux applications remain unsupported.
+- The [Android NDK test](tools/android-ndk/README.md) runs x86-64 startup code
+  and a syscall in the guest. A [separate Android 16 linker test](docs/adr/0213-observe-the-android-linker-first-call.md)
+  reaches the first `ARCH_SET_FS` request and stops before the program entry
+  point. Anomalous cannot launch APKs.
+
+In Anomalous terminology, a **vessel** is a supervised user-space service,
+a **rite** describes an operation, and a **sigil** represents scoped authority.
+See the [glossary](docs/nomenclature.md) for the full vocabulary.
+
+## Build applications and desktop components
+
+Start with [Anomalous Dimension](https://github.com/exec-software/exec-anomalous-dimension),
+the public application development kit. Each interface has a manifest that
+distinguishes tested operations from declarations.
+
+The [Ny vessel](tools/xtask/src/ny_vessel_artifact.rs) requires its pinned
+SDK generation in `runtime/`. With that generation installed, run
+`./djinn run -- ny-vessel-smoke` to exercise [port and endpoint operations](docs/adr/0176-give-programs-rites-for-the-links-and-keep-the-decisions-with-people.md)
+in QEMU. The supervisor supplies endpoints, a bond, a purpose, and an actor
+for one inspected Ny image. The [link admission tests](docs/adr/0183-qualify-ny-link-admission.md)
+send a labelled message, retry a refused receive with the allowed purpose,
+and verify that an unattended launch cannot send. A third launch stays
+attended while the supervisor [withdraws the send right](docs/adr/0186-withdraw-rights-between-rites.md)
+after the port opens. Normal boot excludes this fixture. The general launcher
+still needs to authenticate packages and user decisions, issue grants, and
+revoke them.
+
+The [Oculus windowing layer](oculus/src/oculus/lattice/) implements the
+layout model for [Lambda](docs/adr/0178-make-the-lattice-the-windowing-model-and-keep-the-compositor.md).
+Its Matrix tests cover splitting a region, placing panes, and dragging a pane
+between tiled and free layouts. On Linux, [Oculus](oculus/README.md) runs
+Lambda's Ny controller and can open server-backed Antimatter Lambda in one
+child WebView inside a NIL UI window. Oculus and the freestanding Ny drawing
+vessel share the Matrix code that calculates split boundaries. The
+Uniscreen guest shares that calculation and the Ny command catalogue.
+The full Lambda controller, editable Wiring and the server-backed WebView
+remain on Linux.
+See the [native layout decision](docs/adr/0182-unpin-the-vendored-nil-toolchain-before-running-the-lattice-natively.md)
+and the separate work on [HAG device access](docs/adr/0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md).
+
+To run the standalone layout tests on the host, select an installed
+[NIL SDK](https://github.com/exec-software/exec-nilf)
+containing `nilcompiler`, `nilinterpreter` and `nilstd/`.
+
+```sh
+export NY_RUNTIME_DIR=/absolute/path/to/sdk
+./djinn run -- oculus-lattice-smoke
+./djinn run -- oculus-move-smoke
+```
+
+## Development and testing
+
+Run `./djinn test` to test the ABI, ELF adapter, kernel library and
+Rust image builder without booting a guest. Use `./djinn run -- list`
+to find a specific build or component check. The
+[Djinn guide](docs/djinn.md) explains which tests need additional inputs
+and lists [guest checks](docs/djinn.md#guest-checks) for QEMU.
+
+Use `./setup.sh --tools` to install the pinned formatter and scanner.
+Run `./djinn format --check` and `./djinn scan` before sending changes.
+The [security guide](docs/djinn.md#scan-source-and-history) covers the
+scheduled checks. Build the [searchable manual](docs/djinn.md#read-the-local-manual)
+with `./djinn doc` after installing Python Markdown.
+
+The full `./djinn check` suite also builds guest images, checks formatting,
+runs Clippy and exercises the standalone Oculus suites. Provision the
+[pinned Linux inputs](#pinned-linux-regression-inputs) and a compatible
+[Oculus SDK](oculus/README.md#dependencies) first. Oculus looks in `runtime/`
+by default. Set `NY_RUNTIME_DIR` to an absolute SDK path to override it.
+Use `./djinn clean` to clear Cargo output and generated images and logs at
+the top of `build/`.
+
+Ny and Matrix are the languages for new services and applications. Rust and
+assembly remain the reference for the boot path. See the
+[optional runtime guide](docs/optional-runtime.md) for current and legacy
+SDK paths. The [Eidolon codec](eidolon/README.md#try-the-reference-codec)
+has a Python reference implementation you can test without an SDK.
+
+This repository includes the bootloader, kernel, core specifications, and
+[vessels](vessels/). Components follow the
+[package and symbol hierarchy](docs/package-layout.md) with independently
+versioned `exec-anomalous-<area>-<project>` repositories and Djinn manifests.
+Some tools require access to
+[optional submodules](.gitmodules). The separate Archon checks require GNU
+Make and an initialized `grimoire/matrix` submodule. See the
+[repository layout](docs/adr/0172-adopt-the-gigarepo-layout-and-the-grimoire-term.md)
+and [application kit decision](docs/adr/0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md)
+for the division of responsibilities.
+
+### Android and native checks
+
+To exercise the ELF parser and the Android runtime planner on the host, run
+`cargo test --locked -p anomalous-elf-adapter --lib --features android_image`.
+The [Android guide](tools/android-ndk/README.md) lists the NDK and runtime
+inputs for the guest tests, including `./djinn run -- android-linker-smoke`.
+
+`./djinn run -- threshold-stream-smoke` tests the BIOS loader in QEMU with temporary
+images up to the [4 MiB kernel file limit](specs/system/boot.md#bios-kernel-transfer).
+It also checks that corrupted and oversized images stop before kernel entry.
+
+With the native renderer baseline fixtures provisioned,
+`./djinn run -- native-renderer-residency-smoke` boots a separate Antimatter image
+at the [3 MiB native resident limit](docs/adr/0200-expand-native-kernel-residency.md)
+and checks Matrix save and recovery across the second page table.
+
+With those same fixtures, `./djinn run -- native-renderer-comparison-smoke` checks
+the [Antimatter conversation baseline](docs/adr/0201-freeze-antimatter-conversation-comparisons.md).
+It runs the reader and a 27-step keyboard replay on fresh encrypted
+disks. The replay needs QEMU and `qemu-img` on Linux and uses two fixed
+answers without starting a model.
+
+## Pinned Linux regression inputs
+
+The Linux loader tests require binaries that match recorded hashes.
+After a host upgrade, use these variables to select retained copies. The
+same checks apply to each selected file.
+
+| Host input | Default path | Override |
+| --- | --- | --- |
+| `true` | `/usr/bin/true` | `ANOMALOUS_LINUX_LOADER_PROGRAM` |
+| `echo` | `/usr/bin/echo` | `ANOMALOUS_LINUX_LOADER_ECHO` |
+| `cat` | `/usr/bin/cat` | `ANOMALOUS_LINUX_LOADER_CAT` |
+| Interpreter | `/lib64/ld-linux-x86-64.so.2` | `ANOMALOUS_LINUX_LOADER_INTERPRETER` |
+| C library | `/lib/x86_64-linux-gnu/libc.so.6` | `ANOMALOUS_LINUX_LOADER_LIBC` |
+
+Run `./djinn run -- linux-loader-entry-smoke` to boot the 22 scenarios at 96 and
+320 MiB. The [Linux true log](notebook/Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
+also shows how to trace the executable's entry and `main` under QEMU.
+
+Run `./djinn run -- linux-loader-echo-smoke` for eleven echo launches at each memory
+size. The first ten stop at successive requests. The last runs through
+exit. After verifying both boots, the host prints the captured line once.
+The echo profile reads `/usr/bin/echo` by default. Set
+`ANOMALOUS_LINUX_LOADER_ECHO` to select a retained copy of the reviewed
+35,208-byte Ubuntu coreutils 9.4-3ubuntu6.3 executable. Its SHA-256 is
+`5c63567e30e1e9c99aabecc1b87a3780b3c134e3854de88c4ed48bedab736bf7`.
+The [Linux echo log](notebook/Development/2026-12-21%20Linux%20Echo%20Output%20Log.md)
+covers the execution trace, stdout capture, exit and resource recovery.
+
+Run `./djinn run -- linux-loader-cat-smoke` for nine launches at each memory size.
+The last two copy different inputs. The host verifies both byte sequences
+and prints `Cat` once. The input files are fixed in memory. This target
+does not read from your terminal. It uses `/usr/bin/cat` by default.
+Set `ANOMALOUS_LINUX_LOADER_CAT` to select a retained copy of the
+39,384-byte Ubuntu coreutils 9.4-3ubuntu6.3 executable with SHA-256
+`0d5c6788b9e87eb2f6672ae7dd1fb1fc9e4d13b930d988f28e4c040ff5b79c19`.
+All three profiles share the interpreter and libc pins. See the
+[Linux cat log](notebook/Development/2026-12-25%20Linux%20Cat%20Input%20Log.md)
+for details on the binary sample, EOF and exit.
+
+## Documentation and contributions
+
+- [Build and test with Djinn](docs/djinn.md) · [Development guide](docs/development-guide.md) · [Optional SDKs and fixtures](docs/optional-runtime.md)
+- [Vision](VISION.md) · [Architecture](specs/system/overview.md) · [Kernel](specs/system/kernel.md) · [Roadmap](docs/roadmap.md)
+- [Current state](notebook/Overview/Current%20State.md) · [Technical notebook](notebook/Index.md) · [Architecture decisions](docs/adr/README.md)
+- [Threat model](docs/threat-model.md) · [Report a vulnerability privately](SECURITY.md)
+- [Contributing](CONTRIBUTING.md) · [Agent guide](AGENTS.md) · [Contributors](CONTRIBUTORS.md)
+
+Include the relevant native test alongside unit tests for hardware changes.
+Support compatibility, security, and performance claims with measurements.
+
+Created by [Nathan Young](AUTHORS.md). The [repository version](VERSION)
+tracks rolling releases independently of the Cargo component versions.
+
+## License and support
+
+Copyright (C) 2008 - 2026 Execute Software. Anomalous is available under
+the [MIT License](LICENSE).
+
+For enterprise licensing and support, contact
+[Execute Software](mailto:admin@executesoftware.com). Certification, warranties,
+indemnity, managed distribution, and lifecycle commitments require a separate
+agreement. Donations and enterprise terms leave the MIT rights intact.

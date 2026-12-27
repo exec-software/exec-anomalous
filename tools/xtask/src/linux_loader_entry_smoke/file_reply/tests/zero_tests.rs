@@ -137,7 +137,7 @@ pub(super) fn new_fixture(rx: bool) -> fixture {
         ("next_sequence", 16),
         ("write_epoch", 2),
         ("epoch", 3),
-        ("caller_root", 0x1000),
+        ("caller_root", caller_root),
         ("candidate_root", 0x2000),
         ("base", base),
         ("byte_length", requested),

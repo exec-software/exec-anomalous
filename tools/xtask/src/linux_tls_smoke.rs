@@ -16,7 +16,7 @@ const profile: smoke_profile = smoke_profile {
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
-        && !features.contains(&linux_loader_entry_smoke::feature)
+        && !linux_loader_entry_smoke::requested(features)
         && veil_application_smoke::selected(
             &features
                 .iter()

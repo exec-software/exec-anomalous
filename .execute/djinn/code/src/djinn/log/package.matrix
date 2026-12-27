@@ -1,0 +1,162 @@
+!!! djinn.log — logging, auditing, and debugging for the managed pipeline.
+!!!
+!!! Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+!!!
+!!! A pipeline that cannot be audited cannot be trusted, and a tool that cannot
+!!! be debugged cannot be fixed.  This module gives djinn three things it did not
+!!! have:
+!!!
+!!!   - LOGGING: structured, leveled log lines written to the runtime logs area.
+!!!     Each line carries an epoch-millisecond timestamp (sortable, unambiguous),
+!!!     a level (debug / info / warn / error), and the message.  The level is
+!!!     controlled by the DJINN_LOG environment variable or --verbose: debug shows
+!!!     everything, info the default, warn and error only the serious lines.
+!!!
+!!!   - AUDITING: significant actions (build, test, format, refactor, inspect,
+!!!     seal, vault, warehouse) are recorded as execute.audit.v1 nildata records
+!!!     in the runtime audits area — the same format the bootstrap already writes.
+!!!     An audit is a durable statement that something happened, by whom and when;
+!!!     a log line is a trace.  Both matter, and they are different things.
+!!!
+!!!   - DEBUGGING: --debug turns on the debug level and prints where the tool is
+!!!     working, so a person or an agent can follow a run without guessing.
+!!!
+!!! The logs and audits live under the runtime area (djinn-runtime/logs and
+!!! djinn-runtime/audits), the same places the bootstrap already uses.
+book djinn.log
+
+read everything from nil.std.system
+read everything from nil.std.text
+read everything from nil.std.core
+read everything from nil.std.collections
+read everything from nil.std.io
+read everything from nil.std.datetime
+read everything from djinn.paths
+
+!!! --- The log level ---------------------------------------------------------
+!!!
+!!! The level is read from DJINN_LOG (debug / info / warn / error) or set by
+!!! --verbose / --debug.  The default is info: the lines a run needs and nothing
+!!! more.  A level is a number; a line is written when its level is at least the
+!!! configured level.
+constant LEVEL_DEBUG as number is 0
+constant LEVEL_INFO as number is 1
+constant LEVEL_WARN as number is 2
+constant LEVEL_ERROR as number is 3
+
+!!! The configured log level, from DJINN_LOG or the default (info).
+public configured-level returns number begin paragraph
+    variable env-value is get-environment-variable with name being "DJINN_LOG"
+    variable level as number is LEVEL_INFO
+    consider env-value
+        when Option.Some holding env-val then begin block
+            when env-val equals "debug" then
+                set level to LEVEL_DEBUG
+            otherwise when env-val equals "warn" then
+                set level to LEVEL_WARN
+            otherwise when env-val equals "error" then
+                set level to LEVEL_ERROR
+            end when
+        end block
+        otherwise begin block
+            variable unused is 0
+        end block
+    end consider
+    give level
+end paragraph
+
+!!! --- Writing a log line ----------------------------------------------------
+!!!
+!!! Append one leveled line to the day's log file under the runtime logs area.
+!!! The line is: <epoch-ms> <LEVEL> <message>.  Epoch milliseconds sort and are
+!!! unambiguous; the level is upper-case so a grep finds it.  The file is named
+!!! by the run's start so a run's lines stay together.
+public log-line receives root as text, level as number, message as text returns boolean begin paragraph
+    variable level-num as number is (configured-level with nothing)
+    when level is less than level-num then
+        give no
+    end when
+    variable logs-dir is (logs-path with root being root)
+    variable made is create-directory-all with path being logs-dir
+    when made.is-error with nothing then
+        give no
+    end when
+    !!! The log file: one per run, named by the epoch at the run's start.  A run
+    !!! reuses the same file, so its lines stay together; a new run gets a new file.
+    variable stamp is nil.std.datetime::now with nothing
+    variable log-path as text is combine with part1 being logs-dir, part2 being "djinn.log"
+    variable level-name as text is "INFO"
+    when level equals LEVEL_DEBUG then
+        set level-name to "DEBUG"
+    otherwise when level equals LEVEL_WARN then
+        set level-name to "WARN"
+    otherwise when level equals LEVEL_ERROR then
+        set level-name to "ERROR"
+    end when
+    variable line as text is (formatted "{stamp} {level-name} {message}") plus newline
+    !!! Append to the log file (create it if absent).
+    variable existing is read-text with path being log-path
+    variable content as text is ""
+    when not existing.is-error with nothing then
+        set content to existing.unwrap with nothing
+    end when
+    variable written is write-text with path being log-path, content being (content plus line)
+    when written.is-error with nothing then
+        give no
+    end when
+    !!! Also echo to the console at warn and error (the serious lines a person
+    !!! should see even without --verbose); debug and info go to the file only.
+    when level is at least LEVEL_WARN then
+        say line
+    end when
+    give yes
+end paragraph
+
+public log-debug receives root as text, message as text returns boolean begin paragraph
+    give (log-line with root being root, level being LEVEL_DEBUG, message being message)
+end paragraph
+
+public log-info receives root as text, message as text returns boolean begin paragraph
+    give (log-line with root being root, level being LEVEL_INFO, message being message)
+end paragraph
+
+public log-warn receives root as text, message as text returns boolean begin paragraph
+    give (log-line with root being root, level being LEVEL_WARN, message being message)
+end paragraph
+
+public log-error receives root as text, message as text returns boolean begin paragraph
+    give (log-line with root being root, level being LEVEL_ERROR, message being message)
+end paragraph
+
+!!! --- Auditing --------------------------------------------------------------
+!!!
+!!! Record a significant action as an execute.audit.v1 nildata record in the
+!!! runtime audits area — the same schema the bootstrap writes.  An audit is the
+!!! durable statement that something happened: the event, the project, and the
+!!! stamp.  Audits are never suppressed by the log level; an action that changed
+!!! the project is recorded whether or not anyone is watching.
+public audit-event receives root as text, event as text, project as text returns boolean begin paragraph
+    variable audits-dir is (audits-path with root being root)
+    variable made is create-directory-all with path being audits-dir
+    when made.is-error with nothing then
+        give no
+    end when
+    !!! The audit file: named by the event and the epoch stamp, so events do not
+    !!! overwrite each other and the name sorts by time.
+    variable stamp is nil.std.datetime::now with nothing
+    variable audit-path as text is combine with part1 being audits-dir, part2 being (event plus "-" plus (formatted "{stamp}") plus ".nildata")
+    !!! The record: schema, event, project, stamp (the execute.audit.v1 shape).
+    !!! Matrix text has no escapes: the quote character is the predefined `quote`,
+    !!! so a quoted value is built by concatenation — quote + value + quote.
+    variable q as text is quote
+    variable content as text is ""
+    set content to content plus "schema is " plus q plus "execute.audit.v1" plus q plus newline
+    set content to content plus "event is " plus q plus event plus q plus newline
+    set content to content plus "project is " plus q plus project plus q plus newline
+    set content to content plus "stamp is " plus q plus (formatted "{stamp}") plus q plus newline
+    variable written is write-text with path being audit-path, content being content
+    when written.is-error with nothing then
+        give no
+    end when
+    give yes
+end paragraph
