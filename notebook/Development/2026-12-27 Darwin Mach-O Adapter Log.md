@@ -218,6 +218,67 @@ Checked that the Darwin tests *ran* rather than trusting a green total: 756
 kernel tests without the feature and 776 with it, and all eleven named in the
 output. This crate is exactly where a check is not coverage.
 
+## The veil, in Ny
+
+ADR 0243 said the Darwin veil waits on a NIL slice rather than being written
+twice in Rust. That slice landed (`exec-nil-framework` NIL-0040), so the veil
+is now written in the language the project says it should be.
+
+`vessels/anomalous-darwin-veil/darwin_veil.ny` carries the call policy: the
+selector decode, the class table, and the ADR 0242 failure shape — carry set
+with a positive errno, not Linux's negative return. It compiles through the
+exact vessel pipeline the kernel's user window requires (`--unmanaged
+--freestanding --no-red-zone --code-model large`) to a 7.5 KiB object
+exporting `__ny_entry`, importing three host symbols and six `nyrt_*` names,
+and **no libc name at all**. That last part is the whole point: a vessel that
+needs a libc symbol cannot be linked into the user window, so compiling was
+never the bar.
+
+### A table of cases found a real bug
+
+Fourteen cases run through the interpreter, each with the outcome it must
+answer. One disagreed on the first run: the bare Linux `write` number `4`,
+whose class byte is zero, came back `retired` where the verified Rust
+`classify` answers `None`.
+
+That mattered more than it looks. On x86-64 the class byte is the *only* thing
+distinguishing a Darwin BSD call from a Linux syscall number. Answering
+`retired` for an undefined class would hide a misrouted Linux caller behind the
+same answer as a Mach trap we decline to serve, and those need different
+diagnoses. The policy now separates them: an undefined class is `malformed`,
+while `retired` means a *defined* class whose call this policy does not
+implement. All fourteen agree, and the Ny policy now matches the Rust
+`classify` on all three malformed conditions — high bits set, a zero call
+number, and a class outside one through four.
+
+Inspection would not have caught that. The table did.
+
+### Checked both ways round
+
+The test provokes the failure as well as the success: breaking one comparison
+in the policy makes it report `write to standard output: expected outcome 0,
+policy answered 1` rather than passing quietly. Without the optional Ny runtime
+it skips with a named message instead of being silently green.
+
+### Held back deliberately
+
+Only `EBADF` (9) appears, which POSIX mandates identically on every Unix.
+Darwin's own errno values are not here — `ENOSYS` is 78 on Darwin against 38 on
+Linux, from memory, and memory is exactly what this log keeps finding to be
+insufficient. There is no local oracle for Apple's errno table the way
+`llvm-readobj` served for the Mach-O constants, so they stay out until there
+is one.
+
+Not done: the vessel has no `entry.S` or linker script yet, and nothing
+delivers it to a guest. That is the artifact build and kernel integration, a
+separate slice. What exists is the policy, proved on the host.
+
+### An incidental finding
+
+`class` is a reserved word in Ny, so `let class: i64` fails to parse with
+"Expected variable name after 'let'". Worth knowing when the obvious name for
+a field in an ABI decoder is the one the language has taken.
+
 ## Numbers checked against the published table
 
 The BSD numbers were first written from memory, which is not good enough for
@@ -331,6 +392,8 @@ asserted against.
 | `./djinn check` on the settled tree | **pass, exit 0**, 129,865 lines |
 | `cargo test -p kernel --lib --features darwin_application_test` | pass, 776 tests, 11 of them Darwin |
 | `cargo test -p kernel --lib` (no feature) | pass, 756 tests, no Darwin module |
+| `./djinn run -- darwin-veil-policy` | pass, 14 outcomes and a clean import surface |
+| `./djinn check` on the new SDK generation | **pass, exit 0**, 130,024 lines |
 | `./djinn run -- oculus-all-smoke` | pass, after linking `runtime/` |
 
 The first full `./djinn check` failed here, not in the guest: clippy's

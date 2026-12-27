@@ -45,6 +45,7 @@ class target_tests(unittest.TestCase):
             "android-ndk-inspect",
             "android-ndk-guest-smoke",
             "darwin-image-inspect",
+        "darwin-veil-policy",
             "test",
             "check",
             "clean",

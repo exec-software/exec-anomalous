@@ -93,10 +93,23 @@ passing one would hand the host an opaque runtime object rather than bytes —
 which is why the copy-into-a-buffer shape is the right one and the pixel-buffer
 framing was the wrong diagnosis.
 
-So the Darwin veil is unblocked in principle and waits now on an SDK generation
-carrying that change, not on a language decision. Until it lands the
-kernel-side checkpoint holds traps rather than serving them, which needs no
-vessel at all.
+That generation is now the one this repository builds against, and the veil is
+written in Ny accordingly: `vessels/anomalous-darwin-veil/darwin_veil.ny`
+carries the selector decode, the class table and the failure shape ADR 0242
+designed. It builds through the vessel pipeline to an object that imports its
+three host symbols, the runtime ABI, and no libc name.
+
+What the veil decides is checked rather than asserted, through
+`darwin-veil-policy`: fourteen cases, each with the outcome it must answer, and
+the test provokes a wrong answer as well as a right one. The policy
+distinguishes an undefined call class from a declined one, which matters
+because on x86-64 the class byte is the only thing separating a Darwin BSD call
+from a bare Linux syscall number; collapsing them would hide a misrouted caller
+behind the answer given to a Mach trap.
+
+The vessel is not yet delivered to a guest — it has no entry stub or linker
+script, and no artifact build. Until that lands the kernel-side checkpoint
+holds traps rather than serving them, which needs no vessel at all.
 
 Nothing here commits the carry-flag widening. ADR 0242 still lands with the
 profile that drives it, and a held trap does not drive it.
