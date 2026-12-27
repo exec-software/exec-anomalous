@@ -67,7 +67,10 @@ exactly like one that works:
 
 - **The desktop.** The [Uniscreen guest](oculus/README.md#boot-the-uniscreen-in-anomalous)
   boots two interactive desks, an icon UNIBAR, the command palette and
-  session settings in QEMU. It shares Ny commands and Matrix split geometry
+  session settings in QEMU. Oculus blends vector layers and outline text
+  on the CPU. [Vesper](https://github.com/exec-software/exec-anomalous-familiar-vesper)
+  identifies the PCI adapter. Output still uses the boot framebuffer.
+  The guest shares Ny commands and Matrix split geometry
   with Oculus. A separate Workspace image demonstrates the earlier window
   service. The full Lambda controller, Wiring and server-backed Antimatter
   WebView still run on Linux.
@@ -91,6 +94,7 @@ cd exec-anomalous
 make image          # build build/anomalous.img
 make smoke          # bounded headless boot check
 make workspace-run  # earlier Workspace development image in QEMU
+git submodule update --init familiar/vesper  # for an existing desktop checkout
 make uniscreen-run  # native Ny desktop in QEMU, requires the pinned SDK
 make uniscreen-smoke # headless guest input, frame and shell checks
 ```

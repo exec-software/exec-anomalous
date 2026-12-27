@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Drive the actual guest. Require committed kernel frames AND QEMU scanout."""
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -90,7 +91,7 @@ class guest:
 
 
 @contextmanager
-def boot(image):
+def boot(image, *devices):
     with tempfile.TemporaryDirectory(prefix="uniscreen-") as tmp:
         root = Path(tmp)
         server = root / "qmp"
@@ -102,7 +103,7 @@ def boot(image):
         process = subprocess.Popen([
             "qemu-system-x86_64", "-machine", f"q35,accel={accel}", "-m", "256M",
             "-drive", f"format=raw,snapshot=on,file={image.resolve()}",
-            "-display", "none", "-nic", "none", "-no-reboot", "-no-shutdown",
+            "-vga", "std", *devices, "-display", "none", "-nic", "none", "-no-reboot", "-no-shutdown",
             "-serial", f"file:{root / 'serial.log'}", "-monitor", "none",
             "-qmp", f"unix:{server},server=on,wait=off"])
         try:
@@ -129,72 +130,103 @@ def boot(image):
 
 
 accent = 0xFF772C
-panel = 0x181818
-rule = 0x474643
-sheet = (224, 110, accent)
+panel = 0x1D222B
+rule = 0x414B5B
+sheet = (263, 111, accent)
+
+
+def check_display(vm, multiple=False):
+    # Check both ends of the private handoff. Hash only the 22 character
+    # cells of the adapter value, independent of pointer and desk state.
+    events = [json.loads(line) for line in vm.log.read_text().splitlines()
+              if '"event":"workspace.display_pci"' in line]
+    expected = (2, 0, 0, 0) if multiple else (1, 0x1234, 0x1111, 0x030000)
+    if not events or any(
+        tuple(e[k] for k in ("state", "vendor", "device", "class")) != expected
+        or e["scanout"] != "threshold" for e in events
+    ):
+        raise RuntimeError(f"unexpected PCI snapshot {events}")
+    for key in ("s", "down", "down", "ret"):
+        vm.key(key)
+    pixels = vm.screen("dual" if multiple else "display", sheet,
+                       (270, 330, rule), (276, 330, 0x10141B))
+    label = b"".join(pixels[(y * 1024 + 489) * 3:(y * 1024 + 753) * 3]
+                     for y in range(322, 346))
+    values = {
+        "QEMU standard VGA": "9b4687170b6d88f0daafd6e0bd3602709d3b6b16120351bdd642b914c2715cd1",
+        "Multiple PCI displays": "d11f73b46821372ecf47895a36f4ef27f878ecdab681f3ab20d385fc4e27b94e",
+    }
+    name = "Multiple PCI displays" if multiple else "QEMU standard VGA"
+    if sha256(label).hexdigest() != values[name]:
+        raise RuntimeError(f"expected rendered adapter name {name}")
 
 
 def exercise(vm):
     vm.frame()
-    original = vm.screen("workspace", (379, 45, accent), (62, 195, accent),
-                         (532, 195, rule), (512, 384, 0xEEEAE2))
+    original = vm.screen("workspace", (379, 45, accent), (92, 196, accent),
+                         (560, 196, rule), (512, 384, 0xEEEAE2))
+    coverage = {original[i:i + 3] for y in range(217, 232) for x in range(86, 182)
+                for i in [(y * 1024 + x) * 3]}
+    if len(coverage) < 12:
+        raise RuntimeError("missing antialiased title outlines")
     # Real PS/2 motion and button transitions, including a cancelled drag.
     vm.motion(-88, 0)
     vm.button(True)
     vm.motion(25, 25)
+    vm.screen("held-drag", (115, 221, 0xDF6C2C), (449, 409, accent))
     vm.button(False)
-    vm.screen("drag", (87, 220, accent), (449, 409, 0xEEEAE2))
+    vm.screen("drag", (115, 221, accent), (449, 409, 0xEEEAE2))
     vm.button(True)
     vm.motion(18, 7)
     vm.key("tab")
     vm.button(False)
-    vm.screen("input", (520, 45, accent), (62, 195, accent))
+    vm.screen("input", (520, 45, accent), (92, 196, accent))
     vm.key("tab")
-    vm.screen("cancelled", (87, 220, accent), (379, 45, accent))
+    vm.screen("cancelled", (115, 221, accent), (379, 45, accent))
     vm.key("tab")
     vm.key("ctrl", "k", frames=2)
-    vm.screen("palette", sheet, (252, 251, accent))
+    vm.screen("palette", sheet, (253, 266, accent), (92, 196, 0x71381C))
     vm.key("q")
     vm.key("ret")
-    vm.screen("empty", sheet, (252, 251, panel))
+    vm.screen("empty", sheet, (253, 266, panel))
     vm.key("backspace")
     for key in "down":
         vm.key(key)
-    vm.screen("filtered", sheet, (252, 251, accent), (346, 202, accent))
+    vm.screen("filtered", sheet, (253, 266, accent), (346, 202, accent))
     vm.key("ret")
-    vm.screen("split", (46, 74, accent), (46, 398, rule), (109, 15, accent))
+    vm.screen("split", (82, 75, accent), (82, 399, rule), (109, 15, accent))
     vm.key("h")
-    vm.screen("home", (62, 195, accent), (16, 14, accent))
+    vm.screen("home", (92, 196, accent), (16, 14, accent))
     vm.key("h")
-    vm.screen("held", (46, 74, accent), (46, 398, rule))
+    vm.screen("held", (82, 75, accent), (82, 399, rule))
     vm.key("right")
     vm.key("ret")
-    vm.screen("stage", (46, 94, accent), (193, 15, accent))
+    vm.screen("stage", (81, 95, accent), (193, 15, accent))
     vm.key("tab")
-    vm.screen("independent", (87, 220, accent))
+    vm.screen("independent", (115, 221, accent))
     vm.key("r")
     vm.key("down")
     vm.key("down")
     vm.key("ret")
-    vm.screen("placed", (87, 220, accent), (111, 242, 0xEEEAE2))
+    vm.screen("placed", (115, 221, accent), (113, 242, 0xEEEAE2))
     vm.key("s")
-    vm.screen("settings", sheet, (252, 212, accent))
+    vm.screen("settings", sheet, (253, 222, accent))
     vm.key("down")
     vm.key("ret")
-    vm.screen("shortcuts", sheet, (252, 212, accent), (732, 220, rule))
+    vm.screen("shortcuts", sheet, (253, 222, accent), (738, 220, rule))
     for _ in range(3):
         vm.key("down")
     vm.key("ret")
     vm.key("s")  # taken by Settings
-    vm.screen("conflict", sheet, (252, 338, accent), (255, 655, accent))
+    vm.screen("conflict", sheet, (253, 351, accent), (390, 661, 0xFE772C))
     vm.key("j")
     vm.key("esc")
     vm.key("t")
     vm.screen("old-key", (0, 0, panel))
     vm.key("j")
-    vm.screen("light", (0, 0, 0xF8F7F4), (87, 220, 0xB63D04))
+    vm.screen("light", (0, 0, 0xF8F7F4), (115, 221, 0xB63D04))
     vm.key("ctrl", "shift", "p", frames=3)
-    vm.screen("recovery-palette", (224, 110, 0xB63D04))
+    vm.screen("recovery-palette", (263, 111, 0xB63D04))
     vm.key("esc")
     vm.key("q", frames=0)
     vm.wait('"reason":"task_exit"')
@@ -204,7 +236,7 @@ def exercise(vm):
         vm.key(key, frames=0)
     vm.key("ret")
     vm.wait('"kind":"desktop","status":"ok"')
-    restarted = vm.screen("restarted", (379, 45, accent), (62, 195, accent))
+    restarted = vm.screen("restarted", (379, 45, accent), (92, 196, accent))
     if original != restarted:
         raise RuntimeError("desktop relaunch did not restore the initial guest frame")
     # Keep each relative event inside one PS/2 packet. A held press that
@@ -215,19 +247,18 @@ def exercise(vm):
     vm.button(True)
     vm.motion(42, 0)
     vm.button(False)
-    vm.screen("cancelled-button", (62, 195, accent), (119, 23, 0xEEEAE2))
+    vm.screen("cancelled-button", (92, 196, accent), (119, 23, 0xEEEAE2))
     vm.motion(-42, 0)
     vm.button(True)
     vm.button(False)
-    vm.screen("across", (495, 74, accent), (528, 74, rule))
-    vm.key("s")
-    vm.key("down")
-    vm.key("down")
-    vm.key("ret")
-    vm.screen("display", sheet, (304, 301, accent))
-    print("Uniscreen guest smoke passed")
+    vm.screen("across", (67, 15, accent), (495, 108, rule), (557, 75, rule))
+    check_display(vm)
 
 
 if __name__ == "__main__":
     with boot(Path(sys.argv[1])) as machine:
         exercise(machine)
+    with boot(Path(sys.argv[1]), "-device", "secondary-vga") as machine:
+        machine.frame()
+        check_display(machine, multiple=True)
+    print("Uniscreen guest smoke passed")

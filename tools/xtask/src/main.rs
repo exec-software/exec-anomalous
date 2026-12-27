@@ -3685,7 +3685,11 @@ fn build_image_for_service(
     } else {
         None
     };
-    build_kernel(&root, kernel_features)?;
+    if service == workspace_dev::service::uniscreen {
+        build_kernel(&root, &["workspace_display_probe"])?;
+    } else {
+        build_kernel(&root, kernel_features)?;
+    }
     let kernel_elf = link_kernel(
         &root,
         &build,

@@ -308,15 +308,24 @@ desktop-virtualbox: desktop-image
 workspace-image:
 	cargo xtask workspace-image
 
-.PHONY: uniscreen-image uniscreen-run uniscreen-smoke
+.PHONY: uniscreen-image uniscreen-run uniscreen-smoke uniscreen-render-smoke vesper-smoke vesper-probe
 uniscreen-image:
 	cargo xtask uniscreen-image
 
 uniscreen-run:
 	cargo xtask uniscreen-run
 
-uniscreen-smoke: uniscreen-image
+uniscreen-render-smoke:
+	mkdir -p target
+	rustc --edition 2024 --test -D warnings vessels/anomalous-workspace-service/src/uniscreen_raster.rs -o target/uniscreen-raster-tests
+	target/uniscreen-raster-tests
+
+uniscreen-smoke: uniscreen-image uniscreen-render-smoke
 	python3 -B scripts/uniscreen-smoke.py build/uniscreen-dev.img
+
+vesper-smoke vesper-probe:
+	@test -x familiar/vesper/scripts/amd-display.sh || { echo "Run git submodule update --init familiar/vesper" >&2; exit 1; }
+	NIL_SDK="$${NIL_SDK:-$(CURDIR)/.runtime/oculus-host}" familiar/vesper/scripts/amd-display.sh $(@:vesper-%=%)
 
 owned-workspace-cpu-image:
 	cargo xtask owned-workspace-cpu-image

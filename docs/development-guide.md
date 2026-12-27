@@ -627,6 +627,9 @@ make workspace-run # launch the persistent workspace development vessel
 make uniscreen-image # compile and inspect the Ny desktop in a separate guest image
 make uniscreen-run # open the Anomalous Uniscreen in QEMU
 make uniscreen-smoke # drive the guest through QMP and inspect the pixels
+make uniscreen-render-smoke # exercise the CPU rasterizer and outlines
+make vesper-smoke # test the Ny classifier with the host SDK, no GPU required
+make vesper-probe # optional read-only Linux check on the AMD reference machine
 make workspace-smoke # verify interactions, composition, and contained fallback
 make workspace-virtualbox # launch the workspace image in VirtualBox
 make desktop-run # build and launch the earlier bootstrap desktop image
@@ -649,6 +652,7 @@ The native application proof uses Rust and the experimental native contract.
 its seven-state reference against that checkout's actual CodeMirror and editor
 bridge using existing installed dependencies; it launches no Electron window.
 
+Initialize the driver with `git submodule update --init familiar/vesper`.
 `make uniscreen-run` builds `build/uniscreen-dev.img` using the pinned
 [freestanding SDK](optional-runtime.md#uniscreen-guest). It boots Threshold
 and the workspace development kernel with the Oculus Ny entry. No display
@@ -659,9 +663,18 @@ See [guest controls](../oculus/README.md#boot-the-uniscreen-in-anomalous).
 
 `make uniscreen-smoke` uses a disposable disk snapshot, an isolated QMP
 socket and no network device. It checks kernel acknowledgements, QEMU RGB
-pixels, orderly withdrawal and an identical first frame on relaunch. Set
+pixels, orderly withdrawal and an identical first frame on relaunch. It
+also compares the kernel PCI observation with the rendered adapter label
+on boots with one and two VGA devices. Set
 `ANOMALOUS_UNISCREEN_CAPTURE` to an existing directory to keep PPM captures.
 Use `ANOMALOUS_QEMU_ACCEL=tcg` for the software path or `kvm` to require KVM.
+
+The optional Vesper host targets use `NIL_SDK`, defaulting to
+`.runtime/oculus-host`. The directory must contain `nilcompiler`,
+`nilinterpreter` and `nilstd/`. The [host probe](../familiar/vesper/readme.md)
+requires Linux sysfs and the reference GPU bound to amdgpu. It reports
+the first listed panel mode as an estimate. Neither the host test nor
+the guest uses the driver's discovery result to change display mode.
 
 `make workspace-run` exercises the bounded windowing demo. It builds the
 separate `build/workspace-dev.img` and launches **Anomalous Workspace

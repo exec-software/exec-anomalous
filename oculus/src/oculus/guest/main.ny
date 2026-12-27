@@ -4,12 +4,16 @@ import oculus.guest.paint
 import oculus.guest.model
 import oculus.lambda.desk_actions
 import oculus.lattice.stage_edges
+import vesper
 
 @interop("host")
 fn guest_input() -> i64
 end fn
 @interop("host")
 fn guest_present() -> i64
+end fn
+@interop("host")
+fn guest_display_word(index: i64) -> i64
 end fn
 
 let* desk: i64 = 0
@@ -36,6 +40,7 @@ let* chosen: i64 = 0
 let* editing: i64 = 0
 let* conflict: i64 = 0
 let* running: i64 = 1
+let* adapter: i64 = 0
 
 # Each desk owns a composition. The inlay, pointer and preferences
 # belong to the one Uniscreen above them.
@@ -216,6 +221,22 @@ fn region(x: i64, y: i64, w: i64, h: i64, action: i64)
     hovered = action
 end fn
 
+# Use the same radius for a card's visible edge and its pointer capture.
+fn card_region(x: i64, y: i64, w: i64, h: i64, action: i64)
+    let mut dx = px - x
+    let mut dy = py - y
+    if dx >= w / 2 then dx = w - 1 - dx end if
+    if dy >= h / 2 then dy = h - 1 - dy end if
+    if dx < 16 then
+        if dy < 16 then
+            let u = 31 - dx * 2
+            let v = 31 - dy * 2
+            if u * u + v * v > 1024 then return end if
+        end if
+    end if
+    region(x, y, w, h, action)
+end fn
+
 # A deterministic plane of connected vertices. The pointer attracts nearby
 # points. No new frames are requested while the guest is idle.
 fn vertex(col: i64, row: i64) -> i64
@@ -234,14 +255,22 @@ fn connect(a: i64, b: i64, colour: i64)
 end fn
 
 fn canvas()
+    layer(0, 48, 1024, 720, 255)
     box(0, 0, 1024, 768, field())
     if particles == 0 then return end if
-    let mut fine: i64 = 0x202225
-    let mut edge: i64 = 0x4b3125
+    let mut fine: i64 = 0x242f3c
+    let mut edge: i64 = 0x593a29
     if light() == 1 then
         fine = 0xd8d6d2
         edge = 0xd2b098
     end if
+    let mut band: i64 = 0
+    while band < 32 do
+        let mut shade = 0x10141b + (31 - band) / 3 * 0x010202
+        if light() == 1 then shade = 0xe9e7e2 + (31 - band) / 3 * 0x010101 end if
+        box(0, 48 + band * 23, 1024, 23, shade)
+        band = band + 1
+    end while
     let mut row: i64 = 0
     while row < 8 do
         let mut col: i64 = 0
@@ -256,7 +285,7 @@ fn canvas()
             end if
             let mut dot = rule()
             if colour == edge then dot = accent() end if
-            box(point % 2048 - 65, point / 2048 - 1, 3, 3, dot)
+            rounded(point % 2048 - 66, point / 2048 - 2, 5, 5, 2, dot)
             col = col + 1
         end while
         row = row + 1
@@ -268,9 +297,14 @@ fn card(index: i64, x: i64, y: i64, w: i64, h: i64)
     if index == 1 then kind = right_kind end if
     let mut edge = rule()
     if index == selected then edge = accent() end if
-    region(x, y, w, h, first_card + index)
-    box(x, y, w, h, panel())
-    corners(x, y, w, h, edge)
+    card_region(x, y, w, h, first_card + index)
+    elevation(x, y, w, h)
+    let mut opacity: i64 = 255
+    if pressed == first_card + index then opacity = 220 end if
+    layer(x, y, w, h, opacity)
+    rounded(x, y, w, h, 16, rule())
+    rounded(x + 1, y + 1, w - 2, h - 2, 15, panel())
+    rounded(x + 24, y, 72, 3, 1, edge)
     # Keep the scalar calls in registers. The pinned backend can emit
     # SIMD stack copies for wider signatures, unavailable on guest entry.
     if kind == 0 then paint_geometry(x, y, w, h)
@@ -315,7 +349,8 @@ fn keycap(action: i64, right: i64, y: i64)
     while i < binding_count do
         if binding_action(i) == action then
             if desk_mods(action) == 2 then label(right - 66, y + 4, 1, dim(), "CTRL +") end if
-            border(right - 23, y - 5, 23, 24, rule())
+            rounded(right - 23, y - 5, 23, 24, 5, rule())
+            rounded(right - 22, y - 4, 21, 22, 4, panel())
             letter(right - 16, y, 2, ink(), binding_key(i) - 32)
             return
         end if
@@ -328,7 +363,7 @@ fn tool(x: i64, action: i64)
     let mut c = dim()
     if py < 48 then
         if hovered == action then
-            box(x - 18, 6, 36, 36, field())
+            rounded(x - 18, 6, 36, 36, 9, field())
             c = ink()
         end if
     end if
@@ -389,6 +424,7 @@ fn tool(x: i64, action: i64)
 end fn
 
 fn unibar()
+    layer(0, 0, 1024, 48, 255)
     box(0, 0, 1024, 48, panel())
     box(0, 47, 1024, 1, rule())
     tool(26, action_home)
@@ -428,8 +464,9 @@ fn unibar()
     let mut left = px - 64
     if left < 8 then left = 8 end if
     if left > 832 then left = 832 end if
-    box(left, 54, 184, 36, panel())
-    box(left, 54, 2, 36, accent())
+    layer(left, 54, 184, 36, 255)
+    rounded(left, 54, 184, 36, 8, panel())
+    rounded(left, 62, 3, 20, 1, accent())
     label(left + 12, 68, 1, ink(), title(hovered))
     keycap(hovered, left + 174, 65)
 end fn
@@ -450,13 +487,13 @@ fn option(action: i64)
         y = y + 39
     end if
     region(252, y, 520, 40, action)
-    if hovered == action then box(252, y, 520, 40, field()) end if
+    if hovered == action then rounded(252, y, 520, 40, 7, field()) end if
     let mut target = action
     if action >= bind_start then target = binding_action(action - bind_start) end if
     let mut tone = ink()
     if index == choice then
-        box(252, y, 520, 40, field())
-        box(252, y, 3, 40, accent())
+        rounded(252, y, 520, 40, 7, field())
+        rounded(252, y + 6, 3, 28, 1, accent())
         tone = accent()
     end if
     label(270, y + 13, 2, tone, title(target))
@@ -470,7 +507,7 @@ fn option(action: i64)
 end fn
 
 fn palette()
-    box(252, 189, 520, 46, field())
+    rounded(252, 189, 520, 46, 9, field())
     letter(267, 205, 2, accent(), 62)
     let mut i: i64 = 0
     if query_size() == 0 then label(297, 205, 2, dim(), "Find a command") end if
@@ -513,12 +550,33 @@ fn inspector()
     number(268, 566, 3, ink(), last_code & 127)
 end fn
 
+fn display_settings()
+    option(action_settings)
+    rounded(269, 286, 184, 138, 10, rule())
+    rounded(271, 288, 180, 134, 9, field())
+    label(301, 348, 2, ink(), "1024 x 768")
+    box(360, 424, 2, 12, dim())
+    rounded(335, 436, 52, 3, 1, dim())
+    label(489, 304, 1, dim(), "PCI ADAPTER")
+    label(489, 325, 2, ink(), description(adapter))
+    label(489, 378, 1, dim(), "DISPLAY FAMILIAR")
+    label(489, 399, 2, ink(), "Vesper / probe only")
+    box(269, 474, 486, 1, rule())
+    label(269, 502, 1, dim(), "RENDERER")
+    label(406, 498, 2, ink(), "Oculus / CPU vectors")
+    label(269, 548, 1, dim(), "SCANOUT")
+    label(406, 544, 2, ink(), "Threshold framebuffer")
+    label(269, 593, 1, dim(), "FIXED MODE    4:3    RGB8 ROWS")
+end fn
+
 fn inlay()
     hovered = dismiss
     region(224, 110, 576, 574, 0)
-    box(224, 110, 576, 574, panel())
-    border(224, 110, 576, 574, rule())
-    box(224, 110, 576, 3, accent())
+    elevation(224, 110, 576, 574)
+    layer(224, 110, 576, 574, 255)
+    rounded(224, 110, 576, 574, 16, rule())
+    rounded(225, 111, 574, 572, 15, panel())
+    rounded(252, 110, 72, 3, 1, accent())
     label(253, 143, 3, ink(), title(surface))
     region(732, 124, 51, 51, dismiss)
     stroke(749, 142, 765, 158, dim())
@@ -542,12 +600,7 @@ fn inlay()
         end while
         option(reset_bindings)
     else if surface == action_category_display then
-        border(304, 301, 232, 174, dim())
-        corners(304, 301, 232, 174, accent())
-        label(353, 381, 2, ink(), "1024 x 768")
-        label(269, 510, 2, ink(), "RGB8   /   4:3")
-        label(269, 548, 2, dim(), "Fixed guest framebuffer")
-        option(action_settings)
+        display_settings()
     else if surface == action_reactor then
         label(270, 186, 1, dim(), "PLACE IN SELECTED REGION")
         let mut item = first_atom
@@ -578,16 +631,20 @@ end fn
 fn frame()
     hovered = 0
     canvas()
+    composition()
     if surface == 0 then
-        composition()
-        box(334, 721, 356, 37, panel())
+        layer(334, 721, 356, 37, 246)
+        rounded(334, 721, 356, 37, 12, panel())
         keycap(action_commands, 416, 733)
         label(426, 737, 1, ink(), "COMMANDS")
         label(501, 737, 1, dim(), "TAB  DESKS     ENTER  STAGE")
     else
+        layer(0, 48, 1024, 720, 145)
+        box(0, 48, 1024, 720, 0x060910)
         inlay()
     end if
     unibar()
+    layer(px - 2, py - 2, 20, 28, 255)
     let mut colour = ink()
     if holding != 0 then colour = accent() end if
     let mut row: i64 = 0
@@ -630,6 +687,7 @@ fn pointer_event(raw: i64)
 end fn
 
 fn main() -> i64
+    adapter = probe(guest_display_word(0), guest_display_word(1), guest_display_word(2), guest_display_word(3), guest_display_word(4), guest_display_word(5))
     while running == 1 do
         frame()
         let event = guest_input()
