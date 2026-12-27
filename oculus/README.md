@@ -38,7 +38,8 @@ Desks, the command palette, Reactor and Settings are on the right.
 | Ctrl+K or Ctrl+Shift+P | Search commands, desks and instruments by up to 12 letters or spaces. Use Up, Down and Enter or click a result. |
 | R | Open Reactor and place a built-in instrument in the selected region. Selecting its neighbor swaps them. |
 | A or I | Inspect the current shapes, event count, pointer and last make code. |
-| S | Open Appearance, Keyboard shortcuts or the read-only Display page. |
+| S | Open Appearance, Keyboard shortcuts, Display or Drawer settings. |
+| D | Open or close the drawer. Select a tool with the pointer or Up, Down and Enter. |
 | C or T | Open Canvas to choose a background and motion, or press T to switch theme. |
 | M | Enable or pause particle drift. Click empty canvas to send a ripple through the field. |
 | Escape | Cancel shortcut capture, dismiss an inlay or leave a stage. |
@@ -47,8 +48,25 @@ Desks, the command palette, Reactor and Settings are on the right.
 To remap a shortcut, open **Settings → Keyboard shortcuts**, activate a row
 and press a letter. Its modifier stays fixed. A conflict leaves the old
 binding intact and capture open. Escape cancels capture. **Reset shortcuts**
-restores all twelve defaults, including Undo, Redo and motion. Ctrl+Shift+P always opens the palette from a desk.
+restores all thirteen defaults, including Undo, Redo, motion and the drawer.
+Ctrl+Shift+P always opens the palette from a desk.
 All changes end with the session.
+
+Palette rows show the current binding. Search for `key d` to find what
+uses D, including modified chords. The search follows remaps. For example,
+after moving the drawer to J, type `key j` to find it.
+
+The drawer starts three quarters down the right edge. Press **D**, then
+**Up** and **Enter** to reach **Drawer settings**. Drag anywhere on the
+miniature desktop to place the drawer. You can also select an edge and drag
+the position slider. **Left** and **Right** move by 25 percentage points.
+Hold **Shift** for steps of 0.1 percentage point.
+
+The top edge and the upper half of either side put the drawer in the
+UNIBAR, just before Activity. At exactly 50% it stays on the side. The
+bottom always opens upward. Turn off **Slide animation** for immediate
+opening. This setting is independent of particle motion. Search for
+`drawer` in the command palette to find both the drawer and its settings.
 
 Motion starts paused. Try **C → Enable motion → Escape** or search for
 **motion** in the palette. Both desks share the preference. The field

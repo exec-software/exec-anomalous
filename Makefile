@@ -323,6 +323,15 @@ uniscreen-render-smoke:
 uniscreen-smoke: uniscreen-image uniscreen-render-smoke
 	python3 -B scripts/uniscreen-smoke.py build/uniscreen-dev.img
 
+.PHONY: uniscreen-drawer-smoke
+uniscreen-drawer-smoke:
+	@set -eu; sdk="$${NIL_SDK:-$(CURDIR)/.runtime/oculus-host}"; o=oculus/src/oculus; \
+		tmp=$$(mktemp -d); trap 'rm -f "$$tmp/drawer.nil"; rmdir "$$tmp"' EXIT; \
+		"$$sdk/nilcompiler" --quiet --no-bundle --no-stdlib --output "$$tmp/drawer.nil" \
+			"$$o/guest/drawer_smoke.ny" "$$o/guest/drawer.ny" "$$o/guest/model.ny" \
+			"$$o/lambda/desk_actions.ny" "$$o/guest/draw.ny"; \
+		"$$sdk/nilinterpreter" --no-ai --strict-bounds --memory-mode=safe "$$tmp/drawer.nil"
+
 vesper-smoke vesper-probe:
 	@test -x vesper/radeon/scripts/amd-display.sh || { echo "Run git submodule update --init vesper/radeon" >&2; exit 1; }
 	NIL_SDK="$${NIL_SDK:-$(CURDIR)/.runtime/oculus-host}" vesper/radeon/scripts/amd-display.sh $(@:vesper-%=%)

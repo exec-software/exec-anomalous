@@ -628,6 +628,7 @@ make uniscreen-image # compile and inspect the Ny desktop in a separate guest im
 make uniscreen-run # open the Anomalous Uniscreen in QEMU
 make uniscreen-smoke # drive the guest through QMP and inspect the pixels
 make uniscreen-render-smoke # exercise the CPU rasterizer and outlines
+make uniscreen-drawer-smoke # check all 4,004 placements and shortcut overrides in the strict host VM
 make vesper-smoke # test the Ny classifier with the host SDK, no GPU required
 make vesper-probe # optional read-only Linux check on the AMD reference machine
 make vesper-edid-smoke # exercise the Ny decoder and synthetic connector files
@@ -659,7 +660,7 @@ Initialize the drivers with `git submodule update --init vesper/radeon vesper/ed
 [freestanding SDK](optional-runtime.md#uniscreen-guest). It boots Threshold
 and the workspace development kernel with the Oculus Ny entry. No display
 server or Lambda checkout is required in the image. Use **Ctrl+K** to search,
-**Tab** to switch desks, **M** to toggle particle motion, **C** for the
+**Tab** to switch desks, **D** for the drawer, **M** to toggle particle motion, **C** for the
 canvas, **S** for Settings and **Q** from a desk to return
 to the bootstrap shell. Type `desktop` there to start a fresh session.
 See [guest controls](../oculus/README.md#boot-the-uniscreen-in-anomalous).
@@ -672,7 +673,10 @@ on boots with one and two VGA devices. It checks two advertised timings,
 disabled EDID and ambiguous display discovery against the same fixed output.
 The motion test checks drift, a click ripple, input accounting and idle
 suppression while the pointer is held, while Canvas is open and on Plain.
-Set
+The drawer test changes placement by keyboard and pointer, checks the old
+edge and the folded UNIBAR trigger, and remaps the drawer across shortcut
+banks. The optional `make uniscreen-drawer-smoke` uses the same host SDK as
+the Vesper tests below. It needs no display or guest image. Set
 `ANOMALOUS_UNISCREEN_CAPTURE` to an existing directory to keep PPM captures.
 Use `ANOMALOUS_QEMU_ACCEL=tcg` for the software path or `kvm` to require KVM.
 The smoke exercises desk history, drag cancellation, snap, shortcut conflicts,

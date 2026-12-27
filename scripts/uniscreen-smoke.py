@@ -237,11 +237,11 @@ def exec_anomalous_uniscreen_check_layers(vm):
 
 def exec_anomalous_uniscreen_check_history_bindings(vm):
     # The three Ctrl shortcuts share the same editor and conflict checks.
-    for key in ("s", "down", "ret", *("up",) * 6, "ret"):
+    for key in ("s", "down", "ret", *("up",) * 7, "ret"):
         vm.key(key)
     for key in ("z", "y"):
         vm.key(key)
-        vm.screen(f"reserved-{key}", (213, 445, 0xC44E3A), conflict_ink)
+        vm.screen(f"reserved-{key}", (213, 431, 0xC44E3A), conflict_ink)
     for key in ("esc", "down", "down", "ret", "u", "esc"):
         vm.key(key)
     vm.key("ctrl", "z", frames=2)
@@ -431,9 +431,9 @@ def exec_anomalous_uniscreen_check_motion(vm):
     vm.key("esc")
     vm.screen("paused", first_card)
     exec_anomalous_uniscreen_check_quiet(vm, "paused field")
-    # Exercise the final five-bit shortcut slot, then pause that same
+    # Exercise the final slot in the first bank, then pause that same
     # running field through the searchable command catalogue.
-    for key in ("s", "down", "ret", "up", "up", "ret", "l", "esc", "m"):
+    for key in ("s", "down", "ret", "up", "up", "up", "ret", "l", "esc", "m"):
         vm.key(key)
     vm.screen("old-motion-key", first_card)
     exec_anomalous_uniscreen_check_quiet(vm, "retired motion binding")
@@ -453,12 +453,135 @@ def exec_anomalous_uniscreen_check_motion(vm):
     vm.wait('"resources_restored":true')
 
 
+def exec_anomalous_uniscreen_check_drawer(vm):
+    # Keep each relative motion within one PS/2 packet.
+    x, y = 512, 384
+
+    def move(target_x, target_y):
+        nonlocal x, y
+        while (x, y) != (target_x, target_y):
+            dx = max(-120, min(120, target_x - x))
+            dy = max(-120, min(120, target_y - y))
+            vm.motion(dx, dy)
+            x, y = x + dx, y + dy
+
+    def click(target_x, target_y):
+        move(target_x, target_y)
+        vm.button(True)
+        vm.button(False)
+
+    def settings():
+        vm.key("up")
+        vm.key("ret")
+
+    vm.frame()
+    handle = (1017, 575, 0x77746F)
+    vm.screen("drawer-handle", handle)
+    vm.key("d", frames=5)
+    vm.screen("drawer-right", (748, 512, 0xC04D39))
+    settings()
+    vm.screen("drawer-settings", (408, 378, 0xC44E3A), (370, 185, 0xC44E3A))
+    vm.key("left")
+    vm.screen("drawer-midpoint", (408, 330, 0xC44E3A), (770, 7, 0x60332A))
+    vm.key("shift", "left", frames=2)
+    vm.screen("drawer-upper", (406, 273, 0xC44E3A), (744, 7, 0x61332A))
+    vm.key("d")
+    folded = (742, 91, 0xAA4635)
+    vm.screen("drawer-folded", folded, (874, 11, 0x913E30))
+    # A drag beginning outside the menu dismisses it without moving the card.
+    move(183, 300)
+    vm.button(True)
+    move(213, 333)
+    vm.button(False)
+    vm.screen("drawer-dismissed", first_card, (744, 7, 0x61332A))
+    click(1010, 576)
+    vm.screen("drawer-old-edge", first_card)
+    click(874, 16)
+    vm.screen("drawer-tray", folded)
+    # The first item and the bar icon share a command, but a press on
+    # one cannot complete on the other.
+    move(854, 96)
+    vm.button(True)
+    move(978, 16)
+    vm.button(False)
+    vm.screen("drawer-crossed", folded)
+    settings()
+    move(475, 361)
+    vm.button(True)
+    move(230, 409)
+    vm.button(False)
+    vm.screen("drawer-drag", (224, 385, 0xC44E3A), (719, 316, 0xC44E3A))
+    vm.key("d", frames=5)
+    vm.screen("drawer-left", (0, 452, 0x9F4332), (12, 513, 0x9D4233))
+    vm.key("esc")
+    click(14, 576)
+    vm.frame(4)
+    vm.screen("drawer-left-click", (0, 452, 0x9F4332), (12, 513, 0x9D4233))
+    settings()
+    click(352, 269)
+    vm.screen("drawer-top", (516, 180, 0xC44E3A), (406, 273, 0xC44E3A), (744, 7, 0x61332A))
+    click(352, 453)
+    vm.screen("drawer-bottom-settings", (662, 180, 0xC44E3A), (316, 400, 0xC44E3A))
+    move(657, 316)
+    vm.button(True)
+    move(782, 316)
+    vm.screen("drawer-slider", (408, 400, 0xC44E3A))
+    move(657, 316)
+    vm.button(False)
+    for key in ("down", "ret"):
+        vm.key(key)
+    vm.screen("drawer-no-slide", (745, 415, 0x413F3C))
+    vm.key("d")
+    vm.screen("drawer-bottom", (368, 517, 0xC04D39), (380, 572, 0xC04D39))
+    if vm.presented() != vm.count:
+        raise RuntimeError("unexpected frames with drawer animation off")
+    vm.key("tab")
+    vm.screen("drawer-switched", (518, 31, 0xAA4635), (512, 761, 0x7F7B76))
+    vm.key("tab")
+    for key in ("s", "down", "ret", "up", "up", "ret", "m"):
+        vm.key(key)
+    vm.screen("drawer-conflict", (213, 580, 0xB74A37), conflict_ink)
+    for key in ("j", "esc", "d"):
+        vm.key(key)
+    vm.screen("drawer-unbound", (512, 761, 0x7F7B76), workspace_tab)
+    vm.key("j")
+    vm.screen("drawer-remapped", (380, 572, 0xC04D39))
+    # Activate a real drawer row over the desk, then reopen settings via search.
+    click(469, 654)
+    vm.screen("drawer-canvas", (792, 314, 0xC44E3A), (213, 184, 0xB74A37))
+    vm.key("esc")
+    vm.key("ctrl", "k", frames=2)
+    for key in "drawer":
+        vm.key(key)
+    vm.screen("drawer-commands", palette_edge, palette_selection)
+    vm.key("down")
+    vm.key("ret")
+    vm.screen("drawer-preferences", (316, 400, 0xC44E3A), (745, 415, 0x413F3C))
+    vm.key("esc")
+    vm.key("ctrl", "k", frames=2)
+    for key in ("k", "e", "y", "spc", "d"):
+        vm.key(key)
+    vm.screen("drawer-unused-key", palette_edge, (257, 183, 0x292725))
+    vm.key("backspace")
+    vm.key("j")
+    vm.screen("drawer-lookup", palette_edge, palette_selection)
+    vm.key("ret")
+    vm.screen("drawer-from-key", (380, 572, 0xC04D39))
+    vm.key("esc")
+    vm.key("q", frames=0)
+    vm.wait('"reason":"task_exit"')
+    vm.wait('"resources_restored":true')
+
+
+
 def exec_anomalous_uniscreen_panel(width, height):
     return ("-global", "VGA.edid=on", "-global", f"VGA.xres={width}",
             "-global", f"VGA.yres={height}", "-global", "VGA.refresh_rate=75000")
 
 
 if __name__ == "__main__":
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_drawer(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_motion(machine)
     with boot(Path(sys.argv[1]), *exec_anomalous_uniscreen_panel(1280, 800)) as machine:

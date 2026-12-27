@@ -259,8 +259,21 @@ control and authenticated agent dispatch remain open.
 
 Each desk retains one reversible change to placement, geometry or stage.
 Commit a drag only on release. Snap affects a move, never a stationary
-click. Resolve the twelve editable bindings through one map for input,
+click. Resolve the thirteen editable bindings through one map for input,
 conflict detection and hints. The recovery palette chord stays fixed.
+The guest command palette displays the current binding and accepts
+`key` followed by a space and one letter to look up available commands
+using that letter, including modified shortcuts.
+
+The [guest drawer](../../docs/adr/0236-project-one-drawer-into-the-guest.md)
+starts on the right at anchor 750. An edge handle and a folded UNIBAR
+icon are mutually exclusive. The same drawer offers Reactor, Desks,
+Canvas, theme switching and placement settings. In Settings, dragging
+on a quarter-scale preview changes the edge and anchor together. The
+slider adjusts the anchor alone. The slide preference applies only to
+this drawer. These preferences last for the current session. A command
+may appear in the menu and on the UNIBAR at once. Pressing one copy and
+releasing over another must leave both inactive.
 
 Particle motion defaults to paused. Expose the same toggle in Canvas,
 command search and keyboard settings. Both desks share the session

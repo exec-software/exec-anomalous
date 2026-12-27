@@ -28,7 +28,10 @@ adds the compact UNIBAR, proportional type, canvas gradients, Settings blur,
 read-only Wiring and one reversible edit per desk. The
 [live canvas and EDID update](../Development/2026-12-27%20Live%20Canvas%20and%20EDID.md)
 adds opt-in particle motion with **M**, click ripples and a separate
-monitor preference under **Settings → Display**.
+monitor preference under **Settings → Display**. The
+[guest drawer](../Development/2026-12-27%20Guest%20Drawer.md)
+opens with **D**. Drag its miniature in **Settings → Drawer settings**
+to move between any edge and the UNIBAR.
 Threshold's framebuffer remains active. The two-workspace demo below
 documents the earlier guest implementation, still available separately. The current
 [native file model](../../docs/adr/0184-one-root-and-tagged-files.md)
