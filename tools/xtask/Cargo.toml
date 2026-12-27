@@ -14,6 +14,7 @@ anomalous-program-manifest.workspace = true
 anomalous-program-flow.workspace = true
 anomalous-program-executor = { path = "../../crates/anomalous-program-executor" }
 anomalous-elf-adapter = { workspace = true, features = ["linux_image", "android_image"] }
+anomalous-macho-adapter = { workspace = true, features = ["darwin_trap"] }
 anomalous-abi.workspace = true
 anomalous-veil-protocol = { workspace = true, features = ["linux-loader-policy", "read-only-files", "source-read"] }
 anomalous-editor-contract = { path = "../../crates/anomalous-editor-contract" }

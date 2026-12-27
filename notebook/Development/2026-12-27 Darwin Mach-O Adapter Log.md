@@ -110,25 +110,71 @@ also degraded: releases stop at 26.5 while 26.7.3 shipped.
 third-party notices file. It states in terms that credit does not discharge a
 copyleft obligation, so it cannot later be mistaken for compliance.
 
+## The fixture, and checking ourselves against someone else
+
+`cargo xtask darwin-fixture-build` writes a 403-byte thin image: a reserved
+`__PAGEZERO`, one read-execute `__TEXT`, and an `LC_UNIXTHREAD` entry at
+`0x100000168`. Its only code is `write(1, "anomalous\n", 10)` then `exit(0)`,
+as two raw BSD traps with no library and no dynamic linker. No Apple software,
+hardware, SDK or binary is involved. The builder admits the image through the
+adapter before writing it, so the two cannot drift apart silently.
+
+A fixture we wrote, read back by a parser we wrote, proves only that the two
+agree with each other. The NDK's LLVM ships `llvm-readobj`, `llvm-objdump` and
+`ld64.lld`, so an independent Mach-O reader is already within reach of a host
+set up for the Android checks. `./djinn run -- darwin-image-inspect` compares
+every segment's address, size, file extent and both protection words against
+it. The first run agreed on both segments, field for field:
+
+| Field | Ours | `llvm-readobj` |
+| --- | --- | --- |
+| `__PAGEZERO` vmaddr/vmsize | `0x0` / `0x100000000` | `0x0` / `0x100000000` |
+| `__PAGEZERO` maxprot/initprot | `---` / `---` | `---` / `---` |
+| `__TEXT` vmaddr/vmsize | `0x100000000` / `0x1000` | `0x100000000` / `0x1000` |
+| `__TEXT` fileoff/filesize | 0 / 403 | 0 / 403 |
+| `__TEXT` maxprot/initprot | `r-x` / `r-x` | `r-x` / `r-x` |
+| Header | Magic64, X86-64, Executable, 3 commands | same |
+
+The protections are printed in `llvm-readobj`'s own notation so the two reports
+can be read side by side. That `__PAGEZERO` prints as `---` in both is the
+independent corroboration of the reservation finding above. Where no such
+reader is present the comparison reports a skip, never a pass.
+
+GNU `objdump` confirms the entry code separately: `mov $0x2000004,%eax` with
+descriptor 1, a RIP-relative `lea` resolving to `0x100000189` where the message
+begins, a length of 10, `syscall`, then `mov $0x2000001,%eax`, `xor %edi,%edi`,
+`syscall`.
+
+Note the image does **not** set `MH_PIE`. An `LC_UNIXTHREAD` entry names an
+absolute address, so a loader that slid the image would send control somewhere
+else entirely. The first draft set the flag anyway; it is wrong and is now
+asserted against.
+
 ## Checks
 
 | Check | Result |
 | --- | --- |
-| `cargo check -p anomalous-macho-adapter` | pass |
-| `cargo check -p anomalous-macho-adapter --features darwin_trap` | pass |
 | `cargo test -p anomalous-macho-adapter --features darwin_trap` | pass, 34 tests |
-| `cargo check -p xtask --tests` | pass |
+| `cargo test -p xtask darwin` | pass, 7 tests |
+| `python3 -B tools/test_djinn_targets.py` | pass, 10 tests |
+| `./djinn run -- darwin-image-inspect` | pass, 2 segments agreed with `llvm-readobj` |
+| same, with no independent reader reachable | pass, comparison reported as skipped |
+| `cargo check -p xtask` | pass |
 | `cargo fmt --all --check` | pass |
 
-Twenty-four tests cover the image geometry and its refusals; ten cover the trap
-classes and the reply encodings. The crate is `no_std`, forbids unsafe code and
+Twenty-four adapter tests cover the image geometry and its refusals, ten the
+trap classes and reply encodings, and seven the fixture: byte stability, the
+entry landing past the load commands, both embedded traps decoding to the BSD
+class, the RIP-relative displacement landing exactly on the message, and the
+declared length matching it. The crate is `no_std`, forbids unsafe code and
 allocates nothing.
 
 ## Not done
 
-No guest boot, no kernel change, no `xtask` inspection command, no fixture
-builder, and no Apple binary has been read. The next step is a self-built
-`LC_UNIXTHREAD` image issuing raw `write` and `exit` traps, which needs no
-Apple bytes and exercises exactly the three new things: Mach-O load, class
-decoding, and the carry-flag return. The completion widening must land before
-a failing BSD call can be answered at all.
+No guest boot and no kernel change. No Apple binary has been read, and none is
+needed for anything above.
+
+The completion widening must land before a failing BSD call can be answered at
+all, and that is the next step rather than a larger fixture: a program that
+cannot be told its call failed cannot get far. `dyld` itself stays out of reach
+until then, and brings the shared cache with it.

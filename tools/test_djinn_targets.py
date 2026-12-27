@@ -44,6 +44,7 @@ class target_tests(unittest.TestCase):
             "archon-smoke",
             "android-ndk-inspect",
             "android-ndk-guest-smoke",
+            "darwin-image-inspect",
             "test",
             "check",
             "clean",

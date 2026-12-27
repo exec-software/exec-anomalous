@@ -70,6 +70,21 @@ Implement from published headers and SDK interface declarations together with
 measured behaviour, per ADR 0240. No Apple source is transcribed and none is
 present in this repository.
 
+Write the fixture rather than obtain one. `cargo xtask darwin-fixture-build`
+emits a thin x86-64 image whose only code is two raw BSD traps, so the first
+Darwin checkpoint needs no Apple software, hardware, SDK or binary at all and
+is reproducible by anyone with a clone. The builder admits the image through
+the same reader a guest would use before writing it, so a builder that cannot
+satisfy the adapter fails at once.
+
+**Check the reader against an independent reader.** A fixture we wrote, read
+back by a parser we wrote, demonstrates only that the two agree with each
+other. Where an `llvm-readobj` is reachable, `./djinn run -- darwin-image-inspect`
+compares every segment's address, size, file extent and both protection words
+against it and fails on any disagreement. The inspector prints protections as
+`r-x` and `---` precisely so the two reports can be read side by side. Where no
+such reader is present the comparison is reported as skipped, never as passed.
+
 ## Alternatives
 
 - Widening the ELF adapter would put two unrelated geometries behind one set
@@ -103,6 +118,11 @@ arm64 is refused. Current macOS is arm64e with pointer authentication and this
 kernel has one architecture, so an x86-64 first checkpoint targets the slice
 Apple is retiring. That is a deliberate choice to prove the mechanism on the
 architecture Anomalous already runs, not a claim about where macOS is.
+
+The adapter is reachable from a fresh clone: `darwin-image-inspect` runs inside
+`./djinn check` because it needs nothing a clone does not already have. The
+independent comparison is the part that can be skipped, and the first run of it
+agreed with `llvm-readobj` on both segments of the fixture, field for field.
 
 Chained fixups and the dyld shared cache are recognised but not interpreted.
 The cache in particular means a modern Darwin program's libraries are not

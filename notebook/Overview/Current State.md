@@ -36,14 +36,20 @@ and executes nothing, and no Apple binary has been read. The Darwin trap
 classes and the carry-flag return contract are implemented and tested
 beside it.
 
+Run `./djinn run -- darwin-image-inspect`, which also runs inside
+`./djinn check`. It writes a self-built 403-byte `LC_UNIXTHREAD` image
+whose only code is raw `write` and `exit` traps, reads it back, and where
+an `llvm-readobj` is reachable compares every segment against that
+independent reader. No Apple software, hardware, SDK or binary is needed.
+
 A Darwin caller cannot yet be answered at all: the veil completion writes
 one register and never the caller's saved flags, so every BSD failure and
-every two-value success is inexpressible. Closing that needs a kernel
-boundary change and its own record. The next step is a self-built
-`LC_UNIXTHREAD` image issuing raw `write` and `exit` traps, which needs no
-Apple bytes.
+every two-value success is inexpressible. Closing that is a kernel
+boundary change needing its own record, and it is the next step — a
+program that cannot be told its call failed cannot get far.
 
 [ADR 0241](../../docs/adr/0241-admit-a-bounded-thin-mach-o-subset.md) ·
+[Run the checks](../../tools/darwin/README.md) ·
 [Adapter log](../Development/2026-12-27%20Darwin%20Mach-O%20Adapter%20Log.md)
 
 [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·

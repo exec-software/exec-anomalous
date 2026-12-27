@@ -174,6 +174,7 @@ def targets() -> dict[str, str]:
         "clean": "Clean Cargo output and top-level image and capture files in build/",
         "threshold-stream-smoke": "Check sector streaming with the normal boot image",
         "android-ndk-inspect": "Test the Android NDK artifact inspector",
+        "darwin-image-inspect": "Test the self-built Mach-O fixture and its inert plan",
         "android-ndk-guest-smoke": "Exercise the Android NDK client in the guest",
         "native-renderer-comparison-smoke": "Compare native renderer reader and replay receipts",
         "virtualbox": "Build the normal image and launch VirtualBox",
@@ -759,6 +760,8 @@ def _check(work: _workspace) -> int:
     for command in _checked_xtasks:
         work.xtask(command)
     _lint(work)
+    # Needs no SDK and no foreign binary: the Mach-O fixture is self-built.
+    work.command("python3", "-B", "tools/darwin/test_inspect.py")
     work.command("bash", "-n", "scripts/run-virtualbox.sh")
     for pattern in ("test_antimatter*.py", "test_virtualbox_proof.py"):
         work.command("python3", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", pattern)
@@ -821,6 +824,8 @@ def run(root: Path, name: str, args: list[str]) -> int:
             work.command("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img")
         elif name == "android-ndk-inspect":
             work.command("python3", "-B", "tools/android-ndk/test_inspect.py")
+        elif name == "darwin-image-inspect":
+            work.command("python3", "-B", "tools/darwin/test_inspect.py")
         elif name == "android-ndk-guest-smoke":
             work.command("tools/android-ndk/guest-smoke.sh")
         elif name == "native-renderer-comparison-smoke":

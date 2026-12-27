@@ -379,6 +379,7 @@ dependencies = [
  "anomalous-document-protocol",
  "anomalous-editor-contract",
  "anomalous-elf-adapter",
+ "anomalous-macho-adapter",
  "anomalous-native-runtime",
  "anomalous-program-executor",
  "anomalous-program-flow",
