@@ -123,16 +123,35 @@ getkey_exit_process:
 getkey_home: .zero 8
 getkey_raw: .zero 1
 
-# Keep all RIP-relative calls unchanged. The immutable second section
-# differs only in its five resolved IAT words.
+# The linked template is inert. The supervisor populates both holes only
+# in the peer's private frames, after accepting a plan from user space.
 .section .getkey_code,"ax",@progbits
 .global getkey_entry
 getkey_entry:
-.incbin "getkey.exe", getkey_code_raw, getkey_code_size
+.zero 154
 getkey_code_end:
 .section .getkey_imports,"a",@progbits
 .global getkey_imports
 getkey_imports:
-.quad getkey_write_file, getkey_read_file, getkey_set_console_mode
-.quad getkey_get_std_handle, getkey_exit_process
-.incbin "getkey.exe", getkey_data_raw + 40, getkey_data_size - 40
+.zero 230
+getkey_imports_end:
+
+# Trusted placement policy, independent of the guest's offer. The first
+# seven addresses come from this link. The five bindings are sorted by
+# import name. Each transfer names the file (0) or binding table (1),
+# a byte offset in that source, an offset from getkey_entry, and a size.
+.section .ny_peer_policy,"a",@progbits
+.p2align 3
+.global getkey_policy
+getkey_policy:
+.quad getkey_entry, getkey_imports
+.quad getkey_exit_process, getkey_get_std_handle, getkey_read_file
+.quad getkey_set_console_mode, getkey_write_file
+.long 0, 1024,    0, 154
+.long 1,   32, 4096,   8
+.long 1,   16, 4104,   8
+.long 1,   24, 4112,   8
+.long 1,    8, 4120,   8
+.long 1,    0, 4128,   8
+.long 0, 1576, 4136, 190
+getkey_policy_end:

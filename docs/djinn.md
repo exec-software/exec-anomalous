@@ -168,7 +168,7 @@ Run `./djinn run -- windows-x64-getkey A` to boot the
 Omit the key for an interactive prompt. The driver checks a local
 `ANOMALOUS_GETKEY_EXE` or downloads the pinned archive from LTR Data.
 Use `windows-x64-getkey-inspect` for the PE reader,
-`windows-x64-getkey-smoke` for five guest boots and
+`windows-x64-getkey-smoke` for five traced loads and two expected refusals, and
 `windows-x64-getkey-wine` for the optional comparison. The guest uses
 the same two SDKs and Oculus as the other Windows proof. GetKey itself
 comes precompiled.

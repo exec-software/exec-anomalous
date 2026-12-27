@@ -3174,6 +3174,19 @@ fn run() -> Result<(), String> {
             println!("Ny serial peer image inspected: {}", image.path.display());
             Ok(())
         }
+        Some("ny-planned-peer-image") => {
+            reject_extra_arguments(arguments)?;
+            let image = build_image_with_context(
+                &[
+                    ny_vessel_smoke::feature,
+                    "ny_serial_peer_test",
+                    "ny_planned_peer_test",
+                ],
+                None,
+            )?;
+            println!("Ny planned peer image inspected: {}", image.path.display());
+            Ok(())
+        }
         Some("ny-vessel-smoke") => {
             reject_extra_arguments(arguments)?;
             ny_vessel_smoke::smoke()
@@ -3187,11 +3200,13 @@ fn run() -> Result<(), String> {
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             ny_vessel_smoke::verify_transcript(&transcript)
         }
-        Some("verify-ny-serial-peer-transcript") => {
+        Some(
+            command @ ("verify-ny-serial-peer-transcript" | "verify-ny-planned-peer-transcript"),
+        ) => {
             let path = arguments
                 .next()
                 .map(PathBuf::from)
-                .ok_or("verify-ny-serial-peer-transcript requires PATH INPUT_BYTE EXPECTED_EXIT")?;
+                .ok_or_else(|| format!("{command} requires PATH INPUT_BYTE EXPECTED_EXIT"))?;
             let decimal_byte = |value: OsString| {
                 value
                     .to_str()
@@ -3209,7 +3224,11 @@ fn run() -> Result<(), String> {
                 .ok_or("EXPECTED_EXIT must be a decimal value from 0 to 255")?;
             reject_extra_arguments(arguments)?;
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
-            ny_vessel_smoke::verify_serial_peer_transcript(&transcript, input, exit)
+            if command == "verify-ny-planned-peer-transcript" {
+                ny_vessel_smoke::verify_planned_peer_transcript(&transcript, input, exit)
+            } else {
+                ny_vessel_smoke::verify_serial_peer_transcript(&transcript, input, exit)
+            }
         }
         Some("ny-object-image") => {
             reject_extra_arguments(arguments)?;

@@ -74,54 +74,28 @@ if [[ $mode == wine ]]; then
 fi
 
 source "$src/vessel.sh"
+source "$src/plan/package.sh"
 prepare_vessel
-read -r code_raw code_size data_raw data_size _ _ code_rva data_rva _ <"$run/layout.txt"
-cp "$run/getkey.exe" "$source_root/"
-vessel=vessels/anomalous-ny-vessel
-# The serial profile selects a distinct peer entry in the payload header.
-# The ordinary peer and Ny remain untouched.
-{
-    cat "$root/$vessel/entry.S"
-    printf '\n.set getkey_code_raw, %s\n.set getkey_code_size, %s\n' "$code_raw" "$code_size"
-    printf '.set getkey_data_raw, %s\n.set getkey_data_size, %s\n' "$data_raw" "$data_size"
-    cat "$src/getkey.S"
-} >"$source_root/$vessel/entry.S"
-# Use the gap between the PE's live sections for existing native code.
-# ld rejects overlap. The normal Ny layout and its two-page limit remain.
-sed -e '/anomalous_ny_vessel_compiledcode_start =/i\        KEEP(*(.getkey_code))\n        . = ALIGN(16);' \
-    -e '/anomalous_ny_vessel_compiledcode_end =/a\        . = getkey_entry + 0x1000;\n        KEEP(*(.getkey_imports))' \
-    "$root/$vessel/vessel.ld" >"$source_root/$vessel/vessel.ld"
+prepare_planned_peer
+(cd "$run" && sha256sum -c getkey.sha256)
+build_planned_peer "$run/getkey.exe"
 cd "$source_root"
-sha256sum -c "$run/getkey.sha256"
-"${xtask[@]}" ny-serial-peer-image
 retain_vessel "$run"
-base=$(symbol_address anomalous_ny_vessel_image_start)
-entry=$(symbol_address getkey_entry)
-imports=$(symbol_address getkey_imports)
-text_offset=$((16#$entry - 16#$base))
-iat_offset=$((16#$imports - 16#$base))
-(( iat_offset - text_offset == data_rva - code_rva ))
-cmp -n "$code_size" -i "$code_raw:$text_offset" getkey.exe vessel_rx.bin
-cmp -n "$((data_size - 40))" -i "$((data_raw + 40)):$((iat_offset + 40))" getkey.exe vessel_rx.bin
-slots=(write_file read_file set_console_mode get_std_handle exit_process)
-for i in "${!slots[@]}"; do
-    read -r address < <(od -An -tx8 -j "$((iat_offset + 8*i))" -N8 vessel_rx.bin)
-    target=$(symbol_address "getkey_${slots[i]}")
-    [[ $address == "$target" ]] || { echo "Bad GetKey import slot $i" >&2; exit 1; }
-done
-echo 'Verified all 154 code bytes, five import addresses and the remaining .rdata bytes.'
+verify_planned_peer
 
 boot_getkey() (
     local key=$1 expected=$2 memory=$3 accel=$4 input rc=0 sent=0
     input=$(printf '%d' "'$key")
+    local refusal=${5:-} image=ny-vessel-test.img
     local visit_label=$accel-$memory-$input
+    if [[ -n $refusal ]]; then
+        visit_label=$refusal
+        image=$source_root/build/ny-vessel-test.img
+    fi
     local trace=execution-$visit_label.log serial=serial-$visit_label.log
     local options=()
     if [[ $accel == tcg ]]; then
-        local low high
-        low=$(symbol_address anomalous_ny_vessel_serial_peer_entry)
-        high=$(symbol_address getkey_code_end)
-        options=(-d exec,nochain -dfilter "0x$low..0x$high" -D "$trace")
+        options=(-d exec,nochain -dfilter "$plan_trace_range" -D "$trace")
     else
         options=(-cpu host)
     fi
@@ -129,7 +103,7 @@ boot_getkey() (
     # and announced readiness. No key or expected status is in the image.
     coproc guest {
         timeout 60 qemu-system-x86_64 -machine q35 -accel "$accel" -m "$memory" \
-            -drive format=raw,file=ny-vessel-test.img,snapshot=on \
+            -drive "format=raw,file=$image,snapshot=on" \
             -nic none -no-reboot -display none -monitor none -serial stdio \
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 "${options[@]}"
     }
@@ -143,19 +117,26 @@ boot_getkey() (
         fi
     done
     wait "$pid" || rc=$?
+    if [[ -n $refusal ]]; then
+        [[ $rc == 35 && $sent == 1 ]] || { echo "Expected a guest refusal for $refusal" >&2; exit 1; }
+        # Require the identical 96 MiB startup through ready, followed by
+        # just the specific failure. No task-entered event is permitted.
+        {
+            sed '/"event":"kernel.ny_vessel.ready"/q' serial-tcg-96M-65.log
+            printf '{"schema":1,"event":"kernel.ny_vessel.failed","level":"fatal","reason":"%s"}\r\n' "$refusal"
+        } | cmp - "$serial"
+        verify_planned_visits "$refusal"
+        echo "Guest refused $refusal before peer entry" | tee -a plan/refusals.txt
+        exit 0
+    fi
     if [[ $rc != 33 || $sent != 1 ]]; then
         echo "QEMU failed for $visit_label with status $rc. See $run/$serial" >&2
         exit 1
     fi
-    (cd "$source_root" && "${xtask[@]}" verify-ny-serial-peer-transcript "$run/$serial" "$input" "$expected")
+    (cd "$source_root" && "${xtask[@]}" verify-ny-planned-peer-transcript "$run/$serial" "$input" "$expected")
     grep -Fq "\"image_bytes\":$(stat -c %s vessel_rx.bin)," "$serial"
     if [[ $accel == tcg ]]; then
-        require_visits anomalous_ny_vessel_serial_peer_entry 1
-        require_visits getkey_entry 1
-        require_visits getkey_get_std_handle 2
-        for name in set_console_mode read_file read_returned write_file write_returned exit_process; do
-            require_visits "getkey_$name" 1
-        done
+        verify_planned_visits
     fi
     # Display the verified guest values, independently of the test inputs.
     local echo_byte actual_exit echo_char
@@ -187,4 +168,5 @@ else
             boot_getkey "${keys[i]}" "${codes[i]}" "$memory" kvm
         fi
     done
+    verify_plan_refusals
 fi

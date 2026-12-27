@@ -75,11 +75,41 @@ const code_address: u64 = user_window_address + 0x1000;
 /// a circle admits rather than spending a second one on the pair.
 const code_pages: u64 = 2;
 const writable_address: u64 = user_window_address + 0x3000;
-const writable_pages: u64 = 3;
+const native_writable_pages: u64 = 3;
 const arena_address: u64 = user_window_address + 0x4000;
 const mailbox_address: u64 = user_window_address + 0x5000;
-const stack_address: u64 = user_window_address + 0x7000;
-const stack_top: u64 = user_window_address + 0x8000;
+#[cfg(feature = "ny_planned_peer_test")]
+#[path = "ny_vessel_planner.rs"]
+mod planner;
+
+enum task_image {
+    native,
+    #[cfg(feature = "ny_planned_peer_test")]
+    planner {
+        code: &'static [u8],
+        input: &'static [u8],
+    },
+    #[cfg(feature = "ny_planned_peer_test")]
+    prepared(super::ny_peer_plan::admitted<'static>),
+}
+
+impl task_image {
+    fn writable_pages(&self) -> u64 {
+        match self {
+            #[cfg(feature = "ny_planned_peer_test")]
+            Self::planner { .. } => native_writable_pages + planner::input_pages,
+            _ => native_writable_pages,
+        }
+    }
+
+    fn payload_start(&self) -> *const u8 {
+        match self {
+            #[cfg(feature = "ny_planned_peer_test")]
+            Self::planner { code, .. } => code.as_ptr(),
+            _ => ptr::addr_of!(x86_64_ny_vessel_payload_start),
+        }
+    }
+}
 
 const rite_gate_vector: u64 = 0xf3;
 const sanitized_flags: u64 = 0x2;
@@ -91,6 +121,9 @@ const status_completed: u64 = 0x40;
 enum vessel_mode {
     speaking,
     failing,
+    /// A separate launch with only a terminal exit. Its output is inert data.
+    #[cfg(feature = "ny_planned_peer_test")]
+    planning,
     /// The second task, entered at the image's own peer door while the vessel
     /// is parked at its yield. A serial peer receives one printable byte
     /// through a session input rite in its own address space and mailbox.
@@ -150,6 +183,8 @@ const max_call_count: usize = speaking_phases.len();
 impl vessel_mode {
     const fn cell_value(self) -> u64 {
         match self {
+            #[cfg(feature = "ny_planned_peer_test")]
+            Self::planning => 0,
             Self::speaking => 0,
             Self::failing => 1,
             // The peer never reaches Ny, so the cell it reads is immaterial;
@@ -163,6 +198,8 @@ impl vessel_mode {
 
     const fn label(self) -> &'static str {
         match self {
+            #[cfg(feature = "ny_planned_peer_test")]
+            Self::planning => "planning",
             Self::speaking => "speaking",
             Self::failing => "failing",
             Self::peering(_) => "peering",
@@ -175,6 +212,8 @@ impl vessel_mode {
 
     const fn phases(self) -> &'static [gate_phase] {
         match self {
+            #[cfg(feature = "ny_planned_peer_test")]
+            Self::planning => &[gate_phase::task_exit],
             Self::speaking => &speaking_phases,
             Self::failing => &failing_phases,
             Self::peering(None) => &peering_phases,
@@ -193,6 +232,8 @@ impl vessel_mode {
 
     const fn grant(self) -> u64 {
         let operations = match self {
+            #[cfg(feature = "ny_planned_peer_test")]
+            Self::planning => 0,
             Self::speaking => {
                 rite_rights::console_write
                     | rite_rights::session_input_read
@@ -241,6 +282,8 @@ impl vessel_mode {
     /// checks the reported value against the program's behavior.
     fn accepts_exit(self, code: i32) -> bool {
         code == match self {
+            #[cfg(feature = "ny_planned_peer_test")]
+            Self::planning => return u8::try_from(code).is_ok(),
             Self::speaking => expected_exit_code,
             Self::failing => expected_failure_exit_code,
             Self::peering(None) => expected_peer_exit_code,
@@ -634,6 +677,7 @@ struct task_space {
     code_page: u64,
     writable_base: u64,
     stack_page: u64,
+    stack_address: u64,
     payload_length: usize,
 }
 
@@ -679,8 +723,9 @@ struct rite_gate_frame {
 const _: () = {
     assert!(code_address == user_window_address + page_size);
     assert!(writable_address == code_address + code_pages * page_size);
-    assert!(stack_address == writable_address + (writable_pages + 1) * page_size);
-    assert!(stack_top == stack_address + page_size);
+    assert!(
+        writable_address + (native_writable_pages + 1) * page_size == user_window_address + 0x7000
+    );
     assert!(call_size == 40);
     assert!(reply_size == 40);
     assert!(mem::size_of::<rite_gate_frame>() == 22 * mem::size_of::<u64>());
@@ -863,13 +908,21 @@ fn run_once(
         };
         #[cfg(not(feature = "ny_serial_peer_test"))]
         let input = None;
-        Some(prepare_peer(
+        #[cfg(feature = "ny_planned_peer_test")]
+        let image = planner::prepare(allocator, kernel_cr3, header, screen_slot)?;
+        #[cfg(not(feature = "ny_planned_peer_test"))]
+        let image = task_image::native;
+        let peer = prepare_peer(
             allocator,
             kernel_cr3,
             header,
             screen_slot,
-            input,
-        )?)
+            vessel_mode::peering(input),
+            &image,
+        )?;
+        #[cfg(feature = "ny_planned_peer_test")]
+        planner::report(serial, &image)?;
+        Some(peer)
     } else {
         None
     };
@@ -878,7 +931,7 @@ fn run_once(
     let circle = circles
         .create()
         .map_err(|_| "ny_vessel_circle_create_failed")?;
-    let mut space = prepare_task_space(allocator, kernel_cr3, header)?;
+    let mut space = prepare_task_space(allocator, kernel_cr3, header, &task_image::native)?;
     // Ask for this run. The cell is in the vessel's own state page and the
     // header stated where; the vessel only reads it. Writing it here is the
     // same kind of act as installing the region: the host prepares memory the
@@ -887,7 +940,7 @@ fn run_once(
     // active, and the header's cell was bounded inside its first page.
     unsafe { write_mode_cell(&space, header, mode)? };
     attach_task_space(&mut circles, circle)?;
-    let task = create_task(&mut circles, &mut tasks, circle, space.payload_length)?;
+    let task = create_task(&mut circles, &mut tasks, circle, &space)?;
 
     let task_snapshot = tasks
         .snapshot(task)
@@ -1384,9 +1437,12 @@ fn create_task(
     circles: &mut circle_table,
     tasks: &mut task_table,
     circle: circle_id,
-    code_length: usize,
+    space: &task_space,
 ) -> Result<task_identity, &'static str> {
-    let code_length = u64::try_from(code_length).map_err(|_| "ny_vessel_code_length_invalid")?;
+    let stack_address = space.stack_address;
+    let stack_top = stack_address + page_size;
+    let code_length =
+        u64::try_from(space.payload_length).map_err(|_| "ny_vessel_code_length_invalid")?;
     let code_end = code_address
         .checked_add(code_length)
         .filter(|end| *end <= code_address + code_pages * page_size)
@@ -1418,7 +1474,13 @@ fn prepare_task_space(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
     header: &vessel_header,
+    image: &task_image,
 ) -> Result<task_space, &'static str> {
+    // Only the planner needs extra NX pages. Every root retains a full
+    // guard immediately below the stack and the original three mappings.
+    let writable_pages = image.writable_pages();
+    let stack_address = writable_address + (writable_pages + 1) * page_size;
+    let stack_top = stack_address + page_size;
     let code = allocate_pages(
         allocator,
         code_pages,
@@ -1452,7 +1514,7 @@ fn prepare_task_space(
     {
         return Err("ny_vessel_private_frames_not_distinct_and_clear");
     }
-    let payload_start = ptr::addr_of!(x86_64_ny_vessel_payload_start);
+    let payload_start = image.payload_start();
     // SAFETY: The allocator grants the exclusive code lease and the
     // header-checked immutable payload fits wholly in it.
     let payload_length = unsafe {
@@ -1461,6 +1523,13 @@ fn prepare_task_space(
             usize::try_from(header.image_length).map_err(|_| "ny_vessel_image_extent_invalid")?,
             code_range,
         )?
+    };
+
+    #[cfg(feature = "ny_planned_peer_test")]
+    // SAFETY: Both exclusive leases are clear apart from the template
+    // just copied. No user mappings exist yet.
+    unsafe {
+        planner::populate(image, code_range, writable_range, payload_length)?
     };
 
     // SAFETY: The published allocator serializes the proof, and the callback
@@ -1543,7 +1612,14 @@ fn prepare_task_space(
             return Err("ny_vessel_guard_mapping_present");
         }
     }
-    if !payload_matches(payload_start, payload_length, code_range.base) {
+    let matches = match image {
+        #[cfg(feature = "ny_planned_peer_test")]
+        task_image::prepared(plan) => plan.verify(|offset, bytes| {
+            payload_matches(bytes.as_ptr(), bytes.len(), code_range.base + offset as u64)
+        }),
+        _ => payload_matches(payload_start, payload_length, code_range.base),
+    };
+    if !matches {
         return Err("ny_vessel_payload_copy_mismatch");
     }
     Ok(task_space {
@@ -1551,6 +1627,7 @@ fn prepare_task_space(
         code_page: code_range.base,
         writable_base: writable_range.base,
         stack_page: stack_range.base,
+        stack_address,
         payload_length,
     })
 }
@@ -1836,20 +1913,20 @@ fn prepare_peer(
     kernel_cr3: u64,
     header: &vessel_header,
     screen: *mut screen_console,
-    input: Option<u8>,
+    mode: vessel_mode,
+    image: &task_image,
 ) -> Result<peer_handoff, &'static str> {
-    let mode = vessel_mode::peering(input);
     let mut circles = circle_table::new();
     let mut tasks = task_table::new();
     let circle = circles
         .create()
         .map_err(|_| "ny_vessel_peer_circle_create_failed")?;
-    let space = prepare_task_space(allocator, kernel_cr3, header)?;
+    let space = prepare_task_space(allocator, kernel_cr3, header, image)?;
     // SAFETY: The extent's lease is exclusively held and not yet active, and
     // the header's cell was bounded inside its first page.
     unsafe { write_mode_cell(&space, header, mode)? };
     attach_task_space(&mut circles, circle)?;
-    let task = create_task(&mut circles, &mut tasks, circle, space.payload_length)?;
+    let task = create_task(&mut circles, &mut tasks, circle, &space)?;
     // Only the serial profile adds the read right. Neither peer can yield.
     let channel = rite_channel::try_new(task, mode.grant())
         .map_err(|_| "ny_vessel_peer_channel_create_failed")?;
@@ -1973,6 +2050,8 @@ fn check_run_evidence(
     // arrived, so it is taken from the run rather than stated here.
     let (expected_body_bytes, expected_console_bytes, expected_deliveries, expected_round_trips) =
         match mode {
+            #[cfg(feature = "ny_planned_peer_test")]
+            vessel_mode::planning => (8, 0, 0, 0),
             vessel_mode::speaking => (
                 expected_first_text.len()
                     + expected_second_text.len()
@@ -2043,6 +2122,8 @@ fn check_run_evidence(
         // The drawing run leaves no console text behind to compare: what it
         // produced went into a patch, and the patch was checked as it was
         // answered.
+        #[cfg(feature = "ny_planned_peer_test")]
+        vessel_mode::planning => {}
         vessel_mode::drawing
         | vessel_mode::linking
         | vessel_mode::unattended
@@ -2123,6 +2204,8 @@ fn check_run_evidence(
         // The drawing run leaves no console text behind to compare: what it
         // produced went into a patch, and the patch was checked as it was
         // answered.
+        #[cfg(feature = "ny_planned_peer_test")]
+        vessel_mode::planning => {}
         vessel_mode::drawing
         | vessel_mode::linking
         | vessel_mode::unattended
@@ -2256,7 +2339,7 @@ fn execute_task(
     let status = unsafe {
         x86_64_enter_ny_vessel_task(
             entry,
-            stack_top,
+            space.stack_address + page_size,
             u64::from(descriptors::user_data_selector),
             u64::from(descriptors::user_code_selector),
             ptr::addr_of_mut!(saved_kernel_stack),
@@ -2307,7 +2390,7 @@ fn release_task_space(
         .map_err(|_| "ny_vessel_writable_mapping_withdrawal_failed")?;
     let mut stack = space
         .root
-        .unmap_owned(allocator, stack_address)
+        .unmap_owned(allocator, space.stack_address)
         .map_err(|_| "ny_vessel_stack_mapping_withdrawal_failed")?;
     // SAFETY: The root is inactive, owns no mappings, and its table frames are
     // exclusive to this allocator-authorized address-space object.

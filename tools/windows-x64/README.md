@@ -46,8 +46,9 @@ and images containing its code local. See the [notices](../../notice.md).
 
 The [Ny reader](getkey.ny) checks the sections, directories, import names,
 thunks and metadata. Inspection needs only the hosted SDK and the input.
-The smoke test boots one image five times with different keys. The
-optional Wine command runs the same executable under Wine on Linux with
+The smoke test boots the same image five times with different keys,
+then checks two expected refusals using private copies of the file.
+The optional Wine command runs the executable on Linux with
 redirected input and output in a temporary prefix.
 
 | Key | Echo | Application exit |
@@ -74,20 +75,40 @@ echo, the peer's exit, Ny's continuation and resource recovery. Replay
 the log for `A` with the expected decimal input and exit values.
 
 ```sh
-cargo xtask verify-ny-serial-peer-transcript /absolute/path/to/serial-tcg-96M-65.log 65 97
+cargo xtask verify-ny-planned-peer-transcript /absolute/path/to/serial-tcg-96M-65.log 65 97
 ```
 
-## Scope
+## How the guest loads the file
 
-[ADR 0255](../../docs/adr/0255-run-a-released-windows-utility-as-a-serial-peer.md)
-covers this one release. The host checks the PE and binds five imports
-at build time. The [binding](getkey.S) runs in the peer's own address
-space. It supports one synchronous byte of input and output. General
-PE loading, DLLs, arbitrary files, GUI programs and 32-bit code remain
-out of scope. The ordinary boot image contains no GetKey code.
+The build checks the entire executable, then carries it alongside an
+independent [Ny planner](plan/getkey.ny) and a native template with empty
+code and import ranges. In the guest, the planner reads a private copy of
+the PE, looks up each KERNEL32 name and submits seven copy requests. It
+can only exit. After it retires, the kernel checks the requests against
+the reviewed policy and populates private pages for GetKey. The original
+instructions call the [five user-mode bindings](getkey.S). GetKey can
+read one key, echo one byte and exit.
+
+In a successful serial log, look for `kernel.ny_vessel.image.prepared`
+immediately after readiness. It records 9,864 input bytes, 384 bytes
+copied, five bindings and a retired planner. The two address spaces
+reuse virtual addresses. Check `plan/visits.txt` for the planner and
+`visits.txt` for application visits after the planner's submission.
+The full QEMU traces and both slices are retained.
+
+| Change in the refusal test | Expected guest result | GetKey entries |
+| --- | --- | ---: |
+| Unknown import name | `ny_plan_declined` before any transfer | 0 |
+| ReadFile and WriteFile swapped in both tables | Seven transfers, then `ny_plan_policy_mismatch` | 0 |
+
+[ADR 0256](../../docs/adr/0256-plan-a-windows-image-in-a-ny-user-task.md) records the
+boundary. See the [guest results](../../notebook/Development/2026-12-27%20GetKey%20guest%20loading.md)
+for the comparison with the [previous prebound image](../../docs/adr/0255-run-a-released-windows-utility-as-a-serial-peer.md).
+This proof still requires the exact release at build time. It cannot
+open arbitrary files, load DLLs or run GUI or 32-bit programs. The
+ordinary boot image contains no GetKey code.
 
 ## Original two-import console experiment
-
 
 The [console client](client.c) calls `KERNEL32.dll!GetStdHandle` and
 `WriteFile`. It writes `ny saw the rite succeed` with no newline and

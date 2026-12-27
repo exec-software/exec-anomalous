@@ -541,8 +541,11 @@ runtime behavior and display protocols need separate tests for each platform.
   [ADR 0255](../../docs/adr/0255-run-a-released-windows-utility-as-a-serial-peer.md)
   runs the published GetKey executable in its own supervised task. Five
   Win32 imports support one byte of input, console echo and terminal
-  exit. A host build binds the imports before boot. General image
-  admission and dynamic library loading remain open.
+  exit. Under [ADR 0256](../../docs/adr/0256-plan-a-windows-image-in-a-ny-user-task.md),
+  an isolated Ny task reads the complete file and resolves imports
+  by name. Only the peer receives the loaded image. The host still
+  supplies a pinned input and an independent placement policy.
+  General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, and the Wine project and its
 contributors, in the relevant design and release notes. Cite the source

@@ -14,9 +14,10 @@ The publisher's x64 `getkey.exe` now runs as a separate user task.
 All 95 printable inputs matched Wine for echo and exit status. The
 [qualification log](../Development/2026-12-27%20GetKey%20x64.md)
 records the exact release and checks. [Run it with one key](../../tools/windows-x64/README.md#run-getkey).
-The host binds five imports before boot. GetKey and Ny have separate
-address spaces with the same prepared image layout. Independent PE
-loading remains open. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
+A [separate Ny planner](../Development/2026-12-27%20GetKey%20guest%20loading.md)
+reads the PE and resolves the five imports after boot. Only GetKey's
+task receives the populated pages. The file is still a pinned input to
+the build. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
 still check the console call and refusal paths.
 
 ## Current Android checkpoint — Bionic reaches its first syscall
