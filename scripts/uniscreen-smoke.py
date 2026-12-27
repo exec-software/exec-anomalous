@@ -264,10 +264,12 @@ def exec_anomalous_uniscreen_check_history_bindings(vm):
     for key in ("s", "down", "ret", *("up",) * 7, "ret"):
         vm.key(key)
     for key in ("z", "y"):
-        vm.key(key)
+        vm.key("ctrl", key, frames=2)
         vm.screen(f"reserved-{key}", (213, 431, 0xC44E3A), conflict_ink)
-    for key in ("esc", "down", "down", "ret", "u", "esc"):
+    for key in ("esc", "down", "down", "ret"):
         vm.key(key)
+    vm.key("ctrl", "u", frames=2)
+    vm.key("esc")
     vm.key("ctrl", "z", frames=2)
     vm.screen("previous-undo", moved_card)
     vm.key("ctrl", "u", frames=2)
@@ -553,18 +555,133 @@ def exec_anomalous_uniscreen_check_palette(vm):
     vm.screen("find-open-remapped", (748, 512, 0xC04D39))
 
 
-def exec_anomalous_uniscreen_check_palette_pointer(vm):
+def exec_anomalous_uniscreen_pointer(vm):
+    # Keep each relative motion within one PS/2 packet.
     x, y = 512, 384
 
-    def click(tx, ty):
+    def move(target_x, target_y):
         nonlocal x, y
-        while (x, y) != (tx, ty):
-            dx = max(-120, min(120, tx - x))
-            dy = max(-120, min(120, ty - y))
+        while (x, y) != (target_x, target_y):
+            dx = max(-120, min(120, target_x - x))
+            dy = max(-120, min(120, target_y - y))
             vm.motion(dx, dy)
             x, y = x + dx, y + dy
+
+    def click(target_x, target_y):
+        move(target_x, target_y)
         vm.button(True)
         vm.button(False)
+
+    return move, click
+
+
+def exec_anomalous_uniscreen_check_shortcuts(vm):
+    def keys(*sequence):
+        for key in sequence:
+            vm.key(key)
+
+    vm.frame()
+    _, click = exec_anomalous_uniscreen_pointer(vm)
+    drawer_row = (213, 580, 0xB74A37)
+    default = (786, 584, 0xD1CEC9)
+    unbound = (758, 585, 0x918D87)
+    confirm = (734, 669, 0xAF4836)
+    keys("s", "down", "ret", "up", "up", "ret", "s")
+    vm.screen("keys-owner", drawer_row, conflict_ink, (341, 672, 0xD3D0CB))
+    vm.key("ctrl", "shift", "p", frames=3)
+    vm.screen("keys-reserved", drawer_row, (316, 672, 0xB24836))
+    vm.key("ctrl", "shift", "1", frames=3)
+    vm.screen("keys-chord", drawer_row, (752, 585, 0x928E88), (789, 586, 0xCBC8C4),
+              (544, 587, 0x96928C))
+    keys("esc", "d", "1")
+    vm.key("ctrl", "1", frames=2)
+    vm.screen("keys-wrong-mods", workspace_tab, first_card)
+    vm.key("ctrl", "shift", "1", frames=7)
+    vm.screen("keys-dispatch", (748, 512, 0xC04D39))
+    keys("esc", "s", "down", "ret", "slash", "k", "e", "y", "spc", "1")
+    vm.screen("keys-digit", palette_selection, (606, 190, 0x96928C), (643, 194, 0xD7D4CF))
+    keys("ret", "delete")
+    vm.screen("keys-clear", drawer_row, unbound, (563, 589, 0xDCD9D4))
+    keys("slash", *"unbound")
+    vm.screen("keys-unbound", palette_selection, (639, 190, 0x96928C))
+    # Give D to motion. Resetting Drawer may not displace that owner.
+    keys("esc", "up", "ret", "d", "down")
+    vm.key("ctrl", "backspace", frames=2)
+    vm.screen("keys-blocked", unbound, conflict_ink, (404, 671, 0xD5D2CD), (786, 550, 0xD6D3CF))
+    # Repeated Enter cannot commit. Escape and Cancel preserve both edits.
+    keys("down", "ret", "ret")
+    vm.screen("keys-confirm", confirm, unbound)
+    keys("esc")
+    vm.screen("keys-escape", unbound, (364, 673, 0x8B8782))
+    click(309, 619)
+    click(596, 672)
+    vm.screen("keys-cancel", unbound, (364, 673, 0x8B8782))
+    keys("ret", "y")
+    vm.screen("keys-reset", (786, 584, 0xD0CDC9), (786, 555, 0xD1CFCA))
+    keys("up", "ret")
+    vm.key("alt", "shift", "slash", frames=3)
+    keys("slash", "k", "e", "y", "spc", "slash")
+    vm.screen("keys-slash", palette_selection, (589, 189, 0x95918B), (642, 192, 0xD2CFCB))
+    keys("esc")
+    vm.key("ctrl", "backspace", frames=2)
+    vm.screen("keys-restore", drawer_row, default)
+    click(333, 586)
+    click(618, 586)
+    vm.screen("keys-click-clear", unbound)
+    click(544, 586)
+    vm.screen("keys-click-restore", default)
+    # Clearing the palette leaves the fixed chord usable during exploration.
+    click(300, 420)
+    keys("delete", "esc")
+    vm.key("ctrl", "k", frames=2)
+    vm.screen("keys-no-palette", workspace_tab, first_card)
+    keys("slash")
+    vm.key("ctrl", "shift", "p", frames=3)
+    vm.screen("keys-recovery", palette_edge, palette_selection)
+    keys(*"reset", "ret")
+    vm.screen("keys-palette-confirm", confirm)
+    click(732, 672)
+    keys("esc")
+    vm.key("ctrl", "k", frames=2)
+    vm.screen("keys-restored-palette", palette_edge, palette_selection)
+
+
+def exec_anomalous_uniscreen_check_shortcut_capacity(vm):
+    # Replace Session's live counter with Pointer so the pixels behind the
+    # translucent inlay agree when we return the pointer to its origin.
+    vm.frame()
+    move, _ = exec_anomalous_uniscreen_pointer(vm)
+    for key in ("right", "r", "down", "down", "ret", "s", "down", "ret"):
+        vm.key(key)
+    first = (213, 178, 0xB64A37)
+    original = vm.screen("keys-original", first, (780, 187, 0x3F3D3A), quiet=True)
+    # Render every reset target and two-modifier prefix at once.
+    for i, key in enumerate("abcdefghijklm"):
+        if i:
+            vm.key("down")
+        vm.key("ret")
+        vm.key("ctrl", "shift", key, frames=3)
+    vm.screen("keys-full", (213, 580, 0xB74A37), (544, 587, 0x96928C), (752, 585, 0x928E88))
+    vm.key("esc")
+    vm.key("slash")
+    vm.key("ctrl", "shift", "h", frames=3)
+    vm.screen("keys-explore-palette", palette_edge, palette_selection)
+    for key in ("esc", "slash", "right", "right", "right", "right"):
+        vm.key(key)
+    vm.screen("keys-tip", (1003, 33, 0x863B2D), (935, 109, 0x77746F))
+    vm.key("esc")
+    move(1017, 575)
+    vm.screen("keys-hint", (828, 560, 0x3E3C39), (918, 574, 0x827E79))
+    move(512, 384)
+    vm.key("ctrl", "shift", "c", frames=3)
+    for key in ("down", "ret", "up", "ret", "y", "down"):
+        vm.key(key)
+    if vm.screen("keys-round-trip", first, quiet=True) != original:
+        raise RuntimeError("shortcut reset did not reproduce the default guest frame")
+
+
+def exec_anomalous_uniscreen_check_palette_pointer(vm):
+    _, click = exec_anomalous_uniscreen_pointer(vm)
 
     vm.frame()
     vm.key("s")
@@ -680,21 +797,7 @@ def exec_anomalous_uniscreen_check_hover(vm):
 
 
 def exec_anomalous_uniscreen_check_drawer(vm):
-    # Keep each relative motion within one PS/2 packet.
-    x, y = 512, 384
-
-    def move(target_x, target_y):
-        nonlocal x, y
-        while (x, y) != (target_x, target_y):
-            dx = max(-120, min(120, target_x - x))
-            dy = max(-120, min(120, target_y - y))
-            vm.motion(dx, dy)
-            x, y = x + dx, y + dy
-
-    def click(target_x, target_y):
-        move(target_x, target_y)
-        vm.button(True)
-        vm.button(False)
+    move, click = exec_anomalous_uniscreen_pointer(vm)
 
     def settings():
         vm.key("up")
@@ -810,6 +913,10 @@ if __name__ == "__main__":
         exec_anomalous_uniscreen_check_palette(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_palette_pointer(machine)
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_shortcuts(machine)
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_shortcut_capacity(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_explore(machine)
     with boot(Path(sys.argv[1])) as machine:

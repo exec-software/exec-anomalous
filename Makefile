@@ -323,11 +323,11 @@ uniscreen-render-smoke:
 uniscreen-smoke: uniscreen-image uniscreen-render-smoke
 	python3 -B scripts/uniscreen-smoke.py build/uniscreen-dev.img
 
-.PHONY: uniscreen-drawer-smoke uniscreen-tooltip-smoke uniscreen-palette-smoke
-uniscreen-drawer-smoke uniscreen-tooltip-smoke uniscreen-palette-smoke:
+.PHONY: uniscreen-drawer-smoke uniscreen-tooltip-smoke uniscreen-palette-smoke uniscreen-shortcut-smoke
+uniscreen-drawer-smoke uniscreen-tooltip-smoke uniscreen-palette-smoke uniscreen-shortcut-smoke:
 	@set -eu; sdk="$${NIL_SDK:-$(CURDIR)/.runtime/oculus-host}"; o=oculus/src/oculus; \
 		part=$(@:uniscreen-%-smoke=%); \
-		if [ "$$part" = palette ]; then set -- "$$o/guest/palette_smoke_text.ny"; \
+		if [ "$$part" = palette ] || [ "$$part" = shortcut ]; then set -- "$$o/guest/palette_smoke_text.ny"; \
 		else set -- "$$o/guest/$$part.ny" "$$o/guest/draw.ny"; fi; \
 		tmp=$$(mktemp -d); trap 'rm -f "$$tmp/test.nil"; rmdir "$$tmp"' EXIT; \
 		"$$sdk/nilcompiler" --quiet --no-bundle --no-stdlib --output "$$tmp/test.nil" \

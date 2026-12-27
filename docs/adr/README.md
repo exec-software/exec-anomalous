@@ -200,3 +200,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0238 — Select Atoma as the default agent](0238-select-atoma-as-the-default-agent.md) — Accepted direction. Uniscreen discovers the default through its package. Authenticated transport and native agent actions remain open.
 - [0239 — Scope guest command search](0239-scope-guest-command-search.md) — Accepted. One ranked palette searches available actions, preferences and editable bindings.
 - [0240 — Pack the guest outline table](0240-pack-the-guest-outline-table.md) — Accepted. Lossless edge packing preserves text coverage within the existing boot limit.
+- [0241 — Record guest shortcut chords](0241-record-guest-shortcut-chords.md) — Accepted. One session map supplies capture, key lookup, dispatch and reset previews.

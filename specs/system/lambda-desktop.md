@@ -261,10 +261,22 @@ control and authenticated agent dispatch remain open.
 Each desk retains one reversible change to placement, geometry or stage.
 Commit a drag only on release. Snap affects a move, never a stationary
 click. Resolve the thirteen editable bindings through one map for input,
-conflict detection and hints. The recovery palette chord stays fixed.
-The guest command palette displays the current binding and accepts
-`key` followed by a space and one letter to look up available commands
-using that letter, including modified shortcuts.
+conflict detection and hints. The [guest shortcut editor](../../docs/adr/0241-record-guest-shortcut-chords.md)
+records one US base letter, number-row digit, slash or backtick together
+with the Shift, Ctrl and Alt state. Reserve bare slash for exploration
+and search, Ctrl+Shift+P for palette recovery and Ctrl+Alt combinations
+for the host. A rejected chord leaves the existing owner and the edited
+row unchanged. Identify the owner on conflict.
+
+Delete during capture clears one override to an explicit unbound state.
+Ctrl+Backspace or the row's restore control requests the catalogue default
+through the same collision check. Require a distinct confirmation before
+resetting the entire map, including when invoked from search. Both desks
+share these changes until the guest service exits.
+
+Use `key` followed by a space and one base key to find every modifier
+variant in the current scope. The query `unbound` matches explicitly
+cleared slots. A command with no editable slot is never an unbound result.
 
 The [guest search](../../docs/adr/0239-scope-guest-command-search.md)
 accepts 24 letters and spaces. **All** searches available commands,
@@ -276,7 +288,8 @@ rows per page. Match pointer and keyboard selection to the same ranked
 list and recheck the result before dispatch.
 
 Use **/** in Settings to find preferences and in Keyboard shortcuts to
-find a binding. Within the palette it cycles scopes. Escape or dismissal
+find a binding. Within the palette it cycles scopes except immediately
+after `key `, where it supplies the slash key. Escape or dismissal
 outside the palette restores the originating Settings page and selection.
 Shortcut capture takes priority over search.
 

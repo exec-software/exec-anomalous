@@ -39,6 +39,11 @@ The [guest command palette](../../docs/adr/0239-scope-guest-command-search.md)
 now has All, Settings and Keys scopes. Try **S → /** and search for
 `screen resolution`. From Keyboard shortcuts use **/** and look up
 `key d` to edit the drawer shortcut without opening the drawer.
+The [guest editor](../../docs/adr/0241-record-guest-shortcut-chords.md)
+records modifiers too. Try **Ctrl+Shift+1**, then search for `key 1`.
+**Delete** during capture clears a shortcut. Search for `unbound` to
+find it again. **Ctrl+Backspace** restores the selected default if free.
+Changes stay in the running desktop session.
 Threshold's framebuffer remains active. The two-workspace demo below
 documents the earlier guest implementation, still available separately. The current
 [native file model](../../docs/adr/0184-one-root-and-tagged-files.md)

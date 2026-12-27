@@ -134,6 +134,56 @@ fn exec_anomalous_oculus_palette_test_bindings() -> i64
     return 0
 end fn
 
+fn exec_anomalous_oculus_palette_test_symbols() -> i64
+    exec_anomalous_oculus_palette_test_type("key")
+    if exec_anomalous_oculus_palette_key_pending() != 0 then return 60 end if
+    exec_anomalous_oculus_palette_test_type("keys")
+    if exec_anomalous_oculus_palette_key_pending() != 0 then return 61 end if
+    exec_anomalous_oculus_palette_test_type("  KeY   ")
+    if exec_anomalous_oculus_palette_key_pending() != 1 then return 62 end if
+    exec_anomalous_oculus_palette_query_edit(58)
+    if exec_anomalous_oculus_palette_key_pending() != 1 then return 63 end if
+    # A single base key may belong to several commands, even across banks.
+    if exec_anomalous_oculus_shortcut_assign(2, 49, 0) != 0 or exec_anomalous_oculus_shortcut_assign(12, 49, 4) != 0 then return 64 end if
+    exec_anomalous_oculus_palette_query_edit(49)
+    if exec_anomalous_oculus_palette_key_pending() != 0 or exec_anomalous_oculus_palette_query_char(4) != 49 then return 65 end if
+    if exec_anomalous_oculus_command_rank(action_settings) != 3 or exec_anomalous_oculus_command_rank(drawer_toggle) != 3 then return 66 end if
+    if exec_anomalous_oculus_shortcut_assign(12, 47, 2) != 0 or exec_anomalous_oculus_command_matches(drawer_toggle) != 0 then return 67 end if
+    exec_anomalous_oculus_palette_query_edit(8)
+    if exec_anomalous_oculus_palette_key_pending() != 1 or exec_anomalous_oculus_palette_query_char(4) != 0 then return 68 end if
+    exec_anomalous_oculus_palette_query_edit(47)
+    if exec_anomalous_oculus_palette_query_char(4) != 47 or exec_anomalous_oculus_command_rank(drawer_toggle) != 3 then return 69 end if
+    if exec_anomalous_oculus_command_matches(action_settings) != 0 then return 70 end if
+    if exec_anomalous_oculus_shortcut_assign(12, 96, 5) != 0 then return 71 end if
+    exec_anomalous_oculus_palette_test_type("key ` ")
+    if exec_anomalous_oculus_palette_query_char(4) != 96 or exec_anomalous_oculus_command_rank(drawer_toggle) != 3 then return 72 end if
+    let mut digit: i64 = 48
+    while digit <= 57 do
+        if exec_anomalous_oculus_shortcut_assign(12, digit, 4) != 0 then return 73 end if
+        exec_anomalous_oculus_palette_test_type("key ")
+        exec_anomalous_oculus_palette_query_edit(digit)
+        if exec_anomalous_oculus_palette_query_char(4) != digit or exec_anomalous_oculus_command_rank(drawer_toggle) != 3 then return 74 end if
+        digit = digit + 1
+    end while
+    exec_anomalous_oculus_palette_test_type("Dr4a`w/er")
+    if exec_anomalous_oculus_command_rank(drawer_toggle) != 1 then return 75 end if
+    exec_anomalous_oculus_shortcut_reset()
+    return 0
+end fn
+
+fn exec_anomalous_oculus_palette_test_unbound() -> i64
+    exec_anomalous_oculus_palette_test_type("  Unbound  ")
+    if exec_anomalous_oculus_command_matches(action_home) != 0 or exec_anomalous_oculus_command_matches(drawer_settings) != 0 then return 80 end if
+    if exec_anomalous_oculus_shortcut_assign(0, 0, 0) != 0 or exec_anomalous_oculus_shortcut_assign(9, 0, 0) != 0 then return 81 end if
+    if exec_anomalous_oculus_command_rank(action_home) != 3 or exec_anomalous_oculus_command_rank(history_undo) != 3 then return 82 end if
+    if exec_anomalous_oculus_command_matches(action_settings) != 0 or exec_anomalous_oculus_command_matches(reset_bindings) != 0 then return 83 end if
+    if exec_anomalous_oculus_shortcut_restore(0) != 0 or exec_anomalous_oculus_command_matches(action_home) != 0 then return 84 end if
+    if exec_anomalous_oculus_command_matches(history_undo) != 1 then return 85 end if
+    exec_anomalous_oculus_shortcut_reset()
+    if exec_anomalous_oculus_command_matches(history_undo) != 0 then return 86 end if
+    return 0
+end fn
+
 fn main() -> i64
     let edit = exec_anomalous_oculus_palette_test_edit()
     if edit != 0 then return edit end if
@@ -141,5 +191,9 @@ fn main() -> i64
     if rank != 0 then return rank end if
     let settings = exec_anomalous_oculus_palette_test_settings()
     if settings != 0 then return settings end if
-    return exec_anomalous_oculus_palette_test_bindings()
+    let bindings = exec_anomalous_oculus_palette_test_bindings()
+    if bindings != 0 then return bindings end if
+    let symbols = exec_anomalous_oculus_palette_test_symbols()
+    if symbols != 0 then return symbols end if
+    return exec_anomalous_oculus_palette_test_unbound()
 end fn
