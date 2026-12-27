@@ -17,8 +17,8 @@ prepare_planned_peer() (
         -e '/anomalous_ny_vessel_image_end =/i\    .ny_peer_policy anomalous_ny_vessel_image_start + 0x1f40 : { KEEP(*(.ny_peer_policy)) } :image' \
         "$root/$vessel/vessel.ld" >"$source_root/$vessel/vessel.ld"
 
-    # The planner, complete file and terminal return address travel in
-    # separate, bounded spans of kernel rodata outside the RX template.
+    # The disk carries the planner, an approved digest and the terminal
+    # return address. The executable arrives separately after boot.
     cat >"$carrier/payload.S" <<'ASM'
 .section .rodata.ny_plan,"a",@progbits
 .balign 16
@@ -26,14 +26,13 @@ prepare_planned_peer() (
 x86_64_ny_plan_code_start:
 .incbin "planner.bin"
 x86_64_ny_plan_code_end:
-.global x86_64_ny_plan_input_start, x86_64_ny_plan_input_end
-x86_64_ny_plan_input_start:
-.incbin "input.bin"
-x86_64_ny_plan_input_end:
-.if x86_64_ny_plan_input_end - x86_64_ny_plan_input_start != 9864
-.error "unexpected planner input extent"
-.endif
 .balign 8
+.global x86_64_ny_plan_digest
+x86_64_ny_plan_digest:
+.byte 0x2f, 0x27, 0xa4, 0x97, 0x3b, 0xb8, 0xa0, 0x36
+.byte 0xa1, 0x38, 0x3d, 0xaa, 0xc8, 0xbe, 0x8b, 0xb2
+.byte 0xf7, 0x75, 0xd3, 0x9d, 0xa3, 0x7d, 0xa4, 0xe0
+.byte 0x80, 0xca, 0x65, 0x36, 0xe7, 0x43, 0x2c, 0xea
 .global x86_64_ny_plan_exit
 x86_64_ny_plan_exit:
 .quad planner_exit_return
@@ -45,7 +44,6 @@ ASM
 build_planned_peer() (
     local carrier=$source_root/build/ny-plan return_address
     return_address=$(cd "$run/plan" && symbol_address planner_exit_return)
-    cp -- "$1" "$carrier/input.bin"
     cd "$carrier"
     as --64 --fatal-warnings --defsym "planner_exit_return=0x$return_address" -o payload.o payload.S
     cd "$source_root"
@@ -59,26 +57,30 @@ verify_plan_carrier() (
     nm -n kernel.elf | awk '$3 ~ /^(kernel_rodata_(start|end)|x86_64_ny_plan_)/' >ny-plan/symbols.txt
     objcopy -O binary -j .rodata kernel.elf ny-plan/rodata.bin
     cd ny-plan
-    local base start end name reference exit_slot actual
+    local base start end digest exit_slot actual
     base=$(symbol_address kernel_rodata_start)
-    for name in code input; do
-        start=$(symbol_address "x86_64_ny_plan_${name}_start")
-        end=$(symbol_address "x86_64_ny_plan_${name}_end")
-        if [[ $name == code ]]; then reference=$run/plan/planner.bin; else reference=${1:-$run/getkey.exe}; fi
-        (( 16#$end - 16#$start == $(stat -c %s "$reference") ))
-        cmp -n "$((16#$end - 16#$start))" -i "0:$((16#$start - 16#$base))" "$reference" rodata.bin
-    done
+    start=$(symbol_address x86_64_ny_plan_code_start)
+    end=$(symbol_address x86_64_ny_plan_code_end)
+    digest=$(symbol_address x86_64_ny_plan_digest)
     exit_slot=$(symbol_address x86_64_ny_plan_exit)
+    (( 16#$end - 16#$start == $(stat -c %s "$run/plan/planner.bin") ))
+    (( 16#$digest == ((16#$end + 7) & ~7) && 16#$exit_slot == 16#$digest + 32 ))
+    cmp -n "$((16#$end - 16#$start))" -i "0:$((16#$start - 16#$base))" "$run/plan/planner.bin" rodata.bin
+    actual=$(od -An -v -tx1 -j "$((16#$digest - 16#$base))" -N32 rodata.bin | tr -d '[:space:]')
+    [[ $actual == 2f27a4973bb8a036a1383daac8be8bb2f775d39da37da4e080ca6536e7432cea ]] || {
+        echo 'Unexpected application digest in the boot image' >&2
+        exit 1
+    }
     read -r actual < <(od -An -tx8 -j "$((16#$exit_slot - 16#$base))" -N8 rodata.bin)
     [[ $actual == "$(cd "$run/plan" && symbol_address planner_exit_return)" ]]
-    if [[ $# == 0 ]]; then cp symbols.txt "$run/plan/carrier-symbols.txt"; fi
+    cp symbols.txt "$run/plan/carrier-symbols.txt"
 )
 
 verify_planned_peer() {
     verify_plan_carrier
     local base entry imports policy text_offset data_offset i target address name
-    local code_raw code_size data_raw data_size code_rva data_rva
-    read -r code_raw code_size data_raw data_size _ _ code_rva data_rva _ <layout.txt
+    # This is a reviewed placement policy. Building it needs no PE file.
+    local code_raw=1024 code_size=154 data_raw=1536 data_size=230 code_rva=4096 data_rva=8192
     base=$(symbol_address anomalous_ny_vessel_image_start)
     entry=$(symbol_address getkey_entry)
     imports=$(symbol_address getkey_imports)
@@ -90,8 +92,8 @@ verify_planned_peer() {
     cmp -n "$code_size" -i "0:$text_offset" /dev/zero vessel_rx.bin
     cmp -n "$data_size" -i "0:$data_offset" /dev/zero vessel_rx.bin
 
-    # Reconstruct the expected transfer list from the hosted inspection
-    # and the five reviewed imports. Compare every byte of the linked policy.
+    # Reconstruct the expected transfers from the pinned layout and import
+    # order. Compare every byte of the linked policy.
     local targets=(entry imports exit_process get_std_handle read_file set_console_mode write_file)
     local slots=(4 2 3 1 0)
     for i in "${!targets[@]}"; do
@@ -110,12 +112,11 @@ verify_planned_peer() {
     } >plan/expected-spans.txt
     od -An -v -tu4 -w16 -j "$((0x1f40 + 56))" -N112 vessel_rx.bin | awk '{$1=$1; print}' >plan/linked-spans.txt
     cmp plan/expected-spans.txt plan/linked-spans.txt
-    sha256sum -c getkey.sha256
-    sha256sum plan/planner.bin plan/planner.elf getkey.exe >>verified.sha256
+    sha256sum plan/planner.bin plan/planner.elf >>verified.sha256
     # The two independent user address spaces share this two-page window.
     [[ $(cd plan && symbol_address planner_entry) == "$base" ]]
     plan_trace_range="0x$base+0x2000"
-    echo 'Verified the complete PE and planner in kernel rodata, both empty template ranges and all seven transfers.'
+    echo 'Verified the application digest and planner in kernel rodata, both empty template ranges and all seven transfers.'
 }
 
 # Ny and the planner use the same entry address. Identify the planner by
@@ -123,7 +124,15 @@ verify_planned_peer() {
 # both the original TCG log and the two slices used for counting.
 verify_planned_visits() (
     local first last start submit name spans=7
-    if [[ ${1:-} == ny_plan_declined ]]; then spans=0; fi
+    case ${1:-} in
+        ny_plan_frame_invalid|ny_plan_length_invalid|ny_plan_trailer_invalid|ny_plan_transfer_failed)
+            # A framing failure must precede all activity in the user window.
+            [[ -f $trace && ! -s $trace ]] || { echo 'Expected an empty user trace' >&2; exit 1; }
+            exit 0 ;;
+        ny_plan_declined) spans=0 ;;
+        ny_plan_policy_mismatch|ny_plan_digest_mismatch|'') ;;
+        *) echo "Unexpected planner refusal $1" >&2; exit 1 ;;
+    esac
     start=$(cd plan && symbol_address planner_entry)
     submit=$(cd plan && symbol_address planner_submit)
     read -r first last < <(awk -v start="/$start/" -v submit="/$submit/" '
@@ -154,31 +163,39 @@ verify_planned_visits() (
     done
 )
 
-# These two fixtures differ from the verified release only in import
-# metadata. The same template, policy and guest planner must refuse them
-# at different stages. No alternate application or code is accepted here.
+# Repeat the boot with the same disk. Framing cases change the header,
+# truncate the body or change the trailer. Three private copies of the application
+# exercise name resolution, transfer policy and whole-file identity.
 verify_plan_refusals() (
-    local reason table
-    local variant=$source_root/build/ny-plan/refusal.bin
-    for reason in ny_plan_declined ny_plan_policy_mismatch; do
+    cd "$run"
+    local reason table variant
+    for reason in ny_plan_frame_invalid ny_plan_length_invalid ny_plan_trailer_invalid ny_plan_transfer_failed \
+                  ny_plan_declined ny_plan_policy_mismatch ny_plan_digest_mismatch; do
         sha256sum --status -c getkey.sha256
-        cp getkey.exe "$variant"
-        if [[ $reason == ny_plan_declined ]]; then
-            # Unknown import name. The planner must offer zero transfers.
-            printf 'X' | dd of="$variant" bs=1 seek=$((0x6a0)) conv=notrunc status=none
-        else
-            # Swap ReadFile and WriteFile in both tables. A name-based
-            # resolver produces seven transfers that disagree with policy.
-            for table in 1536 1632; do
-                {
-                    dd if=getkey.exe bs=1 skip=$((table+8)) count=8 status=none
-                    dd if=getkey.exe bs=1 skip="$table" count=8 status=none
-                } | dd of="$variant" bs=1 seek="$table" conv=notrunc status=none
-            done
-        fi
-        build_planned_peer "$variant"
-        verify_plan_carrier "$variant"
-        cmp vessel_rx.bin "$source_root/build/ny-vessel/vessel_rx.bin"
-        boot_getkey A 97 96M tcg "$reason"
+        variant=$run/getkey.exe
+        case $reason in
+            ny_plan_declined|ny_plan_policy_mismatch|ny_plan_digest_mismatch)
+                variant=$run/plan/$reason.bin
+                cp getkey.exe "$variant" ;;
+        esac
+        case $reason in
+            ny_plan_declined)
+                # Unknown import name. The planner must offer zero transfers.
+                printf 'X' | dd of="$variant" bs=1 seek=$((0x6a0)) conv=notrunc status=none ;;
+            ny_plan_policy_mismatch)
+                # Swap ReadFile and WriteFile in both tables. A name-based
+                # resolver produces seven transfers that disagree with policy.
+                for table in 1536 1632; do
+                    {
+                        dd if=getkey.exe bs=1 skip=$((table+8)) count=8 status=none
+                        dd if=getkey.exe bs=1 skip="$table" count=8 status=none
+                    } | dd of="$variant" bs=1 seek="$table" conv=notrunc status=none
+                done ;;
+            ny_plan_digest_mismatch)
+                # Change the first code byte, leaving the entire plan intact.
+                printf '\0' | dd of="$variant" bs=1 seek=1024 conv=notrunc status=none ;;
+        esac
+        boot_getkey A 97 96M tcg "$reason" "$variant"
     done
+    sha256sum plan/ny_plan_{declined,policy_mismatch,digest_mismatch}.bin >plan/refusal-inputs.sha256
 )

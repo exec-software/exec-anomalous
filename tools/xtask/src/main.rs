@@ -3201,7 +3201,9 @@ fn run() -> Result<(), String> {
             ny_vessel_smoke::verify_transcript(&transcript)
         }
         Some(
-            command @ ("verify-ny-serial-peer-transcript" | "verify-ny-planned-peer-transcript"),
+            command @ ("verify-ny-serial-peer-transcript"
+            | "verify-ny-planned-peer-transcript"
+            | "verify-ny-streamed-peer-transcript"),
         ) => {
             let path = arguments
                 .next()
@@ -3224,10 +3226,14 @@ fn run() -> Result<(), String> {
                 .ok_or("EXPECTED_EXIT must be a decimal value from 0 to 255")?;
             reject_extra_arguments(arguments)?;
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
-            if command == "verify-ny-planned-peer-transcript" {
-                ny_vessel_smoke::verify_planned_peer_transcript(&transcript, input, exit)
-            } else {
-                ny_vessel_smoke::verify_serial_peer_transcript(&transcript, input, exit)
+            match command {
+                "verify-ny-streamed-peer-transcript" => {
+                    ny_vessel_smoke::verify_streamed_peer_transcript(&transcript, input, exit)
+                }
+                "verify-ny-planned-peer-transcript" => {
+                    ny_vessel_smoke::verify_planned_peer_transcript(&transcript, input, exit)
+                }
+                _ => ny_vessel_smoke::verify_serial_peer_transcript(&transcript, input, exit),
             }
         }
         Some("ny-object-image") => {

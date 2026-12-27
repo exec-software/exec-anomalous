@@ -43,7 +43,9 @@ class target_tests(unittest.TestCase):
             "archon-check",
             "archon-smoke",
             "windows-x64-getkey",
+            "windows-x64-getkey-image",
             "windows-x64-getkey-inspect",
+            "windows-x64-getkey-launch",
             "windows-x64-getkey-wine",
             "windows-x64-getkey-smoke",
             "windows-x64-inspect",
@@ -208,13 +210,40 @@ class target_tests(unittest.TestCase):
             self.process.reset_mock()
             self.assertEqual(self.invoke("windows-x64-getkey", *args), 2)
             self.process.assert_not_called()
-        for mode in ("inspect", "wine", "smoke"):
+        for mode in ("image", "inspect", "wine", "smoke"):
             self.process.reset_mock()
             name = f"windows-x64-getkey-{mode}"
             self.assertEqual(self.invoke(name, "A"), 2)
             self.process.assert_not_called()
             self.assertEqual(self.invoke(name), 0)
             self.assertEqual(self.commands(), [("tools/windows-x64/getkey.sh", mode)])
+
+    def test_getkey_launch_requires_two_literal_paths_and_an_optional_printable_key(self):
+        name = "windows-x64-getkey-launch"
+        paths = ("guest image", "Publisher's files/$HOME *.exe")
+        for args in (paths, (*paths, "A"), (*paths, " "), (*paths, "~")):
+            with self.subTest(args=args):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name, *args), 0)
+                self.assertEqual(
+                    self.commands(), [("tools/windows-x64/getkey.sh", "launch", *args)]
+                )
+        for args in (
+            (),
+            ("guest image",),
+            ("", paths[1]),
+            (paths[0], ""),
+            (*paths, ""),
+            (*paths, "AB"),
+            (*paths, "ø"),
+            (*paths, "\n"),
+            (*paths, "\x7f"),
+            (*paths, "A", "B"),
+        ):
+            with self.subTest(args=args):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name, *args), 2)
+                self.process.assert_not_called()
 
     def test_guest_launch_modes_and_stream_validation(self):
         for mode in ("desktop", "workspace"):

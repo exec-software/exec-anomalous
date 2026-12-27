@@ -144,9 +144,37 @@ class djinn_cli_tests(unittest.TestCase):
         (self.root / "tools/source_units.py").write_text(
             'import sys\nassert sys.argv[1:] == ["verify", "oculus"]\nsys.exit(41)\n'
         )
-        for target in ("windows-x64-guest-smoke", "windows-x64-getkey", "windows-x64-getkey-smoke"):
+        for target in (
+            "windows-x64-guest-smoke",
+            "windows-x64-getkey",
+            "windows-x64-getkey-image",
+            "windows-x64-getkey-smoke",
+        ):
             self.invoke(launcher, "run", "--", target, status=41)
         self.assertFalse(self.log.exists())
+
+    def test_getkey_image_and_launch_forward_arguments_without_a_hosted_sdk(self):
+        self.env.pop("NY_RUNTIME_DIR")
+        script = self.root / "tools/windows-x64/getkey.sh"
+        script.parent.mkdir()
+        script.write_text(recorder)
+        script.chmod(0o755)
+        (self.root / ".gitmodules").touch()
+        (self.root / "tools/source_units.py").write_text(
+            'import sys\nassert sys.argv[1:] == ["verify", "oculus"]\n'
+        )
+        self.invoke(launcher, "run", "--", "windows-x64-getkey-image")
+        self.assertEqual(self.calls()[-1]["args"], ["image"])
+
+        # Launch must work without the source-unit verifier or any build.
+        (self.root / "tools/source_units.py").unlink()
+        paths = ["images/guest build", "files/Publisher's GetKey $HOME.exe"]
+        target = "windows-x64-getkey-launch"
+        for entry, args in ((launcher, paths), (bundle, [*paths, " "])):
+            self.invoke(entry, "run", "--", target, *args)
+            self.assertEqual(self.calls()[-1]["args"], ["launch", *args])
+        self.invoke(launcher, "run", "--", target, *paths, "AB", status=2)
+        self.assertEqual([call["tool"] for call in self.calls()], ["getkey.sh"] * 3)
 
     def test_audit_controls_cannot_be_disabled_in_the_manifest(self):
         path = self.root / canon

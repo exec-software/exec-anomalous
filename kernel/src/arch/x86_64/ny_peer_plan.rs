@@ -130,6 +130,96 @@ impl<'a> admitted<'a> {
     }
 }
 
+// The fixed byte count is an input bound, never a request to allocate.
+// The final word separates binary data from the later one-byte reply.
+pub(super) const input_length: usize = 9_864;
+
+pub(super) fn receive_image(
+    input: &mut [u8],
+    mut read: impl FnMut(&mut [u8]) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let mut prefix = [0; 8];
+    read(&mut prefix)?;
+    if &prefix[..4] != b"NYI1" {
+        return Err("ny_plan_frame_invalid");
+    }
+    if input.len() != input_length || prefix[4..] != (input_length as u32).to_le_bytes() {
+        return Err("ny_plan_length_invalid");
+    }
+    read(input)?;
+    let mut end = [0; 4];
+    read(&mut end)?;
+    if &end != b"END1" {
+        return Err("ny_plan_trailer_invalid");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    fn receive(frame: &[u8], output: &mut [u8]) -> Result<usize, &'static str> {
+        let mut cursor = 0;
+        receive_image(output, |bytes| {
+            let end = cursor + bytes.len();
+            bytes.copy_from_slice(frame.get(cursor..end).ok_or("short_read")?);
+            cursor = end;
+            Ok(())
+        })?;
+        Ok(cursor)
+    }
+
+    #[test]
+    fn consumes_only_the_exact_binary_frame() {
+        let mut frame = [0xa5; input_length + 13];
+        frame[..8].copy_from_slice(b"NYI1\x88\x26\0\0");
+        frame[8..16].copy_from_slice(b"\0\r\n\xffEND1");
+        frame[8 + input_length..].copy_from_slice(b"END1Q");
+        let mut output = [0; input_length];
+        assert_eq!(receive(&frame, &mut output), Ok(frame.len() - 1));
+        assert_eq!(output, frame[8..8 + input_length]);
+        for end in [
+            0,
+            3,
+            7,
+            8,
+            9,
+            input_length + 7,
+            input_length + 8,
+            input_length + 11,
+        ] {
+            assert_eq!(receive(&frame[..end], &mut output), Err("short_read"));
+        }
+        frame[8 + input_length] = b'X';
+        assert_eq!(receive(&frame, &mut output), Err("ny_plan_trailer_invalid"));
+    }
+
+    #[test]
+    fn refuses_unknown_version_or_length_before_reading_any_body() {
+        let mut output = [0; input_length];
+        assert_eq!(
+            receive(b"NYI2\x88\x26\0\0", &mut output),
+            Err("ny_plan_frame_invalid")
+        );
+        for n in [
+            0,
+            input_length as u32 - 1,
+            input_length as u32 + 1,
+            u32::MAX,
+        ] {
+            let mut prefix = *b"NYI1\0\0\0\0";
+            prefix[4..].copy_from_slice(&n.to_le_bytes());
+            assert_eq!(receive(&prefix, &mut output), Err("ny_plan_length_invalid"));
+        }
+        assert_eq!(
+            receive(b"NYI1\x88\x26\0\0", &mut output[..input_length - 1]),
+            Err("ny_plan_length_invalid")
+        );
+        assert_eq!(output, [0; input_length]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

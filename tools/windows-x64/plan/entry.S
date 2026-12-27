@@ -1,6 +1,6 @@
 # SysV bindings for a separate, integer-only Ny task. The input is a copy
 # in private RW, non-executable pages. The supervisor compares it with
-# immutable kernel rodata after exit. Output is seven 16-byte records.
+# its private receive buffer after exit. Output is seven 16-byte records.
 .set file_base, 0x600000006000
 .set file_bytes, 9864
 .set plan_base, 0x600000004000

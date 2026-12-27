@@ -19,12 +19,22 @@ impl serial_port {
         Self { base: 0x2f8 }
     }
 
-    #[cfg(any(
-        feature = "native_setup_bridge_test",
-        all(feature = "ny_serial_peer_test", not(test))
-    ))]
+    #[cfg(feature = "native_setup_bridge_test")]
+    const frame_polls: u32 = 25_000_000;
+
+    #[cfg(feature = "native_setup_bridge_test")]
     pub(crate) fn receive_raw(&mut self, destination: &mut [u8]) -> Result<(), &'static str> {
-        self.receive_frame(destination, false, || {})
+        self.receive_frame(destination, Self::frame_polls, false, || {})
+    }
+
+    /// A fixed-size transfer with a caller-selected total polling budget.
+    #[cfg(all(feature = "ny_serial_peer_test", not(test)))]
+    pub(crate) fn receive_bounded(
+        &mut self,
+        destination: &mut [u8],
+        polls: u32,
+    ) -> Result<(), &'static str> {
+        self.receive_frame(destination, polls, false, || {})
     }
 
     /// Service local input only while waiting for the first byte of a frame.
@@ -36,7 +46,7 @@ impl serial_port {
         destination: &mut [u8],
         idle: impl FnMut(),
     ) -> Result<(), &'static str> {
-        self.receive_frame(destination, true, idle)
+        self.receive_frame(destination, Self::frame_polls, true, idle)
     }
 
     /// Model progress has a finite transfer budget even before byte zero.
@@ -47,7 +57,7 @@ impl serial_port {
         destination: &mut [u8],
         poll: impl FnMut(),
     ) -> Result<(), &'static str> {
-        self.receive_frame(destination, false, poll)
+        self.receive_frame(destination, Self::frame_polls, false, poll)
     }
 
     #[cfg(any(
@@ -57,10 +67,11 @@ impl serial_port {
     fn receive_frame(
         &mut self,
         destination: &mut [u8],
+        polls: u32,
         interactive: bool,
         mut idle: impl FnMut(),
     ) -> Result<(), &'static str> {
-        let mut budget = 25_000_000u32;
+        let mut budget = polls;
         for (index, byte) in destination.iter_mut().enumerate() {
             loop {
                 if budget == 0 {
@@ -78,7 +89,7 @@ impl serial_port {
                 if index == 0 && budget.is_multiple_of(256) {
                     idle();
                     if interactive {
-                        budget = 25_000_000;
+                        budget = polls;
                     }
                 }
                 core::hint::spin_loop();

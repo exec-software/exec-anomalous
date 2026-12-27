@@ -1,17 +1,26 @@
-//! One-shot planning for the opt-in serial peer. The input and the planner
-//! are distinct immutable build artifacts. Only the latter gets an RX mapping.
-use super::super::ny_peer_plan::{admitted, bindings, offer_bytes};
+//! One-shot serial delivery for a planned peer. Only a digest, planner
+//! and empty native template travel in the boot image.
+use super::super::ny_peer_plan::{admitted, bindings, input_length, offer_bytes, receive_image};
 use super::*;
+use sha2::{Digest, Sha256};
 
-pub(super) const input_pages: u64 = 3;
+pub(super) const input_pages: u64 = (input_length as u64).div_ceil(page_size);
+
+pub(super) enum source<'a> {
+    native,
+    planner {
+        code: &'static [u8],
+        input: &'a [u8],
+    },
+    prepared(&'a admitted<'a>),
+}
 
 unsafe extern "C" {
     static kernel_rodata_start: u8;
     static kernel_rodata_end: u8;
     static x86_64_ny_plan_code_start: u8;
     static x86_64_ny_plan_code_end: u8;
-    static x86_64_ny_plan_input_start: u8;
-    static x86_64_ny_plan_input_end: u8;
+    static x86_64_ny_plan_digest: u8;
     static x86_64_ny_plan_exit: u8;
 }
 
@@ -35,16 +44,16 @@ fn input_base(writable: u64) -> u64 {
 }
 
 /// The caller owns both inactive, exclusive extents. They are not yet mapped
-/// in any user root. The original file always stays in supervisor rodata.
+/// in any user root. The original file stays in a separate supervisor lease.
 pub(super) unsafe fn populate(
-    image: &task_image,
+    image: &source<'_>,
     code: physical_range,
     writable: physical_range,
     length: usize,
 ) -> Result<(), &'static str> {
     match image {
-        task_image::native => Ok(()),
-        task_image::planner { input, .. } => {
+        source::native => Ok(()),
+        source::planner { input, .. } => {
             if writable.length != (native_writable_pages + input_pages) * page_size
                 || input.len() as u64 > input_pages * page_size
             {
@@ -52,14 +61,14 @@ pub(super) unsafe fn populate(
             }
             let destination = input_base(writable.base) as *mut u8;
             // SAFETY: The checked extension of the private RW/NX lease fits
-            // the complete input and is disjoint from linked rodata.
+            // the complete input and is disjoint from the supervisor lease.
             unsafe { ptr::copy_nonoverlapping(input.as_ptr(), destination, input.len()) };
             if !payload_matches(input.as_ptr(), input.len(), destination as u64) {
                 return Err("ny_plan_input_copy");
             }
             Ok(())
         }
-        task_image::prepared(plan) => {
+        source::prepared(plan) => {
             if length as u64 > code.length {
                 return Err("ny_plan_code_extent");
             }
@@ -71,21 +80,17 @@ pub(super) unsafe fn populate(
     }
 }
 
-pub(super) fn prepare(
+fn prepare<'a>(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
     header: &vessel_header,
     screen: *mut screen_console,
-) -> Result<task_image, &'static str> {
+    input: &'a [u8],
+) -> Result<admitted<'a>, &'static str> {
     let code = artifact(
         ptr::addr_of!(x86_64_ny_plan_code_start),
         ptr::addr_of!(x86_64_ny_plan_code_end),
         code_pages * page_size,
-    )?;
-    let input = artifact(
-        ptr::addr_of!(x86_64_ny_plan_input_start),
-        ptr::addr_of!(x86_64_ny_plan_input_end),
-        input_pages * page_size,
     )?;
     let template = artifact(
         ptr::addr_of!(x86_64_ny_vessel_payload_start),
@@ -111,10 +116,12 @@ pub(super) fn prepare(
     let mut task = prepare_peer(
         allocator,
         kernel_cr3,
-        &planner_header,
         screen,
         vessel_mode::planning,
-        &task_image::planner { code, input },
+        &task_image {
+            header: &planner_header,
+            source: source::planner { code, input },
+        },
     )?;
     // Enter directly from the bootstrap stack. No other task exists yet.
     execute_task(
@@ -156,20 +163,76 @@ pub(super) fn prepare(
     if !unchanged {
         return Err("ny_plan_input_changed");
     }
-    // Only immutable kernel sources survive retirement. The offer selects
-    // spans, never a pointer into the discarded address space.
+    // All references in the offer are offsets. Only the template and
+    // our original receive buffer supply bytes after planner retirement.
     admitted::check(template, code_address, header.peer_entry, input, &offer)
-        .map(task_image::prepared)
 }
 
-// Called only once the peer has passed the full post-mapping readback.
-pub(super) fn report(serial: &mut serial_port, image: &task_image) -> Result<(), &'static str> {
-    let task_image::prepared(plan) = image else {
-        return Err("ny_plan_missing");
-    };
+/// COM1 is already initialized. Keep the receive lease outside both user
+/// roots and release it on framing, planning, identity or key rejection too.
+pub(super) fn receive_peer(
+    allocator: &mut frame_allocator<'_>,
+    kernel_cr3: u64,
+    header: &vessel_header,
+    screen: *mut screen_console,
+    serial: &mut serial_port,
+) -> Result<peer_handoff, &'static str> {
+    let initial = allocator.accounting();
+    let mut lease = allocate_pages(allocator, input_pages, "ny_plan_source_allocation")?;
+    let received = (|| {
+        let range = lease
+            .range()
+            .filter(|r| r.length == input_pages * page_size)
+            .ok_or("ny_plan_source_extent")?;
+        // SAFETY: These freshly cleared, exclusively leased frames cover
+        // input_length. No user mapping ever refers to this storage. All
+        // borrows, including the validated transfers, end in this closure.
+        let input = unsafe { core::slice::from_raw_parts_mut(range.base as *mut u8, input_length) };
+        receive_image(input, |part| {
+            serial
+                .receive_bounded(part, peer_polls)
+                .map_err(|_| "ny_plan_transfer_failed")
+        })?;
+
+        // Only the trusted Ny planner can run at this point. It inspects a
+        // separate NX copy. Even a valid offer cannot authorize changed code.
+        let plan = prepare(allocator, kernel_cr3, header, screen, input)?;
+        let digest: [u8; 32] = Sha256::digest(&*input).into();
+        let pin = ptr::addr_of!(x86_64_ny_plan_digest);
+        if artifact(pin, pin.wrapping_add(32), 32)? != digest {
+            return Err("ny_plan_digest_mismatch");
+        }
+        write!(serial, r#"{{"schema":1,"event":"kernel.ny_vessel.image.accepted","level":"info","transport":"com1","input_bytes":{},"sha256":""#, plan.input_bytes)
+            .map_err(|_| "ny_plan_report_failed")?;
+        for byte in digest {
+            write!(serial, "{byte:02x}").map_err(|_| "ny_plan_report_failed")?;
+        }
+        writeln!(serial, "\"}}").map_err(|_| "ny_plan_report_failed")?;
+        let key = receive_key(serial)?;
+        let peer = prepare_peer(
+            allocator,
+            kernel_cr3,
+            screen,
+            vessel_mode::peering(Some(key)),
+            &task_image {
+                header,
+                source: source::prepared(&plan),
+            },
+        )?;
+        Ok((peer, plan.input_bytes, plan.copied_bytes()))
+    })();
+    // SAFETY: No borrow escaped. The planner has its own copy and only
+    // fully populated, read-back-checked peer frames can survive success.
+    unsafe { allocator.release_with(&mut lease, |range| memory::clear_and_verify(range)) }
+        .map_err(|_| "ny_plan_source_release")?;
+    if received.is_err() && allocator.accounting() != initial {
+        return Err("ny_plan_source_accounting");
+    }
+    let (peer, input_bytes, copied_bytes) = received?;
     writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":{},"copied_bytes":{},"bindings":{},"planner_exits":1,"planner_released":true}}"#,
-        plan.input_bytes, plan.copied_bytes(), bindings
-    ).map_err(|_| "ny_plan_report_failed")
+        r#"{{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":{},"copied_bytes":{},"bindings":{},"planner_exits":1,"planner_released":true,"source_released":true}}"#,
+        input_bytes, copied_bytes, bindings
+    ).map_err(|_| "ny_plan_report_failed")?;
+    Ok(peer)
 }

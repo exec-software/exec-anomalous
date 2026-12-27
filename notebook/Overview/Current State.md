@@ -16,8 +16,9 @@ All 95 printable inputs matched Wine for echo and exit status. The
 records the exact release and checks. [Run it with one key](../../tools/windows-x64/README.md#run-getkey).
 A [separate Ny planner](../Development/2026-12-27%20GetKey%20guest%20loading.md)
 reads the PE and resolves the five imports after boot. Only GetKey's
-task receives the populated pages. The file is still a pinned input to
-the build. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
+task receives the populated pages. The [loader now builds without the file](../Development/2026-12-27%20GetKey%20external%20image.md).
+The host sends it after boot, and the guest checks its digest before
+accepting a key. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
 still check the console call and refusal paths.
 
 ## Current Android checkpoint — Bionic reaches its first syscall

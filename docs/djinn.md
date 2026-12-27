@@ -168,10 +168,15 @@ Run `./djinn run -- windows-x64-getkey A` to boot the
 Omit the key for an interactive prompt. The driver checks a local
 `ANOMALOUS_GETKEY_EXE` or downloads the pinned archive from LTR Data.
 Use `windows-x64-getkey-inspect` for the PE reader,
-`windows-x64-getkey-smoke` for five traced loads and two expected refusals, and
-`windows-x64-getkey-wine` for the optional comparison. The guest uses
-the same two SDKs and Oculus as the other Windows proof. GetKey itself
-comes precompiled.
+`windows-x64-getkey-smoke` for five traced loads and seven expected refusals,
+and `windows-x64-getkey-wine` for the optional comparison.
+
+To [reuse a loader](../tools/windows-x64/README.md#build-once-and-launch-a-separate-file),
+run `./djinn run -- windows-x64-getkey-image` with the freestanding SDK,
+Oculus and QEMU. This step needs no publisher file or hosted SDK.
+Then use `./djinn run -- windows-x64-getkey-launch IMAGE_DIR EXE [KEY]`.
+Launch requires the hosted SDK, QEMU and the Rust host verifier. It
+sends the file after the guest signals readiness and reuses the disk.
 
 ## Maintain the build commands
 

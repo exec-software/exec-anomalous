@@ -26,7 +26,7 @@ ny_vessel_test = ["smoke_test"]
 # Give the parked vessel's independent peer one serial input delivery.
 ny_serial_peer_test = ["ny_vessel_test"]
 # A one-shot Ny planner supplies checked spans for the serial peer.
-ny_planned_peer_test = ["ny_serial_peer_test"]
+ny_planned_peer_test = ["ny_serial_peer_test", "dep:sha2"]
 memory_test = ["smoke_test"]
 interrupt_test = ["smoke_test"]
 scheduler_test = ["smoke_test"]
@@ -107,6 +107,7 @@ mixed_workspace_test = ["application_profile_test", "owned_workspace_test"]
 native_editor_workspace_test = ["mixed_workspace_test", "dep:anomalous-document-protocol", "anomalous-document-protocol/remote_workspace"]
 
 [dependencies]
+sha2 = { version = "=0.10.9", default-features = false, features = ["force-soft"], optional = true }
 anomalous-document-protocol = { workspace = true, optional = true }
 anomalous-native-runtime = { workspace = true, optional = true }
 anomalous-veil-protocol = { path = "../crates/anomalous-veil-protocol", optional = true, default-features = false }

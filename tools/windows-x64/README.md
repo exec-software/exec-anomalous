@@ -36,6 +36,36 @@ The driver checks the entire file against the
 in both cases. A different build stops before execution. Keep the program
 and images containing its code local. See the [notices](../../notice.md).
 
+## Build once and launch a separate file
+
+Build a loader disk with the freestanding SDK, Oculus and QEMU. This
+command never downloads or opens GetKey. It also works with
+`NY_RUNTIME_DIR` unset.
+
+```sh
+./djinn run -- windows-x64-getkey-image
+```
+
+Copy the printed `GetKey image directory` path into `image` below. Supply
+the extracted publisher file as a separate argument. Launch uses the
+hosted SDK for the Ny file checks and Cargo for the host transcript
+verifier. It needs QEMU with TCG tracing. It does not rebuild the guest.
+
+```sh
+export NY_RUNTIME_DIR=/absolute/path/to/hosted/sdk
+image=/absolute/path/to/the/printed/directory
+exe=/absolute/path/to/getkey.exe
+./djinn run -- windows-x64-getkey-launch "$image" "$exe" A
+./djinn run -- windows-x64-getkey-launch "$image" "$exe" x
+(cd "$image" && sha256sum -c verified.sha256)
+```
+
+The first run should echo `A` and exit 97. The second should echo `x`
+and exit 120. Omit the key to use the prompt. Each launch checks the
+seven files listed in `verified.sha256`, boots a private copy in snapshot
+mode and saves fresh evidence. Use a loader you trust. These checksums
+detect changes to files but do not authenticate the bundle.
+
 ## Check the application
 
 ```sh
@@ -47,7 +77,7 @@ and images containing its code local. See the [notices](../../notice.md).
 The [Ny reader](getkey.ny) checks the sections, directories, import names,
 thunks and metadata. Inspection needs only the hosted SDK and the input.
 The smoke test boots the same image five times with different keys,
-then checks two expected refusals using private copies of the file.
+then checks seven expected refusals on that same disk.
 The optional Wine command runs the executable on Linux with
 redirected input and output in a temporary prefix.
 
@@ -75,38 +105,51 @@ echo, the peer's exit, Ny's continuation and resource recovery. Replay
 the log for `A` with the expected decimal input and exit values.
 
 ```sh
-cargo xtask verify-ny-planned-peer-transcript /absolute/path/to/serial-tcg-96M-65.log 65 97
+cargo xtask verify-ny-streamed-peer-transcript /absolute/path/to/serial-tcg-96M-65.log 65 97
 ```
 
 ## How the guest loads the file
 
-The build checks the entire executable, then carries it alongside an
-independent [Ny planner](plan/getkey.ny) and a native template with empty
-code and import ranges. In the guest, the planner reads a private copy of
-the PE, looks up each KERNEL32 name and submits seven copy requests. It
-can only exit. After it retires, the kernel checks the requests against
-the reviewed policy and populates private pages for GetKey. The original
-instructions call the [five user-mode bindings](getkey.S). GetKey can
-read one key, echo one byte and exit.
+The disk contains the [Ny planner](plan/getkey.ny), a digest, a placement
+policy and a native template with empty code and import ranges. Look for
+these events in a successful 50-record serial log.
 
-In a successful serial log, look for `kernel.ny_vessel.image.prepared`
-immediately after readiness. It records 9,864 input bytes, 384 bytes
-copied, five bindings and a retired planner. The two address spaces
-reuse virtual addresses. Check `plan/visits.txt` for the planner and
-`visits.txt` for application visits after the planner's submission.
-The full QEMU traces and both slices are retained.
+1. `kernel.ny_vessel.ready` tells the driver to send the complete 9,864-byte
+   file over COM1. The kernel checks the header, length and trailer.
+2. The planner reads a private, non-executable copy, resolves five KERNEL32
+   imports by name and submits seven transfers. After retiring the planner,
+   the kernel checks the transfers against policy and hashes the original.
+   `kernel.ny_vessel.image.accepted` reports the matching digest. Only then
+   does the driver send the key.
+3. `kernel.ny_vessel.image.prepared` accounts for 384 copied bytes and
+   five bindings. The peer has its own checked image. The planner and
+   original receive buffer have both been released.
+4. The original instructions call the [five user-mode bindings](getkey.S).
+   `kernel.ny_vessel.peer.committed` records the input and echo. The next
+   record gives the process exit code for the `peering` run.
+
+The two user tasks reuse virtual addresses. Check `plan/visits.txt` for
+the planner and `visits.txt` for application visits after its submission.
+The driver retains the QEMU traces. Framing failures leave the traced
+user address range empty.
 
 | Change in the refusal test | Expected guest result | GetKey entries |
 | --- | --- | ---: |
+| Unknown frame version | `ny_plan_frame_invalid` | 0 |
+| Length off by one | `ny_plan_length_invalid` | 0 |
+| Stop after 200 file bytes | `ny_plan_transfer_failed` | 0 |
+| Wrong trailer | `ny_plan_trailer_invalid` | 0 |
 | Unknown import name | `ny_plan_declined` before any transfer | 0 |
 | ReadFile and WriteFile swapped in both tables | Seven transfers, then `ny_plan_policy_mismatch` | 0 |
+| First code byte changed | Seven transfers, then `ny_plan_digest_mismatch` | 0 |
 
-[ADR 0256](../../docs/adr/0256-plan-a-windows-image-in-a-ny-user-task.md) records the
-boundary. See the [guest results](../../notebook/Development/2026-12-27%20GetKey%20guest%20loading.md)
-for the comparison with the [previous prebound image](../../docs/adr/0255-run-a-released-windows-utility-as-a-serial-peer.md).
-This proof still requires the exact release at build time. It cannot
-open arbitrary files, load DLLs or run GUI or 32-bit programs. The
-ordinary boot image contains no GetKey code.
+[ADR 0256](../../docs/adr/0256-plan-a-windows-image-in-a-ny-user-task.md)
+covers planning. [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md)
+covers delivery and identity. The [measurements](../../notebook/Development/2026-12-27%20GetKey%20external%20image.md)
+compare the separate file with the previous guest and Wine.
+
+The guest accepts one pinned release per boot. It cannot open arbitrary
+files, load DLLs or run GUI or 32-bit programs.
 
 ## Original two-import console experiment
 

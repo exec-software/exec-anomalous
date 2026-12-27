@@ -70,6 +70,7 @@ def dispatch(root: Path, command: str, args: list[str]) -> int:
             "check",
             "windows-x64-guest-smoke",
             "windows-x64-getkey",
+            "windows-x64-getkey-image",
             "windows-x64-getkey-smoke",
         )
         or name.startswith("ny-vessel-")

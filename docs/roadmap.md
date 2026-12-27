@@ -883,9 +883,10 @@ important state depends only on color, depth, animation, or pixels.
 - Build on the [released Windows x64 utility](adr/0255-run-a-released-windows-utility-as-a-serial-peer.md).
   [A Ny task](adr/0256-plan-a-windows-image-in-a-ny-user-task.md) checks the PE
   and resolves five imports. Only the application receives the loaded
-  image. Next, separate delivery of the executable from the boot image
-  and qualify independent section permissions, general buffer checks
-  and handle lifetimes before admitting further applications.
+  image. The [loader](adr/0257-deliver-a-windows-image-after-boot.md)
+  receives the file after boot and checks the whole-file digest. Next,
+  qualify separate section permissions, general buffer checks and handle
+  lifetimes before admitting further applications.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

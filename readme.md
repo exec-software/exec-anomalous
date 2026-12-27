@@ -128,10 +128,10 @@ it. Searches and changes to the view preserve the file's identity and history.
 - The [Windows x64 test](tools/windows-x64/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.
-  A [Ny task](docs/adr/0256-plan-a-windows-image-in-a-ny-user-task.md) reads the
-  complete executable and resolves five imports inside Anomalous.
-  The test accepts one pinned release. General Windows application
-  loading remains open.
+  [Build the loader once](tools/windows-x64/README.md#build-once-and-launch-a-separate-file)
+  and supply the executable after boot. A Ny task reads the complete
+  file and resolves five imports. The guest accepts one pinned release.
+  General Windows application loading remains open.
 
 In Anomalous terminology, a **vessel** is a supervised user-space service,
 a **rite** describes an operation, and a **sigil** represents scoped authority.

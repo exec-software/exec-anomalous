@@ -205,7 +205,7 @@ pub(super) fn smoke() -> Result<(), String> {
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    verify_records(transcript, None, false)
+    verify_records(transcript, None, &[])
 }
 
 /// The caller supplies the injected byte and expected exit independently.
@@ -215,7 +215,7 @@ pub(super) fn verify_serial_peer_transcript(
     input_byte: u8,
     exit_code: u8,
 ) -> Result<(), String> {
-    verify_records(transcript, Some((input_byte, exit_code)), false)
+    verify_records(transcript, Some((input_byte, exit_code)), &[])
 }
 
 pub(super) fn verify_planned_peer_transcript(
@@ -223,17 +223,31 @@ pub(super) fn verify_planned_peer_transcript(
     input_byte: u8,
     exit_code: u8,
 ) -> Result<(), String> {
-    verify_records(transcript, Some((input_byte, exit_code)), true)
+    verify_records(transcript, Some((input_byte, exit_code)), &[prepared_image])
 }
 
-// The planner must retire before any application task enters. Consume its
-// exact wire record separately so all 48 shared lifecycle checks still apply.
+pub(super) fn verify_streamed_peer_transcript(
+    transcript: &str,
+    input_byte: u8,
+    exit_code: u8,
+) -> Result<(), String> {
+    verify_records(
+        transcript,
+        Some((input_byte, exit_code)),
+        &[accepted_stream, prepared_stream],
+    )
+}
+
+// Each profile has an exact sequence immediately after readiness. Check it
+// separately so every profile still passes all 48 shared lifecycle checks.
 const prepared_image: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":384,"bindings":5,"planner_exits":1,"planner_released":true}"#;
+const accepted_stream: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.accepted","level":"info","transport":"com1","input_bytes":9864,"sha256":"2f27a4973bb8a036a1383daac8be8bb2f775d39da37da4e080ca6536e7432cea"}"#;
+const prepared_stream: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":384,"bindings":5,"planner_exits":1,"planner_released":true,"source_released":true}"#;
 
 fn verify_records(
     transcript: &str,
     serial_peer: Option<(u8, u8)>,
-    planned_peer: bool,
+    image_records: &[&str],
 ) -> Result<(), String> {
     let mut records = Vec::new();
     let mut lines = transcript.lines().enumerate();
@@ -258,14 +272,14 @@ fn verify_records(
         require_number(&record, event, "schema", 1)?;
         require_string(&record, event, "level", "info")?;
         records.push(record);
-        if planned_peer
-            && event == &"kernel.ny_vessel.ready"
-            && lines.next().map(|(_, line)| line) != Some(prepared_image)
-        {
-            return Err(
-                "expected the exact image preparation record immediately after Ny vessel ready"
-                    .into(),
-            );
+        if *event == "kernel.ny_vessel.ready" {
+            for expected in image_records {
+                if lines.next().map(|(_, line)| line) != Some(*expected) {
+                    return Err(format!(
+                        "expected exact image record after Ny vessel ready: {expected}"
+                    ));
+                }
+            }
         }
     }
     if records.len() != expected_events.len() {
@@ -855,7 +869,7 @@ mod tests {
         assert!(verify_transcript(&transcript).is_err());
         assert!(verify_serial_peer_transcript(&transcript, 66, 97).is_err());
         assert!(verify_serial_peer_transcript(&transcript, 65, 98).is_err());
-        reject_field_mutations(records, Some((65, 97)), false);
+        reject_field_mutations(records, Some((65, 97)), &[]);
     }
 
     #[test]
@@ -893,25 +907,79 @@ mod tests {
             altered[8] = &changed;
             assert!(verify(&altered).is_err());
         }
-        reject_field_mutations(records, Some((65, 97)), true);
+        assert!(verify_streamed_peer_transcript(&transcript, 65, 97).is_err());
+        reject_field_mutations(records, Some((65, 97)), &[prepared_image]);
+    }
+
+    #[test]
+    fn streamed_peer_requires_exact_acceptance_then_retirement_of_planner_and_source() {
+        let mut records = serial_fixture();
+        let verify = |lines: &[&str]| verify_streamed_peer_transcript(&lines.join("\r\n"), 65, 97);
+        assert!(verify(&records).is_err());
+        let accepted = r#"{"schema":1,"event":"kernel.ny_vessel.image.accepted","level":"info","transport":"com1","input_bytes":9864,"sha256":"2f27a4973bb8a036a1383daac8be8bb2f775d39da37da4e080ca6536e7432cea"}"#;
+        let prepared = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":384,"bindings":5,"planner_exits":1,"planner_released":true,"source_released":true}"#;
+        records.splice(8..8, [accepted, prepared]);
+        assert_eq!(records.len(), 50);
+        verify(&records).unwrap();
+        let transcript = records.join("\n");
+        assert!(verify_transcript(&transcript).is_err());
+        assert!(verify_serial_peer_transcript(&transcript, 65, 97).is_err());
+        assert!(verify_planned_peer_transcript(&transcript, 65, 97).is_err());
+        assert!(verify_streamed_peer_transcript(&transcript, 66, 97).is_err());
+        assert!(verify_streamed_peer_transcript(&transcript, 65, 98).is_err());
+        for index in [8, 9] {
+            let mut missing = records.clone();
+            missing.remove(index);
+            assert!(verify(&missing).is_err());
+            let mut duplicate = records.clone();
+            duplicate.insert(index, records[index]);
+            assert!(verify(&duplicate).is_err());
+            let mut blank = records.clone();
+            blank.insert(index, "");
+            assert!(verify(&blank).is_err());
+        }
+        for index in [7, 8, 9] {
+            let mut reordered = records.clone();
+            reordered.swap(index, index + 1);
+            assert!(verify(&reordered).is_err());
+        }
+        for (index, changed) in [
+            (8, accepted.replace("2f27a497", "2f27a498")),
+            (8, accepted.replace("com1", "com2")),
+            (8, accepted.replace(',', ", ")),
+            (9, prepared.replace(r#","source_released":true"#, "")),
+            (9, prepared.replace(r#","planner_released":true"#, "")),
+            (
+                9,
+                prepared.replace(
+                    r#""planner_released":true,"source_released":true"#,
+                    r#""source_released":true,"planner_released":true"#,
+                ),
+            ),
+        ] {
+            let mut altered = records.clone();
+            altered[index] = &changed;
+            assert!(verify(&altered).is_err());
+        }
+        reject_field_mutations(records, Some((65, 97)), &[accepted_stream, prepared_stream]);
     }
 
     #[test]
     fn rejects_missing_changed_duplicate_and_unexpected_vessel_fields() {
-        reject_field_mutations(fixture(), None, false);
+        reject_field_mutations(fixture(), None, &[]);
     }
 
     fn reject_field_mutations(
         records: Vec<&str>,
         serial_peer: Option<(u8, u8)>,
-        planned_peer: bool,
+        image_records: &[&str],
     ) {
         for (index, line) in records.iter().enumerate().skip(7) {
             let reject = |changed: String| {
                 let mut lines = records.clone();
                 lines[index] = &changed;
                 assert!(
-                    verify_records(&lines.join("\n"), serial_peer, planned_peer).is_err(),
+                    verify_records(&lines.join("\n"), serial_peer, image_records).is_err(),
                     "accepted {index} {changed}"
                 );
             };

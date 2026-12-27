@@ -174,8 +174,10 @@ def targets() -> dict[str, str]:
         "clean": "Clean Cargo output and top-level image and capture files in build/",
         "threshold-stream-smoke": "Check sector streaming with the normal boot image",
         "windows-x64-getkey": "Boot LTR Data GetKey in its own task with one printable ASCII key",
+        "windows-x64-getkey-image": "Build the GetKey guest image without an executable",
         "windows-x64-getkey-inspect": "Check the publisher's pinned x64 GetKey executable",
-        "windows-x64-getkey-smoke": "Verify GetKey serial input, console echo and process exits",
+        "windows-x64-getkey-launch": "Boot a built image with a separate GetKey file and optional key",
+        "windows-x64-getkey-smoke": "Verify independent file delivery, GetKey input, echo and exit",
         "windows-x64-getkey-wine": "Compare GetKey on the host with Wine",
         "windows-x64-inspect": "Build and validate the two-import Windows PE32+ fixture",
         "windows-x64-wine-reference": "Check the Windows x64 console client against host Wine",
@@ -814,11 +816,16 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name not in targets():
             print(f"Unknown Anomalous target: {name}", file=sys.stderr)
             return 2
-        elif name == "windows-x64-getkey":
-            if len(args) > 1 or (args and not (len(args[0]) == 1 and " " <= args[0] <= "~")):
+        elif name in ("windows-x64-getkey", "windows-x64-getkey-launch"):
+            launch = name == "windows-x64-getkey-launch"
+            if launch and (len(args) not in (2, 3) or not all(args[:2])):
+                print(f"Usage: ./djinn run -- {name} IMAGE_DIR EXE [KEY]", file=sys.stderr)
+                return 2
+            keys = args[2:] if launch else args
+            if len(keys) > 1 or (keys and not (len(keys[0]) == 1 and " " <= keys[0] <= "~")):
                 print(f"{name} accepts one optional printable ASCII key", file=sys.stderr)
                 return 2
-            work.command("tools/windows-x64/getkey.sh", "run", *args)
+            work.command("tools/windows-x64/getkey.sh", "launch" if launch else "run", *args)
         elif args:
             print(f"{name} takes no arguments", file=sys.stderr)
             return 2

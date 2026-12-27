@@ -543,8 +543,10 @@ runtime behavior and display protocols need separate tests for each platform.
   Win32 imports support one byte of input, console echo and terminal
   exit. Under [ADR 0256](../../docs/adr/0256-plan-a-windows-image-in-a-ny-user-task.md),
   an isolated Ny task reads the complete file and resolves imports
-  by name. Only the peer receives the loaded image. The host still
-  supplies a pinned input and an independent placement policy.
+  by name. Only the peer receives the loaded image. Under
+  [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md)
+  the host supplies the complete file over COM1 after boot. The guest
+  checks the proposed placement and whole-file digest before peer creation.
   General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, and the Wine project and its

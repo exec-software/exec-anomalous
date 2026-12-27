@@ -240,6 +240,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0243 — Exercise Windows x64 console imports](0243-exercise-windows-x64-console-imports.md) — Accepted a two-import, user-mode console experiment with a Wine reference and two memory sizes.
 - [0255 — Run a released Windows utility as a serial peer](0255-run-a-released-windows-utility-as-a-serial-peer.md) — Accepted one published GetKey x64 executable in a separate task with a serial input, echo and terminal exit.
 - [0256 — Plan a Windows image in a Ny user task](0256-plan-a-windows-image-in-a-ny-user-task.md) — Accepted guest PE inspection, name-based binding and private executable pages for GetKey.
+- [0257 — Deliver a Windows image after boot](0257-deliver-a-windows-image-after-boot.md) — Accepted a separate GetKey file over COM1 with a bounded transfer and a guest identity check.
 
 ### Decision numbers in earlier branches
 

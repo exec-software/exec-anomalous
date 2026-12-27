@@ -82,32 +82,35 @@ const mailbox_address: u64 = user_window_address + 0x5000;
 #[path = "ny_vessel_planner.rs"]
 mod planner;
 
-enum task_image {
-    native,
+struct task_image<'a> {
+    header: &'a vessel_header,
     #[cfg(feature = "ny_planned_peer_test")]
-    planner {
-        code: &'static [u8],
-        input: &'static [u8],
-    },
-    #[cfg(feature = "ny_planned_peer_test")]
-    prepared(super::ny_peer_plan::admitted<'static>),
+    source: planner::source<'a>,
 }
 
-impl task_image {
-    fn writable_pages(&self) -> u64 {
-        match self {
+impl<'a> task_image<'a> {
+    fn native(header: &'a vessel_header) -> Self {
+        Self {
+            header,
             #[cfg(feature = "ny_planned_peer_test")]
-            Self::planner { .. } => native_writable_pages + planner::input_pages,
-            _ => native_writable_pages,
+            source: planner::source::native,
         }
     }
 
-    fn payload_start(&self) -> *const u8 {
-        match self {
-            #[cfg(feature = "ny_planned_peer_test")]
-            Self::planner { code, .. } => code.as_ptr(),
-            _ => ptr::addr_of!(x86_64_ny_vessel_payload_start),
+    fn writable_pages(&self) -> u64 {
+        #[cfg(feature = "ny_planned_peer_test")]
+        if matches!(self.source, planner::source::planner { .. }) {
+            return native_writable_pages + planner::input_pages;
         }
+        native_writable_pages
+    }
+
+    fn payload_start(&self) -> *const u8 {
+        #[cfg(feature = "ny_planned_peer_test")]
+        if let planner::source::planner { code, .. } = self.source {
+            return code.as_ptr();
+        }
+        ptr::addr_of!(x86_64_ny_vessel_payload_start)
     }
 }
 
@@ -895,33 +898,22 @@ fn run_once(
     // before the vessel is entered, because the dispatch that hands over does
     // not hold the allocator and must find the second task already standing.
     let mut peer = if mode == vessel_mode::speaking {
-        // COM1 was initialized before the ready record. Wait here, with
-        // a finite budget and before entering either task's gate.
-        #[cfg(feature = "ny_serial_peer_test")]
-        let input = {
-            let mut byte = [0];
-            serial.receive_raw(&mut byte)?;
-            if !(b' '..=b'~').contains(&byte[0]) {
-                return Err("ny_vessel_peer_input_not_printable");
-            }
-            Some(byte[0])
-        };
-        #[cfg(not(feature = "ny_serial_peer_test"))]
-        let input = None;
         #[cfg(feature = "ny_planned_peer_test")]
-        let image = planner::prepare(allocator, kernel_cr3, header, screen_slot)?;
+        let peer = planner::receive_peer(allocator, kernel_cr3, header, screen_slot, serial)?;
         #[cfg(not(feature = "ny_planned_peer_test"))]
-        let image = task_image::native;
-        let peer = prepare_peer(
-            allocator,
-            kernel_cr3,
-            header,
-            screen_slot,
-            vessel_mode::peering(input),
-            &image,
-        )?;
-        #[cfg(feature = "ny_planned_peer_test")]
-        planner::report(serial, &image)?;
+        let peer = {
+            #[cfg(feature = "ny_serial_peer_test")]
+            let input = Some(receive_key(serial)?);
+            #[cfg(not(feature = "ny_serial_peer_test"))]
+            let input = None;
+            prepare_peer(
+                allocator,
+                kernel_cr3,
+                screen_slot,
+                vessel_mode::peering(input),
+                &task_image::native(header),
+            )?
+        };
         Some(peer)
     } else {
         None
@@ -931,7 +923,7 @@ fn run_once(
     let circle = circles
         .create()
         .map_err(|_| "ny_vessel_circle_create_failed")?;
-    let mut space = prepare_task_space(allocator, kernel_cr3, header, &task_image::native)?;
+    let mut space = prepare_task_space(allocator, kernel_cr3, &task_image::native(header))?;
     // Ask for this run. The cell is in the vessel's own state page and the
     // header stated where; the vessel only reads it. Writing it here is the
     // same kind of act as installing the region: the host prepares memory the
@@ -1473,9 +1465,9 @@ fn create_task(
 fn prepare_task_space(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
-    header: &vessel_header,
-    image: &task_image,
+    image: &task_image<'_>,
 ) -> Result<task_space, &'static str> {
+    let header = image.header;
     // Only the planner needs extra NX pages. Every root retains a full
     // guard immediately below the stack and the original three mappings.
     let writable_pages = image.writable_pages();
@@ -1529,7 +1521,7 @@ fn prepare_task_space(
     // SAFETY: Both exclusive leases are clear apart from the template
     // just copied. No user mappings exist yet.
     unsafe {
-        planner::populate(image, code_range, writable_range, payload_length)?
+        planner::populate(&image.source, code_range, writable_range, payload_length)?
     };
 
     // SAFETY: The published allocator serializes the proof, and the callback
@@ -1612,13 +1604,15 @@ fn prepare_task_space(
             return Err("ny_vessel_guard_mapping_present");
         }
     }
-    let matches = match image {
-        #[cfg(feature = "ny_planned_peer_test")]
-        task_image::prepared(plan) => plan.verify(|offset, bytes| {
+    #[cfg(feature = "ny_planned_peer_test")]
+    let matches = match &image.source {
+        planner::source::prepared(plan) => plan.verify(|offset, bytes| {
             payload_matches(bytes.as_ptr(), bytes.len(), code_range.base + offset as u64)
         }),
         _ => payload_matches(payload_start, payload_length, code_range.base),
     };
+    #[cfg(not(feature = "ny_planned_peer_test"))]
+    let matches = payload_matches(payload_start, payload_length, code_range.base);
     if !matches {
         return Err("ny_vessel_payload_copy_mismatch");
     }
@@ -1904,6 +1898,24 @@ fn run_peer_while_parked(context: &mut vessel_context) -> Result<(), &'static st
     Ok(())
 }
 
+// The host has already collected the key and staged any file. Bound each
+// machine-to-machine read, including missing data, without paying the much
+// longer interactive setup budget for every stalled UART transfer.
+#[cfg(feature = "ny_serial_peer_test")]
+const peer_polls: u32 = 1_000_000;
+
+#[cfg(feature = "ny_serial_peer_test")]
+fn receive_key(serial: &mut serial_port) -> Result<u8, &'static str> {
+    let mut byte = [0];
+    serial
+        .receive_bounded(&mut byte, peer_polls)
+        .map_err(|_| "ny_vessel_peer_input_failed")?;
+    if !(b' '..=b'~').contains(&byte[0]) {
+        return Err("ny_vessel_peer_input_not_printable");
+    }
+    Ok(byte[0])
+}
+
 /// Prepares the second task: its own circle, address space, mailbox and
 /// privilege stack, and a context in the peering mode. Everything is built
 /// here because only this scope holds the allocator; the parked vessel's
@@ -1911,17 +1923,17 @@ fn run_peer_while_parked(context: &mut vessel_context) -> Result<(), &'static st
 fn prepare_peer(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
-    header: &vessel_header,
     screen: *mut screen_console,
     mode: vessel_mode,
-    image: &task_image,
+    image: &task_image<'_>,
 ) -> Result<peer_handoff, &'static str> {
+    let header = image.header;
     let mut circles = circle_table::new();
     let mut tasks = task_table::new();
     let circle = circles
         .create()
         .map_err(|_| "ny_vessel_peer_circle_create_failed")?;
-    let space = prepare_task_space(allocator, kernel_cr3, header, image)?;
+    let space = prepare_task_space(allocator, kernel_cr3, image)?;
     // SAFETY: The extent's lease is exclusively held and not yet active, and
     // the header's cell was bounded inside its first page.
     unsafe { write_mode_cell(&space, header, mode)? };

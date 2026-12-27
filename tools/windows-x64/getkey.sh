@@ -3,19 +3,48 @@
 set -euo pipefail
 export LC_ALL=C
 case ${1:-} in
-    inspect|wine|smoke|run) mode=$1 ;;
-    *) echo 'usage: tools/windows-x64/getkey.sh inspect|wine|smoke|run [KEY]' >&2; exit 2 ;;
+    inspect|wine|smoke|image) [[ $# == 1 ]] || exit 2 ;;
+    run) (( $# <= 2 )) || exit 2 ;;
+    launch) (( $# == 3 || $# == 4 )) || exit 2 ;;
+    *) echo 'usage: getkey.sh inspect|wine|smoke|image|run [KEY] | launch IMAGE_DIR EXE [KEY]' >&2; exit 2 ;;
 esac
-if (( $# > 1 )) && [[ $mode != run || $# != 2 || $2 != [[:print:]] ]]; then
-    echo 'Only run accepts a key, one printable ASCII byte.' >&2
+mode=$1
+if [[ $mode == launch ]]; then
+    bundle=$(realpath -e -- "$2")
+    ANOMALOUS_GETKEY_EXE=$(realpath -e -- "$3")
+    shift 2
+fi
+if [[ $# == 2 && $2 != [[:print:]] ]]; then
+    echo 'Expected one printable ASCII byte.' >&2
     exit 2
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 src=$root/tools/windows-x64
-sdk=$(cd "${NY_RUNTIME_DIR:?set NY_RUNTIME_DIR to the hosted NIL SDK}" && pwd -P)
+source "$src/vessel.sh"
+source "$src/plan/package.sh"
 mkdir -p "$root/build/windows-x64"
 run=$(mktemp -d "$root/build/windows-x64/getkey.XXXXXXXX")
 echo "GetKey evidence: $run"
+sha256sum "$src"/{getkey.ny,getkey.sh,getkey.S,vessel.sh} >"$run/toolchain.txt"
+
+# The loader build is independent of the publisher file and hosted SDK.
+seal_image() {
+    prepare_vessel
+    prepare_planned_peer
+    build_planned_peer
+    cd "$source_root"
+    retain_vessel "$run"
+    verify_planned_peer
+    sha256sum symbols.txt plan/symbols.txt >>verified.sha256
+}
+
+if [[ $mode == image ]]; then
+    seal_image
+    echo "GetKey image directory: $run"
+    exit 0
+fi
+
+sdk=$(cd "${NY_RUNTIME_DIR:?set NY_RUNTIME_DIR to the hosted NIL SDK}" && pwd -P)
 if [[ -n ${ANOMALOUS_GETKEY_EXE:-} ]]; then
     test -f "$ANOMALOUS_GETKEY_EXE"
     head -c 9865 -- "$ANOMALOUS_GETKEY_EXE" >"$run/getkey.exe"
@@ -27,9 +56,10 @@ else
     echo '29db97aafbd4f61b911ce36864ed70966c558a051cccf0c96653bc72aecfd79c  getkey64.zip' | sha256sum -c -
     unzip -p getkey64.zip getkey.exe >getkey.exe
 fi
-echo '2f27a4973bb8a036a1383daac8be8bb2f775d39da37da4e080ca6536e7432cea  getkey.exe' >getkey.sha256
+pin=2f27a4973bb8a036a1383daac8be8bb2f775d39da37da4e080ca6536e7432cea
+echo "$pin  getkey.exe" >getkey.sha256
 sha256sum -c getkey.sha256
-sha256sum "$src"/{getkey.ny,getkey.sh,getkey.S,vessel.sh} "$sdk"/{nilcompiler,nilinterpreter} >toolchain.txt
+sha256sum "$sdk"/{nilcompiler,nilinterpreter} >>toolchain.txt
 "$sdk/nilcompiler" --quiet --no-bundle -I "$sdk/nilstd" -o getkey.nil "$src/getkey.ny"
 inspect=("$sdk/nilinterpreter" --no-ai --strict-bounds --memory-mode=safe "$run/getkey.nil" --)
 "${inspect[@]}" --self-test getkey.exe
@@ -73,24 +103,48 @@ if [[ $mode == wine ]]; then
     exit 0
 fi
 
-source "$src/vessel.sh"
-source "$src/plan/package.sh"
-prepare_vessel
-prepare_planned_peer
-(cd "$run" && sha256sum -c getkey.sha256)
-build_planned_peer "$run/getkey.exe"
-cd "$source_root"
-retain_vessel "$run"
-verify_planned_peer
+if [[ $mode == launch ]]; then
+    # Copy exactly the known data files into the new run. Never execute a
+    # host program from the supplied directory or interpret its manifest.
+    mkdir plan
+    assets=(vessel.elf vessel_rx.bin ny-vessel-test.img plan/planner.bin plan/planner.elf symbols.txt plan/symbols.txt)
+    for asset in "${assets[@]}"; do
+        [[ -f "$bundle/$asset" ]]
+        cp -- "$bundle/$asset" "$asset"
+    done
+    sha256sum "${assets[@]}" >verified.sha256
+    cmp verified.sha256 "$bundle/verified.sha256"
+    plan_trace_range="0x$(symbol_address anomalous_ny_vessel_image_start)+0x2000"
+    qemu-system-x86_64 --version >>toolchain.txt
+    source_root=$root
+    export CARGO_TARGET_DIR="$root/build/windows-x64/host"
+    xtask=(cargo run --quiet --locked --package xtask --)
+else
+    seal_image
+fi
+sha256sum --status -c getkey.sha256
+
+# One versioned envelope on COM1. A second, separate handshake supplies
+# the user's key only after the guest accepts the complete application.
+send_image() {
+    case $1 in
+        ny_plan_frame_invalid) printf 'NYI2\x88\x26\0\0'; return ;;
+        ny_plan_length_invalid) printf 'NYI1\x89\x26\0\0'; return ;;
+    esac
+    printf 'NYI1\x88\x26\0\0'
+    if [[ $1 == ny_plan_transfer_failed ]]; then head -c 200 -- "$2"; return; fi
+    cat -- "$2"
+    if [[ $1 == ny_plan_trailer_invalid ]]; then printf 'END2'; else printf 'END1'; fi
+}
 
 boot_getkey() (
     local key=$1 expected=$2 memory=$3 accel=$4 input rc=0 sent=0
     input=$(printf '%d' "'$key")
-    local refusal=${5:-} image=ny-vessel-test.img
+    local refusal=${5:-} application=${6:-getkey.exe} image=ny-vessel-test.img
+    local accepted='{"schema":1,"event":"kernel.ny_vessel.image.accepted","level":"info","transport":"com1","input_bytes":9864,"sha256":"'"$pin"'"}'
     local visit_label=$accel-$memory-$input
     if [[ -n $refusal ]]; then
         visit_label=$refusal
-        image=$source_root/build/ny-vessel-test.img
     fi
     local trace=execution-$visit_label.log serial=serial-$visit_label.log
     local options=()
@@ -100,7 +154,7 @@ boot_getkey() (
         options=(-cpu host)
     fi
     # The UART is reset at boot. Wait until the kernel has initialized it
-    # and announced readiness. No key or expected status is in the image.
+    # and announced readiness. Every case boots the same loader disk.
     coproc guest {
         timeout 60 qemu-system-x86_64 -machine q35 -accel "$accel" -m "$memory" \
             -drive "format=raw,file=$image,snapshot=on" \
@@ -112,8 +166,11 @@ boot_getkey() (
     while IFS= read -r line <&"$out"; do
         printf '%s\n' "$line" >>"$serial"
         if [[ $sent == 0 && $line == *'"event":"kernel.ny_vessel.ready"'* ]]; then
-            printf '%s' "$key" >&"$in"
+            send_image "$refusal" "$application" >&"$in"
             sent=1
+        elif [[ $sent == 1 && -z $refusal && ${line%$'\r'} == "$accepted" ]]; then
+            printf '%s' "$key" >&"$in"
+            sent=2
         fi
     done
     wait "$pid" || rc=$?
@@ -129,11 +186,11 @@ boot_getkey() (
         echo "Guest refused $refusal before peer entry" | tee -a plan/refusals.txt
         exit 0
     fi
-    if [[ $rc != 33 || $sent != 1 ]]; then
+    if [[ $rc != 33 || $sent != 2 ]]; then
         echo "QEMU failed for $visit_label with status $rc. See $run/$serial" >&2
         exit 1
     fi
-    (cd "$source_root" && "${xtask[@]}" verify-ny-planned-peer-transcript "$run/$serial" "$input" "$expected")
+    (cd "$source_root" && "${xtask[@]}" verify-ny-streamed-peer-transcript "$run/$serial" "$input" "$expected")
     grep -Fq "\"image_bytes\":$(stat -c %s vessel_rx.bin)," "$serial"
     if [[ $accel == tcg ]]; then
         verify_planned_visits
@@ -147,7 +204,7 @@ boot_getkey() (
     printf 'GetKey (%s %s) echoed %q and exited %d\n' "$accel" "$memory" "$echo_char" "$actual_exit" | tee -a results.txt
 )
 
-if [[ $mode == run ]]; then
+if [[ $mode == run || $mode == launch ]]; then
     if [[ $# == 2 ]]; then
         key=$2
     else
@@ -170,3 +227,4 @@ else
     done
     verify_plan_refusals
 fi
+sha256sum --status -c verified.sha256
