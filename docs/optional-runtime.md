@@ -14,7 +14,7 @@ Oculus provides an opt-in desktop guest. Archon remains experimental.
 
 ## Uniscreen guest
 
-Initialize the display familiar with `git submodule update --init familiar/vesper`.
+Initialize the display familiar with `git submodule update --init vesper/radeon`.
 Only its portable Ny source enters the guest. Linux hardware checks use a
 separate host SDK and are optional.
 

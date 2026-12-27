@@ -190,4 +190,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0184 — One root and tagged files](0184-one-root-and-tagged-files.md) — Accepted native storage direction. Files have stable identities, tags, explicit visibility and no extensions. Folders are saved views.
 - [0185 — Compose the Uniscreen from desks](0185-compose-the-uniscreen-from-desks.md) — Accepted desktop direction. One canvas, tabbed desks, contextual UNIBAR, configurable drawer, system inlays and shared shapes.
 - [0186 — Withdraw rights between supervised rites](0186-withdraw-rights-between-rites.md) — Accepted for the kernel channel and supervised Ny guest.
-- [0231 — Separate display discovery from composition](0231-separate-display-discovery-from-composition.md) — Accepted for Uniscreen. Vesper identifies the adapter, Oculus composites the frame and the boot framebuffer remains active.
+- [0231 — Separate display discovery from composition](0231-separate-display-discovery-from-composition.md) — Accepted for Uniscreen. Vesper Radeon identifies the adapter, Oculus composites the frame and the boot framebuffer remains active.

@@ -4,7 +4,7 @@ import oculus.guest.paint
 import oculus.guest.model
 import oculus.lambda.desk_actions
 import oculus.lattice.stage_edges
-import vesper
+import vesper.radeon
 
 @interop("host")
 fn guest_input() -> i64
@@ -558,9 +558,9 @@ fn display_settings()
     box(360, 424, 2, 12, dim())
     rounded(335, 436, 52, 3, 1, dim())
     label(489, 304, 1, dim(), "PCI ADAPTER")
-    label(489, 325, 2, ink(), description(adapter))
+    label(489, 325, 2, ink(), exec_anomalous_vesper_radeon_description(adapter))
     label(489, 378, 1, dim(), "DISPLAY FAMILIAR")
-    label(489, 399, 2, ink(), "Vesper / probe only")
+    label(489, 399, 2, ink(), "Vesper Radeon / probe")
     box(269, 474, 486, 1, rule())
     label(269, 502, 1, dim(), "RENDERER")
     label(406, 498, 2, ink(), "Oculus / CPU vectors")
@@ -687,7 +687,7 @@ fn pointer_event(raw: i64)
 end fn
 
 fn main() -> i64
-    adapter = probe(guest_display_word(0), guest_display_word(1), guest_display_word(2), guest_display_word(3), guest_display_word(4), guest_display_word(5))
+    adapter = exec_anomalous_vesper_radeon_probe(guest_display_word(0), guest_display_word(1), guest_display_word(2), guest_display_word(3), guest_display_word(4), guest_display_word(5))
     while running == 1 do
         frame()
         let event = guest_input()

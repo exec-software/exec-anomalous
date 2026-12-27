@@ -27,11 +27,18 @@ Anomalous is pre-alpha operating-system research for people and machines. Read
   the default is a new repository rather than a new directory here. This
   repository will itself be ported to the canon template; until then it is the
   one exception, not the pattern.
-- **Repository names carry their structure, because the structure is the
-  context.** Anomalous projects are always `exec-anomalous-<system>`, and each
-  subsection extends that name rather than starting a new one, so that related
-  units group by name alone and both people and agents can infer where a thing
-  sits from what it is called. The NIL framework carries **`exec-nilf`**, and
+- **Use the [package and symbol hierarchy](docs/package-layout.md).** The
+  microservice-inspired unit of delivery is an independently versioned
+  Execute Starter Kit project with a Djinn manifest. Use
+  `exec-anomalous-<area>-<project>` and pin it at `<area>/<project>`.
+  All drivers use `exec-anomalous-vesper-*` and all rite packages use
+  `exec-anomalous-rite-*`. Planned CI discovery and system updates depend
+  on these prefixes and package versions.
+- **Name from broad to specific in code too.** A prefix search should list
+  related functions and symbols together, for example
+  `exec_rendering_scene_actor_claude`, `exec_rendering_scene_actor_nathan`
+  and the separate family `exec_rendering_audio_world_*`. The NIL
+  framework carries **`exec-nilf`**, and
   splits the same way as it is pulled apart: `exec-nilf-compiler`,
   `exec-nilf-library`, `exec-nilf-assembler`. See ADR 0172 for the category
   scheme and ADR 0177 for the kit.

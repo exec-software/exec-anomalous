@@ -262,7 +262,7 @@ outline text into RGB8 rows. Keep the desk visible under a modal inlay
 while suppressing input to the obscured cards.
 
 **Settings → Display** distinguishes the observed PCI adapter from the
-renderer and the active scanout path. [Vesper](../../docs/adr/0231-separate-display-discovery-from-composition.md)
+renderer and the active scanout path. [Vesper Radeon](../../docs/adr/0231-separate-display-discovery-from-composition.md)
 classifies a private, read-only observation. Ambiguous adapters stay
 unassigned. Retain Threshold's framebuffer in every case. The profile
 cannot change the video mode or program AMD hardware. It adds no public

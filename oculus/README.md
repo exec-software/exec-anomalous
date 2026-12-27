@@ -9,7 +9,7 @@ can exercise the desktop model or open the full server-backed application.
 
 ## Boot the Uniscreen in Anomalous
 
-From the OS repository root run `git submodule update --init familiar/vesper`
+From the OS repository root run `git submodule update --init vesper/radeon`
 and then `make uniscreen-run`. The
 [pinned guest SDK](../docs/optional-runtime.md#uniscreen-guest) builds the
 Ny presenter and Matrix split calculation into a freestanding ring-3
@@ -49,7 +49,7 @@ inlay dims the live desk behind it. Text comes from [outline geometry](../vessel
 The compositor rasterizes into bounded rows on the CPU.
 
 Open **Settings → Display** to see the PCI adapter, renderer and scanout.
-[Vesper](https://github.com/exec-software/exec-anomalous-familiar-vesper)
+[Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
 is the AMD display familiar. Its discovery code runs inside the guest.
 QEMU normally exposes its own VGA adapter. Multiple candidates leave the
 association unresolved. In every case Threshold's framebuffer stays active.

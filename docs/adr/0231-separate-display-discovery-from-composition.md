@@ -4,11 +4,11 @@ Accepted 2026-12-27 for the opt-in Uniscreen guest.
 
 ## Decision
 
-Use the established term **familiar** (driver vessel) as the driver category
+Use **Vesper** as the driver area and **familiar** for a driver vessel
 under [ADR 0172](0172-adopt-the-gigarepo-layout-and-the-grimoire-term.md).
 Each driver uses the Execute Starter Kit in an independent repository
-`exec-anomalous-familiar-<project>`. Pin the reviewed revision at
-`familiar/<project>`. The first is [Vesper](https://github.com/exec-software/exec-anomalous-familiar-vesper),
+`exec-anomalous-vesper-<project>`. Pin the reviewed revision at
+`vesper/<project>`. The first is [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon),
 the AMD display driver targeting the Radeon 8060S.
 
 [Oculus](../../oculus/README.md) owns composition. The Ny presenter orders
@@ -34,7 +34,7 @@ States are absent (0), one candidate (1), multiple (2) or failed validation
 other PCI segments or establish a connection to the boot framebuffer.
 
 The service exposes the words privately to the freestanding Ny classifier.
-Vesper distinguishes the reference board from variants, disabled memory
+Vesper Radeon distinguishes the reference board from variants, disabled memory
 decode and virtual adapters. A missing or ambiguous observation leaves
 ownership unresolved. All results preserve the current display path.
 The first implementation links the classifier into the workspace service.
