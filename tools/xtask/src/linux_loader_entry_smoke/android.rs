@@ -1,4 +1,4 @@
-//! Verify all seven Android linker lifetimes. Keep this in the existing Rust xtask
+//! Verify all eight Android linker lifetimes. Keep this in the existing Rust xtask
 //! oracle so both profiles use identical boot, SYSCALL and saved-frame checks.
 use super::*;
 use anomalous_veil_protocol::invocation;
@@ -11,6 +11,7 @@ const identity_reply: &str = "kernel.android_linker_test.identity_reply";
 const mapping_reply: &str = "kernel.android_linker_test.mapping_reply";
 const tid_reply: &str = "kernel.android_linker_test.tid_reply";
 const access_reply: &str = "kernel.android_linker_test.access_reply";
+const entropy_reply: &str = "kernel.android_linker_test.entropy_reply";
 const passed: &str = "kernel.android_linker_test.passed";
 
 // Properties of the pinned image and stack. Offset 0xd8 locates Bionic's
@@ -21,6 +22,7 @@ const mapping_base: u64 = 0x1_0000_0000;
 const tid_address: u64 = 0x6019_d098;
 const access_address: u64 = 0x6000_ab26;
 const access_path: &[u8] = b"/dev/urandom\0";
+const entropy_address: u64 = entry_rsp - 0x1640;
 const startup_arguments: [u64; 6] = [0x1002, tcb, 0, 0, 0, 0];
 
 const reply_witness: &[&str] = &[
@@ -93,6 +95,7 @@ pub(super) fn verify(
         (4, 5, 29),
         (5, 6, 32),
         (6, 7, 38),
+        (7, 8, 46),
     ] {
         let launch = next(ready)?;
         let cpu = verify_launch(&launch, scenario, plan)?;
@@ -115,6 +118,7 @@ pub(super) fn verify(
                 4 => mapping_reply,
                 5 => tid_reply,
                 7 => access_reply,
+                8 => entropy_reply,
                 _ => return Err("unexpected Android linker reply".into()),
             };
             verify_call(call, &next(event)?, event, scenario, sequence, plan, source)?;
@@ -290,14 +294,31 @@ fn verify_call(
             0x600b_d4d5,
             0x206,
             entry_rsp - 0x16c8,
-            [entry_rsp - 0x1640, 40, 1, 0xffff_ffff, 1, 0x6019_c8b8],
+            [entropy_address, 40, 1, 0xffff_ffff, 1, 0x6019_c8b8],
             [
                 0x6019_d388,
                 entry_rsp - 0x1660,
                 40,
                 40,
-                entry_rsp - 0x1640,
-                entry_rsp - 0x1640,
+                entropy_address,
+                entropy_address,
+            ],
+        ),
+        // Bionic's random state allocation reaches the same mmap stub
+        // as the TLS mapping with a different size and caller frame.
+        9 => (
+            9,
+            0x600b_c678,
+            0x246,
+            entry_rsp - 0x1658,
+            [0, 0x450, 3, 0x22, 0xffff_ffff, 0],
+            [
+                8,
+                entry_rsp - 0x1600,
+                0x6001_b028,
+                0x6000_0948,
+                0x6019_d080,
+                0x6019_d0a0,
             ],
         ),
         _ => return Err("unexpected Android linker call".into()),
@@ -306,6 +327,7 @@ fn verify_call(
     let result = match event {
         identity_reply | tid_reply => 1,
         mapping_reply => mapping_base,
+        entropy_reply => 40,
         _ => 0,
     };
     fields(
@@ -346,6 +368,8 @@ fn verify_call(
             verify_tid_reply(evidence, scenario)?;
         } else if event == access_reply {
             verify_access_reply(evidence, scenario, plan, source)?;
+        } else if event == entropy_reply {
+            verify_entropy_reply(evidence, scenario)?;
         } else {
             // getpid and the second gettid reject the spent FS and TID
             // stage tokens respectively before accepting their scalar result.
@@ -511,6 +535,7 @@ fn verify_tid_reply(reply: &structured_record, scenario: u64) -> Result<(), Stri
         4 => 6,
         5 => 7,
         6 => 8,
+        7 => 9,
         _ => return Err("unexpected Android TID registration".into()),
     };
     fields(
@@ -592,6 +617,47 @@ fn verify_access_reply(
     )?;
     let path = retained_path_hex(plan, source, access_address, access_path)?;
     require_string(reply, access_reply, "path_hex", &path)
+}
+
+fn verify_entropy_reply(reply: &structured_record, scenario: u64) -> Result<(), String> {
+    // The receipt attests to a private write. The strict field list
+    // permits only metadata and the normal register and ticket evidence.
+    fields(
+        reply,
+        entropy_reply,
+        &[
+            ("scenario", scenario),
+            ("sequence", 8),
+            ("result_bits", 40),
+            ("address", entropy_address),
+            ("byte_length", 40),
+            ("fs_base", tcb),
+            ("stage_token", 8),
+            ("stage_attempts", 4),
+            ("stage_rejections", 3),
+            ("rejected_sequence", 7),
+            ("rejected_address", mapping_base),
+            ("completion_rejections", 2),
+            ("rejected_token", 7),
+            ("rejected_result", 39),
+        ],
+        &[
+            ("stack_owned", true),
+            ("pending_preserved", true),
+            ("readback_verified", true),
+            ("before_preserved", true),
+            ("stage_cleared", true),
+        ],
+        &[
+            "request_hex",
+            "frame_before_hex",
+            "frame_after_hex",
+            "correlation_hex",
+            "next_correlation_hex",
+            "provider",
+        ],
+    )?;
+    require_string(reply, entropy_reply, "provider", "rdrand")
 }
 
 fn verify_retirement(
@@ -741,6 +807,21 @@ mod tests {
                     0x7fff_0000_e8c0,
                 ],
             ),
+            9 => (
+                9,
+                0x600b_c67a,
+                0x246,
+                0x7fff_0000_e8a8,
+                [0, 1104, 3, 34, 4294967295, 0],
+                [
+                    8,
+                    0x7fff_0000_e900,
+                    0x6001_b028,
+                    0x6000_0948,
+                    0x6019_d080,
+                    0x6019_d0a0,
+                ],
+            ),
             _ => unreachable!(),
         };
         let [rbx, rbp, r12, r13, r14, r15] = saved;
@@ -802,6 +883,7 @@ mod tests {
             (4, 5, 6, 29),
             (5, 6, 7, 32),
             (6, 7, 8, 38),
+            (7, 8, 9, 46),
         ] {
             let returns = raw - 1;
             lines.push(format!(
@@ -819,6 +901,7 @@ mod tests {
                 let result = match (returned, seq) {
                     (true, 2 | 3 | 5 | 6) => 1,
                     (true, 4) => 4294967296,
+                    (true, 8) => 40,
                     _ => 0,
                 };
                 lines.push(format!(
@@ -861,6 +944,7 @@ mod tests {
                     5 => [9, 10, 11, 12],
                     6 => [11, 12, 13, 14],
                     7 => [13, 14, 15, 16],
+                    8 => [15, 16, 17, 18],
                     _ => unreachable!(),
                 };
                 let tickets = format!(
@@ -883,7 +967,11 @@ mod tests {
                     ));
                 } else if seq == 7 {
                     evidence.push(format!(
-                        r#"{{"schema":1,"event":"{access_reply}","level":"info","scenario":6,"sequence":7,"result_bits":0,"fs_base":140733193453096,"read_address":1610656550,"read_bytes":13,"read_attempts":3,"read_rejections":2,"rejected_sequence":6,"rejected_address":4294967296,"rejected_token":5,"completion_rejections":1,{witness},{tickets},"path_hex":"2f6465762f7572616e646f6d00","readback_verified":true,"destination_preserved":true,"source_revalidated":true,"copy_cleared":true,"pending_preserved":true,"stage_cleared":true}}"#
+                        r#"{{"schema":1,"event":"{access_reply}","level":"info","scenario":{scenario},"sequence":7,"result_bits":0,"fs_base":140733193453096,"read_address":1610656550,"read_bytes":13,"read_attempts":3,"read_rejections":2,"rejected_sequence":6,"rejected_address":4294967296,"rejected_token":5,"completion_rejections":1,{witness},{tickets},"path_hex":"2f6465762f7572616e646f6d00","readback_verified":true,"destination_preserved":true,"source_revalidated":true,"copy_cleared":true,"pending_preserved":true,"stage_cleared":true}}"#
+                    ));
+                } else if seq == 8 {
+                    evidence.push(format!(
+                        r#"{{"schema":1,"event":"{entropy_reply}","level":"info","scenario":7,"sequence":8,"result_bits":40,"address":140733193447616,"byte_length":40,"fs_base":140733193453096,"stage_token":8,"stage_attempts":4,"stage_rejections":3,"rejected_sequence":7,"rejected_address":4294967296,"completion_rejections":2,"rejected_token":7,"rejected_result":39,"provider":"rdrand",{witness},{tickets},"stack_owned":true,"pending_preserved":true,"readback_verified":true,"before_preserved":true,"stage_cleared":true}}"#
                     ));
                 } else {
                     let (rejected, refusals) = match seq {
@@ -906,12 +994,35 @@ mod tests {
     }
 
     #[test]
+    fn only_android_requests_tcg_with_rdrand() {
+        let args = |profile| {
+            let mut command = Command::new("qemu-system-x86_64");
+            configure_smoke_cpu(&mut command, profile);
+            command
+                .get_args()
+                .map(|arg| arg.to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            args(program_profile::android),
+            ["-accel", "tcg", "-cpu", "Nehalem,+rdrand"]
+        );
+        for profile in [
+            program_profile::true_program,
+            program_profile::echo,
+            program_profile::cat,
+        ] {
+            assert_eq!(args(profile), ["-cpu", "Nehalem"]);
+        }
+    }
+
+    #[test]
     fn all_lifetimes_must_retire_in_order_with_no_extra_reply() {
         let (log, plan, source) = fixture();
         verify(&log, &plan, &source).unwrap();
         let lines = log.lines().collect::<Vec<_>>();
-        assert_eq!(lines.len(), 88);
-        for end in [12, 18, 28, 40, 54, 70] {
+        assert_eq!(lines.len(), 108);
+        for end in [12, 18, 28, 40, 54, 70, 88] {
             assert!(verify(&lines[..end].join("\n"), &plan, &source).is_err());
         }
         for index in 0..lines.len() {
@@ -931,7 +1042,7 @@ mod tests {
     }
 
     #[test]
-    fn all_seven_launches_fit_the_transcript_and_record_limits() {
+    fn all_eight_launches_fit_the_transcript_and_record_limits() {
         let (log, plan, source) = fixture();
         let full = format!("{log}{}", "\n".repeat(96 * 1024 - log.len()));
         verify(&full, &plan, &source).unwrap();
@@ -1018,8 +1129,8 @@ mod tests {
                 r#""frame_after_hex":"0100000000000000"#,
                 r#""frame_after_hex":"0700000000000000"#,
             );
-        assert_eq!(wrong_id.matches(r#""result_bits":7"#).count(), 30);
-        assert_eq!(wrong_id.matches(r#""frame_after_hex":"07"#).count(), 15);
+        assert_eq!(wrong_id.matches(r#""result_bits":7"#).count(), 38);
+        assert_eq!(wrong_id.matches(r#""frame_after_hex":"07"#).count(), 19);
         assert!(verify(&wrong_id, &plan, &source).is_err());
 
         // Both sides of the same transition must name the new incarnation,
@@ -1040,6 +1151,8 @@ mod tests {
             (6, 13, 14, 1),
             (7, 13, 14, 2),
             (7, 15, 16, 1),
+            (8, 15, 16, 2),
+            (8, 17, 18, 1),
         ] {
             let ticket = words(&[incarnation, 0, a, b]);
             assert_eq!(log.matches(&ticket).count(), count);
@@ -1077,7 +1190,7 @@ mod tests {
         let (log, plan, source) = fixture();
         // Even a matching packet and frame pair cannot select a different
         // aligned word in the same region or the new temporary TLS mapping.
-        for (boundary_index, reply_index) in [(45, 51), (59, 66), (75, 83)] {
+        for (boundary_index, reply_index) in [(45, 51), (59, 66), (75, 83), (93, 102)] {
             for address in [0x6019_d09c, 0x1_0000_0000] {
                 let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
                 for index in [boundary_index, reply_index] {
@@ -1167,28 +1280,72 @@ mod tests {
     }
 
     #[test]
+    fn entropy_receipt_permits_only_metadata_and_the_full_return() {
+        let (log, plan, source) = fixture();
+        let provider = r#""provider":"rdrand""#;
+        assert_eq!(log.matches(provider).count(), 1);
+        for field in ["payload", "digest"] {
+            let extra = log.replace(provider, &format!(r#"{provider},"{field}":"""#));
+            assert!(verify(&extra, &plan, &source).is_err());
+        }
+        // Even a consistent short result in the boundary, receipt and
+        // restored RAX cannot replace the committed 40-byte write.
+        let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
+        for index in [96, 105] {
+            assert!(lines[index].contains(r#""result_bits":40"#));
+            lines[index] = lines[index].replace(r#""result_bits":40"#, r#""result_bits":39"#);
+        }
+        change_word(&mut lines[105], "frame_after_hex", 0, 40, 39);
+        assert!(verify(&lines.join("\n"), &plan, &source).is_err());
+    }
+
+    #[test]
     fn each_byte_of_requests_frames_correlations_and_readbacks_is_checked() {
         let (log, plan, source) = fixture();
+        // Keep each mutation on the real JSON and call validation path.
+        // Parse the unchanged boundaries once for all byte permutations.
+        let calls = log
+            .lines()
+            .filter(|line| line.contains(boundary))
+            .map(|line| json_parser::new(line).parse_record().unwrap())
+            .collect::<Vec<_>>();
         for (field, bytes, count) in [
-            ("request_hex", 80, 33),
-            ("frame_before_hex", 176, 33),
-            ("frame_after_hex", 176, 33),
-            ("correlation_hex", 32, 26),
-            ("next_correlation_hex", 32, 26),
-            ("stack_hex", 72, 6),
-            ("path_hex", 13, 1),
+            ("request_hex", 80, 42),
+            ("frame_before_hex", 176, 42),
+            ("frame_after_hex", 176, 42),
+            ("correlation_hex", 32, 34),
+            ("next_correlation_hex", 32, 34),
+            ("stack_hex", 72, 7),
+            ("path_hex", 13, 2),
         ] {
             let prefix = format!(r#""{field}":""#);
             assert_eq!(log.matches(&prefix).count(), count);
-            for (offset, _) in log.match_indices(&prefix) {
-                let start = offset + prefix.len();
+            for line in log.lines().filter(|line| line.contains(&prefix)) {
+                let record = json_parser::new(line).parse_record().unwrap();
+                let event = required_string(&record, "Android evidence", "event").unwrap();
+                let scenario = required_number(&record, event, "scenario").unwrap();
+                let sequence = required_number(&record, event, "sequence").unwrap();
+                let call = calls
+                    .iter()
+                    .find(|call| {
+                        call["scenario"] == record["scenario"]
+                            && call["sequence"] == record["sequence"]
+                    })
+                    .unwrap();
+                let check = |evidence: &structured_record| {
+                    verify_call(call, evidence, event, scenario, sequence, &plan, &source)
+                };
+                check(&record).unwrap();
+                let start = line.find(&prefix).unwrap() + prefix.len();
                 for index in (start..start + 2 * bytes).step_by(2) {
-                    let mut changed = log.clone().into_bytes();
+                    let mut changed = line.as_bytes().to_vec();
                     changed[index] = if changed[index] == b'0' { b'1' } else { b'0' };
-                    assert!(
-                        verify(std::str::from_utf8(&changed).unwrap(), &plan, &source).is_err(),
-                        "{field} at {index}"
-                    );
+                    let changed = std::str::from_utf8(&changed).unwrap();
+                    let altered = json_parser::new(changed).parse_record().unwrap();
+                    assert!(check(&altered).is_err(), "{field} at {index}");
+                    if index == start {
+                        assert!(verify(&log.replace(line, changed), &plan, &source).is_err());
+                    }
                 }
             }
         }

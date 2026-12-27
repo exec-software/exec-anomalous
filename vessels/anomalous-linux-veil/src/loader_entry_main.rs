@@ -633,7 +633,7 @@ fn android_register(
         assert_eq!(access.sequence(), 7);
         return access;
     }
-    android_access(access, acknowledged, mapping_base, token)
+    android_access(access, acknowledged, mapping_base, token, scenario)
 }
 
 #[cfg(android_observer)]
@@ -642,6 +642,7 @@ fn android_access(
     acknowledged: u64,
     mapping_base: u64,
     spent_token: u64,
+    scenario: u64,
 ) -> invocation {
     use anomalous_veil_protocol::{caller_read_operation, loader_policy::android_faccessat};
 
@@ -674,16 +675,81 @@ fn android_access(
     })
     .unwrap();
     android_complete(sequence, result, spent_token, native_status::invalid);
-    android_complete(sequence, result, 0, native_status::ok);
+    let receipt = android_complete(sequence, result, 0, native_status::ok);
     let next = request();
-    assert_eq!(next.sequence(), 8);
+    if scenario == 6 {
+        assert_eq!(next.sequence(), 8);
+        return next;
+    }
+    android_entropy(next, receipt, mapping_base)
+}
+
+#[cfg(android_observer)]
+#[inline(never)]
+fn android_entropy_stage(sequence: u64, address: u64, status: native_status) -> u64 {
+    use anomalous_veil_protocol::entropy_stage::{
+        caller_entropy_stage_operation, entropy_bytes, entropy_stage_call,
+    };
+
+    let (token, length) = if status == native_status::ok {
+        (sequence, entropy_bytes)
+    } else {
+        (0, 0)
+    };
+    android_checked_call(
+        caller_entropy_stage_operation,
+        entropy_stage_call::arguments_for(sequence, address),
+        status,
+        token,
+        length,
+    )
+}
+
+#[cfg(android_observer)]
+fn android_entropy(getrandom: invocation, acknowledged: u64, mapping_base: u64) -> invocation {
+    use anomalous_veil_protocol::{
+        entropy_stage::entropy_bytes, loader_getrandom_policy::android_getrandom,
+    };
+
+    let address = android_getrandom(getrandom, acknowledged).unwrap();
+    let sequence = getrandom.sequence();
+    // The stale ticket and temporary TLS mapping cannot designate this
+    // stack buffer. No payload is supplied to or read back by the observer.
+    android_entropy_stage(acknowledged, address, native_status::invalid);
+    android_entropy_stage(sequence, mapping_base, native_status::invalid);
+    let token = android_entropy_stage(sequence, address, native_status::ok);
+    android_entropy_stage(sequence, address, native_status::invalid);
+    android_complete(
+        sequence,
+        entropy_bytes,
+        acknowledged,
+        native_status::invalid,
+    );
+    android_complete(sequence, entropy_bytes - 1, token, native_status::invalid);
+    // This delayed receipt must also acknowledge the full copied length.
+    android_checked_call(
+        complete_operation,
+        [
+            sequence,
+            entropy_bytes,
+            completion_action::return_to_caller as u64,
+            token,
+            0,
+            0,
+        ],
+        native_status::ok,
+        sequence,
+        entropy_bytes,
+    );
+    let next = request();
+    assert_eq!(next.sequence(), 9);
     next
 }
 
 #[cfg(android_observer)]
 #[unsafe(no_mangle)]
 extern "C" fn anomalous_linux_veil_run(role: u64, scenario: u64) -> ! {
-    assert!(matches!(role, 1 | 2) && scenario <= 6);
+    assert!(matches!(role, 1 | 2) && scenario <= 7);
     // SAFETY: The initialized canary follows the inert 128-byte prefix.
     assert_eq!(
         unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) },
@@ -695,7 +761,10 @@ extern "C" fn anomalous_linux_veil_run(role: u64, scenario: u64) -> ! {
     }
     let first = request();
     assert_eq!((first.sequence(), first.number()), (1, 158));
-    assert_eq!(first.arguments(), [0x1002, 0x7fff_0000_fe28, 0, 0, 0, 0]);
+    assert!(matches!(
+        first.arguments(),
+        [0x1002, 0x7fff_0000_fe28, 0, 0, 0, 0]
+    ));
     let held = if scenario == 0 {
         first
     } else {

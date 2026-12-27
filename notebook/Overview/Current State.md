@@ -8,19 +8,19 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Android checkpoint — Bionic requests 40 random bytes
+## Current Android checkpoint — Bionic receives 40 bytes
 
-`./djinn run -- android-linker-smoke` runs seven launches. The sixth
-holds `faccessat(AT_FDCWD, "/dev/urandom", R_OK)`. In the seventh,
-the observer reads the complete name from the interpreter and returns
-0 for that fixture. Bionic then calls
-`getrandom(0x7fff0000e8c0, 40, GRND_NONBLOCK)`. The call stays pending.
-No device opens and no output bytes are supplied.
+`./djinn run -- android-linker-smoke` runs eight launches. The seventh
+holds `getrandom(0x7fff0000e8c0, 40, GRND_NONBLOCK)` after the
+`/dev/urandom` access check. In the eighth, the supervisor fills that
+stack buffer from guest RDRAND and Bionic receives 40. The transcript
+contains no output bytes. The guest stops at
+`mmap(NULL, 1104, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)`.
 
-Next, decide what can supply the 40 bytes and how the observer should
-report an unavailable source. Require a checked copy into the suspended
-caller's stack and keep entropy out of the transcript. The deterministic
-startup bytes in the test plan are unsuitable for this purpose.
+Next, support a second anonymous extent while the first 12 KiB mapping
+and the thread registration remain live. Keep the requested length
+distinct from the page-rounded allocation. Check both mappings through
+retirement and observe Bionic's next request.
 Only the stock emulator has printed the dynamic program's 21 bytes and
 exited successfully.
 
@@ -33,9 +33,9 @@ iOS and Windows follow in order. Start macOS with Darwin and Windows
 with Wine. Follow the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit)
 and keep the Apple feasibility review and Linux multi-read case open.
 
-[ADR 0235](../../docs/adr/0235-check-the-android-linker-device-path.md) ·
+[ADR 0236](../../docs/adr/0236-supply-the-android-linker-entropy-request.md) ·
 [Run the checks](../../tools/android-ndk/README.md) ·
-[Linker measurements](../Development/2026-12-27%20Android%20Linker%20Access.md)
+[Linker measurements](../Development/2026-12-27%20Android%20Linker%20Entropy.md)
 
 ## Current Linux ELF checkpoint — cat copies standard input and exits
 

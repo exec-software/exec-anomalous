@@ -3,14 +3,21 @@
 //! The third also returns two equal, opaque userspace results. No identity
 //! selection policy crosses into the scheduler. The fourth publishes one
 //! standalone anonymous extent and verifies the next blocked caller.
-//! The last three register a word in the original image and verify it
-//! through retirement. The seventh also reads an initialized image span
-//! and delivers one scalar reply chosen by the observer.
+//! The last four register a word in the original image and verify it
+//! through retirement. The last two also read an initialized image span
+//! and deliver one scalar reply chosen by the observer. The eighth
+//! also writes one controller-supplied stack buffer at reply time.
 //! Only userspace interprets the foreign syscall numbers and stack contents.
 use super::*;
 #[path = "android_access.rs"]
 mod access;
+#[path = "android_entropy.rs"]
+mod entropy;
+#[path = "android_random.rs"]
+mod random;
 pub(super) use access::read_access;
+use anomalous_veil_protocol::entropy_stage::{caller_entropy_stage_operation, entropy_bytes};
+pub(super) use entropy::stage_entropy;
 #[path = "android_exit_word.rs"]
 mod exit_word;
 #[path = "android_registration.rs"]
@@ -38,6 +45,7 @@ pub(super) struct observation {
     mapping: mapping::receipt,
     tid: tid::event,
     access: access::event,
+    entropy: entropy::event,
 }
 
 pub(super) fn terminal_sequence(scenario: u64) -> u64 {
@@ -49,6 +57,7 @@ pub(super) fn terminal_sequence(scenario: u64) -> u64 {
         4 => 6,
         5 => 7,
         6 => 8,
+        7 => 9,
         _ => fail("android_scenario"),
     }
 }
@@ -69,46 +78,53 @@ pub(super) fn check_operation(state: &runtime, value: scheduler_frame) {
         value.accumulator,
     ) {
         (2, _, 1, 0) | (2, _, 2, request_operation) => state.authenticated_request(1),
-        (2, 1..=6, 3 | 5, caller_fs_stage_operation) => {
+        (2, 1..=7, 3 | 5, caller_fs_stage_operation) => {
             state.authenticated_request(1) && args == [1, value.source_index, 0, 0, 0, 0]
         }
-        (2, 1..=6, 4, caller_read_operation) => state.authenticated_request(1),
-        (2, 1..=6, 6 | 7, complete_operation) => {
+        (2, 1..=7, 4, caller_read_operation) => state.authenticated_request(1),
+        (2, 1..=7, 6 | 7, complete_operation) => {
             state.authenticated_request(1) && args == [1, 0, 0, value.register_10, 0, 0]
         }
-        (2, 1..=6, 8, request_operation) => state.authenticated_request(2),
-        (2, 2..=6, 9 | 10, complete_operation) => {
+        (2, 1..=7, 8, request_operation) => state.authenticated_request(2),
+        (2, 2..=7, 9 | 10, complete_operation) => {
             state.authenticated_request(2)
                 && args == [2, value.source_index, 0, u64::from(state.calls == 9), 0, 0]
         }
-        (2, 2..=6, 11, request_operation) => state.authenticated_request(3),
-        (2, 2..=6, 12, complete_operation) => {
+        (2, 2..=7, 11, request_operation) => state.authenticated_request(3),
+        (2, 2..=7, 12, complete_operation) => {
             state.authenticated_request(3) && args == [3, value.source_index, 0, 0, 0, 0]
         }
-        (2, 2..=6, 13, request_operation) => state.authenticated_request(4),
-        (2, 3..=6, 14..=16, anonymous_mapping_operation) => state.authenticated_request(4),
-        (2, 3..=6, 17 | 18, complete_operation) => {
+        (2, 2..=7, 13, request_operation) => state.authenticated_request(4),
+        (2, 3..=7, 14..=16, anonymous_mapping_operation) => state.authenticated_request(4),
+        (2, 3..=7, 17 | 18, complete_operation) => {
             state.authenticated_request(4) && args == [4, value.source_index, 0, 4, 0, 0]
         }
-        (2, 3..=6, 19, request_operation) => state.authenticated_request(5),
-        (2, 4..=6, 20..=22, caller_exit_word_stage_operation) => state.authenticated_request(5),
-        (2, 4..=6, 23..=25, complete_operation) => {
+        (2, 3..=7, 19, request_operation) => state.authenticated_request(5),
+        (2, 4..=7, 20..=22, caller_exit_word_stage_operation) => state.authenticated_request(5),
+        (2, 4..=7, 23..=25, complete_operation) => {
             let token = if state.calls == 23 { 4 } else { 5 };
             state.authenticated_request(5) && args == [5, value.source_index, 0, token, 0, 0]
         }
-        (2, 4..=6, 26, request_operation) => state.authenticated_request(6),
-        (2, 5 | 6, 27 | 28, complete_operation) => {
+        (2, 4..=7, 26, request_operation) => state.authenticated_request(6),
+        (2, 5..=7, 27 | 28, complete_operation) => {
             let token = if state.calls == 27 { 5 } else { 0 };
             state.authenticated_request(6) && args == [6, value.source_index, 0, token, 0, 0]
         }
-        (2, 5 | 6, 29, request_operation) => state.authenticated_request(7),
-        (2, 6, 30..=32, caller_read_operation) => state.authenticated_request(7),
-        (2, 6, 33 | 34, complete_operation) => {
+        (2, 5..=7, 29, request_operation) => state.authenticated_request(7),
+        (2, 6 | 7, 30..=32, caller_read_operation) => state.authenticated_request(7),
+        (2, 6 | 7, 33 | 34, complete_operation) => {
             let token = if state.calls == 33 { 5 } else { 0 };
             state.authenticated_request(7) && args == [7, value.source_index, 0, token, 0, 0]
         }
-        (2, 6, 35, request_operation) => state.authenticated_request(8),
-        (2, 6, 36, complete_operation)
+        (2, 6 | 7, 35, request_operation) => state.authenticated_request(8),
+        (2, 7, 36..=39, caller_entropy_stage_operation) => state.authenticated_request(8),
+        (2, 7, 40..=42, complete_operation) => {
+            let token = if state.calls == 40 { 7 } else { 8 };
+            state.authenticated_request(8) && args == [8, value.source_index, 0, token, 0, 0]
+        }
+        (2, 7, 43, request_operation) => state.authenticated_request(9),
+        (2, 7, 44, complete_operation)
+        | (2, 6, 36, complete_operation)
         | (2, 5, 30, complete_operation)
         | (2, 4, 27, complete_operation)
         | (2, 3, 20, complete_operation)
@@ -322,11 +338,11 @@ pub(super) fn reject_completion(
         state.sequence,
         value.register_10,
     ) {
-        (1..=6, 6, 1, 2) if current == 0 && state.fs.update.proposed_base() == Some(stack.base) => {
+        (1..=7, 6, 1, 2) if current == 0 && state.fs.update.proposed_base() == Some(stack.base) => {
             state.android.rejected_token = value.register_10;
             state.android.completion_rejections += 1;
         }
-        (2..=6, 9, 2, 1)
+        (2..=7, 9, 2, 1)
             if current == stack.base
                 && state.fs.update.storage_is_cleared()
                 && state.android.refused_scalar.is_none() =>
@@ -334,13 +350,14 @@ pub(super) fn reject_completion(
             // A completed FS transaction cannot authorize a scalar return.
             state.android.refused_scalar = Some(value.source_index);
         }
-        (4..=6, 23, 5, 4) | (4..=6, 24, 5, 5) | (5 | 6, 27, 6, 5) if current == stack.base => {
+        (4..=7, 23, 5, 4) | (4..=7, 24, 5, 5) | (5..=7, 27, 6, 5) if current == stack.base => {
             tid::reject(state, value);
         }
-        (3..=6, 17, 4, 4) if current == stack.base => {
+        (3..=7, 17, 4, 4) if current == stack.base => {
             mapping::reject_base(state, value.source_index)
         }
-        (6, 33, 7, 5) if current == stack.base => access::reject(state, value),
+        (6 | 7, 33, 7, 5) if current == stack.base => access::reject(state, value),
+        (7, 40 | 41, 8, _) if current == stack.base => entropy::reject(state, value),
         _ => fail("android_rejection_phase"),
     }
     // SAFETY: Only the authenticated observer's private return frame changes.
@@ -366,6 +383,10 @@ pub(super) fn complete(
     let installing_fs = resume && sequence == 1;
     let publishing = resume && sequence == 4 && state.scenario >= 3;
     let registering = resume && sequence == 5 && state.scenario >= 4;
+    let delivering = resume && sequence == 8 && state.scenario == 7;
+    if delivering && value.source_index != entropy_bytes {
+        return reject_completion(state, frame, value);
+    }
     if registering && value.source_index != state.boundaries[2].result_bits {
         return reject_completion(state, frame, value);
     }
@@ -391,6 +412,11 @@ pub(super) fn complete(
             && state.android.tid.ready()
             && state.fs.update.storage_is_cleared()
             && value.register_10 == sequence
+    } else if delivering {
+        state.calls == 42
+            && state.android.entropy.ready()
+            && state.fs.update.storage_is_cleared()
+            && value.register_10 == sequence
     } else if sequence == 6 {
         state.scenario >= 5
             && state.calls == 28
@@ -399,7 +425,7 @@ pub(super) fn complete(
             && state.fs.update.storage_is_cleared()
             && value.register_10 == 0
     } else if sequence == 7 {
-        state.scenario == 6
+        state.scenario >= 6
             && state.calls == 34
             && state.android.access.ready(value.source_index)
             && state.fs.update.storage_is_cleared()
@@ -407,7 +433,7 @@ pub(super) fn complete(
     } else {
         // The two scalar receipts belong to this launch only. Userspace
         // selects the value. Neither receipt can install or replace TLS.
-        matches!(state.scenario, 2..=6)
+        matches!(state.scenario, 2..=7)
             && matches!((sequence, state.calls), (2, 10) | (3, 12))
             && state.android.refused_scalar == Some(value.source_index)
             && (sequence == 2 || state.boundaries[1].result_bits == value.source_index)
@@ -495,7 +521,7 @@ pub(super) fn complete(
                 state.boundaries[3].result_bits,
             );
         }
-        if state.scenario == 6 && sequence >= 7 {
+        if state.scenario >= 6 && matches!(sequence, 7 | 8) {
             state.android.access.revalidate(
                 &mut state.execution,
                 &state.circles,
@@ -516,6 +542,14 @@ pub(super) fn complete(
                 registering.then_some(value.source_index),
                 !resume,
             );
+            if delivering {
+                state.android.entropy.deliver(
+                    &mut state.execution,
+                    &state.circles,
+                    &prepared,
+                    &state.boundaries[index],
+                );
+            }
             prepared.commit();
             state.android.tid.binding = next;
         } else {
@@ -537,7 +571,7 @@ pub(super) fn complete(
             (*caller_frame).accumulator = value.source_index;
             (*frame).accumulator = 0;
             (*frame).data = sequence;
-            (*frame).counter = 0;
+            (*frame).counter = if delivering { entropy_bytes } else { 0 };
             state.reply_frames[index][1] = frame_words(ptr::read(caller_frame));
         }
         if state.reply_frames[index][1] != frame_words(returned_frame(before, value.source_index)) {
@@ -577,6 +611,7 @@ pub(super) fn capture_fault(state: &mut runtime, observer_fault: bool) {
     state.android.stack = None;
     state.android.tid = tid::event::default();
     state.android.access = access::event::default();
+    state.android.entropy = entropy::event::default();
 }
 
 pub(super) fn qualified(state: &runtime) -> bool {
@@ -584,10 +619,10 @@ pub(super) fn qualified(state: &runtime) -> bool {
     let index = terminal as usize - 1;
     let profile = match state.scenario {
         0 => state.calls == 5 && state.android.stack.is_none() && !state.fs.committed(),
-        1..=6 => {
+        1..=7 => {
             matches!(
                 (state.scenario, state.calls),
-                (1, 11) | (2, 16) | (3, 22) | (4, 29) | (5, 32) | (6, 38)
+                (1, 11) | (2, 16) | (3, 22) | (4, 29) | (5, 32) | (6, 38) | (7, 46)
             ) && state
                 .android
                 .stack
@@ -608,12 +643,13 @@ pub(super) fn qualified(state: &runtime) -> bool {
         && state.android.mapping.qualified(state)
         && state.android.tid.qualified(state)
         && state.android.access.qualified(state)
+        && state.android.entropy.qualified(state)
         && state.raw_calls == terminal
         && state.caller_returns == terminal - 1
         && state.last_committed == state.caller_returns
         && match state.android.refused_scalar {
             Some(result) => {
-                matches!(state.scenario, 2..=6)
+                matches!(state.scenario, 2..=7)
                     && state.boundaries[1].result_bits == result
                     && state.boundaries[2].result_bits == result
             }
@@ -734,8 +770,11 @@ pub(super) fn emit(
     if state.scenario >= 5 {
         emit_identity(state, serial, 5);
     }
-    if state.scenario == 6 {
+    if state.scenario >= 6 {
         access::emit(state, serial);
+    }
+    if state.scenario == 7 {
+        entropy::emit(state, serial);
     }
     let held = &state.boundaries[state.raw_calls as usize - 1];
     let _ = write!(

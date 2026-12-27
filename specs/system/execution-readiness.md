@@ -1,8 +1,8 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker access check (2026-12-27)
+## Android 16 linker entropy delivery (2026-12-27)
 
-The pinned x86-64 `linker64` runs seven times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs eight times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -15,10 +15,18 @@ The sixth launch returns 1 from that call as well and holds
 The seventh launch reads all 13 bytes of the pathname, including its
 terminating zero, from the original read-only interpreter image. The
 observer returns 0 for the exact fixture. The linker requests 40 bytes
-with `getrandom` and `GRND_NONBLOCK`. That call stays pending. The
-guest has neither opened a device nor provided random bytes.
+with `getrandom` and `GRND_NONBLOCK`. That launch ends at the request.
 
-In the last three launches the caller retains its thread pointer and
+The eighth launch also returns 40 from that call. Operation 42 proposes
+the exact stack destination. After the observer confirms the byte count,
+the supervisor draws five words from guest RDRAND, checks the write
+by reading it back and clears its temporary buffers. An unavailable
+source stops this test before any write. The guest opens no device.
+The next request, a private anonymous read/write `mmap` for 1,104 bytes,
+stays pending. See [ADR 0236](../../docs/adr/0236-supply-the-android-linker-entropy-request.md)
+for the source's trust limits.
+
+In the last four launches the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
 guest restores the original page tree and allocator counts. Shared
@@ -36,8 +44,9 @@ loading, APKs and framework services remain open.
 [ADR 0233](../../docs/adr/0233-map-the-android-linker-thread-storage.md) ·
 [ADR 0234](../../docs/adr/0234-register-the-android-linker-exit-word.md) ·
 [ADR 0235](../../docs/adr/0235-check-the-android-linker-device-path.md) ·
+[ADR 0236](../../docs/adr/0236-supply-the-android-linker-entropy-request.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Access.md)
+[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Entropy.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

@@ -50,6 +50,9 @@ mod address_space;
 #[cfg(all(test, feature = "android_linker_test"))]
 #[path = "x86_64/linux_loader_entry_runtime/android_exit_word.rs"]
 mod android_exit_word;
+#[cfg(all(test, feature = "android_linker_test"))]
+#[path = "x86_64/linux_loader_entry_runtime/android_random.rs"]
+mod android_random;
 #[cfg(test)]
 #[path = "x86_64/linux_loader_entry_runtime/android_stack.rs"]
 mod android_stack;

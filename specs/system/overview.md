@@ -539,7 +539,10 @@ holds `faccessat` for `/dev/urandom`. The registration ends with its caller.
 The [seventh launch](../../docs/adr/0235-check-the-android-linker-device-path.md)
 reads the complete pathname from the suspended caller. The observer
 returns success for this fixed access check and holds the first
-`getrandom` request. It opens no device and supplies no random bytes.
+`getrandom` request. The [eighth launch](../../docs/adr/0236-supply-the-android-linker-entropy-request.md)
+uses guest RDRAND to supply 40 bytes at the prepared reply and holds the
+second `mmap`. The observer receives only a receipt. No device opens.
+The provider is confined to the x86-64 Android linker test.
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
 runtime behavior and display protocols need separate tests for each platform.

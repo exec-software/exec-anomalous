@@ -102,7 +102,12 @@ The disk image alone lacks the program and interpreter. Keep the local
 `build/android-linker/` directory for the verification commands. They
 reconstruct the launch from retained files without access to the SDK.
 
-Each boot runs seven launches of the same interpreter.
+Each boot runs eight launches of the same interpreter. The smoke test
+uses QEMU TCG with `-cpu Nehalem,+rdrand` and allows ten minutes
+per boot. A custom VM must expose RDRAND. If the instruction is
+unavailable or its retry limit is reached,
+the last launch fails with `android_entropy_unavailable` before writing
+to the caller.
 
 | Launch | Successful returns | Unanswered request |
 | --- | --- | --- |
@@ -113,31 +118,38 @@ Each boot runs seven launches of the same interpreter.
 | Fifth | Same first four returns, then `set_tid_address` returns 1 | Second `gettid` |
 | Sixth | Same first five returns, then the second `gettid` returns 1 | `faccessat(AT_FDCWD, "/dev/urandom", R_OK)` |
 | Seventh | Same first six returns, then the access check returns 0 | `getrandom(buf, 40, GRND_NONBLOCK)` |
+| Eighth | Same first seven returns, then `getrandom` returns 40 | Private anonymous read/write `mmap` for 1,104 bytes |
 
 All three tasks retire in each launch. From the fourth launch onward,
 both pointers in `kernel.android_linker_test.mapping_reply` must equal
-4294967296. The last three launches each produce a
+4294967296. The last four launches each produce a
 `kernel.android_linker_test.tid_reply`. Check that the word in the
 interpreter region stays 1 before registration, at commit and at
 retirement. The observer exercises two rejected stages and two rejected
-completions for each registration. The sixth and seventh launches also
+completions for each registration. The last three launches also
 reject reuse of the registration token for the second `gettid`.
 
-Look for one `kernel.android_linker_test.access_reply` in the seventh
-launch. Its `path_hex` field must equal `2f6465762f7572616e646f6d00`.
+Look for one `kernel.android_linker_test.access_reply` in each of the last
+two launches. Its `path_hex` field must equal `2f6465762f7572616e646f6d00`.
 The first two reads leave the observer's destination unchanged. The
 third delivers all 13 bytes, including the NUL. Replay checks the
 pathname against the initialized read-only bytes of the retained image.
 
-The final `held` record preserves the pending `getrandom` frame. The
-last `passed` record reports eight raw calls, seven returns and 38 native
-operations. The access result is a fixture. The guest opens no device
-and supplies no random bytes.
+The eighth launch adds one `kernel.android_linker_test.entropy_reply`.
+Its provider is `rdrand`. Check for three rejected proposals, two rejected
+completions, a verified readback and a 40-byte result. The observer
+receives only metadata. The transcript omits the bytes and any digest of
+them. The access result is still a fixture and the guest opens no device.
 
-Regenerate older logs before verification. The verifier needs all seven
+The final `held` record preserves the second `mmap` frame. The last
+`passed` record reports nine raw calls, eight returns and 46 native
+operations. Replay verifies the reported checks and the control flow.
+It cannot measure the quality of the entropy source.
+
+Regenerate older logs before verification. The verifier needs all eight
 launches and their matching retained files. Its input limit is 96 KiB
 per boot and 4 KiB per record.
 
 The dynamic program's `hello.c` output remains a result from the stock
-emulator. See [ADR 0235](../../docs/adr/0235-check-the-android-linker-device-path.md)
-and the [guest measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Access.md).
+emulator. See [ADR 0236](../../docs/adr/0236-supply-the-android-linker-entropy-request.md)
+and the [guest measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Entropy.md).

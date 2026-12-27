@@ -57,15 +57,15 @@ pub fn android_thread_storage(
     request: invocation,
     acknowledged_sequence: u64,
 ) -> Option<anonymous_mapping_intent> {
-    let length = 12_288;
-    (acknowledged_sequence == 3
-        && request.sequence() == 4
-        && request.number() == 9
-        && request.arguments() == [0, length, 3, 0x22, u64::from(u32::MAX), 0])
-    .then_some(anonymous_mapping_intent {
-        sequence: request.sequence(),
-        byte_length: length,
-    })
+    let [0, length @ 12_288, 3, 0x22, 0xffff_ffff, 0] = request.arguments() else {
+        return None;
+    };
+    (acknowledged_sequence == 3 && request.sequence() == 4 && request.number() == 9).then_some(
+        anonymous_mapping_intent {
+            sequence: request.sequence(),
+            byte_length: length,
+        },
+    )
 }
 
 /// After the refused brk growth, libc requests one MiB of private RW data.

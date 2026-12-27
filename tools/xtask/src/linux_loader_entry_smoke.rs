@@ -102,6 +102,15 @@ pub(super) fn build(profile: program_profile) -> Result<built_image, String> {
     Ok(image)
 }
 
+fn configure_smoke_cpu(command: &mut Command, profile: program_profile) {
+    if profile == program_profile::android {
+        // This Android proof needs a guest-visible entropy provider on TCG.
+        command.args(["-accel", "tcg", "-cpu", "Nehalem,+rdrand"]);
+    } else {
+        command.args(["-cpu", "Nehalem"]);
+    }
+}
+
 pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
     let root = repository_root()?;
     let build = root.join("build");
@@ -118,9 +127,8 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
     let mut evidence = Vec::new();
     for (memory, log) in ["96M", "320M"].into_iter().zip(logs) {
         let mut command = qemu_command_with_memory(&image.path, memory)?;
+        configure_smoke_cpu(&mut command, profile);
         command.args([
-            "-cpu",
-            "Nehalem",
             "-display",
             "none",
             "-monitor",
@@ -157,7 +165,9 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
         println!("{} QEMU RAM: {memory}", profile.directory());
         let mut observed = None;
         let budget = if profile == program_profile::android {
-            Duration::from_secs(180)
+            // Eight launches each load the pinned image through fw_cfg.
+            // Leave headroom for TCG on a busy build host.
+            Duration::from_secs(600)
         } else {
             timeout
         };
@@ -186,7 +196,7 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
     }
     match profile {
         program_profile::android => println!(
-            "Verified Android 16 linker64 at 96/320 MiB. Bionic registered its TID address, received a successful /dev/urandom access reply and stopped at getrandom."
+            "Verified Android 16 linker64 at 96/320 MiB. Bionic received a 40-byte getrandom reply and stopped at its second mmap request."
         ),
         program_profile::true_program => println!(
             "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
