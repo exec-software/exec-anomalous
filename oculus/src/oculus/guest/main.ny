@@ -8,6 +8,7 @@ import oculus.lambda.desk_actions
 import oculus.lattice.stage_edges
 import vesper.radeon
 import vesper.edid
+import vessels.atoma
 
 @interop("host")
 fn exec_anomalous_vessel_workspace_blur() -> i64
@@ -189,6 +190,10 @@ end fn
 
 fn exec_anomalous_oculus_command_invoke(action: i64)
     if action == 0 then return end if
+    if action == atoma_status then
+        exec_anomalous_oculus_inlay_open(atoma_status)
+        return
+    end if
     if action == history_undo then
         if past == 0 then return end if
     else if action == history_redo then
@@ -1341,6 +1346,9 @@ fn exec_anomalous_oculus_palette_paint()
         end if
         action = action + 1
     end while
+    if exec_anomalous_oculus_command_matches(atoma_status) == 1 then
+        exec_anomalous_oculus_inlay_row(atoma_status)
+    end if
     if choices == 0 then
         exec_anomalous_oculus_text_label(
             269, 188, 11, exec_anomalous_oculus_theme_dim(), "Nothing here matches your search.")
@@ -1427,6 +1435,7 @@ fn exec_anomalous_oculus_inlay_display()
 end fn
 
 fn exec_anomalous_oculus_inlay_heading() -> text
+    if surface == atoma_status then return exec_anomalous_vessels_atoma_name() end if
     if surface == action_settings then return "SETTINGS" end if
     if surface == drawer_settings then return "DRAWER" end if
     if surface == action_category_shortcuts then return "KEYBOARD SHORTCUTS" end if
@@ -1468,7 +1477,13 @@ fn exec_anomalous_oculus_inlay_paint()
     exec_anomalous_oculus_input_hit_region(778, 80, 30, 30, dismiss)
     exec_anomalous_oculus_draw_stroke(789, 91, 797, 99, exec_anomalous_oculus_theme_dim())
     exec_anomalous_oculus_draw_stroke(789, 99, 797, 91, exec_anomalous_oculus_theme_dim())
-    if surface == action_settings then
+    if surface == atoma_status then
+        exec_anomalous_oculus_text_label(224, 155, 13, exec_anomalous_oculus_theme_dim(), "Default system agent")
+        exec_anomalous_oculus_text_label(224, 188, 18, exec_anomalous_oculus_theme_ink(),
+            exec_anomalous_vessels_atoma_offline())
+        exec_anomalous_oculus_text_label(224, 218, 12, exec_anomalous_oculus_theme_dim(),
+            "Use Antimatter on a supported host to chat with Atoma.")
+    else if surface == action_settings then
         exec_anomalous_oculus_text_tracked(224, 155, 10, exec_anomalous_oculus_theme_dim(), "PREFERENCES", 105)
         exec_anomalous_oculus_inlay_row(action_category_appearance)
         exec_anomalous_oculus_inlay_row(action_category_shortcuts)

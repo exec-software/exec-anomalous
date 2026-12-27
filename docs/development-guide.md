@@ -656,7 +656,8 @@ The native application proof uses Rust and the experimental native contract.
 its seven-state reference against that checkout's actual CodeMirror and editor
 bridge using existing installed dependencies; it launches no Electron window.
 
-Initialize the drivers with `git submodule update --init vesper/radeon vesper/edid`.
+Initialize the desktop packages with
+`git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
 `make uniscreen-run` builds `build/uniscreen-dev.img` using the pinned
 [freestanding SDK](optional-runtime.md#uniscreen-guest). It boots Threshold
 and the workspace development kernel with the Oculus Ny entry. No display
@@ -665,6 +666,7 @@ the UNIBAR, **Ctrl+K** to search,
 **Tab** to switch desks, **D** for the drawer, **M** to toggle particle motion, **C** for the
 canvas, **S** for Settings and **Q** from a desk to return
 to the bootstrap shell. Type `desktop` there to start a fresh session.
+Search for **Atoma** in the palette to open the native connection status.
 See [guest controls](../oculus/README.md#boot-the-uniscreen-in-anomalous).
 
 `make uniscreen-smoke` uses a disposable disk snapshot, an isolated QMP
@@ -686,7 +688,7 @@ guest image. Set
 `ANOMALOUS_UNISCREEN_CAPTURE` to an existing directory to keep PPM captures.
 Use `ANOMALOUS_QEMU_ACCEL=tcg` for the software path or `kvm` to require KVM.
 The smoke exercises desk history, drag cancellation, snap, shortcut conflicts,
-remapping, read-only Wiring and both themes. To compare captures, use
+remapping, read-only Wiring, Atoma's offline status and both themes. To compare captures, use
 Pillow on the development host and an Antimatter reference for the same
 theme and view at 1024 × 768 with device scale 1. The optional reference
 command executes the trusted Antimatter checkout's React components. It
