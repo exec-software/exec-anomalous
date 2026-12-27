@@ -59,6 +59,7 @@ class target_tests(unittest.TestCase):
             "uniscreen-tooltip-smoke",
             "uniscreen-palette-smoke",
             "uniscreen-shortcut-smoke",
+            "uniscreen-card-smoke",
             "vesper-probe",
             "vesper-smoke",
             "vesper-edid-probe",
@@ -228,7 +229,7 @@ class target_tests(unittest.TestCase):
 
     def test_guest_proofs_use_strict_vm_and_clean_private_artifacts(self):
         sdk = "/sdk with spaces"
-        for part in ("drawer", "tooltip", "palette", "shortcut"):
+        for part in ("drawer", "tooltip", "palette", "shortcut", "card"):
             self.process.reset_mock()
             with patch.dict(os.environ, NIL_SDK=sdk):
                 self.assertEqual(self.invoke(f"uniscreen-{part}-smoke"), 0)

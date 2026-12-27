@@ -1,5 +1,6 @@
 module oculus.guest.main
 import oculus.guest.draw
+import oculus.guest.card
 import oculus.guest.drawer
 import oculus.guest.tooltip
 import oculus.guest.paint
@@ -28,10 +29,6 @@ let* layout: i64 = 0
 let* selected: i64 = 0
 let* left_kind: i64 = 0
 let* right_kind: i64 = 1
-let* other_layout: i64 = 0
-let* other_selected: i64 = 0
-let* other_left: i64 = 2
-let* other_right: i64 = 3
 let* surface: i64 = 0
 let* particles: i64 = 1
 let* canvas_phase: i64 = 0
@@ -62,6 +59,8 @@ const shortcut_confirm: i64 = 69
 const shortcut_cancel: i64 = 70
 const shortcut_clear: i64 = 71
 const shortcut_restore_start: i64 = 72
+# The thirteen per-row restore controls occupy 72 through 84.
+const first_grip: i64 = shortcut_restore_start + binding_count
 const palette_rows: i64 = 8
 let* palette_scope: i64 = 64
 let* palette_parent: i64 = 0
@@ -76,16 +75,18 @@ let* preferred_timing: i64 = 0
 # Each desk owns a composition. The inlay, pointer and preferences
 # belong to the one Uniscreen above them.
 let* home: i64 = 0
-let* other_home: i64 = 0
-let* left_pos: i64 = 195 * 1024 + 62
-let* right_pos: i64 = 195 * 1024 + 532
-let* other_left_pos: i64 = 195 * 1024 + 62
-let* other_right_pos: i64 = 195 * 1024 + 532
+let* left_bounds: i64 = 0
+let* right_bounds: i64 = 0
+let* other_snapshot: i64 = 0
+let* other_right_bounds: i64 = 0
 let* anchor_x: i64 = 0
 let* anchor_y: i64 = 0
 
-# Each desk keeps one reversible edit. Two 20-bit positions, two 2-bit
-# instrument kinds, a 2-bit layout and two flags fit in a scalar.
+# The first word holds the left rectangle and eight bits of desk state.
+# The second holds the right rectangle. With one reversible edit,
+# either past or future owns history_right, never both.
+let* history_right: i64 = 0
+let* other_history_right: i64 = 0
 let* past: i64 = 0
 let* future: i64 = 0
 let* other_past: i64 = 0
@@ -94,22 +95,28 @@ let* snapping: i64 = 0
 let* wiring: i64 = 0
 
 fn exec_anomalous_oculus_desk_snapshot() -> i64
-    let cards = left_pos + (right_pos << 20) + (left_kind << 40) + (right_kind << 42)
+    let cards = left_bounds + (left_kind << 40) + (right_kind << 42)
     return cards + (layout << 44) + (home << 46) + (selected << 47)
 end fn
 
-fn exec_anomalous_oculus_desk_restore(saved: i64)
-    left_pos = saved & 1048575
-    right_pos = (saved >> 20) & 1048575
+# Swapping desks and replaying history use the same two-word restore.
+fn exec_anomalous_oculus_desk_restore(saved: i64, peer: i64) -> i64
+    let previous_right = right_bounds
+    right_bounds = peer
+    left_bounds = saved & 1099511627775
     left_kind = (saved >> 40) & 3
     right_kind = (saved >> 42) & 3
     layout = (saved >> 44) & 3
     home = (saved >> 46) & 1
     selected = (saved >> 47) & 1
+    return previous_right
 end fn
 
-fn exec_anomalous_oculus_desk_record(before: i64)
-    if before == exec_anomalous_oculus_desk_snapshot() then return end if
+fn exec_anomalous_oculus_desk_record(before: i64, previous_right: i64)
+    if before == exec_anomalous_oculus_desk_snapshot() then
+        if previous_right == right_bounds then return end if
+    end if
+    history_right = previous_right
     past = before
     future = 0
 end fn
@@ -119,32 +126,53 @@ fn exec_anomalous_oculus_desk_free() -> i64
     return home
 end fn
 
-fn exec_anomalous_oculus_desk_card_position(index: i64) -> i64
-    let mut pos = left_pos
-    if index == 1 then pos = right_pos end if
-    if pressed != first_card + index then return pos end if
-    if px == anchor_x then
-        if py == anchor_y then return pos end if
+fn exec_anomalous_oculus_desk_card_bounds(index: i64) -> i64
+    if index == 0 then return left_bounds end if
+    return right_bounds
+end fn
+
+fn exec_anomalous_oculus_desk_card_capture() -> i64
+    if wiring != 0 then return -1 end if
+    if exec_anomalous_oculus_desk_free() == 0 then return -1 end if
+    if pressed == first_card then return 0 end if
+    if pressed == second_card then return 1 end if
+    if pressed == first_grip then return 0 end if
+    if pressed == first_grip + 1 then return 1 end if
+    return -1
+end fn
+
+fn exec_anomalous_oculus_desk_card_preview(index: i64) -> i64
+    let box = exec_anomalous_oculus_desk_card_bounds(index)
+    if exec_anomalous_oculus_desk_card_capture() != index then return box end if
+    if pressed == first_grip + index then
+        return exec_anomalous_oculus_card_resize(box, px - anchor_x, py - anchor_y)
     end if
-    let mut x = pos % 1024 + px - anchor_x
-    let mut y = pos / 1024 + py - anchor_y
-    if snapping != 0 then
-        let mut peer = right_pos
-        if index == 1 then peer = left_pos end if
-        let delta = x - peer % 1024
-        if delta > 418 then
-            if delta < 442 then x = peer % 1024 + 430 end if
-        else if delta < -418 then
-            if delta > -442 then x = peer % 1024 - 430 end if
-        end if
-        let vertical = y - peer / 1024
-        if vertical * vertical <= 144 then y = peer / 1024 end if
-    end if
-    if x < 8 then x = 8 end if
-    if x > 586 then x = 586 end if
-    if y < 56 then y = 56 end if
-    if y > 314 then y = 314 end if
-    return y * 1024 + x
+    return exec_anomalous_oculus_card_move(box, exec_anomalous_oculus_desk_card_bounds(1 - index), px - anchor_x, py - anchor_y, snapping)
+end fn
+
+fn exec_anomalous_oculus_desk_card_commit(index: i64, box: i64)
+    let before = exec_anomalous_oculus_desk_snapshot()
+    let previous_right = right_bounds
+    if index == 0 then left_bounds = box
+    else right_bounds = box end if
+    exec_anomalous_oculus_desk_record(before, previous_right)
+    # A click may change focus without consuming an edit or losing redo.
+    selected = index
+end fn
+
+fn exec_anomalous_oculus_desk_card_key(code: i64) -> i64
+    let mut dx: i64 = 0
+    let mut dy: i64 = 0
+    if code == 75 then dx = -10
+    else if code == 77 then dx = 10
+    else if code == 72 then dy = -10
+    else if code == 80 then dy = 10
+    else return 0 end if
+    if wiring != 0 then return 1 end if
+    if holding != 0 then return 1 end if
+    if exec_anomalous_oculus_desk_free() == 0 then return 1 end if
+    exec_anomalous_oculus_desk_card_commit(selected, exec_anomalous_oculus_card_resize(exec_anomalous_oculus_desk_card_bounds(selected), dx, dy))
+    return 1
 end fn
 
 fn exec_anomalous_oculus_desk_switch()
@@ -156,27 +184,12 @@ fn exec_anomalous_oculus_desk_switch()
     future = other_future
     other_past = prev
     other_future = next
-    let old_home = home
-    let old_layout = layout
-    let old_selected = selected
-    let a = left_kind
-    let b = right_kind
-    let l = left_pos
-    let r = right_pos
-    left_pos = other_left_pos
-    right_pos = other_right_pos
-    other_left_pos = l
-    other_right_pos = r
-    home = other_home
-    layout = other_layout
-    selected = other_selected
-    left_kind = other_left
-    right_kind = other_right
-    other_home = old_home
-    other_layout = old_layout
-    other_selected = old_selected
-    other_left = a
-    other_right = b
+    let previous_right = history_right
+    history_right = other_history_right
+    other_history_right = previous_right
+    let current = exec_anomalous_oculus_desk_snapshot()
+    other_right_bounds = exec_anomalous_oculus_desk_restore(other_snapshot, other_right_bounds)
+    other_snapshot = current
 end fn
 
 fn exec_anomalous_oculus_settings_page(page: i64) -> i64
@@ -362,12 +375,12 @@ fn exec_anomalous_oculus_command_invoke(action: i64)
     let before = exec_anomalous_oculus_desk_snapshot()
     if action == history_undo then
         future = before
-        exec_anomalous_oculus_desk_restore(past)
+        history_right = exec_anomalous_oculus_desk_restore(past, history_right)
         past = 0
         return
     else if action == history_redo then
         past = before
-        exec_anomalous_oculus_desk_restore(future)
+        history_right = exec_anomalous_oculus_desk_restore(future, history_right)
         future = 0
         return
     else if action == snap_toggle then snapping = 1 - snapping
@@ -402,7 +415,7 @@ fn exec_anomalous_oculus_command_invoke(action: i64)
         else if action == second_card then selected = 1
         else
             exec_anomalous_oculus_desk_place(action - first_atom)
-            exec_anomalous_oculus_desk_record(before)
+            exec_anomalous_oculus_desk_record(before, right_bounds)
         end if
     else if action <= action_next_shape then
         if action != action_next_shape then home = 0 end if
@@ -413,7 +426,7 @@ fn exec_anomalous_oculus_command_invoke(action: i64)
         else selected = 1 - selected end if
         if action != action_next_shape then
             wiring = 0
-            exec_anomalous_oculus_desk_record(before)
+            exec_anomalous_oculus_desk_record(before, right_bounds)
         end if
     else
         exec_anomalous_oculus_inlay_open(action)
@@ -597,6 +610,9 @@ fn exec_anomalous_oculus_input_keyboard(raw: i64)
             if action != action_quit then exec_anomalous_oculus_command_invoke(action) end if
         end if
         return
+    end if
+    if mods == 1 then
+        if exec_anomalous_oculus_desk_card_key(code) == 1 then return end if
     end if
     if raw == 199 then exec_anomalous_oculus_command_invoke(action_home)
     else if code == 15 then exec_anomalous_oculus_desk_switch()
@@ -805,6 +821,31 @@ fn exec_anomalous_oculus_wiring_route(index: i64, kind: i64)
         exec_anomalous_oculus_command_title(workspace_tab + desk))
 end fn
 
+fn exec_anomalous_oculus_desk_card_free_paint(index: i64)
+    let box = exec_anomalous_oculus_desk_card_preview(index)
+    let x = exec_anomalous_oculus_card_x(box)
+    let y = exec_anomalous_oculus_card_y(box)
+    let w = exec_anomalous_oculus_card_width(box)
+    let h = exec_anomalous_oculus_card_height(box)
+    exec_anomalous_oculus_desk_card_paint(index, x, y, w, h)
+    if surface != 0 then return end if
+    let right = x + w
+    let bottom = y + h
+    let grip = first_grip + index
+    exec_anomalous_oculus_input_hit_region(right - card_grip, bottom - card_grip, card_grip, card_grip, grip)
+    let mut ink = exec_anomalous_oculus_theme_dim()
+    if hovered == grip then ink = exec_anomalous_oculus_theme_accent() end if
+    if pressed == grip then
+        ink = exec_anomalous_oculus_theme_accent()
+        # Size readout stays opposite the grip, even at the minimum size.
+        exec_anomalous_oculus_text_number(right - 82, y + 19, 11, exec_anomalous_oculus_theme_ink(), w)
+        exec_anomalous_oculus_text_label(right - 53, y + 19, 11, exec_anomalous_oculus_theme_dim(), "x")
+        exec_anomalous_oculus_text_number(right - 40, y + 19, 11, exec_anomalous_oculus_theme_ink(), h)
+    end if
+    exec_anomalous_oculus_draw_stroke(right - 18, bottom - 7, right - 7, bottom - 18, ink)
+    exec_anomalous_oculus_draw_stroke(right - 12, bottom - 7, right - 7, bottom - 12, ink)
+end fn
+
 fn exec_anomalous_oculus_desk_paint()
     if wiring == 1 then
         exec_anomalous_oculus_text_tracked(140, 173, 24, exec_anomalous_oculus_theme_ink(), "WIRING", 150)
@@ -815,13 +856,10 @@ fn exec_anomalous_oculus_desk_paint()
         return
     end if
     if exec_anomalous_oculus_desk_free() == 1 then
-        let mut front = selected
-        if pressed == first_card then front = 0 end if
-        if pressed == second_card then front = 1 end if
-        let back = exec_anomalous_oculus_desk_card_position(1 - front)
-        let top = exec_anomalous_oculus_desk_card_position(front)
-        exec_anomalous_oculus_desk_card_paint(1 - front, back % 1024, back / 1024, 430, 398)
-        exec_anomalous_oculus_desk_card_paint(front, top % 1024, top / 1024, 430, 398)
+        let mut front = exec_anomalous_oculus_desk_card_capture()
+        if front < 0 then front = selected end if
+        exec_anomalous_oculus_desk_card_free_paint(1 - front)
+        exec_anomalous_oculus_desk_card_free_paint(front)
         return
     end if
     if layout == 3 then
@@ -1081,8 +1119,8 @@ fn exec_anomalous_oculus_tooltip_detail(x: i64, y: i64, action: i64)
         let mut a = left_kind
         let mut b = right_kind
         if action != workspace_tab + desk then
-            a = other_left
-            b = other_right
+            a = (other_snapshot >> 40) & 3
+            b = (other_snapshot >> 42) & 3
         end if
         exec_anomalous_oculus_text_label(x, y, 11, dim, exec_anomalous_oculus_command_title(first_atom + a))
         exec_anomalous_oculus_text_label(x + 82, y, 11, dim, "/")
@@ -1897,7 +1935,35 @@ fn exec_anomalous_oculus_inlay_paint()
         "Up / Down     Enter to select     Esc to close") end if
 end fn
 
+fn exec_anomalous_oculus_desk_card_cursor() -> i64
+    let mut target = hovered
+    if holding != 0 then target = pressed end if
+    if target < first_grip then return 0 end if
+    if target > first_grip + 1 then return 0 end if
+    exec_anomalous_oculus_draw_layer(px - 10, py - 10, 21, 21, 255)
+    # Draw an outlined diagonal double arrow centred on the captured point.
+    let mut pass: i64 = 0
+    while pass < 2 do
+        let mut ink = exec_anomalous_oculus_theme_field()
+        if pass == 1 then ink = exec_anomalous_oculus_theme_ink() end if
+        let size = 3 - 2 * pass
+        let edge = 9 - pass
+        exec_anomalous_oculus_draw_box(px - edge, py - edge, edge + 1, size, ink)
+        exec_anomalous_oculus_draw_box(px - edge, py - edge, size, edge + 1, ink)
+        exec_anomalous_oculus_draw_box(px, py + edge + 1 - size, edge + 1, size, ink)
+        exec_anomalous_oculus_draw_box(px + edge + 1 - size, py, size, edge + 1, ink)
+        let mut d = pass - 1
+        while d <= 1 - pass do
+            exec_anomalous_oculus_draw_stroke(px - 8 + d, py - 8, px + 8 + d, py + 8, ink)
+            d = d + 1
+        end while
+        pass = pass + 1
+    end while
+    return 1
+end fn
+
 fn exec_anomalous_oculus_surface_cursor()
+    if exec_anomalous_oculus_desk_card_cursor() == 1 then return end if
     exec_anomalous_oculus_draw_layer(px - 1, py - 1, 21, 25, 255)
     let mut fill = exec_anomalous_oculus_theme_field()
     let mut outline = exec_anomalous_oculus_theme_ink()
@@ -1976,24 +2042,18 @@ fn exec_anomalous_oculus_input_pointer_event(raw: i64)
         # Motion during capture keeps the original option alive. Recheck
         # the release position even if the mouse stops outside the tip.
         if exec_anomalous_oculus_tooltip_visible() == 1 then pointer_moved = 1 end if
-        # Position previews are tentative until the original button is
-        # released. Cancelling or changing desks leaves both records intact.
-        let before = exec_anomalous_oculus_desk_snapshot()
-        if exec_anomalous_oculus_desk_free() == 1 then
-            if wiring == 0 then
-                if target == first_card then left_pos = exec_anomalous_oculus_desk_card_position(0) end if
-                if target == second_card then right_pos = exec_anomalous_oculus_desk_card_position(1) end if
-                exec_anomalous_oculus_desk_record(before)
-            end if
+        # Commit the same rectangle we painted, even when the pointer
+        # reached a limit and is no longer inside the original grip.
+        let card = exec_anomalous_oculus_desk_card_capture()
+        if card >= 0 then
+            exec_anomalous_oculus_desk_card_commit(card, exec_anomalous_oculus_desk_card_preview(card))
+            pressed = 0
+            return
         end if
         pressed = 0
         if target != hovered then return end if
-        # Loose cards follow the pointer. Every stationary control needs
-        # the same painted region on both edges, even with a shared ID.
-        if pressed_origin != hovered_origin then
-            if target < first_card then return end if
-            if target > second_card then return end if
-        end if
+        # Remaining controls need the same painted region on both edges.
+        if pressed_origin != hovered_origin then return end if
         if surface == action_commands then
             if target < palette_all then
                 if pressed_origin / 4096 >= 175 then
@@ -2032,6 +2092,15 @@ fn exec_anomalous_oculus_input_wait() -> i64
 end fn
 
 fn main() -> i64
+    left_bounds = exec_anomalous_oculus_card_bounds(62, 195, 430, 398)
+    right_bounds = exec_anomalous_oculus_card_bounds(532, 195, 430, 398)
+    # Input starts with Pointer and Keyboard in the same free rectangles.
+    left_kind = 2
+    right_kind = 3
+    other_snapshot = exec_anomalous_oculus_desk_snapshot()
+    other_right_bounds = right_bounds
+    left_kind = 0
+    right_kind = 1
     preferred_timing = exec_anomalous_vesper_edid_timing(
         exec_anomalous_vessel_workspace_display_word(6),
         exec_anomalous_vessel_workspace_display_word(7),

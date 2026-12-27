@@ -214,10 +214,25 @@ def _host_sources(cwd, name):
             "surface/reactor_view",
         )
     ]
-    for unit in ("surface/monitor.ny", "host/wiring.ny", "surface/peak.ny"):
+    for unit in (
+        "surface/monitor.ny",
+        "host/wiring.ny",
+        "surface/peak.ny",
+        "surface/unibar_actions.ny",
+        "surface/unibar_glyphs.ny",
+        "surface/unibar.ny",
+    ):
         if (cwd / upstream / unit).is_file():
             sources.append(upstream / unit)
-    sources.extend([local / f"scene_{storage[1]}.ny", local / "core.ny", local / "instruments.ny"])
+    dock = "catalogue" if (cwd / upstream / "surface/unibar_actions.ny").is_file() else "legacy"
+    sources.extend(
+        [
+            local / f"scene_{storage[1]}.ny",
+            local / f"dock_{dock}.ny",
+            local / "core.ny",
+            local / "instruments.ny",
+        ]
+    )
     if name != "lambda-smoke":
         # Use the same presenter selection as the interactive Linux launcher.
         peak = subprocess.check_output(

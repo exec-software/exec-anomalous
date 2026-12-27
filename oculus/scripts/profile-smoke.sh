@@ -26,6 +26,11 @@ read_only() {
 
 directory='' run ephemeral
 (
+    directory="$work/resize profile"
+    run resize
+    read_only resized
+)
+(
     # Each step reopens the same private profile in a fresh VM.
     directory="$work/wiring profile"
     run connect

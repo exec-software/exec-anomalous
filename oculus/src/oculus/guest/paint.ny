@@ -121,9 +121,17 @@ pub fn exec_anomalous_oculus_instrument_session(x: i64, y: i64, w: i64, h: i64, 
         dy = ny
         i = i + 1
     end while
-    exec_anomalous_oculus_instrument_large_number(cx, cy - 9, r * 2 - 52, events)
+    # The caption is 85 px wide. Once the inner ring loses its padding,
+    # move it below the dial and centre the count in the remaining circle.
+    let mut number_y = cy - 9
+    let mut caption_y = cy + 26
+    if r < 76 then
+        number_y = cy
+        caption_y = cy + r + 16
+    end if
+    exec_anomalous_oculus_instrument_large_number(cx, number_y, r * 2 - 52, events)
     exec_anomalous_oculus_text_tracked(
-        cx - exec_anomalous_oculus_text_measure("INPUT EVENTS", 10, 88) / 2, cy + 26, 10,
+        cx - exec_anomalous_oculus_text_measure("INPUT EVENTS", 10, 88) / 2, caption_y, 10,
         exec_anomalous_oculus_theme_dim(), "INPUT EVENTS", 88)
 end fn
 
@@ -152,8 +160,13 @@ pub fn exec_anomalous_oculus_instrument_pointer(x: i64, y: i64, w: i64, h: i64, 
     exec_anomalous_oculus_canvas_glow(cx, cy, 25, 25, exec_anomalous_oculus_theme_accent(), 66)
     exec_anomalous_oculus_draw_rounded(cx - 5, cy - 5, 11, 11, 5, exec_anomalous_oculus_theme_field())
     exec_anomalous_oculus_draw_rounded(cx - 3, cy - 3, 7, 7, 3, exec_anomalous_oculus_theme_accent())
-    exec_anomalous_oculus_instrument_reading(l, y + h - 67, "X", px)
-    exec_anomalous_oculus_instrument_reading(l + wide / 2, y + h - 67, "Y", py)
+    # A four-digit X reading needs 55 px even when a short card has
+    # shrunk the map to 104 px. Keep the Y column on the centre line.
+    let middle = x + w / 2
+    let mut first = l
+    if first > middle - 68 then first = middle - 68 end if
+    exec_anomalous_oculus_instrument_reading(first, y + h - 67, "X", px)
+    exec_anomalous_oculus_instrument_reading(middle, y + h - 67, "Y", py)
 end fn
 
 fn exec_anomalous_oculus_instrument_modifier(x: i64, y: i64, name: text, pressed: i64)

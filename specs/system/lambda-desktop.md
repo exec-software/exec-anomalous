@@ -36,6 +36,23 @@ revision or the user switches back. Keep the active desk identity, session
 generation and document revision with the presented controls. Recheck the
 target and its availability at dispatch.
 
+## Free card geometry
+
+Each free card owns a position and size on its desk. Drag the body to
+move it or the lower-right grip to resize it. Capture the card, mode,
+original rectangle and pointer anchor together. Preview from that anchor
+and keep the top-left corner fixed during resize. Bound each dimension
+independently so that the controls stay usable and the card fits its field.
+Use the resulting rectangle for painting, picking and subsequent moves.
+Snap uses the current dimensions of both cards and acts only on moves.
+
+Release commits the final preview as one edit. A stationary gesture or
+one that returns to the same rectangle preserves history. Escape, loss
+of input or a desk switch cancels the preview. **Shift+Arrow** adjusts one
+dimension of the selected free card while the desktop owns focus.
+Stage, split and Wiring views keep their own geometry. **Home** reveals
+the editable desk while retaining the stage. See [ADR 0254](../../docs/adr/0254-resize-free-cards.md).
+
 ## From Antimatter to the desktop
 
 Antimatter's Lambda bar supplies the order and the interaction model. The

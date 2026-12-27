@@ -8,6 +8,7 @@ import lambda.lattice.document
 import lambda.lattice.operation
 import lambda.surface.layout
 import lambda.surface.desktop
+import oculus.lambda.dock_adapter
 import oculus.window.geometry
 import oculus.compositor.clipping
 import oculus.compositor.damage
@@ -151,7 +152,8 @@ pub fn core_pointer(desk: Desktop, names: vec<text>, frame: core_frame,
     let local_x = coordinate(x - frame.bounds.origin.x, frame.bounds.width)
     let local_y = coordinate(y - frame.bounds.origin.y, frame.bounds.height)
     if command == desk_press and card_count(desk.page) == cell_capacity then
-        let action = dock_hit(local_x, local_y)
+        let action = exec_anomalous_oculus_dock_hit(desk, names, frame.bounds.width as i32,
+            frame.bounds.height as i32, false, local_x, local_y)
         if known_instrument(action) then
             return (desk, names)
         end if
