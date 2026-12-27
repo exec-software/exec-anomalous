@@ -75,9 +75,14 @@ fn fits(page: Lattice, count: i32) -> bool
 end fn
 
 fn idle(page: Lattice, policy: Policy, reason: text) -> Desktop
-    let zero = Rect { x: 0, y: 0, width: 0, height: 0 }
-    return Desktop { page: page, policy: policy, selected: none_index, reason: reason,
-        drag: 0, held: snapshot_of(page), anchor_x: 0, anchor_y: 0, origin: zero, preview: zero }
+    # Lambda owns the defaults for transient state, including the identities
+    # held by Home. Never carry a gesture or a held stage across a replay.
+    let (fresh, _) = new_desktop()
+    fresh.page = page
+    fresh.policy = policy
+    fresh.reason = reason
+    fresh.held = snapshot_of(page)
+    return fresh
 end fn
 
 pub fn replay(h: History, d: Desktop, names: vec<text>, backwards: bool) -> (History, Desktop, vec<text>)

@@ -281,10 +281,11 @@ lambda-web-smoke:
 	./scripts/lambda-web.sh smoke
 
 DIMENSION_DIR ?= ../../exec-anomalous-dimension
-desk_sources := $(filter-out src/oculus/lambda/smoke.ny,$(lambda_sources)) \
+peak_adapter := $(shell ./scripts/peak-adapter.sh "$(LAMBDA_DIR)")
+desk_sources := $(filter-out src/oculus/lambda/smoke.ny,$(lambda_sources)) $(peak_adapter) \
     $(addprefix $(LAMBDA_DIR)/src/,host/metrics.ny surface/access.ny surface/wiring_view.ny) \
     $(DIMENSION_DIR)/code/anomalous.desk/open.ny \
-    $(addprefix src/oculus/lambda/,glyphs.ny unibar.ny history.ny stage.ny connected.ny inspection.ny canvas.ny commands.ny tooltip.ny preferences.ny uniscreen.ny)
+    $(addprefix src/oculus/lambda/,glyphs.ny unibar.ny history.ny stage.ny connected.ny inspection.ny canvas.ny desk_actions.ny commands.ny tooltip.ny preferences.ny uniscreen.ny)
 layout_sources := $(desk_sources) src/oculus/lambda/layout_record.ny
 profile_sources := $(layout_sources) $(DIMENSION_DIR)/code/anomalous.settings/open.ny src/oculus/lambda/profile.ny
 
