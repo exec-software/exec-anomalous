@@ -13,15 +13,15 @@
 //! immutable guest image. This asset retains its original font license.
 
 #[repr(C)]
-pub(super) struct face {
+pub(super) struct face<storage> {
     pub(super) advances: [u16; 95],
     pub(super) offsets: [u16; 96],
-    pub(super) edges: [[i16; 4]; 4000],
-    notice: [u8; 4062],
+    pub(super) edges: storage,
+    pub(super) notice: [u8; 4062],
 }
 
 #[rustfmt::skip]
-pub(super) static contours: face = face {
+pub(super) static contours: face<[[i16; 4]; 4000]> = face {
     advances: [
         260, 269, 408, 646, 572, 831, 732, 225, 300, 300, 551, 572,
         268, 322, 268, 372, 572, 572, 572, 572, 572, 572, 572, 572,

@@ -31,7 +31,7 @@ cmp build/uniscreen_outlines.rs vessels/anomalous-workspace-service/src/uniscree
 ```
 
 The table SHA-256 is
-`968338ab500a0c33f3f0e4c6ea18bbafd55cadb29ee69a62f6fe92ce43cdef33`.
+`60208cdb4534cf32290fd2aca42dbba0dc922da3b9aa803fe94c3200735feb33`.
 For U+0020 through U+007E the table stores 95 horizontal advances in
 thousandths of an em, 96 offsets including a final boundary and 4,000
 non-horizontal segments. The importer subdivides quadratic curves, rounds
@@ -40,6 +40,25 @@ bound. It preserves the left overhang on J and j. The
 [renderer](uniscreen_type.rs) rounds the 0.714 em cap height to an integer
 baseline and computes advances in 1/64 pixel. The subset has no kerning,
 hinting or shaping tables.
+
+## Guest representation
+
+The readable table above is the source of truth. To leave room for the
+desktop inside the existing boot limit, the Rust scan converter packs that
+table at compile time. This changes the private representation of its own
+immutable asset, keeping the Ny drawing interface and scan conversion math
+unchanged. No build dependency or runtime allocation is needed.
+
+Each glyph starts at y = -1532. Of the 4,000 sorted edges, 3,437 fit one
+32-bit word. A top delta of 63 marks the remaining 563 edges, each stored
+as two absolute endpoints. The packed offsets count words. Compilation
+checks the coordinate ranges and total of 4,563 words. The guest decodes
+only the prefix needed for the current row, trading a few shifts per edge
+for 13,748 fewer bytes of edge data.
+
+Run `make uniscreen-render-smoke` to compare every decoded glyph with the
+source, including all advances and the full license notice. Run
+`make uniscreen-smoke` to check the guest scanout in QEMU.
 
 ## Font license
 

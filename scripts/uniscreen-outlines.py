@@ -118,15 +118,15 @@ def generate(font):
 //! immutable guest image. This asset retains its original font license.
 
 #[repr(C)]
-pub(super) struct face {{
+pub(super) struct face<storage> {{
     pub(super) advances: [u16; 95],
     pub(super) offsets: [u16; 96],
-    pub(super) edges: [[i16; 4]; {offsets[-1]}],
-    notice: [u8; {len(notice)}],
+    pub(super) edges: storage,
+    pub(super) notice: [u8; {len(notice)}],
 }}
 
 #[rustfmt::skip]
-pub(super) static contours: face = face {{
+pub(super) static contours: face<[[i16; 4]; {offsets[-1]}]> = face {{
     advances: [
 {rows(advances, 12)}    ],
     offsets: [
