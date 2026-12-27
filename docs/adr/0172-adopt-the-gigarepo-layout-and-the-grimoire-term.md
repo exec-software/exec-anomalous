@@ -47,6 +47,7 @@ the submodule path is the category folder plus the name:
 | --- | --- | --- |
 | *(none — main repo)* | Kernel, boot chain, core specs and records | `.` |
 | `vessels` | Services that run on the kernel and are part of the OS | `vessels/<name>` |
+| `familiar` | Device drivers, added by [ADR 0231](0231-separate-display-discovery-from-composition.md) | `familiar/<name>` |
 | `applications` | Support applications that ship with the OS (Antimatter, etc.) | `applications/<name>` |
 | `grimoire` | Foundational libraries (static and dynamic) | `grimoire/<name>` |
 
