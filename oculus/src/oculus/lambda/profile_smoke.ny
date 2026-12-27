@@ -40,6 +40,30 @@ fn drag_preview(p: Profile)
     saved(p, 1)
 end fn
 
+fn exec_anomalous_oculus_profile_resize(p: Profile, reopened: bool)
+    let s = p.screen
+    let book = current_book(s)
+    let initial = current_book(new_screen())
+    let at = desktop_rect(initial.desk, desktop_layout(initial.desk), 1)
+    if not reopened then
+        let x = at.x + at.width - 12
+        let y = at.y + at.height - 12
+        screen_pointer(s, desk_press, x, y)
+        screen_pointer(s, desk_move, x - 30, y - 20)
+        require_profile(book.desk.drag == drag_resize, "Missing resize capture")
+        saved(p, 1)
+        screen_pointer(s, desk_release, x - 40, y - 25)
+        saved(p, 2)
+        screen_key(s, 1004, true)
+        saved(p, 3)
+    end if
+    let card = desktop_rect(book.desk, desktop_layout(book.desk), 1)
+    require_profile(book.desk.drag == 0 and card.x == at.x and card.y == at.y
+        and card.width == at.width - 40 and card.height == at.height - 15,
+        "Saved dimensions differ from the committed resize")
+    saved(p, 3)
+end fn
+
 fn press_control(s: Uniscreen, id: text)
     for c in controls(s)
         if c.id == id and c.enabled then
@@ -211,6 +235,8 @@ fn main() -> i32
         screen_key(p.screen, 116, false)
         saved(p, 0)
     else if action == "drag" then drag_preview(p)
+    else if action == "resize" then exec_anomalous_oculus_profile_resize(p, false)
+    else if action == "resized" then exec_anomalous_oculus_profile_resize(p, true)
     else if action == "edit" then edit(p)
     else if action == "verify" then verify(p)
     else if action == "connect" then save_connection(p)

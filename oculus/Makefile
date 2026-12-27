@@ -249,12 +249,14 @@ NIL_SDK ?= ../.runtime/oculus-host
 # Match the storage declared by Lambda's Scene, independently of its presenter.
 scene_storage := $(shell sed -nE '/^pub struct Scene$$/,/^end struct$$/s/^[[:space:]]*kind:[[:space:]]*(vec|array)<i32>.*/\1/p' \
     "$(LAMBDA_DIR)/src/surface/scene.ny" 2>/dev/null)
+dock_adapter := $(if $(wildcard $(LAMBDA_DIR)/src/surface/unibar_actions.ny),catalogue,legacy)
 lambda_sources := $(addprefix $(LAMBDA_DIR)/src/,lattice/document.ny lattice/operation.ny \
     host/permission.ny host/surface.ny host/catalogue.ny \
     surface/layout.ny surface/scene.ny surface/chrome.ny surface/desktop.ny \
     surface/calendar.ny surface/instruments.ny surface/reactor.ny surface/launcher.ny surface/reactor_view.ny) \
     $(wildcard $(addprefix $(LAMBDA_DIR)/src/,surface/monitor.ny host/wiring.ny surface/peak.ny)) \
-    src/oculus/lambda/scene_$(scene_storage).ny \
+    $(wildcard $(addprefix $(LAMBDA_DIR)/src/,surface/unibar_actions.ny surface/unibar_glyphs.ny surface/unibar.ny)) \
+    src/oculus/lambda/scene_$(scene_storage).ny src/oculus/lambda/dock_$(dock_adapter).ny \
     src/oculus/lambda/core.ny src/oculus/lambda/instruments.ny src/oculus/lambda/smoke.ny
 
 .PHONY: lambda-smoke

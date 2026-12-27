@@ -7,6 +7,7 @@ import nil.std.collections
 import lambda.lattice.document
 import lambda.lattice.operation
 import lambda.surface.desktop
+import oculus.lambda.dock_adapter
 import lambda.surface.scene
 import lambda.surface.instruments
 import lambda.surface.reactor
@@ -82,7 +83,8 @@ pub fn describe_instruments(desk: Desktop, names: vec<text>, ui: Launcher, bound
         result.pointer_x = v.pointer_x
         result.pointer_y = v.pointer_y
         result.hover = core_card_at(frame, pointer.x, pointer.y) as i32
-        result.dock = dock_hit(v.pointer_x, v.pointer_y)
+        result.dock = exec_anomalous_oculus_dock_hit(desk, names, v.width, v.height, dark,
+            v.pointer_x, v.pointer_y)
         result.sample = card_count(desk.page) == 0 and sample_hit(v.pointer_x, v.pointer_y)
     end if
     let mut index: i32 = 0
@@ -163,7 +165,8 @@ pub fn instrument_input(desk: Desktop, names: vec<text>, frame: instrument_frame
         return launch_result(result, picked, table)
     end if
     if command == desk_press then
-        let action = dock_hit(local_x, local_y)
+        let action = exec_anomalous_oculus_dock_hit(desk, names, bounds.width as i32,
+            bounds.height as i32, frame.dark, local_x, local_y)
         if action == desk_reactor then return reactor_action(desk, names, frame, reactor_open, 0) end if
         if action == desk_theme or action == desk_quit then
             if action == desk_theme then result.dark = frame.dark == false end if
