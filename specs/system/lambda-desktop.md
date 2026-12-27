@@ -266,6 +266,20 @@ The guest command palette displays the current binding and accepts
 `key` followed by a space and one letter to look up available commands
 using that letter, including modified shortcuts.
 
+The [guest search](../../docs/adr/0239-scope-guest-command-search.md)
+accepts 24 letters and spaces. **All** searches available commands,
+**Settings** limits results to preference actions, and **Keys** searches
+editable bindings independently of command availability. A binding result
+selects its shortcut capture. It must never execute its target. A scope
+change retains the query and resets selection. Show at most eight complete
+rows per page. Match pointer and keyboard selection to the same ranked
+list and recheck the result before dispatch.
+
+Use **/** in Settings to find preferences and in Keyboard shortcuts to
+find a binding. Within the palette it cycles scopes. Escape or dismissal
+outside the palette restores the originating Settings page and selection.
+Shortcut capture takes priority over search.
+
 The guest exposes [elevated tooltips](../../docs/adr/0237-explore-the-painted-unibar.md)
 through hover, the fixed **/** key and **Explore UNIBAR** in the palette.
 Keyboard exploration starts on Activity and wraps through the enabled

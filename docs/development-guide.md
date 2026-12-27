@@ -630,6 +630,7 @@ make uniscreen-smoke # drive the guest through QMP and inspect the pixels
 make uniscreen-render-smoke # exercise the CPU rasterizer and outlines
 make uniscreen-drawer-smoke # check all 4,004 placements and shortcut overrides in the strict host VM
 make uniscreen-tooltip-smoke # check UNIBAR focus, hover and panel bounds in the strict host VM
+make uniscreen-palette-smoke # check search ranks, scopes and remapped bindings in the strict host VM
 make vesper-smoke # test the Ny classifier with the host SDK, no GPU required
 make vesper-probe # optional read-only Linux check on the AMD reference machine
 make vesper-edid-smoke # exercise the Ny decoder and synthetic connector files
@@ -667,6 +668,8 @@ the UNIBAR, **Ctrl+K** to search,
 canvas, **S** for Settings and **Q** from a desk to return
 to the bootstrap shell. Type `desktop` there to start a fresh session.
 Search for **Atoma** in the palette to open the native connection status.
+From Settings use **/** to search for preferences. In the palette, **/**
+cycles through All, Settings and Keys while keeping the query.
 See [guest controls](../oculus/README.md#boot-the-uniscreen-in-anomalous).
 
 `make uniscreen-smoke` uses a disposable disk snapshot, an isolated QMP
@@ -682,9 +685,11 @@ edge and the folded UNIBAR trigger, and remaps the drawer across shortcut
 banks. The tooltip tests follow the keyboard through the enabled controls
 and the pointer across neighbouring icons into a related action. They
 check cancellation, release outside the panel and idle input accounting.
-The optional `make uniscreen-drawer-smoke` and `make uniscreen-tooltip-smoke`
-use the same host SDK as the Vesper tests below. They need no display or
-guest image. Set
+The palette tests cover multiword lookup, paging by pointer and keyboard,
+focus restoration and remapping an action without invoking it. The optional
+`make uniscreen-drawer-smoke`, `make uniscreen-tooltip-smoke` and
+`make uniscreen-palette-smoke` use the same host SDK as the Vesper tests
+below. They need no display or guest image. Set
 `ANOMALOUS_UNISCREEN_CAPTURE` to an existing directory to keep PPM captures.
 Use `ANOMALOUS_QEMU_ACCEL=tcg` for the software path or `kvm` to require KVM.
 The smoke exercises desk history, drag cancellation, snap, shortcut conflicts,

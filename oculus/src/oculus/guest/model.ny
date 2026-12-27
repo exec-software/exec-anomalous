@@ -163,8 +163,10 @@ pub fn exec_anomalous_oculus_shortcut_reset()
     shortcut_bank_second = 0
 end fn
 
-# Twelve 5-bit characters keep the substring filter inside one scalar.
+# Two twelve-letter banks keep the query in positive 60-bit words.
+# Store the first token in the low bits so appending never shifts it.
 let* query: i64 = 0
+let* query_tail: i64 = 0
 let* length: i64 = 0
 
 fn exec_anomalous_oculus_palette_token(key: i64) -> i64
@@ -180,20 +182,35 @@ end fn
 
 pub fn exec_anomalous_oculus_palette_query_clear()
     query = 0
+    query_tail = 0
     length = 0
+end fn
+
+fn exec_anomalous_oculus_palette_query_token(index: i64) -> i64
+    if index < 0 then return 0 end if
+    if index >= length then return 0 end if
+    if index < 12 then return (query >> (index * 5)) & 31 end if
+    return (query_tail >> ((index - 12) * 5)) & 31
 end fn
 
 pub fn exec_anomalous_oculus_palette_query_edit(key: i64)
     if key == 8 then
         if length == 0 then return end if
-        query = query >> 5
         length = length - 1
+        let one: i64 = 1
+        if length < 12 then query = query & ((one << (length * 5)) - 1)
+        else query_tail = query_tail & ((one << ((length - 12) * 5)) - 1) end if
         return
     end if
     let code = exec_anomalous_oculus_palette_token(key)
     if code == 0 then return end if
-    if length >= 12 then return end if
-    query = (query << 5) + code
+    if length >= 24 then return end if
+    if code == 27 then
+        if length == 0 then return end if
+        if exec_anomalous_oculus_palette_query_token(length - 1) == 27 then return end if
+    end if
+    if length < 12 then query = query + (code << (length * 5))
+    else query_tail = query_tail + (code << ((length - 12) * 5)) end if
     length = length + 1
 end fn
 
@@ -202,14 +219,15 @@ pub fn exec_anomalous_oculus_palette_query_size() -> i64
 end fn
 
 pub fn exec_anomalous_oculus_palette_query_char(index: i64) -> i64
-    let code = (query >> (5 * (length - index - 1))) & 31
+    let code = exec_anomalous_oculus_palette_query_token(index)
+    if code == 0 then return 0 end if
     if code == 27 then return 32 end if
     return code + 64
 end fn
 
-fn exec_anomalous_oculus_palette_key_filter() -> i64
+fn exec_anomalous_oculus_palette_key_filter(size: i64) -> i64
     # "key d" searches the active letter, including modified bindings.
-    if length != 5 then return 0 end if
+    if size != 5 then return 0 end if
     if exec_anomalous_oculus_palette_query_char(0) != 75 then return 0 end if
     if exec_anomalous_oculus_palette_query_char(1) != 69 then return 0 end if
     if exec_anomalous_oculus_palette_query_char(2) != 89 then return 0 end if
@@ -217,41 +235,123 @@ fn exec_anomalous_oculus_palette_key_filter() -> i64
     return exec_anomalous_oculus_palette_query_char(4) + 32
 end fn
 
-pub fn exec_anomalous_oculus_command_matches(action: i64) -> i64
-    if length == 0 then return 1 end if
-    let letter = exec_anomalous_oculus_palette_key_filter()
-    if letter != 0 then
-        if exec_anomalous_oculus_shortcut_resolve(letter, exec_anomalous_oculus_shortcut_modifiers(action)) == action then return 1 end if
-        return 0
+pub fn exec_anomalous_oculus_palette_settings_action(action: i64) -> i64
+    if action >= action_category_appearance then
+        if action <= action_theme then return 1 end if
     end if
-    let name = exec_anomalous_oculus_command_title(action)
-    let mask = (1 << (5 * length)) - 1
-    let mut word: i64 = 0
-    let mut i: i64 = 0
-    while i < 96 do
-        let key = exec_anomalous_oculus_text_octet(name, i)
-        if key == 0 then return 0 end if
-        word = ((word & (mask >> 5)) << 5) + exec_anomalous_oculus_palette_token(key)
-        if word == query then return 1 end if
-        i = i + 1
+    if action >= action_canvas then
+        if action <= action_source_field then return 1 end if
+    end if
+    if action == canvas_motion then return 1 end if
+    if action == drawer_settings then return 1 end if
+    if action == reset_bindings then return 1 end if
+    return 0
+end fn
+
+fn exec_anomalous_oculus_palette_keywords(action: i64) -> text
+    if action == atoma_status then return "agent connection" end if
+    if action == action_category_display then return "screen resolution refresh output monitor adapter edid" end if
+    if action == action_category_shortcuts then return "hotkeys bindings remap keys" end if
+    if action == action_category_appearance then return "personalization colors" end if
+    if action == action_theme then return "dark light colors appearance" end if
+    if action == action_canvas then return "wallpaper background appearance" end if
+    if action == action_source_plain then return "solid canvas" end if
+    if action == action_source_field then return "shader animated canvas background" end if
+    if action == canvas_motion then return "animation particles drift ripple effects" end if
+    if action == drawer_settings then return "edge position anchor slide panel" end if
+    if action == reset_bindings then return "restore default bindings" end if
+    if action == action_settings then return "preferences configure" end if
+    if action == action_activity then return "status input events" end if
+    if action == action_reactor then return "open applications modules atoms" end if
+    if action == action_shapes then return "data cards" end if
+    if action == action_across then return "horizontal side by side" end if
+    if action == action_down then return "vertical stack" end if
+    if action == action_stage then return "maximize focus" end if
+    if action == action_collapse then return "collapse split" end if
+    if action == snap_toggle then return "align edges" end if
+    if action == history_undo then return "history" end if
+    if action == history_redo then return "history" end if
+    if action == drawer_toggle then return "open side panel" end if
+    if action == desk_list then return "switch tabs" end if
+    if action == wiring_layer then return "connections input routes" end if
+    if action == explore_unibar then return "tooltips toolbar" end if
+    return ""
+end fn
+
+# Compare a slice of the folded query directly with immutable catalogue
+# text. The field ends at its NUL, including for a partial match.
+fn exec_anomalous_oculus_palette_contains(field: text, start: i64, stop: i64) -> i64
+    let mut pos: i64 = 0
+    while pos < 96 do
+        let mut i = start
+        while i < stop do
+            let byte = exec_anomalous_oculus_text_octet(field, pos + i - start)
+            if byte == 0 then return 0 end if
+            if exec_anomalous_oculus_palette_token(byte) != exec_anomalous_oculus_palette_query_token(i) then break end if
+            i = i + 1
+        end while
+        if i == stop then return 1 end if
+        pos = pos + 1
     end while
     return 0
 end fn
 
+# Stable ranks follow Dimension. Zero excludes a row.
+pub fn exec_anomalous_oculus_command_rank(action: i64) -> i64
+    let mut size = length
+    if exec_anomalous_oculus_palette_query_token(size - 1) == 27 then size = size - 1 end if
+    if size == 0 then return 3 end if
+    let letter = exec_anomalous_oculus_palette_key_filter(size)
+    if letter != 0 then
+        if exec_anomalous_oculus_shortcut_resolve(letter, exec_anomalous_oculus_shortcut_modifiers(action)) == action then return 3 end if
+        return 0
+    end if
+    let name = exec_anomalous_oculus_command_title(action)
+    let mut i: i64 = 0
+    while i < size do
+        if exec_anomalous_oculus_palette_token(exec_anomalous_oculus_text_octet(name, i)) != exec_anomalous_oculus_palette_query_token(i) then break end if
+        i = i + 1
+    end while
+    if i == size then
+        if exec_anomalous_oculus_text_octet(name, size) == 0 then return 1 end if
+        return 2
+    end if
+    let mut start: i64 = 0
+    while start < size do
+        let mut stop = start
+        while stop < size do
+            if exec_anomalous_oculus_palette_query_token(stop) == 27 then break end if
+            stop = stop + 1
+        end while
+        if exec_anomalous_oculus_palette_contains(name, start, stop) == 0 then
+            if exec_anomalous_oculus_palette_contains(exec_anomalous_oculus_command_category(action), start, stop) == 0 then
+                if exec_anomalous_oculus_palette_contains(exec_anomalous_oculus_palette_keywords(action), start, stop) == 0 then return 0 end if
+            end if
+        end if
+        start = stop + 1
+    end while
+    return 3
+end fn
+
+pub fn exec_anomalous_oculus_command_matches(action: i64) -> i64
+    if exec_anomalous_oculus_command_rank(action) == 0 then return 0 end if
+    return 1
+end fn
+
 pub fn exec_anomalous_oculus_command_category(action: i64) -> text
+    if exec_anomalous_oculus_palette_settings_action(action) == 1 then return "SETTINGS" end if
+    if action == action_settings then return "SYSTEM" end if
+    if action == action_commands then return "SYSTEM" end if
     if action == atoma_status then return "SYSTEM" end if
-    if action == drawer_settings then return "SETTINGS" end if
     if action <= action_collapse then return "ARRANGEMENT" end if
     if action == history_undo then return "ARRANGEMENT" end if
     if action == history_redo then return "ARRANGEMENT" end if
     if action == snap_toggle then return "ARRANGEMENT" end if
-    if action == canvas_motion then return "SETTINGS" end if
     if action == action_next_shape then return "CARDS" end if
     if action == action_activity then return "SYSTEM" end if
     if action == action_reactor then return "ATOMS" end if
     if action == action_shapes then return "CARDS" end if
     if action == action_quit then return "SYSTEM" end if
-    if action < action_quit then return "SETTINGS" end if
     if action >= first_atom then
         if action <= last_atom then return "ATOMS" end if
     end if
@@ -260,6 +360,7 @@ end fn
 
 pub fn exec_anomalous_oculus_command_detail(action: i64) -> text
     if action == atoma_status then return "Check the default agent's connection." end if
+    if action == action_commands then return "Search the commands on this desk." end if
     if action == explore_unibar then return "Left or Right to browse, Tab for the related action." end if
     if action == action_across then return "Divide the selected region left and right." end if
     if action == action_down then return "Divide the selected region top and bottom." end if

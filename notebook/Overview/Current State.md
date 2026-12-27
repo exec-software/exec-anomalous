@@ -35,6 +35,10 @@ to move between any edge and the UNIBAR. Hover or press **/** to
 [explore the UNIBAR](../../docs/adr/0237-explore-the-painted-unibar.md).
 Activity shows the event count. Settings shows the current theme and
 background. Use **Tab → Enter** there to open Canvas directly.
+The [guest command palette](../../docs/adr/0239-scope-guest-command-search.md)
+now has All, Settings and Keys scopes. Try **S → /** and search for
+`screen resolution`. From Keyboard shortcuts use **/** and look up
+`key d` to edit the drawer shortcut without opening the drawer.
 Threshold's framebuffer remains active. The two-workspace demo below
 documents the earlier guest implementation, still available separately. The current
 [native file model](../../docs/adr/0184-one-root-and-tagged-files.md)

@@ -323,14 +323,16 @@ uniscreen-render-smoke:
 uniscreen-smoke: uniscreen-image uniscreen-render-smoke
 	python3 -B scripts/uniscreen-smoke.py build/uniscreen-dev.img
 
-.PHONY: uniscreen-drawer-smoke uniscreen-tooltip-smoke
-uniscreen-drawer-smoke uniscreen-tooltip-smoke:
+.PHONY: uniscreen-drawer-smoke uniscreen-tooltip-smoke uniscreen-palette-smoke
+uniscreen-drawer-smoke uniscreen-tooltip-smoke uniscreen-palette-smoke:
 	@set -eu; sdk="$${NIL_SDK:-$(CURDIR)/.runtime/oculus-host}"; o=oculus/src/oculus; \
 		part=$(@:uniscreen-%-smoke=%); \
+		if [ "$$part" = palette ]; then set -- "$$o/guest/palette_smoke_text.ny"; \
+		else set -- "$$o/guest/$$part.ny" "$$o/guest/draw.ny"; fi; \
 		tmp=$$(mktemp -d); trap 'rm -f "$$tmp/test.nil"; rmdir "$$tmp"' EXIT; \
 		"$$sdk/nilcompiler" --quiet --no-bundle --no-stdlib --output "$$tmp/test.nil" \
-			"$$o/guest/$${part}_smoke.ny" "$$o/guest/$$part.ny" "$$o/guest/model.ny" \
-			"$$o/lambda/desk_actions.ny" "$$o/guest/draw.ny"; \
+			"$$o/guest/$${part}_smoke.ny" "$$@" "$$o/guest/model.ny" \
+			"$$o/lambda/desk_actions.ny" vessels/atoma/code/vessels/atoma.ny; \
 		"$$sdk/nilinterpreter" --no-ai --strict-bounds --memory-mode=safe "$$tmp/test.nil"
 
 vesper-smoke vesper-probe:

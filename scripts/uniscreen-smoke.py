@@ -471,6 +471,127 @@ def exec_anomalous_uniscreen_check_motion(vm):
     vm.wait('"resources_restored":true')
 
 
+def exec_anomalous_uniscreen_check_palette(vm):
+    vm.frame()
+    settings = (649, 169, 0xC44E3A)
+    keys = (730, 169, 0xBE4C39)
+    all_actions = (599, 169, 0xC44E3A)
+    single = (318, 256, 0x494643)
+    empty = (257, 183, 0x292725)
+    focus = (213, 304, 0xC44E3A)
+
+    def type_words(words):
+        for letter in words:
+            vm.key("spc" if letter == " " else letter)
+
+    for key in ("s", "down", "down"):
+        vm.key(key)
+    vm.screen("find-preferences", focus, (600, 113, 0x908C87))
+    vm.key("ctrl", "k", frames=2)
+    vm.screen("find-global-from-settings", all_actions, palette_selection)
+    vm.key("esc")
+    vm.screen("find-global-back", focus)
+    vm.key("slash")
+    vm.screen("find-settings", settings, palette_selection)
+    vm.key("shift", "tab", frames=2)
+    vm.screen("find-wrap", settings, (318, 303, 0x494643))
+    vm.key("tab")
+    vm.screen("find-wrap-back", settings, palette_selection, (318, 585, 0x494643))
+    vm.key("right")
+    vm.screen("find-last-page", settings, (318, 303, 0x494643))
+    vm.key("left")
+    # The 25th letter must be ignored. Cross both query banks on delete.
+    type_words("screen resolution outputq")
+    vm.screen("find-limit", settings, palette_selection, single)
+    for _ in range(13):
+        vm.key("backspace")
+    vm.screen("find-shortened", settings, palette_selection, single)
+    vm.key("esc")
+    vm.screen("find-restore", focus)
+    vm.key("slash")
+    type_words("resolution screen")
+    vm.key("ret")
+    vm.screen("find-display", (224, 185, 0xB94B38), (213, 548, 0xBC4C38))
+    vm.key("slash")
+    type_words("geometry")
+    vm.key("ret")
+    vm.screen("find-excluded", settings, empty)
+    vm.key("slash")
+    vm.key("slash")
+    vm.screen("find-preserved", all_actions, palette_selection, single)
+    vm.key("esc")
+    vm.screen("find-display-back", (224, 185, 0xB94B38))
+    vm.key("slash")
+    type_words("remap keys")
+    vm.key("ret")
+    vm.screen("find-shortcuts", (213, 178, 0xB64A37), (600, 113, 0x908C87))
+    vm.key("slash")
+    type_words("key d")
+    vm.screen("find-key-d", keys, palette_selection, single)
+    vm.key("ret")
+    vm.key("slash")  # The capture owns input, including the find shortcut.
+    vm.screen("find-listening", (213, 580, 0xB74A37), (600, 113, 0x2A2725))
+    vm.key("j")
+    vm.screen("find-bound", (213, 580, 0xB74A37), (600, 113, 0x908C87))
+    vm.key("slash")
+    type_words("key d")
+    vm.screen("find-retired", keys, empty)
+    vm.key("backspace")
+    vm.key("j")
+    vm.screen("find-key-j", keys, palette_selection, single)
+    vm.key("esc")
+    vm.screen("find-binding-back", (213, 580, 0xB74A37))
+    # A disabled command is editable from Keys, never runnable from All.
+    vm.key("slash")
+    type_words("undo")
+    vm.screen("find-undo-binding", keys, palette_selection)
+    vm.key("slash")
+    vm.screen("find-disabled-undo", all_actions, empty)
+    vm.key("esc")
+    vm.key("esc")
+    vm.key("j", frames=5)
+    vm.screen("find-open-remapped", (748, 512, 0xC04D39))
+
+
+def exec_anomalous_uniscreen_check_palette_pointer(vm):
+    x, y = 512, 384
+
+    def click(tx, ty):
+        nonlocal x, y
+        while (x, y) != (tx, ty):
+            dx = max(-120, min(120, tx - x))
+            dy = max(-120, min(120, ty - y))
+            vm.motion(dx, dy)
+            x, y = x + dx, y + dy
+        vm.button(True)
+        vm.button(False)
+
+    vm.frame()
+    vm.key("s")
+    click(648, 93)
+    vm.screen("find-click", (649, 169, 0xC44E3A), palette_selection)
+    click(749, 570)
+    vm.screen("find-click-next", (318, 303, 0x494643))
+    click(661, 288)
+    vm.screen("find-click-previous", palette_selection, (318, 585, 0x494643))
+    click(599, 146)
+    for key in "drawer":
+        vm.key(key)
+    vm.screen("find-drawer-both", (599, 169, 0xC44E3A), (318, 303, 0x494643))
+    click(656, 146)
+    vm.screen("find-drawer-one", (649, 169, 0xC44E3A), (318, 256, 0x494643))
+    click(506, 193)
+    vm.screen("find-click-drawer", (408, 378, 0xC44E3A))
+    for _ in range(4):
+        vm.key("down")
+    vm.key("slash")
+    for key in "atoma":
+        vm.key(key)
+    vm.screen("find-no-agent", (257, 183, 0x292725))
+    click(824, 346)  # The empty panel closes to the original focus.
+    vm.screen("find-return-slide", (520, 388, 0x96928C))
+
+
 def exec_anomalous_uniscreen_check_explore(vm):
     vm.frame()
     activity = (900, 33, 0x923F30)
@@ -685,6 +806,10 @@ def exec_anomalous_uniscreen_panel(width, height):
 
 
 if __name__ == "__main__":
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_palette(machine)
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_palette_pointer(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_explore(machine)
     with boot(Path(sys.argv[1])) as machine:
