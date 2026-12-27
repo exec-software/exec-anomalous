@@ -240,6 +240,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0232 — Return the Android initial thread identity](0232-return-the-android-initial-thread-identity.md) — Return matching process and thread IDs, then observe the first anonymous mapping request.
 - [0233 — Map the Android linker's thread storage](0233-map-the-android-linker-thread-storage.md) — Return three anonymous pages and observe Bionic install the pointers before `set_tid_address`.
 - [0234 — Register the Android linker's exit word](0234-register-the-android-linker-exit-word.md) — Bind the original four-byte word to the caller, return the same thread ID twice and hold the access check for `/dev/urandom`.
+- [0235 — Check the Android linker's device path](0235-check-the-android-linker-device-path.md) — Read the complete device name from the suspended caller and hold the first nonblocking entropy request.
 
 ### Decision numbers in earlier branches
 

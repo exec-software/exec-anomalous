@@ -752,6 +752,15 @@ impl runtime {
         let Ok(read) = caller_read::decode(self.sequence, value) else {
             return (4, 0, 0);
         };
+        #[cfg(feature = "android_linker_test")]
+        if android_profile
+            && self.sequence == 7
+            && !self
+                .android
+                .accepts_read(read, self.boundaries[6].arguments[1])
+        {
+            return (native_status::invalid as u64, 0, 0);
+        }
         if !self.authenticated_request(read.sequence)
             || read.length > copy_journal_capacity - self.copy.length
             || (self.copy.length != 0
@@ -2095,7 +2104,7 @@ fn initialize(
         ptr::addr_of_mut!((*pointer).heap).write(anonymous_observation::default());
         ptr::addr_of_mut!((*pointer).fs).write(fs_observation::default());
         #[cfg(feature = "android_linker_test")]
-        ptr::addr_of_mut!((*pointer).android).write(android::observation::default());
+        ptr::addr_of_mut!((*pointer).android).write(android::observation::new(plan));
         ptr::addr_of_mut!((*pointer).tid).write(tid_observation::default());
         ptr::addr_of_mut!((*pointer).head).write(head_observation::default());
         ptr::addr_of_mut!((*pointer).relro).write(relro::observations::new(
@@ -2943,7 +2952,11 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         }
         #[cfg(feature = "android_linker_test")]
         18 if android_profile && state.selected == 2 && state.started[2] => {
-            reply = android::read_stack(state, value);
+            reply = if state.sequence == 1 {
+                android::read_stack(state, value)
+            } else {
+                android::read_access(state, value)
+            };
             frame
         }
         18 if state.selected == 2 && state.started[2] => {
@@ -3378,7 +3391,7 @@ pub(super) fn run() -> ! {
             .write(decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    let stop = if android_profile { 5 } else { last_scenario };
+    let stop = if android_profile { 6 } else { last_scenario };
     for scenario in first_scenario..=stop {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();

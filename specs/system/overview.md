@@ -536,6 +536,10 @@ The [next two launches](../../docs/adr/0234-register-the-android-linker-exit-wor
 register the four-byte word in the original interpreter image. The fifth
 stops at the second `gettid`. The sixth returns the same thread ID and
 holds `faccessat` for `/dev/urandom`. The registration ends with its caller.
+The [seventh launch](../../docs/adr/0235-check-the-android-linker-device-path.md)
+reads the complete pathname from the suspended caller. The observer
+returns success for this fixed access check and holds the first
+`getrandom` request. It opens no device and supplies no random bytes.
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
 runtime behavior and display protocols need separate tests for each platform.

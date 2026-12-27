@@ -215,7 +215,7 @@ impl event {
             && record.at_commit == record.retired
             && match state.scenario {
                 4 => self.reused_token == 0,
-                5 => self.reused_token == 5 && state.boundaries[5].result_bits == result,
+                5 | 6 => self.reused_token == 5 && state.boundaries[5].result_bits == result,
                 _ => false,
             }
     }

@@ -1,8 +1,8 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker thread registration (2026-12-27)
+## Android 16 linker access check (2026-12-27)
 
-The pinned x86-64 `linker64` runs six times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs seven times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -10,11 +10,16 @@ The fifth launch registers the aligned four-byte word at `0x6019d098`
 in the original writable interpreter region. The call returns the same
 thread ID as the earlier `gettid`. The observer holds a second `gettid`.
 The sixth launch returns 1 from that call as well and holds
-`faccessat(AT_FDCWD, "/dev/urandom", R_OK)`. This establishes the request
-only. The guest has neither opened the device nor provided random bytes.
+`faccessat(AT_FDCWD, "/dev/urandom", R_OK)`.
 
-In both launches the caller retains its thread pointer and both links
-to the separate 12 KiB allocation. The registered word remains 1 until
+The seventh launch reads all 13 bytes of the pathname, including its
+terminating zero, from the original read-only interpreter image. The
+observer returns 0 for the exact fixture. The linker requests 40 bytes
+with `getrandom` and `GRND_NONBLOCK`. That call stays pending. The
+guest has neither opened a device nor provided random bytes.
+
+In the last three launches the caller retains its thread pointer and
+both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
 guest restores the original page tree and allocator counts. Shared
 thread exit and futex wakeups remain untested.
@@ -30,8 +35,9 @@ loading, APKs and framework services remain open.
 [ADR 0232](../../docs/adr/0232-return-the-android-initial-thread-identity.md) ·
 [ADR 0233](../../docs/adr/0233-map-the-android-linker-thread-storage.md) ·
 [ADR 0234](../../docs/adr/0234-register-the-android-linker-exit-word.md) ·
+[ADR 0235](../../docs/adr/0235-check-the-android-linker-device-path.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Registration.md)
+[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Access.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

@@ -6,7 +6,7 @@ mod android;
 mod file_reply;
 
 pub(super) const android_feature: &str = "android_linker_test";
-pub(super) const android_transcript_limit: usize = 64 * 1024;
+pub(super) const android_transcript_limit: usize = 96 * 1024;
 
 pub(super) const feature: &str = "linux_loader_entry_test";
 pub(super) const echo_feature: &str = "linux_loader_echo_test";
@@ -186,7 +186,7 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
     }
     match profile {
         program_profile::android => println!(
-            "Verified Android 16 linker64 at 96/320 MiB. Bionic mapped 12 KiB of temporary TLS, registered its TID address, received a matching gettid reply and stopped at faccessat."
+            "Verified Android 16 linker64 at 96/320 MiB. Bionic registered its TID address, received a successful /dev/urandom access reply and stopped at getrandom."
         ),
         program_profile::true_program => println!(
             "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
@@ -757,9 +757,6 @@ fn verify_terminal_copy(
     Ok(length)
 }
 
-// The copied journal is evidence from successful suspended reads, not an
-// authority source. Independently derive all bytes from the retained source and
-// its unique read-only mapping; the fixture declares exactly this absent name.
 fn verify_copy(
     record: &structured_record,
     boundary: &structured_record,
@@ -780,12 +777,24 @@ fn verify_copy(
         _ => return Err("unexpected copied pathname sequence".into()),
     };
     let address = required_number(boundary, events[9], argument)?;
-    let end = address
-        .checked_add(expected.len() as u64)
-        .ok_or("copied pathname guest extent overflow")?;
     require_number(record, event, "copy_sequence", sequence)?;
     require_number(record, event, "copy_address", address)?;
     require_number(record, event, "copy_bytes", expected.len() as u64)?;
+    let hex = retained_path_hex(plan, source, address, expected)?;
+    require_string(record, event, "copy_hex", &hex)
+}
+
+// Derive each static pathname independently of the read journal. Both
+// profiles require the full name and NUL in one initialized R/NX span.
+fn retained_path_hex(
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    address: u64,
+    expected: &[u8],
+) -> Result<String, String> {
+    let end = address
+        .checked_add(expected.len() as u64)
+        .ok_or("copied pathname guest extent overflow")?;
     let mut covering_region = None;
     for region in plan[16..43].chunks_exact(3) {
         let region_end = region[1]
@@ -833,13 +842,9 @@ fn verify_copy(
         .get(offset..source_end)
         .ok_or("copied pathname source extent escaped held bytes")?;
     if bytes != expected {
-        return Err("copied pathname differs from the exact declared absent namespace name".into());
+        return Err("copied pathname differs from the exact pinned name".into());
     }
-    let hex = bytes
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    require_string(record, event, "copy_hex", &hex)
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 #[cfg(test)]

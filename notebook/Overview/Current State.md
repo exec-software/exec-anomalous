@@ -8,20 +8,21 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Android checkpoint — Bionic checks access to `/dev/urandom`
+## Current Android checkpoint — Bionic requests 40 random bytes
 
-`./djinn run -- android-linker-smoke` runs six launches. The last two
-register the thread ID word in the interpreter's original writable
-region. The sixth returns 1 from the second `gettid` and reaches
-`faccessat(AT_FDCWD, "/dev/urandom", R_OK)`. The supervisor retires the
-registration with the word still equal to 1. Only the stock emulator
-has printed the dynamic program's 21 bytes and exited successfully.
+`./djinn run -- android-linker-smoke` runs seven launches. The sixth
+holds `faccessat(AT_FDCWD, "/dev/urandom", R_OK)`. In the seventh,
+the observer reads the complete name from the interpreter and returns
+0 for that fixture. Bionic then calls
+`getrandom(0x7fff0000e8c0, 40, GRND_NONBLOCK)`. The call stays pending.
+No device opens and no output bytes are supplied.
 
-Next, read the complete pathname through the suspended caller interface.
-Keep the path decision in the observer and distinguish read-access
-evidence from a source of random bytes. The stock trace continues with
-a 40-byte nonblocking `getrandom` request. Confirm the guest's own next
-request before choosing an entropy policy.
+Next, decide what can supply the 40 bytes and how the observer should
+report an unavailable source. Require a checked copy into the suspended
+caller's stack and keep entropy out of the transcript. The deterministic
+startup bytes in the test plan are unsuitable for this purpose.
+Only the stock emulator has printed the dynamic program's 21 bytes and
+exited successfully.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
@@ -32,9 +33,9 @@ iOS and Windows follow in order. Start macOS with Darwin and Windows
 with Wine. Follow the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit)
 and keep the Apple feasibility review and Linux multi-read case open.
 
-[ADR 0234](../../docs/adr/0234-register-the-android-linker-exit-word.md) ·
+[ADR 0235](../../docs/adr/0235-check-the-android-linker-device-path.md) ·
 [Run the checks](../../tools/android-ndk/README.md) ·
-[Linker measurements](../Development/2026-12-27%20Android%20Linker%20Registration.md)
+[Linker measurements](../Development/2026-12-27%20Android%20Linker%20Access.md)
 
 ## Current Linux ELF checkpoint — cat copies standard input and exits
 

@@ -122,10 +122,10 @@ it. Searches and changes to the view preserve the file's identity and history.
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
 - The [Android NDK test](tools/android-ndk/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0234-register-the-android-linker-exit-word.md)
-  installs a thread pointer, maps 12 KiB of private storage and registers
-  the initial thread's ID word. The linker reaches a read-access check for
-  `/dev/urandom`. The dynamic program has yet to reach its entry point.
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0235-check-the-android-linker-device-path.md)
+  sets up the initial thread and verifies the pathname in Bionic's
+  `/dev/urandom` access check. The linker stops at a 40-byte `getrandom`
+  request. The dynamic program has yet to reach its entry point.
   Anomalous cannot launch APKs.
 
 In Anomalous terminology, a **vessel** is a supervised user-space service,

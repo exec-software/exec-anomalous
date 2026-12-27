@@ -102,7 +102,7 @@ The disk image alone lacks the program and interpreter. Keep the local
 `build/android-linker/` directory for the verification commands. They
 reconstruct the launch from retained files without access to the SDK.
 
-Each boot runs six launches of the same interpreter.
+Each boot runs seven launches of the same interpreter.
 
 | Launch | Successful returns | Unanswered request |
 | --- | --- | --- |
@@ -112,22 +112,32 @@ Each boot runs six launches of the same interpreter.
 | Fourth | Same first three returns, then `mmap` returns `0x100000000` | `set_tid_address(0x6019d098)` |
 | Fifth | Same first four returns, then `set_tid_address` returns 1 | Second `gettid` |
 | Sixth | Same first five returns, then the second `gettid` returns 1 | `faccessat(AT_FDCWD, "/dev/urandom", R_OK)` |
+| Seventh | Same first six returns, then the access check returns 0 | `getrandom(buf, 40, GRND_NONBLOCK)` |
 
 All three tasks retire in each launch. From the fourth launch onward,
 both pointers in `kernel.android_linker_test.mapping_reply` must equal
-4294967296. The last two launches each produce a
+4294967296. The last three launches each produce a
 `kernel.android_linker_test.tid_reply`. Check that the word in the
 interpreter region stays 1 before registration, at commit and at
 retirement. The observer exercises two rejected stages and two rejected
-completions for each registration. The sixth launch also rejects reuse
-of the registration token for the second `gettid`.
+completions for each registration. The sixth and seventh launches also
+reject reuse of the registration token for the second `gettid`.
 
-The final `held` record preserves the pending frame. The last `passed`
-record reports seven raw calls, six returns and 32 native operations.
-Regenerate older logs before verification. The verifier needs all six
-launches and their matching retained files. Its input limit is 64 KiB
+Look for one `kernel.android_linker_test.access_reply` in the seventh
+launch. Its `path_hex` field must equal `2f6465762f7572616e646f6d00`.
+The first two reads leave the observer's destination unchanged. The
+third delivers all 13 bytes, including the NUL. Replay checks the
+pathname against the initialized read-only bytes of the retained image.
+
+The final `held` record preserves the pending `getrandom` frame. The
+last `passed` record reports eight raw calls, seven returns and 38 native
+operations. The access result is a fixture. The guest opens no device
+and supplies no random bytes.
+
+Regenerate older logs before verification. The verifier needs all seven
+launches and their matching retained files. Its input limit is 96 KiB
 per boot and 4 KiB per record.
 
 The dynamic program's `hello.c` output remains a result from the stock
-emulator. See [ADR 0234](../../docs/adr/0234-register-the-android-linker-exit-word.md)
-and the [guest measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Registration.md).
+emulator. See [ADR 0235](../../docs/adr/0235-check-the-android-linker-device-path.md)
+and the [guest measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Access.md).
