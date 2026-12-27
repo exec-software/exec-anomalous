@@ -24,6 +24,9 @@ pub mod darwin_trap;
 /// separate because a thin image never passes through it.
 pub mod universal;
 
+/// Identity a reviewer needs, kept apart from the geometry a loader needs.
+pub mod identity;
+
 pub const mh_magic_64: u32 = 0xfeed_facf;
 pub const mh_cigam_64: u32 = 0xcffa_edfe;
 pub const fat_magic: u32 = 0xcafe_babe;
@@ -57,6 +60,7 @@ pub const lc_id_dylinker: u32 = 0x0f;
 pub const lc_uuid: u32 = 0x1b;
 pub const lc_function_starts: u32 = 0x26;
 pub const lc_data_in_code: u32 = 0x29;
+pub const lc_version_min_macosx: u32 = 0x24;
 pub const lc_source_version: u32 = 0x2a;
 pub const lc_build_version: u32 = 0x32;
 pub const lc_main: u32 = lc_req_dyld | 0x28;
@@ -121,9 +125,13 @@ pub enum error {
     entry_unmapped,
     /// A string field with no terminator inside its command.
     string_bounds,
+    /// More libraries named than review evidence admits.
+    dylib_count,
+    /// Two commands claiming the same piece of identity.
+    duplicate_identity,
 }
 
-fn u32_at(bytes: &[u8], offset: usize) -> Result<u32, error> {
+pub(crate) fn u32_at(bytes: &[u8], offset: usize) -> Result<u32, error> {
     let end = offset.checked_add(4).ok_or(error::truncated)?;
     let field = bytes.get(offset..end).ok_or(error::truncated)?;
     Ok(u32::from_le_bytes([field[0], field[1], field[2], field[3]]))

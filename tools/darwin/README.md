@@ -73,6 +73,32 @@ would then be ambiguous.
 A selected slice is still only bytes: it has to satisfy the same admission as
 any thin image.
 
+## What the image says about itself
+
+Alongside the geometry, the report states the image's own claims: the dynamic
+linker it asks for, the libraries it names in the order it names them, a shared
+library's install name, the platform with its minimum OS and SDK, and the build
+UUID.
+
+```json
+"identity": {"dylinker": "/usr/lib/dyld",
+             "dylibs": ["/usr/lib/libSystem.B.dylib"],
+             "build": {"platform": 1, "platform_name": "macos",
+                       "min_os": "13.0.0", "sdk": "14.1.0",
+                       "legacy_command": false},
+             "uuid": "000102030405060708090a0b0c0d0e0f"}
+```
+
+These are claims, not credentials. Nothing is resolved, searched for or opened,
+and a name never authenticates an image. An absent command reports `null`
+rather than a default, because "not stated" and "stated as zero" are different
+facts. The self-built fixture states none of this, which is itself checked: it
+needs no linker and no library.
+
+The older `LC_VERSION_MIN_MACOSX` is read as well as `LC_BUILD_VERSION`, since
+an Intel-era binary may carry only the former. Where both appear the modern one
+is taken and the legacy one is marked as superseded.
+
 ## Refusals
 
 Each refusal is named rather than generic, and the test provokes each

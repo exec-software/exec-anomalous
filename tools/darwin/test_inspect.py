@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -93,6 +94,64 @@ def compare_with_readobj(readobj, path, report):
                 theirs['initprot'] == ours['initprot'],
                 f'{ours["name"]}: we read {ours}, the independent reader read {theirs}')
     return len(report['segments'])
+
+
+def dynamic_image():
+    """An image shaped like a real dynamic program: a linker, a library, a
+    build version, a UUID, and an LC_MAIN entry only a linker could resolve.
+    Written here so the reporting path is exercised end to end without an
+    Apple binary."""
+    def seg(name, va, vs, fo, fs, mp, ip):
+        return struct.pack('<II16sQQQQIIII', 0x19, 72, name, va, vs, fo, fs, mp, ip, 0, 0)
+
+    def named(kind, size, offset, name):
+        head = struct.pack('<IIIIII', kind, size, offset, 0, 0, 0) if offset == 24 \
+            else struct.pack('<III', kind, size, offset)
+        body = name + b'\0'
+        return head + body + b'\0' * (size - len(head) - len(body))
+
+    commands = b''.join([
+        seg(b'__PAGEZERO', 0, 0x100000000, 0, 0, 0, 0),
+        seg(b'__TEXT', 0x100000000, 0x1000, 0, 4096, 5, 5),
+        struct.pack('<IIQQ', 0x80000028, 24, 336, 0),            # LC_MAIN
+        named(0xe, 32, 12, b'/usr/lib/dyld'),                     # LC_LOAD_DYLINKER
+        named(0xc, 56, 24, b'/usr/lib/libSystem.B.dylib'),        # LC_LOAD_DYLIB
+        struct.pack('<II', 0x1b, 24) + bytes(range(16)),          # LC_UUID
+        struct.pack('<IIIIII', 0x32, 24, 1, 0x000d0000, 0x000e0100, 0),
+    ])
+    header = struct.pack('<IiiIIIII', 0xfeedfacf, 0x01000007, 3, 2, 7,
+                         len(commands), 0x00200085, 0)
+    body = header + commands
+    require(len(body) == 336, 'the entry offset follows the load commands')
+    return body + b'\0' * (4096 - len(body))
+
+
+def check_identity(work, static_report):
+    """A name is a claim the image makes about itself, reported and never
+    resolved. Absent commands must report null, not a default."""
+    stated = static_report['identity']
+    require(all(stated[key] is None for key in ('dylinker', 'install_name', 'build', 'uuid'))
+            and stated['dylibs'] == [],
+            f'a static fixture states no identity: {stated}')
+
+    path = work / 'dynamic.macho'
+    path.write_bytes(dynamic_image())
+    report = inspect(path)
+    stated = report['identity']
+    require(stated['dylinker'] == '/usr/lib/dyld', f'dylinker: {stated}')
+    require(stated['dylibs'] == ['/usr/lib/libSystem.B.dylib'], f'dylibs: {stated}')
+    require(stated['uuid'] == '000102030405060708090a0b0c0d0e0f', f'uuid: {stated}')
+    build = stated['build']
+    require(build['platform'] == 1 and build['platform_name'] == 'macos' and
+            build['min_os'] == '13.0.0' and build['sdk'] == '14.1.0' and
+            build['legacy_command'] is False, f'build: {build}')
+    require(report['requires_dylinker'] is True and report['dylibs'] == 1,
+            'the geometry agrees with the stated identity')
+    # LC_MAIN names a file offset that only a dynamic linker can turn into an
+    # address, so the report says who resolves it rather than inventing one.
+    require(report['entry'] == {'kind': 'main', 'file_offset': 336, 'stack_size': 0,
+                                'resolved_by': 'dynamic linker'}, f'entry: {report["entry"]}')
+    return len(stated['dylibs'])
 
 
 def check_refusals(work, image):
@@ -205,6 +264,7 @@ def main():
         image = image_path.read_bytes()
         require(report['universal'] is None, 'a thin image has no container')
         architectures = check_universal(work, image, readobj)
+        check_identity(work, report)
         check_refusals(work, image)
 
         if readobj:

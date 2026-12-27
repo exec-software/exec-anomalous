@@ -5,7 +5,7 @@
 //! The fixture is written here rather than taken from a Mac, so the first
 //! Darwin checkpoint needs no Apple bytes at all. See ADR 0240 and ADR 0241.
 use anomalous_macho_adapter::{
-    cpu_type_x86_64, darwin_trap, entry_point, lc_segment_64, lc_unixthread, mh_execute,
+    cpu_type_x86_64, darwin_trap, entry_point, identity, lc_segment_64, lc_unixthread, mh_execute,
     mh_noundefs, segment, universal, vm_prot_execute, vm_prot_read, x86_thread_state64,
     x86_thread_state64_count, {self as macho},
 };
@@ -273,6 +273,60 @@ fn universal_json(archive: &universal::archive) -> String {
     )
 }
 
+/// A path or install name as the image states it. Reported, never resolved;
+/// a name is a claim the image makes about itself, not a credential.
+fn claimed_name(bytes: &[u8]) -> String {
+    super::linux_process::quoted(&String::from_utf8_lossy(bytes))
+}
+
+/// What the image says about itself, for review. Absent commands report null
+/// rather than a default, because "not stated" and "stated as zero" differ.
+fn identity_json(image: &macho::image<'_>) -> Result<String, String> {
+    let facts = identity::inspect(image).map_err(|e| format!("Darwin identity rejected: {e:?}"))?;
+    let dylibs = facts
+        .dylibs()
+        .iter()
+        .map(|name| claimed_name(name))
+        .collect::<Vec<_>>()
+        .join(",");
+    let build = match facts.build() {
+        Some(build) => format!(
+            r#"{{"platform":{},"platform_name":{},"min_os":"{}.{}.{}","sdk":"{}.{}.{}","legacy_command":{}}}"#,
+            build.platform,
+            match identity::platform_name(build.platform) {
+                Some(name) => super::linux_process::quoted(name),
+                None => "null".to_string(),
+            },
+            build.min_os.major(),
+            build.min_os.minor(),
+            build.min_os.patch(),
+            build.sdk.major(),
+            build.sdk.minor(),
+            build.sdk.patch(),
+            build.legacy,
+        ),
+        None => "null".to_string(),
+    };
+    let uuid = match facts.uuid() {
+        Some(bytes) => {
+            let mut text = String::from("\"");
+            for byte in bytes {
+                text.push_str(&format!("{byte:02x}"));
+            }
+            text.push('"');
+            text
+        }
+        None => "null".to_string(),
+    };
+    Ok(format!(
+        r#"{{"dylinker":{},"install_name":{},"dylibs":[{dylibs}],"build":{build},"uuid":{uuid}}}"#,
+        facts.dylinker().map_or("null".to_string(), claimed_name),
+        facts
+            .install_name()
+            .map_or("null".to_string(), claimed_name),
+    ))
+}
+
 pub(super) fn inspect_image(args: Vec<OsString>) -> Result<(), String> {
     let [program] = args.as_slice() else {
         return Err("darwin-image-inspect requires PROGRAM".into());
@@ -293,9 +347,12 @@ pub(super) fn inspect_image(args: Vec<OsString>) -> Result<(), String> {
         ("null".to_string(), file.as_slice())
     };
     let plan = macho::inspect(bytes).map_err(|e| format!("Darwin image rejected: {e:?}"))?;
+    let stated = identity_json(
+        &macho::image::parse(bytes).map_err(|e| format!("Darwin image rejected: {e:?}"))?,
+    )?;
     let span = plan.virtual_span();
     println!(
-        r#"{{"scope":"host-only-inert-darwin-image-plan","executed":false,"admitted":false,"universal":{container},"bytes":{},"sha256":{},"file_type":{},"cpu":"x86_64","position_independent":{},"requires_dylinker":{},"chained_fixups":{},"dylibs":{},"entry":{},"segments":{},"copied_bytes":{},"zeroed_bytes":{},"reserved_bytes":{},"span_low":"0x{:x}","span_high":"0x{:x}"}}"#,
+        r#"{{"scope":"host-only-inert-darwin-image-plan","executed":false,"admitted":false,"universal":{container},"bytes":{},"sha256":{},"file_type":{},"cpu":"x86_64","position_independent":{},"requires_dylinker":{},"chained_fixups":{},"dylibs":{},"identity":{stated},"entry":{},"segments":{},"copied_bytes":{},"zeroed_bytes":{},"reserved_bytes":{},"span_low":"0x{:x}","span_high":"0x{:x}"}}"#,
         bytes.len(),
         super::linux_process::quoted(&sha256(bytes)?),
         plan.file_type(),

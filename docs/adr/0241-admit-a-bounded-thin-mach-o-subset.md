@@ -138,6 +138,29 @@ boundary it declares, and that each architecture appears once, so selection is
 never ambiguous. An archive with no slice we admit is refused by name rather
 than silently yielding nothing.
 
+Report what the image says about itself, separately from its geometry. A
+`identity` module reads the dynamic linker path, the libraries named and their
+order, the install name of a shared library, the platform with its minimum OS
+and SDK, and the build UUID. It is kept apart from the geometry for the reason
+the ELF adapter keeps the Android profile apart from the shared layout: a
+loader needs the geometry, a reviewer needs this, and neither authenticates an
+image. A name is a claim the image makes about itself, never a credential, and
+nothing is resolved, searched for or opened.
+
+An absent command reports null rather than a default, because "not stated" and
+"stated as zero" are different facts about a binary. Two commands claiming one
+piece of identity are refused, since a reviewer cannot be shown two answers.
+The older `LC_VERSION_MIN_MACOSX` is read as well as `LC_BUILD_VERSION`,
+because an Intel-era binary may carry only the former; where both appear the
+modern one is taken and the legacy one marked as superseded.
+
+Platform numbering was confirmed against an independent implementation rather
+than from memory: each value was encoded into a build-version command and
+`llvm-readobj` was asked what it decoded, which also confirmed the field order
+of both version commands and the packing of an `X.Y.Z` version word. The test
+pins those names with that provenance recorded. An unrecognised platform number
+reports unknown rather than a guess, because the list grows.
+
 The adapter is reachable from a fresh clone: `darwin-image-inspect` runs inside
 `./djinn check` because it needs nothing a clone does not already have. The
 independent comparison is the part that can be skipped, and the first run of it

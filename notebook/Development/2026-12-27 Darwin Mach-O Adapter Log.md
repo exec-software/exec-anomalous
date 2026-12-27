@@ -124,6 +124,37 @@ Not done here: the dynamic linker path, the dylib install names,
 is what a reviewer will want from a real binary. That needs a lifetime on the
 plan and is a separate slice.
 
+## What the image says about itself
+
+A reviewer handed a real binary wants its identity, not only its shape. The
+`identity` module reads the dynamic linker path, the libraries named and their
+order, a shared library's install name, the platform with its minimum OS and
+SDK, and the build UUID. It is kept apart from the geometry the way the ELF
+adapter keeps the Android profile apart from the shared layout, which also
+avoided putting a lifetime on the plan.
+
+An absent command reports null rather than a default: "not stated" and "stated
+as zero" are different facts about a binary. The older
+`LC_VERSION_MIN_MACOSX` is read as well as `LC_BUILD_VERSION`, because an
+Intel-era binary may carry only the former; where both appear the modern one
+wins and the legacy one is marked superseded.
+
+End to end on a synthetic dynamic image, reported without any Apple input:
+
+```json
+"identity": {"dylinker": "/usr/lib/dyld",
+             "dylibs": ["/usr/lib/libSystem.B.dylib"],
+             "build": {"platform": 1, "platform_name": "macos",
+                       "min_os": "13.0.0", "sdk": "14.1.0",
+                       "legacy_command": false},
+             "uuid": "000102030405060708090a0b0c0d0e0f"},
+"entry": {"kind": "main", "file_offset": 336,
+          "resolved_by": "dynamic linker"}
+```
+
+`LC_MAIN` names a file offset no one but a dynamic linker can turn into an
+address, so the report says who resolves it instead of inventing one.
+
 ## Numbers checked against the published table
 
 The BSD numbers were first written from memory, which is not good enough for
@@ -136,6 +167,32 @@ One asymmetry worth carrying forward: the class prefix is **x86-64 only**. An
 arm64 Darwin caller passes the bare BSD number with no class in the top byte.
 Nothing in `darwin_trap` transfers to arm64 unchanged, and it now says so at
 the module and at `unix_selector`.
+
+The published trap table is also not dense. Index 30 sits unused between
+`host_self_trap` (29) and `mach_msg_trap` (31). `classify` accepts any non-zero
+number in the Mach class and leaves validity to the veil, which is the right
+split since the kernel holds no table of foreign calls, but it means a
+recognised class is not a recognised trap.
+
+### A better method than fetching headers
+
+The load-command values came back from the published header verbatim and all
+matched. The fetch truncated before the platform constants and the two version
+structs, so those were unverified, and shipping them on memory after saying
+memory is not good enough would have been incoherent.
+
+So they were checked locally against an independent implementation instead,
+which is stronger: all ten platform values were encoded into build-version
+commands and `llvm-readobj` was asked what it decoded. It returned `macos`,
+`ios`, `tvos`, `watchos`, `bridgeos`, `macCatalyst`, `iossimulator`,
+`tvossimulator`, `watchossimulator` and `driverkit` for 1 through 10. That one
+experiment also confirmed the field order of `build_version_command` and the
+`X.Y.Z` packing, since the reader recovered 13.0 and 14.1 from exactly the
+offsets written. A second fixture confirmed `version_min_command` the same way,
+reading back 10.15.6 and 10.15.
+
+Craft a fixture, ask an independent implementation what it sees. That is worth
+reusing wherever a foreign constant is load-bearing.
 
 ## Provenance
 
@@ -207,7 +264,8 @@ asserted against.
 | `cargo fmt --all --check` | pass |
 | `cargo clippy --package anomalous-macho-adapter --all-targets --features darwin_trap -- -D warnings` | pass |
 | `cargo clippy --package xtask --all-targets -- -D warnings` | pass |
-| `cargo test -p anomalous-macho-adapter --features darwin_trap` | pass, 48 tests |
+| `cargo test -p anomalous-macho-adapter --features darwin_trap` | pass, 58 tests |
+| `./djinn check` on the settled tree | **pass, exit 0**, 129,865 lines |
 | `./djinn run -- oculus-all-smoke` | pass, after linking `runtime/` |
 
 The first full `./djinn check` failed here, not in the guest: clippy's
