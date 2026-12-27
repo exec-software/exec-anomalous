@@ -14,6 +14,20 @@ end fn
 @interop("host")
 fn guest_byte(value: text, index: i64) -> i64
 end fn
+@interop("host")
+fn guest_layer(x: i64, y: i64, w: i64, h: i64, opacity: i64) -> i64
+end fn
+@interop("host")
+fn guest_round(x: i64, y: i64, w: i64, h: i64, radius: i64, colour: i64) -> i64
+end fn
+
+pub fn layer(x: i64, y: i64, w: i64, h: i64, opacity: i64)
+    let done = guest_layer(x, y, w, h, opacity)
+end fn
+
+pub fn rounded(x: i64, y: i64, w: i64, h: i64, radius: i64, colour: i64)
+    let done = guest_round(x, y, w, h, radius, colour)
+end fn
 
 let* light_mode: i64 = 0
 
@@ -42,17 +56,28 @@ end fn
 
 pub fn panel() -> i64
     if light_mode == 1 then return 0xf8f7f4 end if
-    return 0x181818
+    return 0x1d222b
 end fn
 
 pub fn field() -> i64
     if light_mode == 1 then return 0xe9e7e2 end if
-    return 0x101112
+    return 0x10141b
 end fn
 
 pub fn rule() -> i64
     if light_mode == 1 then return 0xc9c5be end if
-    return 0x474643
+    return 0x414b5b
+end fn
+
+# A shadow is a separate composited layer, so overlap between the desk
+# and inlay can never dim the text inside the foreground surface.
+pub fn elevation(x: i64, y: i64, w: i64, h: i64)
+    let mut amount: i64 = 46
+    if light_mode == 1 then amount = 14 end if
+    layer(x - 7, y, w + 14, h + 17, amount)
+    rounded(x - 7, y + 2, w + 14, h + 14, 23, 0x000000)
+    layer(x - 2, y, w + 4, h + 9, amount)
+    rounded(x - 2, y + 3, w + 4, h + 6, 18, 0x000000)
 end fn
 
 pub fn box(x: i64, y: i64, w: i64, h: i64, colour: i64)

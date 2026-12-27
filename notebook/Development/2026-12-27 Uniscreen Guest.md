@@ -1,5 +1,8 @@
 # Uniscreen on the workspace development ABI
 
+This entry records the first build. See [Vesper and Oculus](2026-12-27%20Vesper%20and%20Oculus.md)
+for the later display observation, layers, outline renderer and measurements.
+
 The [first guest profile](../../oculus/README.md#boot-the-uniscreen-in-anomalous)
 uses the existing workspace feature and a separately linked service.
 `make uniscreen-run` boots a private copy. The normal disk, earlier

@@ -9,7 +9,8 @@ can exercise the desktop model or open the full server-backed application.
 
 ## Boot the Uniscreen in Anomalous
 
-From the OS repository root run `make uniscreen-run`. The
+From the OS repository root run `git submodule update --init familiar/vesper`
+and then `make uniscreen-run`. The
 [pinned guest SDK](../docs/optional-runtime.md#uniscreen-guest) builds the
 Ny presenter and Matrix split calculation into a freestanding ring-3
 workspace service. QEMU boots `build/uniscreen-dev.img` through Threshold.
@@ -41,6 +42,17 @@ and press a letter. Its modifier stays fixed. A conflict leaves the old
 binding intact and capture open. Escape cancels capture. **Reset shortcuts**
 restores all nine defaults. Ctrl+Shift+P always opens the palette from a desk.
 All changes end with the session.
+
+Oculus composites the canvas, desk cards, shadows, inlays, UNIBAR, hints and
+pointer in order. Dragging a card makes the whole group translucent. An
+inlay dims the live desk behind it. Text comes from [outline geometry](../vessels/anomalous-workspace-service/src/uniscreen_outlines.md).
+The compositor rasterizes into bounded rows on the CPU.
+
+Open **Settings → Display** to see the PCI adapter, renderer and scanout.
+[Vesper](https://github.com/exec-software/exec-anomalous-familiar-vesper)
+is the AMD display familiar. Its discovery code runs inside the guest.
+QEMU normally exposes its own VGA adapter. Multiple candidates leave the
+association unresolved. In every case Threshold's framebuffer stays active.
 
 The guest uses a fixed 1024 × 768 RGB8 output, a US set-1 keyboard and a
 relative pointer. It redraws on input. GPU shaders, image and movie providers,

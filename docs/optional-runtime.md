@@ -14,6 +14,10 @@ Oculus provides an opt-in desktop guest. Archon remains experimental.
 
 ## Uniscreen guest
 
+Initialize the display familiar with `git submodule update --init familiar/vesper`.
+Only its portable Ny source enters the guest. Linux hardware checks use a
+separate host SDK and are optional.
+
 Use the same immutable `runtime/` generation as the freestanding Ny rite
 vessel. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
 pins the manifest SHA-256

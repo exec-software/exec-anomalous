@@ -253,6 +253,17 @@ capture. The service submits a complete frame before waiting for more input.
 Geometry, Session, Pointer and Keyboard are built in. The software canvas
 responds to input. Guest storage, media and shader providers, Wiring, full
 semantic inspection, the server-backed HTML control and authenticated agent
-dispatch remain open. Display reports the fixed guest mode. It cannot change
-the video mode or program AMD hardware. This profile adds no public
+dispatch remain open.
+
+Oculus builds an ordered scene from the canvas, card groups, inlay,
+UNIBAR, hints and pointer. Clip each group to its own bounds and apply
+opacity once to its composed contents. The CPU rasterizes geometry and
+outline text into RGB8 rows. Keep the desk visible under a modal inlay
+while suppressing input to the obscured cards.
+
+**Settings → Display** distinguishes the observed PCI adapter from the
+renderer and the active scanout path. [Vesper](../../docs/adr/0231-separate-display-discovery-from-composition.md)
+classifies a private, read-only observation. Ambiguous adapters stay
+unassigned. Retain Threshold's framebuffer in every case. The profile
+cannot change the video mode or program AMD hardware. It adds no public
 Dimension API or new package grants.

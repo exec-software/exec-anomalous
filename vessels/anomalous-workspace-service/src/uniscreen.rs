@@ -30,7 +30,9 @@ struct transport {
     keyboard: keyboard_state,
     pointer: pointer,
     pending: Option<rite_physical_input_v1>,
+    display_words: [u64; 6],
     commands: &'static mut [primitive; raster::capacity],
+    layers: raster::composition,
     count: usize,
 }
 
@@ -50,7 +52,14 @@ extern "C" fn __ny_host_fail(_message: *const u8) -> ! {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn anomalous_workspace_service_run() -> ! {
+extern "C" fn anomalous_workspace_service_run(
+    word0: u64,
+    word1: u64,
+    word2: u64,
+    word3: u64,
+    word4: u64,
+    word5: u64,
+) -> ! {
     let mut region = arena([0; 4096]);
     let list = &raw mut display_list;
     let mut session = transport {
@@ -58,9 +67,13 @@ extern "C" fn anomalous_workspace_service_run() -> ! {
         keyboard: keyboard_state::new(),
         pointer: pointer::new(),
         pending: None,
+        // The entry stub passes through six scalar registers unchanged.
+        // Their interpretation belongs to the Ny presenter.
+        display_words: [word0, word1, word2, word3, word4, word5],
         // SAFETY: The workspace enters exactly once in a fresh address space.
         // Only this session borrows the list until the task is withdrawn.
         commands: unsafe { &mut *list },
+        layers: raster::composition::new(),
         count: 0,
     };
     active.store(&raw mut session, Ordering::Release);
@@ -102,8 +115,34 @@ fn push(op: primitive) -> i64 {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn guest_display_word(index: i64) -> i64 {
+    with_transport(|session| {
+        session
+            .display_words
+            .get(index as usize)
+            .copied()
+            .unwrap_or(0) as i64
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn guest_layer(x: i64, y: i64, w: i64, h: i64, opacity: i64) -> i64 {
+    with_transport(|session| {
+        if !session.layers.begin(session.count, x, y, w, h, opacity) {
+            withdraw();
+        }
+        0
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn guest_rect(x: i64, y: i64, w: i64, h: i64, colour: i64) -> i64 {
     push(primitive::rectangle(x, y, w, h, colour))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn guest_round(x: i64, y: i64, w: i64, h: i64, radius: i64, colour: i64) -> i64 {
+    push(primitive::rounded(x, y, w, h, radius, colour))
 }
 
 #[unsafe(no_mangle)]
@@ -121,16 +160,18 @@ extern "C" fn guest_present() -> i64 {
     with_transport(|session| {
         let mut pixels = [0; row_byte_count];
         for row in 0..frame_height {
-            pixels.fill(0);
-            for op in &session.commands[..session.count] {
-                op.paint(i64::from(row), &mut pixels);
-            }
+            session.layers.paint(
+                i64::from(row),
+                &session.commands[..session.count],
+                &mut pixels,
+            );
             if session.bridge.row(row, &pixels).is_err() {
                 withdraw();
             }
         }
         // The last checked reply acknowledges the full frame and readback.
         session.count = 0;
+        session.layers = raster::composition::new();
         0
     })
 }

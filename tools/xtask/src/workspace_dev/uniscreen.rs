@@ -1,14 +1,17 @@
 //! Compile the freestanding Ny desktop against the same checked SDK as
-//! the rite vessel. Only the workspace service supplies its six host calls.
+//! the rite vessel. Only the workspace service supplies the private host calls.
 use super::*;
 
 const imports: &[&str] = &[
     "guest_byte",
+    "guest_display_word",
     "guest_glyph",
     "guest_input",
+    "guest_layer",
     "guest_line",
     "guest_present",
     "guest_rect",
+    "guest_round",
     "nyrt_abi_version",
     "nyrt_context_begin",
     "nyrt_context_end",
@@ -24,6 +27,12 @@ pub(super) fn compile(root: &Path, output: &Path) -> Result<[(&'static str, OsSt
     remove_optional_file(&nil)?;
     remove_optional_file(&object)?;
     let source = root.join("oculus/src/oculus");
+    let vesper = root.join("familiar/vesper/code/vesper.ny");
+    if !vesper.is_file() {
+        return Err(
+            "initialize the driver with git submodule update --init familiar/vesper".into(),
+        );
+    }
     ny_vessel_artifact::run_stage(
         root,
         &sdk.join("nilcompiler"),
@@ -36,6 +45,7 @@ pub(super) fn compile(root: &Path, output: &Path) -> Result<[(&'static str, OsSt
             source.join("guest/model.ny").into_os_string(),
             source.join("guest/paint.ny").into_os_string(),
             source.join("guest/draw.ny").into_os_string(),
+            vesper.into_os_string(),
             source.join("lambda/desk_actions.ny").into_os_string(),
             source.join("lattice/stage-edges.mat").into_os_string(),
         ],
