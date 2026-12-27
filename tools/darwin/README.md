@@ -51,6 +51,28 @@ export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/30.0.16248370"
 Without one the test prints an explicit skip and still runs every other check.
 A skip is not a pass of the comparison and is reported as a skip.
 
+## Universal archives
+
+A Darwin binary taken from install media is usually universal: one container
+holding a thin image per architecture. `darwin-image-inspect` reads the table
+of contents, selects the x86-64 slice and reports the whole container, so a
+reviewer sees what else was in the file and not only the part we read.
+
+```json
+"universal": {"wide": false, "selected": "x86_64",
+              "architectures": [{"cpu_type": "0x1000007", "offset": 4096, ...},
+                                {"cpu_type": "0x100000c", "offset": 8192, ...}]}
+```
+
+A thin image reports `"universal": null`. The archive header is always
+big-endian whatever the slices are, which is the one place in this code where
+byte order is not the host's. An archive carrying no slice we admit is refused
+by name, as is one with two entries for the same architecture, since selection
+would then be ambiguous.
+
+A selected slice is still only bytes: it has to satisfy the same admission as
+any thin image.
+
 ## Refusals
 
 Each refusal is named rather than generic, and the test provokes each

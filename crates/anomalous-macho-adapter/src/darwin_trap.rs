@@ -55,6 +55,12 @@ pub mod unix_number {
 /// Mach traps are spelled as negative numbers in userspace headers; the trap
 /// selector carries the magnitude in the Mach class. Use
 /// [`mach_selector`] rather than writing the encoding out by hand.
+///
+/// The published trap table is not dense: index 30 sits between
+/// `host_self_trap` and `mach_msg_trap` and is unused. `classify` accepts any
+/// non-zero number in the Mach class and leaves validity to the veil, which is
+/// the right split — the kernel does not hold a table of foreign calls — but it
+/// does mean a recognised class is not a recognised trap.
 pub mod mach_trap {
     pub const mach_reply_port: i32 = -26;
     pub const thread_self_trap: i32 = -27;

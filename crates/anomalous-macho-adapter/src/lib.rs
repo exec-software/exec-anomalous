@@ -20,6 +20,10 @@
 #[cfg(feature = "darwin_trap")]
 pub mod darwin_trap;
 
+/// Universal archives, which hold one thin image per architecture. Kept
+/// separate because a thin image never passes through it.
+pub mod universal;
+
 pub const mh_magic_64: u32 = 0xfeed_facf;
 pub const mh_cigam_64: u32 = 0xcffa_edfe;
 pub const fat_magic: u32 = 0xcafe_babe;

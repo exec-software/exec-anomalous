@@ -93,6 +93,37 @@ maximum, and exactly one entry inside an executable segment.
 resolve once it has chosen a load address, so the first guest checkpoint should
 use `LC_UNIXTHREAD`, which names an address directly.
 
+## Universal archives, so real inputs can be read at all
+
+Refusing a universal archive with no way to pick a slice refuses the real
+inputs: a Darwin binary from install media is usually one container holding a
+thin image per architecture. `universal` now reads the table of contents and
+borrows one architecture's bytes. A thin image never passes through it, and a
+selected slice still has to satisfy the same admission.
+
+The archive header is **always big-endian**, whatever the slices inside it are.
+This is the only place in the crate where byte order is not the host's, and
+getting it wrong yields implausible offsets rather than an obvious failure, so
+the suite asserts that a byte-swapped count and a byte-swapped offset are both
+refused. Written the wrong way round, a count of two reads as 33,554,432
+architectures.
+
+An archive proves, once parsed, that every slice is inside the file, that none
+overlaps another or the table describing it, that each sits on the boundary it
+declares, and that each architecture appears once. Ambiguous selection is not
+possible, and an absent architecture is named rather than silently yielding
+nothing.
+
+`llvm-readobj` corroborates the writer as well as the reader: given an archive
+built by the test, it locates the Mach-O at exactly the declared offset and
+reports the same header as the thin fixture — Magic64, X86-64, Executable,
+three load commands.
+
+Not done here: the dynamic linker path, the dylib install names,
+`LC_BUILD_VERSION` and `LC_UUID` are not yet reported as identity facts, which
+is what a reviewer will want from a real binary. That needs a lifetime on the
+plan and is a separate slice.
+
 ## Numbers checked against the published table
 
 The BSD numbers were first written from memory, which is not good enough for
@@ -176,11 +207,21 @@ asserted against.
 | `cargo fmt --all --check` | pass |
 | `cargo clippy --package anomalous-macho-adapter --all-targets --features darwin_trap -- -D warnings` | pass |
 | `cargo clippy --package xtask --all-targets -- -D warnings` | pass |
+| `cargo test -p anomalous-macho-adapter --features darwin_trap` | pass, 48 tests |
+| `./djinn run -- oculus-all-smoke` | pass, after linking `runtime/` |
 
 The first full `./djinn check` failed here, not in the guest: clippy's
 `manual_is_multiple_of` rejected two alignment tests written as `% n != 0`.
 A plain `cargo check` does not run clippy and said nothing. Both are now
-`is_multiple_of`, which reads better anyway.
+`is_multiple_of`, which reads better anyway. Clippy later caught two unused
+test constants in the universal module the same way.
+
+The second run failed only at `oculus-all-smoke`, for want of
+`runtime/nilcompiler`. `runtime/` is a locally provisioned SDK generation,
+gitignored, so a fresh worktree has none; the requirement is documented in the
+readme but satisfying it in a second worktree is not. Linking the main
+checkout's copy fixes it, and that step then passes. Nothing in it touches
+this work.
 
 Twenty-four adapter tests cover the image geometry and its refusals, ten the
 trap classes and reply encodings, and seven the fixture: byte stability, the

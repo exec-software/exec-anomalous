@@ -113,6 +113,66 @@ def check_refusals(work, image):
         require(name in message, f'expected {name} in: {message.strip()}')
 
 
+def universal(slices, wide=False):
+    """Build a universal archive. Its table of contents is always big-endian,
+    whatever the slices inside it are."""
+    magic = 0xcafebabf if wide else 0xcafebabe
+    stride = 32 if wide else 20
+    header = magic.to_bytes(4, 'big') + len(slices).to_bytes(4, 'big')
+    table, body, cursor = b'', b'', 4096
+    for cpu, payload in slices:
+        table += cpu.to_bytes(4, 'big') + (3).to_bytes(4, 'big')
+        if wide:
+            table += cursor.to_bytes(8, 'big') + len(payload).to_bytes(8, 'big')
+            table += (12).to_bytes(4, 'big') + (0).to_bytes(4, 'big')
+        else:
+            table += cursor.to_bytes(4, 'big') + len(payload).to_bytes(4, 'big')
+            table += (12).to_bytes(4, 'big')
+        body += b'\0' * (cursor - (len(header) + len(slices) * stride + len(body))) + payload
+        cursor += (len(payload) + 4095) // 4096 * 4096
+    return header + table + body
+
+
+def check_universal(work, image, readobj):
+    """A binary from install media is usually universal, so the inspector has
+    to see through the container rather than refuse it."""
+    x86_64, arm64 = 0x01000007, 0x0100000c
+    path = work / 'universal.macho'
+    path.write_bytes(universal([(x86_64, image), (arm64, b'\xa5' * 64)]))
+    report = inspect(path)
+    container = report['universal']
+    require(container is not None and container['wide'] is False and
+            container['selected'] == 'x86_64', f'universal container: {container}')
+    require([a['cpu_type'] for a in container['architectures']] ==
+            ['0x1000007', '0x100000c'], 'both architectures are reported')
+    # The selected slice is byte-for-byte the thin image we wrapped.
+    require(report['bytes'] == len(image), 'selected slice length')
+    require(report['entry']['kind'] == 'unixthread', 'the slice is the program')
+    if readobj:
+        # An independent reader must find the same Mach-O at the same offset.
+        text = subprocess.run([readobj, '--file-headers', str(path)],
+                              capture_output=True, text=True, check=True).stdout
+        require('Magic64' in text and 'X86-64' in text and 'Executable' in text,
+                f'independent reader did not find the slice:\n{text}')
+
+    wide_path = work / 'universal64.macho'
+    wide_path.write_bytes(universal([(x86_64, image)], wide=True))
+    require(inspect(wide_path)['universal']['wide'] is True, '64-bit offsets')
+
+    # An archive carrying no slice we admit is refused by name.
+    absent = work / 'universal-arm64-only.macho'
+    absent.write_bytes(universal([(arm64, image)]))
+    message = xtask('darwin-image-inspect', str(absent), reject=True)
+    require('architecture_absent' in message, f'expected an absent arch: {message.strip()}')
+
+    # Two entries for one architecture would make selection ambiguous.
+    duplicate = work / 'universal-duplicate.macho'
+    duplicate.write_bytes(universal([(x86_64, image), (x86_64, image)]))
+    message = xtask('darwin-image-inspect', str(duplicate), reject=True)
+    require('duplicate_architecture' in message, f'expected a duplicate: {message.strip()}')
+    return len(container['architectures'])
+
+
 def main():
     readobj = find_readobj()
     with tempfile.TemporaryDirectory(prefix='anomalous-darwin-') as directory:
@@ -142,7 +202,10 @@ def main():
         # The command refuses to overwrite an existing path.
         xtask('darwin-fixture-build', str(image_path), reject=True)
 
-        check_refusals(work, image_path.read_bytes())
+        image = image_path.read_bytes()
+        require(report['universal'] is None, 'a thin image has no container')
+        architectures = check_universal(work, image, readobj)
+        check_refusals(work, image)
 
         if readobj:
             count = compare_with_readobj(readobj, image_path, report)
@@ -150,6 +213,8 @@ def main():
         else:
             print('darwin-image-inspect: skipped the independent reader; '
                   'no llvm-readobj on PATH or in ANDROID_NDK_HOME')
+        print(f'darwin-image-inspect: read a universal archive of '
+              f'{architectures} architectures and selected x86_64')
     print('darwin-image-inspect: inert fixture and plan checks passed')
 
 

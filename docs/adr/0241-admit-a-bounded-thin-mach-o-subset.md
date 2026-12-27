@@ -89,9 +89,9 @@ such reader is present the comparison is reported as skipped, never as passed.
 
 - Widening the ELF adapter would put two unrelated geometries behind one set
   of invariants and weaken the qualified ANEL profile for no gain.
-- Accepting universal archives inside the adapter would make the admitted
-  architecture depend on a selection step that nothing has reviewed. The
-  caller selects the slice.
+- Accepting universal archives inside `inspect` would make the admitted
+  architecture depend on a selection step that nothing has reviewed. The caller
+  selects the slice, through the separate `universal` module described below.
 - Returning a single scalar reply and encoding failure as a negative value, as
   Linux does, would be a quiet mistranslation: a Darwin caller tests the carry
   flag immediately after `syscall`, so an errno delivered without it reads as a
@@ -118,6 +118,25 @@ arm64 is refused. Current macOS is arm64e with pointer authentication and this
 kernel has one architecture, so an x86-64 first checkpoint targets the slice
 Apple is retiring. That is a deliberate choice to prove the mechanism on the
 architecture Anomalous already runs, not a claim about where macOS is.
+
+The selector `inspect` presumes is now written. `universal` reads the table of
+contents of a universal archive and borrows the bytes of one architecture; a
+thin image never passes through it, and a selected slice still has to satisfy
+`inspect` on its own. A binary taken from install media is usually universal, so
+refusing one with no way to pick a slice would have refused the real inputs ADR
+0240 contemplates.
+
+The archive header is **always big-endian**, whatever the slices inside it are.
+That is the only place in the crate where byte order is not the host's, and
+reading it the wrong way yields implausible offsets rather than an obvious
+failure, so it is read explicitly and tested explicitly: the suite asserts that
+a byte-swapped count and a byte-swapped offset are both refused.
+
+Holding a parsed archive proves every slice lies inside the file, that no slice
+overlaps another or the table describing it, that each slice sits on the
+boundary it declares, and that each architecture appears once, so selection is
+never ambiguous. An archive with no slice we admit is refused by name rather
+than silently yielding nothing.
 
 The adapter is reachable from a fresh clone: `darwin-image-inspect` runs inside
 `./djinn check` because it needs nothing a clone does not already have. The

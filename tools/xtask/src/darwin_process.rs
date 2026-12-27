@@ -6,7 +6,7 @@
 //! Darwin checkpoint needs no Apple bytes at all. See ADR 0240 and ADR 0241.
 use anomalous_macho_adapter::{
     cpu_type_x86_64, darwin_trap, entry_point, lc_segment_64, lc_unixthread, mh_execute,
-    mh_noundefs, segment, vm_prot_execute, vm_prot_read, x86_thread_state64,
+    mh_noundefs, segment, universal, vm_prot_execute, vm_prot_read, x86_thread_state64,
     x86_thread_state64_count, {self as macho},
 };
 use std::{
@@ -253,18 +253,51 @@ fn entry_json(plan: &macho::load_plan) -> String {
     }
 }
 
+/// Describe the table of contents of a universal archive. The archive is not
+/// a program; it is a container holding one per architecture.
+fn universal_json(archive: &universal::archive) -> String {
+    let rows = archive
+        .architectures()
+        .iter()
+        .map(|entry| {
+            format!(
+                r#"{{"cpu_type":"0x{:x}","cpu_subtype":"0x{:x}","offset":{},"size":{},"align":{}}}"#,
+                entry.cpu_type, entry.cpu_subtype, entry.offset, entry.size, entry.align,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        r#"{{"wide":{},"selected":"x86_64","architectures":[{rows}]}}"#,
+        archive.wide()
+    )
+}
+
 pub(super) fn inspect_image(args: Vec<OsString>) -> Result<(), String> {
     let [program] = args.as_slice() else {
         return Err("darwin-image-inspect requires PROGRAM".into());
     };
     let path = Path::new(program);
-    let bytes = super::linux_process::read_bounded(path, inspection_bytes)?;
-    let plan = macho::inspect(&bytes).map_err(|e| format!("Darwin image rejected: {e:?}"))?;
+    let file = super::linux_process::read_bounded(path, inspection_bytes)?;
+    // A Darwin binary taken from install media is usually universal. Select the
+    // one architecture this adapter admits and report what else was there, so a
+    // reviewer sees the whole container and not only the part we read.
+    let (container, bytes) = if universal::is_universal(&file) {
+        let archive = universal::archive::parse(&file)
+            .map_err(|e| format!("Darwin universal archive rejected: {e:?}"))?;
+        let slice = archive
+            .select(&file, cpu_type_x86_64)
+            .map_err(|e| format!("Darwin universal archive rejected: {e:?}"))?;
+        (universal_json(&archive), slice)
+    } else {
+        ("null".to_string(), file.as_slice())
+    };
+    let plan = macho::inspect(bytes).map_err(|e| format!("Darwin image rejected: {e:?}"))?;
     let span = plan.virtual_span();
     println!(
-        r#"{{"scope":"host-only-inert-darwin-image-plan","executed":false,"admitted":false,"bytes":{},"sha256":{},"file_type":{},"cpu":"x86_64","position_independent":{},"requires_dylinker":{},"chained_fixups":{},"dylibs":{},"entry":{},"segments":{},"copied_bytes":{},"zeroed_bytes":{},"reserved_bytes":{},"span_low":"0x{:x}","span_high":"0x{:x}"}}"#,
+        r#"{{"scope":"host-only-inert-darwin-image-plan","executed":false,"admitted":false,"universal":{container},"bytes":{},"sha256":{},"file_type":{},"cpu":"x86_64","position_independent":{},"requires_dylinker":{},"chained_fixups":{},"dylibs":{},"entry":{},"segments":{},"copied_bytes":{},"zeroed_bytes":{},"reserved_bytes":{},"span_low":"0x{:x}","span_high":"0x{:x}"}}"#,
         bytes.len(),
-        super::linux_process::quoted(&sha256(&bytes)?),
+        super::linux_process::quoted(&sha256(bytes)?),
         plan.file_type(),
         plan.position_independent(),
         plan.requires_dylinker(),
