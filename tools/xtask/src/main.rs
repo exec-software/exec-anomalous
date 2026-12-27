@@ -3176,6 +3176,14 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             workspace_dev::run(workspace_guard)
         }
+        Some("uniscreen-image") => {
+            reject_extra_arguments(arguments)?;
+            workspace_dev::build_uniscreen().map(|_| ())
+        }
+        Some("uniscreen-run") => {
+            reject_extra_arguments(arguments)?;
+            workspace_dev::run_uniscreen(workspace_guard)
+        }
         Some("workspace-smoke") => {
             reject_extra_arguments(arguments)?;
             workspace_dev::smoke()
@@ -3500,6 +3508,21 @@ fn build_image_with_context(
     kernel_features: &[&str],
     semantic_presentation_host: Option<&semantic_presentation_host_run>,
 ) -> Result<built_image, String> {
+    build_image_for_service(
+        kernel_features,
+        semantic_presentation_host,
+        workspace_dev::service::workspace,
+    )
+}
+
+fn build_image_for_service(
+    kernel_features: &[&str],
+    semantic_presentation_host: Option<&semantic_presentation_host_run>,
+    service: workspace_dev::service,
+) -> Result<built_image, String> {
+    if service == workspace_dev::service::uniscreen && kernel_features != [workspace_dev::feature] {
+        return Err("Uniscreen requires the workspace development kernel alone".into());
+    }
     let expanded_features = build_feature_dependencies(kernel_features);
     let kernel_features = expanded_features.as_slice();
     let root = repository_root()?;
@@ -3543,7 +3566,7 @@ fn build_image_with_context(
         None
     };
     let workspace_payload = if workspace_dev::selected(kernel_features) {
-        Some(workspace_dev::package_image(&root, &build)?)
+        Some(workspace_dev::package_image(&root, &build, service)?)
     } else {
         None
     };
@@ -4024,7 +4047,7 @@ fn build_image_with_context(
     } else if owned_workspace::selected(kernel_features) {
         "owned-workspace-test.img"
     } else if workspace_dev::selected(kernel_features) {
-        "workspace-dev.img"
+        service.image_name()
     } else if desktop_dev::selected(kernel_features) {
         "desktop-dev.img"
     } else {
@@ -16545,6 +16568,8 @@ Usage:\n\
   cargo xtask owned-workspace-smoke verify its entry, input, pixels and cleanup\n\
   cargo xtask workspace-image build the persistent native window service image\n\
   cargo xtask workspace-run launch native windows, composition and configuration\n\
+  cargo xtask uniscreen-image build the opt-in Ny Uniscreen guest image\n\
+  cargo xtask uniscreen-run launch the Uniscreen in the workspace development guest\n\
   cargo xtask workspace-smoke verify native window interaction and fault withdrawal\n\
   cargo xtask workspace-editor-smoke verify physical editing, focus and exact frames\n\
   cargo xtask desktop-image build an inspected interactive development desktop image\n\

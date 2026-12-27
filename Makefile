@@ -308,6 +308,16 @@ desktop-virtualbox: desktop-image
 workspace-image:
 	cargo xtask workspace-image
 
+.PHONY: uniscreen-image uniscreen-run uniscreen-smoke
+uniscreen-image:
+	cargo xtask uniscreen-image
+
+uniscreen-run:
+	cargo xtask uniscreen-run
+
+uniscreen-smoke: uniscreen-image
+	python3 -B scripts/uniscreen-smoke.py build/uniscreen-dev.img
+
 owned-workspace-cpu-image:
 	cargo xtask owned-workspace-cpu-image
 
