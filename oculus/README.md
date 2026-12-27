@@ -9,7 +9,7 @@ can exercise the desktop model or open the full server-backed application.
 
 ## Boot the Uniscreen in Anomalous
 
-From the OS repository root run `git submodule update --init vesper/radeon vesper/edid`
+From the OS repository root run `git submodule update --init vesper/radeon vesper/edid vessels/atoma`
 and then `make uniscreen-run`. The
 [pinned guest SDK](../docs/optional-runtime.md#uniscreen-guest) builds the
 Ny presenter and Matrix split calculation into a freestanding ring-3
@@ -37,6 +37,7 @@ Desks, the command palette, Reactor and Settings are on the right.
 | Left / Right, Enter | Select a region, then stage its card. |
 | Split icons, Home or H, Collapse | Split across or down. Home sets a stage aside and restores it. Collapse clears it. |
 | Ctrl+K or Ctrl+Shift+P | Search commands, desks and instruments by up to 12 letters or spaces. Use Up, Down and Enter or click a result. |
+| Atoma, in the command palette | See the default agent and its connection status. The native guest opens this view offline. |
 | R | Open Reactor and place a built-in instrument in the selected region. Selecting its neighbor swaps them. |
 | A or I | Inspect the current shapes, event count, pointer and last make code. |
 | S | Open Appearance, Keyboard shortcuts, Display or Drawer settings. |

@@ -201,7 +201,7 @@ Resolve IDs within the current desk and session. Refresh the snapshot on
 each inspection. Access or feed freshness can change without a layout edit.
 Browsing shapes leaves the selection, stage and connections unchanged.
 
-The intended Agnes workflow is to place a report on the active canvas,
+The intended Atoma workflow is to place a report on the active canvas,
 connect permitted data and update the report in place. A person can then
 inspect its source and rearrange the same shape. A concurrent edit must
 produce a conflict or a fresh preview. Do not apply a stale request to
@@ -233,8 +233,9 @@ endpoint pair and requests a fresh decision to reconnect. Time and
 Workspace still expose no connectable ports.
 
 The web smoke matches a synthetic agent's inspected note to its
-visible editor and verifies its removal. Authenticated Agnes actions on
-the native desktop remain open. The [workspace launcher](desktop-launcher.md)
+visible editor and verifies its removal. The native command palette opens
+Atoma's connection status. Authenticated Atoma actions on the native desktop
+remain open. The [workspace launcher](desktop-launcher.md)
 describes the older bounded guest experiment. The fixed
 [Ny vessel](../../docs/adr/0183-qualify-ny-link-admission.md) exercises
 link admission within its own fixture.

@@ -194,6 +194,24 @@ def exec_anomalous_uniscreen_check_display(vm, scenario="display"):
 def exec_anomalous_uniscreen_check_layers(vm):
     vm.frame()
     vm.key("ctrl", "k", frames=2)
+    for key in "atoma":
+        vm.key(key)
+    vm.screen("atoma-command", palette_edge, palette_selection)
+    vm.key("ret")
+    pixels = vm.screen("atoma-offline")
+    # Check the rendered identity and disconnected status independently of the blurred desk.
+    labels = (
+        (224, 300, 83, 112, "1bfdcb2ba426e07c8bc54e3734823534b31c544c09177fd3f30f201aca1de045"),
+        (224, 450, 187, 210, "dab8eef8b001bf6107ad8d3b717822e5a3d1b5686de6a764096c5375ac307d2a"),
+    )
+    for left, right, top, bottom, expected in labels:
+        ink = bytes(pixels[(y * 1024 + x) * 3] >= 150
+                    for y in range(top, bottom) for x in range(left, right))
+        if sha256(ink).hexdigest() != expected:
+            raise RuntimeError("expected Atoma and its disconnected host status in scanout")
+    vm.key("esc")
+    vm.screen("atoma-dismissed", workspace_tab, first_card)
+    vm.key("ctrl", "k", frames=2)
     vm.screen("dark-palette", palette_edge, palette_selection)
     for key in "wiring":
         vm.key(key)

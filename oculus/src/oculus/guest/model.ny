@@ -2,6 +2,7 @@
 module oculus.guest.model
 import oculus.lambda.desk_actions
 import oculus.guest.draw
+import vessels.atoma
 
 pub const workspace_tab: i64 = 20
 pub const input_tab: i64 = 21
@@ -26,6 +27,7 @@ pub const drawer_edge_start: i64 = 40
 pub const drawer_position: i64 = 44
 pub const drawer_slide: i64 = 45
 pub const drawer_map: i64 = 46
+pub const atoma_status: i64 = 47
 pub const bind_start: i64 = 50
 pub const binding_count: i64 = 13
 
@@ -40,6 +42,7 @@ pub fn exec_anomalous_oculus_canvas_motion_toggle()
 end fn
 
 pub fn exec_anomalous_oculus_command_title(action: i64) -> text
+    if action == atoma_status then return exec_anomalous_vessels_atoma_name() end if
     if action == explore_unibar then return "Explore UNIBAR" end if
     if action == history_undo then return "Undo" end if
     if action == history_redo then return "Redo" end if
@@ -236,6 +239,7 @@ pub fn exec_anomalous_oculus_command_matches(action: i64) -> i64
 end fn
 
 pub fn exec_anomalous_oculus_command_category(action: i64) -> text
+    if action == atoma_status then return "SYSTEM" end if
     if action == drawer_settings then return "SETTINGS" end if
     if action <= action_collapse then return "ARRANGEMENT" end if
     if action == history_undo then return "ARRANGEMENT" end if
@@ -255,6 +259,7 @@ pub fn exec_anomalous_oculus_command_category(action: i64) -> text
 end fn
 
 pub fn exec_anomalous_oculus_command_detail(action: i64) -> text
+    if action == atoma_status then return "Check the default agent's connection." end if
     if action == explore_unibar then return "Left or Right to browse, Tab for the related action." end if
     if action == action_across then return "Divide the selected region left and right." end if
     if action == action_down then return "Divide the selected region top and bottom." end if

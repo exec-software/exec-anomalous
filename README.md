@@ -76,6 +76,8 @@ exactly like one that works:
   [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
   identifies the PCI adapter. [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)
   reads the advertised preferred timing. Output still uses the boot framebuffer.
+  Find **Atoma** in the command palette to see the default agent's status.
+  Native agent transport and operation dispatch are still under development.
   The guest shares Ny commands and Matrix split geometry
   with Oculus. A separate Workspace image demonstrates the earlier window
   service. The full Lambda controller, Wiring and server-backed Antimatter
@@ -103,7 +105,7 @@ cd exec-anomalous
 make image          # build build/anomalous.img
 make smoke          # bounded headless boot check
 make workspace-run  # earlier Workspace development image in QEMU
-git submodule update --init vesper/radeon vesper/edid  # existing desktop checkout
+git submodule update --init vesper/radeon vesper/edid vessels/atoma  # existing desktop checkout
 make uniscreen-run  # native Ny desktop in QEMU, requires the pinned SDK
 make uniscreen-smoke # headless guest input, frame and shell checks
 ```
@@ -130,6 +132,7 @@ unit is versioned and shipped on its own.
 | `exec-anomalous` | Kernel, boot loader, core specs, decision records |
 | [`exec-anomalous-dimension`](https://github.com/exec-software/exec-anomalous-dimension) | The application development kit: the public interfaces to build on |
 | `exec-anomalous-grimoire-*` | Foundational libraries — Matrix, Effigy |
+| [`exec-anomalous-vessels-atoma`](https://github.com/exec-software/exec-anomalous-vessels-atoma) | Default agent integration for Anomalous |
 | `exec-anomalous-vesper-*` | Display drivers — [Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon) for the adapter and [EDID](https://github.com/exec-software/exec-anomalous-vesper-edid) for preferred timing |
 
 Repositories are named `exec-anomalous-<system>`, with each subsection

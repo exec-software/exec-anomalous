@@ -17,6 +17,7 @@ identifies one member. Search or sort by a common prefix to list a family.
 | --- | --- | --- |
 | Vesper | `exec-anomalous-vesper-` | [Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon) at `vesper/radeon` and [EDID](https://github.com/exec-software/exec-anomalous-vesper-edid) at `vesper/edid` |
 | Rite | `exec-anomalous-rite-` | Every independently packaged rite uses this prefix |
+| Vessels | `exec-anomalous-vessels-` | Atoma at `vessels/atoma` |
 | Reliquary | `exec-anomalous-reliquary-` | Antimatter and Fission applications |
 | Grimoire | `exec-anomalous-grimoire-` | Effigy and Matrix codices |
 

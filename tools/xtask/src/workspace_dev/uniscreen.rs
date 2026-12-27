@@ -39,6 +39,10 @@ pub(super) fn compile(root: &Path, output: &Path) -> Result<[(&'static str, OsSt
     if !edid.is_file() {
         return Err("initialize the driver with git submodule update --init vesper/edid".into());
     }
+    let atoma = root.join("vessels/atoma/code/vessels/atoma.ny");
+    if !atoma.is_file() {
+        return Err("initialize Atoma with git submodule update --init vessels/atoma".into());
+    }
     ny_vessel_artifact::run_stage(
         root,
         &sdk.join("nilcompiler"),
@@ -55,6 +59,7 @@ pub(super) fn compile(root: &Path, output: &Path) -> Result<[(&'static str, OsSt
             source.join("guest/draw.ny").into_os_string(),
             vesper.into_os_string(),
             edid.into_os_string(),
+            atoma.into_os_string(),
             source.join("lambda/desk_actions.ny").into_os_string(),
             source.join("lattice/stage-edges.mat").into_os_string(),
         ],
