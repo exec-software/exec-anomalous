@@ -38,6 +38,7 @@ navigation = {
         "oculus/index.html": "Oculus",
         "eidolon/index.html": "Eidolon",
         "tools/android-ndk/index.html": "Android NDK",
+        "tools/windows-x64/index.html": "Windows x64",
         "optional-runtime.html": "SDK setup",
     },
     "Project": {"CONTRIBUTING.html": "Contributing", "SECURITY.html": "Security"},

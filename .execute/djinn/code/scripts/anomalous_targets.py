@@ -173,6 +173,9 @@ def targets() -> dict[str, str]:
         "check": "Run the full host, freestanding, proof and Oculus checks",
         "clean": "Clean Cargo output and top-level image and capture files in build/",
         "threshold-stream-smoke": "Check sector streaming with the normal boot image",
+        "windows-x64-inspect": "Build and validate the two-import Windows PE32+ fixture",
+        "windows-x64-wine-reference": "Check the Windows x64 console client against host Wine",
+        "windows-x64-guest-smoke": "Trace the Windows x64 console call in the Ny vessel",
         "android-ndk-inspect": "Test the Android NDK artifact inspector",
         "android-ndk-guest-smoke": "Exercise the Android NDK client in the guest",
         "native-renderer-comparison-smoke": "Compare native renderer reader and replay receipts",
@@ -819,6 +822,12 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name == "threshold-stream-smoke":
             work.xtask("image")
             work.command("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img")
+        elif name == "windows-x64-inspect":
+            work.command("tools/windows-x64/proof.sh", "inspect")
+        elif name == "windows-x64-wine-reference":
+            work.command("tools/windows-x64/proof.sh", "wine")
+        elif name == "windows-x64-guest-smoke":
+            work.command("tools/windows-x64/proof.sh", "guest")
         elif name == "android-ndk-inspect":
             work.command("python3", "-B", "tools/android-ndk/test_inspect.py")
         elif name == "android-ndk-guest-smoke":

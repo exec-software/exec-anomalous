@@ -156,6 +156,13 @@ for `archon-check` or `archon-smoke`, or the Linux display provider for
 the Oculus canvas. The [Android guest tests](../tools/android-ndk/README.md)
 require their own NDK and runtime inputs.
 
+The [Windows x64 tests](../tools/windows-x64/README.md) use LLVM 18
+and a hosted NIL SDK. Run `./djinn run -- windows-x64-inspect` to check
+both PE fixtures. The optional `windows-x64-wine-reference` compares the
+successful call on the host. The `windows-x64-guest-smoke` target also
+needs Oculus and the pinned Ny vessel SDK. It boots both clients in
+QEMU and checks execution traces against the linked addresses.
+
 ## Maintain the build commands
 
 The [Matrix entry point](../.execute/djinn/code/src/main.matrix) checks

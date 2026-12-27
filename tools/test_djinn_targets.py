@@ -42,6 +42,9 @@ class target_tests(unittest.TestCase):
         special = {
             "archon-check",
             "archon-smoke",
+            "windows-x64-inspect",
+            "windows-x64-wine-reference",
+            "windows-x64-guest-smoke",
             "android-ndk-inspect",
             "android-ndk-guest-smoke",
             "test",
@@ -178,6 +181,19 @@ class target_tests(unittest.TestCase):
                 self.assertEqual(self.invoke(name), 17)
                 self.process.assert_called_once()
             components.assert_not_called()
+
+    def test_windows_proofs_only_build_the_checked_in_client(self):
+        for target, mode in (
+            ("windows-x64-inspect", "inspect"),
+            ("windows-x64-wine-reference", "wine"),
+            ("windows-x64-guest-smoke", "guest"),
+        ):
+            with self.subTest(target=target):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(target, "other.exe"), 2)
+                self.process.assert_not_called()
+                self.assertEqual(self.invoke(target), 0)
+                self.assertEqual(self.commands(), [("tools/windows-x64/proof.sh", mode)])
 
     def test_guest_launch_modes_and_stream_validation(self):
         for mode in ("desktop", "workspace"):

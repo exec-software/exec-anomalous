@@ -1,12 +1,22 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-12-26
+date: 2026-12-27
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
 ---
 
 # Anomalous — Current State
+
+## Windows x64 checkpoint — one console write
+
+The [console experiment](../../tools/windows-x64/README.md) runs a Windows
+x64 entry inside the Ny vessel. The same PE32+ input produces the expected
+23 bytes in Wine and in Anomalous. A second guest client verifies five
+refusals. The [four boots](../Development/2026-12-27%20Windows%20x64%20Console.md)
+check the import calls and resource recovery at 96 and 320 MiB. The host
+binds both imports before boot. An independent Windows process still needs
+a separate loader and service contract.
 
 ## Current Android checkpoint — Bionic reaches its first syscall
 
@@ -21,9 +31,9 @@ Keep `make android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `make android-ndk-inspect` for the separate
 four-image process plan.
 
-Keep Linux as a regression while Android leads the next work. macOS,
-iOS and Windows follow in order. Start macOS with Darwin and Windows
-with Wine. Follow the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit)
+Keep Linux as a regression while Android work continues. The Windows
+console experiment runs independently of Android and the Apple work.
+Follow the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit)
 and keep the Apple feasibility review and Linux multi-read case open.
 
 [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·

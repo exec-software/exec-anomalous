@@ -125,6 +125,11 @@ it. Searches and changes to the view preserve the file's identity and history.
   and a syscall in the guest. A [separate Android 16 linker test](docs/adr/0213-observe-the-android-linker-first-call.md)
   reaches the first `ARCH_SET_FS` request and stops before the program entry
   point. Anomalous cannot launch APKs.
+- The [Windows x64 experiment](tools/windows-x64/README.md) runs the compiled
+  section of a PE32+ console client inside the supervised Ny vessel.
+  Two imports route a 23-byte write through the native console service.
+  The host binds those imports before boot. General Windows programs
+  cannot be launched.
 
 In Anomalous terminology, a **vessel** is a supervised user-space service,
 a **rite** describes an operation, and a **sigil** represents scoped authority.

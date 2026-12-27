@@ -880,8 +880,11 @@ important state depends only on color, depth, animation, or pixels.
 ## Milestone 6 — Compatibility veils
 
 - Prove a Linux application tier first and publish its syscall/API coverage.
-- Explore Windows API translation and isolated virtualization independently;
-  terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
+- Extend the [Windows x64 console proof](adr/0243-exercise-windows-x64-console-imports.md)
+  from a section linked into the Ny vessel to an independently owned
+  image. Qualify process startup, handle ownership and buffer copies
+  before widening the two-import profile. Evaluate virtualization separately.
+- Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.
 - Complete technical and licensing feasibility work before selecting a macOS

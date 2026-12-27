@@ -535,17 +535,19 @@ runtime behavior and display protocols need separate tests for each platform.
   and BSD interfaces and [dyld](https://github.com/apple-oss-distributions/dyld)
   for Mach-O loading and dynamic linking. Evaluate reuse component by component
   under the existing macOS feasibility review. Track Apple frameworks separately.
-- **Windows.** Start with the [Wine project](https://gitlab.winehq.org/wine/wine).
-  Evaluate reuse of its PE loader and Windows API implementations. Identify
-  which Unix services each component expects and test whether the Linux veil
-  or a native service can supply them.
+- **Windows.** Use [Wine](https://gitlab.winehq.org/wine/wine) as a host
+  reference. [ADR 0243](../../docs/adr/0243-exercise-windows-x64-console-imports.md)
+  qualifies two independently implemented imports in a private Ny vessel.
+  The host validates a pinned PE32+ file and binds the two slots before
+  boot. The guest runs its x64 entry and translates a single synchronous
+  stdout write. Independent process startup and DLL loading remain open.
 
 Credit Apple and the Darwin contributors, and the Wine project and its
 contributors, in the relevant design and release notes. Cite the source
 when it informs a design. For code we adapt or ship, record the upstream
 URL, revision, source files, local changes and applicable licenses. Preserve
 the required notices and review redistribution obligations before inclusion.
-These are planned sources of work. Neither project ships with Anomalous today.
+Neither project ships with Anomalous today.
 
 ## Human interface
 

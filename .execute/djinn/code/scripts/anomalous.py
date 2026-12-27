@@ -64,7 +64,7 @@ def dispatch(root: Path, command: str, args: list[str]) -> int:
     if name == "ci" and args:
         return 2
     if (root / ".gitmodules").is_file() and (
-        name in ("ci", "check") or name.startswith("ny-vessel-")
+        name in ("ci", "check", "windows-x64-guest-smoke") or name.startswith("ny-vessel-")
     ):
         required = ["oculus", "eidolon"] if name == "ci" else ["oculus"]
         status = subprocess.run(

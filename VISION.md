@@ -70,7 +70,8 @@ milestone and preserves the Linux loader checkpoint. Use the native application
 as the reference when qualifying its Linux ELF bundle. The next targets
 after the pinned Linux commands are Android, macOS, iOS and Windows,
 in that order. [ADR 0212](docs/adr/0212-start-android-with-the-native-ndk.md)
-starts with native Android code. Software rendering can precede HAG acceleration.
+starts with native Android code. The [Windows console experiment](docs/adr/0243-exercise-windows-x64-console-imports.md)
+runs independently of that application sequence. Software rendering can precede HAG acceleration.
 
 [ADR 0045](docs/adr/0045-select-native-antimatter-ny-and-hag-direction.md)
 accepts the product direction. Existing verified Rust remains authoritative

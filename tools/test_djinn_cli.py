@@ -139,6 +139,14 @@ class djinn_cli_tests(unittest.TestCase):
                 self.invoke(entry, "not-a-command", status=1)
         self.assertFalse(self.log.exists())
 
+    def test_windows_guest_checks_oculus_before_building(self):
+        (self.root / ".gitmodules").touch()
+        (self.root / "tools/source_units.py").write_text(
+            'import sys\nassert sys.argv[1:] == ["verify", "oculus"]\nsys.exit(41)\n'
+        )
+        self.invoke(launcher, "run", "--", "windows-x64-guest-smoke", status=41)
+        self.assertFalse(self.log.exists())
+
     def test_audit_controls_cannot_be_disabled_in_the_manifest(self):
         path = self.root / canon
         original = path.read_text()

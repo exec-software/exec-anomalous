@@ -12,3 +12,16 @@ These components share the [MIT license](LICENSE).
 The repository contains the [Djinn source](.execute/djinn/code/) and
 [rebuild instructions](docs/djinn.md). Gitleaks and Ruff are optional
 downloads during setup and retain their respective upstream licenses.
+
+## Windows x64 test references
+
+The [console experiment](tools/windows-x64/README.md) uses Microsoft's
+published [PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format),
+[x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention),
+[GetStdHandle](https://learn.microsoft.com/en-us/windows/console/getstdhandle)
+and [WriteFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-writefile)
+interfaces. The [LLVM project](https://llvm.org/) supplies the external
+compiler and linker. The [Wine project and its contributors](https://www.winehq.org/)
+provide the optional host comparison. The guest uses Anomalous's own
+binding. No Windows DLL, Wine implementation or third-party source is
+included in this experiment.
