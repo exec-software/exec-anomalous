@@ -2,17 +2,27 @@
 
 The public home for Ny and Matrix is the
 [NIL framework](https://github.com/exec-software/exec-nil-framework).
-Anomalous's optional language experiments currently retain a historical SDK
+Some older Anomalous language experiments retain a historical SDK
 contract with `nycompiler`, `nyinterpreter`, `nyassembler`, and `nylinker` plus
 `nystd/` and `nylib/`. The current public NIL SDK uses different command names
-and layout. Compatibility with it is not qualified here; copying or renaming
-binaries is not sufficient evidence of compatibility.
+and layout. Copying or renaming binaries cannot satisfy a version pin.
 
 The current Rust kernel, Threshold boot loader, and Python Eidolon reference
 remain available independently. Ny is the official future language direction;
 privileged migration still requires the accepted contracts and validation gates.
-Oculus and Archon are scaffolds. They do not replace the Rust desktop or provide
-production security scanning.
+Oculus provides an opt-in desktop guest. Archon remains experimental.
+
+## Uniscreen guest
+
+Use the same immutable `runtime/` generation as the freestanding Ny rite
+vessel. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
+pins the manifest SHA-256
+`7292b787e330aae54f4fe172f03ea436cfba09f7dae70546545c2d4eb40370ea`,
+the compiler and assembler, and `nillib/native/libnilruntime_freestanding.a`.
+Run `cargo xtask ny-vessel-inspect` to check this installation. The
+Uniscreen targets compile without the standard library and reject a changed
+toolchain or unexpected native imports. The Linux preview uses a
+[separate host SDK](../oculus/README.md).
 
 ## Historical SDK route
 

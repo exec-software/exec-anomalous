@@ -65,12 +65,12 @@ tests, images and static analysis. It does not boot the Ny guest.
 Named plainly, because a capability that is declared and unreachable reads
 exactly like one that works:
 
-- **The desktop.** The guest demonstrates windows, input, workspaces and
-  themes in one workspace vessel. On a Linux host, [Oculus](oculus/README.md)
-  exercises Lambda's Ny controller and can open server-backed Antimatter
-  Lambda in a single child WebView inside a NIL UI window on Linux.
-  Oculus and the freestanding Ny drawing vessel share Matrix split geometry.
-  Guest admission and display integration for the full desktop remain open.
+- **The desktop.** The [Uniscreen guest](oculus/README.md#boot-the-uniscreen-in-anomalous)
+  boots two interactive desks, an icon UNIBAR, the command palette and
+  session settings in QEMU. It shares Ny commands and Matrix split geometry
+  with Oculus. A separate Workspace image demonstrates the earlier window
+  service. The full Lambda controller, Wiring and server-backed Antimatter
+  WebView still run on Linux.
 - **Linux applications.** Dynamic startup and general Linux programs are open
   work. What exists is the loader proof above.
 - **Application admission.** The Ny test supervisor provisions the endpoints,
@@ -90,11 +90,13 @@ git clone --recurse-submodules https://github.com/exec-software/exec-anomalous.g
 cd exec-anomalous
 make image          # build build/anomalous.img
 make smoke          # bounded headless boot check
-make workspace-run  # development image in QEMU
+make workspace-run  # earlier Workspace development image in QEMU
+make uniscreen-run  # native Ny desktop in QEMU, requires the pinned SDK
+make uniscreen-smoke # headless guest input, frame and shell checks
 ```
 
-`make workspace-run` uses KVM where available and falls back to software
-emulation; set `ANOMALOUS_QEMU_ACCEL=tcg` to force emulation. Do not write
+Both desktop launchers use KVM where available and fall back to software
+emulation. Set `ANOMALOUS_QEMU_ACCEL=tcg` to force emulation. Do not write
 development images to a physical disk.
 
 The base boot path needs neither the Ny SDK nor any AI model. Language

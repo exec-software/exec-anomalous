@@ -239,6 +239,20 @@ describes the older bounded guest experiment. The fixed
 [Ny vessel](../../docs/adr/0183-qualify-ny-link-admission.md) exercises
 link admission within its own fixture.
 
-The guest still needs native storage and canvas providers, the host's Wiring
-and inspection controls, and live system application providers. General
-package discovery and bindings beyond Monitor and Signal remain open.
+### Current guest profile
+
+The opt-in [Uniscreen guest](../../oculus/README.md#boot-the-uniscreen-in-anomalous)
+shares the Ny command names and default bindings and the Matrix stage edges.
+It hosts two desks, each with two regions, in the existing workspace
+development service. The Ny presenter handles selection, loose placement,
+staging, the Reactor, the command palette, inspection and session settings.
+It uses the service's copied input, idle, RGB8 row and exit rites. The host
+adapter has no independent action catalogue. A lost input stream cancels
+capture. The service submits a complete frame before waiting for more input.
+
+Geometry, Session, Pointer and Keyboard are built in. The software canvas
+responds to input. Guest storage, media and shader providers, Wiring, full
+semantic inspection, the server-backed HTML control and authenticated agent
+dispatch remain open. Display reports the fixed guest mode. It cannot change
+the video mode or program AMD hardware. This profile adds no public
+Dimension API or new package grants.
