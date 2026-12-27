@@ -425,7 +425,7 @@ fn consume_file_source(sequence: u64) {
 // This is the temporary block built by the pinned x86-64 Bionic linker
 // before relocation. Only this userspace profile knows its private layout.
 #[cfg(android_observer)]
-fn android_thread_pointer(first: invocation, answer_identity: bool) -> invocation {
+fn android_thread_pointer(first: invocation, scenario: u64) -> invocation {
     use anomalous_veil_protocol::{caller_fs_stage_operation, caller_read_operation};
 
     let sequence = first.sequence();
@@ -484,8 +484,8 @@ fn android_thread_pointer(first: invocation, answer_identity: bool) -> invocatio
     let acknowledged = completed.value;
     expect(completed, native_status::ok, sequence);
     let second = request();
-    if answer_identity {
-        android_identity(second, acknowledged, token)
+    if scenario >= 2 {
+        android_identity(second, acknowledged, token, scenario == 3)
     } else {
         assert_eq!((second.sequence(), second.number()), (2, 39)); // getpid
         second
@@ -493,7 +493,13 @@ fn android_thread_pointer(first: invocation, answer_identity: bool) -> invocatio
 }
 
 #[cfg(android_observer)]
-fn android_identity(getpid: invocation, acknowledged: u64, fs_token: u64) -> invocation {
+fn android_identity(
+    getpid: invocation,
+    acknowledged: u64,
+    fs_token: u64,
+    answer_mapping: bool,
+) -> invocation {
+    use anomalous_veil_protocol::loader_anonymous_policy::android_thread_storage;
     use anomalous_veil_protocol::loader_tid_policy::android_initial_thread;
 
     let leader = android_initial_thread::at_getpid(getpid, acknowledged).unwrap();
@@ -520,18 +526,82 @@ fn android_identity(getpid: invocation, acknowledged: u64, fs_token: u64) -> inv
     return_result(gettid.sequence(), tid);
 
     let mapping = request();
-    assert_eq!((mapping.sequence(), mapping.number()), (4, 9));
+    let intent = android_thread_storage(mapping, gettid.sequence()).unwrap();
+    if answer_mapping {
+        android_mapping(intent)
+    } else {
+        mapping
+    }
+}
+
+#[cfg(android_observer)]
+fn android_mapping(
+    intent: anomalous_veil_protocol::loader_anonymous_policy::anonymous_mapping_intent,
+) -> invocation {
+    use anomalous_veil_protocol::{
+        anonymous_mapping::{anonymous_mapping_call, anonymous_mapping_operation},
+        source_mapping::page_size,
+    };
+
+    let sequence = intent.sequence();
+    let stage = |length| {
+        call(
+            anonymous_mapping_operation,
+            anonymous_mapping_call::arguments_for(sequence, length),
+        )
+    };
+    let refused = |record: call_record| {
+        assert_eq!(
+            (record.status, record.value, record.auxiliary),
+            (native_status::invalid as u64, 0, 0)
+        );
+    };
+    // The Linux two-page length must not reserve this Bionic request.
+    refused(stage(2 * page_size));
+    let staged = stage(intent.byte_length());
+    let base = staged.value;
     assert_eq!(
-        mapping.arguments(),
-        [0, 12288, 3, 0x22, u64::from(u32::MAX), 0]
+        (staged.status, base, staged.auxiliary),
+        (
+            native_status::ok as u64,
+            0x1_0000_0000,
+            intent.byte_length()
+        )
     );
-    mapping
+    refused(stage(intent.byte_length()));
+
+    let complete = |result| {
+        call(
+            complete_operation,
+            [
+                sequence,
+                result,
+                completion_action::return_to_caller as u64,
+                sequence,
+                0,
+                0,
+            ],
+        )
+    };
+    refused(complete(base + page_size));
+    let receipt = complete(base);
+    assert_eq!(
+        (receipt.status, receipt.value, receipt.auxiliary),
+        (native_status::ok as u64, sequence, 0)
+    );
+
+    // Bionic registers its main-thread word in the linker, outside the new
+    // allocation. Only the first argument belongs to set_tid_address.
+    let registration = request();
+    assert_eq!((registration.sequence(), registration.number()), (5, 218));
+    assert_eq!(registration.arguments()[0], 0x6019_d098);
+    registration
 }
 
 #[cfg(android_observer)]
 #[unsafe(no_mangle)]
 extern "C" fn anomalous_linux_veil_run(role: u64, scenario: u64) -> ! {
-    assert!(matches!(role, 1 | 2) && scenario <= 2);
+    assert!(matches!(role, 1 | 2) && scenario <= 3);
     // SAFETY: The initialized canary follows the inert 128-byte prefix.
     assert_eq!(
         unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) },
@@ -547,7 +617,7 @@ extern "C" fn anomalous_linux_veil_run(role: u64, scenario: u64) -> ! {
     let held = if scenario == 0 {
         first
     } else {
-        android_thread_pointer(first, scenario == 2)
+        android_thread_pointer(first, scenario)
     };
     call(
         complete_operation,

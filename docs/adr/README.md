@@ -238,6 +238,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0230 — Use Djinn for Anomalous builds](0230-use-djinn-for-anomalous-builds.md) — Accepted the Matrix command line and Python host adapter while retaining Cargo and the existing boot and artifact checks.
 - [0231 — Install the Android linker's temporary thread pointer](0231-install-the-android-linker-thread-pointer.md) — Verify stack ownership and one FS update, then hold the real `getpid` request.
 - [0232 — Return the Android initial thread identity](0232-return-the-android-initial-thread-identity.md) — Return matching process and thread IDs, then observe the first anonymous mapping request.
+- [0233 — Map the Android linker's thread storage](0233-map-the-android-linker-thread-storage.md) — Return three anonymous pages and observe Bionic install the pointers before `set_tid_address`.
 
 ### Decision numbers in earlier branches
 

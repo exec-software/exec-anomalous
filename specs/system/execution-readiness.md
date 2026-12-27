@@ -1,14 +1,19 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker identity (2026-12-26)
+## Android 16 linker thread storage (2026-12-27)
 
-The pinned x86-64 `linker64` runs three times per boot at 96 and 320 MiB
-with the API 35 PIE mapped alongside it. The first launch stops at
-`ARCH_SET_FS`. The second installs a temporary thread pointer on the
-initial stack and stops at `getpid`. In the third launch the initial
-thread receives 1 from both `getpid` and `gettid`. Bionic retains the
-same FS base and requests a private, writable 12 KiB mapping. The
-observer retires the caller without creating the mapping.
+The pinned x86-64 `linker64` runs four times per boot at 96 and 320 MiB
+with the API 35 PIE mapped alongside it. The first three launches hold
+`ARCH_SET_FS`, `getpid` and `mmap` respectively. The fourth installs the
+temporary thread pointer, returns 1 from both ID calls and completes
+the private anonymous `mmap` at `0x100000000`.
+
+The caller owns three zeroed, writable, non-executable pages. Bionic
+records the base in its thread structure and its stack-backed thread
+control block. Both values are visible when the observer holds
+`set_tid_address(0x6019d098)`. The proposed exit word is part of the
+original interpreter mapping. It remains unregistered. All three tasks
+retire and the guest restores the original page tree and allocator counts.
 
 The freestanding NDK entry and the four-image host plan remain separate
 tests. Only the stock emulator has reached the dynamic program's entry
@@ -19,8 +24,9 @@ loading, APKs and framework services remain open.
 [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·
 [ADR 0231](../../docs/adr/0231-install-the-android-linker-thread-pointer.md) ·
 [ADR 0232](../../docs/adr/0232-return-the-android-initial-thread-identity.md) ·
+[ADR 0233](../../docs/adr/0233-map-the-android-linker-thread-storage.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20Identity.md)
+[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Mapping.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

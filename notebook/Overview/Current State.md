@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-12-26
+date: 2026-12-27
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -8,18 +8,19 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Android checkpoint — Bionic requests temporary thread storage
+## Current Android checkpoint — Bionic installs its thread storage pointers
 
-`./djinn run -- android-linker-smoke` preserves the two earlier stops
-and adds a third launch. The Android 16 linker receives guest ID 1 from
-`getpid` and `gettid`, then asks for a 12 KiB anonymous mapping. Both
-RAM sizes reach that request with the same temporary FS base. The test
-leaves `mmap` unanswered.
+`./djinn run -- android-linker-smoke` preserves the first three stops
+and adds a fourth launch. The Android 16 linker receives three private
+pages at `0x100000000` and saves that address in both thread structures.
+At 96 and 320 MiB the next request is `set_tid_address(0x6019d098)`.
+The observer retires the launch without registering an exit word.
 
-Next, create three zeroed, writable, non-executable pages owned by this
-caller. Check their lifetime through Bionic's next `set_tid_address`
-request. Only the stock emulator has printed the dynamic program's 21
-bytes and exited successfully.
+Next, validate that four-byte word in the interpreter's original writable
+region. Tie registration and the return of guest thread ID 1 to the same
+live caller. Check the registration through retirement and observe the
+next request. Only the stock emulator has printed the dynamic program's
+21 bytes and exited successfully.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
@@ -30,9 +31,9 @@ iOS and Windows follow in order. Start macOS with Darwin and Windows
 with Wine. Follow the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit)
 and keep the Apple feasibility review and Linux multi-read case open.
 
-[ADR 0232](../../docs/adr/0232-return-the-android-initial-thread-identity.md) ·
+[ADR 0233](../../docs/adr/0233-map-the-android-linker-thread-storage.md) ·
 [Run the checks](../../tools/android-ndk/README.md) ·
-[Linker measurements](../Development/2026-12-26%20Android%20Linker%20Identity.md)
+[Linker measurements](../Development/2026-12-27%20Android%20Linker%20Mapping.md)
 
 ## Current Linux ELF checkpoint — cat copies standard input and exits
 

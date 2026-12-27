@@ -1409,6 +1409,8 @@ impl runtime {
             || self.tid.needs_token()
             || self.head.needs_token()
             || self.relro.needs_token();
+        #[cfg(feature = "android_linker_test")]
+        let staged = staged || (android_profile && self.android.mapping_pending());
         if !self.authenticated_request(value.destination_index)
             || !matches!(value.data, 0 | 2)
             || value.register_8 != 0
@@ -2524,6 +2526,15 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
     // state and dispatch withdrawal were verified. This is a fresh allocator
     // borrow and all retained BSS owners remain at their original addresses.
     let state = unsafe { &mut *storage.0.get().cast::<runtime>() };
+    #[cfg(feature = "android_linker_test")]
+    if android_profile && state.execution.has_android_mapping() {
+        // SAFETY: The terminal bootstrap continuation excludes all consumers.
+        unsafe {
+            state
+                .execution
+                .release_android_mapping(allocator, &mut state.circles)
+        };
+    }
     if !android_profile {
         state.finish_anonymous(allocator);
         state.inspect_execute_terminal(allocator);
@@ -2964,6 +2975,13 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             reply = state.mapping_zero_call(value);
             frame
         }
+        #[cfg(feature = "android_linker_test")]
+        anomalous_veil_protocol::anonymous_mapping::anonymous_mapping_operation
+            if android_profile && state.selected == 2 && state.started[2] =>
+        {
+            reply = android::stage_mapping(state, value);
+            frame
+        }
         anomalous_veil_protocol::anonymous_mapping::anonymous_mapping_operation
             if state.selected == 2 && state.started[2] =>
         {
@@ -3352,7 +3370,7 @@ pub(super) fn run() -> ! {
             .write(decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    let stop = if android_profile { 2 } else { last_scenario };
+    let stop = if android_profile { 3 } else { last_scenario };
     for scenario in first_scenario..=stop {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();

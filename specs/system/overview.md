@@ -528,8 +528,11 @@ records the first `ARCH_SET_FS` request without a reply.
 adds a second launch where the kernel validates the caller's stack and
 installs its temporary thread pointer. The native observer retires the
 caller at `getpid`. In the third launch, the [userspace identity policy](../../docs/adr/0232-return-the-android-initial-thread-identity.md)
-returns matching IDs to the process leader. The first anonymous mapping
-request remains unanswered. Keep foreign policy in each userspace veil.
+returns matching IDs to the process leader and holds the first mapping
+request. The [fourth launch](../../docs/adr/0233-map-the-android-linker-thread-storage.md)
+returns three zeroed, writable, non-executable pages. Bionic stores
+their base in two places before the observer holds `set_tid_address`.
+Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
 runtime behavior and display protocols need separate tests for each platform.
 

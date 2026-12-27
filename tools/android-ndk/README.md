@@ -102,20 +102,27 @@ The disk image alone lacks the program and interpreter. Keep the local
 `build/android-linker/` directory for the verification commands. They
 reconstruct the launch from retained files without access to the SDK.
 
-Each boot runs three launches of the same interpreter.
+Each boot runs four launches of the same interpreter.
 
 | Launch | Successful returns | Unanswered request |
 | --- | --- | --- |
 | First | None | `arch_prctl(ARCH_SET_FS)` |
 | Second | Thread pointer installed | `getpid` |
 | Third | Thread pointer installed, `getpid` and `gettid` both return 1 | `mmap` for 12 KiB |
+| Fourth | Same first three returns, then `mmap` returns `0x100000000` | `set_tid_address(0x6019d098)` |
 
-All three tasks retire in each launch. The third launch also checks that
-reusing the spent FS token cannot complete `getpid`. Regenerate older
-logs before verification. The verifier needs all three launches and the
-matching retained files. Its input limit is 24 KiB per boot and 4 KiB
-per record.
+All three tasks retire in each launch. The last two launches check that
+a spent FS token cannot complete `getpid`. The fourth also refuses a
+short mapping, a duplicate proposal and a return address one page above
+the proposal. Look for `kernel.android_linker_test.mapping_reply` with
+both observed pointers equal to 4294967296. The final `held` record
+preserves the pending frame. The last `passed` record reports five raw
+calls, four returns and 22 native operations.
+
+Regenerate older logs before verification. The verifier needs all four
+launches and their matching retained files. Its input limit is 32 KiB per
+boot and 4 KiB per record.
 
 The dynamic program's `hello.c` output remains a result from the stock
-emulator. See [ADR 0232](../../docs/adr/0232-return-the-android-initial-thread-identity.md)
-and the [guest measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20Identity.md).
+emulator. See [ADR 0233](../../docs/adr/0233-map-the-android-linker-thread-storage.md)
+and the [guest measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Mapping.md).
