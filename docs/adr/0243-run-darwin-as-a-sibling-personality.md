@@ -70,14 +70,33 @@ a reply. It is the same shape of checkpoint as the Android one, for the same
 reason: it proves arrival before it claims service.
 
 A Darwin veil vessel is a later and separate question, and a real one. New code
-above the kernel starts in Ny under ADR 0045, and the Ny toolchain cannot
-express this policy today: `@interop` has carried only `i64` and `text`, and
-`vessels/anomalous-ny-vessel/vessel.ny` records that the absent array ABI is
-why a pixel buffer is not reachable from Ny. A veil that walks a byte image and
-composes replies needs that ABI. Under the project's own rule the gap is part
-of the work rather than a reason to reach for Rust, so the Darwin veil waits on
-a NIL framework slice instead of being written twice. Until then the kernel-side
-checkpoint holds traps rather than serving them, which needs no vessel.
+above the kernel starts in Ny under ADR 0045, and the Ny toolchain could not
+express this policy when this record was written. The gap was measured rather
+than assumed, and it was not the one `vessels/anomalous-ny-vessel/vessel.ny`
+names: the absent array ABI is a real limit but not the binding one. Two others
+were, each only visible at a later stage than the last.
+
+A declaration taking `ptr<u8>` type-checked, appeared in reflection correctly
+typed, and lowered to NIL; only native codegen refused the operand, because the
+host-call profile admitted just `i64`, `f64` and `text`. Behind that,
+`allocate<T>` lowered to `calloc` and `deallocate` to `free` even under
+`--freestanding`, so any allocating vessel object carried libc names its own
+import check exists to reject. A byte buffer could neither be passed nor
+obtained.
+
+Both are now fixed in the NIL framework rather than worked around here, as the
+project's rule requires: `exec-nil-framework` NIL-0040 admits `ptr<T>` as a
+host-call argument and routes freestanding allocation through `nyrt_alloc`,
+the region a host installs. `array<T>` is deliberately still excluded, because
+a native array is a runtime descriptor carrying element kind and stride and
+passing one would hand the host an opaque runtime object rather than bytes —
+which is why the copy-into-a-buffer shape is the right one and the pixel-buffer
+framing was the wrong diagnosis.
+
+So the Darwin veil is unblocked in principle and waits now on an SDK generation
+carrying that change, not on a language decision. Until it lands the
+kernel-side checkpoint holds traps rather than serving them, which needs no
+vessel at all.
 
 Nothing here commits the carry-flag widening. ADR 0242 still lands with the
 profile that drives it, and a held trap does not drive it.
