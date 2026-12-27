@@ -26,7 +26,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes python3-markdown libz3-4
       - name: Verify the Djinn bundle and project layout
-        run: ./setup.sh --formatter
+        run: ./setup.sh --formatter --components
       - name: Check workspace and tooling formatting
         run: ./djinn format --check
       - name: Build and verify the manual
