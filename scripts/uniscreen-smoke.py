@@ -68,7 +68,7 @@ class guest:
             {"type": "btn", "data": {"button": "left", "down": down}}])
         self.frame()
 
-    def screen(self, name, *marks):
+    def screen(self, name, *marks, quiet=False):
         path = self.root / "screen.ppm"
         deadline = time.monotonic() + 5
         while True:
@@ -82,6 +82,12 @@ class guest:
                 got = int.from_bytes(pixels[offset:offset + 3], "big")
                 if got != want:
                     failed.append(f"({x},{y}) {got:06x} expected {want:06x}")
+            if not failed and quiet:
+                # The first matching rows can precede the frame acknowledgement.
+                # Check idle suppression, then validate and save a fresh scanout.
+                exec_anomalous_uniscreen_check_quiet(self, name)
+                quiet = False
+                continue
             if not failed or time.monotonic() >= deadline:
                 break
             time.sleep(0.04)
@@ -412,46 +418,36 @@ def exec_anomalous_uniscreen_check_motion(vm):
         raise RuntimeError("idle motion counted as input")
 
     vm.button(True)
-    vm.screen("ripple", (403, 152, 0x984334), (437, 152, 0x984334))
-    exec_anomalous_uniscreen_check_quiet(vm, "held pointer")
+    vm.screen("ripple", (403, 152, 0x984334), (437, 152, 0x984334), quiet=True)
     vm.button(False)
     vm.frame(3)
     vm.key("c", frames=0)
-    vm.screen("canvas-live", (792, 314, 0xC44E3A), (213, 184, 0xB74A37))
-    exec_anomalous_uniscreen_check_quiet(vm, "Canvas inlay")
+    vm.screen("canvas-live", (792, 314, 0xC44E3A), (213, 184, 0xB74A37), quiet=True)
     for key in ("down", "ret", "esc"):
         vm.key(key)
-    vm.screen("plain-motion", (512, 100, 0x292725), (0, 767, 0x242220))
-    exec_anomalous_uniscreen_check_quiet(vm, "plain background")
+    vm.screen("plain-motion", (512, 100, 0x292725), (0, 767, 0x242220), quiet=True)
     for key in ("c", "down", "down", "ret", "esc"):
         vm.key(key)
     vm.frame(3)
     vm.key("m", frames=0)
     vm.key("s", frames=0)
-    vm.screen("motion-settings", (213, 184, 0xB74A37), (228, 184, 0x33312E))
-    vm.count = vm.presented()
+    vm.screen("motion-settings", (213, 184, 0xB74A37), (228, 184, 0x33312E), quiet=True)
     vm.key("esc")
-    vm.screen("paused", first_card)
-    exec_anomalous_uniscreen_check_quiet(vm, "paused field")
+    vm.screen("paused", first_card, quiet=True)
     # Exercise the final slot in the first bank, then pause that same
     # running field through the searchable command catalogue.
     for key in ("s", "down", "ret", "up", "up", "up", "ret", "l", "esc", "m"):
         vm.key(key)
-    vm.screen("old-motion-key", first_card)
-    exec_anomalous_uniscreen_check_quiet(vm, "retired motion binding")
+    vm.screen("old-motion-key", first_card, quiet=True)
     vm.key("l")
     vm.frame(3)
     vm.key("ctrl", "k", frames=0)
-    # Scanout can reach the palette header while the lower rows still
-    # show the moving desktop. Wait for the dim layer's last pixel too.
-    vm.screen("motion-palette", palette_edge, palette_selection, (1023, 767, 0x211F1D))
-    exec_anomalous_uniscreen_check_quiet(vm, "command palette")
+    vm.screen("motion-palette", palette_edge, palette_selection, (1023, 767, 0x211F1D), quiet=True)
     for key in "motion":
         vm.key(key)
     vm.screen("motion-command", palette_edge, palette_selection)
     vm.key("ret")
-    vm.screen("motion-command-paused", first_card)
-    exec_anomalous_uniscreen_check_quiet(vm, "palette pause")
+    vm.screen("motion-command-paused", first_card, quiet=True)
     vm.key("q", frames=0)
     vm.wait('"reason":"task_exit"')
     vm.wait('"resources_restored":true')
@@ -506,10 +502,9 @@ def exec_anomalous_uniscreen_check_hover(vm):
         vm.motion(dx, dy)
     before = vm.screen("hover-pending", (1004, 16, 0xFFFAF8))
     vm.frame()
-    after = vm.screen("hover-settings", settings, (768, 114, 0x3D3B38))
+    after = vm.screen("hover-settings", settings, (768, 114, 0x3D3B38), quiet=True)
     if exec_anomalous_uniscreen_event_count(before) != exec_anomalous_uniscreen_event_count(after):
         raise RuntimeError("hover counted as input")
-    exec_anomalous_uniscreen_check_quiet(vm, "stationary tooltip")
     # Cross Reactor on the way to Personalize canvas, then cancel the press.
     vm.motion(-26, 4)
     vm.motion(-110, 90)
