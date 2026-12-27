@@ -7,8 +7,6 @@
 #[path = "uniscreen_outlines.rs"]
 mod outlines;
 
-use outlines::contours;
-
 const unit: i32 = 2000;
 const samples: usize = 8;
 const max_size: i64 = 96;
@@ -17,13 +15,95 @@ const max_crossings: usize = 10;
 // full em to the right. These bounds are checked against every endpoint.
 const overhang: i64 = 8;
 
-fn glyph(ascii: u8) -> &'static [[i16; 4]] {
-    if !(b' '..=b'~').contains(&ascii) {
-        return &[];
+// At compile time, turn the sorted reference edges into a stream of u32
+// words. Each glyph restarts at the top of the face, so a row can stop
+// decoding as soon as it reaches the first edge below it.
+const first_top: i16 = -1532;
+const leftmost: i16 = -156;
+const absolute: u32 = 63 << 26;
+const packed_words: usize = 4563;
+
+const fn pack_point(y: i16, x: i16) -> u32 {
+    let y = (y - first_top) as u32;
+    let x = (x - leftmost) as u32;
+    assert!(y < 2048 && x < 2048);
+    y << 11 | x
+}
+
+static contours: outlines::face<[u32; packed_words]> = {
+    let source = &outlines::contours;
+    let mut face = outlines::face {
+        advances: source.advances,
+        offsets: [0; 96],
+        edges: [0; packed_words],
+        notice: source.notice,
+    };
+    let mut offset = 0;
+    let mut slot = 0;
+    while slot < face.advances.len() {
+        let mut previous = first_top;
+        let mut i = source.offsets[slot] as usize;
+        while i < source.offsets[slot + 1] as usize {
+            let [top, bottom, x0, x1] = source.edges[i];
+            let start = pack_point(top, x0);
+            let end = pack_point(bottom, x1);
+            let skip = top - previous;
+            let height = bottom - top;
+            let dx = x1 - x0;
+            assert!(skip >= 0 && height > 0);
+            if skip < 63 && height <= 128 && dx >= -128 && dx <= 127 {
+                // 6 bits of top delta, 7 of height minus one, 11 of
+                // biased start x and 8 of signed horizontal displacement.
+                face.edges[offset] = (skip as u32) << 26
+                    | ((height - 1) as u32) << 19
+                    | (start & 2047) << 8
+                    | dx as u8 as u32;
+            } else {
+                face.edges[offset] = absolute | start;
+                offset += 1;
+                face.edges[offset] = end;
+            }
+            previous = top;
+            offset += 1;
+            i += 1;
+        }
+        slot += 1;
+        face.offsets[slot] = offset as u16;
     }
-    let i = usize::from(ascii - b' ');
-    let offsets = &contours.offsets;
-    &contours.edges[usize::from(offsets[i])..usize::from(offsets[i + 1])]
+    assert!(offset == face.edges.len() && offset <= u16::MAX as usize);
+    face
+};
+
+fn unpack_point(word: u32) -> (i16, i16) {
+    (
+        first_top + ((word >> 11) & 2047) as i16,
+        leftmost + (word & 2047) as i16,
+    )
+}
+
+fn glyph(ascii: u8) -> impl Iterator<Item = [i16; 4]> {
+    let range = if (b' '..=b'~').contains(&ascii) {
+        let i = usize::from(ascii - b' ');
+        let offsets = &contours.offsets;
+        usize::from(offsets[i])..usize::from(offsets[i + 1])
+    } else {
+        0..0
+    };
+    let mut words = contours.edges[range].iter().copied();
+    let mut top = first_top;
+    core::iter::from_fn(move || {
+        let word = words.next()?;
+        if word >= absolute {
+            let (y, x0) = unpack_point(word);
+            let (bottom, x1) = unpack_point(words.next()?);
+            top = y;
+            return Some([top, bottom, x0, x1]);
+        }
+        top += (word >> 26) as i16;
+        let height = ((word >> 19) & 127) as i16 + 1;
+        let x0 = leftmost + ((word >> 8) & 2047) as i16;
+        Some([top, top + height, x0, x0 + i16::from(word as i8)])
+    })
 }
 
 /// Return the horizontal advance in 1/64 pixels. Retain the fractional
@@ -91,7 +171,7 @@ pub fn paint_glyph(
     let mut bands = [crossings::default(); samples];
     let mut first = i32::MAX;
     let mut last: i32 = 0;
-    for &[top, bottom, x0, x1] in glyph(ascii) {
+    for [top, bottom, x0, x1] in glyph(ascii) {
         let a = i32::from(top) * size as i32;
         if a >= row + unit {
             break;
@@ -148,11 +228,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn packing_preserves_every_edge_advance_and_notice_byte() {
+        let source = &outlines::contours;
+        assert_eq!(contours.advances, source.advances);
+        assert_eq!(contours.notice, source.notice);
+        for (i, ascii) in (b' '..=b'~').enumerate() {
+            let start = usize::from(source.offsets[i]);
+            let end = usize::from(source.offsets[i + 1]);
+            assert!(
+                glyph(ascii).eq(source.edges[start..end].iter().copied()),
+                "glyph {ascii}"
+            );
+        }
+    }
+
+    #[test]
     fn paths_fit_the_fixed_scanline_buffers() {
         assert_eq!(contours.offsets[0], 0);
         assert_eq!(usize::from(contours.offsets[95]), contours.edges.len());
         for ascii in b' '..=b'~' {
-            let edges = glyph(ascii);
+            let decoded: Vec<_> = glyph(ascii).collect();
+            let edges = decoded.as_slice();
             assert_eq!(edges.is_empty(), ascii == b' ');
             assert!(edges.is_sorted());
             for &[a, b, x0, x1] in edges {
