@@ -2,7 +2,7 @@
 //! Ny owns the desktop. The only outward operations here are the existing
 //! copied physical input, idle, full-width RGB8 rows and orderly exit rites.
 
-use super::{frame_height, frame_width, rite_bridge, rite_physical_input_v1, row_byte_count};
+use super::{frame_height, frame_width, rite_bridge, rite_physical_input_v1};
 use anomalous_workspace_service::keyboard_state;
 use core::arch::asm;
 use core::ptr;
@@ -115,7 +115,33 @@ fn push(op: primitive) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn guest_display_word(index: i64) -> i64 {
+extern "C" fn exec_anomalous_vessel_workspace_advance(ascii: i64, size: i64) -> i64 {
+    raster::advance(ascii, size)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn exec_anomalous_vessel_workspace_radial(
+    x: i64,
+    y: i64,
+    rx: i64,
+    ry: i64,
+    colour: i64,
+    alpha: i64,
+) -> i64 {
+    push(primitive::gradient(x, y, rx, ry, colour, alpha))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn exec_anomalous_vessel_workspace_vignette(
+    colour: i64,
+    opacity: i64,
+    start: i64,
+) -> i64 {
+    push(primitive::edge_wash(colour, opacity, start))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn exec_anomalous_vessel_workspace_display_word(index: i64) -> i64 {
     with_transport(|session| {
         session
             .display_words
@@ -126,7 +152,13 @@ extern "C" fn guest_display_word(index: i64) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn guest_layer(x: i64, y: i64, w: i64, h: i64, opacity: i64) -> i64 {
+extern "C" fn exec_anomalous_vessel_workspace_layer(
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+    opacity: i64,
+) -> i64 {
     with_transport(|session| {
         if !session.layers.begin(session.count, x, y, w, h, opacity) {
             withdraw();
@@ -136,39 +168,70 @@ extern "C" fn guest_layer(x: i64, y: i64, w: i64, h: i64, opacity: i64) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn guest_rect(x: i64, y: i64, w: i64, h: i64, colour: i64) -> i64 {
+extern "C" fn exec_anomalous_vessel_workspace_rect(
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+    colour: i64,
+) -> i64 {
     push(primitive::rectangle(x, y, w, h, colour))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn guest_round(x: i64, y: i64, w: i64, h: i64, radius: i64, colour: i64) -> i64 {
+extern "C" fn exec_anomalous_vessel_workspace_round(
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+    radius: i64,
+    colour: i64,
+) -> i64 {
     push(primitive::rounded(x, y, w, h, radius, colour))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn guest_line(x: i64, y: i64, x2: i64, y2: i64, colour: i64) -> i64 {
+extern "C" fn exec_anomalous_vessel_workspace_line(
+    x: i64,
+    y: i64,
+    x2: i64,
+    y2: i64,
+    colour: i64,
+) -> i64 {
     push(primitive::stroke(x, y, x2, y2, colour))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn guest_glyph(x: i64, y: i64, scale: i64, colour: i64, ascii: i64) -> i64 {
+extern "C" fn exec_anomalous_vessel_workspace_glyph(
+    x: i64,
+    y: i64,
+    scale: i64,
+    colour: i64,
+    ascii: i64,
+) -> i64 {
     push(primitive::character(x, y, scale, colour, ascii))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn guest_present() -> i64 {
+extern "C" fn exec_anomalous_vessel_workspace_blur() -> i64 {
     with_transport(|session| {
-        let mut pixels = [0; row_byte_count];
-        for row in 0..frame_height {
-            session.layers.paint(
-                i64::from(row),
-                &session.commands[..session.count],
-                &mut pixels,
-            );
-            if session.bridge.row(row, &pixels).is_err() {
-                withdraw();
-            }
+        if !session.layers.blur_before_next_group() {
+            withdraw();
         }
+        0
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn exec_anomalous_vessel_workspace_present() -> i64 {
+    with_transport(|session| {
+        session
+            .layers
+            .rows(&session.commands[..session.count], |row, pixels| {
+                if session.bridge.row(row as u32, pixels).is_err() {
+                    withdraw();
+                }
+            });
         // The last checked reply acknowledges the full frame and readback.
         session.count = 0;
         session.layers = raster::composition::new();
@@ -177,7 +240,7 @@ extern "C" fn guest_present() -> i64 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn guest_byte(text: *const u8, index: i64) -> i64 {
+extern "C" fn exec_anomalous_vessel_workspace_byte(text: *const u8, index: i64) -> i64 {
     let start = (&raw const anomalous_workspace_service_image_start).addr();
     let end = (&raw const anomalous_workspace_service_image_payload_end).addr();
     if !(0..96).contains(&index) || text.addr() < start || text.addr() >= end {
@@ -199,7 +262,7 @@ extern "C" fn guest_byte(text: *const u8, index: i64) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn guest_input() -> i64 {
+extern "C" fn exec_anomalous_vessel_workspace_input() -> i64 {
     with_transport(|session| session.input().unwrap_or_else(|_| withdraw()))
 }
 

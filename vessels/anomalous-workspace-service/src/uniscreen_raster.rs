@@ -3,8 +3,13 @@
 //! to the supervisor's staging area. Layer rectangles have exclusive ends.
 #![cfg_attr(test, allow(non_camel_case_types, non_upper_case_globals))]
 
+#[path = "uniscreen_gradient.rs"]
+mod uniscreen_gradient;
 #[path = "uniscreen_type.rs"]
 mod uniscreen_type;
+
+#[cfg(not(test))]
+pub use uniscreen_type::advance;
 
 pub const width: usize = 1024;
 pub const height: usize = 768;
@@ -12,6 +17,8 @@ pub const capacity: usize = 1792;
 type scanline = [u8; width * 3];
 const rect: u8 = 0;
 const line: u8 = 1;
+const radial: u8 = 2;
+const vignette: u8 = 3;
 const round: u8 = 128;
 
 // The implicit, opaque base preserves the original display list contract.
@@ -31,6 +38,7 @@ struct layer {
 pub struct composition {
     groups: [layer; layer_capacity + 1],
     count: usize,
+    blur: usize,
 }
 
 impl composition {
@@ -46,6 +54,7 @@ impl composition {
         Self {
             groups: [base; layer_capacity + 1],
             count: 1,
+            blur: 0,
         }
     }
 
@@ -68,11 +77,88 @@ impl composition {
         true
     }
 
-    pub fn paint(&self, row: i64, commands: &[primitive], pixels: &mut scanline) {
+    pub fn blur_before_next_group(&mut self) -> bool {
+        if self.blur != 0 || self.count == self.groups.len() {
+            return false;
+        }
+        self.blur = self.count;
+        true
+    }
+
+    pub fn rows(&self, commands: &[primitive], mut submit: impl FnMut(usize, &scanline)) {
+        if self.blur > 0 && self.blur < self.count {
+            return self.filtered_rows(commands, submit);
+        }
+        let mut pixels = [0; width * 3];
+        for row in 0..height {
+            self.paint(row as i64, commands, &mut pixels);
+            submit(row, &pixels);
+        }
+    }
+
+    // Separable approximation to Lambda's 3px backdrop blur. Retain eleven
+    // half-width filtered rows (16,896 bytes on the service's private stack).
+    // Reuse each background row for the next ten outputs. The controls above
+    // this boundary stay at full resolution and never enter the filter.
+    #[inline(never)]
+    fn filtered_rows(&self, commands: &[primitive], mut submit: impl FnMut(usize, &scanline)) {
+        const weights: [u16; 11] = [2, 3, 5, 7, 10, 10, 10, 7, 5, 3, 2];
+        let mut cache = [[0u8; width * 3 / 2]; 11];
+        let mut pixels = [0; width * 3];
+        for step in 0..height + 10 {
+            let source = step.saturating_sub(5).min(height - 1);
+            pixels.fill(0);
+            self.apply(source as i64, commands, &mut pixels, 0..self.blur);
+            for (i, dst) in cache[step % 11].chunks_exact_mut(3).enumerate() {
+                let mut sum = [32u16; 3];
+                for (tap, weight) in weights.iter().enumerate() {
+                    let p = (2 * i + tap).saturating_sub(5).min(width - 1) * 3;
+                    for c in 0..3 {
+                        sum[c] += weight * u16::from(pixels[p + c]);
+                    }
+                }
+                for c in 0..3 {
+                    dst[c] = (sum[c] >> 6) as u8;
+                }
+            }
+            if step < 10 {
+                continue;
+            }
+            let row = step - 10;
+            for (i, pair) in pixels.chunks_exact_mut(6).enumerate() {
+                let mut sum = [32u16; 3];
+                for (tap, weight) in weights.iter().enumerate() {
+                    let cached = &cache[(row + tap) % 11];
+                    for c in 0..3 {
+                        sum[c] += weight * u16::from(cached[i * 3 + c]);
+                    }
+                }
+                for c in 0..3 {
+                    pair[c] = (sum[c] >> 6) as u8;
+                    pair[c + 3] = pair[c];
+                }
+            }
+            self.apply(row as i64, commands, &mut pixels, self.blur..self.count);
+            submit(row, &pixels);
+        }
+    }
+
+    fn paint(&self, row: i64, commands: &[primitive], pixels: &mut scanline) {
         pixels.fill(0);
+        self.apply(row, commands, pixels, 0..self.count);
+    }
+
+    fn apply(
+        &self,
+        row: i64,
+        commands: &[primitive],
+        pixels: &mut scanline,
+        range: core::ops::Range<usize>,
+    ) {
         let mut group = [0; width * 3];
         let layers = &self.groups[..self.count];
-        for (i, layer) in layers.iter().enumerate() {
+        for i in range {
+            let layer = &layers[i];
             if layer.opacity == 0
                 || row < i64::from(layer.top)
                 || row >= i64::from(layer.bottom)
@@ -121,7 +207,7 @@ fn mix(dst: u8, src: u8, alpha: u32) -> u8 {
 
 // For a rectangle these are exclusive right/bottom bounds. For a line
 // they are inclusive endpoints. Printable tags select an outline and use
-// the third coordinate for scale. Tags above ASCII store a corner radius.
+// the third coordinate for font size. Tags above ASCII store a corner radius.
 #[derive(Clone, Copy)]
 pub struct primitive {
     x: i16,
@@ -181,14 +267,49 @@ impl primitive {
         )
     }
 
-    pub fn character(x: i64, y: i64, scale: i64, rgb: i64, ascii: i64) -> Self {
-        if !(32..=126).contains(&ascii) || !(1..=12).contains(&scale) {
+    pub fn character(x: i64, y: i64, size: i64, rgb: i64, ascii: i64) -> Self {
+        if !(32..=126).contains(&ascii) || !(8..=96).contains(&size) {
             return Self::empty;
         }
-        if x <= -6 * scale || x >= width as i64 || y <= -10 * scale || y >= height as i64 + scale {
+        if x <= -2 * size || x >= width as i64 + size || y <= -2 * size || y >= height as i64 + size
+        {
             return Self::empty;
         }
-        Self::new(ascii as u8, x, y, scale, y + 10 * scale, rgb)
+        Self::new(ascii as u8, x, y, size, y + size + size / 4, rgb)
+    }
+
+    // The two 12-bit radius fields leave a byte for opacity without
+    // growing the bounded command list in the service's private data.
+    pub fn gradient(x: i64, y: i64, rx: i64, ry: i64, rgb: i64, alpha: i64) -> Self {
+        if !(1..=4096).contains(&rx)
+            || !(1..=4096).contains(&ry)
+            || x <= -rx
+            || y <= -ry
+            || x >= width as i64 + rx
+            || y >= height as i64 + ry
+        {
+            return Self::empty;
+        }
+        let a = alpha.clamp(0, 255);
+        Self::new(
+            radial,
+            x,
+            y,
+            (rx - 1) | ((a & 15) << 12),
+            (ry - 1) | ((a >> 4) << 12),
+            rgb,
+        )
+    }
+
+    pub fn edge_wash(rgb: i64, opacity: i64, start: i64) -> Self {
+        Self::new(
+            vignette,
+            0,
+            0,
+            opacity.clamp(0, 255),
+            start.clamp(0, 99),
+            rgb,
+        )
     }
 
     pub fn stroke(x: i64, y: i64, x2: i64, y2: i64, rgb: i64) -> Self {
@@ -214,8 +335,29 @@ impl primitive {
         let bottom = i64::from(self.bottom);
         let end = i64::from(self.end);
         let x = i64::from(self.x);
+        if self.tag == radial {
+            let alpha = ((end >> 12) & 15) | ((bottom >> 8) & 240);
+            return uniscreen_gradient::paint(
+                pixels,
+                x,
+                row - top,
+                (end & 4095) + 1,
+                (bottom & 4095) + 1,
+                self.colour,
+                alpha as u8,
+            );
+        }
+        if self.tag == vignette {
+            return uniscreen_gradient::edge_wash(
+                pixels,
+                row,
+                self.colour,
+                end as u32,
+                bottom as u32,
+            );
+        }
         let glyph = (32..=126).contains(&self.tag);
-        if row < top - if glyph { end } else { 0 }
+        if row < top - if glyph { end / 4 } else { 0 }
             || row > bottom
             || (row == bottom && self.tag != line)
         {
@@ -347,10 +489,54 @@ mod tests {
     }
 
     #[test]
+    fn backdrop_filters_both_axes_and_preserves_foreground_and_row_order() {
+        let ops = [
+            primitive::rectangle(0, 0, 1024, 768, 0x141414),
+            primitive::rectangle(100, 200, 1, 1, 0xffffff),
+            primitive::rectangle(60, 200, 1, 1, 0xff0000),
+        ];
+        let mut groups = composition::new();
+        assert!(groups.blur_before_next_group());
+        assert!(!groups.blur_before_next_group());
+        assert!(groups.begin(2, 0, 0, 1024, 768, 255));
+        let mut seen = 0;
+        groups.rows(&ops, |row, pixels| {
+            assert_eq!(row, seen);
+            seen += 1;
+            assert_eq!(pixel(pixels, 0), [20; 3]);
+            assert_eq!(pixel(pixels, 1023), [20; 3]);
+            if row == 200 {
+                assert_eq!(pixel(pixels, 60), [255, 0, 0]);
+                assert_eq!(pixel(pixels, 61), [20; 3]);
+            }
+            if (198..=202).contains(&row) {
+                assert!((21..28).contains(&pixel(pixels, 102)[0]));
+            }
+        });
+        assert_eq!(seen, height);
+    }
+
+    #[test]
+    fn gradient_retains_full_alpha_and_both_radii_in_a_command() {
+        for a in [1, 15, 16, 127, 128, 254, 255] {
+            let ops = [primitive::gradient(1, 0, 4096, 129, 0xffffff, a)];
+            let mut row = [0; 3072];
+            composition::new().paint(0, &ops, &mut row);
+            assert_eq!(pixel(&row, 1), [a as u8; 3]);
+            composition::new().paint(129, &ops, &mut row);
+            assert_eq!(pixel(&row, 1), [0; 3]);
+        }
+        let ops = [primitive::edge_wash(0xffffff, 255, 45)];
+        let mut row = [0; 3072];
+        composition::new().paint(0, &ops, &mut row);
+        assert!(pixel(&row, 0)[0] > 250);
+    }
+
+    #[test]
     fn clipped_layers_do_not_leak_ink_or_stale_data() {
         let ops = [
             primitive::rectangle(0, 0, 1024, 768, 0x123456),
-            primitive::character(0, 0, 2, 0xffffff, i64::from(b'R')),
+            primitive::character(0, 0, 18, 0xffffff, i64::from(b'R')),
             primitive::stroke(-10, 3, 80, 9, 0x657321),
             primitive::rounded(-3, -1, 14, 13, 4, 0x087654),
             primitive::empty,

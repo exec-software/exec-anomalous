@@ -192,3 +192,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0186 — Withdraw rights between supervised rites](0186-withdraw-rights-between-rites.md) — Accepted for the kernel channel and supervised Ny guest.
 - [0231 — Separate display discovery from composition](0231-separate-display-discovery-from-composition.md) — Accepted for Uniscreen. Vesper Radeon identifies the adapter, Oculus composites the frame and the boot framebuffer remains active.
 - [0232 — Name packages and symbols by hierarchy](0232-name-packages-and-symbols-by-hierarchy.md) — Accepted. Family prefixes group independently versioned projects and their code.
+- [0233 — Render Lambda in bounded rows](0233-render-lambda-in-bounded-rows.md) — Accepted for Uniscreen. Ny composes the desktop and the existing row adapter renders proportional outlines, gradients and filtered backdrops.

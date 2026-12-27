@@ -23,6 +23,9 @@ with `make uniscreen-run`. Its two interactive desks, command palette and
 session settings run under Threshold in QEMU. The [vector and display
 update](../Development/2026-12-27%20Vesper%20and%20Oculus.md) adds
 CPU-composited layers, outline type and Vesper's read-only adapter probe.
+The [Lambda rendering pass](../Development/2026-12-27%20Lambda%20Rendering.md)
+adds the compact UNIBAR, proportional type, canvas gradients, Settings blur,
+read-only Wiring and one reversible edit per desk.
 Threshold's framebuffer remains active. The two-workspace demo below
 documents the earlier guest implementation, still available separately. The current
 [native file model](../../docs/adr/0184-one-root-and-tagged-files.md)

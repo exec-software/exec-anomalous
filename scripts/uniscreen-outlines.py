@@ -9,7 +9,6 @@ import argparse
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from textwrap import wrap
 
 try:
     from fontTools.pens.basePen import BasePen
@@ -18,14 +17,15 @@ except ImportError as error:
     raise SystemExit("The offline importer requires Python FontTools (tested with 4.63.0)") from error
 
 
-source_sha256 = "c805f9436dbc268644c1d9584f01a601a653e028e08fd74b9b949f6cf8304d88"
+source_sha256 = "89c3c497f618fdaa0b2d1e98fef93582f28c71debd2c4a8cdf41f190ced2909d"
+notice_sha256 = "04b1a335f0a6ab02b2e9cbf6993fc0970c69a669c653e2d6db9c757a11f82667"
 table = (Path(__file__).resolve().parents[1] /
          "vessels/anomalous-workspace-service/src/uniscreen_outlines.rs")
 
 
 def quantize(point):
     x, y = point
-    return round(x * (1536 / 1233)), round((1493 - y) * (1792 / 1493))
+    return round(2 * x), round(-2 * y)
 
 
 def midpoint(a, b):
@@ -53,7 +53,7 @@ class outline_pen(BasePen):
 
     def _qCurveToOne(self, control, end):
         start = self.cursor
-        if max(abs(start[i] - 2 * control[i] + end[i]) for i in (0, 1)) <= 6:
+        if max(abs(start[i] - 2 * control[i] + end[i]) for i in (0, 1)) <= 4:
             self._lineTo(end)
             return
         a, b = midpoint(start, control), midpoint(control, end)
@@ -71,7 +71,7 @@ def glyph_edges(glyphs, name):
     # The fixed-size scanline buffer must cover every horizontal ray.
     for y in {v for edge in edges for v in edge[:2]}:
         count = sum(a <= y < b for a, b, _, _ in edges)
-        if count % 2 or count > 8:
+        if count % 2 or count > 10:
             raise ValueError(f"{name} has {count} intersections at y={y}")
     return edges
 
@@ -86,27 +86,31 @@ def rows(values, columns):
 def generate(font):
     glyphs = font.getGlyphSet()
     cmap = font.getBestCmap()
+    advances = []
     offsets = [0]
     contents = []
     for code in range(32, 127):
+        advances.append(font["hmtx"][cmap[code]][0])
         edges = glyph_edges(glyphs, cmap[code])
         offsets.append(offsets[-1] + len(edges))
         if edges:
             contents.append(f"        // U+{code:04X} {chr(code)!r}\n")
             contents.append(rows([list(edge) for edge in edges], 3))
 
-    license_text = font["name"].getDebugName(13)
-    notice = "\n\n".join(
-        "\n".join(wrap(paragraph.replace("\n", " "), 82))
-        for paragraph in license_text.strip().split("\n\n")
-    ).strip() + "\n"
-    return f'''//! Printable ASCII outlines derived from DejaVu Sans Mono 2.37.
-//! Source DejaVuSansMono.ttf, SHA-256
+    # Embed the complete OFL terms. The font's name table only carries a
+    # short statement and a link. Pin the notice independently of line endings.
+    doc = table.with_suffix(".md").read_text(encoding="utf-8")
+    notice = doc.partition("```text\n")[2].partition("```")[0]
+    if sha256(notice.encode()).hexdigest() != notice_sha256:
+        raise ValueError("unexpected font license notice")
+    return f'''//! Printable ASCII outlines derived from Noto Sans Regular 2.004.
+//! Source NotoSans-Regular.ttf, SHA-256
 //! {source_sha256}.
 //!
 //! Expand implied on-curve points and bisect each quadratic until the
-//! maximum absolute second difference is at most six font units. Round
-//! (x * 1536 / 1233, (1493 - y) * 1792 / 1493) to nearest, ties to even.
+//! maximum absolute second difference is at most four font units. Round
+//! (2 * x, -2 * y) to nearest, ties to even. Coordinates are relative
+//! to the baseline in 1/2000 em. Advances use the original 1/1000 em.
 //! Keep non-horizontal edges oriented top to bottom. Sort each glyph by
 //! (top, bottom, start x, end x). Offsets include a final sentinel.
 //!
@@ -115,6 +119,7 @@ def generate(font):
 
 #[repr(C)]
 pub(super) struct face {{
+    pub(super) advances: [u16; 95],
     pub(super) offsets: [u16; 96],
     pub(super) edges: [[i16; 4]; {offsets[-1]}],
     notice: [u8; {len(notice)}],
@@ -122,6 +127,8 @@ pub(super) struct face {{
 
 #[rustfmt::skip]
 pub(super) static contours: face = face {{
+    advances: [
+{rows(advances, 12)}    ],
     offsets: [
 {rows(offsets, 12)}    ],
     edges: [
@@ -133,7 +140,7 @@ pub(super) static contours: face = face {{
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("font", type=Path, help="local DejaVuSansMono.ttf, version 2.37")
+    parser.add_argument("font", type=Path, help="local NotoSans-Regular.ttf, version 2.004")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--output", type=Path, help="write to a new file instead of verifying")
     mode.add_argument("--check", action="store_true", help="compare to the repository table (default)")
