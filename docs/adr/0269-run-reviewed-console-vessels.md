@@ -29,12 +29,15 @@ linked program through the existing C ABI.
 
 An operator supplies the complete ELF's SHA-256. The host checks the digest
 and validates both load segments, section permissions, retained symbols,
-entry and return sites. The digest identifies approved bytes. It conveys no
+entry and return sites. The console and exit labels must be distinct
+and both must immediately follow an `INT 0xf3` instruction. The digest
+identifies approved bytes. It conveys no
 authority and provides no assurance about who produced them. Review the
 compiler, runtime, source and build environment separately.
 
 Read the completed disk back before reporting success. Compare its Threshold
-manifest and the linked read-only header and payload at their symbol offsets
+manifest and both extent checksums. Compare the read-only header and
+payload at their linked symbol offsets
 against the in-memory build inputs. Publish the disk SHA-256 for Dimension
 to check against the private copy it boots. This also detects a stale disk
 or wrapper when several programs are built from the same checkout.

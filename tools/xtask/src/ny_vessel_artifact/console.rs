@@ -59,15 +59,26 @@ pub(crate) fn verify_disk(
     {
         return Err("console disk size or Threshold manifest changed".into());
     }
-    let offset = ((stage_2_lba + u64::from(manifest.stage_2.sector_count)) * sector_size) as usize;
-    let kernel = disk
-        .get(offset..offset + manifest.kernel.file_size as usize)
-        .ok_or("console kernel outside disk")?;
+    let kernel = checked_extents(&disk, manifest)?;
     let symbols = listing(root, kernel_elf)?;
     verify_linked(kernel, &symbols, payload)?;
     let digest = program_manifest::hex(&anomalous_program_manifest::sha256(&disk));
     println!("Console vessel disk verified: sha256={digest}");
     Ok(())
+}
+
+fn checked_extents<'a>(disk: &'a [u8], manifest: &threshold_manifest) -> Result<&'a [u8], String> {
+    let read = |lba: u64, extent: &image_extent| {
+        let offset = (lba * sector_size) as usize;
+        disk.get(offset..offset + extent.file_size as usize)
+            .filter(|bytes| fnv_1a(bytes) == extent.hash)
+            .ok_or("console disk extent differs from Threshold manifest".to_string())
+    };
+    read(stage_2_lba, &manifest.stage_2)?;
+    read(
+        stage_2_lba + u64::from(manifest.stage_2.sector_count),
+        &manifest.kernel,
+    )
 }
 
 fn verify_linked(kernel: &[u8], symbols: &str, payload: &artifact) -> Result<(), String> {
@@ -198,7 +209,20 @@ fn inspect(bytes: &[u8], wrapper: PathBuf) -> Result<artifact, String> {
     lookup("__ny_entry")?;
     lookup("anomalous_main")?;
     let image = elf_virtual_bytes(bytes, rx, image_base, rx.file_size as usize)?.to_vec();
-    checked_artifact(wrapper, image, "anomalous_ny_vessel_peer_entry", lookup)
+    let payload = checked_artifact(wrapper, image, "anomalous_ny_vessel_peer_entry", lookup)?;
+    // The dispatcher chooses between these two continuations. Each must
+    // follow the binding's INT 0xf3 and identify a different instruction.
+    let follows_gate = |address: u64| {
+        let resume = (address - image_base) as usize;
+        payload.image[..resume].ends_with(&[0xcd, 0xf3])
+    };
+    if payload.console_return == payload.exit_return
+        || !follows_gate(payload.console_return)
+        || !follows_gate(payload.exit_return)
+    {
+        return Err("invalid console vessel gate continuations".into());
+    }
+    Ok(payload)
 }
 
 // Parse only the retained static symbol table in the checked snapshot. The

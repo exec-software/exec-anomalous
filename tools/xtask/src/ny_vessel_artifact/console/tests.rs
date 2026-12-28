@@ -11,6 +11,34 @@ fn profile_requires_an_explicit_payload_and_excludes_peers() {
     assert!(check_profile(&[], false).is_ok());
 }
 
+#[test]
+fn both_disk_extents_must_match_the_manifest() {
+    let extent = |bytes: &[u8]| image_extent {
+        file_size: bytes.len() as u32,
+        sector_count: 1,
+        hash: fnv_1a(bytes),
+    };
+    let manifest = threshold_manifest {
+        stage_2: extent(b"boot"),
+        kernel: extent(b"code"),
+        kernel_memory_size: 4,
+        kernel_entry_address: kernel_load_address,
+    };
+    let stage = (stage_2_lba * sector_size) as usize;
+    let kernel = stage + sector_size as usize;
+    let mut disk = vec![0; kernel + 4];
+    disk[stage..stage + 4].copy_from_slice(b"boot");
+    disk[kernel..].copy_from_slice(b"code");
+    assert_eq!(checked_extents(&disk, &manifest).unwrap(), b"code");
+    for index in [stage, kernel] {
+        disk[index] ^= 1;
+        assert!(checked_extents(&disk, &manifest).is_err());
+        disk[index] ^= 1;
+    }
+    disk.pop();
+    assert!(checked_extents(&disk, &manifest).is_err());
+}
+
 // Use the real binding and linker script, with inert stand-ins for the user
 // functions. No compiler SDK or kernel is required and no ELF is executed.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -153,17 +181,28 @@ mod linked {
         let sh = elf_u64(&bytes, 40).unwrap() as usize;
         let sym = &elf.section_headers[5];
         let strings = &elf.section_headers[6];
-        let mode = (sym.offset as usize..(sym.offset + sym.size) as usize)
-            .step_by(24)
-            .find(|&offset| {
-                let start = strings.offset as usize + elf_u32(&bytes, offset).unwrap() as usize;
-                bytes[start..].starts_with(b"anomalous_ny_vessel_mode\0")
-            })
-            .unwrap();
+        let symbol = |name: &[u8]| {
+            (sym.offset as usize..(sym.offset + sym.size) as usize)
+                .step_by(24)
+                .find(|&offset| {
+                    let start = strings.offset as usize + elf_u32(&bytes, offset).unwrap() as usize;
+                    bytes[start..].starts_with(name)
+                })
+                .unwrap()
+        };
+        let mode = symbol(b"anomalous_ny_vessel_mode\0");
+        let console = symbol(b"anomalous_ny_vessel_console_return\0") + 8;
+        let exit = symbol(b"anomalous_ny_vessel_exit_return\0") + 8;
+        let mut duplicate = bytes.clone();
+        duplicate[console..console + 8].copy_from_slice(&bytes[exit..exit + 8]);
+        assert!(inspect(&duplicate, PathBuf::new()).is_err());
+        let gate = (elf_u64(&bytes, console).unwrap() - image_base + page_size - 2) as usize;
         let rx = 64;
         let rw = rx + 56;
         assert!(inspect(&bytes, PathBuf::new()).is_ok());
         for (offset, value, reason) in [
+            (gate, 0, "missing INT instruction"),
+            (gate + 1, 0, "wrong interrupt vector"),
             (16, 3, "ET_DYN"),
             (18, 3, "machine"),
             (24, 1, "entry"),
