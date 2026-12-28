@@ -14,7 +14,7 @@ pub(super) enum event {
     #[default]
     empty,
     refused([u64; 4]),
-    verified([u64; 4]),
+    verified([u64; 4], [u64; 4]),
 }
 
 fn matches_stack(state: &runtime) -> bool {
@@ -51,14 +51,20 @@ impl event {
         prepared: &prepared_scheduler_call_reply<'_>,
         base: u64,
     ) {
-        let Self::refused(ticket) = *self else {
-            fail("android_guard_receipt");
+        let (ticket, previous) = match *self {
+            Self::refused(ticket) => (ticket, ticket),
+            Self::verified(ticket, previous) => (ticket, previous),
+            Self::empty => fail("android_guard_receipt"),
         };
         let tasks = prepared.tasks();
         let scheduler = prepared.scheduler();
         let call = prepared.authorization();
         if !execution.has_android_stack_guard()
-            || !close_reply::follows(ticket, call.correlation_words())
+            || !crate::arch::x86_64::linux_loader_reply::follows_mapping(
+                previous,
+                call.correlation_words(),
+                1,
+            )
         {
             fail("android_guard_successor");
         }
@@ -108,14 +114,14 @@ impl event {
                 fail("android_guard_suffix");
             }
         }
-        *self = Self::verified(ticket);
+        *self = Self::verified(ticket, call.correlation_words());
     }
 
     pub(super) fn qualified(&self, state: &runtime) -> bool {
         if state.scenario < 12 {
             return matches!(self, Self::empty) && !state.execution.has_android_stack_guard();
         }
-        matches!(self, Self::verified(ticket) if *ticket == state.reply_correlations[12])
+        matches!(self, Self::verified(ticket, latest) if *ticket == state.reply_correlations[12] && *latest == state.reply_correlations[state.raw_calls as usize - 1])
             && matches_stack(state)
             && state.execution.has_android_stack_guard()
             && state.boundaries[12].result_bits == 0

@@ -2967,6 +2967,8 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         18 if android_profile && state.selected == 2 && state.started[2] => {
             reply = if state.sequence == 1 {
                 android::read_stack(state, value)
+            } else if state.sequence == 14 {
+                android::read_descriptor(state, value)
             } else {
                 android::read_access(state, value)
             };
