@@ -1,0 +1,75 @@
+# Repository and symbol hierarchy
+
+Anomalous uses a microservice-inspired breakdown. A driver, rite package,
+application or other independently shipped component owns a repository,
+a build and a version. The kernel, Threshold, core specifications and
+decision records stay in the root. A package may be linked into another
+service. Packaging alone implies no new process or privileges.
+
+## Name the area first
+
+Use `exec-anomalous-<area>-<project>` and mount the package at
+`<area>/<project>`. Keep the same spelling in the repository name, gitlink,
+build inputs and documentation. The area names the family. The project
+identifies one member. Search or sort by a common prefix to list a family.
+
+| Area | Repository prefix | Example or purpose |
+| --- | --- | --- |
+| Vesper | `exec-anomalous-vesper-` | [Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon) at `vesper/radeon` and [EDID](https://github.com/exec-software/exec-anomalous-vesper-edid) at `vesper/edid` |
+| Rite | `exec-anomalous-rite-` | Every independently packaged rite uses this prefix |
+| Vessels | `exec-anomalous-vessels-` | [Atoma](https://github.com/exec-software/exec-anomalous-vessels-atoma) at `vessels/atoma` |
+| Reliquary | `exec-anomalous-reliquary-` | Antimatter and Fission applications |
+| Grimoire | `exec-anomalous-grimoire-` | Effigy and Matrix codices |
+
+A **familiar** is a driver vessel. **Vesper** is the repository area for
+drivers. A **rite** describes an operation. Its invocation still needs
+the appropriate rights. These names do not change authority.
+
+## Sort code the same way
+
+Put the broadest scope first in module paths, identifiers, functions and
+tests. Use underscores in code and hyphens in repository names. Put the
+specific subject or operation last. For example, these names group by
+subsystem, then by object.
+
+```text
+exec_rendering_audio_world_*
+exec_rendering_scene_actor_claude
+exec_rendering_scene_actor_nathan
+```
+
+The asterisk denotes a search pattern. A search for
+`exec_rendering_scene_actor_` lists both actors. Likewise, filter by
+`exec_anomalous_vessel_` for vessel symbols, then by the vessel name.
+Radeon's Ny module is `vesper.radeon`. Its operations include
+`exec_anomalous_vesper_radeon_probe` and
+`exec_anomalous_vesper_radeon_description`. The monitor timing decoder
+is `exec_anomalous_vesper_edid_timing` in `vesper.edid`. In the desktop, search for
+`exec_anomalous_oculus_` and narrow to `exec_anomalous_oculus_unibar_`
+or `exec_anomalous_oculus_shortcut_`. Preserve names mandated by
+an external interface. Coordinate callers and tests when changing a symbol.
+
+## Package and consume a component
+
+1. Start new packages with the [Execute Starter Kit](https://github.com/exec-software/exec).
+   Run `sh setup.sh --name <project>` in the new repository. Keep the
+   project's Djinn manifest and version with the code.
+2. Run Djinn inspection, the integrity and secret audit, and the component
+   tests. Publish the component revision and verify a clean checkout.
+3. Pin that revision in Anomalous, update the build entry, and exercise the
+   consuming artifact. Record the path, URL and commit in the
+   [source audit](../tools/audit_secrets.py). To build the [Uniscreen
+   guest](../oculus/README.md#boot-the-uniscreen-in-anomalous), initialize
+   the two display drivers and the default agent with
+   `git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
+
+The planned CI pipeline will discover packages by area and collect their
+versions. Planned system updates will use those packages. Today the root
+gitlink selects the tested revision. A repository name is neither a
+release nor proof that a package is installed.
+
+See [ADR 0172](adr/0172-adopt-the-gigarepo-layout-and-the-grimoire-term.md),
+[versioning](adr/0174-adopt-the-rolling-version-scheme.md) and the
+[driver boundary](adr/0243-separate-display-discovery-from-composition.md).
+[ADR 0244](adr/0244-name-packages-and-symbols-by-hierarchy.md) records
+the naming decision and how to check a new integration.

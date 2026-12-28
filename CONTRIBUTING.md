@@ -25,8 +25,9 @@ An architectural proposal should state:
 Run [Djinn](docs/djinn.md) from the repository root on x86-64 Linux with
 Git and Python 3.11 or newer. See the [build guide](docs/development-guide.md#build-and-boot)
 for the Rust toolchain and VM requirements. Start with `./djinn test` for
-host tests. Before the full check, provision the [pinned Linux inputs](readme.md#pinned-linux-regression-inputs)
-and a compatible [Oculus SDK](oculus/README.md#dependencies).
+host tests. Before the full check, run `./setup.sh --components` to
+initialize the [source units](docs/source-units.md), then provision the [pinned Linux inputs](readme.md#pinned-linux-regression-inputs)
+and a compatible [Oculus SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
 
 ~~~sh
 ./djinn check
@@ -57,9 +58,11 @@ Execute Software and community contributors are recognized in
 community section when submitting a contribution.
 
 Keep workstation paths, private service names, credentials, and unredacted
-runtime captures outside the repository. Use `./djinn scan` before publication in a checkout
-with uninitialized submodules. It checks the working tree, staged changes,
-reachable Git history and the reviewed submodule pins. To keep detailed
+runtime captures outside the repository. Use `./djinn scan` before publication.
+Leave Effigy and Matrix uninitialized. The audit checks the working tree,
+staged changes, reachable parent history, all seven reviewed submodule pins
+and the source files of any initialized Oculus and Eidolon mounts or
+[guest packages](docs/djinn.md#scan-source-and-history). To keep detailed
 reports in a private directory, invoke the scanner directly.
 
 ```sh

@@ -8,17 +8,20 @@ use anomalous_abi::{
     id_128, rite_call, rite_display_patch_v1, rite_exit_payload, rite_operation, rite_payload_kind,
     rite_physical_input_v1, rite_physical_input_v1_size, rite_reply, rite_rights, rite_status,
 };
-use anomalous_desktop_compositor::{
-    composition_frame, frame_height, frame_width, row_byte_count, surface_binding,
-};
+#[cfg(not(feature = "uniscreen"))]
+use anomalous_desktop_compositor::{composition_frame, surface_binding};
+use anomalous_desktop_compositor::{frame_height, frame_width, row_byte_count};
+#[cfg(not(feature = "uniscreen"))]
 use anomalous_desktop_workspace::{
     client_grants, client_origin, demo_content, desktop, desktop_command, desktop_control,
     render_view, update_ticket, window_capacity,
 };
+#[cfg(not(feature = "uniscreen"))]
 use anomalous_window_surface::{
     canvas, demo_byte_count, demo_height, demo_stride, demo_width, draw_graphics_demo, frame,
     graphics_demo_label,
 };
+#[cfg(not(feature = "uniscreen"))]
 use anomalous_workspace_service::{
     command_for_with_modifiers, editor_focused, expected_policy_rejection, input_reset_command,
     keyboard_state, pointer_state, prepare_keyboard_update,
@@ -29,6 +32,8 @@ use core::{mem, panic::PanicInfo};
 mod mailbox_copy;
 #[cfg(feature = "native_remote")]
 mod native_remote;
+#[cfg(feature = "uniscreen")]
+mod uniscreen;
 
 const mailbox_address: usize = include!(concat!(env!("OUT_DIR"), "/mailbox.rs"));
 const payload_offset: usize = 40;
@@ -44,13 +49,16 @@ const _: () = {
 global_asm!(include_str!(env!("WORKSPACE_ENTRY")), options(att_syntax));
 unsafe extern "C" {
     fn anomalous_workspace_service_rite();
+    #[cfg(not(feature = "uniscreen"))]
     fn anomalous_workspace_service_controlled_fault() -> !;
+    #[cfg(not(feature = "uniscreen"))]
     fn anomalous_workspace_service_bad_flags() -> !;
+    #[cfg(not(feature = "uniscreen"))]
     fn anomalous_workspace_service_bad_mailbox() -> !;
 }
 
 #[unsafe(no_mangle)]
-#[cfg(not(feature = "native_remote"))]
+#[cfg(not(any(feature = "native_remote", feature = "uniscreen")))]
 extern "C" fn anomalous_workspace_service_run() -> ! {
     let _ = run();
     // Any unexpected bridge/model failure withdraws the service. It must never
@@ -58,6 +66,7 @@ extern "C" fn anomalous_workspace_service_run() -> ! {
     unsafe { asm!("ud2", options(noreturn, nomem, nostack)) }
 }
 
+#[cfg(not(feature = "uniscreen"))]
 fn run() -> Result<(), ()> {
     // Two complete immutable public content frames fit the existing bounded
     // user stack. No application receives the framebuffer or kernel stage.
@@ -88,6 +97,7 @@ fn run() -> Result<(), ()> {
     run_desktop(&frames)
 }
 
+#[cfg(not(feature = "uniscreen"))]
 fn run_desktop(frames: &[frame<'_>; 2]) -> Result<(), ()> {
     let (mut model, control, initial) =
         desktop::new_demo(frame_width, frame_height).map_err(|_| ())?;
@@ -222,6 +232,7 @@ fn run_desktop(frames: &[frame<'_>; 2]) -> Result<(), ()> {
     }
 }
 
+#[cfg(not(feature = "uniscreen"))]
 fn present(
     model: &mut desktop,
     control: &desktop_control,
@@ -249,6 +260,7 @@ fn present(
     Ok(())
 }
 
+#[cfg(not(feature = "uniscreen"))]
 fn compose_candidate<'view, 'pixels>(
     view: &render_view<'view>,
     frames: &'pixels [frame<'pixels>; 2],

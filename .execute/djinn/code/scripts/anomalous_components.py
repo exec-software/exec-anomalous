@@ -106,6 +106,9 @@ def targets() -> dict[str, str]:
         f"{component}-{name}": description
         for component, entries in (("oculus", oculus), ("eidolon", eidolon))
         for name, description in entries.items()
+    } | {
+        "cleanup-smoke": "Check inventory policy, file reclamation and schedule persistence",
+        "cleanup-atoma-smoke": "Exercise approved Atoma cleanup in an isolated profile",
     }
 
 
@@ -214,17 +217,39 @@ def _host_sources(cwd, name):
             "surface/reactor_view",
         )
     ]
-    for unit in ("surface/monitor.ny", "host/wiring.ny", "surface/peak.ny"):
+    for unit in (
+        "surface/monitor.ny",
+        "host/wiring.ny",
+        "surface/peak.ny",
+        "surface/unibar_actions.ny",
+        "surface/unibar_glyphs.ny",
+        "surface/unibar.ny",
+    ):
         if (cwd / upstream / unit).is_file():
             sources.append(upstream / unit)
-    sources.extend([local / f"scene_{storage[1]}.ny", local / "core.ny", local / "instruments.ny"])
+    dock = "catalogue" if (cwd / upstream / "surface/unibar_actions.ny").is_file() else "legacy"
+    sources.extend(
+        [
+            local / f"scene_{storage[1]}.ny",
+            local / f"dock_{dock}.ny",
+            local / "core.ny",
+            local / "instruments.ny",
+        ]
+    )
     if name != "lambda-smoke":
+        # Use the same presenter selection as the interactive Linux launcher.
+        peak = subprocess.check_output(
+            ["./scripts/peak-adapter.sh", upstream.parent], cwd=cwd, text=True
+        ).strip()
+        sources.append(Path(peak))
         kit = Path(os.environ.get("DIMENSION_DIR", "../../exec-anomalous-dimension")) / "code"
         sources.extend(
             upstream / unit
             for unit in ("host/metrics.ny", "surface/access.ny", "surface/wiring_view.ny")
         )
         sources.append(kit / "anomalous.desk/open.ny")
+        cleanup = Path(os.environ.get("CLEANUP_DIR", "../vessels/cleanup")) / "code/vessels"
+        sources.extend([cleanup / "cleanup.ny", cleanup / "cleanup_host.ny"])
         sources.extend(
             local / f"{unit}.ny"
             for unit in (
@@ -235,6 +260,7 @@ def _host_sources(cwd, name):
                 "connected",
                 "inspection",
                 "canvas",
+                "desk_actions",
                 "commands",
                 "tooltip",
                 "preferences",
@@ -461,9 +487,20 @@ def run(root: Path, name: str, args: list[str]) -> int:
         print(f"{name} takes no arguments", file=sys.stderr)
         return 2
     try:
+        if component == "cleanup":
+            package = root.resolve() / "vessels" / "cleanup"
+            if package.is_symlink() or not (package / "scripts/cleanup.sh").is_file():
+                raise ValueError("Run git submodule update --init vessels/cleanup")
+            if action == "smoke":
+                _exec(package, "./scripts/cleanup.sh", "smoke")
+            else:
+                _exec(package, "./scripts/atoma.sh")
+            return 0
         cwd = root.resolve() / component
         if cwd.is_symlink() or not cwd.is_dir():
             raise ValueError(f"Expected a component directory at {cwd}")
+        if (root / ".gitmodules").is_file() and not (cwd / "version").is_file():
+            raise ValueError(f"Missing {component} sources. Run ./setup.sh --components")
         if component == "oculus":
             _oculus(cwd, action)
         else:

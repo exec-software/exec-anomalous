@@ -30,7 +30,7 @@ const pinned_tools: [(&str, &str); 3] = [
 ];
 /// The archive the vessel links. Pinned separately from the manifest so a
 /// generation that changed only this file is still rejected.
-const pinned_runtime: (&str, &str) = (
+pub(super) const pinned_runtime: (&str, &str) = (
     "nillib/native/libnilruntime_freestanding.a",
     "e9cfa0dfab9009bf23ec76369be2dc43af43dd1cbf0cbc76aac37bbea4a34a51",
 );
@@ -195,7 +195,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     // The emitted object must need the runtime ABI and nothing else. A libc
     // name here is the reverse-engineered-stub problem this vessel exists to
     // be free of, so it fails the build rather than being stubbed.
-    check_object_imports(root, &vessel_object)?;
+    check_object_imports(root, &vessel_object, &expected_object_imports)?;
 
     // The interpreter can no longer act as a semantic oracle for this vessel,
     // because the vessel reaches a symbol only a native object's host can
@@ -292,7 +292,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     Ok(artifact)
 }
 
-fn checked_sdk(root: &Path) -> Result<PathBuf, String> {
+pub(super) fn checked_sdk(root: &Path) -> Result<PathBuf, String> {
     let sdk = fs::canonicalize(root.join("runtime")).map_err(|_| {
         "Ny runtime missing; refresh it with scripts/refresh-ny-runtime.sh before this opt-in proof"
     })?;
@@ -355,7 +355,11 @@ fn check_matrix_response(nil: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn check_object_imports(root: &Path, object: &Path) -> Result<(), String> {
+pub(super) fn check_object_imports(
+    root: &Path,
+    object: &Path,
+    expected: &[&str],
+) -> Result<(), String> {
     let text = String::from_utf8(run_output_checked(
         root,
         "nm",
@@ -372,10 +376,10 @@ fn check_object_imports(root: &Path, object: &Path) -> Result<(), String> {
         .collect();
     imports.sort_unstable();
     imports.dedup();
-    if imports != expected_object_imports {
+    if imports != expected {
         return Err(format!(
             "Ny vessel object imports {imports:?}, not the expected runtime ABI \
-             {expected_object_imports:?}"
+             {expected:?}"
         ));
     }
     Ok(())
@@ -584,7 +588,7 @@ fn sha256(root: &Path, path: &Path) -> Result<String, String> {
     Ok(value.to_owned())
 }
 
-fn run_stage(
+pub(super) fn run_stage(
     directory: &Path,
     program: &Path,
     arguments: &[std::ffi::OsString],

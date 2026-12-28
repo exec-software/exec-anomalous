@@ -50,12 +50,32 @@ Keep these images on virtual disks.
 | `./djinn check` | Rust formatting, host tests, freestanding configurations, artifact and image checks, Clippy, script tests and standalone Oculus proofs. |
 | `./djinn ci` | Scan, format check, project inspection, audit tests, manual build and verification, provider tests, `test`, `check`, the normal image and the QEMU boot smoke test, stopping at the first failure. |
 
+Run `./setup.sh --components` for the [optional source units](source-units.md).
+The reference codec uses Eidolon, `check` uses Oculus and `ci` requires both.
 Before running `check`, provide the [pinned Linux loader inputs](../readme.md#pinned-linux-regression-inputs)
 and a [compatible standalone SDK](optional-runtime.md#choose-an-installed-sdk)
 for Oculus. The loader checks validate file contents, so a newer host
 distribution may need paths to retained copies. For `ci`, also install
 the scanner, formatter, QEMU and Python Markdown (`python3-markdown` on
 Ubuntu) for the documentation tests. Run a guest check to verify a boot.
+
+## Check Storage Cleanup
+
+For the hosted desktop, work in a separate checkout from the plain source
+audit. Set `NIL_SDK` to the directory containing the host compiler,
+interpreter and `nilstd/`. For the agent provider, set `DIMENSION_DIR`
+to an absolute checkout of [Dimension with cleanup](https://github.com/exec-software/exec-anomalous-dimension/tree/32f0cb08b462cec2c805fa4675911dc7cc3e1211).
+
+```sh
+git submodule update --init vessels/cleanup
+./djinn run -- cleanup-smoke
+./djinn run -- cleanup-atoma-smoke
+```
+
+Both commands create disposable private profiles. The
+[desktop guide](../oculus/README.md#dependencies) lists the additional
+Lambda and display inputs for the hosted Settings checks. The boot image
+does not require the cleanup package.
 
 ## Format code
 
@@ -86,10 +106,16 @@ The workflow uses a full fetch and read-only repository access. Check
 for the actual start time and result. To rerun manually, select **Run workflow**
 in the source audit. Manual runs and push checks have different event labels.
 
-Use a clean checkout **without initialized submodules** for this scan.
-The audit records the two reviewed Git pins and scans `.gitmodules`.
-Unknown pins, missing directories and populated submodules stop the scan.
-Audit external repositories separately in their own checkouts.
+A plain clone with no initialized submodules is sufficient. The audit
+records all eight reviewed Git pins and scans `.gitmodules`. When Oculus or
+Eidolon is present, the audit verifies the clean checkout at its pinned
+commit and exports its source files for scanning. The
+[Uniscreen guest](../oculus/readme.md#boot-the-uniscreen-in-anomalous) can
+mount clean checkouts of Vesper Radeon, Vesper EDID and Atoma the same way,
+at their reviewed revisions. Leave Effigy, Matrix and Storage Cleanup
+uninitialized. Unknown pins, missing directories, changed pins and
+unexpected or dirty contents stop the scan. Audit each child repository's
+history separately.
 Detailed reports remain private and temporary. To retain local evidence,
 follow the [contributor instructions](../CONTRIBUTING.md).
 
@@ -128,6 +154,8 @@ for additional image, inspection and boot targets.
 
 ## Optional components
 
+Run `./setup.sh --components` to initialize Oculus and Eidolon. See
+[source units](source-units.md) for a selective checkout or a standalone package.
 Pass a target and its arguments after `./djinn run --`. Use absolute
 paths for inputs shared across components. The Oculus and Eidolon
 commands run in their respective directories.
@@ -140,8 +168,8 @@ export NY_RUNTIME_DIR=/absolute/path/to/sdk
 
 The default SDK directory is `runtime/`. The [runtime guide](optional-runtime.md)
 lists current NIL and legacy Ny tool names, native library requirements
-and separate pins for the Ny object and vessel. [Eidolon](../eidolon/README.md)
-needs an LLVM-enabled SDK for native tests. [Oculus](../oculus/README.md#dependencies)
+and separate pins for the Ny object and vessel. [Eidolon](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/readme.md)
+needs an LLVM-enabled SDK for native tests. [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies)
 uses a separate `NIL_SDK` selection for its Linux host controller.
 
 The project targets run directly through Djinn. GNU Make is needed only
@@ -161,11 +189,12 @@ image layout and boot assertions. A workspace-wide Cargo build would
 select the host linker for freestanding vessels. Use the named targets
 to preserve their individual build settings.
 
-The provider tests include rendering a small manual with Python Markdown.
+The provider tests require both source units and Python Markdown.
 To run the tests and inspect the underlying image builder's commands, use
 the following from the repository root.
 
 ```sh
+./setup.sh --components
 python3 -B -m unittest discover -s tools -p 'test_djinn*.py'
 cargo run --locked --package xtask -- --help
 ```

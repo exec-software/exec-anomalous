@@ -44,6 +44,11 @@ use crate::scheduler::scheduler_table;
 use crate::scheduler::{scheduler_context, scheduler_error};
 use crate::task::{synthetic_origin_metadata, task_table};
 
+#[cfg(all(
+    feature = "android_linker_test",
+    not(feature = "source_mapping_execute_test")
+))]
+pub(super) mod android_mapping;
 #[cfg(feature = "linux_loader_entry_test")]
 pub(super) mod loader_mapping_lifetime;
 #[cfg(feature = "linux_loader_entry_test")]
@@ -129,6 +134,11 @@ pub(super) type owned_execution = owned_execution_group<2>;
 /// remains retained until explicit teardown. The legacy alias keeps two slots.
 #[must_use = "retain every acquired resource through explicit finish, including errors"]
 pub(super) struct owned_execution_group<const task_count: usize> {
+    #[cfg(all(
+        feature = "android_linker_test",
+        not(feature = "source_mapping_execute_test")
+    ))]
+    android_mapping: Option<android_mapping::retained>,
     #[cfg(feature = "linux_loader_entry_test")]
     loader_mapping: Option<loader_mapping_lifetime::retained_mapping>,
     launches: [Option<prepared_launch>; task_count],
@@ -187,6 +197,11 @@ unsafe impl<const task_count: usize> mapping_memory for return_mapping_view<'_, 
 impl<const task_count: usize> owned_execution_group<task_count> {
     pub(super) fn new() -> Self {
         Self {
+            #[cfg(all(
+                feature = "android_linker_test",
+                not(feature = "source_mapping_execute_test")
+            ))]
+            android_mapping: None,
             #[cfg(feature = "linux_loader_entry_test")]
             loader_mapping: None,
             launches: core::array::from_fn(|_| None),
@@ -1000,6 +1015,42 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         }
     }
 
+    /// A match by any one of index, identity or root must authenticate all
+    /// three. The independent veil keeps its original mapping and binding.
+    #[cfg(all(
+        feature = "android_linker_test",
+        not(feature = "source_mapping_execute_test")
+    ))]
+    fn android_caller_mapping(
+        &self,
+        index: usize,
+        launch: &prepared_launch,
+    ) -> Result<Option<&android_mapping::retained>, user_copy_error> {
+        let Some(slot) = self.android_mapping.as_ref() else {
+            return Ok(None);
+        };
+        if self.loader_mapping.is_some() {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        let identity = launch.task().ok_or(user_copy_error::task_binding)?;
+        let root = launch
+            .mapping()
+            .root_address()
+            .ok_or(user_copy_error::owner_unavailable)?;
+        if index != 0 && root != slot.proposal.root && identity != slot.proposal.caller {
+            return Ok(None);
+        }
+        if !launch.is_committed()
+            || !launch.has_multi_region_profile()
+            || !launch.mapping().is_ready()
+            || !self.activated[index]
+            || !slot.attached(identity, index, root)
+        {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        Ok(Some(slot))
+    }
+
     #[cfg(any(feature = "application_profile_test", feature = "owned_source_test"))]
     fn copy_task_index(
         &self,
@@ -1068,6 +1119,15 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         } else {
             validate_binding
         };
+        #[cfg(all(
+            feature = "android_linker_test",
+            not(feature = "source_mapping_execute_test")
+        ))]
+        let validate_binding = if self.android_caller_mapping(index, launch)?.is_some() {
+            super::user_copy::validate_loader_mapping_copy_binding
+        } else {
+            validate_binding
+        };
         validate_binding(
             identity,
             launch.admission().bounds(),
@@ -1100,6 +1160,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         #[cfg(feature = "linux_loader_entry_test")] retained: Option<
             &'a loader_mapping_lifetime::retained_mapping,
         >,
+        #[cfg(all(
+            feature = "android_linker_test",
+            not(feature = "source_mapping_execute_test")
+        ))]
+        android: Option<&'a android_mapping::retained>,
         access: &mut bootstrap_physical_access_group<task_count>,
         direction: copy_direction,
         address: u64,
@@ -1126,6 +1191,18 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             // both owners and the committed graft remain borrowed by the spans.
             return unsafe {
                 graft.preflight_user_copy(base, slot.mapping(), access, direction, address, length)
+            };
+        }
+        #[cfg(all(
+            feature = "android_linker_test",
+            not(feature = "source_mapping_execute_test")
+        ))]
+        if let Some(slot) = android.filter(|slot| launch.task() == Some(slot.proposal.caller)) {
+            let (graft, mapping) = slot.admitted()?;
+            // SAFETY: The current caller binding retains the admitted anonymous
+            // owner and the exact active caller root through the byte copy.
+            return unsafe {
+                graft.preflight_user_copy(base, mapping, access, direction, address, length)
             };
         }
         // SAFETY: Exact current owner and its complete original tree remain live.
@@ -1156,6 +1233,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 launch,
                 #[cfg(feature = "linux_loader_entry_test")]
                 self.loader_mapping.as_ref(),
+                #[cfg(all(
+                    feature = "android_linker_test",
+                    not(feature = "source_mapping_execute_test")
+                ))]
+                self.android_mapping.as_ref(),
                 &mut self.access,
                 copy_direction::from_user,
                 user_address,
@@ -1203,6 +1285,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 launch,
                 #[cfg(feature = "linux_loader_entry_test")]
                 self.loader_mapping.as_ref(),
+                #[cfg(all(
+                    feature = "android_linker_test",
+                    not(feature = "source_mapping_execute_test")
+                ))]
+                self.android_mapping.as_ref(),
                 &mut self.access,
                 copy_direction::to_user,
                 user_address,
@@ -1244,6 +1331,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 launch,
                 #[cfg(feature = "linux_loader_entry_test")]
                 self.loader_mapping.as_ref(),
+                #[cfg(all(
+                    feature = "android_linker_test",
+                    not(feature = "source_mapping_execute_test")
+                ))]
+                self.android_mapping.as_ref(),
                 &mut self.access,
                 copy_direction::to_user,
                 user_address,
@@ -1328,6 +1420,18 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             } else {
                 super::user_copy::validate_loader_suspended_copy_binding
             }
+        } else {
+            validate_binding
+        };
+        #[cfg(all(
+            feature = "android_linker_test",
+            not(feature = "source_mapping_execute_test")
+        ))]
+        let validate_binding = if let Some(slot) = self.android_caller_mapping(caller, launch)? {
+            if !slot.successor(authorization) {
+                return Err(user_copy_error::task_binding);
+            }
+            super::user_copy::validate_loader_mapping_suspended_copy_binding
         } else {
             validate_binding
         };
@@ -1490,6 +1594,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         #[cfg(feature = "linux_loader_entry_test")] retained: Option<
             &'a loader_mapping_lifetime::retained_mapping,
         >,
+        #[cfg(all(
+            feature = "android_linker_test",
+            not(feature = "source_mapping_execute_test")
+        ))]
+        android: Option<&'a android_mapping::retained>,
         access: &mut bootstrap_physical_access_group<task_count>,
         current_root: u64,
         direction: copy_direction,
@@ -1530,6 +1639,26 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 )
             };
         }
+        #[cfg(all(
+            feature = "android_linker_test",
+            not(feature = "source_mapping_execute_test")
+        ))]
+        if let Some(slot) = android.filter(|slot| launch.task() == Some(slot.proposal.caller)) {
+            let (graft, mapping) = slot.admitted()?;
+            // SAFETY: The sealed successor call keeps this caller suspended.
+            // Both owners remain borrowed through the independent veil copy.
+            return unsafe {
+                graft.preflight_inactive_user_copy(
+                    base,
+                    mapping,
+                    access,
+                    current_root,
+                    direction,
+                    address,
+                    length,
+                )
+            };
+        }
         // SAFETY: The authenticated caller and independent current root remain
         // retained; the complete ordinary translation path is still checked.
         unsafe {
@@ -1562,6 +1691,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                     .ok_or(user_copy_error::owner_unavailable)?,
                 #[cfg(feature = "linux_loader_entry_test")]
                 self.loader_mapping.as_ref(),
+                #[cfg(all(
+                    feature = "android_linker_test",
+                    not(feature = "source_mapping_execute_test")
+                ))]
+                self.android_mapping.as_ref(),
                 &mut self.access,
                 current_root,
                 copy_direction::to_user,
@@ -1603,6 +1737,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                     .ok_or(user_copy_error::owner_unavailable)?,
                 #[cfg(feature = "linux_loader_entry_test")]
                 self.loader_mapping.as_ref(),
+                #[cfg(all(
+                    feature = "android_linker_test",
+                    not(feature = "source_mapping_execute_test")
+                ))]
+                self.android_mapping.as_ref(),
                 &mut self.access,
                 current_root,
                 copy_direction::from_user,
@@ -1645,6 +1784,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                     .ok_or(user_copy_error::owner_unavailable)?,
                 #[cfg(feature = "linux_loader_entry_test")]
                 self.loader_mapping.as_ref(),
+                #[cfg(all(
+                    feature = "android_linker_test",
+                    not(feature = "source_mapping_execute_test")
+                ))]
+                self.android_mapping.as_ref(),
                 &mut self.access,
                 current_root,
                 copy_direction::to_user,
@@ -1691,6 +1835,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                     .ok_or(user_copy_error::owner_unavailable)?,
                 #[cfg(feature = "linux_loader_entry_test")]
                 self.loader_mapping.as_ref(),
+                #[cfg(all(
+                    feature = "android_linker_test",
+                    not(feature = "source_mapping_execute_test")
+                ))]
+                self.android_mapping.as_ref(),
                 &mut self.access,
                 current_root,
                 copy_direction::to_user,
@@ -1766,6 +1915,31 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             };
             if observed.map_err(|_| "owned_runtime_caller_tree")? != root {
                 return Err("owned_runtime_caller_root");
+            }
+        }
+        #[cfg(all(
+            feature = "android_linker_test",
+            not(feature = "source_mapping_execute_test")
+        ))]
+        if let Some(slot) = self.android_mapping.as_ref() {
+            let launch = self.launches[index]
+                .as_ref()
+                .ok_or("owned_android_caller_owner")?;
+            if self
+                .android_caller_mapping(index, launch)
+                .map_err(|_| "owned_android_caller_blocked")?
+                .is_some()
+            {
+                let (graft, mapping) = slot.admitted().map_err(|_| "owned_android_caller_graft")?;
+                // SAFETY: The independent veil is current. Both exact owners
+                // remain retained under the original admission through CR3
+                // selection. The verifier also requires both roots inactive.
+                let observed =
+                    unsafe { graft.verify_selection(launch.mapping(), mapping, &mut self.access) }
+                        .map_err(|_| "owned_android_caller_tree")?;
+                if observed != root {
+                    return Err("owned_android_caller_root");
+                }
             }
         }
         // SAFETY: Validated resident kernel/alias keeps the current handler stack
@@ -1906,6 +2080,13 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         circles: &mut circle_table,
         fail_stack: Option<usize>,
     ) -> Result<(), &'static str> {
+        #[cfg(all(
+            feature = "android_linker_test",
+            not(feature = "source_mapping_execute_test")
+        ))]
+        if self.android_mapping.is_some() {
+            return Err("owned_finish_android_mapping");
+        }
         #[cfg(feature = "linux_loader_entry_test")]
         if self.loader_mapping.is_some() {
             return Err("owned_finish_runtime_mapping");

@@ -9,7 +9,7 @@
 //! personality's runtime arrives in a later slice, and these expectations are
 //! written and proved before the code that depends on them.
 //!
-//! kernel-side half of ADR 0243 is deliberately this shape: the format is read
+//! kernel-side half of ADR 0259 is deliberately this shape: the format is read
 //! kernel-side as the ELF path already reads ELF, while call policy stays in
 //! the veil under ADR 0053.
 use anomalous_macho_adapter::{

@@ -160,7 +160,7 @@ address, so the report says who resolves it instead of inventing one.
 The guest path starts here, and the shape was decided by reading rather than
 assumed. Android reached its checkpoint as a 143-line observer *inside*
 `linux_loader_entry_runtime`, because Android is Linux at the trap boundary.
-Darwin is not, so it goes beside Linux instead of inside it (ADR 0243).
+Darwin is not, so it goes beside Linux instead of inside it (ADR 0259).
 
 Reading for the seam found it already in the right place and narrower than
 feared:
@@ -220,7 +220,7 @@ output. This crate is exactly where a check is not coverage.
 
 ## The veil, in Ny
 
-ADR 0243 said the Darwin veil waits on a NIL slice rather than being written
+ADR 0259 said the Darwin veil waits on a NIL slice rather than being written
 twice in Rust. That slice landed (`exec-nil-framework` NIL-0040), so the veil
 is now written in the language the project says it should be.
 

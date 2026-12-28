@@ -4,15 +4,17 @@
 set -eu
 cd -P -- "$(dirname -- "$0")"
 scanner=no
+components=no
 formatter=no
 while [ "$#" -gt 0 ]; do
     case $1 in
         --name) [ "${2:-}" = anomalous ] || { echo "Expected --name anomalous" >&2; exit 2; }; shift ;;
         --debug) set -x ;;
+        --components) components=yes ;;
         --scanner) scanner=yes ;;
         --formatter) formatter=yes ;;
         --tools) scanner=yes; formatter=yes ;;
-        *) echo "Usage: ./setup.sh [--name anomalous] [--scanner|--formatter|--tools] [--debug]" >&2; exit 2 ;;
+        *) echo "Usage: ./setup.sh [--name anomalous] [--components] [--scanner|--formatter|--tools] [--debug]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -29,6 +31,9 @@ if [ ! -x .execute/djinn.an ]; then
 fi
 sha256sum --check .execute/djinn.sha256
 ./djinn inspect
+if [ "$components" = yes ]; then
+    python3 -I -B tools/source_units.py init
+fi
 if [ "$scanner" = yes ] || [ "$formatter" = yes ]; then
     tools=.execute/djinn-runtime/tools
     work=$(mktemp -d "$tools/install.XXXXXXXX")

@@ -16,7 +16,8 @@ remote agent access, and production security are still in development.
 ## Lambda desktop preview
 
 These screenshots show the Linux-hosted development build of Lambda running
-through Oculus. The public QEMU image below uses the Rust desktop.
+through Oculus. QEMU can run the [Uniscreen guest](#run-uniscreen-in-qemu)
+with a pinned SDK or the [Workspace demo](#boot-in-qemu) with the bundled tools.
 
 ![Lambda’s Time desk with a clock and calendar on a dark particle canvas](assets/desktop/lambda-time.png)
 
@@ -28,6 +29,20 @@ the cards into position and press **T** to switch themes.
 | Find a layout in the command palette | Arrange the four cards on one desk |
 | --- | --- |
 | [![Lambda command palette showing Place Time layout](assets/desktop/lambda-commands.png)](assets/desktop/lambda-commands.png) | [![Lambda in the light theme with Clock, Calendar, Geometry and Session arranged in two rows](assets/desktop/lambda-workspace.png)](assets/desktop/lambda-workspace.png) |
+
+### Storage cleanup
+
+The Linux-hosted build adds [Settings → Storage](oculus/README.md#review-storage-and-set-a-schedule).
+Review retired cache and temporary data, include discarded user data once
+or enable a daily or weekly system schedule. Scheduling starts off. Only
+data that producers have handed to the [cleanup service](https://github.com/exec-software/exec-anomalous-vessels-cleanup)
+is eligible. The native document tests separately exercise
+[kernel ownership and pinning](docs/adr/0239-track-object-liveness-for-cleanup.md).
+
+For hosted desktop development, initialize the package with
+`git submodule update --init vessels/cleanup`. Use a separate plain
+checkout for the normal image and source audit. See the
+[verification guide](docs/djinn.md#check-storage-cleanup).
 
 ## Boot in QEMU
 
@@ -56,7 +71,7 @@ its own configuration, boots it headlessly and checks the serial log for
 physical disks.
 
 Run `./djinn run` for an interactive QEMU boot. On a host with a graphical
-display, launch the separate desktop image with the following command.
+display, launch the standalone Workspace demo with the following command.
 
 ```sh
 ./djinn run -- workspace-run
@@ -78,6 +93,38 @@ explicitly, run `ANOMALOUS_QEMU_ACCEL=tcg ./djinn run -- workspace-run`.
 Close QEMU to stop the guest. The [development guide](docs/development-guide.md)
 covers mouse controls, the in-memory editor, additional boot tests, and the
 optional VirtualBox workflow.
+
+## Run Uniscreen in QEMU
+
+For the native Ny desktop, install the [pinned guest SDK](docs/optional-runtime.md#uniscreen-guest)
+in `runtime/`. From the same checkout, fetch the display drivers and default
+agent, then launch the desktop.
+
+```sh
+git submodule update --init vesper/radeon vesper/edid vessels/atoma
+./djinn run -- uniscreen-run
+```
+
+Drag a free card's lower-right grip or press **Shift+Arrow** to resize it.
+Press **Tab** to switch desks or **Ctrl+K** to find commands, settings and
+shortcut bindings. Hover over an icon or press **/** to explore the UNIBAR.
+Use **Tab** on a tooltip to reach a related action such as **Personalize
+canvas** from Settings. **D** opens the drawer. Drag the preview in
+**Settings → Drawer settings** to change its position. Press **M** to
+enable particle motion and click the canvas for a ripple. **Q** from the
+desk returns to the shell.
+
+[Oculus](oculus/README.md#boot-the-uniscreen-in-anomalous) composites
+the desktop on the CPU. **Settings → Display** shows the PCI adapter
+identified by [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
+and the preferred timing reported by [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)
+when available. The guest keeps the boot framebuffer. Search the palette
+for [Atoma](https://github.com/exec-software/exec-anomalous-vessels-atoma)
+to see the default agent's status. Native agent transport and operation
+dispatch are still in development.
+
+Use `./djinn run -- uniscreen-smoke` for the [headless input, frame and
+shell checks](docs/development-guide.md#uniscreen-desktop).
 
 ## Design goals
 
@@ -103,9 +150,9 @@ it. Searches and changes to the view preserve the file's identity and history.
 - [Threshold](boot/) loads the [Rust kernel](kernel/) from a BIOS disk image.
   The kernel tests exercise memory ownership, interrupts, task isolation,
   preemption, and recovery after a fault.
-- A [workspace service](vessels/anomalous-workspace-service/) owns the window
-  state and draws the desktop in software. The applications in the launcher
-  are built into this service and share a process.
+- The [workspace service](vessels/anomalous-workspace-service/) hosts the
+  Ny presenter in the Uniscreen image. In the earlier Workspace demo, it
+  draws the desktop and runs the launcher's built-in applications in one process.
 - The [control ABI](crates/anomalous-abi/) defines the messages used to
   inspect state and request operations. The [session router](crates/anomalous-session-router/)
   and [desktop service](crates/anomalous-desktop-service/) exercise routing
@@ -122,9 +169,11 @@ it. Searches and changes to the view preserve the file's identity and history.
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
 - The [Android NDK test](tools/android-ndk/README.md) runs x86-64 startup code
-  and a syscall in the guest. A [separate Android 16 linker test](docs/adr/0213-observe-the-android-linker-first-call.md)
-  reaches the first `ARCH_SET_FS` request and stops before the program entry
-  point. Anomalous cannot launch APKs.
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0237-supply-the-android-linker-entropy-request.md)
+  sets up the initial thread, checks the `/dev/urandom` pathname and
+  delivers 40 bytes from guest RDRAND to Bionic. The linker stops at a
+  second `mmap` request for 1,104 bytes. The dynamic program has yet to
+  reach its entry point. Anomalous cannot launch APKs.
 
 In Anomalous terminology, a **vessel** is a supervised user-space service,
 a **rite** describes an operation, and a **sigil** represents scoped authority.
@@ -136,7 +185,16 @@ Start with [Anomalous Dimension](https://github.com/exec-software/exec-anomalous
 the public application development kit. Each interface has a manifest that
 distinguishes tested operations from declarations.
 
-The [Ny vessel](tools/xtask/src/ny_vessel_artifact.rs) requires its pinned
+Oculus and Eidolon are [independently versioned source units](docs/source-units.md).
+From the Anomalous root, fetch the two reviewed revisions and test
+Eidolon's Python reference codec without a language SDK.
+
+```sh
+./setup.sh --components
+./djinn run -- eidolon-test-reference
+```
+
+The [Ny vessel](tools/xtask/src/ny_vessel_artifact.rs) uses Oculus and requires its pinned
 SDK generation in `runtime/`. With that generation installed, run
 `./djinn run -- ny-vessel-smoke` to exercise [port and endpoint operations](docs/adr/0176-give-programs-rites-for-the-links-and-keep-the-decisions-with-people.md)
 in QEMU. The supervisor supplies endpoints, a bond, a purpose, and an actor
@@ -148,20 +206,21 @@ after the port opens. Normal boot excludes this fixture. The general launcher
 still needs to authenticate packages and user decisions, issue grants, and
 revoke them.
 
-The [Oculus windowing layer](oculus/src/oculus/lattice/) implements the
+The [Oculus windowing layer](https://github.com/exec-software/exec-anomalous-grimoire-oculus/tree/main/src/oculus/lattice/) implements the
 layout model for [Lambda](docs/adr/0178-make-the-lattice-the-windowing-model-and-keep-the-compositor.md).
 Its Matrix tests cover splitting a region, placing panes, and dragging a pane
-between tiled and free layouts. On Linux, [Oculus](oculus/README.md) runs
+between tiled and free layouts. On Linux, [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md) runs
 Lambda's Ny controller and can open server-backed Antimatter Lambda in one
 child WebView inside a NIL UI window. Oculus and the freestanding Ny drawing
-vessel share the Matrix code that calculates split boundaries. The QEMU
-desktop still uses the Rust workspace service. Running the full Lambda
-desktop in the guest requires application admission and a display provider.
+vessel share the Matrix code that calculates split boundaries. The
+Uniscreen guest shares that calculation and the Ny command catalogue.
+The full Lambda controller, editable Wiring and the server-backed WebView
+remain on Linux.
 See the [native layout decision](docs/adr/0182-unpin-the-vendored-nil-toolchain-before-running-the-lattice-natively.md)
 and the separate work on [HAG device access](docs/adr/0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md).
 
 To run the standalone layout tests on the host, select an installed
-[NIL SDK](https://github.com/exec-software/exec-nil-framework)
+[NIL SDK](https://github.com/exec-software/exec-nilf)
 containing `nilcompiler`, `nilinterpreter` and `nilstd/`.
 
 ```sh
@@ -185,9 +244,10 @@ scheduled checks. Build the [searchable manual](docs/djinn.md#read-the-local-man
 with `./djinn doc` after installing Python Markdown.
 
 The full `./djinn check` suite also builds guest images, checks formatting,
-runs Clippy and exercises the standalone Oculus suites. Provision the
+runs Clippy and exercises the standalone Oculus suites. Run
+`./setup.sh --components` and provision the
 [pinned Linux inputs](#pinned-linux-regression-inputs) and a compatible
-[Oculus SDK](oculus/README.md#dependencies) first. Oculus looks in `runtime/`
+[Oculus SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies) first. Oculus looks in `runtime/`
 by default. Set `NY_RUNTIME_DIR` to an absolute SDK path to override it.
 Use `./djinn clean` to clear Cargo output and generated images and logs at
 the top of `build/`.
@@ -195,12 +255,14 @@ the top of `build/`.
 Ny and Matrix are the languages for new services and applications. Rust and
 assembly remain the reference for the boot path. See the
 [optional runtime guide](docs/optional-runtime.md) for current and legacy
-SDK paths. The [Eidolon codec](eidolon/README.md#try-the-reference-codec)
+SDK paths. The [Eidolon codec](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/readme.md#try-the-reference-codec)
 has a Python reference implementation you can test without an SDK.
 
 This repository includes the bootloader, kernel, core specifications, and
-[vessels](vessels/). Related projects use the `exec-anomalous-<system>`
-naming convention and can ship independently. Some tools require access to
+[vessels](vessels/). Components follow the
+[package and symbol hierarchy](docs/package-layout.md) with independently
+versioned `exec-anomalous-<area>-<project>` repositories and Djinn manifests.
+Some tools require access to
 [optional submodules](.gitmodules). The separate Archon checks require GNU
 Make and an initialized `grimoire/matrix` submodule. See the
 [repository layout](docs/adr/0172-adopt-the-gigarepo-layout-and-the-grimoire-term.md)

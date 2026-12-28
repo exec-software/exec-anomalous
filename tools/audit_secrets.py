@@ -12,24 +12,21 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
+# The audit runs in isolated Python mode. Only import the adjacent local helper.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from source_units import PINNED_GITLINKS, mountable, verify_checkout
+
 SCANNER_VERSION = "8.30.1"
-
-# Review these alongside any change to the external repositories' gitlinks.
-# A source audit of this repository covers their pins, never their contents.
-PINNED_GITLINKS = {
-    "grimoire/effigy": "e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43",
-    "grimoire/matrix": "6fccf42111aaf8a383719dbd8067e9e752416311",
-}
-
 
 def git(root: Path, *arguments: str) -> bytes:
     return subprocess.check_output(["git", "-C", str(root), *arguments])
 
 
 def snapshot(root: Path, destination: Path) -> list[dict]:
-    """Export local files and the reviewed index records for empty submodules."""
+    """Export local files, gitlink records and the sources of checked out units."""
     # Keep raw untracked names separate from index metadata. A filename may
     # itself contain tabs, newlines or text resembling a stage record.
     names = set(git(root, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0"))
@@ -71,12 +68,26 @@ def snapshot(root: Path, destination: Path) -> list[dict]:
         target.parent.mkdir(parents=True, exist_ok=True)
         record = {"file": name}
         if name in gitlinks:
-            # Even hidden or ignored files would fall outside the superproject
-            # file list. Only a real, empty checkout placeholder is admissible.
-            if not source.is_dir() or any(source.iterdir()):
-                raise ValueError(f"expected an empty submodule directory: {name!r}")
+            state = "uninitialized-gitlink"
+            if not source.is_dir():
+                raise ValueError(f"missing submodule directory: {name!r}")
+            if any(source.iterdir()):
+                if not mountable(name):
+                    raise ValueError(f"expected an empty submodule directory: {name!r}")
+                # The parent index covers only the commit. Scan the mounted
+                # source as well, rejecting local drift or nested submodules.
+                verify_checkout(root, name)
+                target.mkdir()
+                for item in snapshot(source, target):
+                    item["file"] = name + "/" + item["file"]
+                    records.append(item)
+                target = target / ".gitlink"
+                record["file"] = name + "/.gitlink"
+                state = "initialized-gitlink"
+                if target.exists():
+                    raise ValueError(f"reserved audit path in {name!r}")
             target.write_bytes(gitlinks[name] + b"\n")
-            record.update(state="uninitialized-gitlink", commit=PINNED_GITLINKS[name])
+            record.update(state=state, commit=PINNED_GITLINKS[name])
         else:
             if not source.is_file():
                 raise ValueError(f"review non-regular or missing source entry: {name!r}")
@@ -139,9 +150,9 @@ def main() -> int:
         summary = {"scanner_version": version, "head": git(root, "rev-parse", "HEAD").decode().strip(),
                    "source_files": len(files), "tree_findings": tree_count, "history_findings": history_count,
                    "staged_findings": staged_count,
-                   "gitlink_pins": sum(item.get("state") == "uninitialized-gitlink" for item in files),
+                   "gitlink_pins": sum("commit" in item for item in files),
                    "scope": "local refs, staged changes, tracked/non-ignored working files, "
-                            "uninitialized submodule pins only; archive depth 3",
+                            "reviewed pins and checked out unit files, no child history; archive depth 3",
                    "limits": "not a license, IP, vulnerability, artifact, or remote-only-ref clearance"}
         (reports / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         print(json.dumps(summary))

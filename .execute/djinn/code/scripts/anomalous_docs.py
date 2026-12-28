@@ -34,6 +34,7 @@ navigation = {
         "threat-model.html": "Threat model",
     },
     "Components": {
+        "source-units.html": "Source units",
         "oculus/index.html": "Oculus",
         "eidolon/index.html": "Eidolon",
         "tools/android-ndk/index.html": "Android NDK",
@@ -61,6 +62,8 @@ def sources(root: Path) -> dict[str, str]:
         "SECURITY.md",
         "docs/**/*.md",
         "specs/**/*.md",
+        "oculus/docs/**/*.md",
+        "eidolon/docs/**/*.md",
         "oculus/*.md",
         "eidolon/*.md",
         "tools/*/README.md",
@@ -84,8 +87,8 @@ def sources(root: Path) -> dict[str, str]:
 
 def remote(name: str, directory: bool = False) -> str:
     base = repository
-    for component in ("effigy", "matrix"):
-        prefix = "grimoire/" + component
+    for prefix in ("grimoire/effigy", "grimoire/matrix", "eidolon", "oculus"):
+        component = Path(prefix).name
         if name == prefix or name.startswith(prefix + "/"):
             base += "-grimoire-" + component
             name = name[len(prefix) :].lstrip("/")
@@ -111,6 +114,22 @@ class links:
     def destination(self, value: str, image: bool) -> str | None:
         url = urlsplit(value)
         if url.scheme or url.netloc:
+            # Public Markdown can link across repositories. Prefer a local
+            # page only when it exists in this checkout's generated manual.
+            if not image and not url.query:
+                for unit in ("", "eidolon", "oculus"):
+                    base = remote(unit)
+                    path = value.split("#", 1)[0].rstrip("/")
+                    if path == base:
+                        path = "readme.md"
+                    elif path.startswith(base + "/blob/main/"):
+                        path = unquote(path.removeprefix(base + "/blob/main/"))
+                    else:
+                        continue
+                    target = posixpath.join(unit, path)
+                    if target in self.pages:
+                        fragment = "#" + quote(unquote(url.fragment)) if url.fragment else ""
+                        return relative(self.pages[self.source], self.pages[target]) + fragment
             return value if not image and url.scheme in ("https", "http", "mailto") else None
         if not url.path:
             return None if image else value
@@ -132,6 +151,8 @@ class links:
             raise ValueError(f"unsupported image in {self.source}: {name}")
         if name == "docs":
             return relative(page, "contents.html")
+        if name in ("oculus/README.md", "eidolon/README.md") and name not in self.pages:
+            name = name.lower()
         target = self.dirs.get(name, name)
         if target in self.pages:
             return relative(page, self.pages[target]) + fragment

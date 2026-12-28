@@ -236,11 +236,31 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0228 — Qualify native Antimatter sidebar loading](0228-qualify-native-antimatter-sidebar-loading.md) — Accepted default-off guest proof for sidebar, desktop, appearance and setup in one session.
 - [0229 — Qualify bounded Antimatter renderer replies](0229-qualify-bounded-antimatter-renderer-replies.md) — Accepted default-off version-3 session with exact-length replies and a 2,048-byte desktop and sidebar limit.
 - [0230 — Use Djinn for Anomalous builds](0230-use-djinn-for-anomalous-builds.md) — Accepted the Matrix command line and Python host adapter while retaining Cargo and the existing boot and artifact checks.
-
+- [0231 — Install the Android linker's temporary thread pointer](0231-install-the-android-linker-thread-pointer.md) — Verify stack ownership and one FS update, then hold the real `getpid` request.
+- [0232 — Return the Android initial thread identity](0232-return-the-android-initial-thread-identity.md) — Return matching process and thread IDs, then observe the first anonymous mapping request.
+- [0233 — Map the Android linker's thread storage](0233-map-the-android-linker-thread-storage.md) — Return three anonymous pages and observe Bionic install the pointers before `set_tid_address`.
+- [0234 — Register the Android linker's exit word](0234-register-the-android-linker-exit-word.md) — Bind the original four-byte word to the caller, return the same thread ID twice and hold the access check for `/dev/urandom`.
+- [0235 — Version Oculus and Eidolon independently](0235-version-oculus-and-eidolon.md) — Proposed separate releases at the existing component paths.
+- [0236 — Check the Android linker's device path](0236-check-the-android-linker-device-path.md) — Read the complete device name from the suspended caller and hold the first nonblocking entropy request.
+- [0237 — Supply the Android linker's entropy request](0237-supply-the-android-linker-entropy-request.md) — Deliver 40 bytes to the suspended stack and hold the second mapping request.
+- [0239 — Track object liveness for Storage Cleanup](0239-track-object-liveness-for-cleanup.md) — Accepted bounded kernel pins, exact reservations and opt-in hosted cleanup.
 - [0240 — Implement restricted foreign ABIs ourselves](0240-implement-restricted-foreign-abis-ourselves.md) — Accepted standing rule that closed or non-redistributable foreign components are reimplemented, with pinned vendor binaries used only as measurement oracles.
 - [0241 — Admit a bounded thin Mach-O subset](0241-admit-a-bounded-thin-mach-o-subset.md) — Proposed inert host adapter for one thin x86-64 image, separating reservation from zero fill and recording the Darwin carry-flag return contract.
 - [0242 — Widen the caller return to carry a Darwin failure](0242-widen-the-caller-return-to-carry-a-darwin-failure.md) — Proposed design for returning the carry flag and a second register to a Darwin caller, widening the existing twenty-two-register containment proof rather than relaxing it.
-- [0243 — Run Darwin as a sibling personality](0243-run-darwin-as-a-sibling-personality.md) — Proposed feature-exclusive Darwin personality beside the Linux one, sharing the personality-neutral SYSCALL entry and owner model while splitting the decode, so the Linux proofs need no widening.
+- [0243 — Separate display discovery from composition](0243-separate-display-discovery-from-composition.md) — Accepted for Uniscreen. Vesper Radeon identifies the adapter, Oculus composites the frame and the boot framebuffer remains active.
+- [0244 — Name packages and symbols by hierarchy](0244-name-packages-and-symbols-by-hierarchy.md) — Accepted. Family prefixes group independently versioned projects and their code.
+- [0245 — Render Lambda in bounded rows](0245-render-lambda-in-bounded-rows.md) — Accepted for Uniscreen. Ny composes the desktop and the existing row adapter renders proportional outlines, gradients and filtered backdrops.
+- [0246 — Observe the preferred display timing](0246-observe-the-preferred-display-timing.md) — Accepted for Uniscreen. Vesper EDID decodes a limited firmware observation independently of scanout.
+- [0247 — Advance the canvas on idle wakes](0247-advance-the-canvas-on-idle-wakes.md) — Accepted for Uniscreen. Motion is optional and yields to input.
+- [0248 — Project one drawer into the guest](0248-project-one-drawer-into-the-guest.md) — Accepted. Edge and UNIBAR placements share one menu, command and shortcut.
+- [0249 — Explore the painted UNIBAR](0249-explore-the-painted-unibar.md) — Accepted. Pointer and keyboard exploration share enabled controls, live bindings and related actions.
+- [0250 — Select Atoma as the default agent](0250-select-atoma-as-the-default-agent.md) — Accepted direction. Uniscreen discovers the default through its package. Authenticated transport and native agent actions remain open.
+- [0251 — Scope guest command search](0251-scope-guest-command-search.md) — Accepted. One ranked palette searches available actions, preferences and editable bindings.
+- [0252 — Pack the guest outline table](0252-pack-the-guest-outline-table.md) — Accepted. Lossless edge packing preserves text coverage within the existing boot limit.
+- [0253 — Record guest shortcut chords](0253-record-guest-shortcut-chords.md) — Accepted. One session map supplies capture, key lookup, dispatch and reset previews.
+- [0254 — Resize free cards](0254-resize-free-cards.md) — Accepted. The guest and hosted desktops use a lower-right grip and Shift+Arrow to resize a card on its own desk.
+- [0259 — Run Darwin as a sibling personality](0259-run-darwin-as-a-sibling-personality.md) — Proposed feature-exclusive Darwin personality beside the Linux one, sharing the personality-neutral SYSCALL entry and owner model while splitting the decode, so the Linux proofs need no widening.
+
 
 ### Decision numbers in earlier branches
 
@@ -248,3 +268,13 @@ The native NIL and Antimatter records originally numbered 0171 through
 0186 on the ELF branch are now 0214 through 0229, in the same order.
 The existing mainline records keep their numbers. Use the document title
 to identify a decision in historical build logs or older commits.
+
+The Uniscreen branch originally used 0231 through 0242. Its records
+are now 0243 through 0254 in the same order to avoid overlapping
+decisions in concurrent reviews.
+
+The Darwin record originally numbered 0243 on its branch is now 0259.
+0243 had been taken by the Uniscreen renumbering above while the Darwin
+review was open. The Darwin branch's 0240 through 0242 keep their
+numbers: the Uniscreen renumbering vacated them before those records
+were written, and no accepted decision has ever carried them.

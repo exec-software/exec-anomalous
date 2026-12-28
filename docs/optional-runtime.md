@@ -3,14 +3,15 @@
 The Rust boot image, the fast host tests and Eidolon's Python reference
 codec run without a separate language SDK. Start with the
 [Djinn guide](djinn.md). Install additional tools for the specific target
-you want to run.
+you want to run. Initialize the [source units](source-units.md) with
+`./setup.sh --components` before using Oculus, Eidolon or the Ny vessel.
 
 ## Choose an installed SDK
 
-Standalone [Oculus](../oculus/README.md#dependencies) and
-[Eidolon](../eidolon/README.md#shared-ny-runtime) actions look in
+Standalone [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies) and
+[Eidolon](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/readme.md#shared-ny-runtime) actions look in
 `runtime/` at the Anomalous root. To use an existing
-[NIL Framework](https://github.com/exec-software/exec-nil-framework)
+[NIL Framework](https://github.com/exec-software/exec-nilf)
 installation without replacing that directory, set `NY_RUNTIME_DIR` to
 its absolute path. The directory should contain the executables directly.
 
@@ -40,8 +41,25 @@ component's working directory, `oculus/` or `eidolon/`. The interpreter
 and compiler are enough for the standalone Oculus suites with their
 standard library. Eidolon's native checks also need LLVM support, the
 assembler, linker, matching native archive and SDK manifest. The
-[native test](../eidolon/tests/test_ny_native_cli.py) verifies the
+[native test](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/tests/test_ny_native_cli.py) verifies the
 manifest and the files it names.
+
+## Uniscreen guest
+
+Initialize the display and agent packages with
+`git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
+Their portable Ny sources enter the guest. Linux hardware checks use a
+separate host SDK and are optional.
+
+Use the same immutable `runtime/` generation as the freestanding Ny rite
+vessel. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
+pins the manifest SHA-256
+`7292b787e330aae54f4fe172f03ea436cfba09f7dae70546545c2d4eb40370ea`,
+the compiler, interpreter and assembler, and `nillib/native/libnilruntime_freestanding.a`.
+Run `./djinn run -- ny-vessel-inspect` to check this installation. The
+Uniscreen targets compile without the standard library and reject a changed
+toolchain or unexpected native imports. The Linux preview uses a
+[separate host SDK](../oculus/README.md#dependencies).
 
 ## Refresh the shared runtime
 
@@ -74,7 +92,7 @@ not imply that a historical builder can satisfy this contract.
 - The [Djinn rebuild script](../.execute/djinn/code/scripts/build.sh)
   reads `NIL_SDK`. It accepts an installed SDK or a built framework tree
   with `build/bin/nilcompiler` and `nilstd/src/`.
-- The [Oculus host tests](../oculus/README.md#dependencies) use
+- The [Oculus host tests](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies) use
   `NIL_SDK` or `.runtime/oculus-host/`. They need a compatible installed
   host SDK and separate Lambda sources. The interactive display and
   WebView examples have additional dependencies in that guide.

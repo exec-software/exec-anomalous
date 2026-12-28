@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-12-26
+date: 2026-12-27
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -8,17 +8,24 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Android checkpoint — Bionic reaches its first syscall
+## Current Android checkpoint — Bionic receives 40 bytes
 
-`make android-linker-smoke` runs the pinned Android 16 `linker64` with
-the normal API 35 x86-64 PIE mapped in the guest. The first call is
-`arch_prctl(ARCH_SET_FS, 0x7fff0000fe28)` at both RAM sizes. The observer
-retires the caller without installing FS. The next step is to validate
-the temporary stack-backed thread control block and resume to `getpid`.
-The 21-byte output and successful program exit were measured only on Android.
+`./djinn run -- android-linker-smoke` runs eight launches. The seventh
+holds `getrandom(0x7fff0000e8c0, 40, GRND_NONBLOCK)` after the
+`/dev/urandom` access check. In the eighth, the supervisor fills that
+stack buffer from guest RDRAND and Bionic receives 40. The transcript
+contains no output bytes. The guest stops at
+`mmap(NULL, 1104, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)`.
 
-Keep `make android-ndk-guest-smoke` for the freestanding NDK entry and
-Rust editor comparison. Use `make android-ndk-inspect` for the separate
+Next, support a second anonymous extent while the first 12 KiB mapping
+and the thread registration remain live. Keep the requested length
+distinct from the page-rounded allocation. Check both mappings through
+retirement and observe Bionic's next request.
+Only the stock emulator has printed the dynamic program's 21 bytes and
+exited successfully.
+
+Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
+Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
 Keep Linux as a regression while Android leads the next work. macOS,
@@ -52,9 +59,9 @@ program that cannot be told its call failed cannot get far.
 [Run the checks](../../tools/darwin/README.md) ·
 [Adapter log](../Development/2026-12-27%20Darwin%20Mach-O%20Adapter%20Log.md)
 
-[ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·
+[ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
 [Run the checks](../../tools/android-ndk/README.md) ·
-[Linker log](../Development/2026-12-26%20Android%20Linker%20Log.md)
+[Linker measurements](../Development/2026-12-27%20Android%20Linker%20Entropy.md)
 
 ## Current Linux ELF checkpoint — cat copies standard input and exits
 
@@ -186,8 +193,39 @@ Use the working Linux Antimatter Next bundle as the application reference and
 use the native build as the reference when Linux ELF work resumes.
 
 The [Uniscreen](../../specs/system/lambda-desktop.md) design calls for tabbed desks, an
-application-sensitive UNIBAR and packages of modules. The two-workspace
-demo below documents the earlier guest implementation. The current
+application-sensitive UNIBAR and packages of modules. The
+[first Ny guest](../Development/2026-12-27%20Uniscreen%20Guest.md) now runs
+with `./djinn run -- uniscreen-run`. Its two interactive desks, command palette and
+session settings run under Threshold in QEMU. The [vector and display
+update](../Development/2026-12-27%20Vesper%20and%20Oculus.md) adds
+CPU-composited layers, outline type and Vesper's read-only adapter probe.
+The [Lambda rendering pass](../Development/2026-12-27%20Lambda%20Rendering.md)
+adds the compact UNIBAR, proportional type, canvas gradients, Settings blur,
+read-only Wiring and one reversible edit per desk. The
+[live canvas and EDID update](../Development/2026-12-27%20Live%20Canvas%20and%20EDID.md)
+adds opt-in particle motion with **M**, click ripples and a separate
+monitor preference under **Settings → Display**. The
+[guest drawer](../Development/2026-12-27%20Guest%20Drawer.md)
+opens with **D**. Drag its miniature in **Settings → Drawer settings**
+to move between any edge and the UNIBAR. Hover or press **/** to
+[explore the UNIBAR](../../docs/adr/0249-explore-the-painted-unibar.md).
+Activity shows the event count. Settings shows the current theme and
+background. Use **Tab → Enter** there to open Canvas directly.
+The [guest command palette](../../docs/adr/0251-scope-guest-command-search.md)
+now has All, Settings and Keys scopes. Try **S → /** and search for
+`screen resolution`. From Keyboard shortcuts use **/** and look up
+`key d` to edit the drawer shortcut without opening the drawer.
+The [guest editor](../../docs/adr/0253-record-guest-shortcut-chords.md)
+records modifiers too. Try **Ctrl+Shift+1**, then search for `key 1`.
+**Delete** during capture clears a shortcut. Search for `unbound` to
+find it again. **Ctrl+Backspace** restores the selected default if free.
+Changes stay in the running desktop session.
+On the [free desktop](../../docs/adr/0254-resize-free-cards.md), drag a
+card's lower-right grip or press **Shift+Arrow** to resize it. Use
+**Home** to edit the desk beneath a held stage. The hosted profile saves
+committed sizes. The guest keeps them until the desktop service exits.
+Threshold's framebuffer remains active. The two-workspace demo below
+documents the earlier guest implementation, still available separately. The current
 [native file model](../../docs/adr/0184-one-root-and-tagged-files.md)
 uses one flat root and tag-based views. Host and compatibility examples
 retain their original paths and suffixes.

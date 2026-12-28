@@ -26,7 +26,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes python3-markdown libz3-4
       - name: Verify the Djinn bundle and project layout
-        run: ./setup.sh --formatter
+        run: ./setup.sh --formatter --components
       - name: Check workspace and tooling formatting
         run: ./djinn format --check
       - name: Build and verify the manual
@@ -44,6 +44,8 @@ jobs:
           tests.test_ny_cli.ny_tool_resolution_tests
           tests.test_ny_native_cli.ny_native_tool_resolution_tests
           tests.test_ny_codec.ny_codec_tool_resolution_tests
+      - name: Test the gesture replay inputs and adapter selection
+        run: python3 -B -m unittest discover -s tools/lambda-gestures -p 'test_replay.py'
       - name: Check shell and reference-harness syntax
         shell: bash
         run: |
