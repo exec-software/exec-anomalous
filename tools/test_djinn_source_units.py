@@ -1,4 +1,4 @@
-# Copyright (C) 2008 - 2026 Execute Software. All rights reserved.
+# Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
 # SPDX-License-Identifier: MIT
 """Offline integration checks for the component checkout and pin inventory."""
 

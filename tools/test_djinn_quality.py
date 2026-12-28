@@ -1,4 +1,4 @@
-# Copyright (C) 2008 - 2026 Execute Software. All rights reserved.
+# Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
 # SPDX-License-Identifier: MIT
 """Keep the local guards and the recurring audit aligned."""
 

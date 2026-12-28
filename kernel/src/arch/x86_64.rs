@@ -496,6 +496,8 @@ mod controlled_source_plan;
 mod memory_test;
 #[cfg(any(test, feature = "owned_multi_region_test"))]
 mod multi_region_plan;
+#[cfg(any(test, feature = "ny_planned_peer_test"))]
+mod ny_peer_plan;
 #[cfg(any(test, feature = "ny_vessel_test"))]
 #[path = "x86_64/ny_vessel_links.rs"]
 mod ny_vessel_links;

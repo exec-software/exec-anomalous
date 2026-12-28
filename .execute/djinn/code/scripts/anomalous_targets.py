@@ -187,6 +187,15 @@ def targets() -> dict[str, str]:
             name: f"Check the guest {part} in the strict VM"
             for name, part in _uniscreen_proofs.items()
         },
+        "windows-x64-getkey": "Boot LTR Data GetKey in its own task with one printable ASCII key",
+        "windows-x64-getkey-image": "Build the GetKey guest image without an executable",
+        "windows-x64-getkey-inspect": "Check the publisher's pinned x64 GetKey executable",
+        "windows-x64-getkey-launch": "Boot a built image with a separate GetKey file and optional key",
+        "windows-x64-getkey-smoke": "Verify independent file delivery, GetKey input, echo and exit",
+        "windows-x64-getkey-wine": "Compare GetKey on the host with Wine",
+        "windows-x64-inspect": "Build and validate the two-import Windows PE32+ fixture",
+        "windows-x64-wine-reference": "Check the Windows x64 console client against host Wine",
+        "windows-x64-guest-smoke": "Trace the Windows x64 console call in the Ny vessel",
         "android-ndk-inspect": "Test the Android NDK artifact inspector",
         "darwin-image-inspect": "Test the self-built Mach-O fixture and its inert plan",
         "darwin-veil-policy": "Check the Darwin veil's Ny call policy and vessel imports",
@@ -893,6 +902,16 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name not in targets():
             print(f"Unknown Anomalous target: {name}", file=sys.stderr)
             return 2
+        elif name in ("windows-x64-getkey", "windows-x64-getkey-launch"):
+            launch = name == "windows-x64-getkey-launch"
+            if launch and (len(args) not in (2, 3) or not all(args[:2])):
+                print(f"Usage: ./djinn run -- {name} IMAGE_DIR EXE [KEY]", file=sys.stderr)
+                return 2
+            keys = args[2:] if launch else args
+            if len(keys) > 1 or (keys and not (len(keys[0]) == 1 and " " <= keys[0] <= "~")):
+                print(f"{name} accepts one optional printable ASCII key", file=sys.stderr)
+                return 2
+            work.command("tools/windows-x64/getkey.sh", "launch" if launch else "run", *args)
         elif args:
             print(f"{name} takes no arguments", file=sys.stderr)
             return 2
@@ -920,6 +939,14 @@ def run(root: Path, name: str, args: list[str]) -> int:
                 print(f"Run git submodule update --init {Path(script).parents[1]}", file=sys.stderr)
                 return 1
             work.command(script, action, env={"NIL_SDK": _nil_sdk(work)})
+        elif name.startswith("windows-x64-getkey-"):
+            work.command("tools/windows-x64/getkey.sh", name.removeprefix("windows-x64-getkey-"))
+        elif name == "windows-x64-inspect":
+            work.command("tools/windows-x64/proof.sh", "inspect")
+        elif name == "windows-x64-wine-reference":
+            work.command("tools/windows-x64/proof.sh", "wine")
+        elif name == "windows-x64-guest-smoke":
+            work.command("tools/windows-x64/proof.sh", "guest")
         elif name == "android-ndk-inspect":
             work.command("python3", "-B", "tools/android-ndk/test_inspect.py")
         elif name == "darwin-image-inspect":

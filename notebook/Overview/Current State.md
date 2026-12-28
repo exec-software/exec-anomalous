@@ -8,6 +8,19 @@ domain: foundations
 
 # Anomalous — Current State
 
+## Windows x64 checkpoint — GetKey
+
+The publisher's x64 `getkey.exe` now runs as a separate user task.
+All 95 printable inputs matched Wine for echo and exit status. The
+[qualification log](../Development/2026-12-27%20GetKey%20x64.md)
+records the exact release and checks. [Run it with one key](../../tools/windows-x64/README.md#run-getkey).
+A [separate Ny planner](../Development/2026-12-27%20GetKey%20guest%20loading.md)
+reads the PE and resolves the five imports after boot. Only GetKey's
+task receives the populated pages. The [loader now builds without the file](../Development/2026-12-27%20GetKey%20external%20image.md).
+The host sends it after boot, and the guest checks its digest before
+accepting a key. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
+still check the console call and refusal paths.
+
 ## Current Android checkpoint — Bionic receives 40 bytes
 
 `./djinn run -- android-linker-smoke` runs eight launches. The seventh
@@ -28,10 +41,11 @@ Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-Keep Linux as a regression while Android leads the next work. macOS,
-iOS and Windows follow in order. Read Darwin and Wine as the published
-reference for their interfaces and implement those interfaces here, per
-[ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourselves.md)
+Keep Linux as a regression while Android work continues. The Windows
+console experiment runs independently of Android and the Apple work.
+macOS, iOS and Windows follow in order. Read Darwin and Wine as the
+published reference for their interfaces and implement those interfaces
+here, per [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourselves.md)
 and the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit).
 Keep the Apple feasibility review and Linux multi-read case open.
 

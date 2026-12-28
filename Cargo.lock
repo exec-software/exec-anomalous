@@ -337,6 +337,7 @@ dependencies = [
  "anomalous-native-runtime",
  "anomalous-session",
  "anomalous-veil-protocol",
+ "sha2",
 ]
 
 [[package]]

@@ -69,6 +69,36 @@ implementation.
   attribution alone.
 - **The Android Open Source Project, Bionic** — Apache License 2.0; the
   reference for the Android linker and C library interfaces.
+- **Microsoft, Windows** — the published PE format, x64 calling convention
+  and Win32 console interfaces are the reference for the Windows guest.
+  Anomalous supplies its own binding; no Windows DLL, Wine implementation
+  or Microsoft source is present.
+
+## Windows x64 test references
+
+The [console experiment](tools/windows-x64/README.md) uses Microsoft's
+published [PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format),
+[x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention),
+[GetStdHandle](https://learn.microsoft.com/en-us/windows/console/getstdhandle)
+and [WriteFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-writefile)
+interfaces. The [LLVM project](https://llvm.org/) supplies the external
+compiler and linker. The [Wine project and its contributors](https://www.winehq.org/)
+provide the optional host comparison. The guest uses Anomalous's own
+binding. No Windows DLL, Wine implementation or third-party source is
+included in this experiment.
+
+The [GetKey test](tools/windows-x64/README.md#run-getkey) uses the
+[GetKey x64 utility by Olof Lagerkvist, LTR Data](https://www.ltr-data.se/opencode.html/#CmdUtils).
+The opt-in driver obtains the [2016-02-21 distribution](https://static.ltr-data.se/files/win64/getkey64.zip)
+from its publisher or reads the operator's own copy. The executable and
+generated images containing its code stay local. They are outside the
+repository's MIT license. Consult the publisher's terms before redistribution.
+
+The guest implements a narrow subset of Microsoft's
+[SetConsoleMode](https://learn.microsoft.com/en-us/windows/console/setconsolemode),
+[ReadFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-readfile)
+and [ExitProcess](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-exitprocess)
+interfaces in addition to the two console imports above.
 
 ## Prior art read but not used
 
@@ -83,6 +113,7 @@ implementation.
 
 Apple, macOS, Darwin and Mach are trademarks of Apple Inc. Android is a
 trademark of Google LLC. Linux is a registered trademark of Linus Torvalds.
+Microsoft and Windows are trademarks of Microsoft Corporation.
 These names identify the interfaces Anomalous targets. No endorsement,
 affiliation or certification by any of these parties is claimed, and none
 exists.

@@ -574,6 +574,18 @@ not a fallback.
   native service can supply them. Wine is LGPL-2.1-or-later, so its source
   cannot be relicensed into this tree and ADR 0240 applies to it as written.
   Its value here is the problem description, which is considerable.
+  [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md)
+  qualifies two independently implemented imports in a private Ny vessel.
+  [ADR 0255](../../docs/adr/0255-run-a-released-windows-utility-as-a-serial-peer.md)
+  runs the published GetKey executable in its own supervised task, where five
+  Win32 imports support one byte of input, console echo and terminal exit.
+  Under [ADR 0256](../../docs/adr/0256-plan-a-windows-image-in-a-ny-user-task.md)
+  an isolated Ny task reads the complete file and resolves imports by name, and
+  only the peer receives the loaded image. Under
+  [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md) the host
+  supplies the complete file over COM1 after boot, and the guest checks the
+  proposed placement and whole-file digest before peer creation. General image
+  admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and
 the Wine project and its contributors, in [the project notices](../../notice.md)
