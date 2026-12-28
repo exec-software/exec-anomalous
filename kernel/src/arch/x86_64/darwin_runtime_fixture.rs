@@ -2,21 +2,29 @@
 //! The saved return PC and caller-owned words distinguish the call sites.
 #![forbid(unsafe_code)]
 
+use super::scheduler_test::scheduler_frame;
 use super::{darwin_application_fixture::pagezero_limit, darwin_mapping::darwin_stack_top};
 use sha2::{Digest, Sha256};
 
-pub(super) const fixture_size: usize = 768;
-pub(super) const message_address: u64 = pagezero_limit + 0x230;
+const c_caller: bool = cfg!(feature = "darwin_c_test");
+pub(super) const fixture_size: usize = if c_caller { 1025 } else { 768 };
+pub(super) const message_address: u64 = pagezero_limit + if c_caller { 0x3f6 } else { 0x230 };
 pub(super) const refused_return: u64 = write_return;
-pub(super) const write_return: u64 = pagezero_limit + 0x255;
-pub(super) const exit_return: u64 = pagezero_limit + 0x286;
+pub(super) const write_return: u64 = pagezero_limit + if c_caller { 0x374 } else { 0x255 };
+pub(super) const exit_return: u64 = pagezero_limit + if c_caller { 0x3a4 } else { 0x286 };
 pub(super) const exit_source: u64 = 0;
-pub(super) const frame_bytes: usize = 40;
+pub(super) const frame_bytes: usize = if c_caller { 88 } else { 40 };
 pub(super) const trap_stack: u64 = darwin_stack_top - frame_bytes as u64;
 const errno_address: u64 = darwin_stack_top - 16;
 
 // Independent of the host build. Covers caller, message, bindings, Ny
 // machine code and every byte between the entry and the end of __TEXT.
+#[cfg(feature = "darwin_c_test")]
+const payload_sha256: [u8; 32] = [
+    0x90, 0x02, 0xee, 0x7c, 0xde, 0x95, 0xdf, 0x1e, 0xdd, 0xd0, 0x5b, 0x84, 0xac, 0xe5, 0xb2, 0x71,
+    0x85, 0x4f, 0x66, 0xf8, 0x92, 0x6a, 0xb5, 0x9c, 0x4c, 0x93, 0xa0, 0xcd, 0x7a, 0xb9, 0xbf, 0x16,
+];
+#[cfg(not(feature = "darwin_c_test"))]
 const payload_sha256: [u8; 32] = [
     0x30, 0x68, 0x2c, 0x43, 0x7f, 0x0d, 0xf1, 0x8f, 0x7d, 0x12, 0x0d, 0x32, 0x06, 0xef, 0x4e, 0xbf,
     0x8a, 0x83, 0x8b, 0xf3, 0x19, 0xe2, 0xb3, 0x3c, 0x67, 0x7f, 0x18, 0x47, 0xc3, 0x16, 0xb3, 0x3b,
@@ -33,22 +41,53 @@ pub(super) struct observation {
     pub result: u64,
 }
 
-pub(super) fn observe(call: usize, frame: &[u8; frame_bytes]) -> Option<observation> {
+pub(super) fn observe(
+    call: usize,
+    frame: &[u8; frame_bytes],
+    _registers: &scheduler_frame,
+) -> Option<observation> {
     let (pc, prior, errno) = match call {
-        0 => (0x19a, 0, 0),
-        1 => (0x1cc, u64::MAX, 9),
-        2 => (0x1f8, 10, 9),
+        0 => (if c_caller { 0x2fe } else { 0x19a }, 0, 0),
+        1 => (if c_caller { 0x32e } else { 0x1cc }, u64::MAX, 9),
+        2 => (if c_caller { 0x35f } else { 0x1f8 }, 10, 9),
         _ => return None,
     };
-    let mut words = [0; 5];
+    let mut words = [0; frame_bytes / 8];
     for (word, bytes) in words.iter_mut().zip(frame.chunks_exact(8)) {
         *word = u64::from_le_bytes(bytes.try_into().ok()?);
     }
+    #[cfg(not(feature = "darwin_c_test"))]
     let [resume, result, address, guarded, spare] = words;
+    #[cfg(feature = "darwin_c_test")]
+    let (resume, result, address, guarded, spare) = {
+        // The reviewed C prologue saves RBP, R14 and RBX above its two
+        // locals. The live R14 points to errno. The volatile result is at
+        // RBP - 24. Only the entry shim may return to the terminal UD2.
+        let [
+            resume,
+            0,
+            result,
+            0,
+            0,
+            0,
+            0x1_0000_02c1,
+            0,
+            0,
+            guarded,
+            spare,
+        ] = words
+        else {
+            return None;
+        };
+        if _registers.frame_pointer != darwin_stack_top - 48 {
+            return None;
+        }
+        (resume, result, _registers.register_14, guarded, spare)
+    };
     (resume == pagezero_limit + pc
         && result == prior
         && address == errno_address
-        && guarded == 0x1357_9bdf_0000_0000 | errno
+        && guarded == (0x1357_9bdf_0000_0000 | errno)
         && spare == 0)
         .then_some(observation {
             address,
@@ -61,6 +100,72 @@ pub(super) fn observe(call: usize, frame: &[u8; frame_bytes]) -> Option<observat
 mod tests {
     use super::*;
 
+    #[cfg(feature = "darwin_c_test")]
+    #[test]
+    fn c_stack_result_is_bound_to_the_original_frame_and_errno_pointer() {
+        let mut regs = scheduler_frame::initial(write_return);
+        regs.frame_pointer = darwin_stack_top - 48;
+        regs.register_14 = errno_address;
+        for (call, resume, result, errno) in [
+            (0, 0x1_0000_02fe_u64, 0, 0),
+            (1, 0x1_0000_032e, u64::MAX, 9),
+            (2, 0x1_0000_035f, 10, 9),
+        ] {
+            let mut frame = [0; frame_bytes];
+            let words = [
+                resume,
+                0,
+                result,
+                0,
+                0,
+                0,
+                0x1_0000_02c1,
+                0,
+                0,
+                0x1357_9bdf_0000_0000 | errno,
+                0,
+            ];
+            for (bytes, word) in frame.chunks_exact_mut(8).zip(words) {
+                bytes.copy_from_slice(&word.to_le_bytes());
+            }
+            assert_eq!(
+                observe(call, &frame, &regs),
+                Some(observation {
+                    address: errno_address,
+                    result,
+                    errno: errno as u32,
+                })
+            );
+            for bad in [
+                scheduler_frame {
+                    frame_pointer: regs.frame_pointer + 8,
+                    ..regs
+                },
+                scheduler_frame {
+                    register_14: regs.register_14 & 0xffff_ffff,
+                    ..regs
+                },
+            ] {
+                assert_eq!(observe(call, &frame, &bad), None);
+            }
+            for wrong in 0..4 {
+                if wrong != call {
+                    assert_eq!(observe(wrong, &frame, &regs), None);
+                }
+            }
+            for index in 0..frame_bytes {
+                frame[index] ^= 1;
+                assert_eq!(
+                    observe(call, &frame, &regs),
+                    None,
+                    "call {call}, byte {index}"
+                );
+                frame[index] ^= 1;
+            }
+        }
+    }
+
+    #[cfg(not(feature = "darwin_c_test"))]
     #[test]
     fn every_stack_byte_and_the_order_of_calls_matter() {
         for (call, resume, result, errno) in [
@@ -80,7 +185,7 @@ mod tests {
                 bytes.copy_from_slice(&word.to_le_bytes());
             }
             assert_eq!(
-                observe(call, &frame),
+                observe(call, &frame, &scheduler_frame::initial(0)),
                 Some(observation {
                     address: errno_address,
                     result,
@@ -89,12 +194,16 @@ mod tests {
             );
             for wrong in 0..4 {
                 if wrong != call {
-                    assert_eq!(observe(wrong, &frame), None);
+                    assert_eq!(observe(wrong, &frame, &scheduler_frame::initial(0)), None);
                 }
             }
             for index in 0..frame_bytes {
                 frame[index] ^= 1;
-                assert_eq!(observe(call, &frame), None, "call {call}, byte {index}");
+                assert_eq!(
+                    observe(call, &frame, &scheduler_frame::initial(0)),
+                    None,
+                    "call {call}, byte {index}"
+                );
                 frame[index] ^= 1;
             }
         }

@@ -57,6 +57,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "elf_application_test"
                     | darwin_application_smoke::feature
                     | darwin_application_smoke::runtime_feature
+                    | darwin_application_smoke::c_feature
                     | "linux_application_test"
                     | "veil_application_test"
                     | "shared_veil_test"

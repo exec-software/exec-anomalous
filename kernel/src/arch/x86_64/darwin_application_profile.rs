@@ -355,8 +355,8 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
                 &mut bytes,
             )
             .unwrap_or_else(|_| fail("runtime_stack_copy"));
-        let observed =
-            library::observe(state.calls, &bytes).unwrap_or_else(|| fail("runtime_stack_shape"));
+        let observed = library::observe(state.calls, &bytes, &value)
+            .unwrap_or_else(|| fail("runtime_stack_shape"));
         state.observations[state.calls] = Some(observed);
     }
     state.traps[state.calls] = value;
@@ -793,12 +793,17 @@ fn report(state: &runtime) {
     );
     #[cfg(feature = "darwin_runtime_test")]
     {
+        let caller_field = if cfg!(feature = "darwin_c_test") {
+            r#","caller":"c11""#
+        } else {
+            ""
+        };
         let [Some(before), Some(error), Some(success)] = state.observations else {
             fail("runtime_observations");
         };
         let _ = writeln!(
             port,
-            r#"{{"schema":1,"event":"kernel.darwin_application_test.runtime","level":"info","errno_address":"{:#x}","errno_before":{},"errno_after_error":{},"errno_after_success":{},"failure_result":"{:#x}","success_result":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.darwin_application_test.runtime","level":"info","errno_address":"{:#x}","errno_before":{},"errno_after_error":{},"errno_after_success":{},"failure_result":"{:#x}","success_result":{}{caller_field}}}"#,
             before.address, before.errno, error.errno, success.errno, error.result, success.result
         );
     }

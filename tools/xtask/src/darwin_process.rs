@@ -159,7 +159,13 @@ const command_bytes: u32 = 72 + 72 + 184;
 const header_end: usize = 32 + command_bytes as usize;
 
 pub(super) fn image_with_code(code: &[u8]) -> Vec<u8> {
-    let mut image = image_header(header_end + code.len());
+    image_with_entry(code, text_base + header_end as u64)
+}
+
+/// Keep the linked caller at its own absolute address. Code includes all
+/// padding from the end of the Mach-O load commands through the first byte.
+pub(super) fn image_with_entry(code: &[u8], entry: u64) -> Vec<u8> {
+    let mut image = image_header(header_end + code.len(), entry);
     image.extend_from_slice(code);
     image
 }
@@ -167,7 +173,7 @@ pub(super) fn image_with_code(code: &[u8]) -> Vec<u8> {
 /// Compose the shared static image header. `LC_UNIXTHREAD` names the entry as an address, so
 /// the image is not position independent and must not claim to be: a loader
 /// that slid it would send control somewhere else entirely.
-pub(super) fn image_header(image_bytes: usize) -> Vec<u8> {
+pub(super) fn image_header(image_bytes: usize, entry: u64) -> Vec<u8> {
     let text_file_bytes = image_bytes as u64;
 
     let mut image = Vec::new();
@@ -205,7 +211,7 @@ pub(super) fn image_header(image_bytes: usize) -> Vec<u8> {
     image.extend_from_slice(&x86_thread_state64.to_le_bytes());
     image.extend_from_slice(&x86_thread_state64_count.to_le_bytes());
     let mut state = [0u64; 21];
-    state[macho::thread_state_rip] = text_base + header_end as u64;
+    state[macho::thread_state_rip] = entry;
     // A stack the guest will supply; recorded so the entry state is complete.
     state[macho::thread_state_rsp] = 0x7ffe_fff0_0000;
     for register in state {

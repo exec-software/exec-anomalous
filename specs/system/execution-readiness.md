@@ -1,5 +1,29 @@
 # Native execution and compatibility readiness
 
+## Darwin x86-64 C consumer (2026-12-28)
+
+The `darwin_c_test` profile admits one 1,025-byte static Mach-O. Clang
+compiles the public Dimension C11 client against its own header. LLD
+resolves the three Mach-O imports against the Anomalous archive. The
+guest enters the startup routine at `0x1000002b0` with the same stack
+and task isolation as the assembly runtime test. The shim reserves the
+errno slot and calls the compiled consumer.
+
+| Trap | Caller return PC | Previous signed result | errno |
+| --- | --- | ---: | ---: |
+| Invalid write | `0x1000002fe` | 0 | 0 |
+| Stdout retry | `0x10000032e` | -1 | 9 |
+| Exit | `0x10000035f` | 10 | 9 |
+
+Both writes resume inside the binding at `0x100000374`. Both enter
+with carry clear. The ten-byte buffer begins at `0x1000003f6`.
+The kernel checks the original C frame, errno pointer in R14, result at
+RBP minus 24 and guard. A return from the client traps. A successful
+trace includes `"caller":"c11"` on the runtime record and reports one
+non-returning exit with all resources restored. This proves one C
+consumer with fixed compiler output. Dynamic loading and multi-threaded
+errno storage remain open. See [ADR 0275](../../docs/adr/0275-run-the-darwin-dimension-c-consumer.md).
+
 ## Darwin x86-64 static runtime (2026-12-28)
 
 The opt-in `darwin_runtime_test` profile selects the same supervision,
@@ -21,7 +45,7 @@ at `0x7ffeffeffff0` and the adjacent guard. The runtime transcript must
 report the observed results and errors between exit and successful
 restoration. The raw transcript must omit that record. This proves one
 thread with one fixed stack. The [public C declaration](https://github.com/exec-software/exec-anomalous-dimension/blob/99369ad68112ac3aaf28549eae61a2432e28a16b/code/interop/darwin/open.h)
-has a compile check. The booted caller uses assembly. See
+is exercised separately above. This profile uses assembly. See
 [ADR 0274](../../docs/adr/0274-link-an-independent-darwin-runtime.md).
 
 ## Static Darwin x86-64 guest (2026-12-28)

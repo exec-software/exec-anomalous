@@ -1,9 +1,10 @@
-//! Package the raw or runtime-linked Mach-O alongside the Ny veil. Both
+//! Package the raw or runtime-linked Mach-O alongside the Ny veil. All
 //! profiles share the boot and ELF checks, with distinct transcript contracts.
 use super::*;
 
 pub(super) const feature: &str = "darwin_application_test";
 pub(super) const runtime_feature: &str = "darwin_runtime_test";
+pub(super) const c_feature: &str = "darwin_c_test";
 const payload: &str = "anomalous_darwin_fixture";
 const transcript_limit: usize = 16 * 1024;
 
@@ -11,13 +12,17 @@ const transcript_limit: usize = 16 * 1024;
 pub(super) enum profile {
     application,
     runtime,
+    c,
 }
+
+const profiles: [profile; 3] = [profile::application, profile::runtime, profile::c];
 
 impl profile {
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::application => "application",
             Self::runtime => "runtime",
+            Self::c => "c",
         }
     }
 
@@ -25,6 +30,7 @@ impl profile {
         match self {
             Self::application => &[feature],
             Self::runtime => &[feature, runtime_feature],
+            Self::c => &[feature, runtime_feature, c_feature],
         }
     }
 
@@ -32,13 +38,21 @@ impl profile {
         match self {
             Self::application => 446,
             Self::runtime => 768,
+            Self::c => 1025,
+        }
+    }
+
+    fn entry(self) -> u64 {
+        match self {
+            Self::application | Self::runtime => 0x1_0000_0168,
+            Self::c => 0x1_0000_02b0,
         }
     }
 }
 
 pub(super) fn selected(features: &[&str]) -> Option<profile> {
-    // Do not include either payload in the cumulative presentation test.
-    [profile::application, profile::runtime]
+    // Only a standalone profile may supply a Darwin payload.
+    profiles
         .into_iter()
         .find(|kind| features == kind.features())
 }
@@ -61,13 +75,19 @@ pub(super) fn package_image(
     let image = match kind {
         profile::application => darwin_process::fixture(),
         profile::runtime => darwin_runtime_artifact::fixture(root, build)?,
+        profile::c => darwin_runtime_artifact::c_fixture(root, build)?,
     };
     anomalous_macho_adapter::inspect(&image)
         .map_err(|e| format!("self-built Mach-O fixture rejected: {e:?}"))?;
     // Match the fixed-width extern static in the kernel. The path accepted by
     // the inert inspector never feeds this build.
-    if image.len() != kind.image_bytes() {
-        return Err("the Darwin payload no longer fits the kernel fixture".into());
+    if image.len() != kind.image_bytes()
+        || !image.starts_with(&darwin_process::image_header(
+            kind.image_bytes(),
+            kind.entry(),
+        ))
+    {
+        return Err("Darwin size, entry or load commands differ from the selected profile".into());
     }
     fs::write(directory.join("fixture.macho"), &image)
         .map_err(|e| format!("write Darwin image: {e}"))?;
@@ -226,6 +246,8 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         payload,
         "darwin_application",
         "darwin_runtime",
+        "darwin_c_test",
+        "darwin_c_fixture",
         "anomalous_macho_adapter",
         "darwin_veil",
     ] {
@@ -235,12 +257,14 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
             ));
         }
     }
-    // Both profiles have a fixed header, including __TEXT.filesize. Looking
+    // Each profile has a fixed header, including __TEXT.filesize. Looking
     // for it also catches an unnamed copy without building a guest runtime.
-    if [profile::application, profile::runtime]
-        .into_iter()
-        .any(|kind| count_subslice(bytes, &darwin_process::image_header(kind.image_bytes())) != 0)
-    {
+    if profiles.into_iter().any(|kind| {
+        count_subslice(
+            bytes,
+            &darwin_process::image_header(kind.image_bytes(), kind.entry()),
+        ) != 0
+    }) {
         return Err("normal kernel contains the Mach-O guest fixture".into());
     }
     Ok(())
@@ -289,6 +313,7 @@ pub(super) fn smoke(kind: profile) -> Result<(), String> {
     let check = match kind {
         profile::application => "x86-64 checked EBADF",
         profile::runtime => "runtime checked errno 9",
+        profile::c => "C11 consumer checked errno 9",
     };
     println!("Darwin {check}, wrote 10 bytes and exited with status 0 at 96M and 320M");
     Ok(())
@@ -337,7 +362,7 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
     }
     let record_count = match kind {
         profile::application => 14,
-        profile::runtime => 15,
+        profile::runtime | profile::c => 15,
     };
     let mut records = Vec::with_capacity(record_count);
     for line in transcript.lines() {
@@ -357,10 +382,11 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
 
     // These are fixed expectations from the reviewed image, independent of
     // what the kernel decodes. Each resume address immediately follows a
-    // SYSCALL. The runtime profile reuses the same write wrapper twice.
+    // SYSCALL. Both library callers use the same write wrapper twice.
     let (buffer, refused_rip, write_rip, exit_rip) = match kind {
         profile::application => ("0x1000001b4", "0x100000181", "0x10000019c", "0x1000001b2"),
         profile::runtime => ("0x100000230", "0x100000255", "0x100000255", "0x100000286"),
+        profile::c => ("0x1000003f6", "0x100000374", "0x100000374", "0x1000003a4"),
     };
     let ready = &records[8];
     let event = "kernel.darwin_application_test.ready";
@@ -369,7 +395,7 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
         event,
         &["entry", "stack", "image_bytes", "reserved_bytes"],
     )?;
-    require_string(ready, event, "entry", "0x100000168")?;
+    require_string(ready, event, "entry", &format!("{:#x}", kind.entry()))?;
     require_string(ready, event, "stack", "0x7ffefff00000")?;
     require_number(ready, event, "image_bytes", kind.image_bytes() as u64)?;
     require_number(ready, event, "reserved_bytes", 1 << 32)?;
@@ -466,21 +492,24 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
     require_number(exit, event, "status", 0)?;
     require_string(exit, event, "return_rip", exit_rip)?;
 
-    if kind == profile::runtime {
+    if matches!(kind, profile::runtime | profile::c) {
         let runtime = &records[13];
         let event = "kernel.darwin_application_test.runtime";
-        require_control_header(
-            runtime,
-            event,
-            &[
-                "errno_address",
-                "errno_before",
-                "errno_after_error",
-                "errno_after_success",
-                "failure_result",
-                "success_result",
-            ],
-        )?;
+        let mut fields = vec![
+            "errno_address",
+            "errno_before",
+            "errno_after_error",
+            "errno_after_success",
+            "failure_result",
+            "success_result",
+        ];
+        if kind == profile::c {
+            fields.push("caller");
+        }
+        require_control_header(runtime, event, &fields)?;
+        if kind == profile::c {
+            require_string(runtime, event, "caller", "c11")?;
+        }
         require_string(runtime, event, "errno_address", "0x7ffeffeffff0")?;
         require_number(runtime, event, "errno_before", 0)?;
         require_number(runtime, event, "errno_after_error", 9)?;
@@ -542,6 +571,57 @@ mod tests {
         lines.join("\n")
     }
 
+    fn valid_c() -> String {
+        valid_runtime()
+            .replace("0x100000168", "0x1000002b0")
+            .replace(r#""image_bytes":768"#, r#""image_bytes":1025"#)
+            .replace("0x100000230", "0x1000003f6")
+            .replace("0x100000255", "0x100000374")
+            .replace("0x100000286", "0x1000003a4")
+            .replace(
+                r#""success_result":10"#,
+                r#""success_result":10,"caller":"c11""#,
+            )
+    }
+
+    #[test]
+    fn darwin_c_replay_binds_the_caller_identity_entry_and_both_calls() {
+        let transcript = valid_c();
+        for (before, after) in [
+            ("0x1000002b0", "0x100000168"),
+            (r#""image_bytes":1025"#, r#""image_bytes":768"#),
+            ("0x1000003f6", "0x100000230"),
+            ("0x100000374", "0x100000255"),
+            ("0x1000003a4", "0x100000286"),
+            (r#","caller":"c11""#, ""),
+            (r#""caller":"c11""#, r#""caller":"assembly""#),
+            (r#""caller":"c11""#, r#""caller":11"#),
+            (r#""caller":"c11""#, r#""caller":"c11","caller":"c11""#),
+            (r#""errno_before":0"#, r#""errno_before":9"#),
+            (r#""errno_after_error":9"#, r#""errno_after_error":0"#),
+            (r#""errno_after_success":9"#, r#""errno_after_success":0"#),
+            ("0xffffffffffffffff", "0xffffffff"),
+            (r#""success_result":10"#, r#""success_result":4294967306"#),
+        ] {
+            assert!(transcript.contains(before));
+            for (index, _) in transcript.match_indices(before) {
+                let mut changed = transcript.clone();
+                changed.replace_range(index..index + before.len(), after);
+                assert!(
+                    verify_records(profile::c, &changed).is_err(),
+                    "{after} at {index}"
+                );
+            }
+        }
+        // Assembly records must reject the extra field, even at the correct
+        // assembly entry and return addresses.
+        let changed = valid_runtime().replace(
+            r#""success_result":10"#,
+            r#""success_result":10,"caller":"c11""#,
+        );
+        assert!(verify_records(profile::runtime, &changed).is_err());
+    }
+
     #[test]
     fn darwin_runtime_replay_requires_the_bound_call_sites_and_errno_results() {
         let transcript = valid_runtime();
@@ -589,7 +669,16 @@ mod tests {
         for (kind, transcript) in [
             (profile::application, valid()),
             (profile::runtime, valid_runtime()),
+            (profile::c, valid_c()),
         ] {
+            for other in profiles {
+                if other != kind {
+                    assert!(
+                        verify_records(other, &transcript).is_err(),
+                        "{other:?} accepted {kind:?}"
+                    );
+                }
+            }
             let evidence = verify_records(kind, &transcript).unwrap();
             assert_eq!(evidence.free_frames, 20_000);
             assert_eq!(&evidence.stdout, b"anomalous\n");
@@ -722,6 +811,24 @@ mod tests {
                 desktop_dev::selected as fn(&[&str]) -> bool,
             ),
             (workspace_dev::feature, workspace_dev::selected),
+            (dispatcher_smoke::feature, dispatcher_smoke::selected),
+            (
+                application_profile_smoke::feature,
+                application_profile_smoke::selected,
+            ),
+            (mixed_workspace::feature, mixed_workspace::selected),
+            (
+                owned_dispatcher_smoke::feature,
+                owned_dispatcher_smoke::selected,
+            ),
+            (
+                owned_multi_region_smoke::feature,
+                owned_multi_region_smoke::selected,
+            ),
+            (owned_source_smoke::feature, owned_source_smoke::selected),
+            (owned_tls_smoke::feature, owned_tls_smoke::selected),
+            (owned_workspace::feature, owned_workspace::selected),
+            (owned_workspace_cpu::feature, owned_workspace_cpu::selected),
             (ny_object_smoke::feature, ny_object_smoke::selected),
             (
                 native_application_smoke::feature,
@@ -765,14 +872,15 @@ mod tests {
                 [other, feature],
                 [runtime_feature, other],
                 [other, runtime_feature],
+                [c_feature, other],
+                [other, c_feature],
             ] {
                 assert!(selected(&mixed).is_none() && !choose(&mixed), "{mixed:?}");
-            }
-            for mixed in [
-                [feature, runtime_feature, other],
-                [other, feature, runtime_feature],
-            ] {
-                assert!(selected(&mixed).is_none() && !choose(&mixed), "{mixed:?}");
+                let expanded = build_feature_dependencies(&mixed);
+                assert!(
+                    selected(&expanded).is_none() && !choose(&expanded),
+                    "{expanded:?}"
+                );
             }
         }
     }
@@ -789,6 +897,21 @@ mod tests {
             [feature, runtime_feature]
         );
         assert!(selected(&[runtime_feature]).is_none());
+        let c_features = [feature, runtime_feature, c_feature];
+        assert_eq!(selected(&c_features), Some(profile::c));
+        assert_eq!(build_feature_dependencies(&[c_feature]), c_features);
+        assert_eq!(
+            build_feature_dependencies(&[feature, c_feature]),
+            c_features
+        );
+        assert_eq!(
+            build_feature_dependencies(&[runtime_feature, c_feature]),
+            c_features
+        );
+        assert_eq!(build_feature_dependencies(&c_features), c_features);
+        assert!(selected(&[c_feature]).is_none());
+        assert!(selected(&[feature, c_feature]).is_none());
+        assert!(selected(&[runtime_feature, c_feature]).is_none());
         assert!(selected(all_kernel_features).is_none());
         assert!(selected(&[feature, linux_application_smoke::feature]).is_none());
         verify_absent("kernel_main T 1000 10", b"normal").unwrap();
@@ -797,5 +920,16 @@ mod tests {
         assert!(verify_absent("", &darwin_process::fixture()).is_err());
         assert!(verify_absent("kernel::darwin_runtime_test", b"normal").is_err());
         assert!(verify_absent("", &darwin_process::image_with_code(&[0xab; 408])).is_err());
+        assert!(verify_absent("kernel::darwin_c_test", b"normal").is_err());
+        let image = darwin_process::image_with_entry(&[0xab; 665], 0x1_0000_02b0);
+        assert!(verify_absent("", &image).is_err());
+        assert_eq!(image.len(), 1025);
+        assert_eq!(
+            anomalous_macho_adapter::inspect(&image).unwrap().entry(),
+            anomalous_macho_adapter::entry_point::unix_thread {
+                instruction_pointer: 0x1_0000_02b0,
+                stack_pointer: 0x7ffe_fff0_0000,
+            }
+        );
     }
 }

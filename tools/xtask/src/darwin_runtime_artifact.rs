@@ -16,36 +16,92 @@ fn wrap(code: &[u8]) -> Result<Vec<u8>, String> {
     Ok(darwin_process::image_with_code(code))
 }
 
+// Verify the entire private link before taking either resolved section.
+const c_link_sha256: &str = "0300defa015894c694f1c64d1e62e0e0dbdab522d53edd581cb75876c0970413";
+const dimension_var: &str = "ANOMALOUS_DARWIN_DIMENSION";
+
+fn wrap_c(linked: &[u8]) -> Result<Vec<u8>, String> {
+    if linked.len() != 4480 || darwin_process::sha256(linked)? != c_link_sha256 {
+        return Err("Darwin C link differs from the reviewed Mach-O consumer and library".into());
+    }
+    // Keep __text and __const at LLD's addresses. The old header, LC_MAIN,
+    // dylinker command and link-edit data never enter the guest.
+    let mut code = vec![0xcc; 0x2b0 - 0x168];
+    code.extend_from_slice(&linked[0x2b0..0x401]);
+    Ok(darwin_process::image_with_entry(&code, 0x1_0000_02b0))
+}
+
 pub(super) fn fixture(root: &Path, build: &Path) -> Result<Vec<u8>, String> {
+    wrap(&link(
+        root,
+        &build.join("darwin-runtime"),
+        "all",
+        "payload.bin",
+        None,
+    )?)
+}
+
+pub(super) fn c_fixture(root: &Path, build: &Path) -> Result<Vec<u8>, String> {
+    let kit = env::var_os(dimension_var)
+        .ok_or_else(|| format!("set {dimension_var} to the Dimension kit root (ADR 0275)"))?;
+    let kit = fs::canonicalize(kit).map_err(|e| format!("resolve {dimension_var}: {e}"))?;
+    wrap_c(&link(
+        root,
+        &build.join("darwin-c"),
+        "check-c",
+        "linked.macho",
+        Some(&kit),
+    )?)
+}
+
+fn link(
+    root: &Path,
+    output: &Path,
+    target: &str,
+    name: &str,
+    kit: Option<&Path>,
+) -> Result<Vec<u8>, String> {
     let sdk = ny_vessel_artifact::checked_sdk(root)?;
     let assembler = env::var_os(assembler_var)
         .ok_or_else(|| format!("set {assembler_var} to nilassembler with --export (NIL-0236)"))?;
     let assembler =
         fs::canonicalize(assembler).map_err(|e| format!("resolve {assembler_var}: {e}"))?;
-    let out = build.join("darwin-runtime");
-    fs::create_dir_all(&out).map_err(|e| format!("create Darwin link directory: {e}"))?;
-    let out = fs::canonicalize(out).map_err(|e| format!("resolve Darwin link directory: {e}"))?;
-    let payload = out.join("payload.bin");
+    fs::create_dir_all(output).map_err(|e| format!("create Darwin link directory: {e}"))?;
+    let out =
+        fs::canonicalize(output).map_err(|e| format!("resolve Darwin link directory: {e}"))?;
+    let payload = out.join(name);
     remove_optional_file(&payload)?;
-    let status = Command::new("make")
+    let mut make = Command::new("make");
+    if let Some(path) = kit {
+        make.env(dimension_var, path);
+    }
+    let status = make
         .current_dir(root.join("grimoire/darwin"))
         .env("NILCOMPILER", sdk.join("nilcompiler"))
         .env("NILASSEMBLER", assembler)
         .env("OUT", &out)
-        .arg("all")
+        .arg(target)
         .status()
         .map_err(|e| format!("build grimoire/darwin (run ./setup.sh first): {e}"))?;
     if !status.success() {
         return Err(format!(
-            "Darwin runtime link failed ({status}), check {assembler_var} and binutils"
+            "Darwin {target} failed ({status}), check {assembler_var} and the documented link tools"
         ));
     }
-    wrap(&fs::read(payload).map_err(|e| format!("read Darwin link output: {e}"))?)
+    fs::read(payload).map_err(|e| format!("read Darwin link output: {e}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn darwin_c_rejects_truncation_extra_bytes_and_unreviewed_link_metadata() {
+        for size in [0, 1025, 4479, 4480, 4481] {
+            assert!(wrap_c(&vec![0xcc; size]).is_err());
+        }
+        assert!(wrap_c(&darwin_process::fixture()).is_err());
+    }
 
     #[test]
     fn darwin_runtime_rejects_substituted_and_partial_links_before_packaging() {

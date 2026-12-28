@@ -875,6 +875,7 @@ const all_kernel_features: &[&str] = &[
     elf_application_smoke::feature,
     darwin_application_smoke::feature,
     darwin_application_smoke::runtime_feature,
+    darwin_application_smoke::c_feature,
     linux_application_smoke::feature,
     veil_application_smoke::feature,
     shared_veil_smoke::feature,
@@ -2360,12 +2361,13 @@ fn run() -> Result<(), String> {
         Some(
             command @ ("verify-darwin-application-log"
             | "verify-darwin-application"
-            | "verify-darwin-runtime-log"),
+            | "verify-darwin-runtime-log"
+            | "verify-darwin-c-log"),
         ) => {
-            let kind = if command == "verify-darwin-runtime-log" {
-                darwin_profile::runtime
-            } else {
-                darwin_profile::application
+            let kind = match command {
+                "verify-darwin-c-log" => darwin_profile::c,
+                "verify-darwin-runtime-log" => darwin_profile::runtime,
+                _ => darwin_profile::application,
             };
             let mut args = env::args_os().skip(2);
             let path = args
@@ -3182,6 +3184,14 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             darwin_application_smoke::smoke(darwin_profile::runtime)
         }
+        Some("darwin-c-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::c).map(|_| ())
+        }
+        Some("darwin-c-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke(darwin_profile::c)
+        }
         Some("linux-application-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3922,12 +3932,23 @@ fn build_semantic_presentation_image(
 
 fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     let mut expanded = features.to_vec();
-    if let Some(index) = expanded
-        .iter()
-        .position(|&f| f == darwin_application_smoke::runtime_feature)
-        && !expanded.contains(&darwin_application_smoke::feature)
-    {
-        expanded.insert(index, darwin_application_smoke::feature);
+    // The standalone selections use dependency order, including when
+    // callers supply only the most specific feature.
+    for (child, parent) in [
+        (
+            darwin_application_smoke::c_feature,
+            darwin_application_smoke::runtime_feature,
+        ),
+        (
+            darwin_application_smoke::runtime_feature,
+            darwin_application_smoke::feature,
+        ),
+    ] {
+        if let Some(index) = expanded.iter().position(|&f| f == child)
+            && !expanded.contains(&parent)
+        {
+            expanded.insert(index, parent);
+        }
     }
     if expanded.contains(&native_setup_bridge_smoke::baseline::feature)
         && !expanded.contains(&native_setup_bridge_smoke::persistence::feature)
@@ -4597,6 +4618,7 @@ fn build_image_for_service(
         match artifact.kind {
             darwin_profile::application => "darwin-application-test.img",
             darwin_profile::runtime => "darwin-runtime-test.img",
+            darwin_profile::c => "darwin-c-test.img",
         }
     } else if source_zero_smoke::selected(kernel_features) {
         "source-mapping-zero-test.img"
@@ -17271,6 +17293,9 @@ Usage:\n\
   cargo xtask darwin-runtime-image build the statically linked Darwin runtime guest\n\
   cargo xtask darwin-runtime-smoke verify write, errno and exit at 96M and 320M\n\
   cargo xtask verify-darwin-runtime-log LOG replay the Darwin runtime evidence\n\
+  cargo xtask darwin-c-image build the freestanding Darwin C consumer\n\
+  cargo xtask darwin-c-smoke verify the static C caller at 96M and 320M\n\
+  cargo xtask verify-darwin-c-log LOG replay the Darwin C guest evidence\n\
   cargo xtask darwin-image-inspect PROGRAM inspect one thin x86-64 Mach-O image\n\
   cargo xtask android-process-inspect PROGRAM LINKER64 LIBC LIBDL RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan Bionic startup without execution\n\
   cargo xtask linux-image-inspect PATH BIAS executable|shared-object inspect an unchanged Linux ELF\n\
@@ -21522,6 +21547,7 @@ mod tests {
             elf_application_smoke::feature,
             darwin_application_smoke::feature,
             darwin_application_smoke::runtime_feature,
+            darwin_application_smoke::c_feature,
             linux_application_smoke::feature,
             veil_application_smoke::feature,
             shared_veil_smoke::feature,

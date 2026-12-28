@@ -144,6 +144,8 @@ configuration it exercises.
 ./djinn run -- darwin-application-smoke # raw BSD traps with the pinned Ny SDK
 ./djinn run -- darwin-runtime-smoke # static Ny library with the additional assembler
 ./djinn run -- verify-darwin-runtime-log build/qemu_darwin_runtime_96M.log
+./djinn run -- darwin-c-smoke          # compile and boot the Dimension C11 consumer
+./djinn run -- verify-darwin-c-log build/qemu_darwin_c_96M.log
 ./djinn run -- desktop-smoke           # verify desktop rendering and shell handoff
 ./djinn run -- workspace-smoke         # test the workspace in QEMU
 ```

@@ -116,6 +116,9 @@ class target_tests(unittest.TestCase):
             ("darwin-runtime-image", "darwin-runtime-image"),
             ("darwin-runtime-smoke", "darwin-runtime-smoke"),
             ("verify-darwin-runtime-log", "verify-darwin-runtime-log"),
+            ("darwin-c-image", "darwin-c-image"),
+            ("darwin-c-smoke", "darwin-c-smoke"),
+            ("verify-darwin-c-log", "verify-darwin-c-log"),
             ("elf-relaunch-image", "elf-relaunch-image"),
         ):
             self.process.reset_mock()
@@ -179,6 +182,7 @@ class target_tests(unittest.TestCase):
                 # featureless kernel run is not coverage of them.
                 (*cargo, "kernel", "--lib", "--features", "darwin_application_test"),
                 (*cargo, "kernel", "--lib", "--features", "darwin_runtime_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_c_test"),
                 (*cargo, "xtask"),
             ],
         )
@@ -217,7 +221,7 @@ class target_tests(unittest.TestCase):
             },
         )
         self.assertIn((*xtask, "semantic-presentation-all-features-link"), commands)
-        for profile in ("application", "runtime"):
+        for profile in ("application", "runtime", "c"):
             for target in ("image", "smoke"):
                 self.assertNotIn((*xtask, f"darwin-{profile}-{target}"), commands)
             for action in ("test", "clippy"):

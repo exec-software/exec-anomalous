@@ -168,7 +168,22 @@ pub(super) fn held_trap(selector: u64, arguments: [u64; 6]) -> Option<trap> {
 use super::darwin_mapping::{darwin_stack_bytes, darwin_stack_top};
 use super::scheduler_test::scheduler_frame;
 
-pub(super) const entry_rip: u64 = pagezero_limit + 0x168;
+// All three profiles have the same 360-byte static header. The C link
+// preserves the native section addresses chosen by LLD (ADR 0275).
+const header_bytes: usize = 0x168;
+pub(super) const entry_rip: u64 = pagezero_limit
+    + if cfg!(feature = "darwin_c_test") {
+        0x2b0
+    } else {
+        header_bytes as u64
+    };
+// Clang's second write follows an equality comparison (CF clear). Both
+// assembly clients deliberately set carry before their successful retry.
+const retry_carry: u64 = if cfg!(feature = "darwin_c_test") {
+    0
+} else {
+    1
+};
 const invalid_fd: u64 = u32::MAX as u64; // MOV -1 into EDI zero-extends into RDI.
 pub(super) const message: &[u8; 10] = b"anomalous\n";
 
@@ -262,7 +277,7 @@ pub(super) fn admit_fixture(bytes: &[u8]) -> Result<u64, &'static str> {
     {
         return Err("macho_profile");
     }
-    if !matches_payload(&bytes[(entry_rip - pagezero_limit) as usize..]) {
+    if !matches_payload(&bytes[header_bytes..]) {
         return Err("macho_payload");
     }
     entry_for(
@@ -331,7 +346,7 @@ impl write_site {
 pub(super) fn matches_write(frame: scheduler_frame, site: write_site) -> bool {
     let (fd, resume, carry) = match site {
         write_site::invalid_descriptor => (invalid_fd, refused_return, 0),
-        write_site::standard_output => (1, write_return, 1),
+        write_site::standard_output => (1, write_return, retry_carry),
     };
     held_trap(
         frame.accumulator,
@@ -458,7 +473,7 @@ mod reply_tests {
                 refused_return,
                 0,
             ),
-            (write_site::standard_output, 1, write_return, 1),
+            (write_site::standard_output, 1, write_return, retry_carry),
         ] {
             let frame = scheduler_frame {
                 accumulator: 0x2000004,

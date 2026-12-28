@@ -38,6 +38,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                 "fault_test"
                     | darwin_application_smoke::feature
                     | darwin_application_smoke::runtime_feature
+                    | darwin_application_smoke::c_feature
                     | "circle_test"
                     | "control_test"
                     | "rite_test"

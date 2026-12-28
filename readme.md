@@ -199,13 +199,14 @@ it. Searches and changes to the view preserve the file's identity and history.
   and registers the remaining 32 KiB as the thread's alternate signal stack.
   Bionic's request to name that range stays pending. The dynamic program
   has yet to reach its entry point. Anomalous cannot launch APKs.
-- Two static x86-64 Mach-O programs run in a separate user task. The
-  [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
-  checks BSD return registers. A second caller links the
-  [Anomalous Darwin runtime](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/39584df5a9b031558d2ced2c555e114ffb97df0e)
-  and checks that an invalid write returns -1 and sets errno to `EBADF`.
-  Both retry on stdout, write ten bytes and exit with status zero. A Ny
-  service handles their traps. Each test accepts one project-built image.
+- Three static x86-64 Mach-O tests exercise Darwin calls from user
+  space. The [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
+  checks BSD registers. An assembly program and the public
+  [Dimension C11 client](https://github.com/exec-software/exec-anomalous-dimension/blob/fa3b8a3516798589b028517a5456bce19b7d67cb/code/tests/darwin.c)
+  link the [Ny runtime](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/2d4863490fe1eeb621b160d92345fd521767e207).
+  Both check that an invalid write returns -1 and sets errno to `EBADF`,
+  retry on stdout, write ten bytes and exit with status zero. A separate
+  Ny service handles the traps. Each test admits one project-built image.
   General macOS applications remain unsupported.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
@@ -316,7 +317,9 @@ With the [pinned guest SDK](docs/optional-runtime.md#pinned-guest-sdk),
 run `./djinn run -- darwin-application-smoke` to boot the Mach-O test at
 96 and 320 MiB. For the library caller, follow the
 [additional assembler setup](docs/optional-runtime.md#darwin-runtime)
-and run `./djinn run -- darwin-runtime-smoke`. The separate
+and run `./djinn run -- darwin-runtime-smoke`. To compile and boot the
+public header consumer, follow the [C11 setup](docs/optional-runtime.md#darwin-c-consumer)
+and run `./djinn run -- darwin-c-smoke`. The separate
 `./djinn run -- darwin-image-inspect` command
 checks the file format without an SDK or a guest boot.
 

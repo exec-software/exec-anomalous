@@ -66,7 +66,7 @@ revision and LLVM 18.1.3 on x86-64 Linux. Run them from the Anomalous root.
 
 ```sh
 git clone https://github.com/exec-software/exec-nilf.git ../nil-darwin
-git -C ../nil-darwin checkout --detach 4be8eb5e6a2621c97211e92e3691c37daef4379a
+git -C ../nil-darwin checkout --detach 8ca1ef5d4fd177c39d0cf52c877ba5c23417c47b
 git -C ../nil-darwin submodule update --init --recursive
 cmake -S ../nil-darwin -B ../nil-darwin-build -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
@@ -89,6 +89,33 @@ The host and the kernel each check the 408 resolved bytes against
 An SDK or linker producing different bytes needs review before use.
 The [design record](adr/0274-link-an-independent-darwin-runtime.md)
 describes the expected results and single-thread limit.
+
+## Darwin C consumer
+
+Use the export-capable assembler built above and the original vessel
+SDK. This test adds Clang, LLD and LLVM tools from LLVM 18.1.3, plus
+two pinned source files from the public Dimension kit. No Apple SDK,
+runtime libraries or operating system image are used. From the root
+of Anomalous, run the following commands.
+
+```sh
+git clone https://github.com/exec-software/exec-anomalous-dimension.git ../dimension-darwin
+git -C ../dimension-darwin checkout --detach fa3b8a3516798589b028517a5456bce19b7d67cb
+export ANOMALOUS_DARWIN_DIMENSION="$PWD/../dimension-darwin"
+export LLVM_BIN=/usr/lib/llvm-18/bin
+./djinn run -- darwin-c-smoke
+./djinn run -- verify-darwin-c-log build/qemu_darwin_c_96M.log
+./djinn run -- verify-darwin-c-log build/qemu_darwin_c_320M.log
+```
+
+To build without booting, run `./djinn run -- darwin-c-image`. The
+`build/darwin-c/` directory contains the compiled `consumer.o`, the
+Mach-O archive `libanomalous_darwin_macho.a`, the private linker output
+`linked.macho` and the final guest `fixture.macho`. Only the final file
+is embedded in `build/darwin-c-test.img`. The build verifies the source,
+object and link digests and stops on a mismatch. The guest checks the
+payload independently. See [ADR 0275](adr/0275-run-the-darwin-dimension-c-consumer.md)
+for the required frame and symbol layout.
 
 ## Uniscreen guest
 
