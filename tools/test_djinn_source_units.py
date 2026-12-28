@@ -17,6 +17,22 @@ class SourceUnitTests(unittest.TestCase):
     def test_reviewed_source_revisions_are_mounted(self):
         units.prepare(root, list(units.VERSIONS), False)
 
+    def test_every_mountable_unit_verifies_and_the_rest_stay_uninitialized(self):
+        # vessels/cleanup was pinned and documented as initialized while being
+        # absent from the version tables, so mounting it failed the audit.
+        self.assertIn("vessels/cleanup", units.GUEST_VERSIONS)
+        for name in units.PINNED_GITLINKS:
+            with self.subTest(unit=name):
+                self.assertEqual(units.mountable(name), name not in units.UNMOUNTED_UNITS)
+
+    def test_unusable_checkout_is_reported_not_raised_as_a_subprocess_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tree = Path(directory)
+            (tree / "oculus").mkdir(parents=True)
+            (tree / "oculus/.git").write_text("not a gitdir\n")
+            with self.assertRaisesRegex(ValueError, "missing oculus checkout"):
+                units.verify_checkout(tree, "oculus")
+
     def test_new_pin_requires_review(self):
         with patch.dict(units.PINNED_GITLINKS, {"eidolon": "0" * 40}):
             with self.assertRaisesRegex(ValueError, "pins differ"):
