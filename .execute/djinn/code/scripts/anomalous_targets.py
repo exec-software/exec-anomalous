@@ -8,6 +8,7 @@ from __future__ import annotations
 import glob
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -179,6 +180,9 @@ def targets() -> dict[str, str]:
         "normal-exclusion": "Verify that the normal image excludes test probes",
         "test": "Run the ABI, ELF adapter, kernel library and xtask unit tests",
         "check": "Run the full host, freestanding, proof and Oculus checks",
+        "crate-build": "Build one mounted library by its directory name, e.g. abi",
+        "crate-test": "Test one mounted library by its directory name, e.g. abi",
+        "frame-assets-check": "Compare the versioned desktop frame references with their exporter",
         "clean": "Clean Cargo output and top-level image and capture files in build/",
         "threshold-stream-smoke": "Check sector streaming with the normal boot image",
         "uniscreen-render-smoke": "Run the guest rasterizer tests on the host",
@@ -612,7 +616,7 @@ def _host_tests(work: _workspace):
         "--test",
         "-D",
         "warnings",
-        "vessels/anomalous-workspace-service/src/mailbox_copy.rs",
+        "vessels/workspace-service/src/mailbox_copy.rs",
         "-o",
         "target/workspace-mailbox-copy-tests",
     )
@@ -846,7 +850,7 @@ def _uniscreen_render(work: _workspace):
         "--test",
         "-D",
         "warnings",
-        "vessels/anomalous-workspace-service/src/uniscreen_raster.rs",
+        "vessels/workspace-service/src/uniscreen_raster.rs",
         "-o",
         binary,
     )
@@ -909,6 +913,17 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name not in targets():
             print(f"Unknown Anomalous target: {name}", file=sys.stderr)
             return 2
+        elif name in ("crate-build", "crate-test"):
+            if (
+                len(args) != 1
+                or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", args[0])
+                or not (work.root / "crates" / args[0] / "Cargo.toml").is_file()
+            ):
+                print(f"Usage: ./djinn run -- {name} MOUNTED_LIBRARY", file=sys.stderr)
+                return 2
+            work.cargo(
+                name.removeprefix("crate-"), "--offline", "--package", "anomalous-" + args[0]
+            )
         elif name.removesuffix("-launch") in ("windows-x64-getkey", "windows-x64-rot13"):
             launch = name.endswith("-launch")
             program = name.removesuffix("-launch").removeprefix("windows-x64-")
@@ -932,6 +947,19 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif args:
             print(f"{name} takes no arguments", file=sys.stderr)
             return 2
+        elif name == "frame-assets-check":
+            work.cargo(
+                "run",
+                "--offline",
+                "--package",
+                "anomalous-desktop-theme",
+                "--example",
+                "export_assets",
+                "--target",
+                "x86_64-unknown-linux-gnu",
+                "--",
+                "--check",
+            )
         elif name == "test":
             _quick_tests(work)
         elif name == "check":

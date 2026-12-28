@@ -604,7 +604,7 @@ not a fallback.
   proposed placement and whole-file digest before peer creation.
   [ADR 0264](../../docs/adr/0264-separate-windows-code-and-imports.md)
   separates executable code from read-only, non-executable imports.
-  [ADR 0265](../../docs/adr/0265-run-a-windows-text-filter.md) admits a
+  [ADR 0266](../../docs/adr/0266-run-a-windows-text-filter.md) admits a
   second pinned utility in a separate image with zero-filled writable
   data and a bounded read, write and EOF sequence. General image admission
   and dynamic library loading remain open.

@@ -413,7 +413,8 @@ design does not replace the address-space and launch prerequisites above.
 - Emit structured COM1 boot events and render an accessible neumorphic surface.
 - Prove the path with an automated QEMU smoke test and a VirtualBox workflow.
 
-Gate: a clean checkout can build a 16 MiB disk and report `boot.ready`.
+After [setup](source-units.md), a clean checkout must build a 16 MiB disk
+and report `boot.ready`.
 
 ## Milestone 1 — Kernel foundations
 
@@ -886,7 +887,7 @@ important state depends only on color, depth, animation, or pixels.
   image. The [loader](adr/0257-deliver-a-windows-image-after-boot.md)
   receives the file after boot and checks the whole-file digest.
   [Separate code and import permissions](adr/0264-separate-windows-code-and-imports.md)
-  and [a bounded text filter](adr/0265-run-a-windows-text-filter.md)
+  and [a bounded text filter](adr/0266-run-a-windows-text-filter.md)
   cover two released programs. Next, qualify repeated input deliveries,
   independent handle lifetimes and shared placement rules across images.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,

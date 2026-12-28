@@ -22,7 +22,7 @@ const edition_fnv64: u64 = 0x7248548fbe7383ac;
 const edition_item: &str = "opt/anomalous-program-edition";
 const hello_offset: usize = 512;
 const hello_edition: &[u8] =
-    include_bytes!("../../../vessels/anomalous-native-program-client/fixtures/hello.nil");
+    include_bytes!("../../../vessels/native-program-client/fixtures/hello.nil");
 /// Exact independently specified UTF-8 output, each terminated by one LF.
 const console_lines: [&str; 3] = [
     "Native console: ready — ✓",

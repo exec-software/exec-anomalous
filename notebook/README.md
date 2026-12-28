@@ -13,7 +13,7 @@ labels, not download links. Use the committed proof runners and documented
 commands to produce new local evidence.
 
 The optional Ny experiment records an older SDK contract. Its compatibility
-with the current public [NIL framework](https://github.com/exec-software/exec-nil-framework)
+with the current public [NIL framework](https://github.com/exec-software/exec-nilf)
 is not established; the Rust operating system and Python Eidolon reference do
 not depend on that SDK.
 

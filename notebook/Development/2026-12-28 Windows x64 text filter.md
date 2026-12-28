@@ -1,8 +1,8 @@
 # Windows x64 text filter qualification
 
 Measured on 2026-12-28 with QEMU 8.2.2 on x86-64 Linux. Wine 9.0 ran
-only as a host reference. See [the run instructions](../../tools/windows-x64/README.md#run-rot13)
-and [ADR 0265](../../docs/adr/0265-run-a-windows-text-filter.md).
+only as a host reference. See [the run instructions](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/166cad8e56cb2c6c40d9aa3f84281170c186b90d/README.md#run-rot13)
+and [ADR 0266](../../docs/adr/0266-run-a-windows-text-filter.md).
 
 ## Inputs
 

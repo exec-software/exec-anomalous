@@ -59,5 +59,5 @@ The next request is `set_tid_address`. No exit word is registered and
 the command has yet to enter its own code. General mapping placement,
 unmapping, library loading and Android framework services remain open.
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Guest measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Mapping.md)

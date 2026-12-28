@@ -247,7 +247,7 @@ pub(super) fn proof(root: &Path, _build: &Path) -> Result<(), String> {
 }
 
 fn retained_fixture_proof(root: &Path) -> Result<(), String> {
-    let directory = root.join("crates/anomalous-program-manifest/fixtures");
+    let directory = root.join("crates/program-manifest/fixtures");
     for (name, expected_hash, services) in [
         (
             "arithmetic.nil",

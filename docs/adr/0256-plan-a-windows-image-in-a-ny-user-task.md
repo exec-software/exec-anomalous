@@ -29,11 +29,11 @@ addresses in alphabetical order and seven approved transfers.
 ### Plan in user space
 
 The default-off `ny_planned_peer_test` starts a separate task before
-creating the application. Grant only `task_exit`. The [Ny planner](../../tools/windows-x64/plan/getkey.ny)
+creating the application. Grant only `task_exit`. The [Ny planner](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/plan/getkey.ny)
 reads the full 9,864-byte file in a private non-executable copy. The
 three added pages extend its writable extent, keeping the three-mapping
 limit and the stack guard. Native tasks and the peer keep their original
-stack addresses. The [assembly boundary](../../tools/windows-x64/plan/entry.S)
+stack addresses. The [assembly boundary](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/plan/entry.S)
 implements freestanding entry, bounded reads, literal comparisons,
 fixed-width record stores and the existing terminal rite.
 
@@ -96,7 +96,7 @@ public Dimension interface. The normal image is unchanged.
 
 ## Verification
 
-Follow the [GetKey guide](../../tools/windows-x64/README.md#check-the-application).
+Follow the [GetKey guide](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#check-the-application).
 Run `cargo test --locked -p kernel --lib ny_peer_plan` and
 `cargo test --locked -p xtask ny_vessel`. The guest smoke test
 checks empty template slots and traces the Ny planner before the original

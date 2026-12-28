@@ -3,8 +3,8 @@
 The Rust boot image, the fast host tests and Eidolon's Python reference
 codec run without a separate language SDK. Start with the
 [Djinn guide](djinn.md). Install additional tools for the specific target
-you want to run. Initialize the [source units](source-units.md) with
-`./setup.sh --components` before using Oculus, Eidolon or the Ny vessel.
+you want to run. Run `./setup.sh` to initialize the required public
+[source units](source-units.md), including Oculus, Eidolon and the Ny vessel.
 
 ## Choose an installed SDK
 
@@ -46,10 +46,10 @@ manifest and the files it names.
 
 ## Uniscreen guest
 
-Initialize Oculus, the display drivers and the default agent with
-`git submodule update --init oculus vesper/radeon vesper/edid vessels/atoma`.
-Their portable Ny sources enter the guest. Linux hardware checks use a
-separate host SDK and are optional.
+Run `./setup.sh --components` to initialize the workspace with the
+display drivers and the default agent. The guest uses portable Ny sources
+from Oculus, Vesper Radeon, Vesper EDID and Atoma. Optional Linux hardware
+checks use a separate host SDK.
 
 Use the same immutable `runtime/` generation as the freestanding Ny rite
 vessel. [Uniscreen](../tools/xtask/src/workspace_dev/uniscreen.rs) calls
@@ -76,8 +76,9 @@ toolchain or unexpected native imports. The Linux preview uses a
 
 Public Anomalous and NIL Framework GitHub releases currently lack an SDK
 archive for the generation required by the artifact checker. If you already
-have it, install it in `runtime/` and run the verifier above. A plain checkout
-can boot the [Rust workspace demo](../readme.md#boot-in-qemu) without this SDK.
+have it, install it in `runtime/` and run the verifier above. After
+`./setup.sh`, you can boot the [Rust workspace demo](../readme.md#boot-in-qemu)
+without this SDK.
 
 ## Refresh the shared runtime
 

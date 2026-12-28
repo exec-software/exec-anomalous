@@ -53,5 +53,5 @@ The test does not provide a general PID allocator, thread creation,
 cross-process lookups or thread-exit registration. Mapping the three
 writable pages and observing their use by Bionic is the next step.
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Guest measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20Identity.md)

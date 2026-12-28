@@ -80,5 +80,5 @@ ART, JNI, APK launch and ARM translation remain open. The next execution
 gate is the first request made by the actual Android linker under
 Anomalous. Keep it separate from Linux's fixed loader transcript.
 
-[Run the proofs](../../tools/android-ndk/README.md) ·
+[Run the proofs](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Measured results](../../notebook/Development/2026-12-25%20Android%20NDK%20Log.md)

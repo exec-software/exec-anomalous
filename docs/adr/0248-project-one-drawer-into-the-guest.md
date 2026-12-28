@@ -13,7 +13,7 @@ word would lose part of a letter.
 ## Decision
 
 Keep the [placement rules](../../specs/system/lambda-desktop.md#drawer-placement-and-system-inlays)
-in a small [Ny module](../../oculus/src/oculus/guest/drawer.ny) for the
+in a small [Ny module](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/src/oculus/guest/drawer.ny) for the
 scalar guest. The existing Rust image builder lists that source alongside
 the other Ny inputs. The device transport, rights and public Dimension
 contract stay unchanged.

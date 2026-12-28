@@ -31,7 +31,7 @@ There is **no `--target anomalous`** and no Anomalous-specific output mode. The
 ### 1. The kernel has no NIL/ny interpreter
 
 Nothing under `kernel/src` references NIL, `nycompiler`, or an interpreter.
-`crates/anomalous-native-runtime` starts a bespoke native task, not a NIL
+`crates/native-runtime` starts a bespoke native task, not a NIL
 edition: its startup descriptor is 128 bytes with magic `ANRT`, a role, a
 scenario, a 32 KiB arena, outbound/inbound handles, and a ≤31-byte printable
 "document". That is a fixed native contract, not a general program loader.

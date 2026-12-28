@@ -269,7 +269,8 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0262 — Return the Android linker's scheduling policy](0262-return-the-android-linker-scheduling-policy.md) — Return the ordinary policy for the pinned thread, recheck its named allocation and hold the 48 KiB stack request.
 - [0263 — Map the Android linker's additional stacks](0263-map-the-android-linker-additional-stacks.md) — Supply twelve zeroed pages alongside both existing allocations and hold the request to protect the first four.
 - [0264 — Separate Windows code and imports](0264-separate-windows-code-and-imports.md) — Accepted a split read-only image extent, checked console buffers and a shared NIL vessel SDK check.
-- [0265 — Run a Windows text filter](0265-run-a-windows-text-filter.md) — Accepted an independent ROT13 image with writable zero-fill, counted console I/O and end-of-file.
+- [0265 — Assemble the public workspace during setup](0265-assemble-the-public-workspace-during-setup.md) — Pin each vessel, library, tool suite and frame package and preserve the original source history.
+- [0266 — Run a Windows text filter](0266-run-a-windows-text-filter.md) — Accepted an independent ROT13 image with writable zero-fill, counted console I/O and end-of-file.
 
 
 ### Decision numbers in earlier branches

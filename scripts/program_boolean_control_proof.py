@@ -18,7 +18,7 @@ import program_indexed_storage_proof as prior
 base, flow, debug, typed, nested = prior.base, prior.flow, prior.debug, prior.typed, prior.nested
 require, digest, write_json, parse_probe, invoke = prior.require, prior.digest, prior.write_json, prior.parse_probe, prior.invoke
 pins = dict(prior.pins, **{
-    'program_indexed_storage_proof.py': '0e9b07a1d563f06266e842d7a3104e33a446e0b46d38eaa7f581ee26aab3aedb',
+    'program_indexed_storage_proof.py': '8b567fb99b2dcc888854b37585cd15f40ca80f21cd8ef26ed5cd07fba73efb83',
     'program_indexed_storage_reference.py': 'cb1cc9abb375d181ce06d71548358956eec5f51a394131c637dfbe3bc9783e0f',
     'program_indexed_storage_observer.hpp': 'adac8143ce68f475ca33d6df9e4495595a2b5788436b07dd2ab5f5d8f7e357ec',
 })

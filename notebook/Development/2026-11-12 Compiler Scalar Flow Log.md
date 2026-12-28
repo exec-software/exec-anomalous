@@ -68,7 +68,7 @@ uses the pinned VM, preserving its exact integer result and output bytes.
 ## Complete compiler fixtures
 
 Eight authored sources and their complete compiler outputs live in
-[`fixtures/scalar-flow`](../../crates/anomalous-program-executor/fixtures/scalar-flow/).
+[`fixtures/scalar-flow`](https://github.com/exec-software/exec-anomalous-crates-program-executor/tree/main/fixtures/scalar-flow).
 They compile with `--quiet --no-stdlib --no-bundle --no-context-registration`.
 No helper stripping, injected intent or output rewriting is used. The `.nil`
 files retain the compiler's trailing blank line as part of their exact identity.

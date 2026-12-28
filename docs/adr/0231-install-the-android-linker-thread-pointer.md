@@ -62,5 +62,5 @@ process identity, subsequent TLS installation, relocation, library loading
 and application entry open. The addresses and register values in the
 verifier apply only to these measurements.
 
-[Reproduce the test](../../tools/android-ndk/README.md) ·
+[Reproduce the test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Guest measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20TLS.md)

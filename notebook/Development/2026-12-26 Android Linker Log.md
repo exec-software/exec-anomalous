@@ -12,7 +12,7 @@ in the [stock emulator runs](2026-12-25%20Android%20NDK%20Log.md). The
 new guest boot reached Bionic's first `arch_prctl(ARCH_SET_FS)` and
 stopped there. The application entry point has yet to execute in Anomalous.
 
-[Run it locally](../../tools/android-ndk/README.md) ·
+[Run it locally](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Decision](../../docs/adr/0213-observe-the-android-linker-first-call.md)
 
 ## Launch

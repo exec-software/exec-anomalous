@@ -11,7 +11,7 @@ The pinned Android 16 `linker64` returned from `ARCH_SET_FS` with zero
 and reached `getpid`. The caller received no process ID. The API 35
 program was mapped but never reached `0x40004600`, its own entry point.
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Decision](../../docs/adr/0231-install-the-android-linker-thread-pointer.md) ·
 [Previous first-call measurement](2026-12-26%20Android%20Linker%20Log.md)
 

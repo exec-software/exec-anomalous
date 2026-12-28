@@ -1,7 +1,7 @@
 //! Boot a Ny vessel and let it speak the rite ABI.
 //!
 //! The vessel's code is not assembled into this kernel. It is a Ny object
-//! compiled from `vessels/anomalous-ny-vessel`, entered through `__ny_entry`,
+//! compiled from `vessels/ny-vessel`, entered through `__ny_entry`,
 //! linked against the freestanding runtime the Ny SDK ships, and carried here
 //! by `cargo xtask ny-vessel-inspect` as an inspected payload. Nothing in that
 //! object knows this ABI exists: the Anomalous-owned half of the vessel is the
@@ -66,7 +66,7 @@ const page_size: u64 = 4096;
 /// Reaching it is why the object is emitted for the large code model: the
 /// small model materializes every address as a 32-bit absolute and cannot be
 /// linked this high at all. The linker script in
-/// `vessels/anomalous-ny-vessel` states the same addresses, and the payload
+/// `vessels/ny-vessel` states the same addresses, and the payload
 /// stage refuses an image that disagrees.
 const user_window_address: u64 = 0x0000_6000_0000_0000;
 const code_address: u64 = user_window_address + 0x1000;
@@ -363,7 +363,7 @@ const delivery_sequence: u64 = 1;
 const console_capacity: usize = failure_message_capacity;
 const expected_exit_code: i32 = 42;
 /// What the binding exits with when Ny fails inside it. Stated in
-/// `vessels/anomalous-ny-vessel/entry.S`, and deliberately outside the range
+/// `vessels/ny-vessel/entry.S`, and deliberately outside the range
 /// of values Ny itself returns.
 const expected_failure_exit_code: i32 = 70;
 /// What the peer exits with. Stated in the binding beside the other two, and

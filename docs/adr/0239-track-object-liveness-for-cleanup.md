@@ -42,7 +42,7 @@ owner serializes replacements, checks the exact snapshot and commits its
 new deadline with any scheduled removal. The hosted provider has no
 native filesystem or kernel grant. No guest ABI changes.
 
-Expose manual review in [Settings](../../oculus/README.md#review-storage-and-set-a-schedule).
+Expose manual review in [Settings](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#review-storage-and-set-a-schedule).
 Trash needs explicit selection each time. A saved system schedule is off
 by default and never includes trash. Atoma can request the same policy
 through [Dimension](https://github.com/exec-software/exec-anomalous-dimension/tree/32f0cb08b462cec2c805fa4675911dc7cc3e1211/code/anomalous.cleanup).

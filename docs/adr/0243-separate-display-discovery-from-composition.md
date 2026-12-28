@@ -11,7 +11,7 @@ Each driver uses the Execute Starter Kit in an independent repository
 `vesper/<project>`. The first is [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon),
 the AMD display driver targeting the Radeon 8060S.
 
-[Oculus](../../oculus/README.md) owns composition. The Ny presenter orders
+[Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md) owns composition. The Ny presenter orders
 the scene, clips, input regions and group opacity. The existing ring-3
 service replays the vector commands and submits RGB8 rows to the checked
 workspace transport. Keep the existing fixed output through Threshold.

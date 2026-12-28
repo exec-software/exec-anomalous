@@ -8,7 +8,7 @@ status: measured
 # Windows x64 console call in the Ny vessel
 
 [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md)
-defines this test. Run the [three Djinn checks](../../tools/windows-x64/README.md)
+defines this test. Run the [three Djinn checks](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md)
 to reproduce it. The host was x86-64 Linux. The tools were Ubuntu
 Clang and LLD 18.1.3, Wine 9.0, QEMU 8.2.2 with TCG, hosted NIL
 `d4441aec84ac265c23434b9bbc04f3a2ed839b04` and the Ny vessel SDK with

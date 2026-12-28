@@ -20,7 +20,7 @@ except ImportError as error:
 source_sha256 = "89c3c497f618fdaa0b2d1e98fef93582f28c71debd2c4a8cdf41f190ced2909d"
 notice_sha256 = "04b1a335f0a6ab02b2e9cbf6993fc0970c69a669c653e2d6db9c757a11f82667"
 table = (Path(__file__).resolve().parents[1] /
-         "vessels/anomalous-workspace-service/src/uniscreen_outlines.rs")
+         "vessels/workspace-service/src/uniscreen_outlines.rs")
 
 
 def quantize(point):

@@ -50,7 +50,7 @@ snapshot. It does not name a filesystem, path prefix, descriptor table or
 general-purpose file service. The console and edition have separate bindings
 and sequence state.
 
-The portable [file-service model](../../crates/anomalous-veil-protocol/src/file_service.rs)
+The portable [file-service model](https://github.com/exec-software/exec-anomalous-crates-veil-protocol/blob/main/src/file_service.rs)
 already supplies namespace views, descriptor generations, positions and
 publication acknowledgement for userspace adapters. Importing that model into
 the kernel would introduce path and descriptor policy that this launch does not

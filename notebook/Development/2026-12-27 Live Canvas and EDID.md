@@ -1,6 +1,6 @@
 # Live canvas and EDID in the Uniscreen guest
 
-The [guest controls](../../oculus/README.md#boot-the-uniscreen-in-anomalous)
+The [guest controls](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous)
 cover motion, remapping and the Display inlay. The implementation follows
 [ADR 0246](../../docs/adr/0246-observe-the-preferred-display-timing.md)
 and [ADR 0247](../../docs/adr/0247-advance-the-canvas-on-idle-wakes.md).

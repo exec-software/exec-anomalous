@@ -28,7 +28,7 @@ maximum_steps = 65536
 maximum_frames = 16
 original_parse_probe = baseline.parse_probe
 original_instruction_inventory = baseline.instruction_inventory
-fixtures = Path(__file__).resolve().parents[1] / "crates/anomalous-program-executor/fixtures/flow"
+fixtures = Path(__file__).resolve().parents[1] / "crates/program-executor/fixtures/flow"
 # Complete outputs of the pinned compiler; these are not candidate-derived.
 compiler_fixture_hashes = {
     "branches": "bf14aa9997013b1753e76f513ddfb4d1345d2b890085f6d3805777af65e23774",
@@ -425,7 +425,7 @@ def qualification(args):
     tools["baseline_harness"] = baseline.record_tool(Path(baseline.__file__))
     tools["baseline_reference_source"] = baseline.record_tool(Path(__file__).with_name("program_execution_reference.cpp"))
     tools["script"] = baseline.record_tool(Path(__file__))
-    require(tools["baseline_harness"]["sha256"] == "c86a0a9357f2a0e361baea1e4fbcabe4e8a1018111e6aa5cf57e98eb92bc75b3"
+    require(tools["baseline_harness"]["sha256"] == "8ee21bd7d45e81ed1200673aeb00f8b43bbbd7505d3012dacd3e5c84dd81e81c"
             and tools["baseline_reference_source"]["sha256"] == "259aef1f61c850cd887a913e75024e936c81f8bb34dff8a62473022e9658fa0e",
             "original 126-case harness/reference source changed")
     before = baseline.inventory(args.root)

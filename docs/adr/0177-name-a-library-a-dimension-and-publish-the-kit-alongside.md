@@ -107,7 +107,7 @@ took numbers 9, 10 and 11 this month, and `rite_payload_kind::is_known`
 widened from `0..=10` to `0..=15` in the same change.
 
 What a dimension supplies is the ability to reach the system, not bindings to
-its layout — the position `vessels/anomalous-ny-vessel/vessel.ny` already
+its layout — the position `vessels/ny-vessel/vessel.ny` already
 takes, and a further reason the word is *open* rather than *link*.
 
 ### 5. Standing rule: build the kit as the work happens

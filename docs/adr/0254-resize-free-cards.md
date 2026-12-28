@@ -19,16 +19,16 @@ the pointer travel past a limit and reverse without losing its grab offset.
 Both pointer and Shift+Arrow apply the same bounds. Moving a card uses
 the two actual widths when aligning adjoining edges.
 
-In the [guest](../../oculus/src/oculus/guest/card.ny), pack each rectangle
+In the [guest](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/src/oculus/guest/card.ny), pack each rectangle
 as four ten-bit pixel values for the fixed 1024 × 768 output. Keep the
 existing free margins. Require at least 235 × 230 pixels and use ten-pixel
-key steps. The [Ny presenter](../../oculus/src/oculus/guest/main.ny) uses
+key steps. The [Ny presenter](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/src/oculus/guest/main.ny) uses
 the same pair of words to switch desks and replay a layout. The first
 holds a rectangle and the existing eight bits of composition state. The
 second holds the peer rectangle. Each desk has one reversible edit, so
 the undo and redo directions share that second history word.
 
-In the [hosted Uniscreen](../../oculus/src/oculus/lambda/uniscreen.ny),
+In the [hosted Uniscreen](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/src/oculus/lambda/uniscreen.ny),
 route Shift+Arrow through Lambda's existing `desk_resize` and history
 path. Lambda measures the desktop in thousandths. Its minimum is 235 × 230
 in those units and the step is ten units. Select the appropriate strip
@@ -53,10 +53,10 @@ Run `./djinn run -- oculus-lambda-smoke`, `./djinn run -- oculus-desks-smoke`
 and `./djinn run -- oculus-profile-smoke`
 with both Lambda source layouts. Verify capture and release separately,
 including a different final pointer position, and reopen the hosted
-profile in a fresh process. The [Oculus guide](../../oculus/README.md)
+profile in a fresh process. The [Oculus guide](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md)
 lists the controls and build dependencies.
 
-The [gesture replay](../../tools/lambda-gestures/README.md) has fixed
+The [gesture replay](https://github.com/exec-software/exec-anomalous-tools-lambda-gestures/blob/main/README.md) has fixed
 strip coordinates and expected card IDs. Compile its live experiment
 with the legacy dock adapter and a matching Lambda version. The measured
 UNIBAR dispatches actions outside that replay's input path, so its

@@ -83,7 +83,7 @@ consumer discovers.
 
 ## What exists here
 
-`vessels/anomalous-ny-vessel/` -- `vessel.ny`, `entry.S`, `vessel.ld`.
+`vessels/ny-vessel/` -- `vessel.ny`, `entry.S`, `vessel.ld`.
 
 The Ny half composes its message instead of naming a constant, because
 composition is what needs the allocator, and returns 42. The Anomalous half is

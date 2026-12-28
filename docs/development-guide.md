@@ -477,7 +477,7 @@ The repository produces a bootable 16 MiB disk image:
   adds original compiled vector window controls, Clay-inspired Dark and warm
   interpreted Light, validated frame-state components, rounded silhouettes,
   blended shadows, and canonical pressed state. The generated
-  [frame asset references](../assets/desktop/frames/README.md) share native control
+  [frame asset references](https://github.com/exec-software/exec-anomalous-assets-frames/blob/main/README.md) share native control
   geometry but are not exact framebuffer goldens or a runtime asset package.
   Native smoke and all 20 validation targets passed, with evidence in the
   [Clay Frame Assets Log](../notebook/Development/2026-09-26%20Clay%20Frame%20Assets%20Log.md).
@@ -555,7 +555,9 @@ Use x86-64 Linux with Git, Python 3.11 or newer, Bash, rustup, GNU binutils
 The repository pins the Rust nightly, components and freestanding target in
 [rust-toolchain.toml](../rust-toolchain.toml). VirtualBox 7 is optional.
 
-Run [setup](../setup.sh) once in the repository root. The
+Run [setup](../setup.sh) from the repository root before building or
+testing. It downloads missing public [source units](source-units.md) at
+their pinned revisions and verifies existing checkouts. The
 [Djinn launcher](../djinn) invokes `.execute/djinn.an` and passes the
 terminal or pipes to the selected tools. The image build needs Gitleaks
 8.30.1 on `PATH` or selected with `GITLEAKS`. If necessary, replace the
@@ -570,9 +572,9 @@ first command with `./setup.sh --scanner` to install it locally.
 ./djinn run -- list   # see all named targets
 ~~~
 
-Run `./setup.sh --components` to fetch the [source units](source-units.md)
-for the full suite or component work. For `./djinn check`, provision the [pinned Linux
-inputs](../readme.md#pinned-linux-regression-inputs) and the
+Run `./setup.sh --components` to add the Vesper drivers, Atoma and Cleanup.
+For `./djinn check`, provision the
+[pinned Linux inputs](../readme.md#pinned-linux-regression-inputs) and the
 [standalone Oculus SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies). The suite checks
 formatting and script syntax, runs host tests and Clippy, inspects and
 builds guest images and runs the standalone Matrix suites. Run the
@@ -677,8 +679,8 @@ bridge using existing installed dependencies; it launches no Electron window.
 
 ### Uniscreen desktop
 
-Initialize the desktop packages with
-`git submodule update --init oculus vesper/radeon vesper/edid vessels/atoma`.
+Run `./setup.sh --components` to initialize the workspace, including
+Oculus, Vesper Radeon, Vesper EDID and Atoma.
 `./djinn run -- uniscreen-run` builds `build/uniscreen-dev.img` using the pinned
 [freestanding SDK](optional-runtime.md#uniscreen-guest). It boots Threshold
 and the workspace development kernel with the Oculus Ny entry. No display
@@ -837,7 +839,7 @@ Original compiled vectors draw minimize, maximize, restore, and close controls.
 Floating frames have rounded corners and optional blended shadows; tiled and
 maximized frames stay square. Hover, pressed, inactive, and disabled control
 states derive from the same canonical snapshot as window actions. The
-[generated SVG reference package](../assets/desktop/frames/README.md) documents
+[generated SVG reference package](https://github.com/exec-software/exec-anomalous-assets-frames/blob/main/README.md) documents
 the geometry and states, while native bitmap text and pixels remain the
 compositor's responsibility.
 
@@ -1036,14 +1038,14 @@ cargo run --locked --package xtask -- --help
 | [boot/threshold](../boot/threshold) | Anomalous-owned BIOS and long-mode bootstrap |
 | [kernel](../kernel) | Heap-free Rust kernel and bounded bootstrap memory core |
 | [specs/system/kernel.md](../specs/system/kernel.md) | Implemented fault, circle, memory, and interrupt/input proofs |
-| [crates/anomalous-abi](../crates/anomalous-abi) | Experimental control-plane wire layout |
-| [crates/anomalous-session](../crates/anomalous-session) | Host-only bounded private shell-session ingress and waiting proof |
-| [crates/anomalous-desktop-renderer](../crates/anomalous-desktop-renderer) | Fixed allocation-free semantic-capsule validator and software rasterizer |
-| [vessels/anomalous-supervised-renderer](../vessels/anomalous-supervised-renderer) | Separately linked fixed-address renderer proof image |
-| [crates/anomalous-desktop-theme](../crates/anomalous-desktop-theme) | Validated official themes and independent appearance components |
-| [crates/anomalous-desktop-workspace](../crates/anomalous-desktop-workspace) | Canonical public windows, Appearance choices/selection, and granted human/machine commands |
-| [crates/anomalous-desktop-compositor](../crates/anomalous-desktop-compositor) | Allocation-free RGB composition and shared window/Appearance control geometry |
-| [vessels/anomalous-workspace-service](../vessels/anomalous-workspace-service) | Persistent owner, keyboard/pointer settings policy, bounded rejection recovery, and composition |
+| [crates/abi](https://github.com/exec-software/exec-anomalous-crates-abi) | Experimental control-plane wire layout |
+| [crates/session](https://github.com/exec-software/exec-anomalous-crates-session) | Host-only bounded private shell-session ingress and waiting proof |
+| [crates/desktop-renderer](https://github.com/exec-software/exec-anomalous-crates-desktop-renderer) | Fixed allocation-free semantic-capsule validator and software rasterizer |
+| [vessels/supervised-renderer](https://github.com/exec-software/exec-anomalous-vessels-supervised-renderer) | Separately linked fixed-address renderer proof image |
+| [crates/desktop-theme](https://github.com/exec-software/exec-anomalous-crates-desktop-theme) | Validated official themes and independent appearance components |
+| [crates/desktop-workspace](https://github.com/exec-software/exec-anomalous-crates-desktop-workspace) | Canonical public windows, Appearance choices/selection, and granted human/machine commands |
+| [crates/desktop-compositor](https://github.com/exec-software/exec-anomalous-crates-desktop-compositor) | Allocation-free RGB composition and shared window/Appearance control geometry |
+| [vessels/workspace-service](https://github.com/exec-software/exec-anomalous-vessels-workspace-service) | Persistent owner, keyboard/pointer settings policy, bounded rejection recovery, and composition |
 | [Djinn](djinn.md) | Build, test and run commands for the system, Oculus and Eidolon |
 | [djinn.anomalous.nildata](../djinn.anomalous.nildata) | Project identity, languages, source areas and build settings |
 | [tools/xtask](../tools/xtask) | Rust image builder and VM test harness |
@@ -1156,7 +1158,7 @@ boot and kernel code remains authoritative until qualified replacements meet
 the migration gates. The language designation does not qualify Ny for a
 privileged boundary or establish an Anomalous application runtime.
 
-Initialize the two units with `./setup.sh --components`. Run
+The default `./setup.sh` includes Oculus and Eidolon. Run
 `./djinn run -- eidolon-test-reference` to exercise the Python codec
 without an SDK. For [Eidolon](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/readme.md) and the standalone
 Oculus tests, use `runtime/` or set `NY_RUNTIME_DIR` to the absolute path
@@ -1168,7 +1170,7 @@ To build and replace the shared `runtime/` from a compatible source
 checkout, run the following command from the Anomalous root.
 
 ~~~sh
-NY_REPO_DIR=/absolute/path/to/exec-nil-framework ./djinn run -- eidolon-sdk
+NY_REPO_DIR=/absolute/path/to/exec-nilf ./djinn run -- eidolon-sdk
 ~~~
 
 Git ignores `runtime/` and its private `.runtime/` store. The guest
@@ -1184,8 +1186,9 @@ Host build tools select it using `.mat` or `.matrix` source filenames.
 input routing, and appearance.
 
 **Archon** is the planned scanning and security-assessment subsystem, written
-in Matrix in the [grimoire/matrix](../grimoire/matrix) submodule. Initialize it
-with `git submodule update --init grimoire/matrix` and install GNU Make before
+in Matrix in the private [grimoire/matrix](../grimoire/matrix) submodule.
+Keep the image checkout free of private units. In a separate checkout with
+access, run `git submodule update --init grimoire/matrix` and install GNU Make before
 running `./djinn run -- archon-check` or `./djinn run -- archon-smoke`.
 It is intended to help people and agents find issues in code, configuration,
 permissions, dependencies and runtime state through one machine-readable

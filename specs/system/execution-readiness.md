@@ -79,7 +79,7 @@ loading, APKs and framework services remain open.
 [ADR 0261](../../docs/adr/0261-name-the-android-linker-random-state.md) ·
 [ADR 0262](../../docs/adr/0262-return-the-android-linker-scheduling-policy.md) ·
 [ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
@@ -2077,7 +2077,7 @@ establishes foreign or Electron compatibility.
 | Bounded Ny object | Proposed ADR 0049 compiles one scalar source with the pinned SDK and preserves its emitted object, linking an inspected startup shim for initialized data, generated integer/f64 work, timer returns and failure/peer contrast. All 30 targets passed on 272 unchanged frozen files, including two-size TCG/AMD-host KVM proofs. | One fixed object and four narrow runtime hooks; no hosted runtime, general Ny target, arbitrary executable admission, stable application ABI or Antimatter execution. |
 | Bounded native application | Proposed ADR 0050 qualifies independent Rust editor/service tasks, canonical copied surface/input packets, seven real Antimatter reference states, terminal revocation and one deferred final presentation. All 33 matrix jobs passed on 291 unchanged frozen files, including two-size TCG/KVM and capture proofs. | Printable ASCII through 31 bytes, one undo entry, scripted commands and a 128×8 software surface. No full Electron editor, Ny frontend, physical input or stable application ABI; that checkpoint used host-extracted payloads. |
 | Windows x64 console | [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md) checks a PE32+ section in a user-mode Ny vessel. Two imports reach the native console. Wine and the guest agree on the successful 23-byte write. | Two pinned, statically bound fixtures. No general PE loading, independent Windows process, NT syscalls, DLL runtime, GUI or IA-32. |
-| Windows x64 filter | [ADR 0265](../../docs/adr/0265-run-a-windows-text-filter.md) runs LTR Data ROT13 with separate code and import permissions, writable zero-fill and a second read at EOF. | One pinned disk and one 1–16 byte printable ASCII chunk. Only zero-duration Sleep. |
+| Windows x64 filter | [ADR 0266](../../docs/adr/0266-run-a-windows-text-filter.md) runs LTR Data ROT13 with separate code and import permissions, writable zero-fill and a second read at EOF. | One pinned disk and one 1–16 byte printable ASCII chunk. Only zero-duration Sleep. |
 | Windows x64 GetKey | [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md) receives LTR Data GetKey over COM1 after boot. A separate Ny task resolves five imports. All 95 printable keys match Wine for echo and exit. | One pinned release per boot, fixed placement policy, one input and one output byte. No general PE launcher. |
 | Userspace ELF loading | Proposed ADR 0051 implements a ring-3 parser of one canonical two-segment ELF64 profile, copied 96-byte inert plans, exact trusted-manifest admission, loader reclamation, and native/ELF route comparison. All 35 matrix jobs passed on 302 unchanged frozen files, including two-size TCG/KVM proofs and captures. | Inspected fixture with native `int 0xf4` startup/services. No arbitrary ELF, Linux personality, dynamic linker, TLS, foreign authority or stable loader API. |
 | Window content | Native immutable RGB8 frames, granted content owners, clipping, and complete-frame publication are implemented. | Producer and compositor share one trusted workspace vessel; no independent application or foreign graphics protocol. |
@@ -2092,7 +2092,7 @@ establishes foreign or Electron compatibility.
 | ELF editor replacement comparison | Proposed ADR 0059 implements adjacent native/ELF versions of all three retained-service replacement scenarios with an independent 222-record oracle. Bounded qualification passed all 52 checks and two development-image restorations. | Native personality, fixed inspected fixture and live RAM service only; no arbitrary ELF, service restart or filesystem durability. |
 
 The implementation anchors are
-[`anomalous-abi`](../../crates/anomalous-abi/src/lib.rs),
+[`anomalous-abi`](https://github.com/exec-software/exec-anomalous-crates-abi/blob/main/src/lib.rs),
 [`rite` admission](../../kernel/src/rite.rs),
 [`task_bounds`](../../kernel/src/task.rs),
 [`workspace_runtime`](../../kernel/src/arch/x86_64/workspace_runtime.rs), and
@@ -2107,9 +2107,9 @@ uses host allocations. Its workspace caller requires exact linked addresses,
 two fixed load segments, and no dynamic imports, relocations, or TLS. It is
 build validation, not a general runtime ELF loader; it should not become one
 by moving the same parser into ring 0.
-The separate [`anomalous-elf-adapter`](../../crates/anomalous-elf-adapter/src/lib.rs)
+The separate [`anomalous-elf-adapter`](https://github.com/exec-software/exec-anomalous-crates-elf-adapter/blob/main/src/lib.rs)
 is allocation-free and unsafe-free. The
-[`loader vessel`](../../vessels/anomalous-elf-loader/src/main.rs) invokes its ELF
+[`loader vessel`](https://github.com/exec-software/exec-anomalous-vessels-elf-loader/blob/main/src/main.rs) invokes its ELF
 parser in userspace; privileged admission decodes only the inert native plan.
 
 ## Kernel prerequisites still open

@@ -476,7 +476,7 @@ def profile_proof(args, output, environment):
     retained_sources = output / "compiler-fixture-inputs"
     retained_sources.mkdir()
     for name, result, calls, stdout in (("arithmetic", 42, 0, b""), ("console", 0, 1, b"Anomalous manifest: hello\n"), ("large", 79, 0, b"")):
-        fixtures = Path(__file__).resolve().parents[1] / "crates/anomalous-program-manifest/fixtures/native"
+        fixtures = Path(__file__).resolve().parents[1] / "crates/program-manifest/fixtures/native"
         for extension in ("ny", "nil"):
             original = fixtures / f"{name}.{extension}"
             data = original.read_bytes()

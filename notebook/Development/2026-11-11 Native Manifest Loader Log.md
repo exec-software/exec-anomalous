@@ -30,7 +30,7 @@ because their executable targets had not yet been built; building those targets
 and repeating all eight passed.
 
 Retained complete outputs are in
-`crates/anomalous-program-manifest/fixtures/native/`, with source, command,
+`crates/program-manifest/fixtures/native/`, with source, command,
 compiler-binary and edition identities in `provenance.json`. Arithmetic is
 636 bytes, console 379 bytes, and the larger arithmetic edition 8,261 bytes.
 The old compiler outputs remain complete unsupported fixtures. No output was

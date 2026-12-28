@@ -26,7 +26,7 @@ import program_conformance_proof as conformance
 require, digest, write_json = baseline.require, baseline.digest, baseline.write_json
 parse_probe = conformance.parse_probe
 source_pins = dict(conformance.source_pins, **{
-    "program_conformance_proof.py": "1648fd36cb3e8290bb60deda61e38816587b20ffdf173619d4c6a580422a4675",
+    "program_conformance_proof.py": "2ea252132465fdd9a9bda66a5a54f3b3bc963e8f72c87d2abed10aad3a1c3e23",
 })
 archive_pins = conformance.archive_pins
 known_raw_matches = dict(conformance.known_raw_matches)

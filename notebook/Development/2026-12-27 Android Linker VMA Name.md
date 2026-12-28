@@ -13,7 +13,7 @@ The linker initialized its stack guard and asked for the current thread's
 scheduling policy. The guest held that request. The API 35 program
 remained mapped without entering its own code.
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Decision](../../docs/adr/0261-name-the-android-linker-random-state.md) ·
 [Previous launch](2026-12-27%20Android%20Linker%20Second%20Mapping.md)
 

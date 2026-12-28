@@ -26,7 +26,7 @@ keyboard dispatch. Pointer capture still requires the same command and
 painted origin on release.
 
 Use two 60-bit words for up to 24 Latin letters and spaces in the
-[freestanding model](../../oculus/src/oculus/guest/model.ny). Normalize
+[freestanding model](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/src/oculus/guest/model.ny). Normalize
 case and spaces. Rank exact titles first, then title prefixes, then
 results containing every word across title, category and keywords.
 Reserve `key d` and its other single-letter forms for the live binding

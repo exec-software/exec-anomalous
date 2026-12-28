@@ -115,7 +115,7 @@ native_editor_workspace_test = ["mixed_workspace_test", "dep:anomalous-document-
 sha2 = { version = "=0.10.9", default-features = false, features = ["force-soft"], optional = true }
 anomalous-document-protocol = { workspace = true, optional = true }
 anomalous-native-runtime = { workspace = true, optional = true }
-anomalous-veil-protocol = { path = "../crates/anomalous-veil-protocol", optional = true, default-features = false }
+anomalous-veil-protocol = { path = "../crates/veil-protocol", optional = true, default-features = false }
 anomalous-elf-adapter = { workspace = true, optional = true }
 anomalous-macho-adapter = { workspace = true, optional = true, features = ["darwin_trap"] }
 anomalous-abi.workspace = true
@@ -123,4 +123,4 @@ anomalous-desktop-transport = { workspace = true, optional = true }
 
 [dev-dependencies]
 anomalous-desktop-transport.workspace = true
-anomalous-session = { path = "../crates/anomalous-session", features = ["kernel_conformance_test_support"] }
+anomalous-session = { path = "../crates/session", features = ["kernel_conformance_test_support"] }
