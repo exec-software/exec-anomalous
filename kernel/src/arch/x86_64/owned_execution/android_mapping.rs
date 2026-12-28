@@ -7,7 +7,7 @@ mod name;
 use crate::arch::x86_64::dispatcher_runtime::fail;
 use crate::arch::x86_64::interrupts;
 use crate::arch::x86_64::owned_mapping::pdpt_graft::anonymous::{anonymous_graft, owners};
-use crate::arch::x86_64::owned_mapping::pdpt_graft::pdpt_graft;
+use crate::arch::x86_64::owned_mapping::pdpt_graft::{graft_phase, pdpt_graft};
 use crate::arch::x86_64::owned_source::source_memory;
 use crate::arch::x86_64::runtime_mapping::{
     publication_result, runtime_budget, runtime_mapping, runtime_phase, runtime_plan,
@@ -21,6 +21,7 @@ const start: u64 = 1 << 32;
 pub(in crate::arch::x86_64) const state_length: u64 = 1104;
 const state_start: u64 = 5 << 30;
 pub(in crate::arch::x86_64) const stack_length: u64 = 12 * page_size;
+pub(in crate::arch::x86_64) const stack_guard_length: u64 = 4 * page_size;
 const stack_start: u64 = 6 << 30;
 const budget: runtime_budget = runtime_budget {
     virtual_pages: 3,
@@ -179,6 +180,17 @@ impl owned_execution_group<3> {
         self.android_mapping
             .as_ref()
             .is_some_and(retained::has_stack)
+    }
+
+    pub(in crate::arch::x86_64) fn has_android_stack_guard(&self) -> bool {
+        self.android_mapping
+            .as_ref()
+            .and_then(|slot| slot.stack.as_ref())
+            .and_then(|stack| stack.admitted().ok())
+            .is_some_and(|(graft, _)| {
+                graft.phase() == graft_phase::published
+                    && graft.guard_length() == stack_guard_length
+            })
     }
 
     pub(in crate::arch::x86_64) fn android_state_named(&self) -> bool {
@@ -413,6 +425,74 @@ impl owned_execution_group<3> {
         prepared.commit();
         state.name = Some(checked);
         stack.committed = true;
+    }
+
+    /// Remove access to the exact stack prefix under the next prepared
+    /// reply. No task can observe the changed leaves before the name and
+    /// scheduler transition advance together.
+    #[inline(never)]
+    pub(in crate::arch::x86_64) fn commit_android_stack_guard(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &circle_table,
+        prepared: prepared_scheduler_call_reply<'_>,
+        requested: [u64; 2],
+        fresh: [u8; name::width],
+    ) {
+        let (caller, current) = self
+            .suspended_caller_index(
+                prepared.tasks(),
+                circles,
+                prepared.scheduler(),
+                prepared.authorization(),
+            )
+            .unwrap_or_else(|_| fail("android_stack_guard_caller"));
+        let (_, checked) = self.next_android_name(&prepared, fresh);
+        let slot = self.android_mapping.as_mut().unwrap();
+        let state = slot.state.as_mut().unwrap();
+        let stack = slot
+            .stack
+            .as_mut()
+            .unwrap_or_else(|| fail("android_stack_guard_owner"));
+        if caller != 0
+            || requested != [stack.proposal.address, stack_guard_length]
+            || stack.proposal.address != stack_start
+            || stack.proposal.requested != stack_length
+            || stack.live != allocator.accounting()
+            || !crate::arch::x86_64::linux_loader_reply::follows_mapping(
+                stack.proposal.correlation,
+                prepared.authorization().correlation_words(),
+                1,
+            )
+        {
+            fail("android_stack_guard_binding");
+        }
+        let view = owners {
+            caller: self.launches[0].as_ref().unwrap().mapping(),
+            primary: slot.graft.as_ref().unwrap(),
+            primary_mapping: slot.owner.mapping(),
+            anonymous: stack.owner.mapping(),
+            older: Some((state.graft.as_ref().unwrap(), state.owner.mapping())),
+        };
+        let graft = stack.graft.as_mut().unwrap();
+        // SAFETY: The prepared reply holds the inactive caller under sole-BSP
+        // dispatch exclusion. Reload the live veil root to flush non-global
+        // translations. An ambiguous update halts with every owner retained.
+        unsafe {
+            graft.guard_prefix(view, allocator, &mut self.access, requested, |access| {
+                if paging::read_cr3() != current {
+                    return false;
+                }
+                paging::write_cr3(current);
+                paging::read_cr3() == current && access.is_current()
+            })
+        }
+        .unwrap_or_else(|_| fail("android_stack_guard_install"));
+        if graft.guard_length() != stack_guard_length || allocator.accounting() != stack.live {
+            fail("android_stack_guard_accounting");
+        }
+        prepared.commit();
+        state.name = Some(checked);
     }
 
     /// Consume the exact prepared transition here, before dispatch can resume.

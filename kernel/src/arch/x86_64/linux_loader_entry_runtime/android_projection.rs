@@ -14,6 +14,8 @@ pub(in crate::arch::x86_64) fn arguments(sequence: u64, raw: [u64; 6]) -> Option
         13 if matches!(raw, [0x1_8000_0000, 0x4000, 0, ..]) => {
             Some([raw[0], raw[1], raw[2], 0, 0, 0])
         }
+        // Only the new descriptor address and the null old-stack destination.
+        14 if matches!(raw, [0x7fff_0000_e930, 0, ..]) => Some([raw[0], raw[1], 0, 0, 0, 0]),
         _ => None,
     }
 }
@@ -23,6 +25,7 @@ pub(super) fn argument_count(sequence: u64) -> u64 {
         11 => 1,
         12 => 6,
         13 => 3,
+        14 => 2,
         _ => unreachable!(),
     }
 }
@@ -34,15 +37,12 @@ pub(super) fn frame(words: &[u64; 22], sequence: u64) -> [u64; 22] {
     for i in [0, 2, 6, 10, 15, 16, 17, 18, 19, 20, 21] {
         public[i] = words[i];
     }
-    if sequence == 12 || sequence == 13 {
-        // RSI and RDX are inputs for both mmap and mprotect.
-        public[5] = words[5];
-        public[3] = words[3];
-    }
-    if sequence == 12 {
-        for i in [7, 8, 9] {
-            public[i] = words[i];
-        }
+    // Remaining syscall arguments in order after RDI.
+    for index in [5, 3, 9, 7, 8]
+        .into_iter()
+        .take(argument_count(sequence) as usize - 1)
+    {
+        public[index] = words[index];
     }
     public
 }
@@ -81,6 +81,28 @@ mod tests {
             ]
         );
         assert_eq!(arguments(14, raw), None);
+    }
+
+    #[test]
+    fn alternate_stack_projection_checks_both_pointers_and_hides_all_scratch() {
+        let input = [0x7fff_0000_e930, 0, 0x22, 0x33, 0x44, 0x55];
+        assert_eq!(arguments(14, input), Some([input[0], 0, 0, 0, 0, 0]));
+        for i in 0..2 {
+            for bit in 0..64 {
+                let mut changed = input;
+                changed[i] ^= 1 << bit;
+                assert_eq!(arguments(14, changed), None);
+            }
+        }
+        assert_eq!(argument_count(14), 2);
+        let words = core::array::from_fn(|i| i as u64 + 1);
+        assert_eq!(
+            frame(&words, 14),
+            [
+                1, 0, 3, 0, 0, 6, 7, 0, 0, 0, 11, 0, 0, 0, 0, 16, 17, 18, 19, 20, 21, 22
+            ]
+        );
+        assert_eq!(arguments(15, input), None);
     }
 
     #[test]
