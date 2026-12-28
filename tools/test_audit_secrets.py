@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2008 - 2026 Execute Software.  All rights reserved.
+# Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
 # SPDX-License-Identifier: MIT
 
 """Small, offline tests for the audit helper; Gitleaks itself is not required."""

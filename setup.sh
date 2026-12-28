@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copyright (C) 2008 - 2026 Execute Software. All rights reserved.
+# Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
 # SPDX-License-Identifier: MIT
 set -eu
 cd -P -- "$(dirname -- "$0")"
