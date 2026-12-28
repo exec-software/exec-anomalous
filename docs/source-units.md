@@ -9,7 +9,7 @@ default branch leaves that selection unchanged.
 | Selection | Contents |
 | --- | --- |
 | `./setup.sh` | 47 projects including 21 libraries, 19 vessels, four tool suites, the frame references, Oculus and Eidolon |
-| `./setup.sh --components` | All 51 public projects, adding Radeon, EDID, Atoma and Cleanup |
+| `./setup.sh --components` | All 53 public projects, adding Radeon, EDID, Atoma, Cleanup and both [Covenant units](#covenant) |
 | Separate private checkout | Effigy and Matrix stay uninitialized in both public selections |
 
 The [inventory](../tools/source_units.py) records each version and commit.
@@ -18,6 +18,42 @@ Djinn pins use [rolling releases](adr/0174-adopt-the-rolling-version-scheme.md),
 starting with `v1-rc.1` for the extracted projects. Cargo keeps its own
 package version. For example, `crates/abi` still builds as `anomalous-abi`
 version `0.1.0` using the shared root lockfile.
+
+## Covenant
+
+The [package manager](../specs/system/package-management.md) has two
+independently pinned units. The [plan rite](https://github.com/exec-software/exec-anomalous-rite-covenant-plan)
+checks the component graph. The [Covenant vessel](https://github.com/exec-software/exec-anomalous-vessels-covenant)
+owns the Linux command line and generation state.
+
+```sh
+python3 -I -B tools/source_units.py init rite/covenant-plan vessels/covenant
+python3 -I -B tools/source_units.py verify rite/covenant-plan vessels/covenant
+```
+
+These commands verify sources without activating a package. Standard
+setup omits both units. Use `./setup.sh --components` to fetch them with
+the other public projects. For the hosted CLI, follow the [Linux prerequisites](https://github.com/exec-software/exec-anomalous-vessels-covenant/blob/c669d949282bdb47c8129a47f6aec56549fb56d9/readme.md#build-the-bootstrap)
+and run `vessels/covenant/scripts/prepare.sh` from the OS root. It checks
+the adjacent rite and builds both Ny programs. Run
+`vessels/covenant/covenant --help` to inspect the commands.
+
+### Preview a single component change
+
+Export `NIL_SDK` with the absolute directory of the Linux
+[development SDK](https://github.com/exec-software/exec-nilf/tree/76668871ca2a4da85434397f6640cb777ea52cdb).
+Run the plan rite on its sample manifests without opening a live store.
+
+```sh
+rite/covenant-plan/scripts/build.sh .execute/djinn-void/covenant-plan.nil
+"$NIL_SDK/nilinterpreter" --no-ai --strict-bounds .execute/djinn-void/covenant-plan.nil -- \
+    plan rite/covenant-plan/tests/initial.covenant rite/covenant-plan/tests/update.covenant
+```
+
+The example changes `nilf-compiler` from `v1-rc.1` to `v1` and keeps
+`nilf-interpreter` at `v1`. The sample digests are illustrative. The
+[hosted manager](../specs/system/package-management.md#operator-workflow)
+checks signed releases and actual objects before installation.
 
 ## Get the sources
 

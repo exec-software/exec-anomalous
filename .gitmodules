@@ -25,6 +25,9 @@
 [submodule "rite/covenant-plan"]
 	path = rite/covenant-plan
 	url = https://github.com/exec-software/exec-anomalous-rite-covenant-plan.git
+[submodule "vessels/covenant"]
+	path = vessels/covenant
+	url = https://github.com/exec-software/exec-anomalous-vessels-covenant.git
 [submodule "crates/abi"]
 	path = crates/abi
 	url = https://github.com/exec-software/exec-anomalous-crates-abi.git

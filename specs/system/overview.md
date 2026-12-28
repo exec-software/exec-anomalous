@@ -503,10 +503,11 @@ launch description; rich parsing and policy live in dedicated vessels.
 
 ## Package and environment state
 
-Covenant resolves desired state into an immutable content-addressed graph. A
-transaction is previewed, fetched, verified, staged, and atomically activated.
-System generations support rollback without treating mutable user data as part
-of a package snapshot.
+[Covenant](package-management.md) selects complete package generations.
+The Linux preview verifies a local channel and stages changed components
+before switching the active selection. Rolling back a selection leaves
+mutable user data in place. Native guest installation and boot recovery
+remain separate work.
 
 ## Compatibility
 

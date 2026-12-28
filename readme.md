@@ -43,6 +43,15 @@ For hosted desktop development, run `./setup.sh --components` from the
 Anomalous root to include Cleanup. See the
 [verification guide](docs/djinn.md#check-storage-cleanup).
 
+## Package updates on Linux
+
+[Covenant (package manager)](specs/system/package-management.md#hosted-linux-preview)
+can update one component of a program while keeping compatible releases of
+the others. It checks the complete selection before switching and retains
+a working selection for operator rollback. The preview manages a Linux
+host directory. It leaves the guest and boot image alone.
+[Get the two source units](docs/source-units.md#covenant).
+
 ## Boot in QEMU
 
 Use x86-64 Linux with Git, Python 3.11 or newer, Bash, GNU binutils, a

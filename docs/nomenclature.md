@@ -18,7 +18,9 @@ parentheses.
 | **oracle** | Observability vessel for structured events, traces, and crash artifacts |
 | **Reliquary** | Native signed executable and package artifact format |
 | **covenant_manifest** | Declarative document describing desired environment state |
-| **Covenant** | Package and environment transaction system |
+| **Covenant** | [Package manager](../specs/system/package-management.md) that checks and selects complete sets of packages. |
+| **Component package** | Independently released part of a program or system. A release identifies the version and exact content to install. |
+| **Package generation** | Immutable selection of component releases for one environment. Rollback selects retained releases in a new generation. |
 | **veil** | Isolated foreign-platform compatibility subsystem |
 | **Canticle** *(proposed)* | Typed, capability-explicit Anomalous command language and its machine-equivalent AST |
 | **Eidolon** *(proposed)* | Lossless framebuffer-trace codec and container |
@@ -66,7 +68,7 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Inlay** | A system application presented within the Uniscreen. Activity, Settings and Terminal open this way. |
 | **Desk** | A live workspace selected by a tab. The tab is its selector. |
 | **Reactor** | The menu for finding applications, their shipped views, personal profiles and individual pieces. |
-| **Application** | A collection of functionality distributed as a package. |
+| **Application** | A collection of functionality and context. One or more component packages can supply it. |
 | **Module** | A capability from a package that can be used in a composition. |
 | **Atom** | An individually placeable unit of functionality. |
 | **Molecule** | A group of atoms that can be placed together. |

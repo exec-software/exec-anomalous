@@ -215,6 +215,40 @@ class AuditTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "save changes"):
                 audit.snapshot(self.repository, self.exported)
 
+    def test_covenant_rite_and_vessel_keep_independent_package_identities(self):
+        from source_units import unit_version
+
+        self.add_reviewed_gitlinks()
+        revisions = {}
+        rite = "rite/covenant-plan"
+        vessel = "vessels/covenant"
+
+        def commit(name, project):
+            path = self.repository / name
+            release = unit_version(name)
+            (path / "version").write_text(release + "\n")
+            (path / f"djinn.{path.name}.nildata").write_text(
+                f'  schema is "djinn.project.v1"\n  name is "{project}"\n  version is "{release}"\n'
+            )
+            self.git("-C", name, "add", ".")
+            self.git("-C", name, "commit", "--quiet", "-m", "unit")
+            revisions[name] = self.git("-C", name, "rev-parse", "HEAD").decode().strip()
+            self.git("update-index", "--cacheinfo", f"160000,{revisions[name]},{name}")
+
+        for name in (rite, vessel):
+            self.git("-C", name, "init", "--quiet", "--template=")
+            commit(name, Path(name).name)
+        with patch.dict(audit.PINNED_GITLINKS, revisions):
+            files = {item["file"] for item in audit.snapshot(self.repository, self.exported)}
+            self.assertIn(f"{rite}/djinn.covenant-plan.nildata", files)
+            self.assertIn(f"{vessel}/djinn.covenant.nildata", files)
+
+        # A reviewed revision still has to identify the expected component.
+        commit(rite, "covenant")
+        with patch.dict(audit.PINNED_GITLINKS, revisions):
+            with self.assertRaisesRegex(ValueError, "identity or version"):
+                audit.snapshot(self.repository, self.exported)
+
     def test_untracked_name_resembling_an_index_record_is_scanned_verbatim(self):
         name = "160000 " + "a" * 40 + " 0\tfile\nname"
         (self.repository / name).write_text("ordinary source\n")
