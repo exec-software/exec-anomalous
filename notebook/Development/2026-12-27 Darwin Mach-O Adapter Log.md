@@ -444,7 +444,13 @@ KVM with the Nehalem model on this AMD host stopped at the existing
 CPU exposed the required capability. The admission rule is unchanged.
 
 The Darwin kernel configuration passed 810 host tests, including 19
-matching `darwin`. Fourteen Darwin xtask tests passed. A live carry-set
+matching `darwin`. The full xtask run uncovered eleven older selections that
+still claimed an image when paired with the new feature. The affected
+selectors now decline Darwin combinations. All 613 xtask tests passed,
+including 15 in the Darwin modules. Both the Linux application and the
+supervised veil passed their two-size QEMU checks.
+
+A live carry-set
 failure and a caller that branches on the result are still open. The
 [guest design](../../docs/adr/0260-run-a-static-darwin-program-through-a-ny-veil.md)
 keeps this program fixed and the [run guide](../../tools/darwin/README.md)

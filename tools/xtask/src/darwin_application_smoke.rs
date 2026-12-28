@@ -498,6 +498,59 @@ mod tests {
     }
 
     #[test]
+    fn unrelated_payload_selectors_decline_a_darwin_build() {
+        // These selectors are also used indirectly by derived images. Check
+        // both input orders so a mixed list cannot silently pick a payload.
+        for (other, choose) in [
+            (
+                desktop_dev::feature,
+                desktop_dev::selected as fn(&[&str]) -> bool,
+            ),
+            (workspace_dev::feature, workspace_dev::selected),
+            (ny_object_smoke::feature, ny_object_smoke::selected),
+            (
+                native_application_smoke::feature,
+                native_application_smoke::selected,
+            ),
+            (
+                native_program_smoke::feature,
+                native_program_smoke::selected,
+            ),
+            (
+                native_manifest_smoke::feature,
+                native_manifest_smoke::selected,
+            ),
+            (
+                elf_application_smoke::feature,
+                elf_application_smoke::selected,
+            ),
+            (
+                linux_application_smoke::feature,
+                linux_application_smoke::selected,
+            ),
+            (
+                veil_application_smoke::feature,
+                veil_application_smoke::selected,
+            ),
+            (
+                linux_loader_entry_smoke::feature,
+                linux_loader_entry_smoke::selected,
+            ),
+            (
+                source_execute_smoke::feature,
+                source_execute_smoke::selected,
+            ),
+            (source_write_smoke::feature, source_write_smoke::selected),
+            (source_zero_smoke::feature, source_zero_smoke::selected),
+        ] {
+            assert!(choose(&[other]), "{other}");
+            for mixed in [[feature, other], [other, feature]] {
+                assert!(!selected(&mixed) && !choose(&mixed), "{mixed:?}");
+            }
+        }
+    }
+
+    #[test]
     fn only_the_standalone_darwin_kernel_may_contain_the_payload() {
         assert!(selected(&[feature]));
         assert!(!selected(all_kernel_features));
