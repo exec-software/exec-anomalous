@@ -85,7 +85,7 @@ import check exists to reject. A byte buffer could neither be passed nor
 obtained.
 
 Both are now fixed in the NIL framework rather than worked around here, as the
-project's rule requires: `exec-nil-framework` NIL-0040 admits `ptr<T>` as a
+project's rule requires: NIL Framework decision NIL-0040 admits `ptr<T>` as a
 host-call argument and routes freestanding allocation through `nyrt_alloc`,
 the region a host installs. `array<T>` is deliberately still excluded, because
 a native array is a runtime descriptor carrying element kind and stride and
@@ -97,7 +97,7 @@ That generation is now the one this repository builds against, and the veil is
 written in Ny accordingly: `vessels/anomalous-darwin-veil/darwin_veil.ny`
 carries the selector decode, the class table and the failure shape ADR 0242
 designed. It builds through the vessel pipeline to an object that imports its
-three host symbols, the runtime ABI, and no libc name.
+four host symbols, the runtime ABI, and no libc name.
 
 What the veil decides is checked rather than asserted, through
 `darwin-veil-policy`: fourteen cases, each with the outcome it must answer, and
@@ -107,12 +107,11 @@ because on x86-64 the class byte is the only thing separating a Darwin BSD call
 from a bare Linux syscall number; collapsing them would hide a misrouted caller
 behind the answer given to a Mach trap.
 
-The vessel is not yet delivered to a guest — it has no entry stub or linker
-script, and no artifact build. Until that lands the kernel-side checkpoint
-holds traps rather than serving them, which needs no vessel at all.
-
-Nothing here commits the carry-flag widening. ADR 0242 still lands with the
-profile that drives it, and a held trap does not drive it.
+[ADR 0260](0260-run-a-static-darwin-program-through-a-ny-veil.md) carries
+this design through guest execution. It adds the entry, native bindings
+and linked Ny payload, checks the blocked caller, and exercises the
+successful return and terminal exit. The failure case of ADR 0242 remains
+a host check.
 
 ## Refusals
 

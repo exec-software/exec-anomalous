@@ -184,7 +184,7 @@ impl syscall_session {
     /// IF clear/NMI masked, previous user FP state captured. stack_top is the
     /// newly selected task's retained 16KiB supervisor stack, identically mapped
     /// in both roots, and is already the exact current TSS.RSP0. No untrusted
-    /// pointer may supply it. SCE is enabled only for the selected Linux task.
+    /// pointer may supply it. SCE is enabled only for the selected foreign task.
     pub(super) unsafe fn select(&mut self, stack_top: u64, enabled: bool) -> bool {
         if !self.controls_are_active(self.original.efer)
             || !stack_is_valid(stack_top)
@@ -352,7 +352,10 @@ fn entry_is_resident(_: u64) -> bool {
 }
 
 #[cfg(all(
-    feature = "linux_application_test",
+    any(
+        feature = "linux_application_test",
+        feature = "darwin_application_test"
+    ),
     not(test),
     not(any(
         feature = "fault_test",

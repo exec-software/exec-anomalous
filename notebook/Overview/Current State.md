@@ -49,27 +49,23 @@ here, per [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourse
 and the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit).
 Keep the Apple feasibility review and Linux multi-read case open.
 
-## macOS — host adapter only, nothing runs
+## Darwin x86-64 — a static Mach-O writes a line and exits
 
-An inert host adapter admits one thin x86-64 Mach-O program or dynamic
-linker and describes what loading it would require. It maps, relocates
-and executes nothing, and no Apple binary has been read. The Darwin trap
-classes and the carry-flag return contract are implemented and tested
-beside it.
+`./djinn run -- darwin-application-smoke` runs a self-built 403-byte
+`LC_UNIXTHREAD` executable in ring three. A Ny veil in a separate address
+space handles its BSD calls. The program writes `anomalous` and a newline,
+resumes and exits with status zero. QEMU passed at 96 and 320 MiB under
+both TCG and KVM on the test host. The guest checks cleanup before reporting
+success. The [pinned guest SDK](../../docs/optional-runtime.md#pinned-guest-sdk)
+is required.
 
-Run `./djinn run -- darwin-image-inspect`, which also runs inside
-`./djinn check`. It writes a self-built 403-byte `LC_UNIXTHREAD` image
-whose only code is raw `write` and `exit` traps, reads it back, and where
-an `llvm-readobj` is reachable compares every segment against that
-independent reader. No Apple software, hardware, SDK or binary is needed.
+`./djinn run -- darwin-image-inspect` remains a host-only check. It can
+compare the image geometry with `llvm-readobj` and inspect a wider set of
+inputs than the guest accepts. No Apple binary is needed. Failing BSD
+returns are tested on the host only. Dynamic loading, Mach IPC, arm64
+and general macOS application support remain open.
 
-A Darwin caller cannot yet be answered at all: the veil completion writes
-one register and never the caller's saved flags, so every BSD failure and
-every two-value success is inexpressible. Closing that is a kernel
-boundary change needing its own record, and it is the next step — a
-program that cannot be told its call failed cannot get far.
-
-[ADR 0241](../../docs/adr/0241-admit-a-bounded-thin-mach-o-subset.md) ·
+[ADR 0260](../../docs/adr/0260-run-a-static-darwin-program-through-a-ny-veil.md) ·
 [Run the checks](../../tools/darwin/README.md) ·
 [Adapter log](../Development/2026-12-27%20Darwin%20Mach-O%20Adapter%20Log.md)
 

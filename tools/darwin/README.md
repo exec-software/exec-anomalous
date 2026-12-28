@@ -1,24 +1,81 @@
 # Darwin x86-64 checks
 
-Use a Linux x86-64 host with the [Anomalous build prerequisites](../../readme.md)
-and Python 3.11 or newer. Run from the repository root. **No Apple software,
-hardware, SDK or binary is needed**, and none is used: the Mach-O image these
-checks read is written by this project.
+The guest runs one project-built, static Mach-O program. Its two system
+calls write ten bytes to standard output and exit with status zero. The
+separate file inspector can read a wider range of images. No Apple code,
+hardware or SDK is required.
+
+## Run the program
+
+Use a Linux x86-64 host with the [build prerequisites](../../readme.md),
+QEMU, GNU binutils and the [pinned guest SDK](../../docs/optional-runtime.md#pinned-guest-sdk)
+in `runtime/`. Run from the Anomalous root.
+
+```sh
+./djinn run -- darwin-application-smoke
+```
+
+The command checks that the normal kernel excludes the test payloads,
+builds a separate disk image, and boots it with 96 and 320 MiB of RAM.
+After checking both serial transcripts it prints the captured output once.
+
+```text
+anomalous
+Darwin x86-64 wrote 10 bytes and exited with status 0 at 96M and 320M
+```
+
+The guest starts at `0x100000168` in ring three. It blocks at the first
+SYSCALL while a separate [Ny veil](../../vessels/anomalous-darwin-veil/darwin_veil.ny)
+receives the selector and six argument registers. The kernel copies the
+bytes from the caller's address space, checks the service's reply and
+returns through IRETQ. The second SYSCALL terminates the program. The
+guest reports the bytes in hex after both tasks and their mappings have
+been released. The host checks the exact record sequence and decodes the
+output. The program's exit status is zero. QEMU's debug-exit status on a
+successful run is 33.
+
+```sh
+# Build and inspect the guest image without starting QEMU.
+./djinn run -- darwin-application-image
+# Recheck either transcript left by a successful smoke run.
+cargo xtask verify-darwin-application-log build/qemu_darwin_application_96M.log
+cargo xtask verify-darwin-application-log build/qemu_darwin_application_320M.log
+```
+
+The generated program is `build/darwin-application/fixture.macho`. The boot
+disk is `build/darwin-application-test.img`. To boot that disk independently,
+run the following command. For KVM on a supported Linux host, substitute
+`-accel kvm -cpu host` for `-accel tcg -cpu Nehalem`. The kernel verifies
+the guest CPU's floating-point save and restore capabilities before entry.
+
+```sh
+qemu-system-x86_64 -machine q35 -accel tcg -cpu Nehalem -m 96M \
+  -drive format=raw,file=build/darwin-application-test.img,snapshot=on \
+  -no-reboot -serial stdio -display none -monitor none \
+  -device isa-debug-exit,iobase=0xf4,iosize=0x04
+```
+
+## Check the host tools
 
 ```sh
 ./djinn run -- darwin-image-inspect
+./djinn run -- darwin-veil-policy
+cargo test --locked -p kernel --lib --features darwin_application_test
+cargo test --locked -p xtask darwin
 ```
 
-This target also runs inside `./djinn check`, because it needs nothing that a
-fresh clone does not already have.
+The first two targets run inside `./djinn check`. Inspection needs Python
+3.11 or newer and no Ny SDK. The policy test uses the interpreter and
+checks the freestanding object's imports. It reports a skip if the SDK is
+absent. Building the guest requires the pinned SDK.
 
-## What it does
+## Inspect an image without executing it
 
 `cargo xtask darwin-fixture-build` writes a 403-byte thin x86-64 Mach-O: a
 reserved `__PAGEZERO`, one read-execute `__TEXT` segment, and an
 `LC_UNIXTHREAD` entry naming an address directly. Its only code is two raw BSD
 traps — `write(1, message, 10)` then `exit(0)` — with no library and no dynamic
-linker. The builder admits the image through the same reader a guest would use
+linker. The builder admits the image through the same reader the guest uses
 before writing it out, so a builder that cannot satisfy the adapter fails
 immediately.
 
@@ -102,7 +159,8 @@ is taken and the legacy one is marked as superseded.
 ## Refusals
 
 Each refusal is named rather than generic, and the test provokes each
-separately: a universal archive, a big-endian image, another architecture, a
+separately. They include an archive without a usable slice, a big-endian
+image, another architecture, a
 file that is not Mach-O at all, and a truncated file. The inspector also
 refuses geometry that is not self-consistent with the file in hand —
 unaligned or out-of-bounds load commands, virtual room smaller than the file
@@ -112,19 +170,15 @@ exceeding maximum protection, and an entry outside every executable segment.
 `darwin-fixture-build` refuses an existing output path rather than overwriting
 it.
 
-## What this is not
+## Scope
 
-This admits a program or a dynamic linker. It does not load, start or run
-either, and it is not a macOS personality. A Darwin caller cannot yet be
-answered at all: the veil completion writes one register and never the caller's
-saved flags, so every BSD failure, which Darwin signals with the carry flag,
-is currently inexpressible.
+Only the built-in 403-byte fixture reaches the guest. Files passed to the
+inspector stay on the host. The live run covers a successful write. Host
+tests cover the carry-set reply shape. Loading arbitrary programs, dyld,
+shared libraries, Mach IPC, arm64 and macOS applications remains open.
 
-arm64 is refused. Current macOS is arm64e and this kernel has one
-architecture, so an x86-64 fixture proves the mechanism on the architecture
-Anomalous already runs. It is not a claim about where macOS is.
-
-See [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourselves.md)
+See [ADR 0260](../../docs/adr/0260-run-a-static-darwin-program-through-a-ny-veil.md)
+for the guest boundary, [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourselves.md)
 for the provenance rule, [ADR 0241](../../docs/adr/0241-admit-a-bounded-thin-mach-o-subset.md)
 for the admitted subset, [the notices](../../notice.md) for credit and terms,
 and the [adapter log](../../notebook/Development/2026-12-27%20Darwin%20Mach-O%20Adapter%20Log.md)

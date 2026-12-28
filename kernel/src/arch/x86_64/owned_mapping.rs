@@ -2581,6 +2581,104 @@ mod tests {
         finish(&mut owner, &mut allocator, &mut memory);
     }
 
+    #[cfg(feature = "darwin_application_test")]
+    #[test]
+    fn darwin_user_text_and_stack_preserve_the_supervisor_only_low_branch() {
+        use super::super::darwin_mapping::{darwin_stack_top, plan};
+        use super::super::prepared_launch::prepared_launch;
+        use super::super::user_entry_plan::user_entry_plan;
+        use crate::circle::circle_table;
+        use crate::task::task_table;
+
+        let user = plan().unwrap();
+        let alias = (frame_count as u64 + 8) * page_size | present | writable | paging::no_execute;
+        let resident = resident_plan::new_with_ancestry(
+            &user,
+            &[resident_request {
+                virtual_address: 0x100000,
+                page_count: 1,
+                permissions: page_permissions {
+                    user: false,
+                    ..read_execute
+                },
+            }],
+            alias,
+            9,
+        )
+        .unwrap();
+        let entry = 0x1_0000_0168;
+        let admission = user_entry_plan::new(&user, 0, 400, entry, 1, darwin_stack_top).unwrap();
+        let mapping = staged_mapping::new_resident(user, resident).unwrap();
+        let mut launch = prepared_launch::new_darwin(mapping, admission);
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let baseline = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new();
+        // SAFETY: Only the isolated vector backs this inactive launch. The
+        // synthetic 400-byte prefix is written and verified before admission.
+        unsafe {
+            launch.prepare(
+                &mut allocator,
+                &mut memory,
+                &mut circles,
+                |mapping, memory| {
+                    let words = memory.bounds(mapping.data_range(0).unwrap()).unwrap();
+                    let prefix = &mut memory.words[words][..50];
+                    prefix.fill(0x9090_9090_9090_9090);
+                    prefix.iter().all(|word| *word == 0x9090_9090_9090_9090)
+                },
+            )
+        }
+        .unwrap();
+        assert!(launch.is_darwin_caller());
+        assert_eq!(launch.stack_region(), 1);
+        assert_eq!(allocator.accounting().table_owned, 9);
+        assert_eq!(allocator.accounting().data_owned, 3);
+        assert_eq!(circles.accounting().mappings, 2);
+        let root = launch.mapping().root_address().unwrap();
+        for (address, user, can_write, executable) in [
+            (0x100000, false, false, true),
+            (entry, true, false, true),
+            (darwin_stack_top - 2 * page_size, true, true, false),
+            (darwin_stack_top - 1, true, true, false),
+        ] {
+            let path = memory.path(root, address).unwrap();
+            assert_eq!(
+                paging::effective_permissions_from_path(&path),
+                effective_permissions {
+                    present: true,
+                    user,
+                    writable: can_write,
+                    executable
+                }
+            );
+        }
+        for gap in [
+            0,
+            0x400000,
+            0x800000,
+            0xffff_ffff,
+            0x1_0000_1000,
+            darwin_stack_top - 2 * page_size - 1,
+            darwin_stack_top,
+        ] {
+            assert!(memory.path(root, gap).is_none(), "gap {gap:x}");
+        }
+        // SAFETY: No root, task or continuation has consumed these mappings.
+        unsafe {
+            launch.cancel(
+                &mut allocator,
+                &mut memory,
+                &mut task_table::new(),
+                &mut circles,
+            )
+        }
+        .unwrap();
+        assert_eq!(allocator.accounting(), baseline);
+        assert_eq!(circles.accounting(), circle_table::new().accounting());
+    }
+
     #[test]
     fn supplemental_supervisor_paths_preserve_permissions_gaps_and_hardware_bits() {
         for high_only in [false, true] {

@@ -44,6 +44,22 @@ assembler, linker, matching native archive and SDK manifest. The
 [native test](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/tests/test_ny_native_cli.py) verifies the
 manifest and the files it names.
 
+## Pinned guest SDK
+
+The Ny rite vessel, Uniscreen and the [Darwin veil](../tools/darwin/README.md)
+all read `runtime/` at the Anomalous root, independently of `NY_RUNTIME_DIR`.
+The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs) pins the
+SHA-256 of `manifest.json` to
+`5ce04b9c771b5f2e159336433cecdd075eea1b35753401950a6f6e0da93d9551`.
+It also checks the compiler, interpreter, assembler and
+`nillib/native/libnilruntime_freestanding.a` against separate hashes.
+The matching manifest records clean NIL Framework revision
+`8445a2de58d4b0b26d15faa13a4444c97dc6d607`.
+
+Run `./djinn run -- ny-vessel-inspect` with Oculus initialized to check the
+installation. The Darwin proof checks the same five files when building
+its own Ny payload with `./djinn run -- darwin-application-smoke`.
+
 ## Uniscreen guest
 
 Initialize the display and agent packages with
@@ -51,25 +67,25 @@ Initialize the display and agent packages with
 Their portable Ny sources enter the guest. Linux hardware checks use a
 separate host SDK and are optional.
 
-Use the same immutable `runtime/` generation as the freestanding Ny rite
-vessel. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
-pins the manifest SHA-256
-`7292b787e330aae54f4fe172f03ea436cfba09f7dae70546545c2d4eb40370ea`,
-the compiler, interpreter and assembler, and `nillib/native/libnilruntime_freestanding.a`.
-Run `./djinn run -- ny-vessel-inspect` to check this installation. The
-Uniscreen targets compile without the standard library and reject a changed
-toolchain or unexpected native imports. The Linux preview uses a
-[separate host SDK](../oculus/README.md#dependencies).
+Use the [pinned guest SDK](#pinned-guest-sdk). The Uniscreen targets compile
+without the standard library and reject unexpected native imports. The Linux
+preview uses a [separate host SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
 
 ## Refresh the shared runtime
 
-If you already have a compatible SDK, use the directory override above.
-To build and replace the shared `runtime/` instead, choose a trusted source
-checkout explicitly. The refresh executes that checkout's own builder and
-validator. Run from the Anomalous root.
+For standalone host work, use the installed SDK override above to keep a
+working guest generation intact. Refreshing `runtime/` replaces it. A new
+SDK can pass the framework's validator and still fail the guest hash checks.
+
+To refresh, choose a trusted [`exec-nilf`](https://github.com/exec-software/exec-nilf)
+root checkout. For a split checkout, initialize the source units at the
+commits pinned by that root before running its builder and validator.
+Run these commands from the Anomalous root.
 
 ```sh
-NY_REPO_DIR=/absolute/path/to/exec-nil-framework ./djinn run -- eidolon-sdk
+export NY_REPO_DIR=/absolute/path/to/exec-nilf
+git -C "$NY_REPO_DIR" submodule update --init --recursive
+./djinn run -- eidolon-sdk
 ```
 
 [The refresh script](../scripts/refresh-ny-runtime.sh) asks the builder

@@ -138,7 +138,8 @@ def check_vessel(sdk, work):
     require(not libc, f"the vessel imports no libc name: {sorted(libc)}")
     require("anomalous_darwin_request" in imports
             and "anomalous_darwin_complete" in imports
-            and "anomalous_darwin_retire" in imports,
+            and "anomalous_darwin_retire" in imports
+            and "anomalous_darwin_exit" in imports,
             f"the vessel reaches its host boundary: {sorted(imports)}")
     # Receiving a sealed record at all needs NIL-0040's pointer argument, and
     # a buffer it owns needs the region rather than calloc.

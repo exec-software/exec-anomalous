@@ -133,6 +133,20 @@ pub(super) fn validate_copy_binding(
     validate_profile_copy_binding::<3>(retained, bounds, tasks, circles, scheduler, identity)
 }
 
+/// A Darwin caller owns only its text and stack. Only a retained caller
+/// launch selects this check. Its native veil still owns three mappings.
+#[cfg(feature = "darwin_application_test")]
+pub(super) fn validate_darwin_copy_binding(
+    retained: task_identity,
+    bounds: task_bounds,
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    identity: task_identity,
+) -> Result<(), user_copy_error> {
+    validate_profile_copy_binding::<2>(retained, bounds, tasks, circles, scheduler, identity)
+}
+
 /// Explicit controller-selected nine-region profile; an observed circle count
 /// or user request cannot select this validator.
 #[cfg(any(test, feature = "owned_source_test"))]
@@ -695,6 +709,31 @@ mod tests {
         task_bounds,
     ) {
         live_group::<2>()
+    }
+
+    #[cfg(feature = "darwin_application_test")]
+    #[test]
+    fn darwin_copy_binding_keeps_the_native_veil_on_its_own_profile() {
+        let (tasks, mut circles, scheduler, [current, peer], bounds) = live_pair();
+        assert_eq!(
+            validate_darwin_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
+            Err(user_copy_error::circle_binding)
+        );
+        circles
+            .detach_child(current.circle(), circle_child_kind::mapping)
+            .unwrap();
+        assert_eq!(
+            validate_darwin_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
+            Ok(())
+        );
+        assert_eq!(
+            validate_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
+            Err(user_copy_error::circle_binding)
+        );
+        assert_eq!(
+            validate_darwin_copy_binding(peer, bounds, &tasks, &circles, &scheduler, current),
+            Err(user_copy_error::task_binding)
+        );
     }
 
     #[test]

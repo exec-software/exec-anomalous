@@ -1,17 +1,7 @@
-#![allow(dead_code)]
+//! Bounded Mach-O admission, observed trap shapes and the expected BSD return.
+//! The Ny veil decides what to do with each invocation (ADR 0259).
+#![forbid(unsafe_code)]
 
-//! Pure expectations for the Darwin personality: what an admitted thin image
-//! must look like before this kernel will enter ring three on it, and what the
-//! first trap out of it must be.
-//!
-//! Nothing here touches hardware, so all of it is checked on the host. The
-//! `dead_code` allowance above is the same one `linux_syscall.rs` carries: the
-//! personality's runtime arrives in a later slice, and these expectations are
-//! written and proved before the code that depends on them.
-//!
-//! kernel-side half of ADR 0259 is deliberately this shape: the format is read
-//! kernel-side as the ELF path already reads ELF, while call policy stays in
-//! the veil under ADR 0053.
 use anomalous_macho_adapter::{
     darwin_trap::{self, trap, trap_class, unix_number},
     entry_point, segment,
@@ -46,6 +36,7 @@ impl mapping {
     /// Bytes the kernel must zero after copying: the part of the range the
     /// file does not cover. Never the whole of a reservation, which is why
     /// reservations do not reach this type.
+    #[cfg(test)]
     pub(super) fn zero_bytes(&self) -> u64 {
         self.bytes.saturating_sub(self.file_bytes)
     }
@@ -160,7 +151,7 @@ pub(super) fn entry_for(
 }
 
 /// Whether a trap selector is one this personality will hold. Holding is not
-/// serving: the first trap is recorded and the caller stays blocked, so this
+/// serving: the first trap is recorded while the caller is blocked. This
 /// admits the shape of a call without implying an answer exists for it.
 ///
 /// A BSD write to standard output is the one a freestanding image makes first,
@@ -178,6 +169,228 @@ pub(super) fn held_trap(selector: u64, arguments: [u64; 6]) -> Option<trap> {
         && arguments[2] <= page_bytes
         && arguments[3..] == [0, 0, 0])
     .then_some(call)
+}
+
+use super::darwin_mapping::{darwin_stack_bytes, darwin_stack_top};
+use super::scheduler_test::scheduler_frame;
+
+pub(super) const fixture_size: usize = 403;
+pub(super) const entry_rip: u64 = pagezero_limit + 0x168;
+pub(super) const write_return: u64 = entry_rip + 24;
+pub(super) const exit_return: u64 = entry_rip + 33;
+pub(super) const message: &[u8; 10] = b"anomalous\n";
+
+/// Only the project-generated static fixture may enter this controller.
+/// The general image inspector also accepts layouts needing dyld or a slide.
+pub(super) fn admit_fixture(bytes: &[u8]) -> Result<u64, &'static str> {
+    use anomalous_macho_adapter as macho;
+    let plan = macho::inspect(bytes).map_err(|_| "macho_format")?;
+    let [zero, text] = plan.segments() else {
+        return Err("macho_segments");
+    };
+    let rx = macho::vm_prot_read | macho::vm_prot_execute;
+    if bytes.len() != fixture_size
+        || plan.file_type() != macho::mh_execute
+        || plan.flags() != macho::mh_noundefs
+        || plan.requires_dylinker()
+        || plan.chained_fixups()
+        || plan.dylib_count() != 0
+        || !zero.name.matches("__PAGEZERO")
+        || !zero.reservation()
+        || zero.vm_size != pagezero_limit
+        || !text.name.matches("__TEXT")
+        || text.vm_address != pagezero_limit
+        || text.vm_size != page_bytes
+        || text.file_offset != 0
+        || text.file_size != bytes.len() as u64
+        || text.initial_protection != rx
+        || text.max_protection != rx
+        || plan.entry()
+            != (entry_point::unix_thread {
+                instruction_pointer: entry_rip,
+                stack_pointer: darwin_stack_top,
+            })
+    {
+        return Err("macho_profile");
+    }
+    // Pin the instruction stream independently of the host generator.
+    // MOV write, MOV fd, LEA message, MOV len, SYSCALL, MOV exit, XOR edi, SYSCALL.
+    let code = &bytes[(entry_rip - pagezero_limit) as usize..];
+    if code[..33]
+        != [
+            0xb8, 4, 0, 0, 2, 0xbf, 1, 0, 0, 0, 0x48, 0x8d, 0x35, 16, 0, 0, 0, 0xba, 10, 0, 0, 0,
+            0x0f, 5, 0xb8, 1, 0, 0, 2, 0x31, 0xff, 0x0f, 5,
+        ]
+        || &code[33..] != message
+    {
+        return Err("macho_payload");
+    }
+    entry_for(
+        plan.segments(),
+        plan.entry(),
+        darwin_stack_top,
+        darwin_stack_bytes,
+    )
+    .map_err(|_| "macho_entry")
+}
+
+/// The request sequence travels separately in R10 on the native gate.
+pub(super) fn record(frame: scheduler_frame) -> [u8; 56] {
+    let words = [
+        frame.accumulator,
+        frame.destination_index,
+        frame.source_index,
+        frame.data,
+        frame.register_10,
+        frame.register_8,
+        frame.register_9,
+    ];
+    let mut bytes = [0; 56];
+    for (slot, word) in bytes.chunks_exact_mut(8).zip(words) {
+        slot.copy_from_slice(&word.to_le_bytes());
+    }
+    bytes
+}
+
+/// The only fields a BSD completion may change (ADR 0242).
+pub(super) fn returned_frame(
+    mut before: scheduler_frame,
+    result: u64,
+    secondary: u64,
+    carry: u64,
+) -> Option<scheduler_frame> {
+    if carry > 1 {
+        return None;
+    }
+    before.accumulator = result;
+    before.data = secondary;
+    before.flags = (before.flags & !1) | carry;
+    Some(before)
+}
+
+pub(super) fn matches_write(frame: scheduler_frame) -> bool {
+    held_trap(
+        frame.accumulator,
+        [
+            frame.destination_index,
+            frame.source_index,
+            frame.data,
+            frame.register_10,
+            frame.register_8,
+            frame.register_9,
+        ],
+    )
+    .is_some()
+        && frame.instruction_pointer == write_return
+        && frame.stack_pointer == darwin_stack_top
+        && frame.source_index == exit_return
+        && frame.data == message.len() as u64
+}
+
+pub(super) fn matches_exit(frame: scheduler_frame) -> bool {
+    frame.accumulator == darwin_trap::unix_selector(unix_number::exit)
+        && frame.destination_index == 0
+        && frame.instruction_pointer == exit_return
+        && frame.stack_pointer == darwin_stack_top
+        && frame.source_index == exit_return
+        && frame.data == 0
+        && [frame.register_10, frame.register_8, frame.register_9] == [0; 3]
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    #[test]
+    fn register_record_keeps_the_selector_and_all_six_arguments() {
+        let mut frame = scheduler_frame::initial(entry_rip);
+        frame.accumulator = 0xfedc_ba98_0200_0004;
+        frame.destination_index = 1;
+        frame.source_index = exit_return;
+        frame.data = 10;
+        frame.register_10 = 4;
+        frame.register_8 = 5;
+        frame.register_9 = u64::MAX;
+        let bytes = record(frame);
+        for (word, expected) in
+            bytes
+                .chunks_exact(8)
+                .zip([frame.accumulator, 1, exit_return, 10, 4, 5, u64::MAX])
+        {
+            assert_eq!(word, expected.to_le_bytes());
+        }
+    }
+
+    #[test]
+    fn bsd_return_preserves_every_other_word_and_flag_bit() {
+        let mut before = scheduler_frame::initial(write_return);
+        before.flags = 0x25_0fd6;
+        before.register_11 = before.flags;
+        before.counter = write_return;
+        before.accumulator = 0x2000004;
+        before.data = 10;
+        let failure = returned_frame(before, 9, 0, 1).unwrap();
+        assert_eq!(
+            failure,
+            scheduler_frame {
+                accumulator: 9,
+                data: 0,
+                flags: 0x25_0fd7,
+                ..before
+            }
+        );
+        assert_eq!(
+            returned_frame(failure, 17, 28, 0),
+            Some(scheduler_frame {
+                accumulator: 17,
+                data: 28,
+                ..before
+            })
+        );
+        for invalid in [2, 4, 0x202, u64::MAX] {
+            assert_eq!(returned_frame(before, 10, 0, invalid), None);
+        }
+    }
+
+    #[test]
+    fn held_sites_bind_the_full_pointer_stack_count_and_status() {
+        let mut frame = scheduler_frame::initial(write_return);
+        frame.accumulator = 0x2000004;
+        frame.destination_index = 1;
+        frame.stack_pointer = darwin_stack_top;
+        frame.source_index = exit_return;
+        frame.data = 10;
+        assert!(matches_write(frame));
+        assert!(!matches_write(scheduler_frame {
+            source_index: 0x189,
+            ..frame
+        }));
+        assert!(!matches_write(scheduler_frame {
+            instruction_pointer: exit_return,
+            ..frame
+        }));
+        assert!(!matches_write(scheduler_frame { data: 9, ..frame }));
+        let exit = scheduler_frame {
+            accumulator: 0x2000001,
+            instruction_pointer: exit_return,
+            destination_index: 0,
+            data: 0,
+            ..frame
+        };
+        assert!(matches_exit(exit));
+        assert!(!matches_exit(scheduler_frame {
+            destination_index: 1,
+            ..exit
+        }));
+        assert!(!matches_exit(scheduler_frame {
+            stack_pointer: darwin_stack_top - 16,
+            ..exit
+        }));
+        assert!(!matches_exit(scheduler_frame {
+            accumulator: 1,
+            ..exit
+        }));
+    }
 }
 
 #[cfg(test)]

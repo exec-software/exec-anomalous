@@ -264,7 +264,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0257 — Deliver a Windows image after boot](0257-deliver-a-windows-image-after-boot.md) — Accepted a separate GetKey file over COM1 with a bounded transfer and a guest identity check.
 - [0258 — Exercise Windows x64 console imports](0258-exercise-windows-x64-console-imports.md) — Accepted a two-import, user-mode console experiment with a Wine reference and two memory sizes.
 - [0259 — Run Darwin as a sibling personality](0259-run-darwin-as-a-sibling-personality.md) — Proposed feature-exclusive Darwin personality beside the Linux one, sharing the personality-neutral SYSCALL entry and owner model while splitting the decode, so the Linux proofs need no widening.
-
+- [0260 — Run a static Darwin program through a Ny veil](0260-run-a-static-darwin-program-through-a-ny-veil.md) — Proposed a fixed x86-64 Mach-O guest with a checked BSD write reply, terminal exit and full resource cleanup.
 
 ### Decision numbers in earlier branches
 

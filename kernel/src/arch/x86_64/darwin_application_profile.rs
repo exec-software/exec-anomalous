@@ -1,0 +1,718 @@
+//! One fixed Mach-O caller and one Ny veil in independent user roots.
+//! Only the caller owns SYSCALL. The native gate belongs to the veil and can
+//! consume only the invocation sealed by the current scheduler (ADR 0259).
+use super::application_cpu::{
+    cpu_session, x86_64_application_enter, x86_64_application_resume_kernel,
+};
+use super::darwin_application_fixture as fixture;
+use super::darwin_mapping::darwin_stack_top;
+use super::owned_execution::{owned_execution, tls_bases_are_zero, user_code_base, user_data_base};
+use super::scheduler_test::{scheduler_frame, user_return_fields_are_valid_within_stack};
+use super::{descriptors, exceptions, interrupts, linux_syscall, paging};
+use crate::circle::circle_table;
+use crate::console::serial_port;
+use crate::identity::task_identity;
+use crate::memory;
+use crate::scheduler::{
+    scheduler_call_authorization, scheduler_context, scheduler_table,
+    scheduler_veil_wait_authorization,
+};
+use crate::task::{task_state, task_table};
+use crate::time::monotonic_instant;
+use core::{
+    cell::UnsafeCell,
+    fmt::Write,
+    mem::MaybeUninit,
+    ptr,
+    sync::atomic::{AtomicBool, AtomicPtr, Ordering},
+};
+
+const caller: usize = 0;
+const veil: usize = 1;
+const completion_status: u64 = 0x4441;
+const gate_vector: u64 = 0xf4;
+unsafe extern "C" {
+    fn x86_64_native_application_gate_entry();
+    static anomalous_darwin_fixture: [u8; fixture::fixture_size];
+    static anomalous_darwin_veil_info: [u64; 4];
+    static anomalous_darwin_veil: u8;
+    static kernel_rodata_start: u8;
+    static kernel_rodata_end: u8;
+}
+
+struct runtime {
+    circles: circle_table,
+    tasks: task_table,
+    scheduler: scheduler_table,
+    identities: [task_identity; 2],
+    execution: owned_execution,
+    cpu: cpu_session,
+    selected: usize,
+    pending: Option<scheduler_call_authorization>,
+    waiting: Option<scheduler_veil_wait_authorization>,
+    sites: [u64; 3],
+    delivered: bool,
+    calls: usize,
+    traps: [scheduler_frame; 2],
+    stdout: [u8; 10],
+    reply: Option<scheduler_frame>,
+    status: Option<u64>,
+    last_tick: u64,
+    kernel_cr3: u64,
+    bootstrap_stack: u64,
+    kernel_stack: u64,
+}
+
+struct retained_storage(UnsafeCell<MaybeUninit<runtime>>);
+// SAFETY: One-shot BSP storage. Publication and the non-nesting latch give
+// exclusive access to one handler at a time until the bootstrap resumes.
+unsafe impl Sync for retained_storage {}
+static storage: retained_storage = retained_storage(UnsafeCell::new(MaybeUninit::uninit()));
+static active: AtomicPtr<runtime> = AtomicPtr::new(ptr::null_mut());
+static dispatch_active: AtomicBool = AtomicBool::new(false);
+static started: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn is_active() -> bool {
+    !active.load(Ordering::Acquire).is_null()
+}
+
+pub(super) fn install_gate() -> bool {
+    // SAFETY: The one-shot exception initializer owns the IDT.
+    unsafe {
+        super::idt::install_gate(
+            gate_vector as usize,
+            x86_64_native_application_gate_entry as *const () as u64,
+            descriptors::kernel_code_selector,
+            0,
+            super::idt::user_interrupt_gate_attributes,
+        )
+    }
+}
+
+fn fail(reason: &'static str) -> ! {
+    interrupts::disable_external_interrupts();
+    let _ = writeln!(
+        serial_port::com1(),
+        r#"{{"schema":1,"event":"kernel.darwin_application_test.failed","level":"fatal","reason":"{reason}"}}"#
+    );
+    super::qemu_exit_failure();
+    super::halt_forever()
+}
+
+fn checked<T>(result: Result<T, &'static str>) -> T {
+    result.unwrap_or_else(|reason| fail(reason))
+}
+
+fn payloads() -> (&'static [u8], &'static [u8], [u64; 3]) {
+    // SAFETY: The wrapper supplies four aligned words and a fixed Mach-O
+    // array in immutable linker storage. Validate the variable RX extent
+    // before forming a slice over the separately linked Ny payload.
+    let [length, request, complete, exit] = unsafe { anomalous_darwin_veil_info };
+    let start = ptr::addr_of!(anomalous_darwin_veil) as u64;
+    if !(1..=8192).contains(&length)
+        || start < ptr::addr_of!(kernel_rodata_start) as u64
+        || start
+            .checked_add(length)
+            .is_none_or(|end| end > ptr::addr_of!(kernel_rodata_end) as u64)
+    {
+        fail("veil_extent");
+    }
+    // SAFETY: The checked read-only range outlives this boot. The host also
+    // compares both linked payloads with the originals before building a disk.
+    let (image, native) = unsafe {
+        (
+            &anomalous_darwin_fixture,
+            core::slice::from_raw_parts(start as *const u8, length as usize),
+        )
+    };
+    let sites = [request, complete, exit];
+    for (index, site) in sites.into_iter().enumerate() {
+        if !(user_code_base + 7..user_code_base + length).contains(&site) {
+            fail("veil_gate_bounds");
+        }
+        let offset = (site - user_code_base) as usize;
+        if native[offset - 7..offset] != [0xb8, index as u8 + 1, 0, 0, 0, 0xcd, 0xf4] {
+            fail("veil_gate_encoding");
+        }
+    }
+    (image, native, sites)
+}
+
+impl runtime {
+    fn frame_valid(&self, frame: *const scheduler_frame) -> bool {
+        let index = self.selected;
+        let id = self.identities[index];
+        // SAFETY: The sole BSP owns this initialized, reserved TSS.
+        let top = unsafe { descriptors::selected_privilege_stack_top() };
+        if !self.execution.frame_owned(index, frame)
+            || self.execution.root(index).ok() != Some(paging::read_cr3())
+            || self.execution.transition_stack_top(index).ok() != Some(top)
+            || !self.cpu.controls_are_active()
+            || !self.cpu.linux_entry_matches(top, index == caller)
+            || !self
+                .scheduler
+                .snapshot(&self.tasks)
+                .is_ok_and(|s| s.current() == Some(id))
+        {
+            return false;
+        }
+        let Ok(task) = self.tasks.snapshot(id) else {
+            return false;
+        };
+        // SAFETY: frame_owned proved the exact aligned tail of this task's stack.
+        let value = unsafe { ptr::read(frame) };
+        task.state() == task_state::running
+            && task.context_attached()
+            && user_return_fields_are_valid_within_stack(value, task.bounds())
+            && value.flags & !0x25_0fd7 == 0
+            && value.flags & 0x202 == 0x202
+            && self.execution.admission(index).is_ok_and(|plan| {
+                plan.accepts_return(value.instruction_pointer, value.stack_pointer)
+            })
+    }
+
+    fn select(&mut self, index: usize) -> *mut scheduler_frame {
+        // SAFETY: Sole BSP with IF clear. The scheduler selected the exact
+        // retained launch after capturing any previous user CPU image.
+        checked(unsafe { self.execution.select(index) });
+        let top = checked(self.execution.transition_stack_top(index));
+        // SAFETY: The TSS now names this owner's transition stack.
+        if !unsafe { self.cpu.select_linux_entry(top, index == caller) } {
+            fail("entry_selection");
+        }
+        self.selected = index;
+        let frame = checked(self.execution.frame(index));
+        if !self.frame_valid(frame) {
+            fail("selected_frame");
+        }
+        frame
+    }
+
+    fn suspended(&self) -> (*mut scheduler_frame, u64) {
+        let auth = self.pending.as_ref().unwrap_or_else(|| fail("no_call"));
+        if self.selected != veil
+            || auth.caller() != self.identities[caller]
+            || auth.veil() != self.identities[veil]
+            || self
+                .scheduler
+                .validate_call_authorization(&self.tasks, auth)
+                .is_err()
+            || self.scheduler.context(&self.tasks, auth.caller()) != Ok(scheduler_context::saved)
+            || !self
+                .tasks
+                .snapshot(auth.caller())
+                .is_ok_and(|t| t.state() == task_state::blocked && t.context_attached())
+        {
+            fail("call_authority");
+        }
+        let frame = checked(self.execution.frame(caller));
+        // SAFETY: The caller is blocked, with its frame at the retained stack
+        // tail. Nothing may have changed since the authenticated SYSCALL.
+        if !self.execution.frame_owned(caller, frame)
+            || unsafe { ptr::read_volatile(frame) } != self.traps[self.calls - 1]
+        {
+            fail("blocked_frame");
+        }
+        (frame, auth.sequence())
+    }
+
+    fn finish(&mut self) -> ! {
+        // SAFETY: Both tasks are terminal. Keep their mappings and transition
+        // stacks until the original bootstrap stack has actually resumed.
+        checked(unsafe { self.execution.restore_bootstrap() });
+        if paging::read_cr3() != self.kernel_cr3
+            || self.kernel_stack == 0
+            || unsafe { descriptors::selected_privilege_stack_top() } != self.bootstrap_stack
+            || !unsafe { self.cpu.finish() }
+        {
+            fail("bootstrap_restore");
+        }
+        let stack = self.kernel_stack;
+        active.store(ptr::null_mut(), Ordering::Release);
+        dispatch_active.store(false, Ordering::Release);
+        // SAFETY: Return only to the saved one-shot kernel continuation.
+        unsafe { x86_64_application_resume_kernel(completion_status, stack) }
+    }
+}
+
+fn capture(frame: *mut scheduler_frame) -> (&'static mut runtime, scheduler_frame) {
+    if dispatch_active.swap(true, Ordering::AcqRel) || interrupts::interrupts_enabled() {
+        fail("nested_entry");
+    }
+    let pointer = active.load(Ordering::Acquire);
+    if pointer.is_null() {
+        fail("no_session");
+    }
+    // SAFETY: The non-nesting latch exclusively lends this published owner.
+    let state = unsafe { &mut *pointer };
+    // SAFETY: No user FP instruction may intervene before this capture.
+    if !unsafe { state.cpu.save_current(state.selected) } || !state.frame_valid(frame) {
+        fail("entry_frame");
+    }
+    // SAFETY: The selected task's frame is fully resident and authenticated.
+    (state, unsafe { ptr::read(frame) })
+}
+
+fn resume(state: &mut runtime, frame: *mut scheduler_frame) -> *mut scheduler_frame {
+    if !state.frame_valid(frame) {
+        fail("resume_frame");
+    }
+    // SAFETY: Only the admitted task's retained image is restored before IRETQ.
+    if !unsafe { state.cpu.restore_task(state.selected) } {
+        fail("cpu_restore");
+    }
+    dispatch_active.store(false, Ordering::Release);
+    frame
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn x86_64_linux_syscall_dispatch(
+    frame: *mut scheduler_frame,
+) -> *mut scheduler_frame {
+    let (state, value) = capture(frame);
+    if state.selected != caller
+        || state.pending.is_some()
+        || state.delivered
+        || !linux_syscall::entry_frame_matches_hardware(value)
+    {
+        fail("raw_entry");
+    }
+    let [client, service] = state.identities;
+    let mut opcode = [0; 2];
+    state
+        .execution
+        .copy_from_user(
+            &state.tasks,
+            &state.circles,
+            &state.scheduler,
+            client,
+            value.instruction_pointer - 2,
+            &mut opcode,
+        )
+        .unwrap_or_else(|_| fail("trap_copy"));
+    if opcode != [0x0f, 0x05] {
+        fail("trap_opcode");
+    }
+    let expected_context = match state.calls {
+        0 if fixture::matches_write(value) => {
+            // Capture from the current caller while its root is selected. This
+            // buffer stays private until the veil commits the entire write.
+            state
+                .execution
+                .copy_from_user(
+                    &state.tasks,
+                    &state.circles,
+                    &state.scheduler,
+                    client,
+                    value.source_index,
+                    &mut state.stdout,
+                )
+                .unwrap_or_else(|_| fail("message_copy"));
+            if &state.stdout != fixture::message {
+                fail("message_content");
+            }
+            scheduler_context::initial
+        }
+        1 if state.reply.is_some() && fixture::matches_exit(value) => scheduler_context::saved,
+        _ => fail("trap_shape"),
+    };
+    state.traps[state.calls] = value;
+    state.calls += 1;
+    let handoff = state
+        .scheduler
+        .prepare_call_handoff(
+            &mut state.tasks,
+            client,
+            service,
+            &mut state.waiting,
+            &mut state.pending,
+        )
+        .unwrap_or_else(|_| fail("call_handoff"))
+        .commit();
+    if handoff.task() != service || handoff.context() != expected_context {
+        fail("veil_dispatch");
+    }
+    let selected = state.select(veil);
+    state.suspended();
+    resume(state, selected)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn x86_64_native_application_gate_dispatch(
+    frame: *mut scheduler_frame,
+) -> *mut scheduler_frame {
+    let (state, value) = capture(frame);
+    let [client, service] = state.identities;
+    if state.selected != veil
+        || value.vector != gate_vector
+        || !(1..=3).contains(&value.accumulator)
+        || state.sites[value.accumulator as usize - 1] != value.instruction_pointer
+    {
+        fail("native_gate");
+    }
+    let (blocked, sequence) = state.suspended();
+    let request = state.traps[state.calls - 1];
+    if value.accumulator == 1 {
+        let bytes = fixture::record(request);
+        let destination = value.destination_index;
+        if state.delivered
+            || value.source_index != bytes.len() as u64
+            || !(user_data_base + 4096..=user_data_base + 8192 - bytes.len() as u64)
+                .contains(&destination)
+        {
+            fail("veil_request");
+        }
+        state
+            .execution
+            .copy_to_user(
+                &state.tasks,
+                &state.circles,
+                &state.scheduler,
+                service,
+                destination,
+                &bytes,
+            )
+            .unwrap_or_else(|_| fail("veil_delivery"));
+        state.delivered = true;
+        // SAFETY: Only the authenticated veil frame is writable here. Return
+        // the byte count and opaque request sequence to its native binding.
+        unsafe {
+            (*frame).accumulator = bytes.len() as u64;
+            (*frame).register_10 = sequence;
+        }
+        return resume(state, frame);
+    }
+    if !state.delivered || value.register_10 != sequence {
+        fail("reply_sequence");
+    }
+    let result = value.destination_index;
+    let secondary = value.source_index;
+    let carry = value.data;
+    let terminal = match (state.calls, value.accumulator) {
+        (1, 2) if result == request.data && secondary == 0 && carry == 0 => false,
+        (2, 3) if result == request.destination_index && result == 0 => true,
+        _ => fail("veil_result"),
+    };
+    let transition = state
+        .scheduler
+        .prepare_call_reply(&mut state.tasks, &mut state.pending, &mut state.waiting)
+        .unwrap_or_else(|_| fail("reply_authority"))
+        .commit();
+    if transition.task() != client || transition.context() != scheduler_context::saved {
+        fail("reply_task");
+    }
+    state.delivered = false;
+    if terminal {
+        // Consume the sealed handoff, then retire both contexts in this same
+        // excluded interval. No result is written and no exit frame resumes.
+        state
+            .scheduler
+            .retire_waiting_veil(&mut state.tasks, &mut state.waiting)
+            .unwrap_or_else(|_| fail("retire_veil"));
+        state
+            .scheduler
+            .complete_current(&mut state.tasks, client)
+            .unwrap_or_else(|_| fail("retire_caller"));
+        state.status = Some(result);
+        state.finish();
+    }
+    let expected = fixture::returned_frame(request, result, secondary, carry)
+        .unwrap_or_else(|| fail("reply_carry"));
+    // SAFETY: The scheduler has consumed this exact call's authority. Both
+    // frames remain in private retained stacks with IRQ/NMI excluded. Read
+    // all 22 words back independently before allowing the caller to resume.
+    let observed = unsafe {
+        (*blocked).accumulator = result;
+        (*blocked).data = secondary;
+        (*blocked).flags = ((*blocked).flags & !1) | carry;
+        (*frame).accumulator = 1;
+        ptr::read_volatile(blocked)
+    };
+    if observed != expected {
+        fail("reply_frame_effect");
+    }
+    state.reply = Some(observed);
+    let selected = state.select(caller);
+    resume(state, selected)
+}
+
+pub(super) fn user_frame_valid(frame: *const interrupts::interrupt_frame) -> bool {
+    let pointer = active.load(Ordering::Acquire);
+    // SAFETY: Serial interrupt entry precedes any handler borrow.
+    !pointer.is_null() && unsafe { (&*pointer).frame_valid(frame.cast()) }
+}
+
+pub(super) fn timer(
+    frame: *mut interrupts::interrupt_frame,
+    observed: monotonic_instant,
+) -> Option<*mut interrupts::interrupt_frame> {
+    let (state, _) = capture(frame.cast());
+    if observed.timebase().slot() != 0
+        || observed.timebase().generation() != crate::time::boot_timebase_generation
+        || observed.tick() <= state.last_tick
+        || observed.tick() > 10_000
+    {
+        fail("timer");
+    }
+    state.last_tick = observed.tick();
+    Some(resume(state, frame.cast()).cast())
+}
+
+pub(super) fn fault(
+    _: *mut exceptions::exception_frame,
+    snapshot: exceptions::exception_snapshot,
+) -> Option<*mut exceptions::exception_frame> {
+    let _ = writeln!(
+        serial_port::com1(),
+        r#"{{"schema":1,"event":"kernel.darwin_application_test.fault","level":"fatal","vector":{},"error":{},"rip":"{:#x}","rsp":"{:#x}"}}"#,
+        snapshot.vector,
+        snapshot.error_code,
+        snapshot.instruction_pointer,
+        snapshot.stack_pointer
+    );
+    if super::application_fault::classify_user_fault(snapshot) {
+        fail("unexpected_user_fault")
+    }
+    fail("unexpected_machine_fault")
+}
+
+pub(super) fn resume_kernel_after_fault() -> ! {
+    fail("unexpected_fault_resume")
+}
+
+// Construct each owner in its final supervisor BSS location. No allocator
+// borrow or mutable runtime reference crosses the transfer to userspace.
+#[inline(never)]
+fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
+    let (image, native, sites) = payloads();
+    let entry = checked(fixture::admit_fixture(image));
+    let pointer = storage.0.get().cast::<runtime>();
+    memory::with_frame_allocator(|allocator| {
+        let initial = allocator.accounting();
+        // SAFETY: The boot latch owns uninitialized BSS exclusively. Do not
+        // form a whole-runtime reference before both identities are written.
+        let state = unsafe {
+            ptr::addr_of_mut!((*pointer).circles).write(circle_table::new());
+            ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
+            ptr::addr_of_mut!((*pointer).scheduler)
+                .write(scheduler_table::new(2).unwrap_or_else(|_| fail("scheduler")));
+            ptr::addr_of_mut!((*pointer).execution).write(owned_execution::new());
+            ptr::addr_of_mut!((*pointer).cpu).write(cpu_session::new());
+            ptr::addr_of_mut!((*pointer).selected).write(caller);
+            ptr::addr_of_mut!((*pointer).pending).write(None);
+            ptr::addr_of_mut!((*pointer).waiting).write(None);
+            ptr::addr_of_mut!((*pointer).sites).write(sites);
+            ptr::addr_of_mut!((*pointer).delivered).write(false);
+            ptr::addr_of_mut!((*pointer).calls).write(0);
+            ptr::addr_of_mut!((*pointer).traps).write([scheduler_frame::initial(0); 2]);
+            ptr::addr_of_mut!((*pointer).stdout).write([0; 10]);
+            ptr::addr_of_mut!((*pointer).reply).write(None);
+            ptr::addr_of_mut!((*pointer).status).write(None);
+            ptr::addr_of_mut!((*pointer).last_tick).write(0);
+            ptr::addr_of_mut!((*pointer).kernel_cr3).write(paging::read_cr3());
+            ptr::addr_of_mut!((*pointer).bootstrap_stack)
+                .write(descriptors::selected_privilege_stack_top());
+            ptr::addr_of_mut!((*pointer).kernel_stack).write(0);
+            let execution = &mut *ptr::addr_of_mut!((*pointer).execution);
+            let circles = &mut *ptr::addr_of_mut!((*pointer).circles);
+            let tasks = &mut *ptr::addr_of_mut!((*pointer).tasks);
+            checked(execution.prepare_darwin(allocator, circles, image, entry, native));
+            // The caller has no writable data segment. Its second region is
+            // the stack and must never be visible through native data access.
+            if execution.read_data(caller, 0).is_some()
+                || execution.write_data(caller, 0, 1) != Err("owned_data_extent")
+                || execution.read_stack(caller, 0) != Some(0)
+                || execution.read_stack(veil, 0) != Some(0)
+                || execution.read_data(veil, 0) != Some(0)
+            {
+                fail("initial_storage");
+            }
+            let identities = core::array::from_fn(|index| {
+                checked(execution.commit(index, tasks, circles, 601 + index as u64))
+            });
+            ptr::addr_of_mut!((*pointer).identities).write(identities);
+            &mut *pointer
+        };
+        for (index, id) in state.identities.into_iter().enumerate() {
+            state
+                .scheduler
+                .admit(&mut state.circles, &mut state.tasks, id)
+                .unwrap_or_else(|_| fail("task_admission"));
+            let bounds = checked(state.execution.admission(index)).bounds();
+            let frame = checked(state.execution.frame(index));
+            let mut initial_frame = scheduler_frame::initial(bounds.entry());
+            initial_frame.stack_pointer = bounds.initial_stack_pointer();
+            // SAFETY: The two retained supervisor frames came from
+            // prepare_darwin. Neither task has run. Admit the timer for both.
+            if !state.execution.frame_owned(index, frame)
+                || unsafe { ptr::read(frame) } != initial_frame
+            {
+                fail("initial_frame");
+            }
+            unsafe {
+                (*frame).flags |= 0x200;
+            }
+        }
+        // SAFETY: All mappings, stacks and aliases remain retained until finish.
+        checked(unsafe { state.execution.activate(allocator) });
+        let live = allocator.accounting();
+        if live.free.checked_add(41) != Some(initial.free)
+            || live.data_owned != 23
+            || live.table_owned != 18
+            || live.active_leases != 9
+            || live.bound_leases != 9
+            || checked(state.execution.root(caller)) == checked(state.execution.root(veil))
+            || checked(state.execution.transition_stack_top(caller))
+                == checked(state.execution.transition_stack_top(veil))
+        {
+            fail("live_ownership");
+        }
+        (pointer, initial)
+    })
+    .unwrap_or_else(|e| fail(e.reason()))
+}
+
+pub(super) fn run() -> ! {
+    if started.swap(true, Ordering::AcqRel)
+        || is_active()
+        || !interrupts::restrict_to_scheduler_timer()
+        || !tls_bases_are_zero()
+    {
+        fail("initial_state");
+    }
+    // SAFETY: The console aperture is valid only under the bootstrap root.
+    let _aperture = unsafe { crate::console::withdraw_interrupt_failure_surface() }
+        .unwrap_or_else(|| fail("framebuffer"));
+    let (pointer, initial) = initialize();
+    let _ = writeln!(
+        serial_port::com1(),
+        r#"{{"schema":1,"event":"kernel.darwin_application_test.ready","level":"info","entry":"{:#x}","stack":"{darwin_stack_top:#x}","image_bytes":{},"reserved_bytes":{}}}"#,
+        fixture::entry_rip,
+        fixture::fixture_size,
+        fixture::pagezero_limit
+    );
+    let frame = {
+        // SAFETY: Sole unpublished, initialized owner. Its address stays fixed.
+        let state = unsafe { &mut *pointer };
+        checked(unsafe { state.cpu.prepare_linux() });
+        let first = state
+            .scheduler
+            .start_next(&mut state.tasks)
+            .unwrap_or_else(|_| fail("start"));
+        if first.task() != state.identities[caller] || first.context() != scheduler_context::initial
+        {
+            fail("first_task");
+        }
+        state.select(caller)
+    };
+    active.store(pointer, Ordering::Release);
+    // SAFETY: The validated frame, saved kernel RSP cell and CPU owner stay
+    // resident until the nonlocal terminal return.
+    let status = unsafe {
+        if !(*pointer).cpu.restore_task(caller) {
+            fail("initial_cpu");
+        }
+        x86_64_application_enter(frame, ptr::addr_of_mut!((*pointer).kernel_stack))
+    };
+    if status != completion_status
+        || is_active()
+        || dispatch_active.load(Ordering::Acquire)
+        || interrupts::interrupts_enabled()
+        || !tls_bases_are_zero()
+    {
+        fail("continuation");
+    }
+    // SAFETY: All handler access was withdrawn on terminal return.
+    let state = unsafe { &mut *pointer };
+    if paging::read_cr3() != state.kernel_cr3
+        || !state.cpu.storage_is_cleared()
+        || !state.cpu.linux_entry_is_restored()
+        || state.calls != 2
+        || state.status != Some(0)
+        || state.reply.is_none()
+        || state.waiting.is_some()
+        || state.pending.is_some()
+        || state.delivered
+    {
+        fail("terminal_state");
+    }
+    for id in state.identities {
+        if !state
+            .tasks
+            .snapshot(id)
+            .is_ok_and(|t| t.state() == task_state::exited)
+            || state
+                .scheduler
+                .withdraw_terminal_context(&mut state.circles, &mut state.tasks, id)
+                != Ok(scheduler_context::saved)
+        {
+            fail("withdraw");
+        }
+    }
+    memory::with_frame_allocator(|allocator| {
+        // SAFETY: Bootstrap root/stack restored, no consumer can select either task.
+        checked(unsafe {
+            state
+                .execution
+                .finish(allocator, &mut state.tasks, &mut state.circles)
+        });
+        if allocator.accounting() != initial
+            || state.circles.accounting() != circle_table::new().accounting()
+            || state.tasks.active_count() != 0
+            || state.tasks.attached_context_count() != 0
+            || !state
+                .scheduler
+                .snapshot(&state.tasks)
+                .is_ok_and(|s| s.admitted() == 0 && s.runnable() == 0 && s.current().is_none())
+        {
+            fail("final_accounting");
+        }
+    })
+    .unwrap_or_else(|e| fail(e.reason()));
+    interrupts::disable_external_interrupts();
+    if !interrupts::scheduler_interrupts_are_masked() {
+        fail("final_interrupts");
+    }
+    report(state);
+    super::qemu_exit_success();
+    super::halt_forever()
+}
+
+fn report(state: &runtime) {
+    let [write, exit] = state.traps;
+    let reply = state.reply.unwrap_or_else(|| fail("missing_reply"));
+    let status = state.status.unwrap_or_else(|| fail("missing_exit"));
+    let mut port = serial_port::com1();
+    let _ = writeln!(
+        port,
+        r#"{{"schema":1,"event":"kernel.darwin_application_test.held","level":"info","selector":"{:#x}","fd":{},"buffer":"{:#x}","count":{},"return_rip":"{:#x}","user":{},"bytes_verified":{},"blocked":1}}"#,
+        write.accumulator,
+        write.destination_index,
+        write.source_index,
+        write.data,
+        write.instruction_pointer,
+        u8::from(write.code_segment & 3 == 3),
+        state.stdout.len()
+    );
+    let _ = write!(
+        port,
+        r#"{{"schema":1,"event":"kernel.darwin_application_test.write","level":"info","value":{},"secondary":{},"carry":{},"stdout_hex":""#,
+        reply.accumulator,
+        reply.data,
+        reply.flags & 1
+    );
+    for byte in state.stdout {
+        let _ = write!(port, "{byte:02x}");
+    }
+    let _ = writeln!(port, "\"}}");
+    let _ = writeln!(
+        port,
+        r#"{{"schema":1,"event":"kernel.darwin_application_test.exit","level":"info","selector":"{:#x}","status":{status},"return_rip":"{:#x}"}}"#,
+        exit.accumulator, exit.instruction_pointer
+    );
+    let _ = writeln!(
+        port,
+        r#"{{"schema":1,"event":"kernel.darwin_application_test.passed","level":"info","traps":{},"replies":1,"exits":1,"resources_restored":1}}"#,
+        state.calls
+    );
+}

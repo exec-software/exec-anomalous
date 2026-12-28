@@ -23,6 +23,11 @@ end fn
 fn anomalous_darwin_complete(value: i64, secondary: i64, carry: i64) -> i64
 end fn
 
+# Terminate the caller without resuming its instruction after exit.
+@interop("host")
+fn anomalous_darwin_exit(status: i64) -> i64
+end fn
+
 # A call this policy will not answer. Retiring is not an error reply: the
 # caller is withdrawn rather than told a lie about a call we do not implement.
 @interop("host")
@@ -49,9 +54,7 @@ let class_diagnostic: i64 = 4
 let unix_exit: i64 = 1
 let unix_write: i64 = 4
 
-# POSIX mandates 9 for EBADF on every Unix, so it needs no Darwin-specific
-# check. Any errno that is not identical across Unixes must be verified
-# against Apple's own table before it appears here.
+# Darwin EBADF. This fixture uses a valid descriptor.
 let errno_bad_file: i64 = 9
 
 let standard_output: i64 = 1
@@ -160,7 +163,7 @@ fn main() -> i64
             end if
             return 42
         end if
-        let left: i64 = anomalous_darwin_complete(0, 0, 0)
+        let left: i64 = anomalous_darwin_exit(first)
         if left != 1 then
             return 93
         end if

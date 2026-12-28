@@ -1,5 +1,23 @@
 # Native execution and compatibility readiness
 
+## Static Darwin x86-64 guest (2026-12-28)
+
+The standalone `darwin_application_test` profile admits the project's
+403-byte Mach-O executable. A 4 GiB user reservation precedes its single
+read-execute page. A separate user task runs the Ny service. The caller
+uses SYSCALL, the service uses a native gate, and the scheduler binds
+each request to the blocked caller and the selected service. The two
+tasks share no user mappings.
+
+A successful BSD write may change only RAX, RDX and the carry bit in the
+saved frame. The guest compares all 22 words before resuming the caller.
+The exit call retires both tasks without returning to userspace. Successful
+completion requires restoration of the bootstrap page tree, CPU state,
+frame counts, leases, scheduler and task ownership. The normal kernel
+excludes the proof. See [ADR 0260](../../docs/adr/0260-run-a-static-darwin-program-through-a-ny-veil.md)
+for the exact boundary. Dynamic loading and failing calls in a live guest
+remain open.
+
 ## Android 16 linker entropy delivery (2026-12-27)
 
 The pinned x86-64 `linker64` runs eight times per boot at 96 and 320 MiB
