@@ -22,7 +22,14 @@ class SourceUnitTests(unittest.TestCase):
 
     def test_setup_selection_excludes_private_units(self):
         private = {"grimoire/effigy", "grimoire/matrix"}
-        optional = {"vessels/cleanup", "vessels/atoma", "vesper/radeon", "vesper/edid"}
+        optional = {
+            "vessels/cleanup",
+            "vessels/atoma",
+            "vesper/radeon",
+            "vesper/edid",
+            "rite/covenant-plan",
+            "vessels/covenant",
+        }
         public = set(units.UNITS) - private
         for action in ("init", "verify"):
             for flags, expected in (([], public - optional), (["--components"], public)):

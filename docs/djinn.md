@@ -53,7 +53,8 @@ Keep these images on virtual disks.
 | `./djinn check` | Rust formatting, host tests, freestanding configurations, artifact and image checks, Clippy, script tests and standalone Oculus proofs. |
 | `./djinn ci` | Scan, format check, project inspection, audit tests, manual build and verification, provider tests, `test`, `check`, the normal image and the QEMU boot smoke test, stopping at the first failure. |
 
-Run `./setup.sh --components` to add the Vesper drivers, Atoma and Cleanup.
+Run `./setup.sh --components` to add the Vesper drivers, Atoma, Cleanup
+and the [Covenant units](source-units.md#covenant).
 For an individual mounted library, use `./djinn run -- crate-build abi`
 or `./djinn run -- crate-test abi`. These use the root lockfile and require
 cached dependencies. Use `./djinn run -- frame-assets-check` to verify the

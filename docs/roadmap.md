@@ -872,6 +872,10 @@ trace, and result regardless of which client initiates it.
 
 ## Milestone 4 — Reliquary and Covenant
 
+The [hosted preview](../specs/system/package-management.md#hosted-linux-preview)
+checks local component updates and operator rollback on Linux. The following
+milestone covers the native OS.
+
 - Specify and test the native Reliquary executable/package format.
 - Build a constrained parser and loader vessel with fuzzed boundaries.
 - Add signatures, provenance, SBOMs, governed context, and resource intent.

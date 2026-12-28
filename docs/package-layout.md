@@ -19,8 +19,8 @@ identifies one member. Search or sort by a common prefix to list a family.
 | Libraries | `exec-anomalous-crates-` | [ABI](https://github.com/exec-software/exec-anomalous-crates-abi) at `crates/abi` |
 | Tools | `exec-anomalous-tools-` | [Android NDK](https://github.com/exec-software/exec-anomalous-tools-android-ndk) at `tools/android-ndk` |
 | Assets | `exec-anomalous-assets-` | [Desktop frames](https://github.com/exec-software/exec-anomalous-assets-frames) at `assets/frames` |
-| Rite | `exec-anomalous-rite-` | Every independently packaged rite uses this prefix |
-| Vessels | `exec-anomalous-vessels-` | [Atoma](https://github.com/exec-software/exec-anomalous-vessels-atoma) at `vessels/atoma` |
+| Rite | `exec-anomalous-rite-` | [Covenant plan](source-units.md#covenant) at `rite/covenant-plan` |
+| Vessels | `exec-anomalous-vessels-` | [Atoma](https://github.com/exec-software/exec-anomalous-vessels-atoma) at `vessels/atoma` and [Covenant](source-units.md#covenant) at `vessels/covenant` |
 | Reliquary | `exec-anomalous-reliquary-` | Antimatter and Fission applications |
 | Grimoire | `exec-anomalous-grimoire-` | Effigy and Matrix codices |
 

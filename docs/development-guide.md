@@ -572,7 +572,8 @@ first command with `./setup.sh --scanner` to install it locally.
 ./djinn run -- list   # see all named targets
 ~~~
 
-Run `./setup.sh --components` to add the Vesper drivers, Atoma and Cleanup.
+Run `./setup.sh --components` to add the Vesper drivers, Atoma, Cleanup
+and the [Covenant units](source-units.md#covenant).
 For `./djinn check`, provision the
 [pinned Linux inputs](../readme.md#pinned-linux-regression-inputs) and the
 [standalone Oculus SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies). The suite checks

@@ -269,6 +269,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0261 — Name the Android linker's random state](0261-name-the-android-linker-random-state.md) — Bind the complete label to the live allocation, verify the new stack guard and hold the scheduler query.
 - [0262 — Return the Android linker's scheduling policy](0262-return-the-android-linker-scheduling-policy.md) — Return the ordinary policy for the pinned thread, recheck its named allocation and hold the 48 KiB stack request.
 - [0263 — Map the Android linker's additional stacks](0263-map-the-android-linker-additional-stacks.md) — Supply twelve zeroed pages alongside both existing allocations and hold the request to protect the first four.
+- [0264 — Preview Covenant generations](0264-preview-covenant-generations.md) — Accepted for the hosted Linux preview. Verify component sets before switching and roll back through a retained selection.
 - [0265 — Assemble the public workspace during setup](0265-assemble-the-public-workspace-during-setup.md) — Pin each vessel, library, tool suite and frame package and preserve the original source history.
 - [0266 — Resize Uniscreen splits](0266-resize-uniscreen-splits.md) — Keep one adjustable divider per staged desk and preserve the free cards across Home.
 - [0268 — Fit guest card motion in the workspace](0268-fit-guest-card-motion-in-the-workspace.md) — Settle layouts through the row compositor and optimize the pinned assembler’s IR within the existing executable allocation.

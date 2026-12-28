@@ -39,6 +39,8 @@ UNITS = {
     "vesper/radeon": unit("b1f00d373690ccb72d4123a0931d0f209252ea4f", "v1-rc.3", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
+    "rite/covenant-plan": unit("5564a8fc3f5db22d84c20db6a4c220ff3efa2808", "v1-rc.1", False),
+    "vessels/covenant": unit("c669d949282bdb47c8129a47f6aec56549fb56d9", "v1-rc.1", False),
     "crates/abi": unit("6fa57b72cc6cfe1cf16ed5875a8143273d977722", "v1-rc.1", True),
     "crates/desktop-compositor": unit("aa0b589c14cfe55c3d7df96c8e2a81ac2b24ad8b", "v1-rc.1", True),
     "crates/desktop-recovery": unit("b9b2e0ae735dafe000580d3027775bc439781d36", "v1-rc.1", True),
