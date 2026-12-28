@@ -461,8 +461,37 @@ matched all five pins. The independent NIL checkout at `0e84b4e` passed
 online and offline setup for 21 units, and its 16 freestanding runtime
 checks passed against the installed guest SDK.
 
-A live carry-set failure and a caller that branches on the result are
-still open. The
+At this checkpoint the caller had yet to branch on a live failure. The
 [guest design](../../docs/adr/0266-run-a-static-darwin-program-through-a-ny-veil.md)
 keeps this program fixed and the [run guide](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/5601f48409804957a52a29b979b703dd69673153/README.md)
 documents the build and replay commands.
+
+
+## The caller checks both BSD replies (2026-12-28)
+
+[ADR 0267](../../docs/adr/0267-check-darwin-bsd-replies-in-the-caller.md)
+extends the fixture to 450 bytes. Its SHA-256 is
+`1d6a6fd760abffba965d60bb3513dd431d641df6bde7d9c682955f0d6de0c649`.
+The GNU assembler reference matched the 80 bytes of code and ten bytes
+of data. LLVM agreed on both segment descriptions. The host checked 15
+Ny policy cases and ten imports. The kernel with the Darwin feature
+passed 815 tests and the Darwin xtask modules passed 14.
+
+The caller cleared carry and wrote to descriptor -1. The Ny answer was
+`(9, 0, 1)` in RAX, RDX and CF. No bytes were accepted. The caller kept
+RSI at `0x1000001b8`, set carry and retried on descriptor 1. That reply
+was `(10, 0, 0)`. Each boot reported one line, status zero and restored
+resources. The 96 and 320 MiB runs reported 24,166 and 81,510 free frames
+respectively on both TCG (Nehalem) and KVM (host CPU).
+
+For an independent check after IRETQ, GDB stopped a fresh TCG guest at
+each return address in ring three. Both unmodified runs succeeded.
+Flipping carry, adding 2^32 to RAX or setting bit 32 in RDX on either
+return produced six vector 6 faults at `0x1000001b6`. Each run stopped
+without a success record. The disk and code were identical in all runs.
+
+The parent pins both [tools](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/914ac3f004f5f0a9d5883bdd1266664a1575cb2b/README.md)
+and [veil](https://github.com/exec-software/exec-anomalous-vessels-darwin-veil/blob/321999e9ec04a32c478c12a4feb7c7ff2a7a5ba8/readme.md)
+at `v1-rc.3`. All five guest SDK hashes matched. A separate NIL checkout
+at `ef38b5d` verified its 21 units online and offline and packaged all 21
+source archives. The guest SDK stays at its existing generation.

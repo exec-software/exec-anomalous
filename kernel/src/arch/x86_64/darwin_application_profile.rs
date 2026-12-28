@@ -4,7 +4,7 @@
 use super::application_cpu::{
     cpu_session, x86_64_application_enter, x86_64_application_resume_kernel,
 };
-use super::darwin_application_fixture as fixture;
+use super::darwin_application_fixture::{self as fixture, write_site};
 use super::darwin_mapping::darwin_stack_top;
 use super::owned_execution::{owned_execution, tls_bases_are_zero, user_code_base, user_data_base};
 use super::scheduler_test::{scheduler_frame, user_return_fields_are_valid_within_stack};
@@ -40,6 +40,14 @@ unsafe extern "C" {
     static kernel_rodata_end: u8;
 }
 
+/// Keep each read-back frame with precisely the output committed by that
+/// handoff. A refusal cannot acquire the subsequent retry's bytes.
+#[derive(Clone, Copy)]
+struct write_completion {
+    frame: scheduler_frame,
+    stdout: Option<[u8; 10]>,
+}
+
 struct runtime {
     circles: circle_table,
     tasks: task_table,
@@ -53,9 +61,9 @@ struct runtime {
     sites: [u64; 3],
     delivered: bool,
     calls: usize,
-    traps: [scheduler_frame; 2],
-    stdout: [u8; 10],
-    reply: Option<scheduler_frame>,
+    traps: [scheduler_frame; 3],
+    staged: Option<[u8; 10]>,
+    replies: [Option<write_completion>; 2],
     status: Option<u64>,
     last_tick: u64,
     kernel_cr3: u64,
@@ -272,6 +280,7 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
     let (state, value) = capture(frame);
     if state.selected != caller
         || state.pending.is_some()
+        || state.staged.is_some()
         || state.delivered
         || !linux_syscall::entry_frame_matches_hardware(value)
     {
@@ -294,9 +303,17 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         fail("trap_opcode");
     }
     let expected_context = match state.calls {
-        0 if fixture::matches_write(value) => {
-            // Capture from the current caller while its root is selected. This
-            // buffer stays private until the veil commits the entire write.
+        // Forward all seven register words to Ny. The first call has no
+        // output buffer in the controller and never reads the message.
+        0 if fixture::matches_write(value, write_site::invalid_descriptor) => {
+            scheduler_context::initial
+        }
+        1 if state.replies[0].is_some()
+            && fixture::matches_write(value, write_site::standard_output) =>
+        {
+            // Read only the retry, under the caller's root. Keep it private
+            // until the reply is committed and the returned frame verified.
+            let mut bytes = [0; 10];
             state
                 .execution
                 .copy_from_user(
@@ -305,15 +322,16 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
                     &state.scheduler,
                     client,
                     value.source_index,
-                    &mut state.stdout,
+                    &mut bytes,
                 )
                 .unwrap_or_else(|_| fail("message_copy"));
-            if &state.stdout != fixture::message {
+            if &bytes != fixture::message {
                 fail("message_content");
             }
-            scheduler_context::initial
+            state.staged = Some(bytes);
+            scheduler_context::saved
         }
-        1 if state.reply.is_some() && fixture::matches_exit(value) => scheduler_context::saved,
+        2 if state.replies[1].is_some() && fixture::matches_exit(value) => scheduler_context::saved,
         _ => fail("trap_shape"),
     };
     state.traps[state.calls] = value;
@@ -389,8 +407,19 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
     let secondary = value.source_index;
     let carry = value.data;
     let terminal = match (state.calls, value.accumulator) {
-        (1, 2) if result == request.data && secondary == 0 && carry == 0 => false,
-        (2, 3) if result == request.destination_index && result == 0 => true,
+        (1, 2)
+            if state.staged.is_none()
+                && write_site::invalid_descriptor.matches_reply(result, secondary, carry) =>
+        {
+            false
+        }
+        (2, 2)
+            if state.staged.is_some()
+                && write_site::standard_output.matches_reply(result, secondary, carry) =>
+        {
+            false
+        }
+        (3, 3) if result == request.destination_index && result == 0 => true,
         _ => fail("veil_result"),
     };
     let transition = state
@@ -431,7 +460,10 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
     if observed != expected {
         fail("reply_frame_effect");
     }
-    state.reply = Some(observed);
+    state.replies[state.calls - 1] = Some(write_completion {
+        frame: observed,
+        stdout: state.staged.take(),
+    });
     let selected = state.select(caller);
     resume(state, selected)
 }
@@ -504,9 +536,9 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
             ptr::addr_of_mut!((*pointer).sites).write(sites);
             ptr::addr_of_mut!((*pointer).delivered).write(false);
             ptr::addr_of_mut!((*pointer).calls).write(0);
-            ptr::addr_of_mut!((*pointer).traps).write([scheduler_frame::initial(0); 2]);
-            ptr::addr_of_mut!((*pointer).stdout).write([0; 10]);
-            ptr::addr_of_mut!((*pointer).reply).write(None);
+            ptr::addr_of_mut!((*pointer).traps).write([scheduler_frame::initial(0); 3]);
+            ptr::addr_of_mut!((*pointer).staged).write(None);
+            ptr::addr_of_mut!((*pointer).replies).write([None; 2]);
             ptr::addr_of_mut!((*pointer).status).write(None);
             ptr::addr_of_mut!((*pointer).last_tick).write(0);
             ptr::addr_of_mut!((*pointer).kernel_cr3).write(paging::read_cr3());
@@ -627,9 +659,10 @@ pub(super) fn run() -> ! {
     if paging::read_cr3() != state.kernel_cr3
         || !state.cpu.storage_is_cleared()
         || !state.cpu.linux_entry_is_restored()
-        || state.calls != 2
+        || state.calls != state.traps.len()
         || state.status != Some(0)
-        || state.reply.is_none()
+        || state.staged.is_some()
+        || state.replies.iter().any(Option::is_none)
         || state.waiting.is_some()
         || state.pending.is_some()
         || state.delivered
@@ -679,10 +712,27 @@ pub(super) fn run() -> ! {
 }
 
 fn report(state: &runtime) {
-    let [write, exit] = state.traps;
-    let reply = state.reply.unwrap_or_else(|| fail("missing_reply"));
+    let [first, write, exit] = state.traps;
+    let [Some(refused), Some(written)] = state.replies else {
+        fail("missing_reply");
+    };
+    let stdout = written.stdout.unwrap_or_else(|| fail("missing_stdout"));
+    let reply = written.frame;
     let status = state.status.unwrap_or_else(|| fail("missing_exit"));
     let mut port = serial_port::com1();
+    let _ = writeln!(
+        port,
+        r#"{{"schema":1,"event":"kernel.darwin_application_test.refused","level":"info","selector":"{:#x}","fd":{},"buffer":"{:#x}","count":{},"return_rip":"{:#x}","value":{},"secondary":{},"carry":{},"bytes_accepted":{}}}"#,
+        first.accumulator,
+        first.destination_index,
+        first.source_index,
+        first.data,
+        first.instruction_pointer,
+        refused.frame.accumulator,
+        refused.frame.data,
+        refused.frame.flags & 1,
+        refused.stdout.map_or(0, |bytes| bytes.len())
+    );
     let _ = writeln!(
         port,
         r#"{{"schema":1,"event":"kernel.darwin_application_test.held","level":"info","selector":"{:#x}","fd":{},"buffer":"{:#x}","count":{},"return_rip":"{:#x}","user":{},"bytes_verified":{},"blocked":1}}"#,
@@ -692,7 +742,7 @@ fn report(state: &runtime) {
         write.data,
         write.instruction_pointer,
         u8::from(write.code_segment & 3 == 3),
-        state.stdout.len()
+        stdout.len()
     );
     let _ = write!(
         port,
@@ -701,7 +751,7 @@ fn report(state: &runtime) {
         reply.data,
         reply.flags & 1
     );
-    for byte in state.stdout {
+    for byte in stdout {
         let _ = write!(port, "{byte:02x}");
     }
     let _ = writeln!(port, "\"}}");
@@ -712,7 +762,8 @@ fn report(state: &runtime) {
     );
     let _ = writeln!(
         port,
-        r#"{{"schema":1,"event":"kernel.darwin_application_test.passed","level":"info","traps":{},"replies":1,"exits":1,"resources_restored":1}}"#,
-        state.calls
+        r#"{{"schema":1,"event":"kernel.darwin_application_test.passed","level":"info","traps":{},"replies":{},"exits":1,"resources_restored":1}}"#,
+        state.calls,
+        state.replies.len()
     );
 }

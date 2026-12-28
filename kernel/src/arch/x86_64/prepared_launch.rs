@@ -1404,6 +1404,7 @@ mod tests {
     #[cfg(feature = "darwin_application_test")]
     #[test]
     fn darwin_launch_rejects_a_native_plan_and_a_shifted_stack_before_allocation() {
+        use super::super::darwin_application_fixture::{entry_rip, fixture_size};
         use super::super::darwin_mapping::{darwin_stack_top, plan};
         let mut foreign = owner();
         foreign.darwin_caller = true;
@@ -1427,8 +1428,15 @@ mod tests {
             9,
         )
         .unwrap();
-        let admission =
-            user_entry_plan::new(&user, 0, 403, 0x1_0000_0168, 1, darwin_stack_top - 16).unwrap();
+        let admission = user_entry_plan::new(
+            &user,
+            0,
+            fixture_size as u64,
+            entry_rip,
+            1,
+            darwin_stack_top - 16,
+        )
+        .unwrap();
         let stage = staged_mapping::new_resident(user, resident).unwrap();
         let caller = prepared_launch::new_darwin(stage, admission);
         assert_eq!(

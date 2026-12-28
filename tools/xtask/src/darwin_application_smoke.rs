@@ -1,4 +1,4 @@
-//! Package the self-built Mach-O alongside the Ny veil and verify both raw BSD
+//! Package the self-built Mach-O alongside the Ny veil and verify its raw BSD
 //! calls. Live and retained evidence use the same xtask boot and ELF checks.
 use super::*;
 
@@ -21,7 +21,7 @@ pub(super) fn package_image(build: &Path) -> Result<PathBuf, String> {
         .map_err(|e| format!("self-built Mach-O fixture rejected: {e:?}"))?;
     // Match the fixed-width extern static in the kernel. The path accepted by
     // the inert inspector never feeds this build.
-    if image.len() != 403 {
+    if image.len() != 450 {
         return Err("the Darwin payload no longer fits the kernel fixture".into());
     }
     fs::write(directory.join("fixture.macho"), image)
@@ -226,7 +226,9 @@ pub(super) fn smoke() -> Result<(), String> {
         .lock()
         .write_all(&small.stdout)
         .map_err(|e| format!("display verified Darwin stdout: {e}"))?;
-    println!("Darwin x86-64 wrote 10 bytes and exited with status 0 at 96M and 320M");
+    println!(
+        "Darwin x86-64 checked EBADF, wrote 10 bytes and exited with status 0 at 96M and 320M"
+    );
     Ok(())
 }
 
@@ -271,21 +273,26 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
     if transcript.len() > transcript_limit {
         return Err("Darwin transcript exceeds 16 KiB".into());
     }
-    let mut records = Vec::with_capacity(13);
+    const record_count: usize = 14;
+    let mut records = Vec::with_capacity(record_count);
     for line in transcript.lines() {
-        if line.is_empty() || line.trim() != line || line.len() > 4096 || records.len() == 13 {
+        if line.is_empty()
+            || line.trim() != line
+            || line.len() > 4096
+            || records.len() == record_count
+        {
             return Err("empty, padded, extra or oversized Darwin record".into());
         }
         records.push(json_parser::new(line).parse_record()?);
     }
-    if records.len() != 13 {
+    if records.len() != record_count {
         return Err("incomplete Darwin lifecycle".into());
     }
     native_manifest_smoke::verify_boot(&records[..8])?;
 
     // These are fixed expectations from the reviewed image, independent of
-    // what the kernel decodes. The first SYSCALL ends at +0x180. The message
-    // follows the nine-byte exit sequence, at the second return address.
+    // what the kernel decodes. Each resume address immediately follows a
+    // SYSCALL. The message follows the failure path at the end of the code.
     let ready = &records[8];
     let event = "kernel.darwin_application_test.ready";
     require_control_header(
@@ -295,10 +302,41 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
     )?;
     require_string(ready, event, "entry", "0x100000168")?;
     require_string(ready, event, "stack", "0x7ffefff00000")?;
-    require_number(ready, event, "image_bytes", 403)?;
+    require_number(ready, event, "image_bytes", 450)?;
     require_number(ready, event, "reserved_bytes", 1 << 32)?;
 
-    let held = &records[9];
+    let refused = &records[9];
+    let event = "kernel.darwin_application_test.refused";
+    require_control_header(
+        refused,
+        event,
+        &[
+            "selector",
+            "fd",
+            "buffer",
+            "count",
+            "return_rip",
+            "value",
+            "secondary",
+            "carry",
+            "bytes_accepted",
+        ],
+    )?;
+    require_string(refused, event, "selector", "0x2000004")?;
+    require_string(refused, event, "buffer", "0x1000001b8")?;
+    require_string(refused, event, "return_rip", "0x100000181")?;
+    for (name, value) in [
+        ("fd", u64::from(u32::MAX)),
+        ("count", 10),
+        ("value", 9),
+        ("secondary", 0),
+        ("carry", 1),
+        ("bytes_accepted", 0),
+    ] {
+        require_number(refused, event, name, value)?;
+    }
+
+    let held = &records[10];
     let event = "kernel.darwin_application_test.held";
     require_control_header(
         held,
@@ -315,8 +353,8 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
         ],
     )?;
     require_string(held, event, "selector", "0x2000004")?;
-    require_string(held, event, "buffer", "0x100000189")?;
-    require_string(held, event, "return_rip", "0x100000180")?;
+    require_string(held, event, "buffer", "0x1000001b8")?;
+    require_string(held, event, "return_rip", "0x1000001a0")?;
     for (name, value) in [
         ("fd", 1),
         ("count", 10),
@@ -327,7 +365,7 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
         require_number(held, event, name, value)?;
     }
 
-    let write = &records[10];
+    let write = &records[11];
     let event = "kernel.darwin_application_test.write";
     require_control_header(write, event, &["value", "secondary", "carry", "stdout_hex"])?;
     require_number(write, event, "value", 10)?;
@@ -350,14 +388,14 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
         return Err("Darwin stdout differs from the fixture message".into());
     }
 
-    let exit = &records[11];
+    let exit = &records[12];
     let event = "kernel.darwin_application_test.exit";
     require_control_header(exit, event, &["selector", "status", "return_rip"])?;
     require_string(exit, event, "selector", "0x2000001")?;
     require_number(exit, event, "status", 0)?;
-    require_string(exit, event, "return_rip", "0x100000189")?;
+    require_string(exit, event, "return_rip", "0x1000001b6")?;
 
-    let passed = &records[12];
+    let passed = &records[13];
     let event = "kernel.darwin_application_test.passed";
     require_control_header(
         passed,
@@ -365,8 +403,8 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
         &["traps", "replies", "exits", "resources_restored"],
     )?;
     for (name, value) in [
-        ("traps", 2),
-        ("replies", 1),
+        ("traps", 3),
+        ("replies", 2),
         ("exits", 1),
         ("resources_restored", 1),
     ] {
@@ -387,18 +425,19 @@ mod tests {
             .lines()
             .take(8)
             .chain([
-                r#"{"schema":1,"event":"kernel.darwin_application_test.ready","level":"info","entry":"0x100000168","stack":"0x7ffefff00000","image_bytes":403,"reserved_bytes":4294967296}"#,
-                r#"{"schema":1,"event":"kernel.darwin_application_test.held","level":"info","selector":"0x2000004","fd":1,"buffer":"0x100000189","count":10,"return_rip":"0x100000180","user":1,"bytes_verified":10,"blocked":1}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.ready","level":"info","entry":"0x100000168","stack":"0x7ffefff00000","image_bytes":450,"reserved_bytes":4294967296}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.refused","level":"info","selector":"0x2000004","fd":4294967295,"buffer":"0x1000001b8","count":10,"return_rip":"0x100000181","value":9,"secondary":0,"carry":1,"bytes_accepted":0}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.held","level":"info","selector":"0x2000004","fd":1,"buffer":"0x1000001b8","count":10,"return_rip":"0x1000001a0","user":1,"bytes_verified":10,"blocked":1}"#,
                 r#"{"schema":1,"event":"kernel.darwin_application_test.write","level":"info","value":10,"secondary":0,"carry":0,"stdout_hex":"616e6f6d616c6f75730a"}"#,
-                r#"{"schema":1,"event":"kernel.darwin_application_test.exit","level":"info","selector":"0x2000001","status":0,"return_rip":"0x100000189"}"#,
-                r#"{"schema":1,"event":"kernel.darwin_application_test.passed","level":"info","traps":2,"replies":1,"exits":1,"resources_restored":1}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.exit","level":"info","selector":"0x2000001","status":0,"return_rip":"0x1000001b6"}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.passed","level":"info","traps":3,"replies":2,"exits":1,"resources_restored":1}"#,
             ])
             .collect::<Vec<_>>()
             .join("\n")
     }
 
     #[test]
-    fn darwin_requires_exactly_one_write_and_exit_after_the_complete_boot() {
+    fn darwin_requires_a_refusal_then_one_write_and_exit_after_the_complete_boot() {
         let transcript = valid();
         let evidence = verify_records(&transcript).unwrap();
         assert_eq!(evidence.free_frames, 20_000);
@@ -431,11 +470,22 @@ mod tests {
         for (before, after) in [
             ("0x100000168", "0x400168"),
             ("0x7ffefff00000", "0x7fff0000"),
-            (r#""image_bytes":403"#, r#""image_bytes":402"#),
+            (r#""image_bytes":450"#, r#""image_bytes":449"#),
             ("4294967296", "4294967295"),
             ("0x2000004", "0x4"),
-            ("0x100000189", "0x100000188"),
-            ("0x100000180", "0x10000017e"),
+            ("0x1000001b8", "0x1000001b9"),
+            ("0x100000181", "0x1000001a0"),
+            ("0x1000001b6", "0x1000001b8"),
+            (r#""fd":4294967295"#, r#""fd":1"#),
+            (r#""value":9"#, r#""value":10"#),
+            (r#""value":9"#, r#""value":-9"#),
+            (r#""carry":1"#, r#""carry":0"#),
+            (r#""bytes_accepted":0"#, r#""bytes_accepted":10"#),
+            (
+                r#""bytes_accepted":0"#,
+                r#""bytes_accepted":0,"stdout_hex":"""#,
+            ),
+            ("0x1000001a0", "0x10000017e"),
             (r#""fd":1"#, r#""fd":2"#),
             (r#""fd":1"#, r#""fd":1,"fd":1"#),
             (r#""count":10"#, r#""count":9"#),
@@ -451,15 +501,20 @@ mod tests {
             ("616e6f6d616c6f75730a", "616e6f6d616c6f7573zz"),
             ("0x2000001", "0x2000004"),
             (r#""status":0"#, r#""status":1"#),
-            (r#""traps":2"#, r#""traps":1"#),
-            (r#""replies":1"#, r#""replies":2"#),
+            (r#""traps":3"#, r#""traps":2"#),
+            (r#""replies":2"#, r#""replies":1"#),
             (r#""exits":1"#, r#""exits":0"#),
             (r#""resources_restored":1"#, r#""resources_restored":0"#),
             (r#""exits":1"#, r#""exits":1,"private":1"#),
         ] {
-            let changed = transcript.replace(before, after);
-            assert_ne!(changed, transcript);
-            assert!(verify_records(&changed).is_err(), "{after}");
+            // Fields shared by the refused and successful writes must each
+            // be validated independently.
+            assert!(transcript.contains(before));
+            for (index, _) in transcript.match_indices(before) {
+                let mut changed = transcript.clone();
+                changed.replace_range(index..index + before.len(), after);
+                assert!(verify_records(&changed).is_err(), "{after} at {index}");
+            }
         }
     }
 

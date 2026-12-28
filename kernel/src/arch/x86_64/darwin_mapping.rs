@@ -57,6 +57,9 @@ pub(super) fn plan() -> Result<mapping_plan, plan_error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arch::x86_64::darwin_application_fixture::{
+        entry_rip, fixture_size, message, message_address,
+    };
     use crate::arch::x86_64::user_copy::{copy_direction, copy_plan, user_copy_error};
     use crate::arch::x86_64::user_entry_plan::{user_entry_error, user_entry_plan};
 
@@ -87,11 +90,21 @@ mod tests {
                 ])
         );
 
-        let message = pagezero_limit + 0x189;
-        let read = copy_plan::new(&plan, copy_direction::from_user, message, 10).unwrap();
-        assert_eq!(read.spans()[0].region_offset, 0x189);
+        let read = copy_plan::new(
+            &plan,
+            copy_direction::from_user,
+            message_address,
+            message.len(),
+        )
+        .unwrap();
+        assert_eq!(read.spans()[0].region_offset, 0x1b8);
         assert_eq!(
-            copy_plan::new(&plan, copy_direction::to_user, message, 10),
+            copy_plan::new(
+                &plan,
+                copy_direction::to_user,
+                message_address,
+                message.len()
+            ),
             Err(user_copy_error::permission_denied)
         );
         for address in [
@@ -112,12 +125,13 @@ mod tests {
     #[test]
     fn entry_and_returns_must_stay_within_the_file_backed_prefix() {
         let plan = plan().unwrap();
-        let entry = pagezero_limit + 0x168;
-        let admission = user_entry_plan::new(&plan, 0, 403, entry, 1, darwin_stack_top).unwrap();
-        assert!(admission.accepts_return(entry, darwin_stack_top));
-        assert!(!admission.accepts_return(pagezero_limit + 403, darwin_stack_top));
+        let bytes = fixture_size as u64;
+        let admission =
+            user_entry_plan::new(&plan, 0, bytes, entry_rip, 1, darwin_stack_top).unwrap();
+        assert!(admission.accepts_return(entry_rip, darwin_stack_top));
+        assert!(!admission.accepts_return(pagezero_limit + bytes, darwin_stack_top));
         assert_eq!(
-            user_entry_plan::new(&plan, 0, 403, pagezero_limit + 403, 1, darwin_stack_top),
+            user_entry_plan::new(&plan, 0, bytes, pagezero_limit + bytes, 1, darwin_stack_top),
             Err(user_entry_error::entry_outside_payload)
         );
     }

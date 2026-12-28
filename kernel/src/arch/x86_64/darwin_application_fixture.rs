@@ -150,20 +150,14 @@ pub(super) fn entry_for(
     Ok(rip)
 }
 
-/// Whether a trap selector is one this personality will hold. Holding is not
-/// serving: the first trap is recorded while the caller is blocked. This
-/// admits the shape of a call without implying an answer exists for it.
-///
-/// A BSD write to standard output is the one a freestanding image makes first,
-/// and the fixture image makes exactly that.
+/// Both write sites can be held while the caller is blocked. Only the Ny
+/// veil serves or refuses the invocation. Match the exact call site separately.
 pub(super) fn held_trap(selector: u64, arguments: [u64; 6]) -> Option<trap> {
     let call = darwin_trap::classify(selector)?;
     if call.class != trap_class::unix || call.number != unix_number::write {
         return None;
     }
-    // Standard output, a nonzero buffer, a bounded count, and nothing in the
-    // registers Darwin does not use for this call.
-    (arguments[0] == 1
+    (matches!(arguments[0], invalid_fd | 1)
         && arguments[1] != 0
         && arguments[2] > 0
         && arguments[2] <= page_bytes
@@ -174,11 +168,35 @@ pub(super) fn held_trap(selector: u64, arguments: [u64; 6]) -> Option<trap> {
 use super::darwin_mapping::{darwin_stack_bytes, darwin_stack_top};
 use super::scheduler_test::scheduler_frame;
 
-pub(super) const fixture_size: usize = 403;
 pub(super) const entry_rip: u64 = pagezero_limit + 0x168;
-pub(super) const write_return: u64 = entry_rip + 24;
-pub(super) const exit_return: u64 = entry_rip + 33;
+const refused_return: u64 = entry_rip + 25;
+const write_return: u64 = entry_rip + 56;
+const exit_return: u64 = entry_rip + 78;
+const invalid_fd: u64 = u32::MAX as u64; // MOV -1 into EDI zero-extends into RDI.
 pub(super) const message: &[u8; 10] = b"anomalous\n";
+pub(super) const message_address: u64 = entry_rip + instructions.len() as u64;
+pub(super) const fixture_size: usize = (message_address - pagezero_limit) as usize + message.len();
+
+// Independent of the host generator. All six failed checks and a returning
+// exit land at UD2. The first instruction after each write observes carry.
+#[rustfmt::skip]
+const instructions: [u8; 80] = [
+    // write(-1, message, 10) with CF clear
+    0xb8, 4, 0, 0, 2, 0xbf, 0xff, 0xff, 0xff, 0xff,
+    0x48, 0x8d, 0x35, 63, 0, 0, 0, 0xba, 10, 0, 0, 0, 0xf8, 0x0f, 5,
+    // JNC, CMP RAX,9, JNE, TEST RDX,RDX, JNE
+    0x73, 51, 0x48, 0x83, 0xf8, 9, 0x75, 45, 0x48, 0x85, 0xd2, 0x75, 40,
+    // write(1, message, 10) with CF set, retaining RSI
+    0xb8, 4, 0, 0, 2, 0xbf, 1, 0, 0, 0, 0xba, 10, 0, 0, 0, 0xf9, 0x0f, 5,
+    // JC, CMP RAX,10, JNE, TEST RDX,RDX, JNE
+    0x72, 20, 0x48, 0x83, 0xf8, 10, 0x75, 14, 0x48, 0x85, 0xd2, 0x75, 9,
+    // exit(0), UD2
+    0xb8, 1, 0, 0, 2, 0x31, 0xff, 0x0f, 5, 0x0f, 0x0b,
+];
+
+fn matches_payload(code: &[u8]) -> bool {
+    code.strip_prefix(&instructions) == Some(message.as_slice())
+}
 
 /// Only the project-generated static fixture may enter this controller.
 /// The general image inspector also accepts layouts needing dyld or a slide.
@@ -213,16 +231,7 @@ pub(super) fn admit_fixture(bytes: &[u8]) -> Result<u64, &'static str> {
     {
         return Err("macho_profile");
     }
-    // Pin the instruction stream independently of the host generator.
-    // MOV write, MOV fd, LEA message, MOV len, SYSCALL, MOV exit, XOR edi, SYSCALL.
-    let code = &bytes[(entry_rip - pagezero_limit) as usize..];
-    if code[..33]
-        != [
-            0xb8, 4, 0, 0, 2, 0xbf, 1, 0, 0, 0, 0x48, 0x8d, 0x35, 16, 0, 0, 0, 0xba, 10, 0, 0, 0,
-            0x0f, 5, 0xb8, 1, 0, 0, 2, 0x31, 0xff, 0x0f, 5,
-        ]
-        || &code[33..] != message
-    {
+    if !matches_payload(&bytes[(entry_rip - pagezero_limit) as usize..]) {
         return Err("macho_payload");
     }
     entry_for(
@@ -268,7 +277,29 @@ pub(super) fn returned_frame(
     Some(before)
 }
 
-pub(super) fn matches_write(frame: scheduler_frame) -> bool {
+/// The controller knows which site is next and checks the Ny reply against
+/// the caller's expectations before allowing execution to resume.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum write_site {
+    invalid_descriptor,
+    standard_output,
+}
+
+impl write_site {
+    pub(super) fn matches_reply(self, value: u64, secondary: u64, carry: u64) -> bool {
+        let expected = match self {
+            Self::invalid_descriptor => (9, 0, 1),
+            Self::standard_output => (message.len() as u64, 0, 0),
+        };
+        (value, secondary, carry) == expected
+    }
+}
+
+pub(super) fn matches_write(frame: scheduler_frame, site: write_site) -> bool {
+    let (fd, resume, carry) = match site {
+        write_site::invalid_descriptor => (invalid_fd, refused_return, 0),
+        write_site::standard_output => (1, write_return, 1),
+    };
     held_trap(
         frame.accumulator,
         [
@@ -281,9 +312,11 @@ pub(super) fn matches_write(frame: scheduler_frame) -> bool {
         ],
     )
     .is_some()
-        && frame.instruction_pointer == write_return
+        && frame.destination_index == fd
+        && frame.instruction_pointer == resume
+        && frame.flags & 1 == carry
         && frame.stack_pointer == darwin_stack_top
-        && frame.source_index == exit_return
+        && frame.source_index == message_address
         && frame.data == message.len() as u64
 }
 
@@ -292,7 +325,7 @@ pub(super) fn matches_exit(frame: scheduler_frame) -> bool {
         && frame.destination_index == 0
         && frame.instruction_pointer == exit_return
         && frame.stack_pointer == darwin_stack_top
-        && frame.source_index == exit_return
+        && frame.source_index == message_address
         && frame.data == 0
         && [frame.register_10, frame.register_8, frame.register_9] == [0; 3]
 }
@@ -306,7 +339,7 @@ mod reply_tests {
         let mut frame = scheduler_frame::initial(entry_rip);
         frame.accumulator = 0xfedc_ba98_0200_0004;
         frame.destination_index = 1;
-        frame.source_index = exit_return;
+        frame.source_index = message_address;
         frame.data = 10;
         frame.register_10 = 4;
         frame.register_8 = 5;
@@ -315,7 +348,7 @@ mod reply_tests {
         for (word, expected) in
             bytes
                 .chunks_exact(8)
-                .zip([frame.accumulator, 1, exit_return, 10, 4, 5, u64::MAX])
+                .zip([frame.accumulator, 1, message_address, 10, 4, 5, u64::MAX])
         {
             assert_eq!(word, expected.to_le_bytes());
         }
@@ -323,10 +356,10 @@ mod reply_tests {
 
     #[test]
     fn bsd_return_preserves_every_other_word_and_flag_bit() {
-        let mut before = scheduler_frame::initial(write_return);
+        let mut before = scheduler_frame::initial(refused_return);
         before.flags = 0x25_0fd6;
         before.register_11 = before.flags;
-        before.counter = write_return;
+        before.counter = refused_return;
         before.accumulator = 0x2000004;
         before.data = 10;
         let failure = returned_frame(before, 9, 0, 1).unwrap();
@@ -353,30 +386,139 @@ mod reply_tests {
     }
 
     #[test]
-    fn held_sites_bind_the_full_pointer_stack_count_and_status() {
-        let mut frame = scheduler_frame::initial(write_return);
-        frame.accumulator = 0x2000004;
-        frame.destination_index = 1;
-        frame.stack_pointer = darwin_stack_top;
-        frame.source_index = exit_return;
-        frame.data = 10;
-        assert!(matches_write(frame));
-        assert!(!matches_write(scheduler_frame {
-            source_index: 0x189,
-            ..frame
-        }));
-        assert!(!matches_write(scheduler_frame {
-            instruction_pointer: exit_return,
-            ..frame
-        }));
-        assert!(!matches_write(scheduler_frame { data: 9, ..frame }));
+    fn every_guest_instruction_and_message_byte_is_pinned() {
+        let mut payload = [0; instructions.len() + message.len()];
+        payload[..instructions.len()].copy_from_slice(&instructions);
+        payload[instructions.len()..].copy_from_slice(message);
+        assert_eq!(fixture_size, 450);
+        assert!(matches_payload(&payload));
+        assert!(!matches_payload(&payload[..payload.len() - 1]));
+        for i in 0..payload.len() {
+            payload[i] ^= 1;
+            assert!(!matches_payload(&payload), "changed byte {i}");
+            payload[i] ^= 1;
+        }
+    }
+
+    #[test]
+    fn each_write_requires_its_own_exact_reply() {
+        for (site, value, carry) in [
+            (write_site::invalid_descriptor, 9, 1),
+            (write_site::standard_output, 10, 0),
+        ] {
+            assert!(site.matches_reply(value, 0, carry));
+            for bit in 0..64 {
+                let mask = 1u64 << bit;
+                assert!(!site.matches_reply(value ^ mask, 0, carry));
+                assert!(!site.matches_reply(value, mask, carry));
+                assert!(!site.matches_reply(value, 0, carry ^ mask));
+            }
+        }
+        assert!(!write_site::invalid_descriptor.matches_reply(10, 0, 0));
+        assert!(!write_site::standard_output.matches_reply(9, 0, 1));
+    }
+
+    #[test]
+    fn each_write_binds_the_descriptor_site_incoming_carry_and_full_arguments() {
+        for (site, fd, resume, carry) in [
+            (
+                write_site::invalid_descriptor,
+                0xffff_ffff,
+                0x1_0000_0181,
+                0,
+            ),
+            (write_site::standard_output, 1, 0x1_0000_01a0, 1),
+        ] {
+            let frame = scheduler_frame {
+                accumulator: 0x2000004,
+                destination_index: fd,
+                source_index: 0x1_0000_01b8,
+                data: 10,
+                stack_pointer: darwin_stack_top,
+                flags: 0x202 | carry,
+                ..scheduler_frame::initial(resume)
+            };
+            assert!(matches_write(frame, site));
+            for changed in [
+                scheduler_frame {
+                    flags: frame.flags ^ 1,
+                    ..frame
+                },
+                scheduler_frame {
+                    destination_index: if fd == 1 { invalid_fd } else { 1 },
+                    ..frame
+                },
+                scheduler_frame {
+                    destination_index: fd | (1 << 32),
+                    ..frame
+                },
+                scheduler_frame {
+                    instruction_pointer: if resume == write_return {
+                        refused_return
+                    } else {
+                        write_return
+                    },
+                    ..frame
+                },
+                scheduler_frame {
+                    instruction_pointer: resume & 0xffff_ffff,
+                    ..frame
+                },
+                scheduler_frame {
+                    stack_pointer: darwin_stack_top - 16,
+                    ..frame
+                },
+                scheduler_frame {
+                    source_index: 0x1b8,
+                    ..frame
+                },
+                scheduler_frame {
+                    source_index: exit_return,
+                    ..frame
+                },
+                scheduler_frame {
+                    accumulator: 0x1_0200_0004,
+                    ..frame
+                },
+                scheduler_frame { data: 9, ..frame },
+                scheduler_frame {
+                    data: 0x1_0000_000a,
+                    ..frame
+                },
+                scheduler_frame {
+                    register_10: 1,
+                    ..frame
+                },
+                scheduler_frame {
+                    register_8: 1,
+                    ..frame
+                },
+                scheduler_frame {
+                    register_9: 1,
+                    ..frame
+                },
+            ] {
+                assert!(
+                    !matches_write(changed, site),
+                    "{site:?} accepted {changed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn exit_requires_the_saved_pointer_zero_status_and_matching_stack() {
         let exit = scheduler_frame {
             accumulator: 0x2000001,
-            instruction_pointer: exit_return,
-            destination_index: 0,
-            data: 0,
-            ..frame
+            source_index: 0x1_0000_01b8,
+            stack_pointer: darwin_stack_top,
+            ..scheduler_frame::initial(0x1_0000_01b6)
         };
+        assert!(!matches_exit(scheduler_frame {
+            source_index: exit_return,
+            ..exit
+        }));
+        assert!(!matches_exit(scheduler_frame { data: 10, ..exit }));
         assert!(matches_exit(exit));
         assert!(!matches_exit(scheduler_frame {
             destination_index: 1,
@@ -564,15 +706,17 @@ mod tests {
     }
 
     #[test]
-    fn the_first_trap_held_is_a_bsd_write_to_standard_output() {
+    fn both_bsd_writes_can_be_held_for_the_veil() {
         let selector = darwin_trap::unix_selector(unix_number::write);
-        assert_eq!(
-            held_trap(selector, [1, pagezero_limit + 0x180, 10, 0, 0, 0]),
-            Some(trap {
-                class: trap_class::unix,
-                number: unix_number::write
-            })
-        );
+        for fd in [invalid_fd, 1] {
+            assert_eq!(
+                held_trap(selector, [fd, message_address, 10, 0, 0, 0]),
+                Some(trap {
+                    class: trap_class::unix,
+                    number: unix_number::write
+                })
+            );
+        }
         // A Mach trap is a different class and is not held by this profile.
         assert_eq!(
             held_trap(
@@ -592,7 +736,7 @@ mod tests {
     #[test]
     fn a_write_with_unexpected_registers_is_not_held() {
         let selector = darwin_trap::unix_selector(unix_number::write);
-        let good = [1, pagezero_limit + 0x180, 10, 0, 0, 0];
+        let good = [1, message_address, 10, 0, 0, 0];
         for (index, value) in [
             (0, 2),
             (1, 0),

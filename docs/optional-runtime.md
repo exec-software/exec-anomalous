@@ -46,7 +46,7 @@ manifest and the files it names.
 
 ## Pinned guest SDK
 
-The Ny rite vessel, Uniscreen and the [Darwin veil](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/5601f48409804957a52a29b979b703dd69673153/README.md)
+The Ny rite vessel, Uniscreen and the [Darwin veil](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/914ac3f004f5f0a9d5883bdd1266664a1575cb2b/README.md)
 all read `runtime/` at the Anomalous root, independently of the host
 override `NY_RUNTIME_DIR`. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
 expects manifest SHA-256

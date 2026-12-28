@@ -175,10 +175,11 @@ it. Searches and changes to the view preserve the file's identity and history.
   48 KiB for additional stacks and asks to protect the first 16 KiB.
   The guest holds that request. The dynamic program has yet to reach
   its entry point. Anomalous cannot launch APKs.
-- The [Darwin x86-64 test](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/5601f48409804957a52a29b979b703dd69673153/README.md) runs one self-built,
+- The [Darwin x86-64 test](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/914ac3f004f5f0a9d5883bdd1266664a1575cb2b/README.md) runs one self-built,
   static Mach-O program in a separate user task. A Ny service handles its
-  BSD write and exit calls. The program writes `anomalous` and a newline,
-  then exits with status zero. General macOS applications remain unsupported.
+  BSD calls. The program checks that an invalid descriptor returns
+  `EBADF`, retries on stdout, checks the ten-byte write and exits with
+  status zero. General macOS applications remain unsupported.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.
