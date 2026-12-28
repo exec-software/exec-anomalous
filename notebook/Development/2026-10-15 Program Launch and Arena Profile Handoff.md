@@ -20,7 +20,7 @@ written and type-checked but **uncommitted, pending Codex's review**.
 | `5a0c9b1` | `ANPG` wire form for `program_descriptor` |
 | `14e9083` | Strict-clippy fixes in the runtime crate (Codex was blocked) |
 | `b85410a` → `b08a16d` | ADR 0094 proposed, then revised after review |
-| `3dd03a2` | `vessels/anomalous-native-program-client` |
+| `3dd03a2` | `vessels/native-program-client` |
 
 ## Uncommitted: the arena profile patch
 

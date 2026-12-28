@@ -35,7 +35,7 @@ personality, and the later ELF path must state its own supported personality.
 
 ### Use canonical copied bytes without claimed authority
 
-Add [`application.rs`](../../crates/anomalous-abi/src/application.rs) to the
+Add [`application.rs`](../../crates/abi/src/application.rs) to the
 experimental ABI crate. Encode every integer explicitly in little-endian
 order; do not serialize Rust object layouts, references, or enums. Decoders
 require exact packet lengths and reject unknown versions, nonzero reserved or

@@ -25,7 +25,7 @@ of actual Antimatter editor behavior into independent userspace.
 ## Real editor behavior and the host reference
 
 The unsafe-free, allocation-free
-[`anomalous-editor-contract`](../../crates/anomalous-editor-contract/src/lib.rs)
+[`anomalous-editor-contract`](../../crates/editor-contract/src/lib.rs)
 ports selection replacement from Antimatter's production
 `renderer/src/environment/editorBridge.ts::insertAtCursor`. It follows the
 document, selection, history and appearance behavior covered by
@@ -66,7 +66,7 @@ full CodeMirror history are outside this model.
 ## Independent client, service and retained ownership
 
 The same inspected
-[native client image](../../vessels/anomalous-native-client/src/main.rs) runs
+[native client image](../../vessels/native-client/src/main.rs) runs
 as two separate tasks: editor producer and scripted surface/input service.
 Each has eight RX pages, two private data pages, a guarded two-page user stack
 and a retained privilege stack. Large buffers live in private BSS; boot
@@ -75,7 +75,7 @@ the build container: tooling inspects and extracts fixed RX bytes, while the
 kernel supplies zeroed data and internal launch bounds. There is no ELF loader
 or ELF execution ABI in this path.
 
-Canonical [wire packets](../../crates/anomalous-abi/src/application.rs) carry
+Canonical [wire packets](../../crates/abi/src/application.rs) carry
 3,168-byte surfaces and 64-byte semantic input. Two opposite-direction
 [channels](../../kernel/src/application_channel.rs) bind exact task generations
 and own copied packets through acknowledgement. They carry no caller-asserted

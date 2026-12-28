@@ -23,7 +23,7 @@ import program_flow_proof as flow
 require = baseline.require
 digest = baseline.digest
 write_json = baseline.write_json
-fixtures = Path(__file__).resolve().parents[1] / "crates/anomalous-program-executor/fixtures/scalar-flow"
+fixtures = Path(__file__).resolve().parents[1] / "crates/program-executor/fixtures/scalar-flow"
 compiler_fixture_hashes = {
     "bounds_once": "517a4e0cdfa225ff79e6782b93d28a9a1901831ddfc7f2c16827b1f98da1cce2",
     "break_continue": "1ff7284b4c4a62b27ec1f7c8a8448c2571e622f79a80dd8088fc8bc581caf03f",

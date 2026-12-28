@@ -85,7 +85,7 @@ source or preceding file mapping. Its next step needs a separately
 owned, zero-filled allocation with no execute permission. The stock
 run next registered a thread exit word with `set_tid_address`.
 
-[Operation 35](../../crates/anomalous-veil-protocol/src/anonymous_mapping.rs)
+[Operation 35](../../crates/veil-protocol/src/anonymous_mapping.rs)
 can already describe this size. The [Linux reply](../../kernel/src/arch/x86_64/linux_loader_entry_runtime/anonymous_reply.rs)
 expects the ordering and backing described in [ADR 0128](../../docs/adr/0128-return-the-pinned-linux-loader-unplaced-mapping.md).
 Also keep the [Android stack check](../../kernel/src/arch/x86_64/linux_loader_entry_runtime/android_stack.rs)

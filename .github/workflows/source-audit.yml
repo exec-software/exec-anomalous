@@ -29,6 +29,8 @@ jobs:
           sha256sum --check .execute/djinn.sha256
       - name: Test the audit boundary
         run: python3 tools/test_audit_secrets.py
+      - name: Include pinned public sources in the snapshot
+        run: python3 -I -B tools/source_units.py init --components
       - name: Install checksum-pinned scanner
         shell: bash
         run: |

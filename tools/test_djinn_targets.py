@@ -42,6 +42,9 @@ class target_tests(unittest.TestCase):
         self.assertFalse(catalog.keys() & anomalous_components.targets().keys())
         special = {
             "archon-check",
+            "crate-build",
+            "crate-test",
+            "frame-assets-check",
             "archon-smoke",
             "windows-x64-getkey",
             "windows-x64-getkey-image",
@@ -109,9 +112,37 @@ class target_tests(unittest.TestCase):
             self.assertEqual(self.invoke(name, argument), 0)
             self.assertEqual(self.commands(), [(*xtask, verb, argument)])
 
+    def test_library_recipes_use_the_root_lock_and_mounted_package(self):
+        library = self.root / "crates/desktop-theme"
+        library.mkdir(parents=True)
+        (library / "Cargo.toml").touch()
+        for action in ("build", "test"):
+            self.assertEqual(self.invoke(f"crate-{action}", "desktop-theme"), 0)
+            self.assertEqual(
+                self.commands()[-1],
+                ("cargo", action, "--locked", "--offline", "--package", "anomalous-desktop-theme"),
+            )
+        self.assertEqual(self.invoke("frame-assets-check"), 0)
+        self.assertEqual(
+            self.commands()[-1][-6:],
+            (
+                "--example",
+                "export_assets",
+                "--target",
+                "x86_64-unknown-linux-gnu",
+                "--",
+                "--check",
+            ),
+        )
+
     def test_invalid_requests_never_launch_tools(self):
         for name, args in (
             ("unknown", []),
+            ("crate-build", []),
+            ("crate-test", ["missing"]),
+            ("crate-test", ["../kernel"]),
+            ("crate-build", ["abi", "--release"]),
+            ("frame-assets-check", ["--out"]),
             ("test", ["other"]),
             ("clean", ["--all"]),
             ("archon-smoke", ["--help"]),

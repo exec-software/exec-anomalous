@@ -477,7 +477,7 @@ The repository produces a bootable 16 MiB disk image:
   adds original compiled vector window controls, Clay-inspired Dark and warm
   interpreted Light, validated frame-state components, rounded silhouettes,
   blended shadows, and canonical pressed state. The generated
-  [frame asset references](../assets/desktop/frames/README.md) share native control
+  [frame asset references](../assets/frames/README.md) share native control
   geometry but are not exact framebuffer goldens or a runtime asset package.
   Native smoke and all 20 validation targets passed, with evidence in the
   [Clay Frame Assets Log](../notebook/Development/2026-09-26%20Clay%20Frame%20Assets%20Log.md).
@@ -837,7 +837,7 @@ Original compiled vectors draw minimize, maximize, restore, and close controls.
 Floating frames have rounded corners and optional blended shadows; tiled and
 maximized frames stay square. Hover, pressed, inactive, and disabled control
 states derive from the same canonical snapshot as window actions. The
-[generated SVG reference package](../assets/desktop/frames/README.md) documents
+[generated SVG reference package](../assets/frames/README.md) documents
 the geometry and states, while native bitmap text and pixels remain the
 compositor's responsibility.
 
@@ -1036,14 +1036,14 @@ cargo run --locked --package xtask -- --help
 | [boot/threshold](../boot/threshold) | Anomalous-owned BIOS and long-mode bootstrap |
 | [kernel](../kernel) | Heap-free Rust kernel and bounded bootstrap memory core |
 | [specs/system/kernel.md](../specs/system/kernel.md) | Implemented fault, circle, memory, and interrupt/input proofs |
-| [crates/anomalous-abi](../crates/anomalous-abi) | Experimental control-plane wire layout |
-| [crates/anomalous-session](../crates/anomalous-session) | Host-only bounded private shell-session ingress and waiting proof |
-| [crates/anomalous-desktop-renderer](../crates/anomalous-desktop-renderer) | Fixed allocation-free semantic-capsule validator and software rasterizer |
-| [vessels/anomalous-supervised-renderer](../vessels/anomalous-supervised-renderer) | Separately linked fixed-address renderer proof image |
-| [crates/anomalous-desktop-theme](../crates/anomalous-desktop-theme) | Validated official themes and independent appearance components |
-| [crates/anomalous-desktop-workspace](../crates/anomalous-desktop-workspace) | Canonical public windows, Appearance choices/selection, and granted human/machine commands |
-| [crates/anomalous-desktop-compositor](../crates/anomalous-desktop-compositor) | Allocation-free RGB composition and shared window/Appearance control geometry |
-| [vessels/anomalous-workspace-service](../vessels/anomalous-workspace-service) | Persistent owner, keyboard/pointer settings policy, bounded rejection recovery, and composition |
+| [crates/abi](../crates/abi) | Experimental control-plane wire layout |
+| [crates/session](../crates/session) | Host-only bounded private shell-session ingress and waiting proof |
+| [crates/desktop-renderer](../crates/desktop-renderer) | Fixed allocation-free semantic-capsule validator and software rasterizer |
+| [vessels/supervised-renderer](../vessels/supervised-renderer) | Separately linked fixed-address renderer proof image |
+| [crates/desktop-theme](../crates/desktop-theme) | Validated official themes and independent appearance components |
+| [crates/desktop-workspace](../crates/desktop-workspace) | Canonical public windows, Appearance choices/selection, and granted human/machine commands |
+| [crates/desktop-compositor](../crates/desktop-compositor) | Allocation-free RGB composition and shared window/Appearance control geometry |
+| [vessels/workspace-service](../vessels/workspace-service) | Persistent owner, keyboard/pointer settings policy, bounded rejection recovery, and composition |
 | [Djinn](djinn.md) | Build, test and run commands for the system, Oculus and Eidolon |
 | [djinn.anomalous.nildata](../djinn.anomalous.nildata) | Project identity, languages, source areas and build settings |
 | [tools/xtask](../tools/xtask) | Rust image builder and VM test harness |

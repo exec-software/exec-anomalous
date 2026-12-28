@@ -81,7 +81,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     let output = build.join("ny-object");
     fs::create_dir_all(&output).map_err(|e| format!("create Ny artifact directory: {e}"))?;
     remove_optional_file(&output.join("qualification.txt"))?;
-    let source = root.join("vessels/anomalous-ny-probe");
+    let source = root.join("vessels/ny-probe");
     let inputs = ["probe.ny", "entry.S", "probe.ld"];
     let before = inputs
         .iter()

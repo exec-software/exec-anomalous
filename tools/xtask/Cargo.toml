@@ -12,16 +12,16 @@ anomalous-document-protocol.workspace = true
 anomalous-native-runtime.workspace = true
 anomalous-program-manifest.workspace = true
 anomalous-program-flow.workspace = true
-anomalous-program-executor = { path = "../../crates/anomalous-program-executor" }
+anomalous-program-executor = { path = "../../crates/program-executor" }
 anomalous-elf-adapter = { workspace = true, features = ["linux_image", "android_image"] }
 anomalous-macho-adapter = { workspace = true, features = ["darwin_trap"] }
 anomalous-abi.workspace = true
 anomalous-veil-protocol = { workspace = true, features = ["linux-loader-policy", "read-only-files", "source-read"] }
-anomalous-editor-contract = { path = "../../crates/anomalous-editor-contract" }
+anomalous-editor-contract = { path = "../../crates/editor-contract" }
 anomalous-window-surface.workspace = true
-anomalous-desktop-workspace = { path = "../../crates/anomalous-desktop-workspace", features = ["native_editor_remote"] }
-anomalous-desktop-compositor = { path = "../../crates/anomalous-desktop-compositor", features = ["native_editor_remote"] }
-anomalous-desktop-transport = { path = "../../crates/anomalous-desktop-transport", features = ["service_adapter"] }
+anomalous-desktop-workspace = { path = "../../crates/desktop-workspace", features = ["native_editor_remote"] }
+anomalous-desktop-compositor = { path = "../../crates/desktop-compositor", features = ["native_editor_remote"] }
+anomalous-desktop-transport = { path = "../../crates/desktop-transport", features = ["service_adapter"] }
 
 [dev-dependencies]
-anomalous-desktop-renderer = { path = "../../crates/anomalous-desktop-renderer", default-features = false, features = ["scene_conformance"] }
+anomalous-desktop-renderer = { path = "../../crates/desktop-renderer", default-features = false, features = ["scene_conformance"] }

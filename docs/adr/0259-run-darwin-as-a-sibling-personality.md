@@ -72,7 +72,7 @@ reason: it proves arrival before it claims service.
 A Darwin veil vessel is a later and separate question, and a real one. New code
 above the kernel starts in Ny under ADR 0045, and the Ny toolchain could not
 express this policy when this record was written. The gap was measured rather
-than assumed, and it was not the one `vessels/anomalous-ny-vessel/vessel.ny`
+than assumed, and it was not the one `vessels/ny-vessel/vessel.ny`
 names: the absent array ABI is a real limit but not the binding one. Two others
 were, each only visible at a later stage than the last.
 
@@ -94,7 +94,7 @@ which is why the copy-into-a-buffer shape is the right one and the pixel-buffer
 framing was the wrong diagnosis.
 
 That generation is now the one this repository builds against, and the veil is
-written in Ny accordingly: `vessels/anomalous-darwin-veil/darwin_veil.ny`
+written in Ny accordingly: `vessels/darwin-veil/darwin_veil.ny`
 carries the selector decode, the class table and the failure shape ADR 0242
 designed. It builds through the vessel pipeline to an object that imports its
 three host symbols, the runtime ABI, and no libc name.

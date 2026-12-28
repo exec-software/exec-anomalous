@@ -28,7 +28,7 @@ maximum_steps = 65536
 maximum_frames = 16
 original_parse_probe = baseline.parse_probe
 original_instruction_inventory = baseline.instruction_inventory
-fixtures = Path(__file__).resolve().parents[1] / "crates/anomalous-program-executor/fixtures/flow"
+fixtures = Path(__file__).resolve().parents[1] / "crates/program-executor/fixtures/flow"
 # Complete outputs of the pinned compiler; these are not candidate-derived.
 compiler_fixture_hashes = {
     "branches": "bf14aa9997013b1753e76f513ddfb4d1345d2b890085f6d3805777af65e23774",

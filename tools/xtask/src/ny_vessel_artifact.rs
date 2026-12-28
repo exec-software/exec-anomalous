@@ -140,7 +140,7 @@ pub(super) fn package_image(
 ) -> Result<artifact, String> {
     let output = build.join("ny-vessel");
     fs::create_dir_all(&output).map_err(|e| format!("create Ny vessel directory: {e}"))?;
-    let source = root.join("vessels/anomalous-ny-vessel");
+    let source = root.join("vessels/ny-vessel");
     let sdk = checked_sdk(root)?;
 
     let nil = output.join("vessel.nil");

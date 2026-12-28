@@ -30,14 +30,11 @@ jobs:
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
 
-      - name: Verify tools and scan the checkout
+      - name: Set up public components and scan the checkout
         run: |
-          ./setup.sh --tools
+          ./setup.sh --tools --components
           ./djinn scan
           ./djinn format --check
-
-      - name: Check out the reviewed Oculus and Eidolon revisions
-        run: ./setup.sh --components
 
       - name: Check source
         run: ./djinn check

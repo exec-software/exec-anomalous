@@ -15,9 +15,14 @@ import tempfile
 import tomllib
 from urllib.parse import quote, unquote, urlsplit
 
+# Djinn runs in isolated Python mode. Use the same repository map as setup.
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
+from source_units import UNITS, mountable, unit_url
+
 
 site = Path(".execute/djinn-void/doc/v1")
 repository = "https://github.com/exec-software/exec-anomalous"
+repositories = {name: unit_url(name).removesuffix(".git") for name in UNITS}
 navigation = {
     "Start here": {
         "index.html": "Overview",
@@ -55,7 +60,7 @@ def local(root: Path, name: str) -> Path:
 
 def sources(root: Path) -> dict[str, str]:
     files = {"readme.md": "index.html"}
-    for pattern in (
+    patterns = [
         "VISION.md",
         "CONTRIBUTING.md",
         "CONTRIBUTORS.md",
@@ -63,12 +68,11 @@ def sources(root: Path) -> dict[str, str]:
         "SECURITY.md",
         "docs/**/*.md",
         "specs/**/*.md",
-        "oculus/docs/**/*.md",
-        "eidolon/docs/**/*.md",
-        "oculus/*.md",
-        "eidolon/*.md",
-        "tools/*/README.md",
-    ):
+    ]
+    for unit in UNITS:
+        if mountable(unit):
+            patterns.extend((f"{unit}/*.md", f"{unit}/docs/**/*.md"))
+    for pattern in patterns:
         for path in sorted(root.glob(pattern)):
             name = path.relative_to(root).as_posix()
             out = Path(name.removeprefix("docs/"))
@@ -88,10 +92,9 @@ def sources(root: Path) -> dict[str, str]:
 
 def remote(name: str, directory: bool = False) -> str:
     base = repository
-    for prefix in ("grimoire/effigy", "grimoire/matrix", "eidolon", "oculus"):
-        component = Path(prefix).name
+    for prefix, url in repositories.items():
         if name == prefix or name.startswith(prefix + "/"):
-            base += "-grimoire-" + component
+            base = url
             name = name[len(prefix) :].lstrip("/")
             break
     if not name or name == ".":
@@ -110,7 +113,16 @@ class links:
         self.root = root
         self.pages = pages
         self.output = output
-        self.dirs = {posixpath.dirname(p): p for p in pages if p.lower().endswith("/readme.md")}
+        self.dirs = {
+            posixpath.dirname(p): p for p in pages if posixpath.basename(p).lower() == "readme.md"
+        }
+        self.repositories = {"": repository, **repositories}
+
+    def page(self, name: str) -> str:
+        # Units can keep an existing README.md or use the kit's readme.md.
+        if posixpath.basename(name).lower() == "readme.md":
+            return self.dirs.get(posixpath.dirname(name), name)
+        return self.dirs.get(name, name)
 
     def destination(self, value: str, image: bool) -> str | None:
         url = urlsplit(value)
@@ -118,16 +130,15 @@ class links:
             # Public Markdown can link across repositories. Prefer a local
             # page only when it exists in this checkout's generated manual.
             if not image and not url.query:
-                for unit in ("", "eidolon", "oculus"):
-                    base = remote(unit)
-                    path = value.split("#", 1)[0].rstrip("/")
+                path = value.split("#", 1)[0].rstrip("/")
+                for unit, base in self.repositories.items():
                     if path == base:
-                        path = "readme.md"
+                        name = "readme.md"
                     elif path.startswith(base + "/blob/main/"):
-                        path = unquote(path.removeprefix(base + "/blob/main/"))
+                        name = unquote(path.removeprefix(base + "/blob/main/"))
                     else:
                         continue
-                    target = posixpath.join(unit, path)
+                    target = self.page(posixpath.join(unit, name))
                     if target in self.pages:
                         fragment = "#" + quote(unquote(url.fragment)) if url.fragment else ""
                         return relative(self.pages[self.source], self.pages[target]) + fragment
@@ -142,7 +153,9 @@ class links:
         fragment = "#" + quote(unquote(url.fragment)) if url.fragment else ""
         suffix = Path(name).suffix.lower()
         if suffix in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"):
-            if name.split("/")[0] not in {"assets", "docs", "specs", "oculus", "eidolon", "tools"}:
+            if name.split("/")[0] not in {"assets", "docs", "specs", "tools"} and not any(
+                mountable(unit) and name.startswith(unit + "/") for unit in UNITS
+            ):
                 raise ValueError(f"image outside documentation sources: {name}")
             dest = "media/" + name
             if dest not in self.output:
@@ -152,9 +165,7 @@ class links:
             raise ValueError(f"unsupported image in {self.source}: {name}")
         if name == "docs":
             return relative(page, "contents.html")
-        if name in ("oculus/README.md", "eidolon/README.md") and name not in self.pages:
-            name = name.lower()
-        target = self.dirs.get(name, name)
+        target = self.page(name)
         if target in self.pages:
             return relative(page, self.pages[target]) + fragment
         directory = url.path.endswith("/") or (self.root / name).is_dir()
@@ -182,6 +193,10 @@ def rust_sources(root: Path) -> str:
     rows = []
     for member in sorted(members):
         manifest = local(root, member + "/Cargo.toml")
+        if member in UNITS and not manifest.is_file():
+            raise ValueError(
+                f"missing {member}/Cargo.toml. Run ./setup.sh before building the manual"
+            )
         package = tomllib.loads(manifest.read_text("utf-8"))
         meta = package["package"]
         entry = package.get("lib", {}).get("path", "src/lib.rs")
@@ -212,6 +227,10 @@ def section(path):
         "oculus": "Oculus",
         "eidolon": "Eidolon",
         "tools": "Tools",
+        "crates": "Libraries",
+        "vessels": "Vessels",
+        "vesper": "Drivers",
+        "assets": "Assets",
     }.get(path.split("/")[0], "Project")
 
 
@@ -276,6 +295,7 @@ def render(root: Path) -> dict[str, bytes]:
     import markdown
 
     decision_numbers(root)
+    packages = rust_sources(root)
     pages = sources(root)
     output = {"assets/site.css": css.encode(), "assets/search.js": search.encode()}
     md = markdown.Markdown(
@@ -296,7 +316,6 @@ def render(root: Path) -> dict[str, bytes]:
             (label for kind, _, label in resolver.headings if kind == "h1"), Path(source).stem
         )
         articles[path] = (title, body, resolver.headings, source)
-    packages = rust_sources(root)
     if packages:
         articles["api/index.html"] = ("Rust workspace", packages, [], "Cargo.toml")
     groups = defaultdict(list)

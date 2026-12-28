@@ -21,7 +21,7 @@ driver. Threshold reads the boot disk before long mode; it supplies no runtime
 application writes. The native document and relaunch clients still instantiate
 the RAM `document_store` in their service entry paths.
 
-`crates/anomalous-document-protocol/src/durable.rs` is the separately qualified
+`crates/document-protocol/src/durable.rs` is the separately qualified
 ADR 0060 model: five granted 512-byte sectors, explicit blank-only formatting,
 volume/object identity, two alternating body/commit pairs, CRC32C, mount epochs,
 flush-before-save-acknowledgement and uncertain-I/O quarantine. Only test memory
@@ -43,7 +43,7 @@ native atomic durable-save contract. Closing an editor is not a durable save.
 No sibling files were changed.
 
 The bounded native `editor_state::insert` in
-`crates/anomalous-editor-contract/src/lib.rs` rejects a second changed insertion
+`crates/editor-contract/src/lib.rs` rejects a second changed insertion
 while `previous` is occupied. Its scripted undo fixture is not a usable repeated
 editing loop. Interactive input, selection/delete behavior and bounded undo
 history remain a separate integration gate, alongside live disk persistence.

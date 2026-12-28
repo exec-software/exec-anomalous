@@ -3,6 +3,7 @@
 """Offline integration checks for the component checkout and pin inventory."""
 
 import io
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,6 +19,66 @@ root = Path(__file__).resolve().parents[1]
 class SourceUnitTests(unittest.TestCase):
     def test_reviewed_source_revisions_are_mounted(self):
         units.prepare(root, list(units.VERSIONS), False)
+
+    def test_setup_selection_excludes_private_units(self):
+        private = {"grimoire/effigy", "grimoire/matrix"}
+        optional = {"vessels/cleanup", "vessels/atoma", "vesper/radeon", "vesper/edid"}
+        public = set(units.UNITS) - private
+        for action in ("init", "verify"):
+            for flags, expected in (([], public - optional), (["--components"], public)):
+                with (
+                    self.subTest(action=action, flags=flags),
+                    patch("sys.argv", ["source_units.py", action, *flags]),
+                    patch("sys.stdout", io.StringIO()),
+                    patch.object(units, "prepare") as prepare,
+                ):
+                    self.assertEqual(units.main(), 0)
+                    prepare.assert_called_once()
+                    self.assertCountEqual(prepare.call_args.args[1], expected)
+                    self.assertEqual(prepare.call_args.args[2], action == "init")
+        for name in private:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "released"):
+                units.prepare(root, [name], True)
+
+    def test_bootstrap_checks_existing_work_before_initializing_missing_units(self):
+        # Use two real local repositories as offline remotes. No user checkout
+        # or branch is changed, even when the fixture simulates a new parent pin.
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, GIT_ALLOW_PROTOCOL="file"),
+        ):
+            tree = Path(tmp).resolve()
+            units.git(tree, "init", "--quiet", "--template=")
+            (tree / ".gitmodules").write_bytes((root / ".gitmodules").read_bytes())
+            records = "".join(
+                f"160000 {sha}\t{name}\n" for name, sha in units.PINNED_GITLINKS.items()
+            )
+            subprocess.run(
+                ["git", "-C", tree, "update-index", "--index-info"],
+                input=records.encode(),
+                check=True,
+            )
+            for name in ("eidolon", "oculus"):
+                units.git(tree, "config", f"submodule.{name}.url", str(root / name))
+
+            units.prepare(tree, ["oculus"], True)
+            version = tree / "oculus/version"
+            saved = version.read_bytes()
+            version.write_text("local edit")
+            with self.assertRaisesRegex(ValueError, "save changes"):
+                units.prepare(tree, ["eidolon", "oculus"], True)
+            self.assertEqual(version.read_text(), "local edit")
+            self.assertFalse((tree / "eidolon").exists())
+
+            version.write_bytes(saved)
+            units.prepare(tree, ["eidolon", "oculus"], True)
+            previous = units.git(tree / "oculus", "rev-parse", "HEAD")
+            changed = "1" * 40
+            units.git(tree, "update-index", "--cacheinfo", f"160000,{changed},oculus")
+            with patch.dict(units.PINNED_GITLINKS, oculus=changed):
+                with self.assertRaisesRegex(ValueError, "different revision.*fresh clone"):
+                    units.prepare(tree, ["oculus"], True)
+            self.assertEqual(units.git(tree / "oculus", "rev-parse", "HEAD"), previous)
 
     def test_every_pinned_unit_declares_how_it_is_released(self):
         # vessels/cleanup was pinned and documented as initialized while being
@@ -49,7 +110,7 @@ class SourceUnitTests(unittest.TestCase):
         self.assertIn("oculus is pinned behind its repository", report)
         self.assertIn(units.UNITS["oculus"].pin, report)
         self.assertIn("f" * 40, report)
-        self.assertIn("1 of 8 pins are behind", report)
+        self.assertIn(f"1 of {len(units.UNITS)} pins are behind", report)
         self.assertNotIn("eidolon is pinned behind", report)
 
     def test_current_pins_report_nothing_and_an_unreachable_remote_fails(self):
@@ -138,7 +199,8 @@ class SourceUnitTests(unittest.TestCase):
             (path / "oculus").symlink_to(root / "oculus", target_is_directory=True)
             (path / "eidolon").mkdir()
             (path / "eidolon/notes.txt").write_text("local work")
-            for name in units.VERSIONS:
+            (path / "vesper").symlink_to(path / "eidolon", target_is_directory=True)
+            for name in ("eidolon", "oculus", "vesper/edid"):
                 with self.assertRaises(ValueError):
                     units.prepare(path, [name], True)
             run.assert_not_called()

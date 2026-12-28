@@ -2091,7 +2091,7 @@ establishes foreign or Electron compatibility.
 | ELF editor replacement comparison | Proposed ADR 0059 implements adjacent native/ELF versions of all three retained-service replacement scenarios with an independent 222-record oracle. Bounded qualification passed all 52 checks and two development-image restorations. | Native personality, fixed inspected fixture and live RAM service only; no arbitrary ELF, service restart or filesystem durability. |
 
 The implementation anchors are
-[`anomalous-abi`](../../crates/anomalous-abi/src/lib.rs),
+[`anomalous-abi`](../../crates/abi/src/lib.rs),
 [`rite` admission](../../kernel/src/rite.rs),
 [`task_bounds`](../../kernel/src/task.rs),
 [`workspace_runtime`](../../kernel/src/arch/x86_64/workspace_runtime.rs), and
@@ -2106,9 +2106,9 @@ uses host allocations. Its workspace caller requires exact linked addresses,
 two fixed load segments, and no dynamic imports, relocations, or TLS. It is
 build validation, not a general runtime ELF loader; it should not become one
 by moving the same parser into ring 0.
-The separate [`anomalous-elf-adapter`](../../crates/anomalous-elf-adapter/src/lib.rs)
+The separate [`anomalous-elf-adapter`](../../crates/elf-adapter/src/lib.rs)
 is allocation-free and unsafe-free. The
-[`loader vessel`](../../vessels/anomalous-elf-loader/src/main.rs) invokes its ELF
+[`loader vessel`](../../vessels/elf-loader/src/main.rs) invokes its ELF
 parser in userspace; privileged admission decodes only the inert native plan.
 
 ## Kernel prerequisites still open

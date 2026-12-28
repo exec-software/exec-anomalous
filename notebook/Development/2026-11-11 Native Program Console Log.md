@@ -57,7 +57,7 @@ advance afterward, so all rejected requests leave both output and sequence
 unchanged. This is not a recoverable transaction for a partially failing sink.
 Exit closes the binding before task and mapping retirement.
 
-The [client](../../vessels/anomalous-native-program-client/src/main.rs) checks
+The [client](../../vessels/native-program-client/src/main.rs) checks
 actual status, byte count and sequence replies through its assembly stub. It
 places the first text buffer at arena offset 4,095 to exercise an unaligned
 copy across a real page boundary. Raw probes bypass the client wrapper to test
@@ -200,7 +200,7 @@ does not imply ratification of a stable application ABI.
 ## Preserved work and remaining gates
 
 The pre-existing untracked working file
-`vessels/anomalous-native-program-client/src/edition_interpreter.rs` is preserved
+`vessels/native-program-client/src/edition_interpreter.rs` is preserved
 but is not linked into this client. Its permissive parser and the
 absence of manifest enforcement or differential corpus qualification do not
 justify an interpreter-execution claim. Unrelated working notes, ELF host tests

@@ -5,7 +5,7 @@ Anomalous is pre-alpha operating-system research. It builds a modular boot loade
 
 ## Key Components
 
-### 1. ELF Adapter (`crates/anomalous-elf-adapter`)
+### 1. ELF Adapter (`crates/elf-adapter`)
 - **`lib.rs`**: ANEL v1 profile parser (`parse`/`parse_for`) — accepts simple 2-segment ELFs with fixed geometry (RX 8 pages, RW 2 pages, max 65536 bytes). Entry at 0x400000, RW at 0x800000.
 - **`linux_image.rs`** (behind `linux_image` feature): Full Linux ELF64 parser — handles PT_LOAD, PT_INTERP, PT_DYNAMIC, PT_TLS, PT_GNU_STACK, PT_GNU_RELRO, PT_GNU_EH_FRAME, PT_GNU_PROPERTY, PT_PHDR, PT_NOTE, PT_TLS. Produces load plans with segment metadata.
 - **`linux_startup.rs`** (behind `linux_image` feature): Initial stack builder — constructs argc/argv/envp/auxv/random stack layouts for loaded programs.

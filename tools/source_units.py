@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
 # SPDX-License-Identifier: MIT
-"""List reviewed submodule pins or initialize and verify the optional source units."""
+"""List reviewed submodule pins or initialize and verify the public source units."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 import subprocess
@@ -38,6 +39,71 @@ UNITS = {
     "vesper/radeon": unit("673c7aae519266b59ef2eb2afbcfb608085773a1", "v1-rc.1", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
+    "crates/abi": unit("74d44fdd11cc45cb23e21e7b216a86b649f4665e", "v0.1.0", True),
+    "crates/desktop-compositor": unit("942734bfffd77d5345d452a58121fd3ac948402a", "v0.1.0", True),
+    "crates/desktop-recovery": unit("90119604d5f19e07c22e98e8cbf99806ac25a695", "v0.1.0", True),
+    "crates/desktop-renderer": unit("2509f475542ac26955f5c4417b855717e061a75d", "v0.1.0", True),
+    "crates/desktop-scene": unit("79edb5f6107fdc2d7f913c67a87062b90f78372a", "v0.1.0", True),
+    "crates/desktop-service": unit("5f4d1a3ccfd54305ab34e8612cbb253e6318cab9", "v0.1.0", True),
+    "crates/desktop-theme": unit("3f14a4afbf0436d37f11391d3ce2892899c46914", "v0.1.0", True),
+    "crates/desktop-transport": unit("e10d9d6fe699c6651ed44f32a7d1bf6687d84c0c", "v0.1.0", True),
+    "crates/desktop-workspace": unit("7277bf781734a422232da1b327711b9acc2ba4fe", "v0.1.0", True),
+    "crates/document-protocol": unit("2697aadb26490c4ee2ce0be9ee5b6c67553b872c", "v0.1.0", True),
+    "crates/editor-contract": unit("bcd483c2df248e478518c6ca62e78f44ea1065b1", "v0.1.0", True),
+    "crates/elf-adapter": unit("4d1d03fab1abb9a5522e8a698e33d922f1838d28", "v0.1.0", True),
+    "crates/macho-adapter": unit("07a616f6f8cf562e8635ade7db5fd6e5b228288c", "v0.1.0", True),
+    "crates/native-runtime": unit("bbf1301055434d7ebb2c17973a6119aee7dacc36", "v0.1.0", True),
+    "crates/program-executor": unit("035d6e5797e3d0a94fb9af3d6c69bfd46a816e23", "v0.1.0", True),
+    "crates/program-flow": unit("9e51df83dc55f17430f1ddd9a0f5f276af5b1164", "v0.1.0", True),
+    "crates/program-manifest": unit("ef960ecb0c074f706830101a21e36453e0957bc5", "v0.1.0", True),
+    "crates/session-router": unit("569dc16cb65040e3e67eeabf88ba8955a64fe771", "v0.1.0", True),
+    "crates/session": unit("b8bcf297de816bc7ce29f5de413af9a8229cef63", "v0.1.0", True),
+    "crates/veil-protocol": unit("c3044d6aafbabad5d31d89952caf6af8f36291e3", "v0.1.0", True),
+    "crates/window-surface": unit("f8e48903a27e5b3a0672236c5e6067532881ea8c", "v0.1.0", True),
+    "vessels/darwin-veil": unit("c82007d12dd63bef946b9d3a41288b923a386218", "v1-rc.1", True),
+    "vessels/elf-loader": unit("11888cb511764732ff46f0273c716fc586a0d368", "v0.1.0", True),
+    "vessels/linux-client": unit("f16323b7d0f08dc40772cae21d01883181638567", "v0.1.0", True),
+    "vessels/linux-veil": unit("7db4a7b35f200da284150d1e701c76e73ff7be09", "v0.1.0", True),
+    "vessels/native-client": unit("bc57a564b77f56d9420d41a941b823e16444d6cb", "v0.1.0", True),
+    "vessels/native-document-client": unit(
+        "efd3f6db79617dc36315fa3f9acee06153c5030a", "v0.1.0", True
+    ),
+    "vessels/native-durable-client": unit(
+        "af020890d5ceca9007696d5be89bc00e7982fd24", "v0.1.0", True
+    ),
+    "vessels/native-manifest-loader": unit(
+        "85ee32f50bfc42ace77f8c2abfbaeba03bf44d67", "v0.1.0", True
+    ),
+    "vessels/native-program-client": unit(
+        "e9736ffec2b28d825149368616f76f591e25ccdb", "v0.1.0", True
+    ),
+    "vessels/native-relaunch-client": unit(
+        "6b9586930d149f0ac6a0a6cb49c6366c435e4c6d", "v0.1.0", True
+    ),
+    "vessels/native-runtime-client": unit(
+        "103c01fb46d82b3d92e274d19a92a059bb9c67ce", "v0.1.0", True
+    ),
+    "vessels/ny-probe": unit("afb3c58decf8d1e297b2774e51fcf168cbaafa6d", "v1-rc.1", True),
+    "vessels/ny-vessel": unit("4da68551cbde87b44cc6324ad62cbeb1157cbd07", "v1-rc.1", True),
+    "vessels/semantic-surface-consumer": unit(
+        "eb96f7fe63633bad5acf226d3f4f67fc526ac32e", "v0.1.0", True
+    ),
+    "vessels/semantic-surface-renderer": unit(
+        "353a2f9b40004e9c0a4398450bce9259f2267f2b", "v0.1.0", True
+    ),
+    "vessels/semantic-surface-source": unit(
+        "3a52c216f8ca57838678143d1ccbbedea9e69000", "v0.1.0", True
+    ),
+    "vessels/supervised-renderer": unit("a1c98f7c60c763c33205a84f877bc534dd7f1a93", "v0.1.0", True),
+    "vessels/workspace-service": unit("5e3a13e329991c17a8f81ce35a3320f774544bcc", "v0.1.0", True),
+    "vessels/desktop-preferences-probe": unit(
+        "3e7e68eaf15f7a8501ade7d0640c79196580ef27", "v0.1.0", True
+    ),
+    "tools/android-ndk": unit("f57f75f6791d4720cee2d525d8a2fd286aa40307", "v1-rc.1", True),
+    "tools/darwin": unit("2c25b09e0a0ed464a4c6a59c7643016d391450f0", "v1-rc.1", True),
+    "tools/windows-x64": unit("a811d4984623d6525d254be8de529d333e757a55", "v1-rc.1", True),
+    "tools/lambda-gestures": unit("e37868431c34d6cd628f6a58fa4e1222b8822c0f", "v1-rc.1", True),
+    "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
 }
 PINNED_GITLINKS = {name: entry.pin for name, entry in UNITS.items()}
 # This repository's own units, which the integrated checks mount.
@@ -87,7 +153,7 @@ def inventory(root: Path) -> None:
         for name in PINNED_GITLINKS
     )
     modules = root / ".gitmodules"
-    if modules.is_symlink() or modules.read_text() != expected:
+    if modules.is_symlink() or modules.read_bytes() != expected.encode():
         raise ValueError("unexpected submodule paths or repositories in .gitmodules")
     records = git(root, "ls-files", "--stage", "-z").split(b"\0")
     links = {line for line in records if line.startswith(b"160000 ")}
@@ -162,7 +228,11 @@ def verify_checkout(root: Path, name: str) -> None:
     if Path(toplevel) != path:
         raise ValueError(f"expected a separate checkout at {name}")
     if git(path, "rev-parse", "HEAD").decode().strip() != PINNED_GITLINKS[name]:
-        raise ValueError(f"{name} is at a different revision. See docs/source-units.md")
+        raise ValueError(
+            f"{name} is at a different revision. Save your work and review git submodule status. "
+            f"To switch a clean checkout, run git submodule update --checkout -- {name} "
+            "or use a fresh clone. See docs/source-units.md"
+        )
     if git(path, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"):
         raise ValueError(f"save changes in {name} before checking the integration")
     if (path / ".gitmodules").exists() or any(
@@ -189,36 +259,74 @@ def verify_checkout(root: Path, name: str) -> None:
         raise ValueError(f"unexpected package identity or version in {name}")
 
 
+# Bound both network fan-out and local Git processes on large workspaces.
+JOBS = 8
+
+
 def prepare(root: Path, names: list[str], initialize: bool) -> None:
     inventory(root)
-    missing = []
+    if not all(map(mountable, names)):
+        raise ValueError("only released source units can be mounted")
+    missing, present = [], []
     for name in names:
         path = root / name
-        if path.is_symlink() or (path.exists() and not path.is_dir()):
+        if path.is_symlink() or path.resolve() != path or (path.exists() and not path.is_dir()):
             raise ValueError(f"expected an ordinary submodule directory at {name}")
         if initialize and (not path.exists() or not any(path.iterdir())):
             missing.append(name)
+        elif initialize and not (path / ".git").exists():
+            raise ValueError(
+                f"{name} contains local files. Save them outside the mount or use a fresh clone "
+                "before running setup again. See docs/source-units.md"
+            )
         else:
-            verify_checkout(root, name)
-    if missing:
-        # Never move a populated checkout, select a branch tip or recurse.
-        subprocess.run(
-            ["git", "-C", root, "submodule", "update", "--init", "--checkout", "--", *missing],
-            check=True,
-        )
-        for name in missing:
-            verify_checkout(root, name)
+            present.append(name)
+
+    def verify(name: str) -> None:
+        verify_checkout(root, name)
+
+    with ThreadPoolExecutor(max_workers=JOBS) as workers:
+        # Finish every local check before asking Git to initialize anything.
+        # One Git invocation owns the parent index and parallelizes the clones.
+        list(workers.map(verify, present))
+        if missing:
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    root,
+                    "submodule",
+                    "update",
+                    "--init",
+                    "--checkout",
+                    f"--jobs={JOBS}",
+                    "--",
+                    *missing,
+                ],
+                check=True,
+            )
+            list(workers.map(verify, missing))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("list", "init", "verify", "tips"))
     parser.add_argument(
-        "units", nargs="*", metavar="UNIT", help="a mountable unit path (default all of them)"
+        "units",
+        nargs="*",
+        metavar="UNIT",
+        help="unit paths (defaults to the development workspace)",
+    )
+    parser.add_argument(
+        "--components", action="store_true", help="include all optional public components"
     )
     args = parser.parse_args()
-    if not all(map(mountable, args.units)) or (args.action in ("list", "tips") and args.units):
-        parser.error("name mountable units only with init or verify")
+    if (args.units or args.components) and args.action not in ("init", "verify"):
+        parser.error("select units only with init or verify")
+    if args.components and args.units:
+        parser.error("choose either --components or individual unit paths")
+    if not all(map(mountable, args.units)):
+        parser.error("name released source units only")
     root = Path(__file__).resolve().parents[1]
     if args.action == "tips":
         # Contacts each unit's repository, so it is only ever run on request.
@@ -227,7 +335,10 @@ def main() -> int:
         inventory(root)
         names = PINNED_GITLINKS
     else:
-        names = args.units or list(VERSIONS)
+        if args.components:
+            names = [name for name in UNITS if mountable(name)]
+        else:
+            names = args.units or list(VERSIONS)
         prepare(root, names, args.action == "init")
     for name in names:
         print(name, unit_version(name) if mountable(name) else "external", PINNED_GITLINKS[name])

@@ -1,45 +1,45 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/anomalous-abi",
-    "crates/anomalous-editor-contract",
-    "crates/anomalous-native-runtime",
-    "crates/anomalous-program-manifest",
-    "crates/anomalous-program-executor",
-    "crates/anomalous-program-flow",
-    "crates/anomalous-document-protocol",
-    "crates/anomalous-elf-adapter",
-    "crates/anomalous-macho-adapter",
-    "crates/anomalous-veil-protocol",
-    "crates/anomalous-desktop-renderer",
-    "crates/anomalous-desktop-theme",
-    "crates/anomalous-window-surface",
-    "crates/anomalous-desktop-workspace",
-    "crates/anomalous-desktop-compositor",
-    "crates/anomalous-desktop-recovery",
-    "crates/anomalous-desktop-scene",
-    "crates/anomalous-desktop-service",
-    "crates/anomalous-desktop-transport",
-    "crates/anomalous-session",
-    "crates/anomalous-session-router",
+    "crates/abi",
+    "crates/editor-contract",
+    "crates/native-runtime",
+    "crates/program-manifest",
+    "crates/program-executor",
+    "crates/program-flow",
+    "crates/document-protocol",
+    "crates/elf-adapter",
+    "crates/macho-adapter",
+    "crates/veil-protocol",
+    "crates/desktop-renderer",
+    "crates/desktop-theme",
+    "crates/window-surface",
+    "crates/desktop-workspace",
+    "crates/desktop-compositor",
+    "crates/desktop-recovery",
+    "crates/desktop-scene",
+    "crates/desktop-service",
+    "crates/desktop-transport",
+    "crates/session",
+    "crates/session-router",
     "kernel",
     "tools/xtask",
-    "tools/desktop-preferences-probe",
-    "vessels/anomalous-semantic-surface-consumer",
-    "vessels/anomalous-semantic-surface-renderer",
-    "vessels/anomalous-semantic-surface-source",
-    "vessels/anomalous-supervised-renderer",
-    "vessels/anomalous-workspace-service",
-    "vessels/anomalous-native-client",
-    "vessels/anomalous-native-program-client",
-    "vessels/anomalous-native-manifest-loader",
-    "vessels/anomalous-native-runtime-client",
-    "vessels/anomalous-native-document-client",
-    "vessels/anomalous-native-relaunch-client",
-    "vessels/anomalous-native-durable-client",
-    "vessels/anomalous-elf-loader",
-    "vessels/anomalous-linux-client",
-    "vessels/anomalous-linux-veil",
+    "vessels/desktop-preferences-probe",
+    "vessels/semantic-surface-consumer",
+    "vessels/semantic-surface-renderer",
+    "vessels/semantic-surface-source",
+    "vessels/supervised-renderer",
+    "vessels/workspace-service",
+    "vessels/native-client",
+    "vessels/native-program-client",
+    "vessels/native-manifest-loader",
+    "vessels/native-runtime-client",
+    "vessels/native-document-client",
+    "vessels/native-relaunch-client",
+    "vessels/native-durable-client",
+    "vessels/elf-loader",
+    "vessels/linux-client",
+    "vessels/linux-veil",
 ]
 
 [workspace.package]
@@ -49,21 +49,21 @@ repository = "https://github.com/exec-software/exec-anomalous"
 rust-version = "1.88"
 
 [workspace.dependencies]
-anomalous-document-protocol = { path = "crates/anomalous-document-protocol" }
-anomalous-native-runtime = { path = "crates/anomalous-native-runtime" }
-anomalous-program-manifest = { path = "crates/anomalous-program-manifest" }
-anomalous-program-flow = { path = "crates/anomalous-program-flow" }
-anomalous-veil-protocol = { path = "crates/anomalous-veil-protocol", default-features = false }
-anomalous-elf-adapter = { path = "crates/anomalous-elf-adapter" }
-anomalous-macho-adapter = { path = "crates/anomalous-macho-adapter" }
-anomalous-abi = { path = "crates/anomalous-abi" }
-anomalous-desktop-theme = { path = "crates/anomalous-desktop-theme" }
-anomalous-window-surface = { path = "crates/anomalous-window-surface" }
-anomalous-desktop-workspace = { path = "crates/anomalous-desktop-workspace" }
-anomalous-desktop-compositor = { path = "crates/anomalous-desktop-compositor" }
-anomalous-desktop-scene = { path = "crates/anomalous-desktop-scene" }
-anomalous-desktop-transport = { path = "crates/anomalous-desktop-transport", default-features = false }
-anomalous-session = { path = "crates/anomalous-session" }
+anomalous-document-protocol = { path = "crates/document-protocol" }
+anomalous-native-runtime = { path = "crates/native-runtime" }
+anomalous-program-manifest = { path = "crates/program-manifest" }
+anomalous-program-flow = { path = "crates/program-flow" }
+anomalous-veil-protocol = { path = "crates/veil-protocol", default-features = false }
+anomalous-elf-adapter = { path = "crates/elf-adapter" }
+anomalous-macho-adapter = { path = "crates/macho-adapter" }
+anomalous-abi = { path = "crates/abi" }
+anomalous-desktop-theme = { path = "crates/desktop-theme" }
+anomalous-window-surface = { path = "crates/window-surface" }
+anomalous-desktop-workspace = { path = "crates/desktop-workspace" }
+anomalous-desktop-compositor = { path = "crates/desktop-compositor" }
+anomalous-desktop-scene = { path = "crates/desktop-scene" }
+anomalous-desktop-transport = { path = "crates/desktop-transport", default-features = false }
+anomalous-session = { path = "crates/session" }
 
 [profile.dev]
 panic = "abort"

@@ -150,19 +150,19 @@ it. Searches and changes to the view preserve the file's identity and history.
 - [Threshold](boot/) loads the [Rust kernel](kernel/) from a BIOS disk image.
   The kernel tests exercise memory ownership, interrupts, task isolation,
   preemption, and recovery after a fault.
-- The [workspace service](vessels/anomalous-workspace-service/) hosts the
+- The [workspace service](vessels/workspace-service/) hosts the
   Ny presenter in the Uniscreen image. In the earlier Workspace demo, it
   draws the desktop and runs the launcher's built-in applications in one process.
-- The [control ABI](crates/anomalous-abi/) defines the messages used to
-  inspect state and request operations. The [session router](crates/anomalous-session-router/)
-  and [desktop service](crates/anomalous-desktop-service/) exercise routing
+- The [control ABI](crates/abi/) defines the messages used to
+  inspect state and request operations. The [session router](crates/session-router/)
+  and [desktop service](crates/desktop-service/) exercise routing
   and presentation on the host.
-- The [NIL executor](crates/anomalous-program-executor/) runs selected programs
-  on the host. A separate [native test program](vessels/anomalous-ny-vessel/)
+- The [NIL executor](crates/program-executor/) runs selected programs
+  on the host. A separate [native test program](vessels/ny-vessel/)
   combines Ny and Matrix to exercise console I/O, drawing, and failure
   handling with a [pinned toolchain](tools/xtask/src/ny_vessel_artifact.rs).
   General native execution has [additional requirements](specs/system/execution-readiness.md).
-- The [ELF adapter](crates/anomalous-elf-adapter/) runs three unchanged,
+- The [ELF adapter](crates/elf-adapter/) runs three unchanged,
   dynamically linked Linux programs under fixed launch profiles in QEMU.
   [`true`](docs/adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md)
   exits successfully, [`echo`](docs/adr/0210-capture-linux-echo-output-and-exit.md)

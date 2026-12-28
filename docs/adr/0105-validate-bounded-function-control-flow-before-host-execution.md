@@ -22,7 +22,7 @@ native admission loader. The full interpreter corpus gate remains unchanged.
 ### Select a separate profile and witness
 
 Add the host-only, `no_std`, unsafe-free
-[`anomalous-program-flow`](../../crates/anomalous-program-flow/src/lib.rs) crate.
+[`anomalous-program-flow`](../../crates/program-flow/src/lib.rs) crate.
 It owns profile-2 parsing, canonical encoding, symbol resolution, CFG validation
 and a private `admitted_program` witness. It reuses existing content hashing,
 error vocabulary and common bounds without changing profile-1 admission.
@@ -117,7 +117,7 @@ compiler artifacts without permitting dead text to conceal authority.
 | One console payload / acknowledged output total | 4,096 / 65,536 bytes |
 
 The separate
-[`flow` executor](../../crates/anomalous-program-executor/src/flow.rs) uses a
+[`flow` executor](../../crates/program-executor/src/flow.rs) uses a
 caller-owned execution workspace and iterative dispatch. Calls retain a stack
 floor, return position and isolated locals. Arguments remain in declaration
 order on the operand stack; callees cannot pop the caller's preserved prefix.
