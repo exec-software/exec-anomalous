@@ -5,45 +5,57 @@
 
 import argparse
 from pathlib import Path
+from typing import NamedTuple
 import subprocess
 import sys
 
 
-# Review this inventory with the gitlinks. Effigy and Matrix remain separate
-# external checkouts and are never downloaded by this helper.
-PINNED_GITLINKS = {
-    "grimoire/effigy": "e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43",
-    "grimoire/matrix": "6fccf42111aaf8a383719dbd8067e9e752416311",
-    "eidolon": "7d87b41978b850c72488db1fdcb424e3762e4f7b",
-    "oculus": "4768a9c09298580593332edfb90fa38c205d9746",
-    "vessels/cleanup": "8b76691b674fe85e5e00ecb1323532e3209e41b4",
-    "vesper/radeon": "673c7aae519266b59ef2eb2afbcfb608085773a1",
-    "vesper/edid": "0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e",
-    "vessels/atoma": "a4855a3a341368fe4b8c667eeb46d1573841e2d4",
+# One record per pinned unit, reviewed with the gitlinks. Keep the order of
+# .gitmodules: inventory() rebuilds that file from here byte for byte.
+#
+# Every table below is derived. Four hand-maintained tables keyed on these same
+# names is what let vessels/cleanup sit in the pins and in .gitmodules while
+# being absent from the releases, so mounting it — which the readme and
+# docs/source-units.md both instruct — failed the source audit. A unit cannot
+# be added here without saying how it is released and whose identity it carries.
+class unit(NamedTuple):
+    pin: str
+    # The release this repository expects, or None when the image checkout
+    # leaves the unit uninitialized by the decision in docs/source-units.md.
+    release: str | None
+    # True for this repository's own units, which carry the full
+    # exec-anomalous-<area>-<project> identity. A guest unit is an independent
+    # Execute Starter Kit project and declares its bare project name.
+    own: bool
+
+
+UNITS = {
+    "grimoire/effigy": unit("e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43", None, False),
+    "grimoire/matrix": unit("6fccf42111aaf8a383719dbd8067e9e752416311", None, False),
+    "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
+    "oculus": unit("4768a9c09298580593332edfb90fa38c205d9746", "v1-rc.1", True),
+    "vessels/cleanup": unit("8b76691b674fe85e5e00ecb1323532e3209e41b4", "v1-rc.1", False),
+    "vesper/radeon": unit("673c7aae519266b59ef2eb2afbcfb608085773a1", "v1-rc.1", False),
+    "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
+    "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
 }
-VERSIONS = {"eidolon": "v1-rc.1", "oculus": "v1-rc.1"}
-# Driver and guest units the build may mount. They are independent Execute
-# Starter Kit projects, so they declare their own bare project names rather
-# than the anomalous-grimoire identity this repository gives its own units.
-GUEST_VERSIONS = {
-    "vesper/radeon": "v1-rc.1",
-    "vesper/edid": "v1-rc.1",
-    "vessels/atoma": "v1-rc.1",
-    "vessels/cleanup": "v1-rc.1",
-}
-# Pinned dependencies that the image checkout leaves uninitialized, by the
-# decision in docs/source-units.md. They predate the Execute Starter Kit and
-# carry no Djinn manifest, and Archon work uses its own checkout instead.
-UNMOUNTED_UNITS = frozenset({"grimoire/effigy", "grimoire/matrix"})
+PINNED_GITLINKS = {name: entry.pin for name, entry in UNITS.items()}
+# This repository's own units, which the integrated checks mount.
+VERSIONS = {name: entry.release for name, entry in UNITS.items() if entry.own}
+UNMOUNTED_UNITS = frozenset(name for name, entry in UNITS.items() if entry.release is None)
 
 
 def mountable(name: str) -> bool:
-    """A unit the build may check out: this repository's own or a guest."""
-    return name in VERSIONS or name in GUEST_VERSIONS
+    """A unit the build may check out, which is any unit with a release."""
+    entry = UNITS.get(name)
+    return entry is not None and entry.release is not None
 
 
 def unit_version(name: str) -> str:
-    return VERSIONS[name] if name in VERSIONS else GUEST_VERSIONS[name]
+    release = UNITS[name].release
+    if release is None:
+        raise KeyError(name)
+    return release
 
 
 def package(name: str) -> str:
@@ -102,12 +114,8 @@ def verify_checkout(root: Path, name: str) -> None:
         raise ValueError(f"unexpected nested submodule in {name}")
     # This repository's own units carry the full package identity. A guest
     # unit is an independent project, so only its declared name is checked.
-    if name in VERSIONS:
-        project = package(name)
-        manifest = path / f"djinn.{project}.nildata"
-    else:
-        project = Path(name).name
-        manifest = path / f"djinn.{project}.nildata"
+    project = package(name) if UNITS[name].own else Path(name).name
+    manifest = path / f"djinn.{project}.nildata"
     version = path / "version"
     if any(p.is_symlink() or not p.is_file() for p in (version, manifest)):
         raise ValueError(f"missing project metadata in {name}")
@@ -116,7 +124,7 @@ def verify_checkout(root: Path, name: str) -> None:
         f'  name is "{project}"',
         f'  version is "{unit_version(name)}"',
     }
-    if name in VERSIONS:
+    if UNITS[name].own:
         fields.add('    driver is "project-unit"')
     if version.read_text().strip() != unit_version(name) or not fields.issubset(
         manifest.read_text().splitlines()

@@ -17,13 +17,19 @@ class SourceUnitTests(unittest.TestCase):
     def test_reviewed_source_revisions_are_mounted(self):
         units.prepare(root, list(units.VERSIONS), False)
 
-    def test_every_mountable_unit_verifies_and_the_rest_stay_uninitialized(self):
+    def test_every_pinned_unit_declares_how_it_is_released(self):
         # vessels/cleanup was pinned and documented as initialized while being
-        # absent from the version tables, so mounting it failed the audit.
-        self.assertIn("vessels/cleanup", units.GUEST_VERSIONS)
-        for name in units.PINNED_GITLINKS:
+        # absent from the release tables, so mounting it failed the audit. One
+        # record per unit is what makes that omission unrepresentable, so the
+        # derived tables must agree with it rather than be maintained beside it.
+        self.assertEqual(set(units.PINNED_GITLINKS), set(units.UNITS))
+        self.assertEqual(units.UNITS["vessels/cleanup"].release, "v1-rc.1")
+        for name, entry in units.UNITS.items():
             with self.subTest(unit=name):
-                self.assertEqual(units.mountable(name), name not in units.UNMOUNTED_UNITS)
+                self.assertEqual(units.PINNED_GITLINKS[name], entry.pin)
+                self.assertEqual(units.mountable(name), entry.release is not None)
+                self.assertEqual(name in units.UNMOUNTED_UNITS, entry.release is None)
+                self.assertEqual(name in units.VERSIONS, entry.own)
 
     def test_unusable_checkout_is_reported_not_raised_as_a_subprocess_error(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -39,7 +45,8 @@ class SourceUnitTests(unittest.TestCase):
                 units.inventory(root)
 
     def test_version_mismatch_requires_review(self):
-        with patch.dict(units.VERSIONS, {"oculus": "v99"}):
+        expected = units.UNITS["oculus"]._replace(release="v99")
+        with patch.dict(units.UNITS, {"oculus": expected}):
             with self.assertRaisesRegex(ValueError, "identity or version"):
                 units.verify_checkout(root, "oculus")
 

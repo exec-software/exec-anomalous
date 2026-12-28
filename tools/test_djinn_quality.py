@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Keep the local guards and the recurring audit aligned."""
 
+import io
 import os
 from pathlib import Path
 import re
@@ -40,6 +41,49 @@ class quality_tests(unittest.TestCase):
                 ["inspect", "tools/test_audit_secrets.py", "build", "check", "test_djinn*.py"],
             )
             self.assertEqual([call.args[1] for call in targets.call_args_list], ["test", "check"])
+
+    def test_branches_reports_only_what_reaches_no_remote(self):
+        # Nine commits of Darwin work sat on one disk while every check stayed
+        # green, because nothing asked which branches were unpublished.
+        def repository(path):
+            run = lambda *a: subprocess.run(  # noqa: E731
+                ["git", *a], cwd=path, check=True, capture_output=True
+            )
+            run("init", "-q", "-b", "main")
+            run("config", "user.email", "test@example.com")
+            run("config", "user.name", "Test")
+            (path / "file").write_text("one\n")
+            run("add", "-A")
+            run("commit", "-qm", "first")
+            return run
+
+        with tempfile.TemporaryDirectory() as directory:
+            tree = Path(directory) / "work"
+            upstream = Path(directory) / "upstream.git"
+            tree.mkdir()
+            subprocess.run(
+                ["git", "init", "-q", "--bare", str(upstream)], check=True, capture_output=True
+            )
+            run = repository(tree)
+            run("remote", "add", "origin", str(upstream))
+            run("push", "-q", "origin", "main")
+            run("fetch", "-q", "origin")
+            with patch("sys.stdout", io.StringIO()) as out:
+                self.assertEqual(quality.branches(tree, []), 0)
+            self.assertIn("Every local branch is published", out.getvalue())
+
+            run("checkout", "-q", "-b", "local-only")
+            (tree / "file").write_text("two\n")
+            run("commit", "-qam", "unpublished")
+            with patch("sys.stdout", io.StringIO()) as out:
+                self.assertEqual(quality.branches(tree, []), 0)
+            report = out.getvalue()
+            self.assertIn("local-only", report)
+            self.assertIn("1 commit(s)", report)
+            self.assertNotIn("main ", report)
+
+            # Advisory, and an argument is a usage error rather than a filter.
+            self.assertEqual(quality.branches(tree, ["extra"]), 2)
 
     def test_scheduled_sweeps_match_the_project(self):
         canon = (repository / "djinn.anomalous.nildata").read_text()

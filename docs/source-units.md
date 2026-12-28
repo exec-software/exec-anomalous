@@ -38,6 +38,12 @@ with `python3 -I -B tools/source_units.py list`.
 - `./djinn doc` includes the manuals present at build time. Rebuild after
   initializing a unit to follow its pages offline.
 
+Each pinned unit is one record in `tools/source_units.py`, declaring its
+revision, the release expected of it, and whether it carries this
+repository's package identity or its own. `.gitmodules` is rebuilt from those
+records and compared byte for byte, so a unit cannot be pinned without saying
+how it is released.
+
 Leave `grimoire/effigy` and `grimoire/matrix` uninitialized in the image
 checkout. These separate dependencies keep their existing pins and access
 requirements. Use a separate checkout for [Archon](djinn.md#optional-components).

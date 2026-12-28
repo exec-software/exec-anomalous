@@ -152,6 +152,22 @@ require VirtualBox 7 and `VBoxManage`. They create or update a development
 VM and start it. See the [development guide](development-guide.md#build-and-boot)
 for additional image, inspection and boot targets.
 
+## Find unpublished work
+
+```sh
+./djinn run -- branches
+```
+
+Reports local branches holding commits that no remote-tracking ref can
+reach, with the count at risk for each. It is advisory and always succeeds:
+work in progress on one machine is ordinary. It is not part of `./djinn ci`,
+where a fresh checkout has no local branches to report on.
+
+Counting against every remote at once means a branch pushed to a second
+remote, or under a different name, counts as published. Nine commits of the
+Darwin adapter once sat unpublished on a single disk while every other check
+stayed green, because nothing asked the question.
+
 ## Optional components
 
 Run `./setup.sh --components` to initialize Oculus and Eidolon. See
