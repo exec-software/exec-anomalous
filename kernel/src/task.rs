@@ -438,7 +438,7 @@ pub(crate) struct task_wake_authorization {
 
 /// A native call exchanges one running context with either a ready peer or an
 /// exactly authorized blocked peer. Dropping preparation changes neither task.
-#[cfg(any(test, feature = "veil_application_test"))]
+#[cfg(any(test, feature = "sealed_veil_calls"))]
 #[must_use = "commit only after all call effects and continuation checks are prepared"]
 pub(crate) struct prepared_task_call_exchange<'a> {
     tasks: &'a mut task_table,
@@ -448,7 +448,7 @@ pub(crate) struct prepared_task_call_exchange<'a> {
     wake: Option<task_identity>,
 }
 
-#[cfg(any(test, feature = "veil_application_test"))]
+#[cfg(any(test, feature = "sealed_veil_calls"))]
 impl prepared_task_call_exchange<'_> {
     pub(crate) fn tasks(&self) -> &task_table {
         self.tasks
@@ -813,7 +813,7 @@ impl task_table {
         })
     }
 
-    #[cfg(any(test, feature = "veil_application_test"))]
+    #[cfg(any(test, feature = "sealed_veil_calls"))]
     pub(crate) fn prepare_call_exchange(
         &mut self,
         current: task_identity,
@@ -895,7 +895,7 @@ impl task_table {
 
     /// Controller retirement of a blocked dependency never makes it runnable.
     /// The enclosing scheduler consumes the same sealed authority on success.
-    #[cfg(any(test, feature = "veil_application_test"))]
+    #[cfg(any(test, feature = "sealed_veil_calls"))]
     pub(crate) fn retire_authorized_wait(
         &mut self,
         authority: &task_wake_authorization,

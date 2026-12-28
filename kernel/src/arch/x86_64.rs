@@ -99,8 +99,18 @@ mod circle_test;
     not(test)
 ))]
 mod control_test;
+// The all-features lint/link job runs the higher-priority presentation proof.
+// A dispatcher build must select exactly one foreign SYSCALL personality.
+#[cfg(all(
+    feature = "darwin_application_test",
+    feature = "linux_application_test",
+    not(feature = "semantic_surface_presentation_test")
+))]
+compile_error!("select either the Darwin or the Linux application personality");
 #[cfg(feature = "darwin_application_test")]
 mod darwin_application_fixture;
+#[cfg(feature = "darwin_application_test")]
+mod darwin_mapping;
 mod descriptors;
 #[cfg(all(
     feature = "dispatcher_test",
@@ -290,7 +300,14 @@ mod dispatcher_runtime;
     path = "x86_64/source_mapping_write_runtime.rs"
 )]
 #[cfg_attr(
-    not(feature = "linux_loader_entry_test"),
+    feature = "darwin_application_test",
+    path = "x86_64/darwin_application_profile.rs"
+)]
+#[cfg_attr(
+    not(any(
+        feature = "linux_loader_entry_test",
+        feature = "darwin_application_test"
+    )),
     path = "x86_64/native_application_runtime.rs"
 )]
 mod dispatcher_runtime;
@@ -342,7 +359,10 @@ mod linux_loader_reply;
     )
 ))]
 mod linux_loader_source;
-#[cfg(feature = "linux_application_test")]
+#[cfg(any(
+    feature = "linux_application_test",
+    feature = "darwin_application_test"
+))]
 mod linux_syscall;
 #[cfg(any(
     test,

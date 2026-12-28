@@ -2,12 +2,12 @@
 title: "Anomalous — Darwin Mach-O adapter and trap contract"
 date: 2026-12-27
 tags: [darwin, macos, mach-o, abi, x86-64, licensing]
-status: host-only
+status: static-guest
 ---
 
 # Darwin Mach-O adapter and trap contract
 
-First work on macOS support. Nothing runs in a guest yet. This records an
+The first checkpoint on December 27 covered an
 inert host adapter for one thin x86-64 Mach-O image, the Darwin trap numbering
 and return contract, and the standing rule the work sits under.
 
@@ -416,12 +416,53 @@ class, the RIP-relative displacement landing exactly on the message, and the
 declared length matching it. The crate is `no_std`, forbids unsafe code and
 allocates nothing.
 
-## Not done
+## December 28 — first guest run
 
-No guest boot and no kernel change. No Apple binary has been read, and none is
-needed for anything above.
+The same 403-byte file now runs from its declared thread entry. Its SHA-256
+is `76032087260a25c47be9ccfec722ae3ad7a1d79bc47174170c3b8857074c2caa`.
+The host file utility recognized a Mach-O 64-bit x86_64 executable and
+LLVM independently agreed with both segments. The separate policy check
+passed all 14 cases. The linked Ny object has ten allowed imports, including
+the new terminal exit binding.
 
-The completion widening must land before a failing BSD call can be answered at
-all, and that is the next step rather than a larger fixture: a program that
-cannot be told its call failed cannot get far. `dyld` itself stays out of reach
-until then, and brings the shared cache with it.
+| QEMU accelerator and CPU | RAM | Free frames at boot | BSD write | Exit | Cleanup |
+| --- | ---: | ---: | ---: | ---: | --- |
+| TCG, Nehalem | 96 MiB | 24,167 | 10 | 0 | restored |
+| TCG, Nehalem | 320 MiB | 81,511 | 10 | 0 | restored |
+| KVM, host | 96 MiB | 24,167 | 10 | 0 | restored |
+| KVM, host | 320 MiB | 81,511 | 10 | 0 | restored |
+
+The first trap carried selector `0x2000004`, fd 1 and pointer
+`0x100000189`. The Ny service replied with RAX 10, RDX 0 and carry clear.
+The retained buffer was `616e6f6d616c6f75730a` (`anomalous` plus newline).
+The caller resumed at `0x100000180` and trapped with selector `0x2000001`
+and status zero. All four runs returned QEMU debug-exit status 33 and
+passed the same transcript verifier.
+
+KVM with the Nehalem model on this AMD host stopped at the existing
+`application_cpu_amd_error_pointers` check before entry. Using the host
+CPU exposed the required capability. The admission rule is unchanged.
+
+Before extraction, the Darwin kernel configuration passed 810 host tests, including 19
+matching `darwin`. The full xtask run uncovered eleven older selections that
+still claimed an image when paired with the new feature. The affected
+selectors now decline Darwin combinations. All 613 xtask tests passed,
+including 15 in the Darwin modules. Both the Linux application and the
+supervised veil passed their two-size QEMU checks.
+
+## Source unit migration
+
+The parent now selects the Mach-O adapter in `crates/macho-adapter`
+at `v1-rc.1`. The updated Ny service in `vessels/darwin-veil` and the
+suite in `tools/darwin` are separate `v1-rc.2` candidates. Setup and
+verification covered all 51 public units. The split configuration passed
+812 host kernel tests and 15 Darwin xtask tests. The existing guest SDK
+matched all five pins. The independent NIL checkout at `0e84b4e` passed
+online and offline setup for 21 units, and its 16 freestanding runtime
+checks passed against the installed guest SDK.
+
+A live carry-set failure and a caller that branches on the result are
+still open. The
+[guest design](../../docs/adr/0266-run-a-static-darwin-program-through-a-ny-veil.md)
+keeps this program fixed and the [run guide](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/5601f48409804957a52a29b979b703dd69673153/README.md)
+documents the build and replay commands.

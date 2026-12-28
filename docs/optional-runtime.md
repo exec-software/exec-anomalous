@@ -44,6 +44,18 @@ assembler, linker, matching native archive and SDK manifest. The
 [native test](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/tests/test_ny_native_cli.py) verifies the
 manifest and the files it names.
 
+## Pinned guest SDK
+
+The Ny rite vessel, Uniscreen and the [Darwin veil](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/5601f48409804957a52a29b979b703dd69673153/README.md)
+all read `runtime/` at the Anomalous root, independently of the host
+override `NY_RUNTIME_DIR`. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
+expects manifest SHA-256
+`5ce04b9c771b5f2e159336433cecdd075eea1b35753401950a6f6e0da93d9551`
+and checks the compiler, interpreter, assembler and freestanding archive
+individually. The matching manifest records clean NIL Framework revision
+`8445a2de58d4b0b26d15faa13a4444c97dc6d607`. The Darwin guest build uses
+the same checks through `./djinn run -- darwin-application-smoke`.
+
 ## Uniscreen guest
 
 Run `./setup.sh --components` to initialize the workspace with the
@@ -85,8 +97,10 @@ checkout explicitly. The refresh executes that checkout's own builder and
 validator. The [NIL Framework parent](https://github.com/exec-software/exec-nilf)
 selects independently versioned sources in
 [`nilf.units.json`](https://github.com/exec-software/exec-nilf/blob/master/nilf.units.json).
-Initialize the submodules at the commits selected by that checkout before
-running the builder. A shared release label alone cannot identify the exact
+For the split framework, run `./djinn setup` from its root to initialize
+the pinned units and Execute kit. Check them with
+`python3 -I -B scripts/nilf_units.py verify`. A newly built SDK may differ
+from the guest pins even when verification succeeds. A shared release label alone cannot identify the exact
 sources. Run the refresh from the Anomalous root.
 
 ```sh

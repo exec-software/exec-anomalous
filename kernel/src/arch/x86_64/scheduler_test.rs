@@ -79,7 +79,7 @@ impl fixture_role {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(C)]
 pub(super) struct scheduler_frame {
     pub(super) accumulator: u64,

@@ -175,6 +175,10 @@ it. Searches and changes to the view preserve the file's identity and history.
   48 KiB for additional stacks and asks to protect the first 16 KiB.
   The guest holds that request. The dynamic program has yet to reach
   its entry point. Anomalous cannot launch APKs.
+- The [Darwin x86-64 test](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/5601f48409804957a52a29b979b703dd69673153/README.md) runs one self-built,
+  static Mach-O program in a separate user task. A Ny service handles its
+  BSD write and exit calls. The program writes `anomalous` and a newline,
+  then exits with status zero. General macOS applications remain unsupported.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.
@@ -278,7 +282,12 @@ Make and an initialized `grimoire/matrix` submodule. See the
 and [application kit decision](docs/adr/0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md)
 for the division of responsibilities.
 
-### Android and native checks
+### Darwin, Android and native checks
+
+With the [pinned guest SDK](docs/optional-runtime.md#pinned-guest-sdk),
+run `./djinn run -- darwin-application-smoke` to boot the Mach-O test at
+96 and 320 MiB. The separate `./djinn run -- darwin-image-inspect` command
+checks the file format without an SDK or a guest boot.
 
 To exercise the ELF parser and the Android runtime planner on the host, run
 `cargo test --locked -p anomalous-elf-adapter --lib --features android_image`.

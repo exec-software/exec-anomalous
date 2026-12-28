@@ -1,0 +1,563 @@
+//! Package the self-built Mach-O alongside the Ny veil and verify both raw BSD
+//! calls. Live and retained evidence use the same xtask boot and ELF checks.
+use super::*;
+
+pub(super) const feature: &str = "darwin_application_test";
+const payload: &str = "anomalous_darwin_fixture";
+const transcript_limit: usize = 16 * 1024;
+
+pub(super) fn selected(features: &[&str]) -> bool {
+    // Do not include either payload in the cumulative presentation test.
+    features == [feature]
+}
+
+pub(super) fn package_image(build: &Path) -> Result<PathBuf, String> {
+    let directory = build.join("darwin-application");
+    fs::create_dir_all(&directory).map_err(|e| format!("create Darwin directory: {e}"))?;
+    let object = directory.join("fixture.o");
+    remove_optional_file(&object)?;
+    let image = darwin_process::fixture();
+    anomalous_macho_adapter::inspect(&image)
+        .map_err(|e| format!("self-built Mach-O fixture rejected: {e:?}"))?;
+    // Match the fixed-width extern static in the kernel. The path accepted by
+    // the inert inspector never feeds this build.
+    if image.len() != 403 {
+        return Err("the Darwin payload no longer fits the kernel fixture".into());
+    }
+    fs::write(directory.join("fixture.macho"), image)
+        .map_err(|e| format!("write Darwin image: {e}"))?;
+    fs::write(
+        directory.join("fixture.S"),
+        format!(
+            r#".section .rodata.darwin_application,"a",@progbits
+.balign 16
+.global {payload}
+.type {payload},@object
+{payload}:
+.incbin "fixture.macho"
+.size {payload},.-{payload}
+.section .note.GNU-stack,"",@progbits
+"#
+        ),
+    )
+    .map_err(|e| format!("write Darwin fixture wrapper: {e}"))?;
+    run_checked(
+        &directory,
+        "as",
+        ["--64", "--fatal-warnings", "-o", "fixture.o", "fixture.S"].map(OsString::from),
+    )?;
+    Ok(object)
+}
+
+pub(super) fn inspect_linked(root: &Path, kernel: &Path) -> Result<(), String> {
+    let bytes = fs::read(kernel).map_err(|e| format!("read linked Darwin kernel: {e}"))?;
+    let elf = parse_elf64(&bytes)?;
+    let symbols = native_application_artifact::listing(root, kernel)?;
+    let image = darwin_process::fixture();
+    let veil = fs::read(root.join("build/darwin-veil/veil.bin"))
+        .map_err(|e| format!("read retained Darwin veil: {e}"))?;
+    let veil_symbols =
+        native_application_artifact::listing(root, &root.join("build/darwin-veil/veil.elf"))?;
+    let sites = darwin_veil_artifact::gate_sites(&veil, &veil_symbols)?;
+    let info: Vec<u8> = std::iter::once(veil.len() as u64)
+        .chain(sites)
+        .flat_map(u64::to_le_bytes)
+        .collect();
+    for (name, source, alignment) in [
+        (payload, &image, 16),
+        ("anomalous_darwin_veil", &veil, 16),
+        ("anomalous_darwin_veil_info", &info, 8),
+    ] {
+        if symbol_kind_from_listing(&symbols, name)? != 'R' {
+            return Err(format!("{name} must be a read-only symbol"));
+        }
+        let start = symbol_u64_from_listing(&symbols, name)?;
+        if !start.is_multiple_of(alignment) {
+            return Err(format!("{name} is not {alignment}-byte aligned"));
+        }
+        native_application_artifact::inspect_readonly_payload(
+            &bytes, &elf, &symbols, start, source,
+        )
+        .map_err(|e| format!("{name}: {e}"))?;
+    }
+    let entry = symbol_u64_from_listing(&symbols, "x86_64_linux_syscall_entry")?;
+    let trusted = symbol_u64_from_listing(&symbols, "x86_64_linux_syscall_trusted_stack")?;
+    let load = elf
+        .program_headers
+        .iter()
+        .copied()
+        .find(|h| h.kind == 1 && h.flags == 5 && elf_virtual_bytes(&bytes, *h, entry, 14).is_ok())
+        .ok_or("Darwin SYSCALL entry is not executable")?;
+    let prefix = elf_virtual_bytes(&bytes, load, entry, 14)?;
+    check_stack_switch(
+        prefix,
+        entry,
+        trusted,
+        symbol_u64_from_listing(&symbols, "x86_64_linux_syscall_user_stack")?,
+        symbol_u64_from_listing(&symbols, "x86_64_linux_syscall_stack_top")?,
+    )?;
+
+    let listing = run_output_checked(
+        root,
+        "objdump",
+        [
+            "--disassemble=x86_64_linux_syscall_entry".into(),
+            "--no-show-raw-insn".into(),
+            kernel.as_os_str().to_owned(),
+        ],
+    )?;
+    let text = std::str::from_utf8(&listing).map_err(|_| "invalid syscall disassembly")?;
+    check_dispatch(text)?;
+    fs::write(
+        root.join("build/darwin-application/syscall.disassembly"),
+        listing,
+    )
+    .map_err(|e| format!("retain Darwin SYSCALL disassembly: {e}"))
+}
+
+// SYSCALL leaves RSP untrusted. Check both RIP-relative MOVs, including the
+// linked destinations. No other instruction may precede the stack switch.
+fn check_stack_switch(
+    prefix: &[u8],
+    entry: u64,
+    trusted: u64,
+    user: u64,
+    top: u64,
+) -> Result<(), String> {
+    if entry.checked_add(14) != Some(trusted) || prefix.len() != 14 || user == top {
+        return Err("Darwin SYSCALL stack switch extent or scratch storage changed".into());
+    }
+    for (offset, opcode, next, target) in [(0, 0x89, trusted - 7, user), (7, 0x8b, trusted, top)] {
+        let instruction = &prefix[offset..offset + 7];
+        let disp = i32::from_le_bytes(instruction[3..].try_into().unwrap());
+        if instruction[..3] != [0x48, opcode, 0x25]
+            || next.checked_add_signed(i64::from(disp)) != Some(target)
+        {
+            return Err("Darwin SYSCALL did not save user RSP and select the trusted stack".into());
+        }
+    }
+    Ok(())
+}
+
+fn check_dispatch(text: &str) -> Result<(), String> {
+    let mut dispatched = false;
+    let mut returned = false;
+    for line in text.lines() {
+        let Some((address, body)) = line.split_once(':') else {
+            continue;
+        };
+        if u64::from_str_radix(address.trim(), 16).is_err() {
+            continue;
+        }
+        match body.split_whitespace().next() {
+            Some("call" | "callq")
+                if !dispatched && body.ends_with("<x86_64_linux_syscall_dispatch>") =>
+            {
+                dispatched = true
+            }
+            Some("iretq") if dispatched && !returned => returned = true,
+            Some("call" | "callq" | "iretq" | "sysret" | "sysretq" | "swapgs") => {
+                return Err("unexpected Darwin SYSCALL transfer".into());
+            }
+            _ => {}
+        }
+    }
+    if !returned {
+        return Err("Darwin SYSCALL entry lacks a dispatch followed by IRETQ".into());
+    }
+    Ok(())
+}
+
+pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
+    for marker in [
+        payload,
+        "darwin_application",
+        "anomalous_macho_adapter",
+        "darwin_veil",
+    ] {
+        if symbols.contains(marker) || count_subslice(bytes, marker.as_bytes()) != 0 {
+            return Err(format!(
+                "normal kernel retains Darwin proof marker {marker}"
+            ));
+        }
+    }
+    if count_subslice(bytes, &darwin_process::fixture()) != 0 {
+        return Err("normal kernel contains the Mach-O guest fixture".into());
+    }
+    Ok(())
+}
+
+pub(super) fn build() -> Result<built_image, String> {
+    let image = build_image_with_context(&[feature], None)?;
+    println!(
+        "Darwin application image inspected: {}",
+        image.path.display()
+    );
+    Ok(image)
+}
+
+pub(super) fn smoke() -> Result<(), String> {
+    let directory = repository_root()?.join("build");
+    let sizes = ["96M", "320M"];
+    let logs = sizes.map(|size| directory.join(format!("qemu_darwin_application_{size}.log")));
+    for log in &logs {
+        remove_optional_file(log)?;
+    }
+    build_and_inspect_normal_image()?;
+    let image = self::build()?;
+    let (small, first) = run_size(&image.path, sizes[0])?;
+    let (large, second) = run_size(&image.path, sizes[1])?;
+    // Each verified boot already requires free + unavailable == total and
+    // free frames * frame size == the supplied usable memory.
+    if large.free_frames.checked_sub(small.free_frames)
+        != Some((320 - 96) * 1024 * 1024 / memory_frame_size)
+    {
+        return Err("Darwin boots lack the exact 224 MiB free-frame delta".into());
+    }
+    for (path, transcript) in logs.iter().zip([first, second]) {
+        if let Err(error) = fs::write(path, transcript) {
+            for log in &logs {
+                remove_optional_file(log)?;
+            }
+            return Err(format!("retain {}: {error}", path.display()));
+        }
+    }
+    std::io::stdout()
+        .lock()
+        .write_all(&small.stdout)
+        .map_err(|e| format!("display verified Darwin stdout: {e}"))?;
+    println!("Darwin x86-64 wrote 10 bytes and exited with status 0 at 96M and 320M");
+    Ok(())
+}
+
+struct run_evidence {
+    free_frames: u64,
+    stdout: [u8; 10],
+}
+
+fn run_size(image: &Path, size: &str) -> Result<(run_evidence, String), String> {
+    let mut command = qemu_command_with_memory(image, size)?;
+    command.args([
+        "-cpu",
+        "Nehalem",
+        "-display",
+        "none",
+        "-monitor",
+        "none",
+        "-device",
+        "isa-debug-exit,iobase=0xf4,iosize=0x04",
+    ]);
+    println!("Darwin application QEMU RAM: {size}");
+    let mut evidence = None;
+    run_qemu_with_transcript(command, smoke_timeout, |status, transcript| {
+        if status.code() != Some(qemu_success_status) {
+            return Err(format!(
+                "Darwin guest did not report success at {size}: {status}"
+            ));
+        }
+        evidence = Some((verify_records(transcript)?, transcript.to_owned()));
+        Ok(())
+    })?;
+    evidence.ok_or_else(|| format!("missing Darwin evidence at {size}"))
+}
+
+pub(super) fn replay(path: &Path) -> Result<(), String> {
+    let bytes = linux_process::read_bounded(path, transcript_limit as u64)?;
+    let transcript = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8 in Darwin log")?;
+    verify_records(transcript).map(|_| ())
+}
+
+fn verify_records(transcript: &str) -> Result<run_evidence, String> {
+    if transcript.len() > transcript_limit {
+        return Err("Darwin transcript exceeds 16 KiB".into());
+    }
+    let mut records = Vec::with_capacity(13);
+    for line in transcript.lines() {
+        if line.is_empty() || line.trim() != line || line.len() > 4096 || records.len() == 13 {
+            return Err("empty, padded, extra or oversized Darwin record".into());
+        }
+        records.push(json_parser::new(line).parse_record()?);
+    }
+    if records.len() != 13 {
+        return Err("incomplete Darwin lifecycle".into());
+    }
+    native_manifest_smoke::verify_boot(&records[..8])?;
+
+    // These are fixed expectations from the reviewed image, independent of
+    // what the kernel decodes. The first SYSCALL ends at +0x180. The message
+    // follows the nine-byte exit sequence, at the second return address.
+    let ready = &records[8];
+    let event = "kernel.darwin_application_test.ready";
+    require_control_header(
+        ready,
+        event,
+        &["entry", "stack", "image_bytes", "reserved_bytes"],
+    )?;
+    require_string(ready, event, "entry", "0x100000168")?;
+    require_string(ready, event, "stack", "0x7ffefff00000")?;
+    require_number(ready, event, "image_bytes", 403)?;
+    require_number(ready, event, "reserved_bytes", 1 << 32)?;
+
+    let held = &records[9];
+    let event = "kernel.darwin_application_test.held";
+    require_control_header(
+        held,
+        event,
+        &[
+            "selector",
+            "fd",
+            "buffer",
+            "count",
+            "return_rip",
+            "user",
+            "bytes_verified",
+            "blocked",
+        ],
+    )?;
+    require_string(held, event, "selector", "0x2000004")?;
+    require_string(held, event, "buffer", "0x100000189")?;
+    require_string(held, event, "return_rip", "0x100000180")?;
+    for (name, value) in [
+        ("fd", 1),
+        ("count", 10),
+        ("user", 1),
+        ("bytes_verified", 10),
+        ("blocked", 1),
+    ] {
+        require_number(held, event, name, value)?;
+    }
+
+    let write = &records[10];
+    let event = "kernel.darwin_application_test.write";
+    require_control_header(write, event, &["value", "secondary", "carry", "stdout_hex"])?;
+    require_number(write, event, "value", 10)?;
+    require_number(write, event, "secondary", 0)?;
+    require_number(write, event, "carry", 0)?;
+    let hex = required_string(write, event, "stdout_hex")?;
+    let mut stdout = [0; 10];
+    if hex.len() != 2 * stdout.len()
+        || !hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err("Darwin stdout must contain ten bytes in lowercase hex".into());
+    }
+    for (i, byte) in stdout.iter_mut().enumerate() {
+        *byte =
+            u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| "invalid Darwin stdout")?;
+    }
+    if &stdout != b"anomalous\n" {
+        return Err("Darwin stdout differs from the fixture message".into());
+    }
+
+    let exit = &records[11];
+    let event = "kernel.darwin_application_test.exit";
+    require_control_header(exit, event, &["selector", "status", "return_rip"])?;
+    require_string(exit, event, "selector", "0x2000001")?;
+    require_number(exit, event, "status", 0)?;
+    require_string(exit, event, "return_rip", "0x100000189")?;
+
+    let passed = &records[12];
+    let event = "kernel.darwin_application_test.passed";
+    require_control_header(
+        passed,
+        event,
+        &["traps", "replies", "exits", "resources_restored"],
+    )?;
+    for (name, value) in [
+        ("traps", 2),
+        ("replies", 1),
+        ("exits", 1),
+        ("resources_restored", 1),
+    ] {
+        require_number(passed, event, name, value)?;
+    }
+    Ok(run_evidence {
+        free_frames: required_number(&records[4], "kernel.memory.ready", "free_frames")?,
+        stdout,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid() -> String {
+        native_application_smoke::tests::valid_transcript()
+            .lines()
+            .take(8)
+            .chain([
+                r#"{"schema":1,"event":"kernel.darwin_application_test.ready","level":"info","entry":"0x100000168","stack":"0x7ffefff00000","image_bytes":403,"reserved_bytes":4294967296}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.held","level":"info","selector":"0x2000004","fd":1,"buffer":"0x100000189","count":10,"return_rip":"0x100000180","user":1,"bytes_verified":10,"blocked":1}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.write","level":"info","value":10,"secondary":0,"carry":0,"stdout_hex":"616e6f6d616c6f75730a"}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.exit","level":"info","selector":"0x2000001","status":0,"return_rip":"0x100000189"}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.passed","level":"info","traps":2,"replies":1,"exits":1,"resources_restored":1}"#,
+            ])
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn darwin_requires_exactly_one_write_and_exit_after_the_complete_boot() {
+        let transcript = valid();
+        let evidence = verify_records(&transcript).unwrap();
+        assert_eq!(evidence.free_frames, 20_000);
+        assert_eq!(&evidence.stdout, b"anomalous\n");
+        verify_records(&transcript.replace('\n', "\r\n")).unwrap();
+        verify_records(&format!("{transcript}\n")).unwrap();
+        assert!(verify_records(&format!("\n{transcript}")).is_err());
+        assert!(verify_records(&format!(" {transcript}")).is_err());
+        assert!(verify_records(&format!("{transcript} ")).is_err());
+        let lines: Vec<_> = transcript.lines().collect();
+        for index in 0..lines.len() {
+            let mut changed = lines.clone();
+            changed.remove(index);
+            assert!(verify_records(&changed.join("\n")).is_err());
+            let mut changed = lines.clone();
+            changed.insert(index, lines[index]);
+            assert!(verify_records(&changed.join("\n")).is_err());
+            let mut changed = lines.clone();
+            changed.swap(index, (index + 1) % lines.len());
+            assert!(verify_records(&changed.join("\n")).is_err());
+        }
+        for extra in ["anomalous", "{}", "partial", &" ".repeat(transcript_limit)] {
+            assert!(verify_records(&format!("{transcript}\n{extra}")).is_err());
+        }
+    }
+
+    #[test]
+    fn darwin_rejects_changed_addresses_replies_and_incomplete_evidence() {
+        let transcript = valid();
+        for (before, after) in [
+            ("0x100000168", "0x400168"),
+            ("0x7ffefff00000", "0x7fff0000"),
+            (r#""image_bytes":403"#, r#""image_bytes":402"#),
+            ("4294967296", "4294967295"),
+            ("0x2000004", "0x4"),
+            ("0x100000189", "0x100000188"),
+            ("0x100000180", "0x10000017e"),
+            (r#""fd":1"#, r#""fd":2"#),
+            (r#""fd":1"#, r#""fd":1,"fd":1"#),
+            (r#""count":10"#, r#""count":9"#),
+            (r#""user":1"#, r#""user":true"#),
+            (r#""bytes_verified":10"#, r#""bytes_verified":0"#),
+            (r#""blocked":1"#, r#""blocked":0"#),
+            (r#""value":10"#, r#""value":9"#),
+            (r#""carry":0"#, r#""carry":1"#),
+            (r#""secondary":0"#, r#""secondary":1"#),
+            ("616e6f6d616c6f75730a", "616e6f6d616c6f757300"),
+            ("616e6f6d616c6f75730a", "616e6f6d616c6f75730A"),
+            ("616e6f6d616c6f75730a", "616e6f6d616c6f7573"),
+            ("616e6f6d616c6f75730a", "616e6f6d616c6f7573zz"),
+            ("0x2000001", "0x2000004"),
+            (r#""status":0"#, r#""status":1"#),
+            (r#""traps":2"#, r#""traps":1"#),
+            (r#""replies":1"#, r#""replies":2"#),
+            (r#""exits":1"#, r#""exits":0"#),
+            (r#""resources_restored":1"#, r#""resources_restored":0"#),
+            (r#""exits":1"#, r#""exits":1,"private":1"#),
+        ] {
+            let changed = transcript.replace(before, after);
+            assert_ne!(changed, transcript);
+            assert!(verify_records(&changed).is_err(), "{after}");
+        }
+    }
+
+    #[test]
+    fn syscall_must_save_user_rsp_then_load_the_trusted_stack() {
+        let mut prefix = [0x48, 0x89, 0x25, 0, 0, 0, 0, 0x48, 0x8b, 0x25, 0, 0, 0, 0];
+        prefix[3..7].copy_from_slice(&(-23i32).to_le_bytes());
+        prefix[10..].copy_from_slice(&16i32.to_le_bytes());
+        let check = |bytes: &[u8]| check_stack_switch(bytes, 0x1000, 0x100e, 0xff0, 0x101e);
+        check(&prefix).unwrap();
+        assert!(check(&prefix[..13]).is_err());
+        assert!(check_stack_switch(&prefix, 0x1000, 0x100f, 0xff0, 0x101e).is_err());
+        for i in 0..prefix.len() {
+            let mut changed = prefix;
+            changed[i] ^= 1;
+            assert!(check(&changed).is_err());
+        }
+    }
+
+    #[test]
+    fn syscall_requires_a_single_dispatch_followed_by_iretq() {
+        let call = " 1000: callq 2000 <x86_64_linux_syscall_dispatch>";
+        let ret = " 1005: iretq";
+        check_dispatch(&format!("{call}\n{ret}")).unwrap();
+        for bad in [
+            format!("{ret}\n{call}"),
+            format!("{call}\n{call}\n{ret}"),
+            format!("{call}\n{ret}\n{ret}"),
+            format!("{call}\n 1004: swapgs\n{ret}"),
+            format!("{call}\n 1005: sysretq"),
+            format!(" 1000: call 2000 <other>\n{ret}"),
+            call.to_owned(),
+        ] {
+            assert!(check_dispatch(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn unrelated_payload_selectors_decline_a_darwin_build() {
+        // These selectors are also used indirectly by derived images. Check
+        // both input orders so a mixed list cannot silently pick a payload.
+        for (other, choose) in [
+            (
+                desktop_dev::feature,
+                desktop_dev::selected as fn(&[&str]) -> bool,
+            ),
+            (workspace_dev::feature, workspace_dev::selected),
+            (ny_object_smoke::feature, ny_object_smoke::selected),
+            (
+                native_application_smoke::feature,
+                native_application_smoke::selected,
+            ),
+            (
+                native_program_smoke::feature,
+                native_program_smoke::selected,
+            ),
+            (
+                native_manifest_smoke::feature,
+                native_manifest_smoke::selected,
+            ),
+            (
+                elf_application_smoke::feature,
+                elf_application_smoke::selected,
+            ),
+            (
+                linux_application_smoke::feature,
+                linux_application_smoke::selected,
+            ),
+            (
+                veil_application_smoke::feature,
+                veil_application_smoke::selected,
+            ),
+            (
+                linux_loader_entry_smoke::feature,
+                linux_loader_entry_smoke::selected,
+            ),
+            (
+                source_execute_smoke::feature,
+                source_execute_smoke::selected,
+            ),
+            (source_write_smoke::feature, source_write_smoke::selected),
+            (source_zero_smoke::feature, source_zero_smoke::selected),
+        ] {
+            assert!(choose(&[other]), "{other}");
+            for mixed in [[feature, other], [other, feature]] {
+                assert!(!selected(&mixed) && !choose(&mixed), "{mixed:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_standalone_darwin_kernel_may_contain_the_payload() {
+        assert!(selected(&[feature]));
+        assert!(!selected(all_kernel_features));
+        assert!(!selected(&[feature, linux_application_smoke::feature]));
+        verify_absent("kernel_main T 1000 10", b"normal").unwrap();
+        assert!(verify_absent(payload, b"normal").is_err());
+        assert!(verify_absent("", b"kernel.darwin_application_test.held").is_err());
+        assert!(verify_absent("", &darwin_process::fixture()).is_err());
+    }
+}

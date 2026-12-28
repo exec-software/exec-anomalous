@@ -566,20 +566,8 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         {
             return Err("owned_code_profile");
         }
-        if self.access.alias_entry().is_some() || self.prepared || self.finishing || self.released {
-            return Err("owned_prepare_state");
-        }
-        // SAFETY: The caller excludes IRQ/NMI and retains all alias dependents.
-        unsafe { self.access.install() }.map_err(|_| "owned_alias_install")?;
-        self.bootstrap_stack = self
-            .access
-            .bootstrap_stack()
-            .ok_or("owned_bootstrap_stack")?;
-        // SAFETY: Descriptors are initialized and exclusively owned by this BSP.
-        self.original_rsp0 = unsafe { descriptors::selected_privilege_stack_top() };
-        if !stack_contains_rsp(self.bootstrap_stack, 16 * 1024) || self.original_rsp0 == 0 {
-            return Err("owned_bootstrap_state");
-        }
+        // SAFETY: The caller retains the exclusive bootstrap and alias contract.
+        unsafe { self.begin_preparation()? };
         for (index, (source, length)) in payloads.into_iter().enumerate() {
             #[cfg(feature = "native_runtime_test")]
             let mapping = if let Some((bases, profile)) = arena {
@@ -645,32 +633,67 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 })
             }
             .map_err(|_| "owned_launch_prepare")?;
-            // SAFETY: Allocate exclusive RAM and clear/readback through our alias.
-            let lease = unsafe {
-                allocator.allocate_with(transition_pages, 1, frame_purpose::data, |range| {
-                    self.access.clear_and_verify(range)
-                })
-            }
-            .map_err(|_| "owned_stack_allocate")?;
-            self.stacks[index] = Some(transition_stack {
-                lease,
-                bound: false,
-            });
-            let stack = self.stacks[index].as_mut().ok_or("owned_stack_missing")?;
-            allocator
-                .bind(&stack.lease)
-                .map_err(|_| "owned_stack_bind")?;
-            stack.bound = true;
-            let frame = self.frame(index)?;
-            let mut initial = scheduler_frame::initial(admission.bounds().entry());
-            initial.stack_pointer = admission.bounds().initial_stack_pointer();
-            // SAFETY: Exact aligned tail of this retained private 16KiB stack;
-            // no scheduler consumer exists and the alias is supervisor-only NX.
-            unsafe {
-                ptr::write(frame, initial);
-            }
+            // SAFETY: The admitted owner is retained and no task is published.
+            unsafe { self.prepare_transition_stack(allocator, index, admission)? };
         }
         self.prepared = true;
+        Ok(())
+    }
+
+    /// # Safety
+    /// Sole BSP with IRQ/NMI exclusion. Keep every alias consumer and this
+    /// owner alive until explicit teardown, including on a partial failure.
+    unsafe fn begin_preparation(&mut self) -> Result<(), &'static str> {
+        if self.access.alias_entry().is_some() || self.prepared || self.finishing || self.released {
+            return Err("owned_prepare_state");
+        }
+        // SAFETY: The caller excludes IRQ/NMI and retains all alias dependents.
+        unsafe { self.access.install() }.map_err(|_| "owned_alias_install")?;
+        self.bootstrap_stack = self
+            .access
+            .bootstrap_stack()
+            .ok_or("owned_bootstrap_stack")?;
+        // SAFETY: Descriptors are initialized and exclusively owned by this BSP.
+        self.original_rsp0 = unsafe { descriptors::selected_privilege_stack_top() };
+        if !stack_contains_rsp(self.bootstrap_stack, 16 * 1024) || self.original_rsp0 == 0 {
+            return Err("owned_bootstrap_state");
+        }
+        Ok(())
+    }
+
+    /// # Safety
+    /// The alias is installed under exclusive bootstrap ownership. The
+    /// indexed launch is prepared, unpublished, and has no previous stack.
+    unsafe fn prepare_transition_stack(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        index: usize,
+        admission: user_entry_plan,
+    ) -> Result<(), &'static str> {
+        // SAFETY: Allocate exclusive RAM and clear/readback through our alias.
+        let lease = unsafe {
+            allocator.allocate_with(transition_pages, 1, frame_purpose::data, |range| {
+                self.access.clear_and_verify(range)
+            })
+        }
+        .map_err(|_| "owned_stack_allocate")?;
+        self.stacks[index] = Some(transition_stack {
+            lease,
+            bound: false,
+        });
+        let stack = self.stacks[index].as_mut().ok_or("owned_stack_missing")?;
+        allocator
+            .bind(&stack.lease)
+            .map_err(|_| "owned_stack_bind")?;
+        stack.bound = true;
+        let frame = self.frame(index)?;
+        let mut initial = scheduler_frame::initial(admission.bounds().entry());
+        initial.stack_pointer = admission.bounds().initial_stack_pointer();
+        // SAFETY: Exact aligned tail of this retained private 16KiB stack;
+        // no scheduler consumer exists and the alias is supervisor-only NX.
+        unsafe {
+            ptr::write(frame, initial);
+        }
         Ok(())
     }
 
@@ -802,6 +825,10 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     }
     #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
     pub(super) fn read_data(&self, index: usize, offset: u64) -> Option<u64> {
+        #[cfg(feature = "darwin_application_test")]
+        if self.launches.get(index)?.as_ref()?.is_darwin_caller() {
+            return None;
+        }
         let address = self.word_address(index, 1, offset)?;
         // SAFETY: Complete aligned word inside this retained private data lease.
         unsafe { self.access.read_word(address) }
@@ -961,6 +988,15 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         offset: u64,
         value: u64,
     ) -> Result<(), &'static str> {
+        #[cfg(feature = "darwin_application_test")]
+        if self
+            .launches
+            .get(index)
+            .and_then(Option::as_ref)
+            .is_some_and(prepared_launch::is_darwin_caller)
+        {
+            return Err("owned_data_extent");
+        }
         let address = self
             .word_address(index, 1, offset)
             .ok_or("owned_data_extent")?;
@@ -1082,6 +1118,12 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             return Err(user_copy_error::owner_unavailable);
         }
         let validate_binding = validate_copy_binding;
+        #[cfg(feature = "darwin_application_test")]
+        let validate_binding = if launch.is_darwin_caller() {
+            super::user_copy::validate_darwin_copy_binding
+        } else {
+            validate_binding
+        };
         #[cfg(any(feature = "native_runtime_test", feature = "mixed_workspace_test"))]
         let validate_binding = if launch.arena_extent().is_some() {
             validate_arena_copy_binding
@@ -2216,6 +2258,92 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     }
 }
 
+#[cfg(feature = "darwin_application_test")]
+impl owned_execution_group<2> {
+    /// Prepare one fixed Mach-O caller and one native veil in disjoint roots.
+    /// Payloads supply no role, address-space authority or page budget.
+    ///
+    /// # Safety
+    /// Same exclusive bootstrap, immutable linked rodata and retained-owner
+    /// contract as `prepare`. The controller has admitted the exact Mach-O
+    /// layout against the fixed plan and the native veil at user_code_base.
+    pub(super) unsafe fn prepare_darwin(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        image: &'static [u8],
+        entry: u64,
+        veil: &'static [u8],
+    ) -> Result<(), &'static str> {
+        use super::darwin_mapping::{darwin_stack_top, plan};
+        for (bytes, limit) in [(image, page_size), (veil, 2 * page_size)] {
+            let source = bytes.as_ptr() as u64;
+            if bytes.is_empty()
+                || bytes.len() as u64 > limit
+                || source < linker_address!(kernel_rodata_start)
+                || source
+                    .checked_add(bytes.len() as u64)
+                    .is_none_or(|end| end > linker_address!(kernel_rodata_end))
+            {
+                return Err("darwin_payload_extent");
+            }
+        }
+        // SAFETY: The caller retains the exclusive bootstrap and alias contract.
+        unsafe { self.begin_preparation()? };
+        for (index, bytes) in [image, veil].into_iter().enumerate() {
+            let (mapping, rip, rsp) = if index == 0 {
+                // The caller's first user page is above the low supervisor
+                // directory. Append the missing supervisor-only ancestry.
+                let plan = plan().map_err(|_| "darwin_mapping_plan")?;
+                (
+                    make_resident_stage(&self.access, self.bootstrap_stack, plan, true)?,
+                    entry,
+                    darwin_stack_top,
+                )
+            } else {
+                (
+                    make_stage(&self.access, self.bootstrap_stack, 8)?,
+                    user_code_base,
+                    user_stack_top,
+                )
+            };
+            let length = bytes.len() as u64;
+            let admission = user_entry_plan::new(
+                mapping.plan(),
+                0,
+                length,
+                rip,
+                mapping.plan().regions().count() - 1,
+                rsp,
+            )
+            .map_err(|_| "darwin_entry_plan")?;
+            self.launches[index] = Some(if index == 0 {
+                prepared_launch::new_darwin(mapping, admission)
+            } else {
+                prepared_launch::new_with_code_pages(mapping, admission, 8)
+            });
+            let launch = self.launches[index]
+                .as_mut()
+                .ok_or("darwin_launch_missing")?;
+            // SAFETY: The retained inactive mapping owns every lease. Copy
+            // and verify the linked RX prefix and the complete zero-filled
+            // tail, data (veil only) and stack through the supervisor alias.
+            unsafe {
+                launch.prepare(allocator, &mut self.access, circles, |mapping, access| {
+                    populate(mapping, access, 0, bytes.as_ptr() as u64, length)
+                        && (1..mapping.plan().regions().count())
+                            .all(|region| populate(mapping, access, region, 0, 0))
+                })
+            }
+            .map_err(|_| "darwin_launch_prepare")?;
+            // SAFETY: This indexed launch is retained and still unpublished.
+            unsafe { self.prepare_transition_stack(allocator, index, admission)? };
+        }
+        self.prepared = true;
+        Ok(())
+    }
+}
+
 /// A distinct, controller-selected single workspace owner. The existing
 /// application preparation paths retain their original geometry and counts.
 #[cfg(feature = "owned_workspace_test")]
@@ -2463,7 +2591,10 @@ fn make_workspace_stage(
         access,
         stack,
         plan,
-        #[cfg(feature = "owned_multi_region_test")]
+        #[cfg(any(
+            feature = "owned_multi_region_test",
+            feature = "darwin_application_test"
+        ))]
         false,
     )
 }
@@ -2967,7 +3098,10 @@ fn make_stage<const task_count: usize>(
         access,
         stack,
         plan,
-        #[cfg(feature = "owned_multi_region_test")]
+        #[cfg(any(
+            feature = "owned_multi_region_test",
+            feature = "darwin_application_test"
+        ))]
         false,
     )
 }
@@ -2988,7 +3122,10 @@ fn make_native_arena_stage<const task_count: usize>(
         access,
         stack,
         plan,
-        #[cfg(feature = "owned_multi_region_test")]
+        #[cfg(any(
+            feature = "owned_multi_region_test",
+            feature = "darwin_application_test"
+        ))]
         false,
     )
 }
@@ -3003,7 +3140,11 @@ fn make_resident_stage<const task_count: usize>(
     access: &bootstrap_physical_access_group<task_count>,
     stack: physical_range,
     plan: mapping_plan,
-    #[cfg(feature = "owned_multi_region_test")] complete_ancestry: bool,
+    #[cfg(any(
+        feature = "owned_multi_region_test",
+        feature = "darwin_application_test"
+    ))]
+    complete_ancestry: bool,
 ) -> Result<staged_mapping, &'static str> {
     let text = (
         linker_address!(kernel_text_start),
@@ -3071,7 +3212,10 @@ fn make_resident_stage<const task_count: usize>(
             },
         };
     }
-    #[cfg(feature = "owned_multi_region_test")]
+    #[cfg(any(
+        feature = "owned_multi_region_test",
+        feature = "darwin_application_test"
+    ))]
     if complete_ancestry {
         let residency = resident_plan::new_with_ancestry(
             &plan,
@@ -3404,7 +3548,10 @@ fn make_mixed_workspace_stage(
         access,
         stack,
         plan,
-        #[cfg(feature = "owned_multi_region_test")]
+        #[cfg(any(
+            feature = "owned_multi_region_test",
+            feature = "darwin_application_test"
+        ))]
         false,
     )
 }

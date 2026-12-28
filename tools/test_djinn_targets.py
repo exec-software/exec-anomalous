@@ -105,6 +105,8 @@ class target_tests(unittest.TestCase):
             ("native-setup-state-image", "build-native-setup-state"),
             ("native-renderer-replies-smoke", "smoke-native-renderer-replies"),
             ("source-mapping-execute-smoke", "source-mapping-execute-smoke"),
+            ("darwin-application-image", "darwin-application-image"),
+            ("darwin-application-smoke", "darwin-application-smoke"),
             ("elf-relaunch-image", "elf-relaunch-image"),
         ):
             self.process.reset_mock()
@@ -205,6 +207,12 @@ class target_tests(unittest.TestCase):
             },
         )
         self.assertIn((*xtask, "semantic-presentation-all-features-link"), commands)
+        self.assertNotIn((*xtask, "darwin-application-image"), commands)
+        for action in ("test", "clippy"):
+            self.assertTrue(any(
+                args[:5] == ("cargo", action, "--locked", "--package", "kernel")
+                and "darwin_application_test" in args for args in commands
+            ))
         loader = next(i for i, args in enumerate(commands) if "anomalous-elf-loader" in args)
         self.assertLess(commands.index((*xtask, "elf-application-image")), loader)
         env = self.process.call_args_list[loader].kwargs["env"]

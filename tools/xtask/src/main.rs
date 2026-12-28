@@ -17,7 +17,9 @@ use anomalous_desktop_transport::{
 mod android_process;
 mod application_profile_smoke;
 mod conversation_preferences_proof;
+mod darwin_application_smoke;
 mod darwin_process;
+mod darwin_veil_artifact;
 mod desktop_dev;
 mod desktop_preferences_proof;
 mod dispatcher_smoke;
@@ -868,6 +870,7 @@ const all_kernel_features: &[&str] = &[
     native_relaunch_smoke::feature,
     elf_relaunch_smoke::feature,
     elf_application_smoke::feature,
+    darwin_application_smoke::feature,
     linux_application_smoke::feature,
     veil_application_smoke::feature,
     shared_veil_smoke::feature,
@@ -2350,6 +2353,14 @@ fn run() -> Result<(), String> {
         Some("darwin-image-inspect") => {
             return darwin_process::inspect_image(env::args_os().skip(2).collect());
         }
+        Some("verify-darwin-application-log" | "verify-darwin-application") => {
+            let mut args = env::args_os().skip(2);
+            let path = args
+                .next()
+                .ok_or("verify-darwin-application-log requires a log path")?;
+            reject_extra_arguments(args)?;
+            return darwin_application_smoke::replay(Path::new(&path));
+        }
         Some("linux-image-inspect") => {
             return linux_process::inspect_image(env::args_os().skip(2).collect());
         }
@@ -3141,6 +3152,14 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             veil_application_smoke::verify_transcript(&transcript)
+        }
+        Some("darwin-application-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build().map(|_| ())
+        }
+        Some("darwin-application-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke()
         }
         Some("linux-application-inspect") => {
             reject_extra_arguments(arguments)?;
@@ -4068,6 +4087,14 @@ fn build_image_for_service(
     } else {
         None
     };
+    let (darwin_payload, darwin_veil) = if darwin_application_smoke::selected(kernel_features) {
+        (
+            Some(darwin_application_smoke::package_image(&build)?),
+            Some(darwin_veil_artifact::package_image(&root, &build)?),
+        )
+    } else {
+        (None, None)
+    };
     let linux_payload = if linux_application_smoke::selected(kernel_features) {
         Some(linux_application_artifact::package_image(&root, &build)?)
     } else {
@@ -4240,9 +4267,13 @@ fn build_image_for_service(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        source_write_payload
-            .as_ref()
-            .map(|artifact| artifact.object.as_path())
+        darwin_payload
+            .as_deref()
+            .or_else(|| {
+                source_write_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
             .or_else(|| {
                 source_execute_payload
                     .as_ref()
@@ -4344,8 +4375,10 @@ fn build_image_for_service(
                     .map(|artifact| artifact.object.as_path())
             }),
         kernel_link_options {
+            companion_payload: darwin_veil,
             resident_padding,
             discard_unreferenced_sections: service == workspace_dev::service::uniscreen
+                || darwin_payload.is_some()
                 || native_editor_workspace::selected(kernel_features)
                 || shared_veil_smoke::selected(kernel_features)
                 || linux_tls_smoke::selected(kernel_features)
@@ -4366,6 +4399,9 @@ fn build_image_for_service(
                 || elf_relaunch_smoke::selected(kernel_features),
         },
     )?;
+    if darwin_payload.is_some() {
+        darwin_application_smoke::inspect_linked(&root, &kernel_elf)?;
+    }
     if let Some(artifact) = source_write_payload.as_ref() {
         source_write_artifact::inspect_image(&root, &kernel_elf, artifact)?;
     }
@@ -4519,7 +4555,9 @@ fn build_image_for_service(
         .map_err(|error| format!("write {}: {error}", manifest_path.display()))?;
 
     let stage_1 = build_stage_1(&root, &build)?;
-    let image = build.join(if source_zero_smoke::selected(kernel_features) {
+    let image = build.join(if darwin_payload.is_some() {
+        "darwin-application-test.img"
+    } else if source_zero_smoke::selected(kernel_features) {
         "source-mapping-zero-test.img"
     } else if source_write_smoke::selected(kernel_features) {
         "source-mapping-write-test.img"
@@ -4687,6 +4725,7 @@ fn build_kernel(root: &Path, kernel_features: &[&str]) -> Result<(), String> {
 }
 
 struct kernel_link_options {
+    companion_payload: Option<PathBuf>,
     discard_unreferenced_sections: bool,
     resident_padding: Option<u32>,
 }
@@ -4730,6 +4769,9 @@ fn link_kernel(
     }
     if let Some(payload) = application_payload {
         arguments.push(payload.to_path_buf().into_os_string());
+    }
+    if let Some(companion) = options.companion_payload {
+        arguments.push(companion.into_os_string());
     }
     if let Some(payload) = workspace_payload {
         arguments.push(payload.to_path_buf().into_os_string());
@@ -7539,6 +7581,7 @@ fn inspect_normal_feature_exclusion(
     native_relaunch_artifact::verify_absent(&symbol_listing, &bytes)?;
     elf_relaunch_artifact::verify_absent(&symbol_listing, &bytes)?;
     elf_application_artifact::verify_absent(&symbol_listing, &bytes)?;
+    darwin_application_smoke::verify_absent(&symbol_listing, &bytes)?;
     linux_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     veil_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     linux_tls_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -17181,6 +17224,9 @@ Usage:\n\
   cargo xtask linux-application-inspect inspect the Linux producer and deployment image\n\
   cargo xtask android-image-inspect PROGRAM inspect a native API 35 Android PIE\n\
   cargo xtask darwin-fixture-build OUTPUT write the self-built Mach-O fixture\n\
+  cargo xtask darwin-application-image build the fixed x86-64 Mach-O guest image\n\
+  cargo xtask darwin-application-smoke verify Darwin write and exit at 96M and 320M\n\
+  cargo xtask verify-darwin-application-log LOG replay the Darwin guest evidence\n\
   cargo xtask darwin-image-inspect PROGRAM inspect one thin x86-64 Mach-O image\n\
   cargo xtask android-process-inspect PROGRAM LINKER64 LIBC LIBDL RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan Bionic startup without execution\n\
   cargo xtask linux-image-inspect PATH BIAS executable|shared-object inspect an unchanged Linux ELF\n\
@@ -21429,6 +21475,7 @@ mod tests {
             native_relaunch_smoke::feature,
             elf_relaunch_smoke::feature,
             elf_application_smoke::feature,
+            darwin_application_smoke::feature,
             linux_application_smoke::feature,
             veil_application_smoke::feature,
             shared_veil_smoke::feature,

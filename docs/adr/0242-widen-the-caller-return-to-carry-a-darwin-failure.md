@@ -93,10 +93,10 @@ and leave flags alone, so the existing completion already serves them. The two
 classes are deliberately modelled as different reply shapes rather than one
 shape with an unused flag.
 
-This record is the design and the authority for the change. It is not the
-change: no kernel code is modified here, and the widening lands with the Darwin
-profile that drives it, so that it arrives with a scenario proving it rather
-than as unused scaffolding.
+[ADR 0266](0266-run-a-static-darwin-program-through-a-ny-veil.md) implements
+this comparison for the first successful guest write. Host tests exercise
+setting carry, clearing it again and refusing non-bit values. A failing
+call in the guest remains open.
 
 Nothing in the Linux or Android paths changes. `returned_frame` keeps its
 present meaning and its present callers.

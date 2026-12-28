@@ -14,16 +14,18 @@ use crate::session_input::{
     session_input_prepared_wake, session_input_readiness_identity, session_input_wait_identity,
     session_input_wake_correlation,
 };
-#[cfg(any(test, feature = "input_wait_test", feature = "veil_application_test"))]
+#[cfg(any(test, feature = "input_wait_test", feature = "sealed_veil_calls"))]
 use crate::task::task_wake_authorization;
 #[cfg(any(test, feature = "input_wait_test"))]
 use crate::task::{prepared_task_block, prepared_task_switch, prepared_task_wake};
+// Both personalities use the same sealed exchange. Only the Linux profiles
+// run with a third task that could take over after a veil fault.
+#[cfg(any(test, feature = "sealed_veil_calls"))]
+use crate::task::prepared_task_call_exchange;
 #[cfg(any(test, feature = "veil_application_test"))]
-use crate::task::{
-    prepared_task_call_exchange, prepared_task_call_fault, prepared_task_service_fault,
-};
+use crate::task::{prepared_task_call_fault, prepared_task_service_fault};
 use crate::task::{task_capacity, task_error, task_state, task_table};
-#[cfg(any(test, feature = "veil_application_test"))]
+#[cfg(any(test, feature = "sealed_veil_calls"))]
 use core::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) const scheduler_capacity: usize = task_capacity;
@@ -75,7 +77,7 @@ pub(crate) enum scheduler_error {
     authorization_missing,
     authorization_slot_occupied,
     wrong_endpoint_wake,
-    #[cfg(any(test, feature = "veil_application_test"))]
+    #[cfg(any(test, feature = "sealed_veil_calls"))]
     call_owner_exhausted,
     corrupt_state,
     task(task_error),
@@ -295,11 +297,11 @@ pub(crate) struct scheduler_table {
     reservation: Option<dispatch_reservation>,
     next_preemption_sequence: u64,
     preemption_sequence_exhausted: bool,
-    #[cfg(any(test, feature = "veil_application_test"))]
+    #[cfg(any(test, feature = "sealed_veil_calls"))]
     call_owner: u64,
-    #[cfg(any(test, feature = "veil_application_test"))]
+    #[cfg(any(test, feature = "sealed_veil_calls"))]
     call_service: u64,
-    #[cfg(any(test, feature = "veil_application_test"))]
+    #[cfg(any(test, feature = "sealed_veil_calls"))]
     call: Option<call_reservation>,
 }
 
@@ -326,10 +328,10 @@ pub(crate) struct scheduler_test_snapshot {
     call: Option<call_reservation>,
 }
 
-#[cfg(any(test, feature = "veil_application_test"))]
+#[cfg(any(test, feature = "sealed_veil_calls"))]
 static next_call_owner: AtomicU64 = AtomicU64::new(1);
 
-#[cfg(any(test, feature = "veil_application_test"))]
+#[cfg(any(test, feature = "sealed_veil_calls"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct call_reservation {
     owner: u64,
@@ -342,14 +344,14 @@ struct call_reservation {
 
 /// Single-use authority for one suspended caller. Numbers alone do not confer
 /// access: every copy/reply must validate this against its original scheduler.
-#[cfg(any(test, feature = "veil_application_test"))]
+#[cfg(any(test, feature = "sealed_veil_calls"))]
 #[must_use = "retain through exact reply or dependency-fault containment"]
 pub(crate) struct scheduler_call_authorization {
     reservation: call_reservation,
     wake: task_wake_authorization,
 }
 
-#[cfg(any(test, feature = "veil_application_test"))]
+#[cfg(any(test, feature = "sealed_veil_calls"))]
 impl scheduler_call_authorization {
     pub(crate) const fn caller(&self) -> task_identity {
         self.reservation.caller
@@ -376,7 +378,7 @@ impl scheduler_call_authorization {
 
 /// The veil is blocked between calls; only its original caller relation can
 /// wake it again. Terminal dependency cleanup consumes this value instead.
-#[cfg(any(test, feature = "veil_application_test"))]
+#[cfg(any(test, feature = "sealed_veil_calls"))]
 #[must_use = "retain until the next call or explicit waiting-veil retirement"]
 pub(crate) struct scheduler_veil_wait_authorization {
     owner: u64,
@@ -413,7 +415,7 @@ impl scheduler_call_service {
     }
 }
 
-#[cfg(any(test, feature = "veil_application_test"))]
+#[cfg(any(test, feature = "sealed_veil_calls"))]
 #[must_use = "dropping preparation leaves caller, veil and service queue unchanged"]
 pub(crate) struct prepared_scheduler_call<'a> {
     scheduler: &'a mut scheduler_table,
@@ -427,7 +429,7 @@ pub(crate) struct prepared_scheduler_call<'a> {
     context: scheduler_context,
 }
 
-#[cfg(any(test, feature = "veil_application_test"))]
+#[cfg(any(test, feature = "sealed_veil_calls"))]
 impl prepared_scheduler_call<'_> {
     pub(crate) const fn transition(&self) -> scheduler_dispatch {
         scheduler_dispatch {
@@ -459,7 +461,7 @@ impl prepared_scheduler_call<'_> {
     }
 }
 
-#[cfg(any(test, feature = "veil_application_test"))]
+#[cfg(any(test, feature = "sealed_veil_calls"))]
 #[must_use = "commit only after all caller effects are fully prepared"]
 pub(crate) struct prepared_scheduler_call_reply<'a> {
     scheduler: &'a mut scheduler_table,
@@ -469,7 +471,7 @@ pub(crate) struct prepared_scheduler_call_reply<'a> {
     reservation: call_reservation,
 }
 
-#[cfg(any(test, feature = "veil_application_test"))]
+#[cfg(any(test, feature = "sealed_veil_calls"))]
 impl prepared_scheduler_call_reply<'_> {
     pub(crate) fn scheduler(&self) -> &scheduler_table {
         self.scheduler
@@ -1030,7 +1032,7 @@ impl scheduler_table {
             reservation: None,
             next_preemption_sequence: 0,
             preemption_sequence_exhausted: false,
-            #[cfg(any(test, feature = "veil_application_test"))]
+            #[cfg(any(test, feature = "sealed_veil_calls"))]
             call_owner: next_call_owner
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                     if value == 0 {
@@ -1040,9 +1042,9 @@ impl scheduler_table {
                     }
                 })
                 .map_err(|_| scheduler_error::call_owner_exhausted)?,
-            #[cfg(any(test, feature = "veil_application_test"))]
+            #[cfg(any(test, feature = "sealed_veil_calls"))]
             call_service: 0,
-            #[cfg(any(test, feature = "veil_application_test"))]
+            #[cfg(any(test, feature = "sealed_veil_calls"))]
             call: None,
         })
     }
@@ -1050,7 +1052,7 @@ impl scheduler_table {
     /// Suspend the current caller and enter its exact veil, preserving every
     /// unrelated queued peer. The first veil must be initially ready; later
     /// entries require the sealed authority produced by its preceding reply.
-    #[cfg(any(test, feature = "veil_application_test"))]
+    #[cfg(any(test, feature = "sealed_veil_calls"))]
     pub(crate) fn prepare_call_handoff<'a>(
         &'a mut self,
         tasks: &'a mut task_table,
@@ -1159,7 +1161,7 @@ impl scheduler_table {
         )
     }
 
-    #[cfg(any(test, feature = "veil_application_test"))]
+    #[cfg(any(test, feature = "sealed_veil_calls"))]
     fn prepare_bound_call_handoff<'a>(
         &'a mut self,
         tasks: &'a mut task_table,
@@ -1242,7 +1244,7 @@ impl scheduler_table {
     /// Copy authority applies only while this exact veil runs for this exact
     /// blocked caller. Architecture code must additionally validate retained
     /// frames, roots, aliases, bounds and complete memory permissions.
-    #[cfg(any(test, feature = "veil_application_test"))]
+    #[cfg(any(test, feature = "sealed_veil_calls"))]
     pub(crate) fn validate_call_authorization(
         &self,
         tasks: &task_table,
@@ -1265,7 +1267,7 @@ impl scheduler_table {
         Ok(())
     }
 
-    #[cfg(any(test, feature = "veil_application_test"))]
+    #[cfg(any(test, feature = "sealed_veil_calls"))]
     pub(crate) fn prepare_call_reply<'a>(
         &'a mut self,
         tasks: &'a mut task_table,
@@ -1452,7 +1454,7 @@ impl scheduler_table {
         })
     }
 
-    #[cfg(any(test, feature = "veil_application_test"))]
+    #[cfg(any(test, feature = "sealed_veil_calls"))]
     fn validate_veil_wait(
         &self,
         tasks: &task_table,
@@ -1474,7 +1476,7 @@ impl scheduler_table {
         Ok(())
     }
 
-    #[cfg(any(test, feature = "veil_application_test"))]
+    #[cfg(any(test, feature = "sealed_veil_calls"))]
     pub(crate) fn retire_waiting_veil(
         &mut self,
         tasks: &mut task_table,
@@ -2283,7 +2285,7 @@ impl scheduler_table {
     }
 
     fn is_structurally_valid(&self, tasks: &task_table) -> bool {
-        #[cfg(any(test, feature = "veil_application_test"))]
+        #[cfg(any(test, feature = "sealed_veil_calls"))]
         if let Some(call) = self.call {
             let cursor_matches = if call.return_sequence == u64::MAX {
                 self.dispatch_sequence_exhausted && self.next_dispatch_sequence == u64::MAX
@@ -2425,7 +2427,7 @@ impl scheduler_table {
     }
 
     fn require_no_reservation(&self) -> Result<(), scheduler_error> {
-        #[cfg(any(test, feature = "veil_application_test"))]
+        #[cfg(any(test, feature = "sealed_veil_calls"))]
         if self.call.is_some() {
             return Err(scheduler_error::dispatch_reservation_pending);
         }
@@ -3119,6 +3121,59 @@ mod tests {
             .unwrap()
             .commit();
         scheduler.validate(&tasks).unwrap();
+    }
+
+    #[test]
+    fn caller_and_veil_can_exchange_twice_and_retire_without_a_service_peer() {
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let mut scheduler = scheduler_table::new(2).unwrap();
+        let caller = create_task(&mut circles, &mut tasks, 1);
+        let veil = create_task(&mut circles, &mut tasks, 2);
+        for id in [caller, veil] {
+            scheduler.admit(&mut circles, &mut tasks, id).unwrap();
+        }
+        assert_eq!(scheduler.start_next(&mut tasks).unwrap().task(), caller);
+        let mut waiting = None;
+        let mut pending = None;
+        for context in [scheduler_context::initial, scheduler_context::saved] {
+            let handoff = scheduler
+                .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+                .unwrap()
+                .commit();
+            assert_eq!(handoff.task(), veil);
+            assert_eq!(handoff.context(), context);
+            assert_eq!(scheduler.snapshot(&tasks).unwrap().runnable(), 0);
+            assert_eq!(tasks.snapshot(caller).unwrap().state(), task_state::blocked);
+            // Even an empty run queue cannot let the veil skip its pending reply.
+            assert_eq!(
+                scheduler.complete_current(&mut tasks, veil),
+                Err(scheduler_error::dispatch_reservation_pending)
+            );
+            let reply = scheduler
+                .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+                .unwrap()
+                .commit();
+            assert_eq!(reply.task(), caller);
+            assert_eq!(reply.sequence(), handoff.sequence() + 1);
+            assert_eq!(tasks.snapshot(veil).unwrap().state(), task_state::blocked);
+        }
+        scheduler
+            .retire_waiting_veil(&mut tasks, &mut waiting)
+            .unwrap();
+        assert_eq!(
+            scheduler.retire_waiting_veil(&mut tasks, &mut waiting),
+            Err(scheduler_error::authorization_missing)
+        );
+        scheduler.complete_current(&mut tasks, caller).unwrap();
+        for id in [caller, veil] {
+            assert_eq!(tasks.snapshot(id).unwrap().state(), task_state::exited);
+            assert_eq!(
+                scheduler.withdraw_terminal_context(&mut circles, &mut tasks, id),
+                Ok(scheduler_context::saved)
+            );
+        }
+        assert_eq!(scheduler.snapshot(&tasks).unwrap().admitted(), 0);
     }
 
     #[test]
