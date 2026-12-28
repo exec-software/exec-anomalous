@@ -102,7 +102,7 @@ UNITS = {
     "tools/android-ndk": unit("f57f75f6791d4720cee2d525d8a2fd286aa40307", "v1-rc.1", True),
     "tools/darwin": unit("2c25b09e0a0ed464a4c6a59c7643016d391450f0", "v1-rc.1", True),
     "tools/windows-x64": unit("a811d4984623d6525d254be8de529d333e757a55", "v1-rc.1", True),
-    "tools/lambda-gestures": unit("e37868431c34d6cd628f6a58fa4e1222b8822c0f", "v1-rc.1", True),
+    "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
 }
 PINNED_GITLINKS = {name: entry.pin for name, entry in UNITS.items()}
