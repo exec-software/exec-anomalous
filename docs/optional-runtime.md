@@ -176,7 +176,10 @@ render node and the PCI identification words in sysfs.
 The first command needs the NIL SDK, a C compiler and binutils. It checks
 the Ny packet policy in the strict VM and in a native executable without
 a GPU or libdrm. The second checks simulated allocation and fence failures
-before starting the hardware tests. Use `ANOMALOUS_QEMU_ACCEL=kvm` and
+before starting the hardware tests. A separate test renderer then reports
+a missing completion after GPU work finishes. Its expected fence error
+must be followed by five matching CPU scanouts. The regular renderer
+runs the late-response test separately. Use `ANOMALOUS_QEMU_ACCEL=kvm` and
 `ANOMALOUS_QEMU_ACCEL=tcg` to repeat them with each guest CPU backend.
 
 Look for `Vesper SDMA 6.1.1 ready, two full copies verified` in the host

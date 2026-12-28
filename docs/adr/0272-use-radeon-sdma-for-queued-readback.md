@@ -14,7 +14,7 @@ the working desktop and the physical display available.
 
 Use the same Q35 queue image, provider 3, scene format and guest deadline.
 The new `uniscreen-sdma-run` and `uniscreen-sdma-smoke` targets select a
-separate build of the [Vesper Radeon helper](https://github.com/exec-software/exec-anomalous-vesper-radeon/blob/9c251a56083849eaa70e682d9f48fe242b51117d/docs/adr/0010-submit-radeon-sdma-copies.md).
+separate build of the [Vesper Radeon helper](https://github.com/exec-software/exec-anomalous-vesper-radeon/blob/032ba3a86eb8621505b849a65f8b267791f6f8e7/docs/adr/0010-submit-radeon-sdma-copies.md).
 It imports a driver-allocated output into the existing GL compute path.
 Freestanding Ny checks the board, SDMA revision and transfer ranges,
 then builds the copy packet. The Linux adapter submits through amdgpu
