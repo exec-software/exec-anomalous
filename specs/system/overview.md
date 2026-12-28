@@ -568,6 +568,10 @@ The [fourteenth launch](../../docs/adr/0270-register-the-android-linker-signal-s
 registers those eight pages on the calling thread. The observer holds
 the request to name that range `thread signal stack`. The supervisor
 verifies the binding and retires it before releasing the mapping.
+The [fifteenth launch](../../docs/adr/0272-name-the-android-linker-signal-stack.md)
+names the registered suffix and checks both names at the next call.
+Bionic requests read-only protection for the interpreter's ten RELRO
+pages. The guest retires without changing those permissions.
 
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
