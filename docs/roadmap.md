@@ -15,6 +15,16 @@ the native reader and editable conversation replay. Use those workloads
 for comparisons as Linux support grows. Full workspace integration remains
 open.
 
+### Android linker
+
+[The Android linker](adr/0270-register-the-android-linker-signal-stack.md) now registers
+the 32 KiB above the stack guard for its initial thread. Next, handle
+Bionic's `prctl` request for the name `thread signal stack`. Validate
+the live label and attach it to just the registered range. Preserve
+the guard, the earlier `arc4random data` name and the thread binding
+as the linker resumes. Signal delivery and application entry remain
+separate milestones.
+
 ### Desktop and file model
 
 The [Lambda desktop](../specs/system/lambda-desktop.md) has one root canvas, the Uniscreen. Tabs select desks on that
@@ -28,6 +38,21 @@ stable ID across renames and tag changes, and validate its declared canon.
 Check that a single file can appear in several virtual folders, that sorting
 changes only the view, and that showing hidden files preserves every access
 check. Host builds and foreign adapters keep their own naming conventions.
+
+### Uniscreen graphics
+
+The [hosted Radeon renderer](adr/0269-render-the-uniscreen-guest-on-a-hosted-radeon.md)
+runs the guest's Ny and Matrix presenter on Linux. Vesper paints the
+desktop with GPU compute shaders and compares the result with the
+workspace CPU rasterizer. The [QEMU queue](adr/0271-queue-booted-uniscreen-scenes.md)
+extends this to the booted guest with firmware scanout, bounded waiting
+and local replay. Measure readback, staging and input latency separately
+before selecting a new presentation strategy.
+
+For the first native offscreen frame, qualify memory isolation, completion
+and recovery on a dedicated adapter. Compare readback against the same
+scenes. Keep display takeover separate until a verified controller,
+surface and connector can survive a failed mode change.
 
 ### Linux ELF loader
 
@@ -856,6 +881,10 @@ Gate: the same state-changing rite yields the same plan digest, sigil decision,
 trace, and result regardless of which client initiates it.
 
 ## Milestone 4 — Reliquary and Covenant
+
+The [hosted preview](../specs/system/package-management.md#hosted-linux-preview)
+checks local component updates and operator rollback on Linux. The following
+milestone covers the native OS.
 
 - Specify and test the native Reliquary executable/package format.
 - Build a constrained parser and loader vessel with fuzzed boundaries.

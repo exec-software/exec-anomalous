@@ -22,7 +22,7 @@ report the observed results and errors between exit and successful
 restoration. The raw transcript must omit that record. This proves one
 thread with one fixed stack. The [public C declaration](https://github.com/exec-software/exec-anomalous-dimension/blob/99369ad68112ac3aaf28549eae61a2432e28a16b/code/interop/darwin/open.h)
 has a compile check. The booted caller uses assembly. See
-[ADR 0268](../../docs/adr/0268-link-an-independent-darwin-runtime.md).
+[ADR 0274](../../docs/adr/0274-link-an-independent-darwin-runtime.md).
 
 ## Static Darwin x86-64 guest (2026-12-28)
 
@@ -46,14 +46,14 @@ no bytes.
 The exit call retires both tasks without returning to userspace. Successful
 completion requires restoration of the bootstrap page tree, CPU state,
 frame counts, leases, scheduler and task ownership. The normal kernel
-excludes this test. [ADR 0266](../../docs/adr/0266-run-a-static-darwin-program-through-a-ny-veil.md)
-defines the guest boundary and [ADR 0267](../../docs/adr/0267-check-darwin-bsd-replies-in-the-caller.md)
+excludes this test. [ADR 0272](../../docs/adr/0272-run-a-static-darwin-program-through-a-ny-veil.md)
+defines the guest boundary and [ADR 0273](../../docs/adr/0273-check-darwin-bsd-replies-in-the-caller.md)
 defines the two replies. General descriptor handling, external program
 loading and dynamic linking remain open.
 
-## Android 16 linker additional stacks (2026-12-28)
+## Android 16 linker alternate signal stack (2026-12-28)
 
-The pinned x86-64 `linker64` runs twelve times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs fourteen times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -107,6 +107,27 @@ earlier mappings remain live. Bionic calls
 arguments. The supervisor leaves the protection request unanswered
 and withdraws the allocations in reverse order.
 
+The thirteenth launch rejects result 1 on that same protection request.
+After the zero reply, the first four pages are absent from the caller's
+page table. The remaining eight retain their original backing, write
+permission and execution restriction. The supervisor rejects copies
+into or out of the guard, including the seam, and validates the suffix.
+The observer receives two inputs for `sigaltstack(0x7fff0000e930, NULL)`.
+It holds that call without registering a signal stack. All twelve pages
+remain owned through withdrawal.
+
+The fourteenth launch delivers the 24-byte descriptor once. The
+observer checks a base of `0x180004000`, zero flags and a size of
+32,768 bytes. A proposed result of 1 leaves registration pending.
+Under the prepared reply the supervisor rereads the descriptor and
+validates the guard, writable suffix and exact thread. A zero reply
+registers the stack for that thread.
+
+Bionic requests `prctl` with five arguments to name the same range
+`thread signal stack`. The supervisor rechecks the active binding and
+the page permissions before retiring the thread. The name request
+remains pending. Signal delivery, replacement and disabling remain open.
+
 From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
@@ -130,8 +151,10 @@ loading, APKs and framework services remain open.
 [ADR 0261](../../docs/adr/0261-name-the-android-linker-random-state.md) ·
 [ADR 0262](../../docs/adr/0262-return-the-android-linker-scheduling-policy.md) ·
 [ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
-[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
-[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
+[ADR 0267](../../docs/adr/0267-protect-the-android-linker-stack-prefix.md) ·
+[ADR 0270](../../docs/adr/0270-register-the-android-linker-signal-stack.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/317280ca446f224c0a0a29f25936c910e876bc07/README.md) ·
+[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Signal%20Stack.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

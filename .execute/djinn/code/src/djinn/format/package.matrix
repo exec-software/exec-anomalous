@@ -337,7 +337,7 @@ public format-run returns number begin paragraph
     otherwise
         !!! The whole source tree.
         variable code-dir as text is combine with part1 being (area-path with root being root, area being "djinn"), part2 being "code"
-        when not (directory-exists with path being code-dir) then
+        when not (nil.std.io::directory_exists with path being code-dir) then
             say "djinn format: no source tree at " plus code-dir
             give 1
         end when
@@ -407,7 +407,7 @@ public collect-source-files receives dir as text returns array of text begin par
                                         !!! Neither extension: a directory.  Descend into
                                         !!! it (directory-names lists files and dirs alike;
                                         !!! a path that is a directory can be opened).
-                                        when directory-exists with path being full then
+                                        when nil.std.io::directory_exists with path being full then
                                             append full to pending
                                         end when
                                     end when

@@ -34,11 +34,13 @@ UNITS = {
     "grimoire/effigy": unit("e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43", None, False),
     "grimoire/matrix": unit("6fccf42111aaf8a383719dbd8067e9e752416311", None, False),
     "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
-    "oculus": unit("136cb50877216910a5dd9e24ee05733b27f60eb0", "v1-rc.1", True),
-    "vessels/cleanup": unit("8b76691b674fe85e5e00ecb1323532e3209e41b4", "v1-rc.1", False),
-    "vesper/radeon": unit("673c7aae519266b59ef2eb2afbcfb608085773a1", "v1-rc.1", False),
+    "oculus": unit("e342b65be6199bb135db89a8538a6086b6b059e3", "v1-rc.1", True),
+    "vessels/cleanup": unit("aca96c4455038b35df35363b25922cae7e92fce1", "v1-rc.1", False),
+    "vesper/radeon": unit("b1f00d373690ccb72d4123a0931d0f209252ea4f", "v1-rc.3", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
+    "rite/covenant-plan": unit("5564a8fc3f5db22d84c20db6a4c220ff3efa2808", "v1-rc.1", False),
+    "vessels/covenant": unit("c669d949282bdb47c8129a47f6aec56549fb56d9", "v1-rc.1", False),
     "crates/abi": unit("6fa57b72cc6cfe1cf16ed5875a8143273d977722", "v1-rc.1", True),
     "crates/desktop-compositor": unit("aa0b589c14cfe55c3d7df96c8e2a81ac2b24ad8b", "v1-rc.1", True),
     "crates/desktop-recovery": unit("b9b2e0ae735dafe000580d3027775bc439781d36", "v1-rc.1", True),
@@ -63,7 +65,7 @@ UNITS = {
     "vessels/darwin-veil": unit("321999e9ec04a32c478c12a4feb7c7ff2a7a5ba8", "v1-rc.3", True),
     "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
     "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
-    "vessels/linux-veil": unit("5ed9077712e673fb8db8e7711e3d9db037d2c1a4", "v1-rc.1", True),
+    "vessels/linux-veil": unit("a49df7f49d10554923bc6b3b7301e7a39cd6ff96", "v1-rc.3", True),
     "vessels/native-client": unit("3d269dfcba391c6c1f457d717ffc4c48b6d11f31", "v1-rc.1", True),
     "vessels/native-document-client": unit(
         "b3e4ebcc8545f3c0490c1f6f687d93109ef0bd19", "v1-rc.1", True
@@ -97,11 +99,11 @@ UNITS = {
     "vessels/supervised-renderer": unit(
         "6135e962d78fdaaa4399513ec016b2d71e2e82de", "v1-rc.1", True
     ),
-    "vessels/workspace-service": unit("9669dea8c88aa68cddd93e6fc09d7db9f902dc9f", "v1-rc.1", True),
+    "vessels/workspace-service": unit("624055facf97b5ce983b301f67e68ac588767ec2", "v1-rc.3", True),
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),
-    "tools/android-ndk": unit("f57f75f6791d4720cee2d525d8a2fd286aa40307", "v1-rc.1", True),
+    "tools/android-ndk": unit("317280ca446f224c0a0a29f25936c910e876bc07", "v1-rc.3", True),
     "tools/darwin": unit("6185e6610318c714295665de7a0156e5f7b68fb4", "v1-rc.4", True),
     "tools/windows-x64": unit("a811d4984623d6525d254be8de529d333e757a55", "v1-rc.1", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
@@ -171,21 +173,14 @@ def remote_tip(url: str) -> str:
 
 
 def tips(root: Path) -> int:
-    """Report pinned units whose own repository has moved past the pin.
+    """Compare published default tips with the recorded pins on request.
 
-    Work merged in a unit is not reachable from this repository until the pin
-    advances, so it can be landed and absent at the same time. The Oculus
-    lattice snap sat merged and out of the image for exactly this reason, and
-    nothing asked the question.
-
-    Contacts each unit's repository, so it is never part of ./djinn ci and runs
-    only when asked. Being behind is often deliberate, a pin being a reviewed
-    revision rather than a moving target, so a stale pin is reported and not a
-    failure. A remote that cannot be reached is a failure, because then the
-    report is incomplete and silence about a unit would read as agreement.
+    A difference can be a pending review, an older release or a separate
+    branch. The remote tip alone cannot establish ancestry. Report differences
+    without failing, but fail if any remote could not be checked.
     """
     inventory(root)
-    behind, unreachable = [], []
+    different, unreachable = [], []
     for name, entry in UNITS.items():
         try:
             tip = remote_tip(unit_url(name))
@@ -193,17 +188,17 @@ def tips(root: Path) -> int:
             unreachable.append((name, str(error) or "timed out"))
             continue
         if tip != entry.pin:
-            behind.append((name, entry.pin, tip))
-    for name, pin, tip in behind:
-        print(f"{name} is pinned behind its repository:")
+            different.append((name, entry.pin, tip))
+    for name, pin, tip in different:
+        print(f"{name} pin differs from its default branch")
         print(f"  pinned {pin}")
         print(f"  tip    {tip}")
     for name, reason in unreachable:
         print(f"{name}: could not reach {unit_url(name)}: {reason}", file=sys.stderr)
-    if behind:
+    if different:
         print(
-            f"{len(behind)} of {len(UNITS)} pins are behind. Review the unit's commits, then "
-            "advance its record in tools/source_units.py and its gitlink together."
+            f"{len(different)} of {len(UNITS)} pins differ. Review the commits before changing "
+            "a record in tools/source_units.py and its gitlink together."
         )
     elif not unreachable:
         print(f"Every pin is current: {len(UNITS)} checked.")
@@ -213,14 +208,15 @@ def tips(root: Path) -> int:
 def verify_checkout(root: Path, name: str) -> None:
     """Require a real, clean, pinned worktree with matching release metadata."""
     path = root / name
+    setup = f"python3 -I -B tools/source_units.py init {name}"
     if path.resolve() != path or not (path / ".git").exists() or (path / ".git").is_symlink():
-        raise ValueError(f"missing {name} checkout. Run ./setup.sh --components")
+        raise ValueError(f"missing {name} checkout. Run {setup}")
     try:
         toplevel = git(path, "rev-parse", "--show-toplevel").decode().strip()
     except subprocess.CalledProcessError as error:
         # A populated directory whose `.git` is not a real gitdir reaches here.
         # Report it as the unusable checkout it is, not as a subprocess failure.
-        raise ValueError(f"missing {name} checkout. Run ./setup.sh --components") from error
+        raise ValueError(f"missing {name} checkout. Run {setup}") from error
     if Path(toplevel) != path:
         raise ValueError(f"expected a separate checkout at {name}")
     if git(path, "rev-parse", "HEAD").decode().strip() != PINNED_GITLINKS[name]:

@@ -87,7 +87,7 @@ builds `build/darwin-runtime/fixture.macho` and embeds it in
 The host and the kernel each check the 408 resolved bytes against
 `30682c437f0df18f7d120d3206ef4ebf8a838bf319e2b33c677f1847c316b33b`.
 An SDK or linker producing different bytes needs review before use.
-The [design record](adr/0268-link-an-independent-darwin-runtime.md)
+The [design record](adr/0274-link-an-independent-darwin-runtime.md)
 describes the expected results and single-thread limit.
 
 ## Uniscreen guest
@@ -105,16 +105,23 @@ The checker also verifies the compiler, interpreter, assembler and
 `nillib/native/libnilruntime_freestanding.a`. The older Ny object test has
 a separate [generation pin](../tools/xtask/src/ny_object_artifact.rs).
 
+The Uniscreen image also needs `clang-18` on PATH. The build asks the
+pinned assembler to emit LLVM IR and uses the host compiler to optimize
+that IR for the workspace's 256 KiB executable allocation. Both objects
+must pass the same import check. Clang is separate from the verified NIL
+generation. See [ADR 0268](adr/0268-fit-guest-card-motion-in-the-workspace.md).
+
 Check the installed generation and build the guest from the Anomalous root.
 
 ```sh
 sha256sum runtime/manifest.json
+clang-18 --version
 ./djinn run -- ny-vessel-inspect
 ./djinn run -- uniscreen-image
 ```
 
 Uniscreen targets compile without the standard library and reject a changed
-toolchain or unexpected native imports. The Linux preview uses a
+toolchain or unexpected native imports. The separate Oculus Linux preview uses a
 [separate host SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
 
 Public Anomalous and NIL Framework GitHub releases currently lack an SDK
@@ -122,6 +129,81 @@ archive for the generation required by the artifact checker. If you already
 have it, install it in `runtime/` and run the verifier above. After
 `./setup.sh`, you can boot the [Rust workspace demo](../readme.md#boot-in-qemu)
 without this SDK.
+
+## Hosted Radeon renderer
+
+Start with the [Uniscreen guest](#uniscreen-guest) prerequisites. On
+x86-64 Linux add a C11 compiler, pkg-config, the development headers for
+libepoxy and SDL 2.0.18 or newer, and Mesa with surfaceless EGL. The
+compute shaders require OpenGL 4.5 and `GL_ARB_gpu_shader_int64`.
+The checked image build supplies the Ny object and freestanding runtime
+for all three commands. Run only from a trusted checkout.
+
+```sh
+./djinn run -- uniscreen-radeon-smoke
+./djinn run -- uniscreen-radeon-run
+./djinn run -- uniscreen-radeon-reference
+```
+
+The first command selects a Radeon context and compares each pixel with
+the CPU rows. The second opens one interactive SDL window. Press **S**,
+**Down** twice and **Enter** to check the renderer in Display. Press
+**Esc** then **Q** to quit. The third forces Mesa software for the same
+comparison. Hardware mode must fail under `LIBGL_ALWAYS_SOFTWARE=1`.
+The host controls scanout. See [ADR 0269](adr/0269-render-the-uniscreen-guest-on-a-hosted-radeon.md).
+
+To compare the physical GPU with independent QEMU captures, use fresh
+directories. Keep these local. The GPU check refuses to overwrite a file.
+
+```sh
+gpu=$(mktemp -d)
+guest=$(mktemp -d)
+ANOMALOUS_RADEON_CAPTURE="$gpu" ./djinn run -- uniscreen-radeon-smoke
+ANOMALOUS_UNISCREEN_CAPTURE="$guest" ./djinn run -- uniscreen-smoke
+for frame in cards-stage cards-reverse cards-free cards-enabled; do
+    cmp "$gpu/$frame.ppm" "$guest/$frame.ppm" || exit 1
+done
+```
+
+## Booted Uniscreen renderer
+
+Use the [hosted renderer prerequisites](#hosted-radeon-renderer) plus
+Linux memfd support, Python 3, QEMU x86-64 with Q35 and ivshmem-plain,
+and a GTK display for interactive use. Headless checks need no GTK session.
+Use a trusted host and checkout. The renderer receives drawing commands
+and can see the desktop pixels.
+
+```sh
+./djinn run -- uniscreen-queue-run
+./djinn run -- uniscreen-queue-smoke
+./djinn run -- uniscreen-queue-reference
+```
+
+Each command builds the separate `build/uniscreen-queue-dev.img`.
+Use `uniscreen-queue-image` to build it alone. Booting it without the
+launcher uses CPU vectors. The launcher requires the requested renderer
+at startup. For a machine without a Radeon, use the explicit Mesa
+reference check or launch the ordinary desktop with `uniscreen-run`.
+
+Press **S**, **Down** twice and **Enter**. Look for **Vesper / Radeon via
+QEMU** alongside **QEMU standard VGA** and **Threshold framebuffer**.
+Press **Esc** then **Q** to return to the guest shell. Close the QEMU
+window to release both processes. Restart the VM to obtain a fresh queue.
+
+The headless commands boot the same image first without the device,
+then with the requested renderer. They compare every rendered frame
+with CPU rows on the host and check complete guest scanouts, including
+the renderer label, free-card resizing and the palette. A stopped
+renderer forces the guest to replay the pending scene. The test then
+resumes the renderer, observes its late reply and checks further input,
+Display and shell recovery. Set `ANOMALOUS_QEMU_ACCEL=kvm` or `tcg` to
+choose the CPU backend. Set `ANOMALOUS_UNISCREEN_CAPTURE` to an existing
+directory to keep the QMP captures.
+
+[ADR 0271](adr/0271-queue-booted-uniscreen-scenes.md) describes the
+fixed machine and the private protocol. Linux retains the physical
+adapter and monitor. The guest still stages and presents a 1024 × 768
+RGB8 frame through Threshold.
 
 ## Refresh the shared runtime
 
@@ -156,11 +238,34 @@ for NIL tool names, `nilstd/`, `nillib/`, documentation, a manifest and a
 freestanding archive. Legacy tool lookup for an **installed** SDK does
 not imply that a historical builder can satisfy this contract.
 
+## Build a separate host SDK
+
+On Linux x86-64 the [NIL Framework launcher](https://github.com/exec-software/exec-nilf/blob/master/docs/djinn.md)
+initializes and checks the [pinned source units](https://github.com/exec-software/exec-nilf/blob/master/nilf.units.json)
+before building. Run these commands from the Anomalous root, skipping
+the clone if you already have a current framework checkout.
+
+```sh
+git clone https://github.com/exec-software/exec-nilf.git ../exec-nilf
+(cd ../exec-nilf && ./djinn sdk)
+export NIL_SDK="$(cd ../exec-nilf/.execute/djinn-void/sdk && pwd -P)"
+export NY_RUNTIME_DIR="$NIL_SDK"
+python3 -I -B tools/source_units.py init oculus vessels/atoma
+./djinn run -- oculus-all-smoke
+./djinn run -- uniscreen-card-smoke
+```
+
+The installed SDK supports hosted checks without replacing the guest
+`runtime/`. The interactive Linux preview also needs a display provider
+and compatible Lambda and Dimension sources. See the
+[Oculus dependencies](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
+
 ## Other SDK consumers
 
 - The [Djinn rebuild script](../.execute/djinn/code/scripts/build.sh)
   reads `NIL_SDK`. It accepts an installed SDK or a built framework tree
-  with `build/bin/nilcompiler` and `nilstd/src/`.
+  with `nilstd/src/` and a compiler in `.execute/djinn-void/cmake/bin/`,
+  `build/cmake/bin/` or `build/bin/`.
 - The [Oculus host tests](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies) use
   `NIL_SDK` or `.runtime/oculus-host/`. They need a compatible installed
   host SDK and separate Lambda sources. The interactive display and

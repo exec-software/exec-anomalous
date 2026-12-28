@@ -1,8 +1,8 @@
-# ADR 0267 — Check Darwin BSD replies in the caller
+# ADR 0273 — Check Darwin BSD replies in the caller
 
 - Status — Proposed
 - Date — 2026-12-28
-- Related decisions — [0242](0242-widen-the-caller-return-to-carry-a-darwin-failure.md), [0259](0259-run-darwin-as-a-sibling-personality.md) and [0266](0266-run-a-static-darwin-program-through-a-ny-veil.md)
+- Related decisions — [0242](0242-widen-the-caller-return-to-carry-a-darwin-failure.md), [0259](0259-run-darwin-as-a-sibling-personality.md) and [0272](0272-run-a-static-darwin-program-through-a-ny-veil.md)
 
 ## Context
 
@@ -13,7 +13,7 @@ what the caller sees after IRETQ, including when a BSD call fails.
 
 ## Decision
 
-Extend the single static test program from ADR 0266. Keep its entry,
+Extend the single static test program from ADR 0272. Keep its entry,
 stack, memory permissions and separate Ny service. The 446-byte image
 makes three calls from ring three.
 

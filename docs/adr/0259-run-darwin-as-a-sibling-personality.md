@@ -107,7 +107,7 @@ because on x86-64 the class byte is the only thing separating a Darwin BSD call
 from a bare Linux syscall number; collapsing them would hide a misrouted caller
 behind the answer given to a Mach trap.
 
-[ADR 0266](0266-run-a-static-darwin-program-through-a-ny-veil.md) carries
+[ADR 0272](0272-run-a-static-darwin-program-through-a-ny-veil.md) carries
 this design through guest execution. It adds the entry, native bindings
 and linked Ny payload, checks the blocked caller, and exercises the
 successful return and terminal exit. The failure case of ADR 0242 remains

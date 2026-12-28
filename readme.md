@@ -43,6 +43,15 @@ For hosted desktop development, run `./setup.sh --components` from the
 Anomalous root to include Cleanup. See the
 [verification guide](docs/djinn.md#check-storage-cleanup).
 
+## Package updates on Linux
+
+[Covenant (package manager)](specs/system/package-management.md#hosted-linux-preview)
+can update one component of a program while keeping compatible releases of
+the others. It checks the complete selection before switching and retains
+a working selection for operator rollback. The preview manages a Linux
+host directory. It leaves the guest and boot image alone.
+[Get the two source units](docs/source-units.md#covenant).
+
 ## Boot in QEMU
 
 Use x86-64 Linux with Git, Python 3.11 or newer, Bash, GNU binutils, a
@@ -97,7 +106,7 @@ optional VirtualBox workflow.
 ## Run Uniscreen in QEMU
 
 The native Ny desktop requires the [pinned guest SDK](docs/optional-runtime.md#uniscreen-guest)
-in `runtime/`. With that SDK installed, fetch Oculus, the display drivers
+in `runtime/` and `clang-18` on the build host. Fetch Oculus, the display drivers
 and the default agent, then launch the desktop.
 
 ```sh
@@ -106,6 +115,8 @@ and the default agent, then launch the desktop.
 ```
 
 Drag a free card's lower-right grip or press **Shift+Arrow** to resize it.
+Press **Enter** to stage it, then **H** to return to the free desk.
+Use **Canvas → Card motion** for immediate layout changes.
 Press **Tab** to switch desks or **Ctrl+K** to find commands, settings and
 shortcut bindings. Hover over an icon or press **/** to explore the UNIBAR.
 Use **Tab** on a tooltip to reach a related action such as **Personalize
@@ -115,7 +126,7 @@ enable particle motion and click the canvas for a ripple. **Q** from the
 desk returns to the shell.
 
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
-the desktop on the CPU. **Settings → Display** shows the PCI adapter
+the desktop on the CPU by default. **Settings → Display** shows the PCI adapter
 identified by [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
 and the preferred timing reported by [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)
 when available. The guest keeps the boot framebuffer. Search the palette
@@ -125,6 +136,18 @@ dispatch are still in development.
 
 Use `./djinn run -- uniscreen-smoke` for the [headless input, frame and
 shell checks](docs/development-guide.md#uniscreen-desktop).
+
+## Run the desktop on a Radeon GPU
+
+On a Linux development host, follow the [QEMU setup](docs/optional-runtime.md#booted-uniscreen-renderer)
+and run `./djinn run -- uniscreen-queue-run`. Anomalous boots in QEMU
+and sends each scene to Vesper on the host Radeon. **Settings → Display**
+shows the renderer alongside the guest adapter and Threshold scanout.
+If the renderer stops responding, the guest replays the frame on CPU.
+
+For a [standalone host preview](docs/optional-runtime.md#hosted-radeon-renderer),
+use `./djinn run -- uniscreen-radeon-run`. Linux owns the physical GPU
+and monitor in both modes.
 
 ## Design goals
 
@@ -168,13 +191,14 @@ it. Searches and changes to the view preserve the file's identity and history.
   exits successfully, [`echo`](docs/adr/0210-capture-linux-echo-output-and-exit.md)
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
-- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0263-map-the-android-linker-additional-stacks.md)
+- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/317280ca446f224c0a0a29f25936c910e876bc07/README.md) runs x86-64 startup code
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0270-register-the-android-linker-signal-stack.md)
   sets up the initial thread, supplies 40 bytes from guest RDRAND and
   names the page used for Bionic's random state. The linker receives
-  48 KiB for additional stacks and asks to protect the first 16 KiB.
-  The guest holds that request. The dynamic program has yet to reach
-  its entry point. Anomalous cannot launch APKs.
+  48 KiB for additional stacks. The guest protects the first 16 KiB
+  and registers the remaining 32 KiB as the thread's alternate signal stack.
+  Bionic's request to name that range stays pending. The dynamic program
+  has yet to reach its entry point. Anomalous cannot launch APKs.
 - Two static x86-64 Mach-O programs run in a separate user task. The
   [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
   checks BSD return registers. A second caller links the

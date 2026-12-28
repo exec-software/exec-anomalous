@@ -1,4 +1,4 @@
-//! Host-side static link for the opt-in Darwin C ABI proof (ADR 0268).
+//! Host-side static link for the opt-in Darwin C ABI proof (ADR 0274).
 //! Only the Ny leaf needs a second assembler. Leave the vessel SDK intact.
 
 use super::{darwin_process, ny_vessel_artifact, remove_optional_file};

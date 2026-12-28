@@ -292,7 +292,7 @@ pub(super) fn record(frame: scheduler_frame) -> [u8; 56] {
     bytes
 }
 
-/// Model the x86-64 BSD return seen by the caller (ADR 0267). An error
+/// Model the x86-64 BSD return seen by the caller (ADR 0273). An error
 /// has no secondary result. Its zero gate slot must leave RDX untouched.
 pub(super) fn returned_frame(
     mut before: scheduler_frame,

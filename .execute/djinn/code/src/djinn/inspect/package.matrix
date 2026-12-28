@@ -33,7 +33,7 @@ end paragraph
 public check-hoard receives root as text,
                             found as array of text returns array of text begin paragraph
     variable hoard as text is hoard-path with root being root
-    when not (directory-exists with path being hoard) then
+    when not (nil.std.io::directory_exists with path being hoard) then
         append (deviation with area being "hoard", problem being "the hoard is missing; the gospel is gone") to found
     end when
     give found
@@ -45,7 +45,7 @@ public check-corp-docs receives root as text,
                                 found as array of text returns array of text begin paragraph
     variable hoard as text is hoard-path with root being root
     variable docs as text is combine with part1 being root, part2 being "docs"
-    when not (directory-exists with path being docs) then
+    when not (nil.std.io::directory_exists with path being docs) then
         give found
     end when
     value names is directory-names with path being docs
@@ -162,7 +162,7 @@ end paragraph
 public check-source-copyright receives root as text,
                                        found as array of text returns array of text begin paragraph
     variable code-dir as text is combine with part1 being (area-path with root being root, area being "djinn"), part2 being "code"
-    when not (directory-exists with path being code-dir) then
+    when not (nil.std.io::directory_exists with path being code-dir) then
         give found
     end when
     variable all-files as array of text is []
@@ -205,7 +205,7 @@ end paragraph
 public check-warehouse receives root as text,
                                 found as array of text returns array of text begin paragraph
     variable warehouse as text is warehouse-path with root being root
-    when not (directory-exists with path being warehouse) then
+    when not (nil.std.io::directory_exists with path being warehouse) then
         append (deviation with area being "warehouse", problem being "the warehouse directory is missing") to found
         give found
     end when
@@ -218,7 +218,7 @@ public check-warehouse receives root as text,
                 value item is vec-get with listed, index
                 consider item
                     when Option.Some holding name then begin block
-                        when ends_with with path being name, suffix being ".json" then
+                        when nil.std.io::ends_with with path being name, suffix being ".json" then
                             append (deviation with area being "warehouse", problem being formatted "'{name}' is plaintext in the warehouse; the warehouse is sealed") to found
                         end when
                     end block
@@ -246,7 +246,7 @@ public inspect-run returns number begin paragraph
     end when
 
     variable hoard as text is hoard-path with root being root
-    when not (directory-exists with path being hoard) then
+    when not (nil.std.io::directory_exists with path being hoard) then
         say "djinn inspect: the hoard is missing — the gospel is gone"
         say formatted "  expected: {hoard}"
         give 3

@@ -503,10 +503,11 @@ launch description; rich parsing and policy live in dedicated vessels.
 
 ## Package and environment state
 
-Covenant resolves desired state into an immutable content-addressed graph. A
-transaction is previewed, fetched, verified, staged, and atomically activated.
-System generations support rollback without treating mutable user data as part
-of a package snapshot.
+[Covenant](package-management.md) selects complete package generations.
+The Linux preview verifies a local channel and stages changed components
+before switching the active selection. Rolling back a selection leaves
+mutable user data in place. Native guest installation and boot recovery
+remain separate work.
 
 ## Compatibility
 
@@ -559,6 +560,14 @@ The [twelfth launch](../../docs/adr/0263-map-the-android-linker-additional-stack
 provides twelve pages alongside the other two allocations. Bionic asks
 to remove access to the first four pages. The observer holds this
 `mprotect` and the supervisor retires the newest allocation first.
+The [thirteenth launch](../../docs/adr/0267-protect-the-android-linker-stack-prefix.md)
+removes user access to the first 16 KiB under the prepared reply. The
+other 32 KiB remain writable and non-executable. The next call,
+`sigaltstack`, stays pending.
+The [fourteenth launch](../../docs/adr/0270-register-the-android-linker-signal-stack.md)
+registers those eight pages on the calling thread. The observer holds
+the request to name that range `thread signal stack`. The supervisor
+verifies the binding and retires it before releasing the mapping.
 
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,

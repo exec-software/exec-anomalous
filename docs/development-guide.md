@@ -572,7 +572,8 @@ first command with `./setup.sh --scanner` to install it locally.
 ./djinn run -- list   # see all named targets
 ~~~
 
-Run `./setup.sh --components` to add the Vesper drivers, Atoma and Cleanup.
+Run `./setup.sh --components` to add the Vesper drivers, Atoma, Cleanup
+and the [Covenant units](source-units.md#covenant).
 For `./djinn check`, provision the
 [pinned Linux inputs](../readme.md#pinned-linux-regression-inputs) and the
 [standalone Oculus SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies). The suite checks
@@ -648,6 +649,13 @@ Choose the targets relevant to your change. Some need additional inputs.
 ./djinn run -- uniscreen-run # open the Anomalous Uniscreen in QEMU
 ./djinn run -- uniscreen-smoke # drive the guest through QMP and inspect the pixels
 ./djinn run -- uniscreen-render-smoke # exercise the CPU rasterizer and outlines
+./djinn run -- uniscreen-queue-image # build the opt-in Q35 guest
+./djinn run -- uniscreen-queue-run # boot with Vesper on a host Radeon
+./djinn run -- uniscreen-queue-smoke # check scanout, renderer loss and CPU replay
+./djinn run -- uniscreen-queue-reference # run the queue checks on Mesa software
+./djinn run -- uniscreen-radeon-run # run the same desktop on a Linux Radeon context
+./djinn run -- uniscreen-radeon-smoke # compare Radeon compute results against CPU rows
+./djinn run -- uniscreen-radeon-reference # run the compute checks through Mesa software
 ./djinn run -- uniscreen-card-smoke # check resize limits, fixed origins and snapping after a resize
 ./djinn run -- uniscreen-drawer-smoke # check all 4,004 placements and shortcut overrides in the strict host VM
 ./djinn run -- uniscreen-tooltip-smoke # check UNIBAR focus, hover and panel bounds in the strict host VM
@@ -679,10 +687,14 @@ bridge using existing installed dependencies; it launches no Electron window.
 
 ### Uniscreen desktop
 
+For GPU rendering inside the development VM, use the
+[booted Uniscreen renderer](optional-runtime.md#booted-uniscreen-renderer).
+The following ordinary image keeps the CPU path.
+
 Run `./setup.sh --components` to initialize the workspace, including
 Oculus, Vesper Radeon, Vesper EDID and Atoma.
 `./djinn run -- uniscreen-run` builds `build/uniscreen-dev.img` using the pinned
-[freestanding SDK](optional-runtime.md#uniscreen-guest). It boots Threshold
+[freestanding SDK](optional-runtime.md#uniscreen-guest) and `clang-18`. It boots Threshold
 and the workspace development kernel with the Oculus Ny entry. No display
 server or Lambda checkout is required in the image. Use **/** to explore
 the UNIBAR, **Ctrl+K** to search,
@@ -700,7 +712,10 @@ pixels, orderly withdrawal and an identical first frame on relaunch. It
 also compares the kernel PCI observation with the rendered adapter label
 on boots with one and two VGA devices. It checks two advertised timings,
 disabled EDID and ambiguous display discovery against the same fixed output.
-The motion test checks drift, a click ripple, input accounting and idle
+The card motion test checks the six presentations of a stage change,
+a Home reversal queued before the first idle step, a stationary desktop
+after settling and a single presentation when the preference is off.
+The particle test checks drift, a click ripple, input accounting and idle
 suppression while the pointer is held, while Canvas is open and on Plain.
 The resize test compares Geometry's pixels after undo and redo, exercises
 both grips on both desks, and checks the minimum, the far edge, stage

@@ -462,13 +462,13 @@ online and offline setup for 21 units, and its 16 freestanding runtime
 checks passed against the installed guest SDK.
 
 At this checkpoint the caller had yet to branch on a live failure. The
-[guest design](../../docs/adr/0266-run-a-static-darwin-program-through-a-ny-veil.md)
+[guest design](../../docs/adr/0272-run-a-static-darwin-program-through-a-ny-veil.md)
 keeps this program fixed and the [run guide](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/5601f48409804957a52a29b979b703dd69673153/README.md)
 documents the build and replay commands.
 
 ## The caller checks both BSD replies (2026-12-28)
 
-[ADR 0267](../../docs/adr/0267-check-darwin-bsd-replies-in-the-caller.md)
+[ADR 0273](../../docs/adr/0273-check-darwin-bsd-replies-in-the-caller.md)
 extends the fixture to 446 bytes. Its SHA-256 is
 `e417c10b326f8d88a9a75be9b41a1368a11c53e8ca1c85c63008feddac246e03`.
 The GNU assembler reference matched the 76 bytes of code and ten bytes

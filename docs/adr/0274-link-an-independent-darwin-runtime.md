@@ -1,8 +1,8 @@
-# ADR 0268 — Link an independent Darwin runtime
+# ADR 0274 — Link an independent Darwin runtime
 
 - Status — Proposed
 - Date — 2026-12-28
-- Related decisions — [0177](0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md), [0240](0240-implement-restricted-foreign-abis-ourselves.md), [0266](0266-run-a-static-darwin-program-through-a-ny-veil.md) and [0267](0267-check-darwin-bsd-replies-in-the-caller.md)
+- Related decisions — [0177](0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md), [0240](0240-implement-restricted-foreign-abis-ourselves.md), [0272](0272-run-a-static-darwin-program-through-a-ny-veil.md) and [0273](0273-check-darwin-bsd-replies-in-the-caller.md)
 
 ## Context
 

@@ -1,4 +1,4 @@
-//! Static library proof from ADR 0268. Both writes enter the same stub.
+//! Static library proof from ADR 0274. Both writes enter the same stub.
 //! The saved return PC and caller-owned words distinguish the call sites.
 #![forbid(unsafe_code)]
 

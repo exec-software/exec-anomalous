@@ -406,6 +406,12 @@ impl<T, const capacity: usize> event_channel<T, capacity> {
         self.length != 0 || self.pending_loss.is_some()
     }
 
+    #[cfg(any(test, feature = "workspace_gpu_queue"))]
+    #[must_use]
+    pub(crate) const fn half_full(&self) -> bool {
+        self.length >= capacity.div_ceil(2) || self.pending_loss.is_some()
+    }
+
     #[must_use]
     pub(crate) const fn terminal_reason(&self) -> Option<event_terminal_reason> {
         self.terminal

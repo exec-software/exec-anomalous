@@ -3611,6 +3611,10 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             workspace_dev::run(workspace_guard)
         }
+        Some("uniscreen-queue-image") => {
+            reject_extra_arguments(arguments)?;
+            workspace_dev::build_uniscreen_queue().map(|_| ())
+        }
         Some("uniscreen-image") => {
             reject_extra_arguments(arguments)?;
             workspace_dev::build_uniscreen().map(|_| ())
@@ -4028,7 +4032,7 @@ fn build_image_for_service(
     service: workspace_dev::service,
     resident_padding: Option<u32>,
 ) -> Result<built_image, String> {
-    if service == workspace_dev::service::uniscreen && kernel_features != [workspace_dev::feature] {
+    if service.is_uniscreen() && kernel_features != [workspace_dev::feature] {
         return Err("Uniscreen requires the workspace development kernel alone".into());
     }
     if resident_padding.is_some()
@@ -4278,7 +4282,9 @@ fn build_image_for_service(
     } else {
         None
     };
-    if service == workspace_dev::service::uniscreen {
+    if service == workspace_dev::service::uniscreen_queue {
+        build_kernel(&root, &["workspace_gpu_queue"])?;
+    } else if service.is_uniscreen() {
         build_kernel(&root, &["workspace_display_probe"])?;
     } else {
         build_kernel(&root, kernel_features)?;
@@ -4409,7 +4415,7 @@ fn build_image_for_service(
         kernel_link_options {
             companion_payload: darwin_veil,
             resident_padding,
-            discard_unreferenced_sections: service == workspace_dev::service::uniscreen
+            discard_unreferenced_sections: service.is_uniscreen()
                 || darwin_payload.is_some()
                 || native_editor_workspace::selected(kernel_features)
                 || shared_veil_smoke::selected(kernel_features)
@@ -4559,7 +4565,7 @@ fn build_image_for_service(
         native_manifest_selected,
     )?;
 
-    let stage_2_elf = link_stage_2(&root, &build, service == workspace_dev::service::uniscreen)?;
+    let stage_2_elf = link_stage_2(&root, &build, service.is_uniscreen())?;
     let stage_2 = binary_from_elf(&root, &stage_2_elf, &build.join("threshold_stage_2.bin"))?;
     let stage_2_extent = inspect_extent(
         &stage_2,
@@ -17241,7 +17247,7 @@ Usage:\n\
   cargo xtask smoke-linux-loader-cat boot and verify pinned cat at two RAM sizes\n\
   cargo xtask verify-linux-loader-cat-transcript LOG verify cat against its retained artifacts\n\
   cargo xtask build-android-linker build the Android 16 linker observation image\n\
-  cargo xtask smoke-android-linker verify Android linker startup through the 48 KiB stack allocation at two RAM sizes\n\
+  cargo xtask smoke-android-linker verify Android linker startup through alternate signal stack registration at two RAM sizes\n\
   cargo xtask verify-android-linker-transcript LOG verify a run against retained Android inputs\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
@@ -17323,6 +17329,7 @@ Usage:\n\
   cargo xtask owned-workspace-smoke verify its entry, input, pixels and cleanup\n\
   cargo xtask workspace-image build the persistent native window service image\n\
   cargo xtask workspace-run launch native windows, composition and configuration\n\
+  cargo xtask uniscreen-queue-image build the QEMU shared-memory Uniscreen image\n\
   cargo xtask uniscreen-image build the opt-in Ny Uniscreen guest image\n\
   cargo xtask uniscreen-run launch the Uniscreen in the workspace development guest\n\
   cargo xtask workspace-smoke verify native window interaction and fault withdrawal\n\
