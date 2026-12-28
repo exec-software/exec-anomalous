@@ -2,7 +2,7 @@
 
 Measured on 2026-12-28 with QEMU 8.2.2 on x86-64 Linux. Wine 9.0 ran
 only as a host reference. See [the run instructions](../../tools/windows-x64/README.md#run-rot13)
-and [ADR 0261](../../docs/adr/0261-run-a-windows-text-filter.md).
+and [ADR 0265](../../docs/adr/0265-run-a-windows-text-filter.md).
 
 ## Inputs
 
@@ -20,7 +20,12 @@ Anomalous main at `21951e54` already included the GetKey loader. It
 selected Oculus `136cb508` and Eidolon `7d87b419`. The NIL Framework root
 at `76668871` recorded 21 units in `nilf.units.json`. Each path, repository
 and selected commit agreed with its Git configuration, Git link and
-remote HEAD at inspection. The installed freestanding SDK has a separate
+remote HEAD at inspection. A second check at `5d709736` verified the 21
+selected source commits again, including updated agent, debugger and
+linker pins. Some component branches had moved ahead of the parent.
+The Windows branch also picked up the bounded transcript reader and
+source setup instructions from Anomalous `17b5601e`.
+The installed freestanding SDK has a separate
 identity. Its [vessel pin](../../tools/xtask/src/ny_vessel_artifact.rs)
 begins `5ce04b9c771b`. The previous planner's `7292b787e330` pin failed
 vessel inspection. Both builds now use the vessel check.

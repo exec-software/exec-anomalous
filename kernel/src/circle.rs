@@ -230,8 +230,8 @@ impl circle_table {
         }
     }
 
-    /// Nine launch mappings, the file graft, the first anonymous mapping
-    /// and a separate heap owner. Only the heap proof selects this capacity.
+    /// Nine launch mappings and three runtime owners. The Linux heap
+    /// proof and Android additional stacks proof select this capacity.
     #[cfg(all(
         feature = "linux_loader_entry_test",
         not(feature = "source_mapping_execute_test")

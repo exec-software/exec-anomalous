@@ -266,7 +266,7 @@ link admission within its own fixture.
 
 ### Current guest profile
 
-The opt-in [Uniscreen guest](../../oculus/README.md#boot-the-uniscreen-in-anomalous)
+The opt-in [Uniscreen guest](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous)
 shares the Ny command names and default bindings and the Matrix stage edges.
 It hosts two desks, each with two regions, in the existing workspace
 development service. The Ny presenter handles selection, loose placement,

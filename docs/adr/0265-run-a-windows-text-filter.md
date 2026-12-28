@@ -1,8 +1,8 @@
-# ADR 0261 — Run a Windows text filter
+# ADR 0265 — Run a Windows text filter
 
 - Status — Accepted for the pinned ROT13 x64 proof
 - Date — 2026-12-28
-- Related decisions — [0256](0256-plan-a-windows-image-in-a-ny-user-task.md), [0257](0257-deliver-a-windows-image-after-boot.md) and [0260](0260-separate-windows-code-and-imports.md)
+- Related decisions — [0256](0256-plan-a-windows-image-in-a-ny-user-task.md), [0257](0257-deliver-a-windows-image-after-boot.md) and [0264](0264-separate-windows-code-and-imports.md)
 
 ## Context
 

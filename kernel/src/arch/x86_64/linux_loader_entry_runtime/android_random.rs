@@ -14,9 +14,9 @@ pub(super) fn admits(start: u64, end: u64, rsp: u64, address: u64, length: u64) 
             .is_some_and(|size| stack_output_at_offset(start, size, rsp, address, length, 0x88))
 }
 
-// Explicitly erase the two private buffers even when no later Rust read
+// Explicitly erase private buffers even when no later Rust read
 // observes them. No claim is made about compiler temporaries or registers.
-pub(super) fn erase(bytes: &mut [u8; width]) {
+pub(super) fn erase(bytes: &mut [u8]) {
     for byte in bytes {
         // SAFETY: Each pointer is an exclusive, live byte of this buffer.
         unsafe { core::ptr::write_volatile(byte, 0) }

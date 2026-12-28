@@ -1,4 +1,4 @@
-# ADR 0260 — Separate Windows code and imports
+# ADR 0264 — Separate Windows code and imports
 
 - Status — Accepted for the planned Windows peer
 - Date — 2026-12-28

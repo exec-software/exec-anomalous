@@ -1,8 +1,8 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker entropy delivery (2026-12-27)
+## Android 16 linker additional stacks (2026-12-28)
 
-The pinned x86-64 `linker64` runs eight times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs twelve times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -26,7 +26,37 @@ The next request, a private anonymous read/write `mmap` for 1,104 bytes,
 stays pending. See [ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md)
 for the source's trust limits.
 
-In the last four launches the caller retains its thread pointer and
+The ninth launch returns `0x140000000` from that mapping request.
+The new page is writable, non-executable and zeroed across all
+4,096 bytes. The 12 KiB thread allocation remains at `0x100000000`.
+Bionic next calls `prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, ...)` with
+the new address, length 1,104 and the name `arc4random data`. The
+observer holds this call. The supervisor withdraws the new page before
+releasing the thread allocation.
+
+The tenth launch names the second allocation and returns zero after
+rejecting a nonzero completion. Bionic initializes its stack guard.
+The supervisor verifies that word against the original writable image
+and checks all remaining TCB bytes. The next request is
+`sched_getscheduler(0)`. The caller remains suspended until retirement.
+Only the first argument is exposed. The complete private frame is
+checked before the transcript omits unrelated registers.
+
+The eleventh launch first refuses a result of 1, then returns
+`SCHED_OTHER` (0) for the same request. This is a fixed policy for the
+test thread. The live name follows the next call ticket and the
+supervisor checks the stack guard again. Bionic requests a private
+anonymous read/write mapping for 49,152 bytes. The observer holds this
+third `mmap` with all six arguments visible. No stack pages are added.
+
+The twelfth launch returns `0x180000000` for the third allocation.
+The twelve pages start zeroed, writable and non-executable. Both
+earlier mappings remain live. Bionic calls
+`mprotect(0x180000000, 16384, PROT_NONE)`. The observer receives three
+arguments. The supervisor leaves the protection request unanswered
+and withdraws the allocations in reverse order.
+
+From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
 guest restores the original page tree and allocator counts. Shared
@@ -45,8 +75,12 @@ loading, APKs and framework services remain open.
 [ADR 0234](../../docs/adr/0234-register-the-android-linker-exit-word.md) ·
 [ADR 0236](../../docs/adr/0236-check-the-android-linker-device-path.md) ·
 [ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
+[ADR 0238](../../docs/adr/0238-map-the-android-linker-random-state.md) ·
+[ADR 0261](../../docs/adr/0261-name-the-android-linker-random-state.md) ·
+[ADR 0262](../../docs/adr/0262-return-the-android-linker-scheduling-policy.md) ·
+[ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Entropy.md)
+[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 
@@ -2043,7 +2077,7 @@ establishes foreign or Electron compatibility.
 | Bounded Ny object | Proposed ADR 0049 compiles one scalar source with the pinned SDK and preserves its emitted object, linking an inspected startup shim for initialized data, generated integer/f64 work, timer returns and failure/peer contrast. All 30 targets passed on 272 unchanged frozen files, including two-size TCG/AMD-host KVM proofs. | One fixed object and four narrow runtime hooks; no hosted runtime, general Ny target, arbitrary executable admission, stable application ABI or Antimatter execution. |
 | Bounded native application | Proposed ADR 0050 qualifies independent Rust editor/service tasks, canonical copied surface/input packets, seven real Antimatter reference states, terminal revocation and one deferred final presentation. All 33 matrix jobs passed on 291 unchanged frozen files, including two-size TCG/KVM and capture proofs. | Printable ASCII through 31 bytes, one undo entry, scripted commands and a 128×8 software surface. No full Electron editor, Ny frontend, physical input or stable application ABI; that checkpoint used host-extracted payloads. |
 | Windows x64 console | [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md) checks a PE32+ section in a user-mode Ny vessel. Two imports reach the native console. Wine and the guest agree on the successful 23-byte write. | Two pinned, statically bound fixtures. No general PE loading, independent Windows process, NT syscalls, DLL runtime, GUI or IA-32. |
-| Windows x64 filter | [ADR 0261](../../docs/adr/0261-run-a-windows-text-filter.md) runs LTR Data ROT13 with separate code and import permissions, writable zero-fill and a second read at EOF. | One pinned disk and one 1–16 byte printable ASCII chunk. Only zero-duration Sleep. |
+| Windows x64 filter | [ADR 0265](../../docs/adr/0265-run-a-windows-text-filter.md) runs LTR Data ROT13 with separate code and import permissions, writable zero-fill and a second read at EOF. | One pinned disk and one 1–16 byte printable ASCII chunk. Only zero-duration Sleep. |
 | Windows x64 GetKey | [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md) receives LTR Data GetKey over COM1 after boot. A separate Ny task resolves five imports. All 95 printable keys match Wine for echo and exit. | One pinned release per boot, fixed placement policy, one input and one output byte. No general PE launcher. |
 | Userspace ELF loading | Proposed ADR 0051 implements a ring-3 parser of one canonical two-segment ELF64 profile, copied 96-byte inert plans, exact trusted-manifest admission, loader reclamation, and native/ELF route comparison. All 35 matrix jobs passed on 302 unchanged frozen files, including two-size TCG/KVM proofs and captures. | Inspected fixture with native `int 0xf4` startup/services. No arbitrary ELF, Linux personality, dynamic linker, TLS, foreign authority or stable loader API. |
 | Window content | Native immutable RGB8 frames, granted content owners, clipping, and complete-frame publication are implemented. | Producer and compositor share one trusted workspace vessel; no independent application or foreign graphics protocol. |

@@ -23,6 +23,11 @@ pub(super) struct witness {
 }
 
 impl witness {
+    #[cfg(feature = "android_linker_test")]
+    pub(super) fn guard_matches(&self, live: &Self, guard: &[u8; 8]) -> bool {
+        self.bytes[40..48] == [0; 8] && *guard != [0; 8] && live.bytes[40..48] == *guard
+    }
+
     pub(super) fn verify(&self, other: &Self) -> Result<(), &'static str> {
         if self != other {
             return Err("android_stack_changed");
@@ -202,6 +207,22 @@ mod tests {
             let sample = || capture(&tasks, &scheduler, call, bounds, 0x3000, base, read).unwrap();
             let observed = sample();
             observed.verify(&sample()).unwrap();
+            #[cfg(feature = "android_linker_test")]
+            {
+                let mut original = observed;
+                original.bytes[40..48].fill(0);
+                let guard = [0xa5; 8];
+                assert!(!original.guard_matches(&original, &[0; 8]));
+                assert!(!observed.guard_matches(&observed, &guard));
+                for i in 0..span_bytes {
+                    let mut current = observed;
+                    current.bytes[i] ^= 1;
+                    let matches = original.guard_matches(&current, &guard);
+                    current.bytes[40..48].fill(0);
+                    assert!(!matches || original.verify(&current).is_err());
+                }
+                assert!(original.guard_matches(&observed, &guard));
+            }
             if let Some(first) = previous {
                 assert_ne!(first_sequence, Some(call.sequence()));
                 first.verify(&observed).unwrap();

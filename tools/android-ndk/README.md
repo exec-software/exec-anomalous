@@ -102,12 +102,11 @@ The disk image alone lacks the program and interpreter. Keep the local
 `build/android-linker/` directory for the verification commands. They
 reconstruct the launch from retained files without access to the SDK.
 
-Each boot runs eight launches of the same interpreter. The smoke test
+Each boot runs twelve launches of the same interpreter. The smoke test
 uses QEMU TCG with `-cpu Nehalem,+rdrand` and allows ten minutes
 per boot. A custom VM must expose RDRAND. If the instruction is
-unavailable or its retry limit is reached,
-the last launch fails with `android_entropy_unavailable` before writing
-to the caller.
+unavailable or its retry limit is reached, the eighth launch fails
+with `android_entropy_unavailable` before writing to the caller.
 
 | Launch | Successful returns | Unanswered request |
 | --- | --- | --- |
@@ -119,37 +118,69 @@ to the caller.
 | Sixth | Same first five returns, then the second `gettid` returns 1 | `faccessat(AT_FDCWD, "/dev/urandom", R_OK)` |
 | Seventh | Same first six returns, then the access check returns 0 | `getrandom(buf, 40, GRND_NONBLOCK)` |
 | Eighth | Same first seven returns, then `getrandom` returns 40 | Private anonymous read/write `mmap` for 1,104 bytes |
+| Ninth | Same first eight returns, then `mmap` returns `0x140000000` | `prctl` to name the mapping `arc4random data` |
+| Tenth | Same first nine returns, then `prctl` returns 0 | `sched_getscheduler(0)` |
+| Eleventh | Same first ten returns, then `sched_getscheduler(0)` returns 0 | Private anonymous read/write `mmap` for 49,152 bytes |
+| Twelfth | Same first eleven returns, then `mmap` returns `0x180000000` | `mprotect(0x180000000, 16384, PROT_NONE)` |
 
 All three tasks retire in each launch. From the fourth launch onward,
 both pointers in `kernel.android_linker_test.mapping_reply` must equal
-4294967296. The last four launches each produce a
+4294967296. Starting at launch five, look for a
 `kernel.android_linker_test.tid_reply`. Check that the word in the
 interpreter region stays 1 before registration, at commit and at
 retirement. The observer exercises two rejected stages and two rejected
-completions for each registration. The last three launches also
-reject reuse of the registration token for the second `gettid`.
+completions for each registration. From launch six onward, the observer
+also rejects reuse of the registration token for the second `gettid`.
 
-Look for one `kernel.android_linker_test.access_reply` in each of the last
-two launches. Its `path_hex` field must equal `2f6465762f7572616e646f6d00`.
+From launch seven onward, look for one `kernel.android_linker_test.access_reply`
+per launch. Its `path_hex` field must equal `2f6465762f7572616e646f6d00`.
 The first two reads leave the observer's destination unchanged. The
 third delivers all 13 bytes, including the NUL. Replay checks the
 pathname against the initialized read-only bytes of the retained image.
 
-The eighth launch adds one `kernel.android_linker_test.entropy_reply`.
+Each launch from the eighth includes one `kernel.android_linker_test.entropy_reply`.
 Its provider is `rdrand`. Check for three rejected proposals, two rejected
 completions, a verified readback and a 40-byte result. The observer
 receives only metadata. The transcript omits the bytes and any digest of
 them. The access result is still a fixture and the guest opens no device.
 
-The final `held` record preserves the second `mmap` frame. The last
-`passed` record reports nine raw calls, eight returns and 46 native
-operations. Replay verifies the reported checks and the control flow.
-It cannot measure the quality of the entropy source.
+Each launch from the ninth records a
+`kernel.android_linker_test.state_mapping_reply`. Check that `byte_length`
+is 1104, `rounded_bytes` is 4096 and `thread_mapping_base` still names
+the original allocation. The supervisor rejects a page-sized proposal,
+a duplicate and a completion naming the earlier allocation.
 
-Regenerate older logs before verification. The verifier needs all eight
-launches and their matching retained files. Its input limit is 96 KiB
+The ninth launch holds the naming request. From the tenth onward, look for
+`kernel.android_linker_test.vma_name_reply`. Check that the rejected
+result is 1, the accepted result is 0 and `name_hex` includes the final
+zero of `arc4random data`. Replay matches all 16 bytes against the
+retained interpreter. The guest checks the live name and stack guard
+at the next call. It records no guard value.
+
+The tenth launch holds the scheduler query. From the eleventh onward, look for
+`kernel.android_linker_test.scheduler_reply` with one rejected result
+of 1 and a return value of 0. Both the earlier hold and this reply have
+`argument_count=1` and `frame_projected=true`. Only the process ID is
+an input. Unused arguments and saved general registers appear as zero.
+
+The eleventh launch holds the third mapping request. In the twelfth,
+check `kernel.android_linker_test.stack_mapping_reply` for six arguments,
+a rejected 16 KiB proposal, two stage refusals and a rejected completion
+with the earlier address `0x140000000`. The successful reply supplies
+49,152 bytes at `0x180000000`. Both earlier allocations remain live.
+
+The last `held` record has `argument_count=3` and `frame_projected=true`.
+Check sequence 13 for syscall 10 with arguments
+`[6442450944, 16384, 0, 0, 0, 0]`. The guest leaves page permissions
+unchanged. It compares complete frames before omitting unused registers.
+The last `passed` record reports 13 raw calls, 12 returns and 64 native
+operations. Replay checks the records and control flow. Only a live
+run can check the private memory contents.
+
+Regenerate older logs before verification. The verifier needs all twelve
+launches and their matching retained files. Its input limit is 192 KiB
 per boot and 4 KiB per record.
 
 The dynamic program's `hello.c` output remains a result from the stock
-emulator. See [ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md)
-and the [guest measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Entropy.md).
+emulator. See [ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md)
+and the [guest measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md).

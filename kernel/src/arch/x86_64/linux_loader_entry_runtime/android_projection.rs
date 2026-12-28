@@ -1,0 +1,104 @@
+#![forbid(unsafe_code)]
+
+//! After random initialization, only publish registers identified as
+//! inputs by this test profile. The complete frame stays in the supervisor.
+
+pub(in crate::arch::x86_64) fn arguments(sequence: u64, raw: [u64; 6]) -> Option<[u64; 6]> {
+    match sequence {
+        11 => Some([raw[0], 0, 0, 0, 0, 0]),
+        // All six inputs are public for the pinned allocation. Refuse an
+        // unexpected tuple before it can expose scratch registers.
+        12 if raw == [0, 0xc000, 3, 0x22, 0xffff_ffff, 0] => Some(raw),
+        // Only the leading three registers belong to the protection
+        // request. Never expose the previous mapping's scratch arguments.
+        13 if matches!(raw, [0x1_8000_0000, 0x4000, 0, ..]) => {
+            Some([raw[0], raw[1], raw[2], 0, 0, 0])
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn argument_count(sequence: u64) -> u64 {
+    match sequence {
+        11 => 1,
+        12 => 6,
+        13 => 3,
+        _ => unreachable!(),
+    }
+}
+
+pub(super) fn frame(words: &[u64; 22], sequence: u64) -> [u64; 22] {
+    // linux_loader_reply::frame_words order. Include RAX, RCX, RDI, R11,
+    // the trap metadata and the hardware return frame.
+    let mut public = [0; 22];
+    for i in [0, 2, 6, 10, 15, 16, 17, 18, 19, 20, 21] {
+        public[i] = words[i];
+    }
+    if sequence == 12 || sequence == 13 {
+        // RSI and RDX are inputs for both mmap and mprotect.
+        public[5] = words[5];
+        public[3] = words[3];
+    }
+    if sequence == 12 {
+        for i in [7, 8, 9] {
+            public[i] = words[i];
+        }
+    }
+    public
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_argument_evidence_excludes_all_unrelated_registers() {
+        let original = core::array::from_fn(|i| i as u64 + 1);
+        let copy = frame(&original, 11);
+        assert_eq!(
+            copy,
+            [
+                1, 0, 3, 0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 0, 16, 17, 18, 19, 20, 21, 22
+            ]
+        );
+        assert_eq!(arguments(11, [7; 6]), Some([7, 0, 0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn protection_query_masks_scratch_and_checks_the_exact_subrange() {
+        let raw = [0x1_8000_0000, 0x4000, 0, 11, 22, 33];
+        assert_eq!(arguments(13, raw), Some([raw[0], raw[1], 0, 0, 0, 0]));
+        for index in 0..3 {
+            let mut different = raw;
+            different[index] ^= 1;
+            assert_eq!(arguments(13, different), None);
+        }
+        let original = core::array::from_fn(|i| i as u64 + 1);
+        assert_eq!(
+            frame(&original, 13),
+            [
+                1, 0, 3, 4, 0, 6, 7, 0, 0, 0, 11, 0, 0, 0, 0, 16, 17, 18, 19, 20, 21, 22
+            ]
+        );
+        assert_eq!(arguments(14, raw), None);
+    }
+
+    #[test]
+    fn later_frame_discloses_only_the_exact_six_inputs_and_hardware_state() {
+        let input = [0, 0xc000, 3, 0x22, 0xffff_ffff, 0];
+        assert_eq!(arguments(12, input), Some(input));
+        assert_eq!(arguments(13, input), None);
+        for i in 0..6 {
+            let mut changed = input;
+            changed[i] ^= 1 << 32;
+            assert_eq!(arguments(12, changed), None);
+        }
+        let original = core::array::from_fn(|i| i as u64 + 1);
+        assert_eq!(
+            frame(&original, 12),
+            [
+                1, 0, 3, 4, 0, 6, 7, 8, 9, 10, 11, 0, 0, 0, 0, 16, 17, 18, 19, 20, 21, 22
+            ]
+        );
+    }
+}

@@ -885,8 +885,8 @@ important state depends only on color, depth, animation, or pixels.
   and resolves five imports. Only the application receives the loaded
   image. The [loader](adr/0257-deliver-a-windows-image-after-boot.md)
   receives the file after boot and checks the whole-file digest.
-  [Separate code and import permissions](adr/0260-separate-windows-code-and-imports.md)
-  and [a bounded text filter](adr/0261-run-a-windows-text-filter.md)
+  [Separate code and import permissions](adr/0264-separate-windows-code-and-imports.md)
+  and [a bounded text filter](adr/0265-run-a-windows-text-filter.md)
   cover two released programs. Next, qualify repeated input deliveries,
   independent handle lifetimes and shared placement rules across images.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,

@@ -46,33 +46,50 @@ manifest and the files it names.
 
 ## Uniscreen guest
 
-Initialize the display and agent packages with
-`git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
+Initialize Oculus, the display drivers and the default agent with
+`git submodule update --init oculus vesper/radeon vesper/edid vessels/atoma`.
 Their portable Ny sources enter the guest. Linux hardware checks use a
 separate host SDK and are optional.
 
 Use the same immutable `runtime/` generation as the freestanding Ny rite
-vessel. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
-pins the manifest SHA-256
-`5ce04b9c771b5f2e159336433cecdd075eea1b35753401950a6f6e0da93d9551`,
-the compiler, interpreter and assembler, and `nillib/native/libnilruntime_freestanding.a`.
-Run `cargo xtask ny-vessel-sdk-path` to verify these files and print the
-resolved installation path. The Windows planners use this same check
-before compiling. Run `./djinn run -- ny-vessel-inspect` to build the vessel. The
+vessel. [Uniscreen](../tools/xtask/src/workspace_dev/uniscreen.rs) calls
+the [vessel checker](../tools/xtask/src/ny_vessel_artifact.rs) directly.
+Its `generation` constant is the required SHA-256 of `runtime/manifest.json`.
+The checker also verifies the compiler, interpreter, assembler and
+`nillib/native/libnilruntime_freestanding.a`. The older Ny object test has
+a separate [generation pin](../tools/xtask/src/ny_object_artifact.rs).
+
+The Windows planners use the same verifier. Run
+`cargo xtask ny-vessel-sdk-path` to check the installation and print its
+resolved directory. To build Uniscreen, run the following commands from
+the Anomalous root.
+
+```sh
+cargo xtask ny-vessel-sdk-path
+./djinn run -- ny-vessel-inspect
+./djinn run -- uniscreen-image
+```
+
 Uniscreen targets compile without the standard library and reject a changed
 toolchain or unexpected native imports. The Linux preview uses a
-[separate host SDK](../oculus/README.md#dependencies).
+[separate host SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
+
+Public Anomalous and NIL Framework GitHub releases currently lack an SDK
+archive for the generation required by the artifact checker. If you already
+have it, install it in `runtime/` and run the verifier above. A plain checkout
+can boot the [Rust workspace demo](../readme.md#boot-in-qemu) without this SDK.
 
 ## Refresh the shared runtime
 
 If you already have a compatible SDK, use the directory override above.
 To build and replace the shared `runtime/` instead, choose a trusted source
 checkout explicitly. The refresh executes that checkout's own builder and
-validator. The [NIL Framework root](https://github.com/exec-software/exec-nilf)
-pins its compiler, assembler, interpreter, standard library, freestanding
-runtime and other units as submodules. Initialize the versions selected
-by that root before building from source. Installed SDKs need no source
-checkout. Run from the Anomalous root.
+validator. The [NIL Framework parent](https://github.com/exec-software/exec-nilf)
+selects independently versioned sources in
+[`nilf.units.json`](https://github.com/exec-software/exec-nilf/blob/master/nilf.units.json).
+Initialize the submodules at the commits selected by that checkout before
+running the builder. A shared release label alone cannot identify the exact
+sources. Run the refresh from the Anomalous root.
 
 ```sh
 git -C /absolute/path/to/exec-nilf submodule update --init --recursive

@@ -51,6 +51,12 @@ mod address_space;
 #[path = "x86_64/linux_loader_entry_runtime/android_exit_word.rs"]
 mod android_exit_word;
 #[cfg(all(test, feature = "android_linker_test"))]
+#[path = "x86_64/owned_execution/android_name.rs"]
+mod android_name;
+#[cfg(all(test, feature = "android_linker_test"))]
+#[path = "x86_64/linux_loader_entry_runtime/android_projection.rs"]
+mod android_projection;
+#[cfg(all(test, feature = "android_linker_test"))]
 #[path = "x86_64/linux_loader_entry_runtime/android_random.rs"]
 mod android_random;
 #[cfg(test)]

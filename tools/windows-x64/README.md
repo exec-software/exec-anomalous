@@ -63,7 +63,7 @@ second smoke sample from the repository root, use the following command.
 cargo xtask verify-ny-filter-peer-transcript /absolute/path/to/serial-tcg-320M-48656c6c6f2c204e7921.log 'Hello, Ny!' 'Uryyb, Al!'
 ```
 
-[ADR 0261](../../docs/adr/0261-run-a-windows-text-filter.md) describes
+[ADR 0265](../../docs/adr/0265-run-a-windows-text-filter.md) describes
 the single-chunk limit, the `Sleep(0)` behavior and the separate disk
 for each reviewed application.
 
@@ -193,7 +193,7 @@ these events in a successful 51-record serial log.
 
 GetKey's one-byte console calls use separate byte and DWORD locations in
 the caller's live stack. A write may also read from the initialized data
-after the five bound import addresses. [ADR 0260](../../docs/adr/0260-separate-windows-code-and-imports.md)
+after the five bound import addresses. [ADR 0264](../../docs/adr/0264-separate-windows-code-and-imports.md)
 describes the range checks and the runtime placement on the code page.
 
 The two user tasks reuse virtual addresses. Check `plan/visits.txt` for
