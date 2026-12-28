@@ -668,6 +668,9 @@ mod display_pci;
 #[cfg(test)]
 mod workspace_mailbox;
 
+#[cfg(test)]
+mod workspace_queue;
+
 #[cfg(all(
     feature = "interrupt_test",
     not(feature = "supervised_renderer_test"),

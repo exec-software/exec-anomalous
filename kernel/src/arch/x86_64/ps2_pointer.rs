@@ -112,6 +112,11 @@ impl pointer_source {
         true
     }
 
+    #[cfg(any(test, feature = "workspace_gpu_queue"))]
+    fn pressure(&self) -> bool {
+        self.length >= queue_capacity / 2 || (self.lost.is_some() && !self.loss_delivered)
+    }
+
     fn ready(&self) -> bool {
         self.length != 0 || (self.lost.is_some() && !self.loss_delivered)
     }
@@ -227,6 +232,12 @@ pub(super) fn before_keyboard_reset() {
         // SAFETY: The keyboard consumer holds IF clear for resynchronization.
         unsafe { pointer_state.with(pointer_source::lose) };
     }
+}
+
+#[cfg(feature = "workspace_gpu_queue")]
+pub(in super::super) fn pressure() -> bool {
+    // SAFETY: The workspace gate checks before sleeping with IF clear.
+    unsafe { pointer_state.with(|state| state.pressure()) }
 }
 
 pub(in super::super) fn ready() -> bool {
@@ -485,6 +496,22 @@ mod tests {
             assert_eq!(source.pop().unwrap().unwrap().sequence(), 0);
         }
     }
+    #[test]
+    fn pointer_pressure_leaves_space_for_release_during_display_replay() {
+        let mut source = pointer_source::new();
+        source.start().unwrap();
+        for _ in 0..queue_capacity / 2 {
+            assert!(!source.pressure());
+            packet(&mut source, [9, 1, 0]);
+        }
+        assert!(source.pressure());
+        packet(&mut source, [8, 0, 0]);
+        assert!(source.pop().unwrap().is_some());
+        assert!(source.pressure());
+        assert!(source.pop().unwrap().is_some());
+        assert!(!source.pressure());
+    }
+
     #[test]
     fn full_queue_preserves_older_motion_before_one_loss() {
         let mut source = pointer_source::new();

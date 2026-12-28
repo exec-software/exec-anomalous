@@ -232,6 +232,20 @@ class component_tests(unittest.TestCase):
             os.environ["PROOF"] = output
             self.assertEqual(self.invoke("oculus-layout-smoke"), 1)
 
+    def test_canvas_build_uses_the_same_provider_as_the_launcher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            siblings = Path(directory)
+            self.root = siblings / "exec-anomalous"
+            self.oculus = self.root / "oculus"
+            self.oculus.mkdir(parents=True)
+            legacy = "exec-nil-framework-display"
+            current = "exec-nilf-display"
+            for name in (legacy, current):
+                (siblings / name).mkdir()
+                with self.subTest(name=name), mock.patch.object(components, "_exec") as invoke:
+                    self.assertEqual(self.invoke("oculus-canvas-preview-smoke"), 0)
+                    self.assertEqual(invoke.call_args_list[0].args[3], "../../" + name)
+
     def test_host_launchers_use_fixed_arguments_and_external_display_build(self):
         os.environ["DISPLAY_ROOT"] = "../display with spaces"
         with mock.patch.object(components, "_exec") as invoke:
