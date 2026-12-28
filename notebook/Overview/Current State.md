@@ -21,26 +21,25 @@ The host sends it after boot, and the guest checks its digest before
 accepting a key. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
 still check the console call and refusal paths.
 
-## Current Android checkpoint — Bionic requests a stack guard region
+## Current Android checkpoint — Bionic requests an alternate signal stack
 
-`./djinn run -- android-linker-smoke` runs twelve launches. The eleventh
-holds the 48 KiB allocation request. In the twelfth, Bionic receives
-`0x180000000` while the 12 KiB thread allocation and named random state
-remain live. It asks to remove access to the first 16 KiB with
-`mprotect(0x180000000, 16384, PROT_NONE)`. The guest holds this call
-and retires all three allocations in reverse order.
+`./djinn run -- android-linker-smoke` runs thirteen launches. The
+twelfth holds `mprotect(0x180000000, 16384, PROT_NONE)`. The thirteenth
+installs the four-page guard, verifies the eight remaining pages and
+holds `sigaltstack(0x7fff0000e930, NULL)`.
 
-Next, protect just those four pages, verify that the remaining eight
-stay writable and observe the next call. The dynamic API 35 program
+The descriptor in the live guest selects `0x180004000`, flags zero
+and size 32,768. Next, validate the descriptor under the suspended
+call and register it for that thread. The dynamic API 35 program
 has only printed its 21 bytes on the stock emulator.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
+[ADR 0267](../../docs/adr/0267-protect-the-android-linker-stack-prefix.md) ·
 [Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
-[Linker measurements](../Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
+[Linker measurements](../Development/2026-12-28%20Android%20Linker%20Stack%20Guard.md)
 
 Keep Linux as a regression while Android work continues. The Windows
 console experiment runs independently of Android and the Apple work.

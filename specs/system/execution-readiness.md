@@ -1,8 +1,8 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker additional stacks (2026-12-28)
+## Android 16 linker stack guard (2026-12-28)
 
-The pinned x86-64 `linker64` runs twelve times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs thirteen times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -56,6 +56,15 @@ earlier mappings remain live. Bionic calls
 arguments. The supervisor leaves the protection request unanswered
 and withdraws the allocations in reverse order.
 
+The thirteenth launch rejects result 1 on that same protection request.
+After the zero reply, the first four pages are absent from the caller's
+page table. The remaining eight retain their original backing, write
+permission and execution restriction. The supervisor rejects copies
+into or out of the guard, including the seam, and validates the suffix.
+The observer receives two inputs for `sigaltstack(0x7fff0000e930, NULL)`.
+It holds that call without registering a signal stack. All twelve pages
+remain owned through withdrawal.
+
 From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
@@ -79,8 +88,9 @@ loading, APKs and framework services remain open.
 [ADR 0261](../../docs/adr/0261-name-the-android-linker-random-state.md) ·
 [ADR 0262](../../docs/adr/0262-return-the-android-linker-scheduling-policy.md) ·
 [ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
-[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
-[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
+[ADR 0267](../../docs/adr/0267-protect-the-android-linker-stack-prefix.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/5acfd497abf6e73089f8a700ba20ed5f44e90bbf/README.md) ·
+[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Stack%20Guard.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 
