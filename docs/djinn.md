@@ -152,6 +152,32 @@ require VirtualBox 7 and `VBoxManage`. They create or update a development
 VM and start it. See the [development guide](development-guide.md#build-and-boot)
 for additional image, inspection and boot targets.
 
+## Check the unit pins
+
+```sh
+./djinn run -- pins
+```
+
+Reports pinned units whose own repository has moved past the pin. Work
+merged in a unit is not reachable from this repository until the pin
+advances, so it can be landed and absent at the same time: the Oculus
+lattice snap sat merged and out of the image for exactly that reason.
+
+```
+oculus is pinned behind its repository:
+  pinned 4768a9c09298580593332edfb90fa38c205d9746
+  tip    136cb50877216910a5dd9e24ee05733b27f60eb0
+```
+
+This contacts each unit's repository, so it runs only when asked and is
+never part of `./djinn ci`. A pin that is behind is reported rather than
+failed, because a pin names a reviewed revision and holding one back is
+often deliberate. A remote that cannot be reached *is* a failure: the
+report is then incomplete, and silence about a unit would read as agreement.
+
+Advancing a pin means changing its record in `tools/source_units.py` and its
+gitlink together. Commit and push in the unit first.
+
 ## Find unpublished work
 
 ```sh
