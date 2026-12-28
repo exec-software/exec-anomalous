@@ -682,7 +682,7 @@ bridge using existing installed dependencies; it launches no Electron window.
 Run `./setup.sh --components` to initialize the workspace, including
 Oculus, Vesper Radeon, Vesper EDID and Atoma.
 `./djinn run -- uniscreen-run` builds `build/uniscreen-dev.img` using the pinned
-[freestanding SDK](optional-runtime.md#uniscreen-guest). It boots Threshold
+[freestanding SDK](optional-runtime.md#uniscreen-guest) and `clang-18`. It boots Threshold
 and the workspace development kernel with the Oculus Ny entry. No display
 server or Lambda checkout is required in the image. Use **/** to explore
 the UNIBAR, **Ctrl+K** to search,
@@ -700,7 +700,10 @@ pixels, orderly withdrawal and an identical first frame on relaunch. It
 also compares the kernel PCI observation with the rendered adapter label
 on boots with one and two VGA devices. It checks two advertised timings,
 disabled EDID and ambiguous display discovery against the same fixed output.
-The motion test checks drift, a click ripple, input accounting and idle
+The card motion test checks the six presentations of a stage change,
+a Home reversal queued before the first idle step, a stationary desktop
+after settling and a single presentation when the preference is off.
+The particle test checks drift, a click ripple, input accounting and idle
 suppression while the pointer is held, while Canvas is open and on Plain.
 The resize test compares Geometry's pixels after undo and redo, exercises
 both grips on both desks, and checks the minimum, the far edge, stage

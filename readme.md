@@ -97,7 +97,7 @@ optional VirtualBox workflow.
 ## Run Uniscreen in QEMU
 
 The native Ny desktop requires the [pinned guest SDK](docs/optional-runtime.md#uniscreen-guest)
-in `runtime/`. With that SDK installed, fetch Oculus, the display drivers
+in `runtime/` and `clang-18` on the build host. Fetch Oculus, the display drivers
 and the default agent, then launch the desktop.
 
 ```sh
@@ -106,6 +106,8 @@ and the default agent, then launch the desktop.
 ```
 
 Drag a free card's lower-right grip or press **Shift+Arrow** to resize it.
+Press **Enter** to stage it, then **H** to return to the free desk.
+Use **Canvas → Card motion** for immediate layout changes.
 Press **Tab** to switch desks or **Ctrl+K** to find commands, settings and
 shortcut bindings. Hover over an icon or press **/** to explore the UNIBAR.
 Use **Tab** on a tooltip to reach a related action such as **Personalize
