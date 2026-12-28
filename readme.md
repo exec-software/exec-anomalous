@@ -30,6 +30,20 @@ the cards into position and press **T** to switch themes.
 | --- | --- |
 | [![Lambda command palette showing Place Time layout](assets/desktop/lambda-commands.png)](assets/desktop/lambda-commands.png) | [![Lambda in the light theme with Clock, Calendar, Geometry and Session arranged in two rows](assets/desktop/lambda-workspace.png)](assets/desktop/lambda-workspace.png) |
 
+### Storage cleanup
+
+The Linux-hosted build adds [Settings → Storage](oculus/README.md#review-storage-and-set-a-schedule).
+Review retired cache and temporary data, include discarded user data once
+or enable a daily or weekly system schedule. Scheduling starts off. Only
+data that producers have handed to the [cleanup service](https://github.com/exec-software/exec-anomalous-vessels-cleanup)
+is eligible. The native document tests separately exercise
+[kernel ownership and pinning](docs/adr/0239-track-object-liveness-for-cleanup.md).
+
+For hosted desktop development, initialize the package with
+`git submodule update --init vessels/cleanup`. Use a separate plain
+checkout for the normal image and source audit. See the
+[verification guide](docs/djinn.md#check-storage-cleanup).
+
 ## Boot in QEMU
 
 Use x86-64 Linux with Git, Python 3.11 or newer, Bash, GNU binutils, a
@@ -155,9 +169,11 @@ it. Searches and changes to the view preserve the file's identity and history.
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
 - The [Android NDK test](tools/android-ndk/README.md) runs x86-64 startup code
-  and a syscall in the guest. A [separate Android 16 linker test](docs/adr/0213-observe-the-android-linker-first-call.md)
-  reaches the first `ARCH_SET_FS` request and stops before the program entry
-  point. Anomalous cannot launch APKs.
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0237-supply-the-android-linker-entropy-request.md)
+  sets up the initial thread, checks the `/dev/urandom` pathname and
+  delivers 40 bytes from guest RDRAND to Bionic. The linker stops at a
+  second `mmap` request for 1,104 bytes. The dynamic program has yet to
+  reach its entry point. Anomalous cannot launch APKs.
 
 In Anomalous terminology, a **vessel** is a supervised user-space service,
 a **rite** describes an operation, and a **sigil** represents scoped authority.

@@ -93,11 +93,29 @@ class component_tests(unittest.TestCase):
 
     def test_registry_and_untrusted_arguments(self):
         names = components.targets()
-        self.assertEqual(len(names), 66)
+        self.assertEqual(len(names), 68)
         self.assertTrue(all(names.values()))
         self.assertEqual(self.invoke("oculus-../../clean"), 2)
         self.assertEqual(self.invoke("oculus-check", "; touch bad"), 2)
         self.assertFalse(self.log.exists())
+
+    def test_cleanup_requires_the_pinned_vessel_and_accepts_no_profile_argument(self):
+        self.assertEqual(self.invoke("cleanup-smoke"), 1)
+        self.assertIn("git submodule update --init vessels/cleanup", self.err.getvalue())
+        package = self.root / "vessels" / "cleanup"
+        (package / "scripts").mkdir(parents=True)
+        (package / "scripts/cleanup.sh").touch()
+        with mock.patch.object(components, "_exec") as invoke:
+            self.assertEqual(self.invoke("cleanup-smoke", "real-profile"), 2)
+            self.assertEqual(self.invoke("cleanup-smoke"), 0)
+            self.assertEqual(self.invoke("cleanup-atoma-smoke"), 0)
+            self.assertEqual(
+                invoke.call_args_list,
+                [
+                    mock.call(package, "./scripts/cleanup.sh", "smoke"),
+                    mock.call(package, "./scripts/atoma.sh"),
+                ],
+            )
 
     def test_suite_rebuilds_every_book_and_does_not_need_host_packages(self):
         self.install()
@@ -204,6 +222,8 @@ class component_tests(unittest.TestCase):
         compile, _, _, vm, _ = self.calls()
         self.assertIn("src/oculus/lambda/scene_array.ny", compile)
         self.assertIn("Dimension checkout/code/anomalous.desk/open.ny", compile)
+        self.assertIn("../vessels/cleanup/code/vessels/cleanup.ny", compile)
+        self.assertIn("../vessels/cleanup/code/vessels/cleanup_host.ny", compile)
         self.assertIn("src/oculus/lambda/layout_record.ny", compile)
         self.assertEqual(compile[-1], "src/oculus/lambda/layout_record_smoke.ny")
         self.assertEqual(vm, ["nilinterpreter", "--strict-bounds", "build/layout-smoke/test.nil"])

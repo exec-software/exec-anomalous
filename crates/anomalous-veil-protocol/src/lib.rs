@@ -62,6 +62,9 @@ pub mod anonymous_mapping;
 pub mod exit_word_stage;
 
 #[cfg(feature = "source-mapping")]
+pub mod entropy_stage;
+
+#[cfg(feature = "source-mapping")]
 pub mod robust_list_stage;
 
 #[cfg(feature = "source-mapping")]

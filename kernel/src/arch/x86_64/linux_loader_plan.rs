@@ -41,6 +41,45 @@ pub(super) struct native_plan {
     pub reported_break: u64,
 }
 
+/// Only the initialized bytes of the interpreter's first read-only load.
+/// This interval carries no copy authority. The suspended caller's live
+/// translations and the address in the sealed request are checked separately.
+#[cfg(any(test, feature = "android_linker_test"))]
+#[derive(Clone, Copy)]
+pub(super) struct android_read_window {
+    start: u64,
+    end: u64,
+}
+
+#[cfg(any(test, feature = "android_linker_test"))]
+impl android_read_window {
+    pub(super) fn from_plan(plan: &native_plan) -> Option<Self> {
+        let region = plan.regions[4];
+        let span = plan.spans[4];
+        let start = region.virtual_address;
+        let end = start.checked_add(span.length)?;
+        let limit = start.checked_add(region.page_count.checked_mul(super::paging::page_size)?)?;
+        (plan.profile == source_launch_profile::android_linker
+            && start == plan.reported_interpreter_bias
+            && region.permissions.user
+            && !region.permissions.writable
+            && !region.permissions.executable
+            && span.destination == start
+            && start < end
+            && end <= limit
+            && span.source_offset.checked_add(span.length)? <= plan.source_length)
+            .then_some(Self { start, end })
+    }
+
+    pub(super) fn contains(self, address: u64, length: usize) -> bool {
+        length != 0
+            && address >= self.start
+            && address
+                .checked_add(length as u64)
+                .is_some_and(|end| end <= self.end)
+    }
+}
+
 impl native_plan {
     pub(super) fn decode(bytes: &[u8]) -> Result<Self, plan_error> {
         Self::decode_for(bytes, source_launch_profile::multi_region, source_limit)
@@ -304,6 +343,51 @@ mod tests {
         let mut bytes = encoded();
         bytes[index * 8..index * 8 + 8].copy_from_slice(&value.to_le_bytes());
         bytes
+    }
+
+    #[test]
+    fn android_read_window_excludes_padding_stack_and_anonymous_storage() {
+        let plan = native_plan::decode_android(&android_fixture()).unwrap();
+        let window = android_read_window::from_plan(&plan).unwrap();
+        let end = 0x6004_151c;
+        for address in [0x6000_0000, 0x6000_ab26, end - 13] {
+            assert!(window.contains(address, 13));
+        }
+        for address in [
+            0x5fff_ffff,
+            end - 12,
+            end,
+            0x6004_4000,
+            0x6019_d098,
+            0x1_0000_0000,
+            plan.stack_pointer,
+            u64::MAX - 12,
+        ] {
+            assert!(!window.contains(address, 13));
+        }
+        assert!(!window.contains(0x6000_ab26, 0));
+        assert!(!window.contains(0x6000_ab26, usize::MAX));
+    }
+
+    #[test]
+    fn android_read_window_requires_the_original_read_only_load() {
+        assert!(
+            android_read_window::from_plan(&native_plan::decode(&encoded()).unwrap()).is_none()
+        );
+        for change in 0..8 {
+            let mut plan = native_plan::decode_android(&android_fixture()).unwrap();
+            match change {
+                0 => plan.regions[4].permissions.writable = true,
+                1 => plan.regions[4].permissions.executable = true,
+                2 => plan.regions[4].permissions.user = false,
+                3 => plan.spans[4].destination += 1,
+                4 => plan.spans[4].length = 0,
+                5 => plan.spans[4].length = 0x42001,
+                6 => plan.spans[4].source_offset = u64::MAX,
+                _ => plan.reported_interpreter_bias += 4096,
+            }
+            assert!(android_read_window::from_plan(&plan).is_none());
+        }
     }
 
     #[test]

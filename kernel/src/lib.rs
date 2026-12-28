@@ -74,6 +74,7 @@ mod interrupt_test;
 mod ipc;
 mod link_service;
 mod memory;
+mod object_liveness;
 mod rite;
 mod scheduler;
 #[cfg(any(test, feature = "semantic_surface_transport_test"))]

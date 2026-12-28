@@ -106,6 +106,9 @@ def targets() -> dict[str, str]:
         f"{component}-{name}": description
         for component, entries in (("oculus", oculus), ("eidolon", eidolon))
         for name, description in entries.items()
+    } | {
+        "cleanup-smoke": "Check inventory policy, file reclamation and schedule persistence",
+        "cleanup-atoma-smoke": "Exercise approved Atoma cleanup in an isolated profile",
     }
 
 
@@ -245,6 +248,8 @@ def _host_sources(cwd, name):
             for unit in ("host/metrics.ny", "surface/access.ny", "surface/wiring_view.ny")
         )
         sources.append(kit / "anomalous.desk/open.ny")
+        cleanup = Path(os.environ.get("CLEANUP_DIR", "../vessels/cleanup")) / "code/vessels"
+        sources.extend([cleanup / "cleanup.ny", cleanup / "cleanup_host.ny"])
         sources.extend(
             local / f"{unit}.ny"
             for unit in (
@@ -482,6 +487,15 @@ def run(root: Path, name: str, args: list[str]) -> int:
         print(f"{name} takes no arguments", file=sys.stderr)
         return 2
     try:
+        if component == "cleanup":
+            package = root.resolve() / "vessels" / "cleanup"
+            if package.is_symlink() or not (package / "scripts/cleanup.sh").is_file():
+                raise ValueError("Run git submodule update --init vessels/cleanup")
+            if action == "smoke":
+                _exec(package, "./scripts/cleanup.sh", "smoke")
+            else:
+                _exec(package, "./scripts/atoma.sh")
+            return 0
         cwd = root.resolve() / component
         if cwd.is_symlink() or not cwd.is_dir():
             raise ValueError(f"Expected a component directory at {cwd}")

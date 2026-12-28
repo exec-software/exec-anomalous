@@ -134,6 +134,13 @@ The Linux preview identifies the first output as **Output 1**. Its size
 tracks the window. Physical monitor discovery and mode changes remain
 separate work.
 
+Storage presents a scoped [cleanup review](filesystem.md#storage-cleanup).
+Changing the selection or closing Storage cancels the pending review.
+Applying a review requires a separate action. The profile can save an
+off, daily or weekly system schedule. Never save the trash selection,
+a live approval or an unspent ticket. A host without a private, locked
+profile keeps these controls unavailable.
+
 The command palette searches the actions available on the current desk.
 Settings can limit the search to its own actions. Match all query words
 across the title, group and keywords. Rank exact titles first, then title
