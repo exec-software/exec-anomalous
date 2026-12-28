@@ -27,7 +27,7 @@ receives no action IDs or desktop state. Its named private imports are
 checked when the guest is linked. No NIL SDK or public Dimension ABI
 change is required.
 
-Use [a pinned Noto Sans subset](../../vessels/workspace-service/src/uniscreen_outlines.md).
+Use [a pinned Noto Sans subset](https://github.com/exec-software/exec-anomalous-vessels-workspace-service/blob/main/src/uniscreen_outlines.md).
 Accumulate advances in 1/64 pixels and round only at glyph placement.
 Integrate eight vertical samples with horizontal span coverage. Compute
 the radial shading, dither and vignette from scene parameters. The

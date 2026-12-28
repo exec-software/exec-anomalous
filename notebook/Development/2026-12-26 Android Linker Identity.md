@@ -13,7 +13,7 @@ at that `mmap` request. The API 35 command was mapped but did not
 execute. Its successful output and exit remain observations from the
 [stock Android run](2026-12-25%20Android%20NDK%20Log.md).
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Decision](../../docs/adr/0232-return-the-android-initial-thread-identity.md) ·
 [Previous TLS measurement](2026-12-26%20Android%20Linker%20TLS.md)
 
@@ -85,7 +85,7 @@ source or preceding file mapping. Its next step needs a separately
 owned, zero-filled allocation with no execute permission. The stock
 run next registered a thread exit word with `set_tid_address`.
 
-[Operation 35](../../crates/veil-protocol/src/anonymous_mapping.rs)
+[Operation 35](https://github.com/exec-software/exec-anomalous-crates-veil-protocol/blob/main/src/anonymous_mapping.rs)
 can already describe this size. The [Linux reply](../../kernel/src/arch/x86_64/linux_loader_entry_runtime/anonymous_reply.rs)
 expects the ordering and backing described in [ADR 0128](../../docs/adr/0128-return-the-pinned-linux-loader-unplaced-mapping.md).
 Also keep the [Android stack check](../../kernel/src/arch/x86_64/linux_loader_entry_runtime/android_stack.rs)

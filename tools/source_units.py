@@ -131,13 +131,6 @@ def package(name: str) -> str:
     return f"anomalous-{area or 'grimoire'}-{project}"
 
 
-def package(name: str) -> str:
-    """Name a unit broad to specific: exec-anomalous-<area>-<project>."""
-    area, _, project = name.rpartition("/")
-    # Eidolon and Oculus are grimoire units mounted at the repository root.
-    return f"anomalous-{area or 'grimoire'}-{project}"
-
-
 def git(root: Path, *args: str) -> bytes:
     return subprocess.check_output(["git", "-C", str(root), *args])
 

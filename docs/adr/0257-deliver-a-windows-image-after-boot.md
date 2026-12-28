@@ -17,7 +17,7 @@ the guest inspects and runs the bytes supplied to that particular boot.
 Keep the existing optional `ny_planned_peer_test` profile. Its disk carries
 the Ny planner, the native template with empty destinations, the independent
 placement policy and a 32-byte digest of the reviewed release. The
-[packaging check](../../tools/windows-x64/plan/package.sh) reads the linked
+[packaging check](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/plan/package.sh) reads the linked
 digest and planner back from kernel read-only data and verifies the template
 before saving the disk and its accompanying files.
 
@@ -95,7 +95,7 @@ remain specific to this proof.
 
 ## Verification
 
-Use the [separate build and launch commands](../../tools/windows-x64/README.md#build-once-and-launch-a-separate-file).
+Use the [separate build and launch commands](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#build-once-and-launch-a-separate-file).
 Build with `ANOMALOUS_GETKEY_EXE` set to a missing file and the hosted
 SDK unset. Launch twice with different keys, compare the disk hashes and
 replay a successful 50-record transcript. With a concurrent build holding

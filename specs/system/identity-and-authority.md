@@ -138,8 +138,8 @@ independent of a Linux account database or macOS identity provider.
 | [Kernel identities](../../kernel/src/identity.rs) and [tasks](../../kernel/src/task.rs) | Generational execution identities with explicitly synthetic principal/origin fixtures. No entity enrollment or authentication. |
 | [Kernel sigils](../../kernel/src/sigil.rs) | Task-local endpoint bindings, attenuation, transfer, coarse lineage revocation, and withdrawal. Root issuance is kernel-bootstrap-only in the bounded proof. |
 | [Rite admission](../../kernel/src/rite.rs) | Exact task-bound channel grants; caller rights can narrow, never expand them. No general entity or sigil-policy integration. |
-| [Session router](../../crates/session-router/src/lib.rs) | Host-only private ownership, exact routing, revocation, and stale-preparation checks after an external assertion. No credential verification or native principal-bearing transport. |
-| [Experimental ABI](../../crates/abi/src/lib.rs) | An invocation header with claimed identity fields. Neither those fields nor native origin labels prove authenticated identity. |
+| [Session router](https://github.com/exec-software/exec-anomalous-crates-session-router/blob/main/src/lib.rs) | Host-only private ownership, exact routing, revocation, and stale-preparation checks after an external assertion. No credential verification or native principal-bearing transport. |
+| [Experimental ABI](https://github.com/exec-software/exec-anomalous-crates-abi/blob/main/src/lib.rs) | An invocation header with claimed identity fields. Neither those fields nor native origin labels prove authenticated identity. |
 
 The next bounded auth integration proof should join an externally verified
 entity session to an exact native task/channel and separately installed grants.

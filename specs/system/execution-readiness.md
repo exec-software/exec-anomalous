@@ -79,7 +79,7 @@ loading, APKs and framework services remain open.
 [ADR 0261](../../docs/adr/0261-name-the-android-linker-random-state.md) ·
 [ADR 0262](../../docs/adr/0262-return-the-android-linker-scheduling-policy.md) ·
 [ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
@@ -2091,7 +2091,7 @@ establishes foreign or Electron compatibility.
 | ELF editor replacement comparison | Proposed ADR 0059 implements adjacent native/ELF versions of all three retained-service replacement scenarios with an independent 222-record oracle. Bounded qualification passed all 52 checks and two development-image restorations. | Native personality, fixed inspected fixture and live RAM service only; no arbitrary ELF, service restart or filesystem durability. |
 
 The implementation anchors are
-[`anomalous-abi`](../../crates/abi/src/lib.rs),
+[`anomalous-abi`](https://github.com/exec-software/exec-anomalous-crates-abi/blob/main/src/lib.rs),
 [`rite` admission](../../kernel/src/rite.rs),
 [`task_bounds`](../../kernel/src/task.rs),
 [`workspace_runtime`](../../kernel/src/arch/x86_64/workspace_runtime.rs), and
@@ -2106,9 +2106,9 @@ uses host allocations. Its workspace caller requires exact linked addresses,
 two fixed load segments, and no dynamic imports, relocations, or TLS. It is
 build validation, not a general runtime ELF loader; it should not become one
 by moving the same parser into ring 0.
-The separate [`anomalous-elf-adapter`](../../crates/elf-adapter/src/lib.rs)
+The separate [`anomalous-elf-adapter`](https://github.com/exec-software/exec-anomalous-crates-elf-adapter/blob/main/src/lib.rs)
 is allocation-free and unsafe-free. The
-[`loader vessel`](../../vessels/elf-loader/src/main.rs) invokes its ELF
+[`loader vessel`](https://github.com/exec-software/exec-anomalous-vessels-elf-loader/blob/main/src/main.rs) invokes its ELF
 parser in userspace; privileged admission decodes only the inert native plan.
 
 ## Kernel prerequisites still open

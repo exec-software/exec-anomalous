@@ -12,7 +12,7 @@ immediately.
 
 ## Decision
 
-Keep a single effective map in the [Ny guest model](../../oculus/src/oculus/guest/model.ny).
+Keep a single effective map in the [Ny guest model](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/src/oculus/guest/model.ny).
 For each slot, zero inherits the catalogue, one explicitly clears the
 binding and other values encode a six-bit symbol with three modifier
 bits. Seven slots occupy the low 63 bits of each of two words. Use the

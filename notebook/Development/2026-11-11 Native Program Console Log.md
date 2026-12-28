@@ -57,7 +57,7 @@ advance afterward, so all rejected requests leave both output and sequence
 unchanged. This is not a recoverable transaction for a partially failing sink.
 Exit closes the binding before task and mapping retirement.
 
-The [client](../../vessels/native-program-client/src/main.rs) checks
+The [client](https://github.com/exec-software/exec-anomalous-vessels-native-program-client/blob/main/src/main.rs) checks
 actual status, byte count and sequence replies through its assembly stub. It
 places the first text buffer at arena offset 4,095 to exercise an unaligned
 copy across a real page boundary. Raw probes bypass the client wrapper to test

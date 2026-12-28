@@ -1,7 +1,7 @@
 # Guest drawer and shortcut lookup
 
 The [drawer decision](../../docs/adr/0248-project-one-drawer-into-the-guest.md)
-describes the placement rule. Use the [guest controls](../../oculus/README.md#boot-the-uniscreen-in-anomalous)
+describes the placement rule. Use the [guest controls](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous)
 to try it interactively. The default is the right edge at 75%.
 
 ## Observations

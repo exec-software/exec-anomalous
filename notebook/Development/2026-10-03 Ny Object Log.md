@@ -41,7 +41,7 @@ an empty feature string; it has no target, sysroot or optimization-selection
 CLI. This increment qualifies the inspected output rather than declaring a
 general Anomalous compiler target.
 
-The checked [source](../../vessels/ny-probe/probe.ny) is compiled with
+The checked [source](https://github.com/exec-software/exec-anomalous-vessels-ny-probe/blob/main/probe.ny) is compiled with
 `nycompiler --no-stdlib --no-bundle`, then `nyassembler --unmanaged` produces
 the original relocatable object. Managed roots, allocation, strings and TLS
 are outside the source contract. The observed object uses ordinary integer and
@@ -50,10 +50,10 @@ SSE2 instructions, including conversion, addition and comparison, with bounded
 linking resolves these at the admitted low user addresses; only inspected
 unwind metadata is discarded.
 
-The [startup shim](../../vessels/ny-probe/entry.S) calls the generated
+The [startup shim](https://github.com/exec-software/exec-anomalous-vessels-ny-probe/blob/main/entry.S) calls the generated
 C `main(0, NULL)` rather than bypassing its ABI check or global initializer.
 Its supported hooks validate exact call order and System V stack alignment.
-The [linker contract](../../vessels/ny-probe/probe.ld) bounds RX to
+The [linker contract](https://github.com/exec-software/exec-anomalous-vessels-ny-probe/blob/main/probe.ld) bounds RX to
 one page at `0x400000`, initializes a 128-byte header at `0x800000` with a
 nonzero magic value, and places zero-filled Ny globals at `0x800100`. Startup
 verifies the copied magic and initial BSS bytes before Ny initializes globals.

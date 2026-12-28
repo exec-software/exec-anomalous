@@ -13,7 +13,7 @@ The Android 16 x86-64 linker registered the four-byte ID word at
 observer held that request. The API 35 command remained mapped and
 its entry point did not execute.
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Decision](../../docs/adr/0234-register-the-android-linker-exit-word.md) ·
 [Previous mapping measurement](2026-12-27%20Android%20Linker%20Mapping.md)
 

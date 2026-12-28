@@ -62,7 +62,7 @@ the 4 KiB record limit.
 
 ## Verification
 
-Use the [pinned inputs](../../tools/android-ndk/README.md) and run
+Use the [pinned inputs](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) and run
 `./djinn run -- android-linker-smoke`. Check the hold on sequence 11
 in the tenth launch, one refusal and one return in the eleventh, then
 the pending mapping and retirement of both existing allocations.

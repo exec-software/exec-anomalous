@@ -57,7 +57,7 @@ supervisor.
 
 ## Verification
 
-Run [the Android linker smoke test](../../tools/android-ndk/README.md)
+Run [the Android linker smoke test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md)
 and replay both transcripts. Require two registration receipts, one
 retirement at sequence 6 and one at 7. The last request is a read-access
 check for `/dev/urandom`. Leave it pending. The interpreter has yet to

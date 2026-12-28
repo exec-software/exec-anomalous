@@ -73,7 +73,7 @@ literals and text concatenation remain unsupported.
 ## Complete compiler fixtures
 
 The six `.ny` sources and complete `.nil` outputs reside in
-[`fixtures/flow`](../../crates/program-executor/fixtures/flow/).
+[`fixtures/flow`](https://github.com/exec-software/exec-anomalous-crates-program-executor/tree/main/fixtures/flow).
 Both the final bounded proof and its independent verifier retain source and
 artifact hashes for compiler revision
 `4dad0512dfd3fa4e351f2816196cb48956f5442e`. Each fixture is freshly compiled using

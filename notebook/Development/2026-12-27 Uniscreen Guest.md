@@ -3,7 +3,7 @@
 This entry records the first build. See [Vesper and Oculus](2026-12-27%20Vesper%20and%20Oculus.md)
 for the later display observation, layers, outline renderer and measurements.
 
-The [first guest profile](../../oculus/README.md#boot-the-uniscreen-in-anomalous)
+The [first guest profile](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous)
 uses the existing workspace feature and a separately linked service.
 `make uniscreen-run` boots a private copy. The normal disk, earlier
 `workspace-run` entry and the Linux presenter remain separate.
@@ -12,8 +12,8 @@ uses the existing workspace feature and a separately linked service.
 
 * Ny owns both desk records, live controls, presentation, input capture,
   hit testing, the command filter and shortcut map. The Linux and guest
-  presenters share [command metadata](../../oculus/src/oculus/lambda/desk_actions.ny)
-  and the [Matrix edge calculation](../../oculus/src/oculus/lattice/stage-edges.mat).
+  presenters share [command metadata](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/src/oculus/lambda/desk_actions.ny)
+  and the [Matrix edge calculation](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/src/oculus/lattice/stage-edges.mat).
   The guest compiles without a host standard library. It currently has
   four built-in instruments and two slots per desk.
 * The Rust additions extend the existing workspace transport and xtask

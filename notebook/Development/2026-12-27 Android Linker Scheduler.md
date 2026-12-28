@@ -12,7 +12,7 @@ In the eleventh launch Bionic received `SCHED_OTHER` (0) from
 additional stacks. The guest held the request and retired all three
 tasks. The API 35 program remained mapped without reaching its entry.
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Decision](../../docs/adr/0262-return-the-android-linker-scheduling-policy.md) ·
 [Previous launch](2026-12-27%20Android%20Linker%20VMA%20Name.md)
 

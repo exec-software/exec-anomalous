@@ -14,7 +14,7 @@ pending. The observer supplied a fixture answer to the access check.
 It neither opened a device nor provided random bytes. The API 35
 command remained mapped and its entry point did not execute.
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Decision](../../docs/adr/0236-check-the-android-linker-device-path.md) ·
 [Previous registration measurement](2026-12-27%20Android%20Linker%20Registration.md)
 

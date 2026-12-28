@@ -12,7 +12,7 @@ request. The linker immediately asked to remove access to the first
 16 KiB. Anomalous held that request with the permissions unchanged.
 The API 35 program remained mapped without reaching its entry.
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Decision](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
 [Previous launch](2026-12-27%20Android%20Linker%20Scheduler.md)
 

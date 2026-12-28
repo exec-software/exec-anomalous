@@ -3,7 +3,7 @@
 Run commands from the root of a Git checkout. The [Djinn launcher](../djinn)
 starts the bundled Matrix program and connects the terminal or pipes to
 the host tools. You can test the Rust code, build a boot image and run it
-in QEMU without installing a NIL SDK or initializing submodules.
+in QEMU after setup without installing a NIL SDK.
 
 ## Set up a checkout
 
@@ -22,7 +22,10 @@ fetch any missing toolchains and dependencies on the first run.
 ```
 
 [Setup](../setup.sh) creates local working directories, verifies the bundled
-executable against its recorded checksum and runs `inspect`. You can repeat
+executable against its recorded checksum, runs `inspect` and initializes
+the [public workspace](source-units.md) at the exact reviewed commits.
+Use a normal clone. Recursive initialization also requests private sources.
+You can repeat
 `inspect` after changing the [project manifest](../djinn.anomalous.nildata).
 `list` prints the available target names and their descriptions.
 
@@ -50,7 +53,11 @@ Keep these images on virtual disks.
 | `./djinn check` | Rust formatting, host tests, freestanding configurations, artifact and image checks, Clippy, script tests and standalone Oculus proofs. |
 | `./djinn ci` | Scan, format check, project inspection, audit tests, manual build and verification, provider tests, `test`, `check`, the normal image and the QEMU boot smoke test, stopping at the first failure. |
 
-Run `./setup.sh --components` for the [optional source units](source-units.md).
+Run `./setup.sh --components` to add the Vesper drivers, Atoma and Cleanup.
+For an individual mounted library, use `./djinn run -- crate-build abi`
+or `./djinn run -- crate-test abi`. These use the root lockfile and require
+cached dependencies. Use `./djinn run -- frame-assets-check` to verify the
+generated frame references against the pinned theme exporter.
 The reference codec uses Eidolon, `check` uses Oculus and `ci` requires both.
 Before running `check`, provide the [pinned Linux loader inputs](../readme.md#pinned-linux-regression-inputs)
 and a [compatible standalone SDK](optional-runtime.md#choose-an-installed-sdk)
@@ -61,13 +68,12 @@ Ubuntu) for the documentation tests. Run a guest check to verify a boot.
 
 ## Check Storage Cleanup
 
-For the hosted desktop, work in a separate checkout from the plain source
-audit. Set `NIL_SDK` to the directory containing the host compiler,
+For the hosted desktop, set `NIL_SDK` to the directory containing the host compiler,
 interpreter and `nilstd/`. For the agent provider, set `DIMENSION_DIR`
 to an absolute checkout of [Dimension with cleanup](https://github.com/exec-software/exec-anomalous-dimension/tree/32f0cb08b462cec2c805fa4675911dc7cc3e1211).
 
 ```sh
-git submodule update --init vessels/cleanup
+./setup.sh --components
 ./djinn run -- cleanup-smoke
 ./djinn run -- cleanup-atoma-smoke
 ```
@@ -106,16 +112,13 @@ The workflow uses a full fetch and read-only repository access. Check
 for the actual start time and result. To rerun manually, select **Run workflow**
 in the source audit. Manual runs and push checks have different event labels.
 
-A plain clone with no initialized submodules is sufficient. The audit
-records all eight reviewed Git pins and scans `.gitmodules`. When Oculus or
-Eidolon is present, the audit verifies the clean checkout at its pinned
-commit and exports its source files for scanning. The
-[Uniscreen guest](../oculus/readme.md#boot-the-uniscreen-in-anomalous) can
-mount clean checkouts of Vesper Radeon, Vesper EDID and Atoma the same way,
-at their reviewed revisions. Leave Effigy, Matrix and Storage Cleanup
-uninitialized. Unknown pins, missing directories, changed pins and
-unexpected or dirty contents stop the scan. Audit each child repository's
-history separately.
+A bare source audit can inspect the root history, `.gitmodules` and the
+reviewed gitlinks before setup. To include all public component sources,
+run `./setup.sh --tools --components` before `./djinn scan`, as in CI.
+The audit checks each populated mount against its reviewed commit and
+exports its tracked files. Unexpected pins, unrecognized mounts, changed
+files and mismatched versions stop the scan. Leave Effigy and Matrix
+uninitialized in the image checkout. Audit each child history separately.
 Detailed reports remain private and temporary. To retain local evidence,
 follow the [contributor instructions](../CONTRIBUTING.md).
 
@@ -196,7 +199,7 @@ stayed green, because nothing asked the question.
 
 ## Optional components
 
-Run `./setup.sh --components` to initialize Oculus and Eidolon. See
+Plain `./setup.sh` initializes Oculus and Eidolon. See
 [source units](source-units.md) for a selective checkout or a standalone package.
 Pass a target and its arguments after `./djinn run --`. Use absolute
 paths for inputs shared across components. The Oculus and Eidolon
@@ -217,10 +220,10 @@ uses a separate `NIL_SDK` selection for its Linux host controller.
 The project targets run directly through Djinn. GNU Make is needed only
 when invoking an external build, such as the [Matrix submodule](../.gitmodules)
 for `archon-check` or `archon-smoke`, or the Linux display provider for
-the Oculus canvas. The [Android guest tests](../tools/android-ndk/README.md)
+the Oculus canvas. The [Android guest tests](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md)
 require their own NDK and runtime inputs.
 
-The [Windows x64 tests](../tools/windows-x64/README.md) use LLVM 18
+The [Windows x64 tests](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md) use LLVM 18
 and a hosted NIL SDK. Run `./djinn run -- windows-x64-inspect` to check
 both PE fixtures. The optional `windows-x64-wine-reference` compares the
 successful call on the host. The `windows-x64-guest-smoke` target also
@@ -228,14 +231,14 @@ needs Oculus and the pinned Ny vessel SDK. It boots both clients in
 QEMU and checks execution traces against the linked addresses.
 
 Run `./djinn run -- windows-x64-getkey A` to boot the
-[released GetKey application](../tools/windows-x64/README.md#run-getkey).
+[released GetKey application](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey).
 Omit the key for an interactive prompt. The driver checks a local
 `ANOMALOUS_GETKEY_EXE` or downloads the pinned archive from LTR Data.
 Use `windows-x64-getkey-inspect` for the PE reader,
 `windows-x64-getkey-smoke` for five traced loads and seven expected refusals,
 and `windows-x64-getkey-wine` for the optional comparison.
 
-To [reuse a loader](../tools/windows-x64/README.md#build-once-and-launch-a-separate-file),
+To [reuse a loader](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#build-once-and-launch-a-separate-file),
 run `./djinn run -- windows-x64-getkey-image` with the freestanding SDK,
 Oculus and QEMU. This step needs no publisher file or hosted SDK.
 Then use `./djinn run -- windows-x64-getkey-launch IMAGE_DIR EXE [KEY]`.
@@ -253,7 +256,7 @@ image layout and boot assertions. A workspace-wide Cargo build would
 select the host linker for freestanding vessels. Use the named targets
 to preserve their individual build settings.
 
-The provider tests require both source units and Python Markdown.
+The provider tests use the assembled workspace and Python Markdown.
 To run the tests and inspect the underlying image builder's commands, use
 the following from the repository root.
 

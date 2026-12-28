@@ -36,7 +36,7 @@ remains available. The runtime still uses the existing embedded bitmap font.
 - Original minimize/maximize/restore/close recipes live in
   `crates/desktop-theme/src/assets.rs`. Bounded integer sampling and
   SVG export consume the same round-cap segment geometry.
-- [Frame reference assets](../../assets/frames/README.md) include
+- [Frame reference assets](https://github.com/exec-software/exec-anomalous-assets-frames/blob/main/README.md) include
   symbolic controls, Light/Dark/High Contrast control-state and frame sheets,
   a contact sheet, and an internal experimental manifest. The exporter's
   `--check` mode rejects missing, extra, or changed generated files.

@@ -35,7 +35,7 @@ inapplicable option.
 Retain complete arithmetic, console and larger arithmetic outputs from compiler
 commit `4dad0512dfd3fa4e351f2816196cb48956f5442e`, with source, command, compiler
 identity and output hashes in the
-[fixture provenance](../../crates/program-manifest/fixtures/native/provenance.json).
+[fixture provenance](https://github.com/exec-software/exec-anomalous-crates-program-manifest/blob/main/fixtures/native/provenance.json).
 Package those exact bytes without rewriting instructions or removing helpers
 after compilation. Keep a complete default-compiler output containing the
 external registration helper as a refusal fixture. An omitted helper is not
@@ -48,7 +48,7 @@ extend the NIL language profile or qualify binary NIL admission.
 ### Admit held bytes in the native loader
 
 Add a default-off `native_manifest_test` feature and a separate
-[`anomalous-native-manifest-loader`](../../vessels/native-manifest-loader/src/main.rs)
+[`anomalous-native-manifest-loader`](https://github.com/exec-software/exec-anomalous-vessels-native-manifest-loader/blob/main/src/main.rs)
 vessel. The feature depends on `native_runtime_test`, without selecting the old
 program proof or the Linux adapter. Reuse the retained one-task controller in
 [`native_program_profile.rs`](../../kernel/src/arch/x86_64/native_program_profile.rs),
@@ -121,7 +121,7 @@ attributed fatal refusal, without publishing a task.
 ### Keep diagnostics separate from authority
 
 The loader writes the canonical 768-byte
-[`manifest_report`](../../crates/native-runtime/src/manifest_report.rs)
+[`manifest_report`](https://github.com/exec-software/exec-anomalous-crates-native-runtime/blob/main/src/manifest_report.rs)
 and terminates through operation 5. Accepted reports carry the witness's
 identity, intent, required and granted surface. Refused reports carry a known
 reason and zero all admission fields. Reserved bytes and execution flags remain

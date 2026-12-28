@@ -39,9 +39,8 @@ data that producers have handed to the [cleanup service](https://github.com/exec
 is eligible. The native document tests separately exercise
 [kernel ownership and pinning](docs/adr/0239-track-object-liveness-for-cleanup.md).
 
-For hosted desktop development, initialize the package with
-`git submodule update --init vessels/cleanup`. Use a separate plain
-checkout for the normal image and source audit. See the
+For hosted desktop development, run `./setup.sh --components` from the
+Anomalous root to include Cleanup. See the
 [verification guide](docs/djinn.md#check-storage-cleanup).
 
 ## Boot in QEMU
@@ -50,8 +49,9 @@ Use x86-64 Linux with Git, Python 3.11 or newer, Bash, GNU binutils, a
 host linker, rustup and `qemu-system-x86_64`. The [toolchain file](rust-toolchain.toml)
 selects the Rust nightly, components and freestanding target. The starter
 commands use the bundled Djinn executable (`libz3-4` on Ubuntu 24.04).
-They need no separate NIL SDK,
-optional submodules or model weights.
+Setup fetches the [pinned public workspace](docs/source-units.md), including
+the vessels and libraries. This boot needs no separate NIL SDK or model
+weights. Use a normal clone so Git leaves the two private codices alone.
 
 The build scans the checkout with Gitleaks 8.30.1. The example installs
 it locally using `curl` and `tar`. If that version is already on `PATH`
@@ -101,7 +101,7 @@ in `runtime/`. With that SDK installed, fetch Oculus, the display drivers
 and the default agent, then launch the desktop.
 
 ```sh
-git submodule update --init oculus vesper/radeon vesper/edid vessels/atoma
+./setup.sh --components
 ./djinn run -- uniscreen-run
 ```
 
@@ -150,35 +150,35 @@ it. Searches and changes to the view preserve the file's identity and history.
 - [Threshold](boot/) loads the [Rust kernel](kernel/) from a BIOS disk image.
   The kernel tests exercise memory ownership, interrupts, task isolation,
   preemption, and recovery after a fault.
-- The [workspace service](vessels/workspace-service/) hosts the
+- The [workspace service](https://github.com/exec-software/exec-anomalous-vessels-workspace-service) hosts the
   Ny presenter in the Uniscreen image. In the earlier Workspace demo, it
   draws the desktop and runs the launcher's built-in applications in one process.
-- The [control ABI](crates/abi/) defines the messages used to
-  inspect state and request operations. The [session router](crates/session-router/)
-  and [desktop service](crates/desktop-service/) exercise routing
+- The [control ABI](https://github.com/exec-software/exec-anomalous-crates-abi) defines the messages used to
+  inspect state and request operations. The [session router](https://github.com/exec-software/exec-anomalous-crates-session-router)
+  and [desktop service](https://github.com/exec-software/exec-anomalous-crates-desktop-service) exercise routing
   and presentation on the host.
-- The [NIL executor](crates/program-executor/) runs selected programs
-  on the host. A separate [native test program](vessels/ny-vessel/)
+- The [NIL executor](https://github.com/exec-software/exec-anomalous-crates-program-executor) runs selected programs
+  on the host. A separate [native test program](https://github.com/exec-software/exec-anomalous-vessels-ny-vessel)
   combines Ny and Matrix to exercise console I/O, drawing, and failure
   handling with a [pinned toolchain](tools/xtask/src/ny_vessel_artifact.rs).
   General native execution has [additional requirements](specs/system/execution-readiness.md).
-- The [ELF adapter](crates/elf-adapter/) runs three unchanged,
+- The [ELF adapter](https://github.com/exec-software/exec-anomalous-crates-elf-adapter) runs three unchanged,
   dynamically linked Linux programs under fixed launch profiles in QEMU.
   [`true`](docs/adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md)
   exits successfully, [`echo`](docs/adr/0210-capture-linux-echo-output-and-exit.md)
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
-- The [Android NDK test](tools/android-ndk/README.md) runs x86-64 startup code
+- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) runs x86-64 startup code
   and a syscall in the guest. The [Android 16 linker test](docs/adr/0263-map-the-android-linker-additional-stacks.md)
   sets up the initial thread, supplies 40 bytes from guest RDRAND and
   names the page used for Bionic's random state. The linker receives
   48 KiB for additional stacks and asks to protect the first 16 KiB.
   The guest holds that request. The dynamic program has yet to reach
   its entry point. Anomalous cannot launch APKs.
-- The [Windows x64 test](tools/windows-x64/README.md#run-getkey) runs
+- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.
-  [Build the loader once](tools/windows-x64/README.md#build-once-and-launch-a-separate-file)
+  [Build the loader once](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#build-once-and-launch-a-separate-file)
   and supply the executable after boot. A Ny task reads the complete
   file and resolves five imports. The guest accepts one pinned release.
   General Windows application loading remains open.
@@ -193,8 +193,9 @@ Start with [Anomalous Dimension](https://github.com/exec-software/exec-anomalous
 the public application development kit. Each interface has a manifest that
 distinguishes tested operations from declarations.
 
-Oculus and Eidolon are [independently versioned source units](docs/source-units.md).
-From the Anomalous root, fetch the two reviewed revisions and test
+The [source units](docs/source-units.md) include independently versioned
+vessels, Rust libraries, frame references, tooling, Oculus and Eidolon.
+From the Anomalous root, fetch all public units and test
 Eidolon's Python reference codec without a language SDK.
 
 ```sh
@@ -266,8 +267,8 @@ assembly remain the reference for the boot path. See the
 SDK paths. The [Eidolon codec](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/readme.md#try-the-reference-codec)
 has a Python reference implementation you can test without an SDK.
 
-This repository includes the bootloader, kernel, core specifications, and
-[vessels](vessels/). Components follow the
+The root owns the bootloader, kernel, core specifications and image build.
+It selects [vessel revisions](.gitmodules). Components follow the
 [package and symbol hierarchy](docs/package-layout.md) with independently
 versioned `exec-anomalous-<area>-<project>` repositories and Djinn manifests.
 Some tools require access to
@@ -281,7 +282,7 @@ for the division of responsibilities.
 
 To exercise the ELF parser and the Android runtime planner on the host, run
 `cargo test --locked -p anomalous-elf-adapter --lib --features android_image`.
-The [Android guide](tools/android-ndk/README.md) lists the NDK and runtime
+The [Android guide](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) lists the NDK and runtime
 inputs for the guest tests, including `./djinn run -- android-linker-smoke`.
 
 `./djinn run -- threshold-stream-smoke` tests the BIOS loader in QEMU with temporary

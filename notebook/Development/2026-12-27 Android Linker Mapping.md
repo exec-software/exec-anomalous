@@ -13,7 +13,7 @@ The pinned x86-64 Android 16 linker received three anonymous pages at
 The API 35 executable remains mapped. Its entry point and 21 bytes of
 output are still results from the [stock emulator](2026-12-25%20Android%20NDK%20Log.md).
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Decision](../../docs/adr/0233-map-the-android-linker-thread-storage.md) ·
 [Previous identity measurement](2026-12-26%20Android%20Linker%20Identity.md)
 

@@ -58,7 +58,7 @@ Its bytes stay outside the repository and the normal image.
 
 ## Verification
 
-Use the [pinned inputs](../../tools/android-ndk/README.md). Run
+Use the [pinned inputs](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md). Run
 `./djinn run -- android-linker-smoke` and compare the eleventh and
 twelfth launches. Verify the refusal counters, return address, live
 owners, pending protection request and resource restoration. Run

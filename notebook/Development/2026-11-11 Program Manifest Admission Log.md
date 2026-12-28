@@ -48,7 +48,7 @@ union. Inspection found no supported CLI release mode that suppresses it. The
 bounded profile therefore refuses the complete compiler outputs, with no
 helper-stripping or rewrite pass. Source, outputs and provenance are retained
 in the `program-manifest-2026-11-11/sdk-fixtures` bundle and the
-[fixture provenance note](../../crates/program-manifest/fixtures/README.md).
+[fixture provenance note](https://github.com/exec-software/exec-anomalous-crates-program-manifest/blob/main/fixtures/README.md).
 The production compiler-to-admitted-edition bridge remains unsupported; it is
 not resolved by the positive hand-authored fixtures.
 
@@ -184,7 +184,7 @@ Arithmetic's 606-byte package SHA-256 is
 console's 536-byte package SHA-256 is
 `7ce074a0d0aee408a9d19ed017ce91fb39cb3e5a6dc834884a1be1f7b70744c5`.
 Edition identities and exact authored intent are retained with the receipts and
-[fixture provenance](../../crates/program-manifest/fixtures/README.md).
+[fixture provenance](https://github.com/exec-software/exec-anomalous-crates-program-manifest/blob/main/fixtures/README.md).
 The SDK read-only context inspector accepted both hand-authored contexts. Its
 retained provenance reports revision `241eb762e106079f3ac362f879c7a86d737948af`
 with a dirty worktree; it is not evidence of a clean reproducible compiler build.

@@ -75,7 +75,7 @@ record does not claim volatile erasure after an abort.
 Validate the complete copied payload as UTF-8. Admit newline and tab, reject
 other C0 controls, DEL and decoded C1 controls, and preserve legitimate Unicode
 continuation bytes. The userspace `console_writer` and the service use the
-[same text rule](../../crates/native-runtime/src/console.rs), while the
+[same text rule](https://github.com/exec-software/exec-anomalous-crates-native-runtime/blob/main/src/console.rs), while the
 service independently checks its trusted copy.
 
 Only then invoke the synchronous serial publisher. Commit the sequence and byte
@@ -87,7 +87,7 @@ output sink will require its own publication transaction.
 
 ### Verify application-visible results and teardown
 
-The [native client](../../vessels/native-program-client/src/main.rs)
+The [native client](https://github.com/exec-software/exec-anomalous-vessels-native-program-client/blob/main/src/main.rs)
 uses the checked writer for two successful messages. Its gate stub returns the
 actual status, sequence and length; the client requires an exact reply before
 it issues the next write. The first buffer begins at arena offset 4,095, so

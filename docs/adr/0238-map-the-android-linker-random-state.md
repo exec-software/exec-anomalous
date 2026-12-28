@@ -54,7 +54,7 @@ limit. The final `prctl` remains unanswered.
 
 ## Verification
 
-Run the [Android linker checks](../../tools/android-ndk/README.md) and
+Run the [Android linker checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) and
 `cargo test --locked -p kernel --lib --features android_linker_test`.
 The host model must exercise both owners together, refuse guard crossings,
 preserve the primary during withdrawal and recover the starting accounting.
