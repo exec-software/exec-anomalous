@@ -15,7 +15,7 @@ PINNED_GITLINKS = {
     "grimoire/effigy": "e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43",
     "grimoire/matrix": "6fccf42111aaf8a383719dbd8067e9e752416311",
     "eidolon": "7d87b41978b850c72488db1fdcb424e3762e4f7b",
-    "oculus": "60c846115e90613647f0dff1975379559ec86ac1",
+    "oculus": "4768a9c09298580593332edfb90fa38c205d9746",
     "vessels/cleanup": "8b76691b674fe85e5e00ecb1323532e3209e41b4",
     "vesper/radeon": "673c7aae519266b59ef2eb2afbcfb608085773a1",
     "vesper/edid": "0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e",
