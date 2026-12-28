@@ -199,6 +199,7 @@ def targets() -> dict[str, str]:
         "android-ndk-inspect": "Test the Android NDK artifact inspector",
         "darwin-image-inspect": "Test the self-built Mach-O fixture and its inert plan",
         "darwin-veil-policy": "Check the Darwin veil's Ny call policy and vessel imports",
+        "branches": "Report local branches holding commits that reach no remote",
         "android-ndk-guest-smoke": "Exercise the Android NDK client in the guest",
         "native-renderer-comparison-smoke": "Compare native renderer reader and replay receipts",
         "virtualbox": "Build the normal image and launch VirtualBox",
@@ -953,6 +954,14 @@ def run(root: Path, name: str, args: list[str]) -> int:
             work.command("python3", "-B", "tools/darwin/test_inspect.py")
         elif name == "darwin-veil-policy":
             work.command("python3", "-B", "tools/darwin/test_veil_policy.py")
+        elif name == "branches":
+            work.command(
+                "python3",
+                "-I",
+                "-B",
+                str(Path(__file__).with_name("anomalous_quality.py")),
+                "branches",
+            )
         elif name == "android-ndk-guest-smoke":
             work.command("tools/android-ndk/guest-smoke.sh")
         elif name == "native-renderer-comparison-smoke":
