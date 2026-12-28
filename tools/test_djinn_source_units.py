@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Offline integration checks for the component checkout and pin inventory."""
 
+import io
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -30,6 +32,72 @@ class SourceUnitTests(unittest.TestCase):
                 self.assertEqual(units.mountable(name), entry.release is not None)
                 self.assertEqual(name in units.UNMOUNTED_UNITS, entry.release is None)
                 self.assertEqual(name in units.VERSIONS, entry.own)
+
+    def test_a_pin_behind_its_repository_is_reported_without_failing(self):
+        # The Oculus lattice snap merged and stayed out of the image because
+        # the pin still named the revision before it. Being behind is often
+        # deliberate, so it is reported rather than treated as a defect.
+        tips = dict.fromkeys(units.UNITS, None)
+        for name, entry in units.UNITS.items():
+            tips[name] = entry.pin
+        tips["oculus"] = "f" * 40
+        with patch.object(units, "inventory", lambda _root: None):
+            with patch.object(units, "remote_tip", lambda url: tips[self.unit_of(url)]):
+                with patch("sys.stdout", io.StringIO()) as out:
+                    self.assertEqual(units.tips(root), 0)
+        report = out.getvalue()
+        self.assertIn("oculus is pinned behind its repository", report)
+        self.assertIn(units.UNITS["oculus"].pin, report)
+        self.assertIn("f" * 40, report)
+        self.assertIn("1 of 8 pins are behind", report)
+        self.assertNotIn("eidolon is pinned behind", report)
+
+    def test_current_pins_report_nothing_and_an_unreachable_remote_fails(self):
+        current = {name: entry.pin for name, entry in units.UNITS.items()}
+        with patch.object(units, "inventory", lambda _root: None):
+            with patch.object(units, "remote_tip", lambda url: current[self.unit_of(url)]):
+                with patch("sys.stdout", io.StringIO()) as out:
+                    self.assertEqual(units.tips(root), 0)
+            self.assertIn(f"Every pin is current: {len(units.UNITS)} checked.", out.getvalue())
+
+            def refuse(url):
+                raise ConnectionError("repository not found")
+
+            with patch.object(units, "remote_tip", refuse):
+                with patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()) as err:
+                    # Incomplete is a failure: silence would read as agreement.
+                    self.assertEqual(units.tips(root), 1)
+            self.assertIn("could not reach", err.getvalue())
+
+            def expire(url):
+                raise subprocess.TimeoutExpired(["git", "ls-remote"], 120)
+
+            with patch.object(units, "remote_tip", expire):
+                with patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
+                    self.assertEqual(units.tips(root), 1)
+
+    @staticmethod
+    def unit_of(url: str) -> str:
+        for name in units.UNITS:
+            if units.unit_url(name) == url:
+                return name
+        raise AssertionError(f"no unit owns {url}")
+
+    def test_unit_url_is_the_one_gitmodules_records(self):
+        # inventory() builds .gitmodules from the same helper, so a rename here
+        # cannot silently point the staleness report at a different repository.
+        self.assertEqual(
+            units.unit_url("oculus"),
+            "https://github.com/exec-software/exec-anomalous-grimoire-oculus.git",
+        )
+        self.assertEqual(
+            units.unit_url("vesper/radeon"),
+            "https://github.com/exec-software/exec-anomalous-vesper-radeon.git",
+        )
+        recorded = (root / ".gitmodules").read_text()
+        for name in units.UNITS:
+            with self.subTest(unit=name):
+                self.assertIn(f"\turl = {units.unit_url(name)}\n", recorded)
 
     def test_unusable_checkout_is_reported_not_raised_as_a_subprocess_error(self):
         with tempfile.TemporaryDirectory() as directory:

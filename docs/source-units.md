@@ -44,6 +44,9 @@ repository's package identity or its own. `.gitmodules` is rebuilt from those
 records and compared byte for byte, so a unit cannot be pinned without saying
 how it is released.
 
+Run `./djinn run -- pins` to see whether any unit's repository has moved
+past its pin.
+
 Leave `grimoire/effigy` and `grimoire/matrix` uninitialized in the image
 checkout. These separate dependencies keep their existing pins and access
 requirements. Use a separate checkout for [Archon](djinn.md#optional-components).

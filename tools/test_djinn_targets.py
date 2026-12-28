@@ -76,6 +76,7 @@ class target_tests(unittest.TestCase):
             "vesper-edid-probe",
             "vesper-edid-smoke",
             "branches",
+            "pins",
         }
         self.assertTrue(special <= catalog.keys())
         source = (repository / "tools/xtask/src/main.rs").read_text()

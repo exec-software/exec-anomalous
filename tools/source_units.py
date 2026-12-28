@@ -76,10 +76,14 @@ def git(root: Path, *args: str) -> bytes:
     return subprocess.check_output(["git", "-C", str(root), *args])
 
 
+def unit_url(name: str) -> str:
+    """The one repository a unit is pinned from, as .gitmodules records it."""
+    return f"https://github.com/exec-software/exec-{package(name)}.git"
+
+
 def inventory(root: Path) -> None:
     expected = "".join(
-        f'[submodule "{name}"]\n\tpath = {name}\n'
-        f"\turl = https://github.com/exec-software/exec-{package(name)}.git\n"
+        f'[submodule "{name}"]\n\tpath = {name}\n\turl = {unit_url(name)}\n'
         for name in PINNED_GITLINKS
     )
     modules = root / ".gitmodules"
@@ -89,6 +93,59 @@ def inventory(root: Path) -> None:
     links = {line for line in records if line.startswith(b"160000 ")}
     if links != {f"160000 {sha} 0\t{name}".encode() for name, sha in PINNED_GITLINKS.items()}:
         raise ValueError("submodule pins differ from the reviewed index")
+
+
+def remote_tip(url: str) -> str:
+    """The revision a unit's own repository currently calls its default branch."""
+    out = subprocess.run(
+        ["git", "ls-remote", url, "HEAD"], capture_output=True, text=True, timeout=120
+    )
+    if out.returncode != 0:
+        raise ConnectionError(out.stderr.strip().splitlines()[-1] if out.stderr.strip() else url)
+    line = out.stdout.split()
+    if not line:
+        raise ConnectionError(f"{url} advertised no HEAD")
+    return line[0]
+
+
+def tips(root: Path) -> int:
+    """Report pinned units whose own repository has moved past the pin.
+
+    Work merged in a unit is not reachable from this repository until the pin
+    advances, so it can be landed and absent at the same time. The Oculus
+    lattice snap sat merged and out of the image for exactly this reason, and
+    nothing asked the question.
+
+    Contacts each unit's repository, so it is never part of ./djinn ci and runs
+    only when asked. Being behind is often deliberate, a pin being a reviewed
+    revision rather than a moving target, so a stale pin is reported and not a
+    failure. A remote that cannot be reached is a failure, because then the
+    report is incomplete and silence about a unit would read as agreement.
+    """
+    inventory(root)
+    behind, unreachable = [], []
+    for name, entry in UNITS.items():
+        try:
+            tip = remote_tip(unit_url(name))
+        except (ConnectionError, subprocess.TimeoutExpired) as error:
+            unreachable.append((name, str(error) or "timed out"))
+            continue
+        if tip != entry.pin:
+            behind.append((name, entry.pin, tip))
+    for name, pin, tip in behind:
+        print(f"{name} is pinned behind its repository:")
+        print(f"  pinned {pin}")
+        print(f"  tip    {tip}")
+    for name, reason in unreachable:
+        print(f"{name}: could not reach {unit_url(name)}: {reason}", file=sys.stderr)
+    if behind:
+        print(
+            f"{len(behind)} of {len(UNITS)} pins are behind. Review the unit's commits, then "
+            "advance its record in tools/source_units.py and its gitlink together."
+        )
+    elif not unreachable:
+        print(f"Every pin is current: {len(UNITS)} checked.")
+    return 1 if unreachable else 0
 
 
 def verify_checkout(root: Path, name: str) -> None:
@@ -155,14 +212,17 @@ def prepare(root: Path, names: list[str], initialize: bool) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("list", "init", "verify"))
+    parser.add_argument("action", choices=("list", "init", "verify", "tips"))
     parser.add_argument(
         "units", nargs="*", metavar="UNIT", help="a mountable unit path (default all of them)"
     )
     args = parser.parse_args()
-    if not all(map(mountable, args.units)) or (args.action == "list" and args.units):
+    if not all(map(mountable, args.units)) or (args.action in ("list", "tips") and args.units):
         parser.error("name mountable units only with init or verify")
     root = Path(__file__).resolve().parents[1]
+    if args.action == "tips":
+        # Contacts each unit's repository, so it is only ever run on request.
+        return tips(root)
     if args.action == "list":
         inventory(root)
         names = PINNED_GITLINKS
