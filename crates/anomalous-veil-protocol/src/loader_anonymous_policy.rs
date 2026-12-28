@@ -1,4 +1,4 @@
-//! Recognize the pinned loader and libc fallback anonymous mappings.
+//! Recognize the pinned Linux and Android anonymous mapping requests.
 //!
 //! The embedding authenticates caller identity and the last committed reply.
 //! Only the native owner can publish backing and complete a scheduler reply.
@@ -51,6 +51,23 @@ pub fn anonymous_mapping(
     })
 }
 
+/// Bionic allocates three pages for temporary TLS after the gettid reply.
+/// Its x86-64 wrapper writes the unused descriptor through R8D, zero-extending it.
+pub fn android_thread_storage(
+    request: invocation,
+    acknowledged_sequence: u64,
+) -> Option<anonymous_mapping_intent> {
+    let [0, length @ 12_288, 3, 0x22, 0xffff_ffff, 0] = request.arguments() else {
+        return None;
+    };
+    (acknowledged_sequence == 3 && request.sequence() == 4 && request.number() == 9).then_some(
+        anonymous_mapping_intent {
+            sequence: request.sequence(),
+            byte_length: length,
+        },
+    )
+}
+
 /// After the refused brk growth, libc requests one MiB of private RW data.
 /// Propose the pinned address only for the observed fallback. The kernel
 /// must commit its zero-filled, non-executable backing before resumption.
@@ -74,6 +91,42 @@ mod tests {
     }
 
     const fallback_arguments: [u64; 6] = [0, 1_048_576, 3, 34, 0xffff_ffff, 0];
+
+    #[test]
+    fn android_tls_requires_the_exact_call_after_gettid() {
+        let arguments = [0, 12_288, 3, 0x22, 0xffff_ffff, 0];
+        let mapping = invocation::new(4, 9, arguments).unwrap();
+        let intent = android_thread_storage(mapping, 3).unwrap();
+        assert_eq!(intent.sequence(), 4);
+        assert_eq!(intent.byte_length(), 12_288);
+        assert_eq!(
+            intent.permissions(),
+            anonymous_mapping_permissions::user_read_write_no_execute
+        );
+        assert_eq!(anonymous_mapping(mapping, 16), None);
+        assert_eq!(android_thread_storage(request(), 3), None);
+        for prior in [0, 2, 4, (1 << 32) | 3] {
+            assert_eq!(android_thread_storage(mapping, prior), None);
+        }
+        for (seq, nr) in [
+            (3, 9),
+            (5, 9),
+            ((1 << 32) | 4, 9),
+            (4, 218),
+            (4, (1 << 32) | 9),
+        ] {
+            let changed = invocation::new(seq, nr, arguments).unwrap();
+            assert_eq!(android_thread_storage(changed, 3), None);
+        }
+        for index in 0..arguments.len() {
+            for bit in 0..64 {
+                let mut changed = arguments;
+                changed[index] ^= 1 << bit;
+                let query = invocation::new(4, 9, changed).unwrap();
+                assert_eq!(android_thread_storage(query, 3), None);
+            }
+        }
+    }
 
     #[test]
     fn only_the_exact_libc_fallback_proposes_the_heap_base() {

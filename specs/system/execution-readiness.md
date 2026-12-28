@@ -1,23 +1,52 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker entry (2026-12-26)
+## Android 16 linker entropy delivery (2026-12-27)
 
-At 96 and 320 MiB the real x86-64 `linker64` starts in Anomalous with
-an API 35 PIE mapped alongside it. The first call requests a temporary
-thread pointer on the stack. The native observer receives the request
-and retires the pair. FS remains unchanged. Only the stock emulator has
-reached the program's entry point and printed its 21 bytes.
+The pinned x86-64 `linker64` runs eight times per boot at 96 and 320 MiB
+with the API 35 PIE mapped alongside it. The first four launches hold
+`ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
-Two independent tests remain available. The freestanding NDK entry runs
-a syscall and hands off to the Rust editor. The host planner checks the
-PIE, linker, libc, libdl and initial stack. Neither supplies a reply to
-the linker. Next, verify ownership and isolation of the temporary thread
-control block and resume to `getpid`. APKs and framework services remain open.
+The fifth launch registers the aligned four-byte word at `0x6019d098`
+in the original writable interpreter region. The call returns the same
+thread ID as the earlier `gettid`. The observer holds a second `gettid`.
+The sixth launch returns 1 from that call as well and holds
+`faccessat(AT_FDCWD, "/dev/urandom", R_OK)`.
+
+The seventh launch reads all 13 bytes of the pathname, including its
+terminating zero, from the original read-only interpreter image. The
+observer returns 0 for the exact fixture. The linker requests 40 bytes
+with `getrandom` and `GRND_NONBLOCK`. That launch ends at the request.
+
+The eighth launch also returns 40 from that call. Operation 42 proposes
+the exact stack destination. After the observer confirms the byte count,
+the supervisor draws five words from guest RDRAND, checks the write
+by reading it back and clears its temporary buffers. An unavailable
+source stops this test before any write. The guest opens no device.
+The next request, a private anonymous read/write `mmap` for 1,104 bytes,
+stays pending. See [ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md)
+for the source's trust limits.
+
+In the last four launches the caller retains its thread pointer and
+both links to the separate 12 KiB allocation. The registered word remains 1 until
+the supervisor retires the registration. All three tasks retire and the
+guest restores the original page tree and allocator counts. Shared
+thread exit and futex wakeups remain untested.
+
+The freestanding NDK entry and the four-image host plan remain separate
+tests. Only the stock emulator has reached the dynamic program's entry
+point and printed its 21 bytes. General process management, library
+loading, APKs and framework services remain open.
 
 [ADR 0212](../../docs/adr/0212-start-android-with-the-native-ndk.md) ·
 [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·
+[ADR 0231](../../docs/adr/0231-install-the-android-linker-thread-pointer.md) ·
+[ADR 0232](../../docs/adr/0232-return-the-android-initial-thread-identity.md) ·
+[ADR 0233](../../docs/adr/0233-map-the-android-linker-thread-storage.md) ·
+[ADR 0234](../../docs/adr/0234-register-the-android-linker-exit-word.md) ·
+[ADR 0236](../../docs/adr/0236-check-the-android-linker-device-path.md) ·
+[ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20Log.md)
+[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Entropy.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

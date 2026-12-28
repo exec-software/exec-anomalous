@@ -236,7 +236,13 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0228 — Qualify native Antimatter sidebar loading](0228-qualify-native-antimatter-sidebar-loading.md) — Accepted default-off guest proof for sidebar, desktop, appearance and setup in one session.
 - [0229 — Qualify bounded Antimatter renderer replies](0229-qualify-bounded-antimatter-renderer-replies.md) — Accepted default-off version-3 session with exact-length replies and a 2,048-byte desktop and sidebar limit.
 - [0230 — Use Djinn for Anomalous builds](0230-use-djinn-for-anomalous-builds.md) — Accepted the Matrix command line and Python host adapter while retaining Cargo and the existing boot and artifact checks.
+- [0231 — Install the Android linker's temporary thread pointer](0231-install-the-android-linker-thread-pointer.md) — Verify stack ownership and one FS update, then hold the real `getpid` request.
+- [0232 — Return the Android initial thread identity](0232-return-the-android-initial-thread-identity.md) — Return matching process and thread IDs, then observe the first anonymous mapping request.
+- [0233 — Map the Android linker's thread storage](0233-map-the-android-linker-thread-storage.md) — Return three anonymous pages and observe Bionic install the pointers before `set_tid_address`.
+- [0234 — Register the Android linker's exit word](0234-register-the-android-linker-exit-word.md) — Bind the original four-byte word to the caller, return the same thread ID twice and hold the access check for `/dev/urandom`.
 - [0235 — Version Oculus and Eidolon independently](0235-version-oculus-and-eidolon.md) — Proposed separate releases at the existing component paths.
+- [0236 — Check the Android linker's device path](0236-check-the-android-linker-device-path.md) — Read the complete device name from the suspended caller and hold the first nonblocking entropy request.
+- [0237 — Supply the Android linker's entropy request](0237-supply-the-android-linker-entropy-request.md) — Deliver 40 bytes to the suspended stack and hold the second mapping request.
 - [0239 — Track object liveness for Storage Cleanup](0239-track-object-liveness-for-cleanup.md) — Accepted bounded kernel pins, exact reservations and opt-in hosted cleanup.
 
 ### Decision numbers in earlier branches

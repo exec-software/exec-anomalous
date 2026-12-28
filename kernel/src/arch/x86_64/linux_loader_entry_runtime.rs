@@ -34,6 +34,9 @@ use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 #[cfg(feature = "android_linker_test")]
 #[path = "linux_loader_entry_runtime/android.rs"]
 mod android;
+#[cfg(feature = "android_linker_test")]
+#[path = "linux_loader_entry_runtime/android_stack.rs"]
+mod android_stack;
 const android_profile: bool = cfg!(feature = "android_linker_test") && !command_profile;
 #[cfg(feature = "android_linker_test")]
 const launch_profile: source_launch_profile = if android_profile {
@@ -299,6 +302,8 @@ struct runtime {
     anonymous: anonymous_observation,
     heap: anonymous_observation,
     fs: fs_observation,
+    #[cfg(feature = "android_linker_test")]
+    android: android::observation,
     tid: tid_observation,
     head: head_observation,
     relro: relro::observations,
@@ -747,6 +752,15 @@ impl runtime {
         let Ok(read) = caller_read::decode(self.sequence, value) else {
             return (4, 0, 0);
         };
+        #[cfg(feature = "android_linker_test")]
+        if android_profile
+            && self.sequence == 7
+            && !self
+                .android
+                .accepts_read(read, self.boundaries[6].arguments[1])
+        {
+            return (native_status::invalid as u64, 0, 0);
+        }
         if !self.authenticated_request(read.sequence)
             || read.length > copy_journal_capacity - self.copy.length
             || (self.copy.length != 0
@@ -1404,6 +1418,12 @@ impl runtime {
             || self.tid.needs_token()
             || self.head.needs_token()
             || self.relro.needs_token();
+        #[cfg(feature = "android_linker_test")]
+        let staged = staged
+            || (android_profile
+                && (self.android.mapping_pending()
+                    || self.android.word_pending()
+                    || self.android.entropy_pending()));
         if !self.authenticated_request(value.destination_index)
             || !matches!(value.data, 0 | 2)
             || value.register_8 != 0
@@ -1411,6 +1431,10 @@ impl runtime {
             || value.register_10 != if staged { self.sequence } else { 0 }
             || (value.data == 2 && staged)
         {
+            #[cfg(feature = "android_linker_test")]
+            if android_profile {
+                return android::reject_completion(self, frame, value);
+            }
             return self.completion_rejected(frame);
         }
         let caller_frame = self.execution.frame(0).unwrap_or_else(|e| fail(e));
@@ -1424,7 +1448,7 @@ impl runtime {
         }
         #[cfg(feature = "android_linker_test")]
         if android_profile {
-            return android::retire(self, value, caller_frame, before);
+            return android::complete(self, frame, value, caller_frame, before);
         }
         let binding = self.require_file_binding();
         // Creation, execute and write completions consume distinct one-use owners.
@@ -2082,6 +2106,8 @@ fn initialize(
         ptr::addr_of_mut!((*pointer).anonymous).write(anonymous_observation::default());
         ptr::addr_of_mut!((*pointer).heap).write(anonymous_observation::default());
         ptr::addr_of_mut!((*pointer).fs).write(fs_observation::default());
+        #[cfg(feature = "android_linker_test")]
+        ptr::addr_of_mut!((*pointer).android).write(android::observation::new(plan));
         ptr::addr_of_mut!((*pointer).tid).write(tid_observation::default());
         ptr::addr_of_mut!((*pointer).head).write(head_observation::default());
         ptr::addr_of_mut!((*pointer).relro).write(relro::observations::new(
@@ -2429,24 +2455,11 @@ fn enter_lifetime() -> bool {
     {
         fail("loader_continuation");
     }
+    #[cfg(feature = "android_linker_test")]
     if android_profile {
-        state.raw_calls == 1
-            && state.caller_returns == 0
-            && state.last_committed == 0
-            && state.next_sequence == 2
-            && state.calls == 5
-            && state.started == [true; 3]
-            && state.fault_vector == 0
-            && state.boundaries[0].fs_base == 0
-            && state.terminal_frames[0] == state.reply_frames[0][0]
-            && state.terminal_frames[1] == state.terminal_frames[0]
-            && state.file_binding.is_none()
-            && state.file_source.is_none()
-            && !state.execution.has_loader_mapping()
-            && state.process_exit.is_none()
-    } else {
-        linux_qualified(state)
+        return android::qualified(state);
     }
+    linux_qualified(state)
 }
 
 fn linux_qualified(state: &runtime) -> bool {
@@ -2526,6 +2539,15 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
     // state and dispatch withdrawal were verified. This is a fresh allocator
     // borrow and all retained BSS owners remain at their original addresses.
     let state = unsafe { &mut *storage.0.get().cast::<runtime>() };
+    #[cfg(feature = "android_linker_test")]
+    if android_profile && state.execution.has_android_mapping() {
+        // SAFETY: The terminal bootstrap continuation excludes all consumers.
+        unsafe {
+            state
+                .execution
+                .release_android_mapping(allocator, &mut state.circles)
+        };
+    }
     if !android_profile {
         state.finish_anonymous(allocator);
         state.inspect_execute_terminal(allocator);
@@ -2652,10 +2674,13 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
 ) -> *mut scheduler_frame {
     let state = enter_dispatch();
     state.capture(frame);
+    #[cfg(feature = "android_linker_test")]
+    if android_profile && state.raw_calls >= android::terminal_sequence(state.scenario) {
+        fail("android_unexpected_successor");
+    }
     if state.selected != 0
         || state.sequence != 0
         || state.pending.is_some()
-        || (android_profile && state.raw_calls != 0)
         || state.raw_calls >= boundary_capacity as u64
         || state.raw_calls != state.caller_returns
         || !state.copy.is_clear()
@@ -2928,6 +2953,15 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             reply = state.context(value);
             frame
         }
+        #[cfg(feature = "android_linker_test")]
+        18 if android_profile && state.selected == 2 && state.started[2] => {
+            reply = if state.sequence == 1 {
+                android::read_stack(state, value)
+            } else {
+                android::read_access(state, value)
+            };
+            frame
+        }
         18 if state.selected == 2 && state.started[2] => {
             reply = state.read_caller(value);
             frame
@@ -2958,16 +2992,44 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             reply = state.mapping_zero_call(value);
             frame
         }
+        #[cfg(feature = "android_linker_test")]
+        anomalous_veil_protocol::anonymous_mapping::anonymous_mapping_operation
+            if android_profile && state.selected == 2 && state.started[2] =>
+        {
+            reply = android::stage_mapping(state, value);
+            frame
+        }
         anomalous_veil_protocol::anonymous_mapping::anonymous_mapping_operation
             if state.selected == 2 && state.started[2] =>
         {
             reply = state.anonymous_mapping_call(value);
             frame
         }
+        #[cfg(feature = "android_linker_test")]
+        anomalous_veil_protocol::caller_fs_stage_operation
+            if android_profile && state.selected == 2 && state.started[2] =>
+        {
+            reply = android::stage_fs(state, value);
+            frame
+        }
         anomalous_veil_protocol::caller_fs_stage_operation
             if state.selected == 2 && state.started[2] =>
         {
             reply = state.fs_stage_call(value);
+            frame
+        }
+        #[cfg(feature = "android_linker_test")]
+        anomalous_veil_protocol::entropy_stage::caller_entropy_stage_operation
+            if android_profile && state.selected == 2 && state.started[2] =>
+        {
+            reply = android::stage_entropy(state, value);
+            frame
+        }
+        #[cfg(feature = "android_linker_test")]
+        anomalous_veil_protocol::exit_word_stage::caller_exit_word_stage_operation
+            if android_profile && state.selected == 2 && state.started[2] =>
+        {
+            reply = android::stage_word(state, value);
             frame
         }
         anomalous_veil_protocol::exit_word_stage::caller_exit_word_stage_operation
@@ -3073,6 +3135,10 @@ pub(super) fn fault(
     // SAFETY: Provenance above authenticated the complete retained frame.
     state.fault_frame = frame_words(unsafe { ptr::read(frame.cast::<scheduler_frame>()) });
     let observer_fault = state.selected == 2 && state.authenticated_request(state.sequence);
+    #[cfg(feature = "android_linker_test")]
+    if android_profile {
+        android::capture_fault(state, observer_fault);
+    }
     #[cfg(any(
         not(feature = "android_linker_test"),
         feature = "linux_loader_echo_test",
@@ -3335,11 +3401,7 @@ pub(super) fn run() -> ! {
             .write(decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    let stop = if android_profile {
-        first_scenario
-    } else {
-        last_scenario
-    };
+    let stop = if android_profile { 7 } else { last_scenario };
     for scenario in first_scenario..=stop {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
@@ -3437,7 +3499,7 @@ fn emit_observation(plan: &native_plan, qualified: bool, _initial: frame_account
                 .as_ref()
                 .is_some_and(|receipt| receipt.sequence == boundary.sequence)
         );
-        if index < state.caller_returns as usize {
+        if !android_profile && index < state.caller_returns as usize {
             let copy = &state.path_copies[index];
             let _ = write!(
                 serial,

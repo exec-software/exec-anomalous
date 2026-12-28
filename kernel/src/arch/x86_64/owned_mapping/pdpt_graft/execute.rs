@@ -68,7 +68,8 @@ impl pdpt_graft {
         request: source_mapping_execute_request,
         epoch: u64,
     ) -> Result<(), graft_error> {
-        if self.phase != graft_phase::published
+        if self.kind != graft_kind::source
+            || self.phase != graft_phase::published
             || !self.hardware_admitted
             || self.execute.is_some()
             || epoch == 0

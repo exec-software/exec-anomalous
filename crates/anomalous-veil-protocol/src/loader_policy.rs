@@ -1,5 +1,5 @@
-//! Private userspace policy for the launch break, two declared absent paths
-//! and bounded observation of a later live pathname without a namespace answer.
+//! Private userspace policy for the Linux launch break and pathname probes,
+//! plus the pinned Android linker's read-access check.
 //! The record is personality state, not mapping or filesystem authority. Native
 //! copied reads authenticate the suspended caller separately from this policy.
 
@@ -131,6 +131,29 @@ pub enum read_error {
 pub enum access_outcome {
     returned(i64),
     unsupported,
+}
+
+const android_device_path: &[u8; 13] = b"/dev/urandom\0";
+
+/// Only the pinned Bionic faccessat(R_OK) after the second gettid gets this
+/// fixture answer. Require its actual zero-extended AT_FDCWD and all pathname
+/// bytes, including NUL. No descriptor, device or random bytes are provided.
+pub fn android_faccessat(
+    request: invocation,
+    acknowledged: u64,
+    read: impl FnOnce(u64) -> Option<[u8; android_device_path.len()]>,
+) -> Option<u64> {
+    let [dirfd, address, mode, ..] = request.arguments();
+    if acknowledged != 6
+        || request.sequence() != 7
+        || request.number() != 269
+        || dirfd != 0xffff_ff9c
+        || address != 0x6000_ab26
+        || mode != 4
+    {
+        return None;
+    }
+    (read(address)? == *android_device_path).then_some(0)
 }
 
 /// Read at most one byte per callback, stopping immediately at NUL. The work
@@ -444,6 +467,64 @@ mod tests {
                 startup_policy::decode(&record(2, bad), 2),
                 Err(record_error::initial_break)
             );
+        }
+    }
+
+    #[test]
+    fn android_access_requires_a_complete_live_path_and_ignores_unused_registers() {
+        let path = *b"/dev/urandom\0";
+        for unused in [[0; 3], [u64::MAX; 3], [0xffff_ffff, 1, 0x6019_c8b8]] {
+            let mut args = [0xffff_ff9c, 0x6000_ab26, 4, 0, 0, 0];
+            args[3..].copy_from_slice(&unused);
+            let request = invocation::new(7, 269, args).unwrap();
+            assert_eq!(
+                android_faccessat(request, 6, |address| {
+                    assert_eq!(address, 0x6000_ab26);
+                    Some(path)
+                }),
+                Some(0)
+            );
+            assert_eq!(android_faccessat(request, 6, |_| None), None);
+            for i in 0..path.len() {
+                let mut changed = path;
+                changed[i] = if changed[i] == 0 { b'/' } else { 0 };
+                assert_eq!(android_faccessat(request, 6, |_| Some(changed)), None);
+            }
+        }
+    }
+
+    #[test]
+    fn android_access_refuses_other_calls_before_reading_the_caller() {
+        let args = [0xffff_ff9c, 0x6000_ab26, 4, 0, 0, 0];
+        let reject = |seq, number, arguments, ack| {
+            let request = invocation::new(seq, number, arguments).unwrap();
+            assert_eq!(
+                android_faccessat(request, ack, |_| panic!("unexpected read")),
+                None
+            );
+        };
+        for (seq, number, ack) in [
+            (6, 269, 6),
+            (8, 269, 6),
+            (7 | (1 << 32), 269, 6),
+            (7, 21, 6),
+            (7, 269 | (1 << 32), 6),
+            (7, 269, 5),
+            (7, 269, 7),
+            (7, 269, 6 | (1 << 32)),
+        ] {
+            reject(seq, number, args, ack);
+        }
+        for (field, value) in [
+            (0, (-100i64) as u64),
+            (1, 0x1_0000_0000),
+            (1, args[1] + 1),
+            (2, 0),
+            (2, 4 | (1 << 32)),
+        ] {
+            let mut changed = args;
+            changed[field] = value;
+            reject(7, 269, changed, 6);
         }
     }
 

@@ -136,9 +136,11 @@ it. Searches and changes to the view preserve the file's identity and history.
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
 - The [Android NDK test](tools/android-ndk/README.md) runs x86-64 startup code
-  and a syscall in the guest. A [separate Android 16 linker test](docs/adr/0213-observe-the-android-linker-first-call.md)
-  reaches the first `ARCH_SET_FS` request and stops before the program entry
-  point. Anomalous cannot launch APKs.
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0237-supply-the-android-linker-entropy-request.md)
+  sets up the initial thread, checks the `/dev/urandom` pathname and
+  delivers 40 bytes from guest RDRAND to Bionic. The linker stops at a
+  second `mmap` request for 1,104 bytes. The dynamic program has yet to
+  reach its entry point. Anomalous cannot launch APKs.
 
 In Anomalous terminology, a **vessel** is a supervised user-space service,
 a **rite** describes an operation, and a **sigil** represents scoped authority.

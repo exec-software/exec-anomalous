@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-12-26
+date: 2026-12-27
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -8,17 +8,24 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Android checkpoint — Bionic reaches its first syscall
+## Current Android checkpoint — Bionic receives 40 bytes
 
-`make android-linker-smoke` runs the pinned Android 16 `linker64` with
-the normal API 35 x86-64 PIE mapped in the guest. The first call is
-`arch_prctl(ARCH_SET_FS, 0x7fff0000fe28)` at both RAM sizes. The observer
-retires the caller without installing FS. The next step is to validate
-the temporary stack-backed thread control block and resume to `getpid`.
-The 21-byte output and successful program exit were measured only on Android.
+`./djinn run -- android-linker-smoke` runs eight launches. The seventh
+holds `getrandom(0x7fff0000e8c0, 40, GRND_NONBLOCK)` after the
+`/dev/urandom` access check. In the eighth, the supervisor fills that
+stack buffer from guest RDRAND and Bionic receives 40. The transcript
+contains no output bytes. The guest stops at
+`mmap(NULL, 1104, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)`.
 
-Keep `make android-ndk-guest-smoke` for the freestanding NDK entry and
-Rust editor comparison. Use `make android-ndk-inspect` for the separate
+Next, support a second anonymous extent while the first 12 KiB mapping
+and the thread registration remain live. Keep the requested length
+distinct from the page-rounded allocation. Check both mappings through
+retirement and observe Bionic's next request.
+Only the stock emulator has printed the dynamic program's 21 bytes and
+exited successfully.
+
+Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
+Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
 Keep Linux as a regression while Android leads the next work. macOS,
@@ -26,9 +33,9 @@ iOS and Windows follow in order. Start macOS with Darwin and Windows
 with Wine. Follow the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit)
 and keep the Apple feasibility review and Linux multi-read case open.
 
-[ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·
+[ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
 [Run the checks](../../tools/android-ndk/README.md) ·
-[Linker log](../Development/2026-12-26%20Android%20Linker%20Log.md)
+[Linker measurements](../Development/2026-12-27%20Android%20Linker%20Entropy.md)
 
 ## Current Linux ELF checkpoint — cat copies standard input and exits
 
