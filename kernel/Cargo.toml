@@ -76,6 +76,8 @@ native_interactive_editor_test = ["native_durable_test"]
 native_document_test = ["native_runtime_test", "dep:anomalous-document-protocol"]
 native_relaunch_test = ["native_runtime_test", "dep:anomalous-document-protocol"]
 elf_application_test = ["native_application_test", "dep:anomalous-elf-adapter"]
+# A Darwin personality beside the Linux one, never with it (ADR 0259).
+darwin_application_test = ["native_application_test", "dep:anomalous-macho-adapter"]
 elf_document_test = ["native_document_test", "elf_application_test"]
 elf_relaunch_test = ["native_relaunch_test", "elf_application_test"]
 linux_application_test = ["elf_application_test"]
@@ -113,6 +115,7 @@ anomalous-document-protocol = { workspace = true, optional = true }
 anomalous-native-runtime = { workspace = true, optional = true }
 anomalous-veil-protocol = { path = "../crates/anomalous-veil-protocol", optional = true, default-features = false }
 anomalous-elf-adapter = { workspace = true, optional = true }
+anomalous-macho-adapter = { workspace = true, optional = true, features = ["darwin_trap"] }
 anomalous-abi.workspace = true
 anomalous-desktop-transport = { workspace = true, optional = true }
 

@@ -13,26 +13,26 @@ use super::*;
 
 /// The Ny runtime generation this vessel is built from, by manifest hash.
 /// Refresh with `scripts/refresh-ny-runtime.sh` and re-pin deliberately.
-const generation: &str = "7292b787e330aae54f4fe172f03ea436cfba09f7dae70546545c2d4eb40370ea";
+const generation: &str = "5ce04b9c771b5f2e159336433cecdd075eea1b35753401950a6f6e0da93d9551";
 const pinned_tools: [(&str, &str); 3] = [
     (
         "nilcompiler",
-        "6764709d059797bce815b51ea73b2adfd8d6404cbcfa0bf21c8b01e9f0a76f26",
+        "9a1f4feb38bfae5036180ebcf486b0123fd87b8f1e9a2138a76cff8211a8a86b",
     ),
     (
         "nilassembler",
-        "df210e55b495fc1d72d4f06c384c504608b4b27561ae5bf890809c91a283929f",
+        "97baf687d2cea57b6d9f568326094d647ee6a126a99c2f70127cc40a6240ed01",
     ),
     (
         "nilinterpreter",
-        "ac259135567218c601a9751741e5ed5834eb29cf7cc779bdbb1558c38cb33e5d",
+        "0014a59e6fa6df95e7c47ed4a80224b56103fbbbb12ec88e5badc935c0e060e0",
     ),
 ];
 /// The archive the vessel links. Pinned separately from the manifest so a
 /// generation that changed only this file is still rejected.
 pub(super) const pinned_runtime: (&str, &str) = (
     "nillib/native/libnilruntime_freestanding.a",
-    "8bbcbd145b65b722d74a42b245b21bbaa35f3fb3e7078b364596b860f8b83e10",
+    "e9cfa0dfab9009bf23ec76369be2dc43af43dd1cbf0cbc76aac37bbea4a34a51",
 );
 
 /// The vessel's memory map, in the user window the kernel maps it into. It is

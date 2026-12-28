@@ -1,0 +1,427 @@
+---
+title: "Anomalous — Darwin Mach-O adapter and trap contract"
+date: 2026-12-27
+tags: [darwin, macos, mach-o, abi, x86-64, licensing]
+status: host-only
+---
+
+# Darwin Mach-O adapter and trap contract
+
+First work on macOS support. Nothing runs in a guest yet. This records an
+inert host adapter for one thin x86-64 Mach-O image, the Darwin trap numbering
+and return contract, and the standing rule the work sits under.
+
+[Policy](../../docs/adr/0240-implement-restricted-foreign-abis-ourselves.md) ·
+[Format](../../docs/adr/0241-admit-a-bounded-thin-mach-o-subset.md) ·
+[Notices](../../notice.md)
+
+## Why this is not Linux with different numbers
+
+The working assumption going in was that the macOS ABI is close to the Linux
+one. The harness is: the veil model in ADR 0053 transfers whole, the kernel
+still treats foreign trap numbers as opaque, and Darling's own design — a
+userspace server answering Mach IPC and Darwin calls — is independent evidence
+that the shape is right. The ABI itself is not close, in five ways that each
+change the work.
+
+The return contract differs structurally. Linux returns a negative errno in
+RAX. Darwin sets the **carry flag** and returns a *positive* errno, and several
+BSD calls return a second value in RDX. A caller tests the carry flag in the
+instruction after `syscall`, so delivering the errno without it is read as a
+success that happens to be small.
+
+The call number is not a number. Its top byte selects a class — 1 Mach, 2 BSD,
+3 machdep, 4 diagnostic — and the number is the low 24 bits. The signed
+low-32-bit normalization the Linux veil performs cannot tell Mach trap 31 from
+BSD call 31, which are `mach_msg` and a BSD call respectively.
+
+The interface is not a call table. Mach traps mostly bottom out in `mach_msg`,
+so the working surface is MIG message traffic to servers. Nothing in Linux
+corresponds to task, thread or host ports.
+
+The binary format is Mach-O, and on current macOS `libSystem` is not a file at
+all: it lives inside a multi-gibibyte dyld shared cache.
+
+Apple's stable boundary is `libSystem`, not the trap table, and raw calls are
+unsupported and do move. The Android checkpoints could pin `linker64` because
+the Bionic-to-kernel boundary is a real contract. There is no equivalent here.
+
+## What the kernel cannot currently say
+
+The veil completion writes one register into the blocked caller
+(`veil_application_runtime.rs:1070`) and never the caller's saved flags. Every
+BSD failure and every two-value success is therefore inexpressible today.
+
+The gap is in the completion protocol, not in what a caller may hold: the
+permitted user flags mask, `0x250fd7` in `application_profile_runtime.rs:684`,
+already admits the carry bit, along with PF, AF, ZF, SF, TF, IF, DF, OF, RF,
+AC and ID. So a Darwin caller may legitimately carry it; the veil simply has no
+way to ask for it.
+
+`reply::fits_scalar_return` is false exactly when a reply needs the carry flag
+or RDX, so this limit is a failing predicate rather than a comment that rots.
+Closing it is a kernel boundary change and needs its own record.
+
+## Reservation is not zero fill
+
+`__PAGEZERO` declares `vmsize` `0x1_0000_0000` with no file bytes and no access
+in either protection word. The first version of the adapter reported that as
+zero fill, which would have told a loader to write four gibibytes of zeroes
+before a Darwin program could start. A test caught it on the first run. The
+plan now reports reserved bytes separately, and `segment::reservation` names
+the case: address space withheld so a null dereference faults, never memory to
+clear.
+
+This is the first measurable difference from ELF that is not cosmetic. ELF has
+no equivalent declaration.
+
+## Admitted subset
+
+Thin, little-endian, 64-bit, `CPU_TYPE_X86_64`, `MH_EXECUTE` or `MH_DYLINKER`,
+at most eight segments. Each refusal is named rather than generic: a universal
+archive is `fat_binary` so a caller selects a slice instead of assuming damage;
+a big-endian image is refused rather than byte-swapped; another architecture
+reports its CPU type, because arm64 is where macOS actually is and that
+refusal should not look like corruption.
+
+Geometry is checked against the file in hand — command alignment and bounds,
+virtual room at least the file bytes, file extents inside the file, page-aligned
+addresses, ascending non-overlapping segments, initial protection within
+maximum, and exactly one entry inside an executable segment.
+
+`LC_MAIN` is parsed but names a file offset that only a dynamic linker can
+resolve once it has chosen a load address, so the first guest checkpoint should
+use `LC_UNIXTHREAD`, which names an address directly.
+
+## Universal archives, so real inputs can be read at all
+
+Refusing a universal archive with no way to pick a slice refuses the real
+inputs: a Darwin binary from install media is usually one container holding a
+thin image per architecture. `universal` now reads the table of contents and
+borrows one architecture's bytes. A thin image never passes through it, and a
+selected slice still has to satisfy the same admission.
+
+The archive header is **always big-endian**, whatever the slices inside it are.
+This is the only place in the crate where byte order is not the host's, and
+getting it wrong yields implausible offsets rather than an obvious failure, so
+the suite asserts that a byte-swapped count and a byte-swapped offset are both
+refused. Written the wrong way round, a count of two reads as 33,554,432
+architectures.
+
+An archive proves, once parsed, that every slice is inside the file, that none
+overlaps another or the table describing it, that each sits on the boundary it
+declares, and that each architecture appears once. Ambiguous selection is not
+possible, and an absent architecture is named rather than silently yielding
+nothing.
+
+`llvm-readobj` corroborates the writer as well as the reader: given an archive
+built by the test, it locates the Mach-O at exactly the declared offset and
+reports the same header as the thin fixture — Magic64, X86-64, Executable,
+three load commands.
+
+Not done here: the dynamic linker path, the dylib install names,
+`LC_BUILD_VERSION` and `LC_UUID` are not yet reported as identity facts, which
+is what a reviewer will want from a real binary. That needs a lifetime on the
+plan and is a separate slice.
+
+## What the image says about itself
+
+A reviewer handed a real binary wants its identity, not only its shape. The
+`identity` module reads the dynamic linker path, the libraries named and their
+order, a shared library's install name, the platform with its minimum OS and
+SDK, and the build UUID. It is kept apart from the geometry the way the ELF
+adapter keeps the Android profile apart from the shared layout, which also
+avoided putting a lifetime on the plan.
+
+An absent command reports null rather than a default: "not stated" and "stated
+as zero" are different facts about a binary. The older
+`LC_VERSION_MIN_MACOSX` is read as well as `LC_BUILD_VERSION`, because an
+Intel-era binary may carry only the former; where both appear the modern one
+wins and the legacy one is marked superseded.
+
+End to end on a synthetic dynamic image, reported without any Apple input:
+
+```json
+"identity": {"dylinker": "/usr/lib/dyld",
+             "dylibs": ["/usr/lib/libSystem.B.dylib"],
+             "build": {"platform": 1, "platform_name": "macos",
+                       "min_os": "13.0.0", "sdk": "14.1.0",
+                       "legacy_command": false},
+             "uuid": "000102030405060708090a0b0c0d0e0f"},
+"entry": {"kind": "main", "file_offset": 336,
+          "resolved_by": "dynamic linker"}
+```
+
+`LC_MAIN` names a file offset no one but a dynamic linker can turn into an
+address, so the report says who resolves it instead of inventing one.
+
+## Into the kernel: a personality, not a mode
+
+The guest path starts here, and the shape was decided by reading rather than
+assumed. Android reached its checkpoint as a 143-line observer *inside*
+`linux_loader_entry_runtime`, because Android is Linux at the trap boundary.
+Darwin is not, so it goes beside Linux instead of inside it (ADR 0259).
+
+Reading for the seam found it already in the right place and narrower than
+feared:
+
+- `artifact.linux` is a `bool`, but all twelve use sites are the same predicate
+  — foreign application rather than native loader — and the field is already
+  `#[cfg(feature = "linux_application_test")]`. Because Darwin features do not
+  enable that one, the field and its sites simply do not compile into a Darwin
+  kernel. **No widening of the Linux path is needed at all.** That is the
+  concrete payoff of "alongside": the Linux proofs are untouched.
+- `linux_syscall.rs` says in its own header that it is "feature-private
+  long-mode SYSCALL entry ownership, not Linux service policy". A Darwin caller
+  on x86-64 issues the same instruction and arrives the same way, so the entry
+  is reused as it stands. The name is history, not meaning.
+- `application_profile_runtime.rs` already permits the carry flag in its user
+  flags mask, so ADR 0242 needs no privilege decision changed.
+
+### What landed
+
+`darwin_application_fixture.rs`, beside `linux_tls_fixture.rs` and following
+its pattern: pure expectations, no hardware, all of it checked on the host.
+It answers two questions.
+
+*What can this kernel actually enter?* `entry_for` takes the segments and the
+entry and either answers the instruction pointer or names a refusal:
+`entry_needs_linker` for an `LC_MAIN` offset nothing here can resolve,
+`entry_not_executable`, `unaligned`, `outside_user_space`, `stack_overlap`,
+`stack_unusable`, `reservation_displaced`. It takes segments rather than a
+`load_plan` so the adapter needs no constructor existing only for a test.
+
+*What is the first trap?* `held_trap` admits a BSD write to standard output
+with a bounded count and nothing in the registers Darwin does not use, and
+refuses a Mach trap and the bare Linux number — the class byte is what tells
+the last two apart on x86-64, and a test pins that.
+
+A real constraint surfaced immediately. This kernel places native code at
+`user_code_base` 0x400000, while a stock Darwin `__TEXT` sits at 0x1_0000_0000
+because `__PAGEZERO` withholds the first four gibibytes. An `LC_UNIXTHREAD`
+entry is absolute, so the image cannot be slid to suit the kernel; the kernel
+has to host the addresses the image names. The fixture encodes that rather
+than leaving it to be discovered during a boot.
+
+### A gap in the suite, found by looking
+
+`anomalous-macho-adapter` appeared **nowhere** in the check script. Its unit
+tests had never run inside `./djinn check` — the earlier green runs exercised
+the adapter only indirectly, through the `darwin-image-inspect` Python target.
+True as reported, but thinner than it sounded. The adapter now has the same
+coverage the ELF adapter has: tests at each feature, and host and guest lints
+at each feature. The kernel's Darwin personality is tested too, which needs its
+own line because the feature is exclusive and the module does not compile
+without it.
+
+Checked that the Darwin tests *ran* rather than trusting a green total: 756
+kernel tests without the feature and 776 with it, and all eleven named in the
+output. This crate is exactly where a check is not coverage.
+
+## The veil, in Ny
+
+ADR 0259 said the Darwin veil waits on a NIL slice rather than being written
+twice in Rust. That slice landed (`exec-nil-framework` NIL-0040), so the veil
+is now written in the language the project says it should be.
+
+`vessels/anomalous-darwin-veil/darwin_veil.ny` carries the call policy: the
+selector decode, the class table, and the ADR 0242 failure shape — carry set
+with a positive errno, not Linux's negative return. It compiles through the
+exact vessel pipeline the kernel's user window requires (`--unmanaged
+--freestanding --no-red-zone --code-model large`) to a 7.5 KiB object
+exporting `__ny_entry`, importing three host symbols and six `nyrt_*` names,
+and **no libc name at all**. That last part is the whole point: a vessel that
+needs a libc symbol cannot be linked into the user window, so compiling was
+never the bar.
+
+### A table of cases found a real bug
+
+Fourteen cases run through the interpreter, each with the outcome it must
+answer. One disagreed on the first run: the bare Linux `write` number `4`,
+whose class byte is zero, came back `retired` where the verified Rust
+`classify` answers `None`.
+
+That mattered more than it looks. On x86-64 the class byte is the *only* thing
+distinguishing a Darwin BSD call from a Linux syscall number. Answering
+`retired` for an undefined class would hide a misrouted Linux caller behind the
+same answer as a Mach trap we decline to serve, and those need different
+diagnoses. The policy now separates them: an undefined class is `malformed`,
+while `retired` means a *defined* class whose call this policy does not
+implement. All fourteen agree, and the Ny policy now matches the Rust
+`classify` on all three malformed conditions — high bits set, a zero call
+number, and a class outside one through four.
+
+Inspection would not have caught that. The table did.
+
+### Checked both ways round
+
+The test provokes the failure as well as the success: breaking one comparison
+in the policy makes it report `write to standard output: expected outcome 0,
+policy answered 1` rather than passing quietly. Without the optional Ny runtime
+it skips with a named message instead of being silently green.
+
+### Held back deliberately
+
+Only `EBADF` (9) appears, which POSIX mandates identically on every Unix.
+Darwin's own errno values are not here — `ENOSYS` is 78 on Darwin against 38 on
+Linux, from memory, and memory is exactly what this log keeps finding to be
+insufficient. There is no local oracle for Apple's errno table the way
+`llvm-readobj` served for the Mach-O constants, so they stay out until there
+is one.
+
+Not done: the vessel has no `entry.S` or linker script yet, and nothing
+delivers it to a guest. That is the artifact build and kernel integration, a
+separate slice. What exists is the policy, proved on the host.
+
+### An incidental finding
+
+`class` is a reserved word in Ny, so `let class: i64` fails to parse with
+"Expected variable name after 'let'". Worth knowing when the obvious name for
+a field in an ABI decoder is the one the language has taken.
+
+## Numbers checked against the published table
+
+The BSD numbers were first written from memory, which is not good enough for
+constants that ship. Read back from the published number table: `exit` 1,
+`read` 3, `write` 4, `open` 5, `close` 6, `mmap` 197. All six were already
+correct. Entry 71 is also spelled `mmap` there but is the retired 4.3BSD call
+and resolves to `nosys`; the comment now says so, so nobody revives it.
+
+One asymmetry worth carrying forward: the class prefix is **x86-64 only**. An
+arm64 Darwin caller passes the bare BSD number with no class in the top byte.
+Nothing in `darwin_trap` transfers to arm64 unchanged, and it now says so at
+the module and at `unix_selector`.
+
+The published trap table is also not dense. Index 30 sits unused between
+`host_self_trap` (29) and `mach_msg_trap` (31). `classify` accepts any non-zero
+number in the Mach class and leaves validity to the veil, which is the right
+split since the kernel holds no table of foreign calls, but it means a
+recognised class is not a recognised trap.
+
+### A better method than fetching headers
+
+The load-command values came back from the published header verbatim and all
+matched. The fetch truncated before the platform constants and the two version
+structs, so those were unverified, and shipping them on memory after saying
+memory is not good enough would have been incoherent.
+
+So they were checked locally against an independent implementation instead,
+which is stronger: all ten platform values were encoded into build-version
+commands and `llvm-readobj` was asked what it decoded. It returned `macos`,
+`ios`, `tvos`, `watchos`, `bridgeos`, `macCatalyst`, `iossimulator`,
+`tvossimulator`, `watchossimulator` and `driverkit` for 1 through 10. That one
+experiment also confirmed the field order of `build_version_command` and the
+`X.Y.Z` packing, since the reader recovered 13.0 and 14.1 from exactly the
+offsets written. A second fixture confirmed `version_min_command` the same way,
+reading back 10.15.6 and 10.15.
+
+Craft a fixture, ask an independent implementation what it sees. That is worth
+reusing wherever a foreign constant is load-bearing.
+
+## Provenance
+
+Derived from published headers and SDK interface declarations plus measured
+behaviour of real binaries, not from reading XNU implementation source. No
+Apple source is present in this repository.
+
+Three routes were checked and closed. Darling is GPLv3 and cannot enter an MIT
+tree; it is prior art only. The published Darwin core is APSL 2.0, which is
+GPL-incompatible and carries per-file source availability on external
+deployment, so attribution alone does not permit inclusion. `libSystem` and the
+shared cache are not redistributable under any license. Apple's publishing has
+also degraded: releases stop at 26.5 while 26.7.3 shipped.
+
+`notice.md` was widened from build-tool provenance into the project's
+third-party notices file. It states in terms that credit does not discharge a
+copyleft obligation, so it cannot later be mistaken for compliance.
+
+## The fixture, and checking ourselves against someone else
+
+`cargo xtask darwin-fixture-build` writes a 403-byte thin image: a reserved
+`__PAGEZERO`, one read-execute `__TEXT`, and an `LC_UNIXTHREAD` entry at
+`0x100000168`. Its only code is `write(1, "anomalous\n", 10)` then `exit(0)`,
+as two raw BSD traps with no library and no dynamic linker. No Apple software,
+hardware, SDK or binary is involved. The builder admits the image through the
+adapter before writing it, so the two cannot drift apart silently.
+
+A fixture we wrote, read back by a parser we wrote, proves only that the two
+agree with each other. The NDK's LLVM ships `llvm-readobj`, `llvm-objdump` and
+`ld64.lld`, so an independent Mach-O reader is already within reach of a host
+set up for the Android checks. `./djinn run -- darwin-image-inspect` compares
+every segment's address, size, file extent and both protection words against
+it. The first run agreed on both segments, field for field:
+
+| Field | Ours | `llvm-readobj` |
+| --- | --- | --- |
+| `__PAGEZERO` vmaddr/vmsize | `0x0` / `0x100000000` | `0x0` / `0x100000000` |
+| `__PAGEZERO` maxprot/initprot | `---` / `---` | `---` / `---` |
+| `__TEXT` vmaddr/vmsize | `0x100000000` / `0x1000` | `0x100000000` / `0x1000` |
+| `__TEXT` fileoff/filesize | 0 / 403 | 0 / 403 |
+| `__TEXT` maxprot/initprot | `r-x` / `r-x` | `r-x` / `r-x` |
+| Header | Magic64, X86-64, Executable, 3 commands | same |
+
+The protections are printed in `llvm-readobj`'s own notation so the two reports
+can be read side by side. That `__PAGEZERO` prints as `---` in both is the
+independent corroboration of the reservation finding above. Where no such
+reader is present the comparison reports a skip, never a pass.
+
+GNU `objdump` confirms the entry code separately: `mov $0x2000004,%eax` with
+descriptor 1, a RIP-relative `lea` resolving to `0x100000189` where the message
+begins, a length of 10, `syscall`, then `mov $0x2000001,%eax`, `xor %edi,%edi`,
+`syscall`.
+
+Note the image does **not** set `MH_PIE`. An `LC_UNIXTHREAD` entry names an
+absolute address, so a loader that slid the image would send control somewhere
+else entirely. The first draft set the flag anyway; it is wrong and is now
+asserted against.
+
+## Checks
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p anomalous-macho-adapter --features darwin_trap` | pass, 34 tests |
+| `cargo test -p xtask darwin` | pass, 7 tests |
+| `python3 -B tools/test_djinn_targets.py` | pass, 10 tests |
+| `./djinn run -- darwin-image-inspect` | pass, 2 segments agreed with `llvm-readobj` |
+| same, with no independent reader reachable | pass, comparison reported as skipped |
+| `cargo check -p xtask` | pass |
+| `cargo fmt --all --check` | pass |
+| `cargo clippy --package anomalous-macho-adapter --all-targets --features darwin_trap -- -D warnings` | pass |
+| `cargo clippy --package xtask --all-targets -- -D warnings` | pass |
+| `cargo test -p anomalous-macho-adapter --features darwin_trap` | pass, 58 tests |
+| `./djinn check` on the settled tree | **pass, exit 0**, 129,865 lines |
+| `cargo test -p kernel --lib --features darwin_application_test` | pass, 776 tests, 11 of them Darwin |
+| `cargo test -p kernel --lib` (no feature) | pass, 756 tests, no Darwin module |
+| `./djinn run -- darwin-veil-policy` | pass, 14 outcomes and a clean import surface |
+| `./djinn check` on the new SDK generation | **pass, exit 0**, 130,024 lines |
+| `./djinn run -- oculus-all-smoke` | pass, after linking `runtime/` |
+
+The first full `./djinn check` failed here, not in the guest: clippy's
+`manual_is_multiple_of` rejected two alignment tests written as `% n != 0`.
+A plain `cargo check` does not run clippy and said nothing. Both are now
+`is_multiple_of`, which reads better anyway. Clippy later caught two unused
+test constants in the universal module the same way.
+
+The second run failed only at `oculus-all-smoke`, for want of
+`runtime/nilcompiler`. `runtime/` is a locally provisioned SDK generation,
+gitignored, so a fresh worktree has none; the requirement is documented in the
+readme but satisfying it in a second worktree is not. Linking the main
+checkout's copy fixes it, and that step then passes. Nothing in it touches
+this work.
+
+Twenty-four adapter tests cover the image geometry and its refusals, ten the
+trap classes and reply encodings, and seven the fixture: byte stability, the
+entry landing past the load commands, both embedded traps decoding to the BSD
+class, the RIP-relative displacement landing exactly on the message, and the
+declared length matching it. The crate is `no_std`, forbids unsafe code and
+allocates nothing.
+
+## Not done
+
+No guest boot and no kernel change. No Apple binary has been read, and none is
+needed for anything above.
+
+The completion widening must land before a failing BSD call can be answered at
+all, and that is the next step rather than a larger fixture: a program that
+cannot be told its call failed cannot get far. `dyld` itself stays out of reach
+until then, and brings the shared cache with it.

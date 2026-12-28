@@ -43,8 +43,35 @@ four-image process plan.
 
 Keep Linux as a regression while Android work continues. The Windows
 console experiment runs independently of Android and the Apple work.
-Follow the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit)
-and keep the Apple feasibility review and Linux multi-read case open.
+macOS, iOS and Windows follow in order. Read Darwin and Wine as the
+published reference for their interfaces and implement those interfaces
+here, per [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourselves.md)
+and the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit).
+Keep the Apple feasibility review and Linux multi-read case open.
+
+## macOS — host adapter only, nothing runs
+
+An inert host adapter admits one thin x86-64 Mach-O program or dynamic
+linker and describes what loading it would require. It maps, relocates
+and executes nothing, and no Apple binary has been read. The Darwin trap
+classes and the carry-flag return contract are implemented and tested
+beside it.
+
+Run `./djinn run -- darwin-image-inspect`, which also runs inside
+`./djinn check`. It writes a self-built 403-byte `LC_UNIXTHREAD` image
+whose only code is raw `write` and `exit` traps, reads it back, and where
+an `llvm-readobj` is reachable compares every segment against that
+independent reader. No Apple software, hardware, SDK or binary is needed.
+
+A Darwin caller cannot yet be answered at all: the veil completion writes
+one register and never the caller's saved flags, so every BSD failure and
+every two-value success is inexpressible. Closing that is a kernel
+boundary change needing its own record, and it is the next step — a
+program that cannot be told its call failed cannot get far.
+
+[ADR 0241](../../docs/adr/0241-admit-a-bounded-thin-mach-o-subset.md) ·
+[Run the checks](../../tools/darwin/README.md) ·
+[Adapter log](../Development/2026-12-27%20Darwin%20Mach-O%20Adapter%20Log.md)
 
 [ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
 [Run the checks](../../tools/android-ndk/README.md) ·

@@ -17,6 +17,7 @@ use anomalous_desktop_transport::{
 mod android_process;
 mod application_profile_smoke;
 mod conversation_preferences_proof;
+mod darwin_process;
 mod desktop_dev;
 mod desktop_preferences_proof;
 mod dispatcher_smoke;
@@ -2341,6 +2342,12 @@ fn run() -> Result<(), String> {
         }
         Some("android-process-inspect") => {
             return android_process::inspect_process(env::args_os().skip(2).collect());
+        }
+        Some("darwin-fixture-build") => {
+            return darwin_process::build_fixture(env::args_os().skip(2).collect());
+        }
+        Some("darwin-image-inspect") => {
+            return darwin_process::inspect_image(env::args_os().skip(2).collect());
         }
         Some("linux-image-inspect") => {
             return linux_process::inspect_image(env::args_os().skip(2).collect());
@@ -17200,6 +17207,8 @@ Usage:\n\
   cargo xtask native-application-inspect inspect the bounded native client artifact\n\
   cargo xtask linux-application-inspect inspect the Linux producer and deployment image\n\
   cargo xtask android-image-inspect PROGRAM inspect a native API 35 Android PIE\n\
+  cargo xtask darwin-fixture-build OUTPUT write the self-built Mach-O fixture\n\
+  cargo xtask darwin-image-inspect PROGRAM inspect one thin x86-64 Mach-O image\n\
   cargo xtask android-process-inspect PROGRAM LINKER64 LIBC LIBDL RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan Bionic startup without execution\n\
   cargo xtask linux-image-inspect PATH BIAS executable|shared-object inspect an unchanged Linux ELF\n\
   cargo xtask linux-process-inspect PROGRAM INTERPRETER RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan an inert Linux startup\n\

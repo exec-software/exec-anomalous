@@ -197,6 +197,8 @@ def targets() -> dict[str, str]:
         "windows-x64-wine-reference": "Check the Windows x64 console client against host Wine",
         "windows-x64-guest-smoke": "Trace the Windows x64 console call in the Ny vessel",
         "android-ndk-inspect": "Test the Android NDK artifact inspector",
+        "darwin-image-inspect": "Test the self-built Mach-O fixture and its inert plan",
+        "darwin-veil-policy": "Check the Darwin veil's Ny call policy and vessel imports",
         "android-ndk-guest-smoke": "Exercise the Android NDK client in the guest",
         "native-renderer-comparison-smoke": "Compare native renderer reader and replay receipts",
         "virtualbox": "Build the normal image and launch VirtualBox",
@@ -517,8 +519,12 @@ _kernel_lints = (
 def _quick_tests(work: _workspace):
     work.tests("anomalous-abi")
     work.tests("anomalous-elf-adapter")
+    work.tests("anomalous-macho-adapter", "darwin_trap")
     # The kernel opts out of implicit testing. --lib explicitly enables its tests.
     work.tests("kernel", library=True)
+    # The Darwin personality is feature-exclusive (ADR 0259), so its host
+    # expectations compile only when it is selected.
+    work.tests("kernel", "darwin_application_test", library=True)
     work.tests("xtask")
 
 
@@ -553,6 +559,7 @@ def _host_tests(work: _workspace):
         work.command("python3", f"scripts/program_{proof}_proof.py", "--self-test")
     work.tests("anomalous-document-protocol", None, "remote_workspace")
     work.tests("anomalous-elf-adapter", None, "linux_image", "android_image")
+    work.tests("anomalous-macho-adapter", None, "darwin_trap")
     work.tests(
         "anomalous-veil-protocol",
         None,
@@ -639,6 +646,9 @@ def _lint(work: _workspace):
     for feature in (None, "linux_image", "android_image"):
         work.lint_host("anomalous-elf-adapter", feature)
         work.lint_guest("anomalous-elf-adapter", feature)
+    for feature in (None, "darwin_trap"):
+        work.lint_host("anomalous-macho-adapter", feature)
+        work.lint_guest("anomalous-macho-adapter", feature)
 
     deployment = work.root / "build/elf-application/deployment.elf"
     work.lint_guest("anomalous-elf-loader", env={"ANOMALOUS_ELF_DEPLOYMENT": str(deployment)})
@@ -786,6 +796,10 @@ def _check(work: _workspace) -> int:
     for command in _checked_xtasks:
         work.xtask(command)
     _lint(work)
+    # Needs no SDK and no foreign binary: the Mach-O fixture is self-built.
+    work.command("python3", "-B", "tools/darwin/test_inspect.py")
+    # Needs the optional Ny runtime; skips explicitly when it is absent.
+    work.command("python3", "-B", "tools/darwin/test_veil_policy.py")
     work.command("bash", "-n", "scripts/run-virtualbox.sh")
     for pattern in ("test_antimatter*.py", "test_virtualbox_proof.py"):
         work.command("python3", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", pattern)
@@ -935,6 +949,10 @@ def run(root: Path, name: str, args: list[str]) -> int:
             work.command("tools/windows-x64/proof.sh", "guest")
         elif name == "android-ndk-inspect":
             work.command("python3", "-B", "tools/android-ndk/test_inspect.py")
+        elif name == "darwin-image-inspect":
+            work.command("python3", "-B", "tools/darwin/test_inspect.py")
+        elif name == "darwin-veil-policy":
+            work.command("python3", "-B", "tools/darwin/test_veil_policy.py")
         elif name == "android-ndk-guest-smoke":
             work.command("tools/android-ndk/guest-smoke.sh")
         elif name == "native-renderer-comparison-smoke":

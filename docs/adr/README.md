@@ -244,6 +244,9 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0236 — Check the Android linker's device path](0236-check-the-android-linker-device-path.md) — Read the complete device name from the suspended caller and hold the first nonblocking entropy request.
 - [0237 — Supply the Android linker's entropy request](0237-supply-the-android-linker-entropy-request.md) — Deliver 40 bytes to the suspended stack and hold the second mapping request.
 - [0239 — Track object liveness for Storage Cleanup](0239-track-object-liveness-for-cleanup.md) — Accepted bounded kernel pins, exact reservations and opt-in hosted cleanup.
+- [0240 — Implement restricted foreign ABIs ourselves](0240-implement-restricted-foreign-abis-ourselves.md) — Accepted standing rule that closed or non-redistributable foreign components are reimplemented, with pinned vendor binaries used only as measurement oracles.
+- [0241 — Admit a bounded thin Mach-O subset](0241-admit-a-bounded-thin-mach-o-subset.md) — Proposed inert host adapter for one thin x86-64 image, separating reservation from zero fill and recording the Darwin carry-flag return contract.
+- [0242 — Widen the caller return to carry a Darwin failure](0242-widen-the-caller-return-to-carry-a-darwin-failure.md) — Proposed design for returning the carry flag and a second register to a Darwin caller, widening the existing twenty-two-register containment proof rather than relaxing it.
 - [0243 — Separate display discovery from composition](0243-separate-display-discovery-from-composition.md) — Accepted for Uniscreen. Vesper Radeon identifies the adapter, Oculus composites the frame and the boot framebuffer remains active.
 - [0244 — Name packages and symbols by hierarchy](0244-name-packages-and-symbols-by-hierarchy.md) — Accepted. Family prefixes group independently versioned projects and their code.
 - [0245 — Render Lambda in bounded rows](0245-render-lambda-in-bounded-rows.md) — Accepted for Uniscreen. Ny composes the desktop and the existing row adapter renders proportional outlines, gradients and filtered backdrops.
@@ -260,6 +263,8 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0256 — Plan a Windows image in a Ny user task](0256-plan-a-windows-image-in-a-ny-user-task.md) — Accepted guest PE inspection, name-based binding and private executable pages for GetKey.
 - [0257 — Deliver a Windows image after boot](0257-deliver-a-windows-image-after-boot.md) — Accepted a separate GetKey file over COM1 with a bounded transfer and a guest identity check.
 - [0258 — Exercise Windows x64 console imports](0258-exercise-windows-x64-console-imports.md) — Accepted a two-import, user-mode console experiment with a Wine reference and two memory sizes.
+- [0259 — Run Darwin as a sibling personality](0259-run-darwin-as-a-sibling-personality.md) — Proposed feature-exclusive Darwin personality beside the Linux one, sharing the personality-neutral SYSCALL entry and owner model while splitting the decode, so the Linux proofs need no widening.
+
 
 ### Decision numbers in earlier branches
 
@@ -272,7 +277,9 @@ The Uniscreen branch originally used 0231 through 0242. Its records
 are now 0243 through 0254 in the same order to avoid overlapping
 decisions in concurrent reviews.
 
-The Windows x64 console record originally numbered 0243 on its branch
-is now 0258, because 0243 had been taken by the Uniscreen renumbering
-above while both reviews were open. The vacated 0240 through 0242 stay
-unused so that a number in an older build log resolves to one decision.
+Two branches independently numbered a record 0243 while the Uniscreen
+renumbering above was taking 0243 through 0254. The Windows x64 console
+record is now 0258 and the Darwin sibling-personality record is now 0259.
+The Darwin branch's 0240 through 0242 keep their numbers: the Uniscreen
+renumbering vacated them before those records were written, and no
+accepted decision has ever carried them.
