@@ -106,6 +106,7 @@ UNITS = {
     "tools/windows-x64": unit("a811d4984623d6525d254be8de529d333e757a55", "v1-rc.1", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
+    "grimoire/darwin": unit("25b76a4f09866cf2aa99b3431188032686554775", "v1-rc.1", True),
 }
 PINNED_GITLINKS = {name: entry.pin for name, entry in UNITS.items()}
 # This repository's own units, which the integrated checks mount.
