@@ -243,6 +243,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0235 — Version Oculus and Eidolon independently](0235-version-oculus-and-eidolon.md) — Proposed separate releases at the existing component paths.
 - [0236 — Check the Android linker's device path](0236-check-the-android-linker-device-path.md) — Read the complete device name from the suspended caller and hold the first nonblocking entropy request.
 - [0237 — Supply the Android linker's entropy request](0237-supply-the-android-linker-entropy-request.md) — Deliver 40 bytes to the suspended stack and hold the second mapping request.
+- [0239 — Track object liveness for Storage Cleanup](0239-track-object-liveness-for-cleanup.md) — Accepted bounded kernel pins, exact reservations and opt-in hosted cleanup.
 
 ### Decision numbers in earlier branches
 

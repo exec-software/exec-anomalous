@@ -365,6 +365,7 @@ struct task_record {
     binding: MaybeUninit<task_binding>,
     state: task_state,
     context_attached: bool,
+    object_leases: u16,
 }
 
 impl task_record {
@@ -375,6 +376,7 @@ impl task_record {
             binding: MaybeUninit::zeroed(),
             state: task_state::exited,
             context_attached: false,
+            object_leases: 0,
         }
     }
 
@@ -406,6 +408,7 @@ struct task_record_test_snapshot {
     binding: Option<task_binding>,
     state: task_state,
     context_attached: bool,
+    object_leases: u16,
 }
 
 #[must_use = "dropping a prepared task switch leaves every task unchanged"]
@@ -564,6 +567,7 @@ impl task_table {
                     },
                     state: record.state,
                     context_attached: record.context_attached,
+                    object_leases: record.object_leases,
                 }
             }),
         }
@@ -607,6 +611,7 @@ impl task_table {
             binding: MaybeUninit::new(binding),
             state: task_state::ready,
             context_attached: false,
+            object_leases: 0,
         };
         Ok(task_identity::new(
             task_id::from_parts(slot, generation),
@@ -1048,6 +1053,36 @@ impl task_table {
         Ok(())
     }
 
+    /// Each object pin or exclusive reservation keeps its exact holder alive
+    /// for teardown. Exiting the task does not settle outstanding storage I/O.
+    pub(crate) fn retain_object_lease(
+        &mut self,
+        identity: task_identity,
+    ) -> Result<(), task_error> {
+        let record = self.record_mut(identity)?;
+        if record.state != task_state::running {
+            return Err(task_error::invalid_state);
+        }
+        record.object_leases = record
+            .object_leases
+            .checked_add(1)
+            .ok_or(task_error::capacity_exhausted)?;
+        Ok(())
+    }
+
+    /// The supervisor may close a lease after its holder exits or faults.
+    pub(crate) fn release_object_lease(
+        &mut self,
+        identity: task_identity,
+    ) -> Result<(), task_error> {
+        let record = self.record_mut(identity)?;
+        record.object_leases = record
+            .object_leases
+            .checked_sub(1)
+            .ok_or(task_error::invalid_state)?;
+        Ok(())
+    }
+
     pub(crate) fn destroy(
         &mut self,
         circles: &mut circle_table,
@@ -1070,7 +1105,7 @@ impl task_table {
         if circle.children().tasks() != 1 {
             return Err(task_error::circle_accounting_mismatch);
         }
-        if circle.children().total() != 1 {
+        if circle.children().total() != 1 || self.records[slot].object_leases != 0 {
             return Err(task_error::children_live);
         }
         circles
@@ -1879,6 +1914,27 @@ mod tests {
         tasks.exit(first).expect("exit first");
         tasks.destroy(&mut circles, first).expect("destroy first");
         assert_eq!(tasks.active_count(), 1);
+    }
+
+    #[test]
+    fn object_lease_counter_never_overflows_or_underflows() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().unwrap();
+        let mut tasks = task_table::new();
+        let holder = tasks.create(&mut circles, binding(circle)).unwrap();
+        tasks.start(holder).unwrap();
+        assert_eq!(
+            tasks.release_object_lease(holder),
+            Err(task_error::invalid_state)
+        );
+        let slot = holder.task().slot();
+        assert_eq!(tasks.records[slot].object_leases, 0);
+        tasks.records[slot].object_leases = u16::MAX;
+        assert_eq!(
+            tasks.retain_object_lease(holder),
+            Err(task_error::capacity_exhausted)
+        );
+        assert_eq!(tasks.records[slot].object_leases, u16::MAX);
     }
 
     #[test]
