@@ -17,12 +17,13 @@ open.
 
 ### Android linker
 
-[The Android stack guard](adr/0267-protect-the-android-linker-stack-prefix.md)
-now leaves 32 KiB of Bionic's 48 KiB allocation available. The Linux veil
-checks receipt 13 and stops at `sigaltstack`. Next, validate the supplied
-descriptor and bind the alternate stack to the calling thread before
-returning a result. Keep signal delivery and dynamic application entry
-as separate milestones.
+[The Android linker](adr/0270-register-the-android-linker-signal-stack.md) now registers
+the 32 KiB above the stack guard for its initial thread. Next, handle
+Bionic's `prctl` request for the name `thread signal stack`. Validate
+the live label and attach it to just the registered range. Preserve
+the guard, the earlier `arc4random data` name and the thread binding
+as the linker resumes. Signal delivery and application entry remain
+separate milestones.
 
 ### Desktop and file model
 

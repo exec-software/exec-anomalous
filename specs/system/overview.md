@@ -563,6 +563,10 @@ The [thirteenth launch](../../docs/adr/0267-protect-the-android-linker-stack-pre
 removes user access to the first 16 KiB under the prepared reply. The
 other 32 KiB remain writable and non-executable. The next call,
 `sigaltstack`, stays pending.
+The [fourteenth launch](../../docs/adr/0270-register-the-android-linker-signal-stack.md)
+registers those eight pages on the calling thread. The observer holds
+the request to name that range `thread signal stack`. The supervisor
+verifies the binding and retires it before releasing the mapping.
 
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,

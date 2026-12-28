@@ -270,6 +270,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0263 — Map the Android linker's additional stacks](0263-map-the-android-linker-additional-stacks.md) — Supply twelve zeroed pages alongside both existing allocations and hold the request to protect the first four.
 - [0265 — Assemble the public workspace during setup](0265-assemble-the-public-workspace-during-setup.md) — Pin each vessel, library, tool suite and frame package and preserve the original source history.
 - [0267 — Protect the Android linker's stack prefix](0267-protect-the-android-linker-stack-prefix.md) — Make four pages inaccessible, retain eight writable pages and hold Bionic's alternate signal stack request.
+- [0270 — Register the Android linker's alternate signal stack](0270-register-the-android-linker-signal-stack.md) — Bind the guarded suffix to the initial thread and verify the next naming request.
 
 ### Decision numbers in earlier branches
 
