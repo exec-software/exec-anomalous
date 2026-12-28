@@ -73,7 +73,7 @@ git submodule update --init vessels/cleanup
 ```
 
 Both commands create disposable private profiles. The
-[desktop guide](../oculus/README.md#dependencies) lists the additional
+[desktop guide](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies) lists the additional
 Lambda and display inputs for the hosted Settings checks. The boot image
 does not require the cleanup package.
 

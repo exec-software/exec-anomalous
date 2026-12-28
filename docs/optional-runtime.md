@@ -46,8 +46,8 @@ manifest and the files it names.
 
 ## Uniscreen guest
 
-Initialize the display and agent packages with
-`git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
+Initialize Oculus, the display drivers and the default agent with
+`git submodule update --init oculus vesper/radeon vesper/edid vessels/atoma`.
 Their portable Ny sources enter the guest. Linux hardware checks use a
 separate host SDK and are optional.
 
@@ -59,7 +59,12 @@ the compiler, interpreter and assembler, and `nillib/native/libnilruntime_freest
 Run `./djinn run -- ny-vessel-inspect` to check this installation. The
 Uniscreen targets compile without the standard library and reject a changed
 toolchain or unexpected native imports. The Linux preview uses a
-[separate host SDK](../oculus/README.md#dependencies).
+[separate host SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
+
+Public Anomalous and NIL Framework GitHub releases currently lack an SDK
+archive for the generation required by the artifact checker. If you already
+have it, install it in `runtime/` and run the verifier above. A plain checkout
+can boot the [Rust workspace demo](../readme.md#boot-in-qemu) without this SDK.
 
 ## Refresh the shared runtime
 
