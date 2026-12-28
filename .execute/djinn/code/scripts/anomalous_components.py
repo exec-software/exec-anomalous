@@ -342,7 +342,13 @@ def _oculus(cwd, name):
     elif name in host_scripts:
         if name in ("canvas", "canvas-preview-smoke"):
             # This target belongs to the external display provider checkout.
-            display = os.environ.get("DISPLAY_ROOT") or "../../exec-nil-framework-display"
+            # Match Oculus' sibling selection, including existing local worktrees.
+            display = os.environ.get("DISPLAY_ROOT")
+            if not display:
+                display = "../../exec-nilf-display"
+                legacy = "../../exec-nil-framework-display"
+                if not os.path.lexists(cwd / display) and (cwd / legacy).is_dir():
+                    display = legacy
             _exec(cwd, "make", "-C", display, "build/linux-canvas.so")
         _exec(cwd, *host_scripts[name])
     elif name in host_proofs:

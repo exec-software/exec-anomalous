@@ -678,7 +678,7 @@ bridge using existing installed dependencies; it launches no Electron window.
 ### Uniscreen desktop
 
 Initialize the desktop packages with
-`git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
+`python3 -I -B tools/source_units.py init oculus vesper/radeon vesper/edid vessels/atoma`.
 `./djinn run -- uniscreen-run` builds `build/uniscreen-dev.img` using the pinned
 [freestanding SDK](optional-runtime.md#uniscreen-guest). It boots Threshold
 and the workspace development kernel with the Oculus Ny entry. No display
@@ -690,7 +690,7 @@ to the bootstrap shell. Type `desktop` there to start a fresh session.
 Search for **Atoma** in the palette to open the native connection status.
 From Settings use **/** to search for preferences. In the palette, **/**
 cycles through All, Settings and Keys while keeping the query.
-See [guest controls](../oculus/README.md#boot-the-uniscreen-in-anomalous).
+See [guest controls](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous).
 
 `./djinn run -- uniscreen-smoke` uses a disposable disk snapshot, an isolated QMP
 socket and no network device. It checks kernel acknowledgements, QEMU RGB
@@ -1168,7 +1168,7 @@ To build and replace the shared `runtime/` from a compatible source
 checkout, run the following command from the Anomalous root.
 
 ~~~sh
-NY_REPO_DIR=/absolute/path/to/exec-nil-framework ./djinn run -- eidolon-sdk
+NY_REPO_DIR=/absolute/path/to/exec-nilf ./djinn run -- eidolon-sdk
 ~~~
 
 Git ignores `runtime/` and its private `.runtime/` store. The guest

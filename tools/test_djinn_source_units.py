@@ -33,10 +33,8 @@ class SourceUnitTests(unittest.TestCase):
                 self.assertEqual(name in units.UNMOUNTED_UNITS, entry.release is None)
                 self.assertEqual(name in units.VERSIONS, entry.own)
 
-    def test_a_pin_behind_its_repository_is_reported_without_failing(self):
-        # The Oculus lattice snap merged and stayed out of the image because
-        # the pin still named the revision before it. Being behind is often
-        # deliberate, so it is reported rather than treated as a defect.
+    def test_a_tip_difference_is_reported_without_assuming_ancestry(self):
+        # A pending child review can put the parent pin ahead of main.
         tips = dict.fromkeys(units.UNITS, None)
         for name, entry in units.UNITS.items():
             tips[name] = entry.pin
@@ -46,11 +44,12 @@ class SourceUnitTests(unittest.TestCase):
                 with patch("sys.stdout", io.StringIO()) as out:
                     self.assertEqual(units.tips(root), 0)
         report = out.getvalue()
-        self.assertIn("oculus is pinned behind its repository", report)
+        self.assertIn("oculus pin differs from its default branch", report)
         self.assertIn(units.UNITS["oculus"].pin, report)
         self.assertIn("f" * 40, report)
-        self.assertIn("1 of 8 pins are behind", report)
-        self.assertNotIn("eidolon is pinned behind", report)
+        self.assertIn("1 of 8 pins differ", report)
+        self.assertNotIn("eidolon pin differs", report)
+        self.assertNotIn("behind", report)
 
     def test_current_pins_report_nothing_and_an_unreachable_remote_fails(self):
         current = {name: entry.pin for name, entry in units.UNITS.items()}
@@ -106,6 +105,15 @@ class SourceUnitTests(unittest.TestCase):
             (tree / "oculus/.git").write_text("not a gitdir\n")
             with self.assertRaisesRegex(ValueError, "missing oculus checkout"):
                 units.verify_checkout(tree, "oculus")
+
+    def test_missing_guest_unit_reports_its_own_setup_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for unit in ("vesper/radeon", "vesper/edid", "vessels/atoma"):
+                with (
+                    self.subTest(unit=unit),
+                    self.assertRaisesRegex(ValueError, f"tools/source_units.py init {unit}$"),
+                ):
+                    units.verify_checkout(Path(directory), unit)
 
     def test_new_pin_requires_review(self):
         with patch.dict(units.PINNED_GITLINKS, {"eidolon": "0" * 40}):

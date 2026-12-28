@@ -27,12 +27,16 @@ python3 -I -B tools/source_units.py verify
 Setup downloads only the missing units and checks the selected revisions.
 The last command runs the Python reference tests without a separate language
 SDK. To work with a single unit, use `python3 -I -B tools/source_units.py init oculus`
-or substitute `eidolon`. Inspect all four pins without downloading anything
+or substitute `eidolon`. Inspect all pins without downloading anything
 with `python3 -I -B tools/source_units.py list`.
 
 - `./djinn check`, the `oculus-*` targets and the Ny vessel use Oculus. The
   [runtime guide](optional-runtime.md) distinguishes the standalone SDK
   from the exact toolchain used for the guest.
+- The [Uniscreen guest](optional-runtime.md#uniscreen-guest) also needs
+  `vesper/radeon`, `vesper/edid` and `vessels/atoma`. The hosted desk,
+  profile and display tests use `vessels/cleanup`. Initialize it with
+  `python3 -I -B tools/source_units.py init vessels/cleanup`.
 - `./djinn ci` and the Djinn provider tests need both units. For the full
   set of host inputs, see [Choose a check](djinn.md#choose-a-check).
 - `./djinn doc` includes the manuals present at build time. Rebuild after
@@ -44,8 +48,7 @@ repository's package identity or its own. `.gitmodules` is rebuilt from those
 records and compared byte for byte, so a unit cannot be pinned without saying
 how it is released.
 
-Run `./djinn run -- pins` to see whether any unit's repository has moved
-past its pin.
+Run `./djinn run -- pins` to compare each pin with its published default branch.
 
 Leave `grimoire/effigy` and `grimoire/matrix` uninitialized in the image
 checkout. These separate dependencies keep their existing pins and access

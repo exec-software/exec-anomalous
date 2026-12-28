@@ -53,7 +53,7 @@ Run `./djinn run -- oculus-lambda-smoke`, `./djinn run -- oculus-desks-smoke`
 and `./djinn run -- oculus-profile-smoke`
 with both Lambda source layouts. Verify capture and release separately,
 including a different final pointer position, and reopen the hosted
-profile in a fresh process. The [Oculus guide](../../oculus/README.md)
+profile in a fresh process. The [Oculus guide](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md)
 lists the controls and build dependencies.
 
 The [gesture replay](../../tools/lambda-gestures/README.md) has fixed

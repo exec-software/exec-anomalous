@@ -16,7 +16,7 @@ Run from this directory. Replace the paths below with your locations.
 export NIL_SDK=/path/to/development/sdk
 export LAMBDA_SRC=/path/to/exec-lambda/src
 export OCULUS_SRC=/path/to/exec-anomalous/oculus/src/oculus
-export DISPLAY_ROOT=/path/to/exec-nil-framework-display
+export DISPLAY_ROOT=/path/to/exec-nilf-display
 python3 -B -m unittest test_replay
 ./compare.py --experiment
 ```

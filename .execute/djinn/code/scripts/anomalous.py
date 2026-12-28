@@ -12,6 +12,26 @@ import anomalous_targets as system
 import anomalous_quality as quality
 
 
+def _required_units(name: str) -> tuple[str, ...]:
+    if name == "ci":
+        return ("oculus", "eidolon")
+    if name in ("uniscreen-image", "uniscreen-run", "uniscreen-smoke"):
+        return ("oculus", "vesper/radeon", "vesper/edid", "vessels/atoma")
+    # The strict VM checks compile the guest model with Atoma. Only the
+    # bootable guest links the display drivers. Raster tests use Rust alone.
+    if name in system._uniscreen_proofs:
+        return ("oculus", "vessels/atoma")
+    if name.startswith("ny-vessel-") or name in (
+        "check",
+        "windows-x64-guest-smoke",
+        "windows-x64-getkey",
+        "windows-x64-getkey-image",
+        "windows-x64-getkey-smoke",
+    ):
+        return ("oculus",)
+    return ()
+
+
 def dispatch(root: Path, command: str, args: list[str]) -> int:
     if command == "format":
         return quality.format_code(root, args)
@@ -63,19 +83,8 @@ def dispatch(root: Path, command: str, args: list[str]) -> int:
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     if name == "ci" and args:
         return 2
-    if (root / ".gitmodules").is_file() and (
-        name
-        in (
-            "ci",
-            "check",
-            "windows-x64-guest-smoke",
-            "windows-x64-getkey",
-            "windows-x64-getkey-image",
-            "windows-x64-getkey-smoke",
-        )
-        or name.startswith("ny-vessel-")
-    ):
-        required = ["oculus", "eidolon"] if name == "ci" else ["oculus"]
+    required = _required_units(name)
+    if required and (root / ".gitmodules").is_file():
         status = subprocess.run(
             [sys.executable, "-I", "-B", "tools/source_units.py", "verify", *required],
             cwd=root,

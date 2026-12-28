@@ -73,7 +73,7 @@ git submodule update --init vessels/cleanup
 ```
 
 Both commands create disposable private profiles. The
-[desktop guide](../oculus/README.md#dependencies) lists the additional
+[desktop guide](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies) lists the additional
 Lambda and display inputs for the hosted Settings checks. The boot image
 does not require the cleanup package.
 
@@ -110,10 +110,10 @@ A plain clone with no initialized submodules is sufficient. The audit
 records all eight reviewed Git pins and scans `.gitmodules`. When Oculus or
 Eidolon is present, the audit verifies the clean checkout at its pinned
 commit and exports its source files for scanning. The
-[Uniscreen guest](../oculus/readme.md#boot-the-uniscreen-in-anomalous) can
+[Uniscreen guest](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) can
 mount clean checkouts of Vesper Radeon, Vesper EDID and Atoma the same way,
-at their reviewed revisions. Leave Effigy, Matrix and Storage Cleanup
-uninitialized. Unknown pins, missing directories, changed pins and
+at their reviewed revisions. Storage Cleanup can also be mounted for hosted checks.
+Leave Effigy and Matrix uninitialized in the image checkout. Unknown pins, missing directories, changed pins and
 unexpected or dirty contents stop the scan. Audit each child repository's
 history separately.
 Detailed reports remain private and temporary. To retain local evidence,
@@ -158,22 +158,20 @@ for additional image, inspection and boot targets.
 ./djinn run -- pins
 ```
 
-Reports pinned units whose own repository has moved past the pin. Work
-merged in a unit is not reachable from this repository until the pin
-advances, so it can be landed and absent at the same time: the Oculus
-lattice snap sat merged and out of the image for exactly that reason.
+This compares each pin with the default branch of its repository. A
+difference may mean a newer release is available, or the parent may
+already be testing a child commit under review. The comparison alone
+does not tell which commit came first.
 
 ```
-oculus is pinned behind its repository:
+oculus pin differs from its default branch
   pinned 4768a9c09298580593332edfb90fa38c205d9746
   tip    136cb50877216910a5dd9e24ee05733b27f60eb0
 ```
 
-This contacts each unit's repository, so it runs only when asked and is
-never part of `./djinn ci`. A pin that is behind is reported rather than
-failed, because a pin names a reviewed revision and holding one back is
-often deliberate. A remote that cannot be reached *is* a failure: the
-report is then incomplete, and silence about a unit would read as agreement.
+Only an explicit request contacts the repositories. A difference is
+informational. An unreachable remote makes the report incomplete and
+the command fails.
 
 Advancing a pin means changing its record in `tools/source_units.py` and its
 gitlink together. Commit and push in the unit first.

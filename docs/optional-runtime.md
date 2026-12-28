@@ -46,20 +46,43 @@ manifest and the files it names.
 
 ## Uniscreen guest
 
-Initialize the display and agent packages with
-`git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
+Initialize Oculus, the display drivers and the default agent with
+`python3 -I -B tools/source_units.py init oculus vesper/radeon vesper/edid vessels/atoma`.
 Their portable Ny sources enter the guest. Linux hardware checks use a
 separate host SDK and are optional.
 
 Use the same immutable `runtime/` generation as the freestanding Ny rite
 vessel. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
 pins the manifest SHA-256
-`7292b787e330aae54f4fe172f03ea436cfba09f7dae70546545c2d4eb40370ea`,
+`5ce04b9c771b5f2e159336433cecdd075eea1b35753401950a6f6e0da93d9551`,
 the compiler, interpreter and assembler, and `nillib/native/libnilruntime_freestanding.a`.
 Run `./djinn run -- ny-vessel-inspect` to check this installation. The
 Uniscreen targets compile without the standard library and reject a changed
 toolchain or unexpected native imports. The Linux preview uses a
-[separate host SDK](../oculus/README.md#dependencies).
+[separate host SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
+
+## Build a separate host SDK
+
+Clone [NIL Framework](https://github.com/exec-software/exec-nilf) with
+its pinned source units. For an existing checkout, run
+`git submodule update --init --recursive` from its root. The
+[unit inventory](https://github.com/exec-software/exec-nilf/blob/master/nilf.units.json)
+records the matching compiler, runtime and standard library revisions.
+
+```sh
+git clone --recurse-submodules https://github.com/exec-software/exec-nilf.git ../exec-nilf
+(cd ../exec-nilf && ./scripts/build-sdk.sh)
+export NIL_SDK="$(cd ../exec-nilf/sdk && pwd -P)"
+export NY_RUNTIME_DIR="$NIL_SDK"
+python3 -I -B tools/source_units.py init oculus vessels/atoma
+./djinn run -- oculus-all-smoke
+./djinn run -- uniscreen-card-smoke
+```
+
+The installed SDK supports hosted checks without replacing the guest
+`runtime/`. The interactive Linux preview also needs a display provider
+and compatible Lambda and Dimension sources. See the
+[Oculus dependencies](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
 
 ## Refresh the shared runtime
 
@@ -69,7 +92,7 @@ checkout explicitly. The refresh executes that checkout's own builder and
 validator. Run from the Anomalous root.
 
 ```sh
-NY_REPO_DIR=/absolute/path/to/exec-nil-framework ./djinn run -- eidolon-sdk
+NY_REPO_DIR=/absolute/path/to/exec-nilf ./djinn run -- eidolon-sdk
 ```
 
 [The refresh script](../scripts/refresh-ny-runtime.sh) asks the builder
@@ -91,7 +114,7 @@ not imply that a historical builder can satisfy this contract.
 
 - The [Djinn rebuild script](../.execute/djinn/code/scripts/build.sh)
   reads `NIL_SDK`. It accepts an installed SDK or a built framework tree
-  with `build/bin/nilcompiler` and `nilstd/src/`.
+  with `nilstd/src/` and a compiler in `build/cmake/bin/` or `build/bin/`.
 - The [Oculus host tests](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies) use
   `NIL_SDK` or `.runtime/oculus-host/`. They need a compatible installed
   host SDK and separate Lambda sources. The interactive display and

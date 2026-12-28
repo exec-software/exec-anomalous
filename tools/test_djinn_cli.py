@@ -153,6 +153,30 @@ class djinn_cli_tests(unittest.TestCase):
             self.invoke(launcher, "run", "--", target, status=41)
         self.assertFalse(self.log.exists())
 
+    def test_uniscreen_checks_only_the_units_used_by_each_action(self):
+        (self.root / ".gitmodules").touch()
+        self.env["NIL_SDK"] = self.env["NY_RUNTIME_DIR"]
+        (self.root / "tools/source_units.py").write_text(
+            "import os, sys\n"
+            'assert sys.argv[1:] == ["verify", *os.environ["EXPECTED_UNITS"].split()]\n'
+            "sys.exit(41)\n"
+        )
+        self.env["EXPECTED_UNITS"] = "oculus vesper/radeon vesper/edid vessels/atoma"
+        for target in ("uniscreen-image", "uniscreen-run", "uniscreen-smoke"):
+            self.invoke(launcher, "run", "--", target, status=41)
+        self.env["EXPECTED_UNITS"] = "oculus vessels/atoma"
+        for part in ("card", "drawer", "palette", "shortcut", "tooltip"):
+            self.invoke(bundle, "run", "--", f"uniscreen-{part}-smoke", status=41)
+        self.assertFalse(self.log.exists())
+
+        # An empty checkout must still reach the standalone Rust renderer.
+        rustc = self.temp / "stub tools/rustc"
+        rustc.write_text(recorder)
+        rustc.chmod(0o755)
+        self.env["TOOL_STATUS"] = "37"
+        self.invoke(launcher, "run", "--", "uniscreen-render-smoke", status=37)
+        self.assertEqual([call["tool"] for call in self.calls()], ["rustc"])
+
     def test_getkey_image_and_launch_forward_arguments_without_a_hosted_sdk(self):
         self.env.pop("NY_RUNTIME_DIR")
         script = self.root / "tools/windows-x64/getkey.sh"
