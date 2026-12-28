@@ -249,9 +249,33 @@ def layout(path, title, body, headings, source, pages):
 </div></body></html>""".encode()
 
 
+def decision_numbers(root: Path) -> None:
+    """Refuse two decision records that claim the same number.
+
+    Concurrent branches pick the next free number from whichever tree they can
+    see, so two of them reach for the same one. That has happened three times,
+    and each time it surfaced as a merge conflict in the index long after both
+    records were written. The directory itself is the authority, so the check
+    reads it rather than the index.
+    """
+    seen: dict[str, Path] = {}
+    for path in sorted((root / "docs/adr").glob("[0-9][0-9][0-9][0-9]-*.md")):
+        number = path.name[:4]
+        first = seen.get(number)
+        if first is not None:
+            raise ValueError(
+                f"decision {number} names two records: {first.name} and {path.name}. "
+                "The mainline keeps its number and the branch renumbers to the first "
+                "number above every live branch, including unpushed ones. Record the "
+                "move in docs/adr/README.md, where the earlier renumberings are listed."
+            )
+        seen[number] = path
+
+
 def render(root: Path) -> dict[str, bytes]:
     import markdown
 
+    decision_numbers(root)
     pages = sources(root)
     output = {"assets/site.css": css.encode(), "assets/search.js": search.encode()}
     md = markdown.Markdown(
