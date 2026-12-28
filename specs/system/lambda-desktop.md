@@ -355,6 +355,13 @@ this drawer. These preferences last for the current session. A command
 may appear in the menu and on the UNIBAR at once. Pressing one copy and
 releasing over another must leave both inactive.
 
+Guest **Card motion** starts on. Stage, split, Home and collapse redraw
+the same instruments between arrangements. A reversal starts from their
+visible positions. Keep direct dragging and keyboard sizing immediate.
+A desk switch or an inlay ends the move. Turning off **Card motion** in
+Canvas or command search applies to both desks for the session. It leaves
+particle and drawer preferences alone. See [ADR 0267](../../docs/adr/0267-fit-guest-card-motion-in-the-workspace.md).
+
 Particle motion defaults to paused. Expose the same toggle in Canvas,
 command search and keyboard settings. Both desks share the session
 preference. Idle steps change the field and advance a click ripple without

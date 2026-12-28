@@ -28,8 +28,11 @@ pub(super) fn compile(root: &Path, output: &Path) -> Result<[(&'static str, OsSt
     fs::create_dir_all(output).map_err(|e| format!("create {}: {e}", output.display()))?;
     let nil = output.join("guest.nil");
     let object = output.join("guest.o");
-    remove_optional_file(&nil)?;
-    remove_optional_file(&object)?;
+    let direct = output.join("guest.direct.o");
+    let ir = output.join("guest.ll");
+    for path in [&nil, &direct, &ir, &object] {
+        remove_optional_file(path)?;
+    }
     let source = root.join("oculus/src/oculus");
     let vesper = root.join("vesper/radeon/code/vesper/radeon.ny");
     if !vesper.is_file() {
@@ -79,7 +82,9 @@ pub(super) fn compile(root: &Path, output: &Path) -> Result<[(&'static str, OsSt
             "--code-model".into(),
             "large".into(),
             "--output".into(),
-            object.as_os_str().into(),
+            direct.as_os_str().into(),
+            "--emit-llvm".into(),
+            ir.as_os_str().into(),
             nil.into_os_string(),
         ],
         output,
@@ -87,6 +92,41 @@ pub(super) fn compile(root: &Path, output: &Path) -> Result<[(&'static str, OsSt
         0,
         120,
     )?;
+    // Check the unoptimized object too. Dead code removal must not hide an
+    // unexpected import from the pinned assembler. The workspace maps at
+    // a high address and saves no SIMD state, even during transitions.
+    ny_vessel_artifact::check_object_imports(root, &direct, imports)?;
+    ny_vessel_artifact::run_stage(
+        root,
+        Path::new("clang-18"),
+        &[
+            "--no-default-config".into(),
+            "--target=x86_64-pc-linux-gnu".into(),
+            "-x".into(),
+            "ir".into(),
+            "-Oz".into(),
+            "-c".into(),
+            "-ffreestanding".into(),
+            "-fno-pic".into(),
+            "-fno-stack-protector".into(),
+            "-mno-red-zone".into(),
+            "-mcmodel=large".into(),
+            "-mgeneral-regs-only".into(),
+            "-o".into(),
+            object.as_os_str().into(),
+            ir.into_os_string(),
+        ],
+        output,
+        "optimize",
+        0,
+        120,
+    )
+    .map_err(|error| {
+        format!(
+            "{error}. Uniscreen requires clang-18. See {}",
+            output.join("optimize.stderr").display()
+        )
+    })?;
     ny_vessel_artifact::check_object_imports(root, &object, imports)?;
     Ok([
         ("ANOMALOUS_UNISCREEN_OBJECT", object.into_os_string()),
