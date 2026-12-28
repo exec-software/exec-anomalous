@@ -629,7 +629,7 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     if !initial.is_file() || initial.len() == 0 || initial.len() > limit as u64 {
         return Err("file proof requires a nonempty regular file within its byte budget".into());
     }
-    let file = File::open(path).map_err(|error| format!("open input: {error}"))?;
+    let file = crate::proof_input::open(path).map_err(|error| format!("open input: {error}"))?;
     let metadata = file.metadata().map_err(|error| error.to_string())?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > limit as u64 {
         return Err("held input is not a nonempty bounded regular file".into());

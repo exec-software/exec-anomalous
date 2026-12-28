@@ -72,19 +72,10 @@ fn image_from_edition(edition: &[u8]) -> Result<Vec<u8>, String> {
     Ok(image)
 }
 
-// This is a byte bound, not an I/O deadline or a hostile-filesystem boundary.
-// The caller trusts the filesystem and its namespace during the operation: a
-// malicious regular-file-to-FIFO swap before File::open could otherwise block.
+// The byte budget bounds the input size, not the time spent on filesystem I/O.
 fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>, String> {
-    // Reject obvious non-file inputs before open, then check the opened object
-    // again. No path is reopened between the metadata check and bounded read.
-    if !fs::metadata(path)
-        .map_err(|error| format!("inspect {}: {error}", path.display()))?
-        .is_file()
-    {
-        return Err(format!("input is not a regular file: {}", path.display()));
-    }
-    let file = File::open(path).map_err(|error| format!("open {}: {error}", path.display()))?;
+    let file = crate::proof_input::open(path)
+        .map_err(|error| format!("open {}: {error}", path.display()))?;
     let metadata = file
         .metadata()
         .map_err(|error| format!("inspect opened {}: {error}", path.display()))?;

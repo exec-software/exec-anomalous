@@ -374,7 +374,8 @@ pub(super) fn capture_ready(
 }
 
 fn read_frame(path: &Path) -> Result<Vec<u8>, String> {
-    let file = File::open(path).map_err(|error| format!("open native application PPM: {error}"))?;
+    let file = crate::proof_input::open(path)
+        .map_err(|error| format!("open native application PPM: {error}"))?;
     let mut bytes = Vec::with_capacity(ppm_size + 1);
     file.take((ppm_size + 1) as u64)
         .read_to_end(&mut bytes)
