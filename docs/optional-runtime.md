@@ -89,16 +89,15 @@ not imply that a historical builder can satisfy this contract.
 
 ## Build a separate host SDK
 
-Clone [NIL Framework](https://github.com/exec-software/exec-nilf) with
-its pinned source units. For an existing checkout, run
-`git submodule update --init --recursive` from its root. The
-[unit inventory](https://github.com/exec-software/exec-nilf/blob/master/nilf.units.json)
-records the matching compiler, runtime and standard library revisions.
+On Linux x86-64 the [NIL Framework launcher](https://github.com/exec-software/exec-nilf/blob/master/docs/djinn.md)
+initializes and checks the [pinned source units](https://github.com/exec-software/exec-nilf/blob/master/nilf.units.json)
+before building. Run these commands from the Anomalous root, skipping
+the clone if you already have a current framework checkout.
 
 ```sh
-git clone --recurse-submodules https://github.com/exec-software/exec-nilf.git ../exec-nilf
-(cd ../exec-nilf && ./scripts/build-sdk.sh)
-export NIL_SDK="$(cd ../exec-nilf/sdk && pwd -P)"
+git clone https://github.com/exec-software/exec-nilf.git ../exec-nilf
+(cd ../exec-nilf && ./djinn sdk)
+export NIL_SDK="$(cd ../exec-nilf/.execute/djinn-void/sdk && pwd -P)"
 export NY_RUNTIME_DIR="$NIL_SDK"
 python3 -I -B tools/source_units.py init oculus vessels/atoma
 ./djinn run -- oculus-all-smoke
@@ -114,7 +113,8 @@ and compatible Lambda and Dimension sources. See the
 
 - The [Djinn rebuild script](../.execute/djinn/code/scripts/build.sh)
   reads `NIL_SDK`. It accepts an installed SDK or a built framework tree
-  with `nilstd/src/` and a compiler in `build/cmake/bin/` or `build/bin/`.
+  with `nilstd/src/` and a compiler in `.execute/djinn-void/cmake/bin/`,
+  `build/cmake/bin/` or `build/bin/`.
 - The [Oculus host tests](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies) use
   `NIL_SDK` or `.runtime/oculus-host/`. They need a compatible installed
   host SDK and separate Lambda sources. The interactive display and

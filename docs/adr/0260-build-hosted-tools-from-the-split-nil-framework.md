@@ -11,7 +11,7 @@ default Anomalous setup also omits some sources that a desktop boot needs.
 
 ## Decision
 
-Build the host SDK from a recursive checkout. Allow Djinn to bootstrap
+Build the host SDK after Djinn initializes the pinned source units. Allow Djinn to bootstrap
 from that installed SDK or the compiler and standard library in a built
 tree. Qualify ambiguous Matrix calls against the I/O module. Keep the
 Linux preview's display provider selection consistent with Oculus.
