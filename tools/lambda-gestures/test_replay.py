@@ -25,6 +25,22 @@ class replay_tests(unittest.TestCase):
                 "".join(f"{w} {h} 0\n" for w, h in compare.sizes)
             )
 
+    def test_fixed_strip_sources(self):
+        core = self.work / "oculus/lambda/core.ny"
+        core.parent.mkdir(parents=True)
+        core.write_text("module oculus.lambda.core\n")
+        self.assertEqual(compare.dock_sources(self.work), [])
+        core.write_text("import oculus.lambda.dock_adapter\n")
+        with self.assertRaisesRegex(ValueError, "dock_legacy"):
+            compare.dock_sources(self.work)
+        core.with_name("dock_legacy.ny").touch()
+        self.assertEqual(compare.dock_sources(self.work), ["oculus/lambda/dock_legacy.ny"])
+        actions = self.work / "lambda/surface/unibar_actions.ny"
+        actions.parent.mkdir(parents=True)
+        actions.touch()
+        with self.assertRaisesRegex(ValueError, "fixed-strip Lambda"):
+            compare.dock_sources(self.work)
+
     def test_snapshot_round_trip(self):
         compare.save(self.work, self.saved)
         compare.restore(self.saved, self.restored)

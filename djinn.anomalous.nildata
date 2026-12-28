@@ -15,6 +15,7 @@ object
     item is "kernel"
     item is "crates"
     item is "vessels"
+    item is "vesper"
     item is "tools"
     item is "oculus"
     item is "eidolon"

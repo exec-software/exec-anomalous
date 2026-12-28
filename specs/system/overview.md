@@ -523,8 +523,27 @@ Linux is the initial TRI-ABI research target. After the pinned Linux commands,
 macOS, iOS and Windows in order. Android shares ELF layout and core initial
 stack machinery with Linux. Its Bionic interpreter and dependencies have a
 separate, explicit profile. [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md)
-limits the first Android guest run of `linker64` to observing its initial
-thread-pointer request. Keep foreign policy in each userspace veil.
+records the first `ARCH_SET_FS` request without a reply.
+[ADR 0231](../../docs/adr/0231-install-the-android-linker-thread-pointer.md)
+adds a second launch where the kernel validates the caller's stack and
+installs its temporary thread pointer. The native observer retires the
+caller at `getpid`. In the third launch, the [userspace identity policy](../../docs/adr/0232-return-the-android-initial-thread-identity.md)
+returns matching IDs to the process leader and holds the first mapping
+request. The [fourth launch](../../docs/adr/0233-map-the-android-linker-thread-storage.md)
+returns three zeroed, writable, non-executable pages. Bionic stores
+their base in two places before the observer holds `set_tid_address`.
+The [next two launches](../../docs/adr/0234-register-the-android-linker-exit-word.md)
+register the four-byte word in the original interpreter image. The fifth
+stops at the second `gettid`. The sixth returns the same thread ID and
+holds `faccessat` for `/dev/urandom`. The registration ends with its caller.
+The [seventh launch](../../docs/adr/0236-check-the-android-linker-device-path.md)
+reads the complete pathname from the suspended caller. The observer
+returns success for this fixed access check and holds the first
+`getrandom` request. The [eighth launch](../../docs/adr/0237-supply-the-android-linker-entropy-request.md)
+uses guest RDRAND to supply 40 bytes at the prepared reply and holds the
+second `mmap`. The observer receives only a receipt. No device opens.
+The provider is confined to the x86-64 Android linker test.
+Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
 runtime behavior and display protocols need separate tests for each platform.
 
@@ -536,7 +555,7 @@ runtime behavior and display protocols need separate tests for each platform.
   for Mach-O loading and dynamic linking. Evaluate reuse component by component
   under the existing macOS feasibility review. Track Apple frameworks separately.
 - **Windows.** Use [Wine](https://gitlab.winehq.org/wine/wine) as a host
-  reference. [ADR 0243](../../docs/adr/0243-exercise-windows-x64-console-imports.md)
+  reference. [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md)
   qualifies two independently implemented imports in a private Ny vessel.
   [ADR 0255](../../docs/adr/0255-run-a-released-windows-utility-as-a-serial-peer.md)
   runs the published GetKey executable in its own supervised task. Five

@@ -47,8 +47,14 @@ the submodule path is the category folder plus the name:
 | --- | --- | --- |
 | *(none — main repo)* | Kernel, boot chain, core specs and records | `.` |
 | `vessels` | Services that run on the kernel and are part of the OS | `vessels/<name>` |
+| `vesper` | Device drivers, added by [ADR 0243](0243-separate-display-discovery-from-composition.md) | `vesper/<name>` |
+| `rite` | Independently packaged rites | `rite/<name>` |
+| `reliquary` | Packaged applications such as Antimatter and Fission | `reliquary/<name>` |
 | `applications` | Support applications that ship with the OS (Antimatter, etc.) | `applications/<name>` |
 | `grimoire` | Foundational libraries (static and dynamic) | `grimoire/<name>` |
+
+See the [package and symbol hierarchy](../package-layout.md) for the
+current area names, Djinn workflow and version discovery plan.
 
 The pipeline tool that automates fetching the full gigarepo — an
 Unreal-Build-style orchestrator — is future work and not part of this

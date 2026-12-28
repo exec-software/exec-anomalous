@@ -17,7 +17,7 @@ import tempfile
 
 # The audit runs in isolated Python mode. Only import the adjacent local helper.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from source_units import PINNED_GITLINKS, VERSIONS, verify_checkout
+from source_units import PINNED_GITLINKS, mountable, verify_checkout
 
 SCANNER_VERSION = "8.30.1"
 
@@ -72,7 +72,7 @@ def snapshot(root: Path, destination: Path) -> list[dict]:
             if not source.is_dir():
                 raise ValueError(f"missing submodule directory: {name!r}")
             if any(source.iterdir()):
-                if name not in VERSIONS:
+                if not mountable(name):
                     raise ValueError(f"expected an empty submodule directory: {name!r}")
                 # The parent index covers only the commit. Scan the mounted
                 # source as well, rejecting local drift or nested submodules.

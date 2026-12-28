@@ -3565,6 +3565,14 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             workspace_dev::run(workspace_guard)
         }
+        Some("uniscreen-image") => {
+            reject_extra_arguments(arguments)?;
+            workspace_dev::build_uniscreen().map(|_| ())
+        }
+        Some("uniscreen-run") => {
+            reject_extra_arguments(arguments)?;
+            workspace_dev::run_uniscreen(workspace_guard)
+        }
         Some("workspace-smoke") => {
             reject_extra_arguments(arguments)?;
             workspace_dev::smoke()
@@ -3953,6 +3961,23 @@ fn build_image_with_layout(
     semantic_presentation_host: Option<&semantic_presentation_host_run>,
     resident_padding: Option<u32>,
 ) -> Result<built_image, String> {
+    build_image_for_service(
+        kernel_features,
+        semantic_presentation_host,
+        workspace_dev::service::workspace,
+        resident_padding,
+    )
+}
+
+fn build_image_for_service(
+    kernel_features: &[&str],
+    semantic_presentation_host: Option<&semantic_presentation_host_run>,
+    service: workspace_dev::service,
+    resident_padding: Option<u32>,
+) -> Result<built_image, String> {
+    if service == workspace_dev::service::uniscreen && kernel_features != [workspace_dev::feature] {
+        return Err("Uniscreen requires the workspace development kernel alone".into());
+    }
     if resident_padding.is_some()
         && kernel_features != [native_setup_bridge_smoke::baseline::feature]
     {
@@ -4001,7 +4026,7 @@ fn build_image_with_layout(
         None
     };
     let workspace_payload = if workspace_dev::selected(kernel_features) {
-        Some(workspace_dev::package_image(&root, &build)?)
+        Some(workspace_dev::package_image(&root, &build, service)?)
     } else {
         None
     };
@@ -4189,7 +4214,11 @@ fn build_image_with_layout(
     } else {
         None
     };
-    build_kernel(&root, kernel_features)?;
+    if service == workspace_dev::service::uniscreen {
+        build_kernel(&root, &["workspace_display_probe"])?;
+    } else {
+        build_kernel(&root, kernel_features)?;
+    }
     let kernel_elf = link_kernel(
         &root,
         &build,
@@ -4310,7 +4339,8 @@ fn build_image_with_layout(
             }),
         kernel_link_options {
             resident_padding,
-            discard_unreferenced_sections: native_editor_workspace::selected(kernel_features)
+            discard_unreferenced_sections: service == workspace_dev::service::uniscreen
+                || native_editor_workspace::selected(kernel_features)
                 || shared_veil_smoke::selected(kernel_features)
                 || linux_tls_smoke::selected(kernel_features)
                 || linux_loader_entry_smoke::selected(kernel_features)
@@ -4455,7 +4485,7 @@ fn build_image_with_layout(
         native_manifest_selected,
     )?;
 
-    let stage_2_elf = link_stage_2(&root, &build)?;
+    let stage_2_elf = link_stage_2(&root, &build, service == workspace_dev::service::uniscreen)?;
     let stage_2 = binary_from_elf(&root, &stage_2_elf, &build.join("threshold_stage_2.bin"))?;
     let stage_2_extent = inspect_extent(
         &stage_2,
@@ -4581,7 +4611,7 @@ fn build_image_with_layout(
     } else if owned_workspace::selected(kernel_features) {
         "owned-workspace-test.img"
     } else if workspace_dev::selected(kernel_features) {
-        "workspace-dev.img"
+        service.image_name()
     } else if desktop_dev::selected(kernel_features) {
         "desktop-dev.img"
     } else {
@@ -7098,20 +7128,20 @@ fn elf_u64(bytes: &[u8], offset: usize) -> Result<u64, String> {
     ]))
 }
 
-fn link_stage_2(root: &Path, build: &Path) -> Result<PathBuf, String> {
+fn link_stage_2(root: &Path, build: &Path, uniscreen: bool) -> Result<PathBuf, String> {
     let threshold_root = root.join("boot/threshold/x86_64");
     let stage_2_object = build.join("threshold_stage_2.o");
-    run_checked(
-        root,
-        "as",
-        [
-            OsString::from("--64"),
-            OsString::from("-g"),
-            OsString::from("-o"),
-            stage_2_object.clone().into_os_string(),
-            threshold_root.join("stage_2.S").into_os_string(),
-        ],
-    )?;
+    let mut flags = vec![OsString::from("--64"), OsString::from("-g")];
+    if uniscreen {
+        flags.push(OsString::from("--defsym"));
+        flags.push(OsString::from("uniscreen_edid=1"));
+    }
+    flags.extend([
+        OsString::from("-o"),
+        stage_2_object.clone().into_os_string(),
+        threshold_root.join("stage_2.S").into_os_string(),
+    ]);
+    run_checked(root, "as", flags)?;
 
     let stage_2_elf = build.join("threshold_stage_2.elf");
     run_checked(
@@ -17153,7 +17183,7 @@ Usage:\n\
   cargo xtask smoke-linux-loader-cat boot and verify pinned cat at two RAM sizes\n\
   cargo xtask verify-linux-loader-cat-transcript LOG verify cat against its retained artifacts\n\
   cargo xtask build-android-linker build the Android 16 linker observation image\n\
-  cargo xtask smoke-android-linker verify the first Android linker call at two RAM sizes\n\
+  cargo xtask smoke-android-linker verify Android linker getrandom and the next mmap request at two RAM sizes\n\
   cargo xtask verify-android-linker-transcript LOG verify a run against retained Android inputs\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
@@ -17227,6 +17257,8 @@ Usage:\n\
   cargo xtask owned-workspace-smoke verify its entry, input, pixels and cleanup\n\
   cargo xtask workspace-image build the persistent native window service image\n\
   cargo xtask workspace-run launch native windows, composition and configuration\n\
+  cargo xtask uniscreen-image build the opt-in Ny Uniscreen guest image\n\
+  cargo xtask uniscreen-run launch the Uniscreen in the workspace development guest\n\
   cargo xtask workspace-smoke verify native window interaction and fault withdrawal\n\
   cargo xtask workspace-editor-smoke verify physical editing, focus and exact frames\n\
   cargo xtask desktop-image build an inspected interactive development desktop image\n\

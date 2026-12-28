@@ -1,7 +1,7 @@
 //! One retained caller graft at the 4 GiB directory-pointer slot.
 //!
 //! Publication alone cannot authorize caller activation. A separate complete
-//! composed-tree admission permits the retained subtree's hardware A bits,
+//! composed-tree admission permits hardware A bits and bounded leaf D bits,
 //! while the activation owner still proves residency and caller authority.
 //! Publication uncertainty and translation invalidation remain distinct gates.
 
@@ -12,6 +12,15 @@ const window_base: u64 = 1 << 32;
 const window_end: u64 = window_base + (1 << 30);
 const parent_slot: usize = 4;
 const accessed: u64 = 1 << 5;
+const anonymous_end: u64 = window_base + 3 * page_size;
+
+/// Retain which admission contract is being rechecked. Permissions observed
+/// in a candidate tree never select or change the contract.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum graft_kind {
+    source,
+    anonymous,
+}
 
 struct directory_edge {
     table: u64,
@@ -131,6 +140,7 @@ pub(in crate::arch::x86_64) enum graft_error {
 /// cleanup before invoking publish and retain that fence through invalidation.
 #[must_use = "retain the graft and both owners until withdrawal and invalidation succeed"]
 pub(in crate::arch::x86_64) struct pdpt_graft {
+    kind: graft_kind,
     caller_tables: physical_range,
     candidate_tables: physical_range,
     candidate_data: physical_range,
@@ -221,7 +231,59 @@ impl pdpt_graft {
         allocator: &frame_allocator<'_>,
         memory: &mut impl mapping_memory,
     ) -> Result<Self, graft_error> {
-        let populated_end = validate_geometry(caller, candidate, virtual_end)?;
+        // SAFETY: The source and both inactive owners remain retained as above.
+        unsafe {
+            Self::prepare_kind(
+                caller,
+                candidate,
+                graft_kind::source,
+                virtual_end,
+                allocator,
+                memory,
+            )
+        }
+    }
+
+    /// Bind a standalone, fully populated three-page user RW/NX mapping.
+    /// The private root stays inactive even while the caller uses its leaves.
+    ///
+    /// # Safety
+    /// The activation owner authenticates the blocked caller and a freshly
+    /// cleared anonymous candidate. Retain both owners and their independent
+    /// physical alias under exclusive execution control with both roots
+    /// inactive. Fence cleanup through withdrawal and invalidation.
+    #[cfg(any(test, feature = "android_linker_test"))]
+    pub(in crate::arch::x86_64) unsafe fn prepare_anonymous(
+        caller: &staged_mapping,
+        candidate: &staged_mapping,
+        allocator: &frame_allocator<'_>,
+        memory: &mut impl mapping_memory,
+    ) -> Result<Self, graft_error> {
+        // SAFETY: The caller retains the two inactive owners and their alias.
+        unsafe {
+            Self::prepare_kind(
+                caller,
+                candidate,
+                graft_kind::anonymous,
+                anonymous_end,
+                allocator,
+                memory,
+            )
+        }
+    }
+
+    /// # Safety
+    /// Both inactive owners and their backing satisfy the selected constructor's
+    /// retention and exclusion contract for the entire inspection.
+    unsafe fn prepare_kind(
+        caller: &staged_mapping,
+        candidate: &staged_mapping,
+        kind: graft_kind,
+        virtual_end: u64,
+        allocator: &frame_allocator<'_>,
+        memory: &mut impl mapping_memory,
+    ) -> Result<Self, graft_error> {
+        let populated_end = validate_geometry(caller, candidate, kind, virtual_end)?;
         require_inactive(caller, candidate, memory)?;
         // SAFETY: Both complete inactive owners and the allocator remain live.
         unsafe { caller.verify(allocator, memory) }.map_err(graft_error::mapping)?;
@@ -251,6 +313,7 @@ impl pdpt_graft {
             return Err(graft_error::invalid_geometry);
         }
         Ok(Self {
+            kind,
             caller_tables: caller.table_range().ok_or(graft_error::owner_mismatch)?,
             candidate_tables: candidate.table_range().ok_or(graft_error::owner_mismatch)?,
             candidate_data: candidate.data_range(0).ok_or(graft_error::owner_mismatch)?,
@@ -323,7 +386,7 @@ impl pdpt_graft {
         require_inactive(caller, candidate, memory)?;
         // SAFETY: Recheck both unchanged trees immediately before the store.
         unsafe { caller.verify(allocator, memory) }.map_err(graft_error::mapping)?;
-        // SAFETY: Candidate ownership and source initialization remain retained.
+        // SAFETY: Candidate ownership and initialized backing remain retained.
         unsafe { candidate.verify(allocator, memory) }.map_err(graft_error::mapping)?;
         self.phase = graft_phase::uncertain;
         // SAFETY: The exact caller-owned parent frame is inactive, exclusively
@@ -343,11 +406,11 @@ impl pdpt_graft {
 
     /// Admit hardware use of the exact published subtree, without selecting a
     /// root. The private candidate PML4/PDPT are never selected and remain exact.
-    /// An admission is conservative: A bits are allowed after this succeeds even
+    /// Admission permits hardware updates on reachable entries after success even
     /// if the activation owner subsequently cancels before running the caller.
     ///
     /// # Safety
-    /// Both complete owners, source, alias and circle attachment remain live.
+    /// Both complete owners, backing, alias and circle attachment remain live.
     /// The authenticated caller is blocked and both roots are inactive under
     /// sole-BSP, IF-clear/NMI-masked exclusion. The activation owner separately
     /// proves the caller's supervisor residency, CPU state and saved frame. It
@@ -369,7 +432,7 @@ impl pdpt_graft {
         candidate
             .verify_ownership(allocator)
             .map_err(graft_error::mapping)?;
-        // SAFETY: The caller retains both complete inactive trees and source.
+        // SAFETY: The caller retains both complete inactive trees and backing.
         let root = unsafe { self.verify_composed(caller, candidate, memory) }?;
         self.hardware_admitted = true;
         Ok(root)
@@ -406,7 +469,7 @@ impl pdpt_graft {
     /// # Safety
     /// The activation owner preserves every allocator binding from successful
     /// admission through this sole-BSP exclusion interval. Both roots remain
-    /// inactive, with live source, aliases, owner identities and circle admission.
+    /// inactive, with live backing, aliases, owner identities and circle admission.
     /// No allocator or owner mutation may intervene before root selection.
     pub(in crate::arch::x86_64) unsafe fn verify_selection(
         &self,
@@ -451,7 +514,7 @@ impl pdpt_graft {
             }
             Some(entry) if self.matches_external_entry(entry) => {
                 // SAFETY: Every candidate table remains owned and inactive;
-                // only the admitted subtree may contain hardware A additions.
+                // only admitted entries may contain hardware A/D additions.
                 unsafe { self.verify_candidate(candidate, memory, true) }?;
                 // SAFETY: All consumers are blocked and the entry is our exact
                 // retained reference. False may still have stored zero.
@@ -580,7 +643,7 @@ impl pdpt_graft {
     ///
     /// # Safety
     /// The activation owner authenticates the exact current caller task, frame,
-    /// circle and privileged stack. Both owners, source and physical alias are
+    /// circle and privileged stack. Both owners, backing and physical alias are
     /// retained under sole-BSP IF-clear/NMI-masked exclusion until the spans are
     /// consumed. No allocator, alias, table or attachment mutation may intervene.
     #[allow(clippy::too_many_arguments)]
@@ -694,7 +757,7 @@ impl pdpt_graft {
         caller: &staged_mapping,
         candidate: &staged_mapping,
     ) -> Result<(), graft_error> {
-        if validate_geometry(caller, candidate, self.virtual_end)? != self.populated_end
+        if validate_geometry(caller, candidate, self.kind, self.virtual_end)? != self.populated_end
             || caller.table_range() != Some(self.caller_tables)
             || candidate.table_range() != Some(self.candidate_tables)
             || candidate.data_range(0) != Some(self.candidate_data)
@@ -777,23 +840,24 @@ impl pdpt_graft {
                     matches!(node.level(), table_level::directory | table_level::leaf)
                 })
         {
-            let allowed = accessed;
+            let permits_dirty = self.kind == graft_kind::anonymous;
             #[cfg(feature = "linux_loader_entry_test")]
-            let allowed = if expected & writable != 0
-                && expected & paging::no_execute != 0
-                && candidate.plan.tables()[table_index].level() == table_level::leaf
-                && self
+            let permits_dirty = permits_dirty
+                || self
                     .write
                     .as_ref()
-                    .is_some_and(|state| state.permits_dirty(table_index, slot))
-            {
-                allowed | (1 << 6)
-            } else {
-                allowed
-            };
+                    .is_some_and(|state| state.permits_dirty(table_index, slot));
             #[cfg(not(feature = "linux_loader_entry_test"))]
             let _ = slot;
-            allowed
+            if permits_dirty
+                && expected & writable != 0
+                && expected & paging::no_execute != 0
+                && candidate.plan.tables()[table_index].level() == table_level::leaf
+            {
+                accessed | (1 << 6)
+            } else {
+                accessed
+            }
         } else {
             0
         }
@@ -1002,7 +1066,7 @@ impl pdpt_graft {
         let physical = if let Some(physical) = fresh {
             physical
         } else {
-            // The immutable RO plan establishes original geometry only.
+            // The initial plan establishes original geometry only.
             // Permissions come from the exact composed path below.
             let plan =
                 copy_plan::new(candidate.plan(), copy_direction::from_user, address, length)?;
@@ -1163,6 +1227,7 @@ fn require_inactive(
 fn validate_geometry(
     caller: &staged_mapping,
     candidate: &staged_mapping,
+    kind: graft_kind,
     virtual_end: u64,
 ) -> Result<u64, graft_error> {
     if !caller.is_ready()
@@ -1197,15 +1262,24 @@ fn validate_geometry(
         .next()
         .ok_or(graft_error::invalid_geometry)?;
     let populated_end = region.extent().end();
+    // The anonymous slot has an unmapped guard on both sides. The rest of
+    // this PDPT slot is empty by construction. Its lower neighbor belongs
+    // to the original tree and must be checked independently.
+    let lower_bound = match kind {
+        graft_kind::anonymous => window_base - page_size,
+        graft_kind::source => window_base,
+    };
     if candidate.plan.regions().count() != 1
         || candidate.data.iter().flatten().count() != 1
         || region.extent().start() != window_base
         || populated_end > virtual_end
         || !region.permissions().user
-        || region.permissions().writable
+        || region.permissions().writable != (kind == graft_kind::anonymous)
         || region.permissions().executable
+        || (kind == graft_kind::anonymous
+            && (virtual_end != anonymous_end || populated_end != anonymous_end))
         || caller.plan.regions().any(|region| {
-            region.extent().start() < virtual_end && window_base < region.extent().end()
+            region.extent().start() < virtual_end && lower_bound < region.extent().end()
         })
         || caller
             .plan

@@ -129,12 +129,9 @@ class AuditTests(unittest.TestCase):
             audit.snapshot(self.repository, self.exported)
 
     def add_reviewed_gitlinks(self):
-        pins = {
-            "eidolon": "7d87b41978b850c72488db1fdcb424e3762e4f7b",
-            "oculus": "9ac705832deb57e01368181de5a64d20228b23d9",
-            "grimoire/effigy": "e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43",
-            "grimoire/matrix": "6fccf42111aaf8a383719dbd8067e9e752416311",
-        }
+        # Mirror the reviewed inventory rather than restating it, so a repinned
+        # unit does not quietly leave this fixture behind.
+        pins = dict(audit.PINNED_GITLINKS)
         for name, revision in pins.items():
             (self.repository / name).mkdir(parents=True)
             self.git("update-index", "--add", "--cacheinfo", f"160000,{revision},{name}")
@@ -164,7 +161,7 @@ class AuditTests(unittest.TestCase):
 
         status, output, scans = self.main(scan)
         self.assertEqual(status, 0)
-        self.assertEqual(json.loads(output)["gitlink_pins"], 4)
+        self.assertEqual(json.loads(output)["gitlink_pins"], len(pins))
         self.assertEqual([call.args[1] for call in scans.call_args_list], ["dir", "git", "staged"])
 
     def test_mounted_source_is_exported_and_dirty_or_replaced_units_are_rejected(self):
@@ -189,6 +186,32 @@ class AuditTests(unittest.TestCase):
             self.assertIn("eidolon/codec.py", records)
             self.assertEqual((self.exported / "eidolon/codec.py").read_text(), "# source\n")
             (path / "codec.py").write_text("# changed\n")
+            with self.assertRaisesRegex(ValueError, "save changes"):
+                audit.snapshot(self.repository, self.exported)
+
+    def test_mounted_guest_unit_is_exported_and_verified_like_its_own_project(self):
+        self.add_reviewed_gitlinks()
+        name = "vesper/radeon"
+        path = self.repository / name
+        self.git("-C", name, "init", "--quiet", "--template=")
+        (path / "version").write_text("v1-rc.1\n")
+        # A guest unit declares its own bare project name, not this
+        # repository's anomalous-grimoire identity.
+        (path / "djinn.radeon.nildata").write_text(
+            '  schema is "djinn.project.v1"\n  name is "radeon"\n  version is "v1-rc.1"\n'
+        )
+        (path / "driver.ny").write_text("# fixture\n")
+        self.git("-C", name, "add", ".")
+        self.git("-C", name, "commit", "--quiet", "-m", "unit")
+        with self.assertRaisesRegex(ValueError, "different revision"):
+            audit.snapshot(self.repository, self.exported)
+        revision = self.git("-C", name, "rev-parse", "HEAD").decode().strip()
+        self.git("update-index", "--cacheinfo", f"160000,{revision},{name}")
+        with patch.dict(audit.PINNED_GITLINKS, {name: revision}):
+            records = {item["file"]: item for item in audit.snapshot(self.repository, self.exported)}
+            self.assertEqual(records[name + "/.gitlink"]["state"], "initialized-gitlink")
+            self.assertIn(name + "/driver.ny", records)
+            (path / "driver.ny").write_text("# changed\n")
             with self.assertRaisesRegex(ValueError, "save changes"):
                 audit.snapshot(self.repository, self.exported)
 

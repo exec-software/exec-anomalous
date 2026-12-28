@@ -3,7 +3,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Bounded userspace loader policy or a single-request Android observer.
+//! Bounded userspace loader policy for the pinned Linux and Android inputs.
 //! Native source reads and staged caller copyout publish Linux results through
 //! exact delayed acknowledgement; unsupported operations retire the caller.
 
@@ -134,7 +134,7 @@ fn return_result(sequence: u64, result: u64) {
             0,
         ],
     );
-    // The same veil resumes here only after the caller reaches a fresh Linux
+    // The same veil resumes here only after the caller reaches a fresh syscall
     // boundary. The prior native completion has no staged effect or result data.
     assert_eq!(
         (completed.status, completed.value, completed.auxiliary),
@@ -423,12 +423,333 @@ fn consume_file_source(sequence: u64) {
     check_source_canaries(0);
 }
 
-// The Android observer can inspect exactly one invocation. The host checks
-// the complete measured register tuple. No FS update or result is proposed.
+// All staged Android replies, including negative probes, check the complete
+// native receipt. Keep one copy of the gate and comparison for each profile.
+#[cfg(android_observer)]
+#[inline(never)]
+fn android_checked_call(
+    operation: u64,
+    arguments: [u64; 6],
+    status: native_status,
+    value: u64,
+    auxiliary: u64,
+) -> u64 {
+    let reply = call(operation, arguments);
+    assert!(reply.status == status as u64 && reply.value == value && reply.auxiliary == auxiliary);
+    reply.value
+}
+
+#[cfg(android_observer)]
+#[inline(never)]
+fn android_complete(sequence: u64, result: u64, token: u64, status: native_status) -> u64 {
+    let receipt = if status == native_status::ok {
+        sequence
+    } else {
+        0
+    };
+    android_checked_call(
+        complete_operation,
+        [
+            sequence,
+            result,
+            completion_action::return_to_caller as u64,
+            token,
+            0,
+            0,
+        ],
+        status,
+        receipt,
+        0,
+    )
+}
+
+// This is the temporary block built by the pinned x86-64 Bionic linker
+// before relocation. Only this userspace profile knows its private layout.
+#[cfg(android_observer)]
+fn android_thread_pointer(first: invocation, scenario: u64) -> invocation {
+    use anomalous_veil_protocol::{caller_fs_stage_operation, caller_read_operation};
+
+    let sequence = first.sequence();
+    let base = first.arguments()[1];
+    // A mapped program page cannot serve as a writable stack TCB.
+    android_checked_call(
+        caller_fs_stage_operation,
+        [sequence, 0x4000_0000, 0, 0, 0, 0],
+        native_status::invalid,
+        0,
+        0,
+    );
+    let mut block = [0u64; 9];
+    let length = core::mem::size_of_val(&block) as u64;
+    android_checked_call(
+        caller_read_operation,
+        [sequence, base, block.as_mut_ptr() as u64, length, 0, 0],
+        native_status::ok,
+        length,
+        0,
+    );
+    assert!(block[0] == base && block[1] == 0x6019_d088 && block[8] == 0x6001_5058);
+    let token = android_checked_call(
+        caller_fs_stage_operation,
+        [sequence, base, 0, 0, 0, 0],
+        native_status::ok,
+        sequence,
+        0,
+    );
+
+    // The wrong token must leave the real proposal pending. The exact
+    // completion returns here only after the caller's next SYSCALL.
+    android_complete(sequence, 0, token + 1, native_status::invalid);
+    let acknowledged = android_complete(sequence, 0, token, native_status::ok);
+    let second = request();
+    if scenario >= 2 {
+        android_identity(second, acknowledged, token, scenario)
+    } else {
+        assert_eq!((second.sequence(), second.number()), (2, 39)); // getpid
+        second
+    }
+}
+
+#[cfg(android_observer)]
+fn android_identity(
+    getpid: invocation,
+    acknowledged: u64,
+    fs_token: u64,
+    scenario: u64,
+) -> invocation {
+    use anomalous_veil_protocol::loader_anonymous_policy::android_thread_storage;
+    use anomalous_veil_protocol::loader_tid_policy::android_initial_thread;
+
+    let leader = android_initial_thread::at_getpid(getpid, acknowledged).unwrap();
+    // The committed FS token cannot travel with an ordinary scalar reply.
+    android_complete(
+        getpid.sequence(),
+        leader.pid(),
+        fs_token,
+        native_status::invalid,
+    );
+    let pid_receipt = android_complete(getpid.sequence(), leader.pid(), 0, native_status::ok);
+    let gettid = request();
+    let tid = leader.gettid(gettid, pid_receipt).unwrap();
+    let tid_receipt = android_complete(gettid.sequence(), tid, 0, native_status::ok);
+
+    let mapping = request();
+    let intent = android_thread_storage(mapping, tid_receipt).unwrap();
+    if scenario >= 3 {
+        android_mapping(intent, tid, scenario)
+    } else {
+        mapping
+    }
+}
+
+#[cfg(android_observer)]
+fn android_mapping(
+    intent: anomalous_veil_protocol::loader_anonymous_policy::anonymous_mapping_intent,
+    tid: u64,
+    scenario: u64,
+) -> invocation {
+    use anomalous_veil_protocol::{
+        anonymous_mapping::{anonymous_mapping_call, anonymous_mapping_operation},
+        source_mapping::page_size,
+    };
+
+    let sequence = intent.sequence();
+    let stage = |length, status, base, bytes| {
+        android_checked_call(
+            anonymous_mapping_operation,
+            anonymous_mapping_call::arguments_for(sequence, length),
+            status,
+            base,
+            bytes,
+        )
+    };
+    // The Linux two-page length must not reserve this Bionic request.
+    stage(2 * page_size, native_status::invalid, 0, 0);
+    let length = intent.byte_length();
+    let base = stage(length, native_status::ok, 0x1_0000_0000, length);
+    stage(length, native_status::invalid, 0, 0);
+    android_complete(sequence, base + page_size, sequence, native_status::invalid);
+    let receipt = android_complete(sequence, base, sequence, native_status::ok);
+
+    let registration = request();
+    let address =
+        anomalous_veil_protocol::loader_tid_policy::android_set_tid_address(registration, receipt)
+            .unwrap();
+    if scenario == 3 {
+        return registration;
+    }
+    android_register(
+        registration.sequence(),
+        address,
+        base,
+        receipt,
+        tid,
+        scenario,
+    )
+}
+
+#[cfg(android_observer)]
+fn android_register(
+    sequence: u64,
+    address: u64,
+    mapping_base: u64,
+    mapping_token: u64,
+    tid: u64,
+    scenario: u64,
+) -> invocation {
+    use anomalous_veil_protocol::{
+        exit_word_stage::{caller_exit_word_stage_operation, exit_word_stage_call},
+        loader_tid_policy::android_registered_gettid,
+    };
+
+    let stage = |word, status, value| {
+        android_checked_call(
+            caller_exit_word_stage_operation,
+            exit_word_stage_call::arguments_for(sequence, word),
+            status,
+            value,
+            0,
+        )
+    };
+    // The temporary TLS pages are writable, but the registered TID word
+    // belongs to the linker. Preserve the accepted proposal across retries.
+    stage(mapping_base, native_status::invalid, 0);
+    let token = stage(address, native_status::ok, sequence);
+    stage(address, native_status::invalid, 0);
+    android_complete(sequence, tid, mapping_token, native_status::invalid);
+    android_complete(sequence, tid + 1, token, native_status::invalid);
+    let receipt = android_complete(sequence, tid, token, native_status::ok);
+
+    let gettid = request();
+    let same_tid = android_registered_gettid(gettid, receipt, tid).unwrap();
+    if scenario == 4 {
+        return gettid;
+    }
+    // A scalar gettid cannot spend the committed registration token.
+    android_complete(gettid.sequence(), same_tid, token, native_status::invalid);
+    let acknowledged = android_complete(gettid.sequence(), same_tid, 0, native_status::ok);
+    let access = request();
+    if scenario == 5 {
+        assert_eq!(access.sequence(), 7);
+        return access;
+    }
+    android_access(access, acknowledged, mapping_base, token, scenario)
+}
+
+#[cfg(android_observer)]
+fn android_access(
+    access: invocation,
+    acknowledged: u64,
+    mapping_base: u64,
+    spent_token: u64,
+    scenario: u64,
+) -> invocation {
+    use anomalous_veil_protocol::{caller_read_operation, loader_policy::android_faccessat};
+
+    let sequence = access.sequence();
+    let result = android_faccessat(access, acknowledged, |address| {
+        let mut bytes = [0xa5u8; 13];
+        let length = bytes.len() as u64;
+        let destination = bytes.as_mut_ptr() as u64;
+        let read = |ticket, source, status, copied| {
+            android_checked_call(
+                caller_read_operation,
+                [ticket, source, destination, length, 0, 0],
+                status,
+                copied,
+                0,
+            );
+        };
+        // Neither a stale ticket nor a different mapped source may touch
+        // the same private buffer that will receive the real pathname.
+        for (ticket, source) in [(acknowledged, address), (sequence, mapping_base)] {
+            read(ticket, source, native_status::invalid, 0);
+            for byte in &bytes {
+                // SAFETY: This task retains the initialized destination
+                // across both calls. Observe each byte after each refusal.
+                assert_eq!(unsafe { ptr::read_volatile(byte) }, 0xa5);
+            }
+        }
+        read(sequence, address, native_status::ok, length);
+        Some(bytes)
+    })
+    .unwrap();
+    android_complete(sequence, result, spent_token, native_status::invalid);
+    let receipt = android_complete(sequence, result, 0, native_status::ok);
+    let next = request();
+    if scenario == 6 {
+        assert_eq!(next.sequence(), 8);
+        return next;
+    }
+    android_entropy(next, receipt, mapping_base)
+}
+
+#[cfg(android_observer)]
+#[inline(never)]
+fn android_entropy_stage(sequence: u64, address: u64, status: native_status) -> u64 {
+    use anomalous_veil_protocol::entropy_stage::{
+        caller_entropy_stage_operation, entropy_bytes, entropy_stage_call,
+    };
+
+    let (token, length) = if status == native_status::ok {
+        (sequence, entropy_bytes)
+    } else {
+        (0, 0)
+    };
+    android_checked_call(
+        caller_entropy_stage_operation,
+        entropy_stage_call::arguments_for(sequence, address),
+        status,
+        token,
+        length,
+    )
+}
+
+#[cfg(android_observer)]
+fn android_entropy(getrandom: invocation, acknowledged: u64, mapping_base: u64) -> invocation {
+    use anomalous_veil_protocol::{
+        entropy_stage::entropy_bytes, loader_getrandom_policy::android_getrandom,
+    };
+
+    let address = android_getrandom(getrandom, acknowledged).unwrap();
+    let sequence = getrandom.sequence();
+    // The stale ticket and temporary TLS mapping cannot designate this
+    // stack buffer. No payload is supplied to or read back by the observer.
+    android_entropy_stage(acknowledged, address, native_status::invalid);
+    android_entropy_stage(sequence, mapping_base, native_status::invalid);
+    let token = android_entropy_stage(sequence, address, native_status::ok);
+    android_entropy_stage(sequence, address, native_status::invalid);
+    android_complete(
+        sequence,
+        entropy_bytes,
+        acknowledged,
+        native_status::invalid,
+    );
+    android_complete(sequence, entropy_bytes - 1, token, native_status::invalid);
+    // This delayed receipt must also acknowledge the full copied length.
+    android_checked_call(
+        complete_operation,
+        [
+            sequence,
+            entropy_bytes,
+            completion_action::return_to_caller as u64,
+            token,
+            0,
+            0,
+        ],
+        native_status::ok,
+        sequence,
+        entropy_bytes,
+    );
+    let next = request();
+    assert_eq!(next.sequence(), 9);
+    next
+}
+
 #[cfg(android_observer)]
 #[unsafe(no_mangle)]
-extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
-    assert!(matches!(role, 1 | 2) && reserved == 0);
+extern "C" fn anomalous_linux_veil_run(role: u64, scenario: u64) -> ! {
+    assert!(matches!(role, 1 | 2) && scenario <= 7);
     // SAFETY: The initialized canary follows the inert 128-byte prefix.
     assert_eq!(
         unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) },
@@ -439,16 +760,20 @@ extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
         panic!("native peer exit returned");
     }
     let first = request();
-    let [operation, address, ..] = first.arguments();
-    assert_eq!(
-        (first.sequence(), first.number(), operation),
-        (1, 158, 0x1002)
-    );
-    assert!((0x7fff_0000_0000..0x7fff_0001_0000).contains(&address));
+    assert_eq!((first.sequence(), first.number()), (1, 158));
+    assert!(matches!(
+        first.arguments(),
+        [0x1002, 0x7fff_0000_fe28, 0, 0, 0, 0]
+    ));
+    let held = if scenario == 0 {
+        first
+    } else {
+        android_thread_pointer(first, scenario)
+    };
     call(
         complete_operation,
         [
-            first.sequence(),
+            held.sequence(),
             0,
             completion_action::retire_caller as u64,
             0,

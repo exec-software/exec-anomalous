@@ -2,11 +2,11 @@
 
 - Status — Accepted for the pinned GetKey x64 release
 - Date — 2026-12-27
-- Related decisions — [0008](0008-isolate-foreign-platform-compatibility.md) and [0243](0243-exercise-windows-x64-console-imports.md)
+- Related decisions — [0008](0008-isolate-foreign-platform-compatibility.md) and [0258](0258-exercise-windows-x64-console-imports.md)
 
 ## Context
 
-ADR 0243 exercises two Windows imports with a program written for
+ADR 0258 exercises two Windows imports with a program written for
 Anomalous. That program shares Ny's task, prints a fixed string and
 returns to its caller. It leaves three questions open. Can a released
 Windows application process input that arrived after boot? Can it run

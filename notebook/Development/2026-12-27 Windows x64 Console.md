@@ -7,7 +7,7 @@ status: measured
 
 # Windows x64 console call in the Ny vessel
 
-[ADR 0243](../../docs/adr/0243-exercise-windows-x64-console-imports.md)
+[ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md)
 defines this test. Run the [three Djinn checks](../../tools/windows-x64/README.md)
 to reproduce it. The host was x86-64 Linux. The tools were Ubuntu
 Clang and LLD 18.1.3, Wine 9.0, QEMU 8.2.2 with TCG, hosted NIL

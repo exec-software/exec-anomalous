@@ -38,7 +38,7 @@ as inlays. Settings positions the drawer on any edge. An upper placement
 folds it into the UNIBAR menu. A package contributes modules and preset views through
 Dimension. The Reactor lets a person start with a shipped arrangement or
 assemble a personal workbench from atoms across packages. A desk can also
-host reports and data that Agnes presents through the same operations.
+host reports and data that Atoma presents through the same operations.
 
 Programs, data and their connections have inspectable shapes. The
 [desktop contract](specs/system/lambda-desktop.md) describes how a visual
@@ -56,6 +56,14 @@ HAG is the compute runtime intended to replace Vulkan. Model and agent services
 carry the higher-level semantics above HAG and use the same governed control
 plane as human clients. HAG remains above stable kernel mechanisms and cannot
 mint authority.
+
+Atoma is the default agent. Its conversation host owns the assistant profile,
+chat history and model routing. Anomalous owns the description, preview,
+authorization and audit of native operations. The Anomalous integration lives
+in an independently versioned vessel package. Antimatter remains the official
+editor and presents the same assistant through its normal chat experience.
+[ADR 0250](docs/adr/0250-select-atoma-as-the-default-agent.md) records the
+boundary and the first native milestone.
 
 ## Native development experience
 

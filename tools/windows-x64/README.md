@@ -234,6 +234,6 @@ denials and cleanup. Replay a retained serial log with
 `cargo xtask verify-ny-vessel-transcript /absolute/path/to/serial-96M.log`.
 The trace is separate evidence of which code produced the second write.
 
-[ADR 0243](../../docs/adr/0243-exercise-windows-x64-console-imports.md)
+[ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md)
 defines the boundary. The [qualification log](../../notebook/Development/2026-12-27%20Windows%20x64%20Console.md)
 records the tested versions and results.

@@ -63,6 +63,7 @@ def _xtask_commands() -> dict[str, str]:
         "smoke",
     )
     register(("desktop", "workspace"), "image", "run", "smoke")
+    register(("uniscreen",), "image", "run")
     register(
         (
             "source-mapping-write",
@@ -155,6 +156,13 @@ def _xtask_commands() -> dict[str, str]:
 
 
 _xtasks = _xtask_commands()
+_uniscreen_proofs = {
+    f"uniscreen-{part}-smoke": part for part in ("drawer", "tooltip", "palette", "shortcut", "card")
+}
+_vesper = {
+    "vesper": "vesper/radeon/scripts/amd-display.sh",
+    "vesper-edid": "vesper/edid/scripts/edid.sh",
+}
 _virtualbox = {
     "virtualbox": "image",
     "desktop-virtualbox": "desktop-image",
@@ -173,6 +181,12 @@ def targets() -> dict[str, str]:
         "check": "Run the full host, freestanding, proof and Oculus checks",
         "clean": "Clean Cargo output and top-level image and capture files in build/",
         "threshold-stream-smoke": "Check sector streaming with the normal boot image",
+        "uniscreen-render-smoke": "Run the guest rasterizer tests on the host",
+        "uniscreen-smoke": "Test the renderer and exercise the Uniscreen guest in QEMU",
+        **{
+            name: f"Check the guest {part} in the strict VM"
+            for name, part in _uniscreen_proofs.items()
+        },
         "windows-x64-getkey": "Boot LTR Data GetKey in its own task with one printable ASCII key",
         "windows-x64-getkey-image": "Build the GetKey guest image without an executable",
         "windows-x64-getkey-inspect": "Check the publisher's pinned x64 GetKey executable",
@@ -201,6 +215,10 @@ def targets() -> dict[str, str]:
         "demo": "Launch the {} demo",
         "proof": "Run the {} proof",
     }
+    for name, script in _vesper.items():
+        driver = Path(script).parts[1]
+        descriptions[f"{name}-smoke"] = f"Test the Vesper {driver} driver with fixtures"
+        descriptions[f"{name}-probe"] = f"Run the read-only Vesper {driver} host probe"
     for name in _xtasks:
         for action, description in actions.items():
             if name.endswith("-" + action):
@@ -797,6 +815,60 @@ def _compare_renderer(work: _workspace):
             )
 
 
+def _uniscreen_render(work: _workspace):
+    (work.root / "target").mkdir(exist_ok=True)
+    binary = "target/uniscreen-raster-tests"
+    work.command(
+        "rustc",
+        "--edition",
+        "2024",
+        "--test",
+        "-D",
+        "warnings",
+        "vessels/anomalous-workspace-service/src/uniscreen_raster.rs",
+        "-o",
+        binary,
+    )
+    work.command(binary)
+
+
+def _nil_sdk(work: _workspace) -> str:
+    return os.environ.get("NIL_SDK") or str(work.root / ".runtime/oculus-host")
+
+
+def _uniscreen_proof(work: _workspace, part: str):
+    sdk = Path(_nil_sdk(work))
+    source = "oculus/src/oculus"
+    guest = f"{source}/guest"
+    sources = (
+        [f"{guest}/palette_smoke_text.ny"]
+        if part in ("palette", "shortcut")
+        else [f"{guest}/{part}.ny", f"{guest}/draw.ny"]
+    )
+    with tempfile.TemporaryDirectory(prefix="anomalous-uniscreen-") as directory:
+        artifact = str(Path(directory) / "test.nil")
+        work.command(
+            str(sdk / "nilcompiler"),
+            "--quiet",
+            "--no-bundle",
+            "--no-stdlib",
+            "--output",
+            artifact,
+            f"{guest}/{part}_smoke.ny",
+            *sources,
+            f"{guest}/model.ny",
+            f"{source}/lambda/desk_actions.ny",
+            "vessels/atoma/code/vessels/atoma.ny",
+        )
+        work.command(
+            str(sdk / "nilinterpreter"),
+            "--no-ai",
+            "--strict-bounds",
+            "--memory-mode=safe",
+            artifact,
+        )
+
+
 def _clean(work: _workspace):
     work.cargo("clean")
     output = work.root / "build"
@@ -838,6 +910,21 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name == "threshold-stream-smoke":
             work.xtask("image")
             work.command("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img")
+        elif name == "uniscreen-smoke":
+            work.xtask("uniscreen-image")
+            _uniscreen_render(work)
+            work.command("python3", "-B", "scripts/uniscreen-smoke.py", "build/uniscreen-dev.img")
+        elif name == "uniscreen-render-smoke":
+            _uniscreen_render(work)
+        elif name in _uniscreen_proofs:
+            _uniscreen_proof(work, _uniscreen_proofs[name])
+        elif name.startswith("vesper-"):
+            driver, _, action = name.rpartition("-")
+            script = _vesper[driver]
+            if not os.access(work.root / script, os.X_OK):
+                print(f"Run git submodule update --init {Path(script).parents[1]}", file=sys.stderr)
+                return 1
+            work.command(script, action, env={"NIL_SDK": _nil_sdk(work)})
         elif name.startswith("windows-x64-getkey-"):
             work.command("tools/windows-x64/getkey.sh", name.removeprefix("windows-x64-getkey-"))
         elif name == "windows-x64-inspect":

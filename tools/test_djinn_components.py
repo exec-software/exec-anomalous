@@ -93,11 +93,29 @@ class component_tests(unittest.TestCase):
 
     def test_registry_and_untrusted_arguments(self):
         names = components.targets()
-        self.assertEqual(len(names), 66)
+        self.assertEqual(len(names), 68)
         self.assertTrue(all(names.values()))
         self.assertEqual(self.invoke("oculus-../../clean"), 2)
         self.assertEqual(self.invoke("oculus-check", "; touch bad"), 2)
         self.assertFalse(self.log.exists())
+
+    def test_cleanup_requires_the_pinned_vessel_and_accepts_no_profile_argument(self):
+        self.assertEqual(self.invoke("cleanup-smoke"), 1)
+        self.assertIn("git submodule update --init vessels/cleanup", self.err.getvalue())
+        package = self.root / "vessels" / "cleanup"
+        (package / "scripts").mkdir(parents=True)
+        (package / "scripts/cleanup.sh").touch()
+        with mock.patch.object(components, "_exec") as invoke:
+            self.assertEqual(self.invoke("cleanup-smoke", "real-profile"), 2)
+            self.assertEqual(self.invoke("cleanup-smoke"), 0)
+            self.assertEqual(self.invoke("cleanup-atoma-smoke"), 0)
+            self.assertEqual(
+                invoke.call_args_list,
+                [
+                    mock.call(package, "./scripts/cleanup.sh", "smoke"),
+                    mock.call(package, "./scripts/atoma.sh"),
+                ],
+            )
 
     def test_suite_rebuilds_every_book_and_does_not_need_host_packages(self):
         self.install()
@@ -141,6 +159,8 @@ class component_tests(unittest.TestCase):
         os.environ.update(
             NIL_SDK=str(self.sdk), LAMBDA_DIR=str(checkout), DIMENSION_DIR="Dimension checkout"
         )
+        (self.oculus / "scripts").mkdir()
+        shutil.copy2(root / "oculus/scripts/peak-adapter.sh", self.oculus / "scripts")
         surface = checkout / "src/surface"
         surface.mkdir(parents=True)
         (surface / "desktop.ny").touch()
@@ -167,6 +187,32 @@ class component_tests(unittest.TestCase):
                 (self.oculus / "build/lambda" / output).read_text(), "oculus lambda smoke passed\n"
             )
 
+    def test_core_and_desks_select_one_dock_for_each_unibar_generation(self):
+        surface = self.host("array")
+        for adapter in ("legacy", "catalogue"):
+            if adapter == "catalogue":
+                for unit in ("unibar_actions.ny", "unibar_glyphs.ny", "unibar.ny"):
+                    (surface / unit).touch()
+            for proof in ("lambda-smoke", "desks-smoke"):
+                sources = components._host_sources(self.oculus, proof)
+                self.assertEqual(
+                    [unit.name for unit in sources if unit.name.startswith("dock_")],
+                    [f"dock_{adapter}.ny"],
+                )
+                for unit in ("unibar_actions.ny", "unibar_glyphs.ny", "unibar.ny"):
+                    self.assertEqual(surface / unit in sources, adapter == "catalogue")
+
+    def test_host_proofs_follow_the_selected_peak_presenter(self):
+        surface = self.host("vec")
+        for adapter, args in (("legacy", "x: i32"), ("staged", "x: i32,\n  staged: bool")):
+            (surface / "peak.ny").write_text(f"pub fn peak_face({args}) -> Scene\n")
+            sources = components._host_sources(self.oculus, "desks-smoke")
+            self.assertEqual(
+                [unit.name for unit in sources if unit.name.startswith("peak_")],
+                [f"peak_{adapter}.ny"],
+            )
+            self.assertIn(Path("src/oculus/lambda/desk_actions.ny"), sources)
+
     def test_host_requires_matching_bytes_exact_pass_line_and_no_failures(self):
         self.host("array")
         os.environ["PROOF"] = "oculus layout smoke passed"
@@ -176,6 +222,8 @@ class component_tests(unittest.TestCase):
         compile, _, _, vm, _ = self.calls()
         self.assertIn("src/oculus/lambda/scene_array.ny", compile)
         self.assertIn("Dimension checkout/code/anomalous.desk/open.ny", compile)
+        self.assertIn("../vessels/cleanup/code/vessels/cleanup.ny", compile)
+        self.assertIn("../vessels/cleanup/code/vessels/cleanup_host.ny", compile)
         self.assertIn("src/oculus/lambda/layout_record.ny", compile)
         self.assertEqual(compile[-1], "src/oculus/lambda/layout_record_smoke.ny")
         self.assertEqual(vm, ["nilinterpreter", "--strict-bounds", "build/layout-smoke/test.nil"])

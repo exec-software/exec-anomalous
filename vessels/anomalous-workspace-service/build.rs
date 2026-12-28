@@ -11,8 +11,13 @@ fn main() {
     let owned = env::var_os("CARGO_FEATURE_OWNED_ADMISSION").is_some();
     let cpu = env::var_os("CARGO_FEATURE_OWNED_CPU_PROBE").is_some();
     let remote = env::var_os("CARGO_FEATURE_NATIVE_REMOTE").is_some();
+    let uniscreen = env::var_os("CARGO_FEATURE_UNISCREEN").is_some();
     assert!(!cpu || owned);
     assert!(!remote || (owned && !cpu));
+    assert!(
+        !uniscreen || !owned,
+        "Uniscreen uses the workspace development ABI only"
+    );
     let script = manifest.join(if remote {
         "native-remote.ld"
     } else if cpu {
@@ -81,4 +86,18 @@ fn main() {
     println!("cargo:rustc-link-arg-bin=anomalous-workspace-service=--build-id=none");
     println!("cargo:rustc-link-arg-bin=anomalous-workspace-service=-z");
     println!("cargo:rustc-link-arg-bin=anomalous-workspace-service=max-page-size=0x1000");
+    if uniscreen {
+        // xtask supplies the freshly inspected Ny object followed by the
+        // pinned freestanding runtime. Keep both off all other link lines.
+        for key in ["ANOMALOUS_UNISCREEN_OBJECT", "ANOMALOUS_UNISCREEN_RUNTIME"] {
+            println!("cargo:rerun-if-env-changed={key}");
+            let input = PathBuf::from(env::var_os(key).expect("use cargo xtask uniscreen-image"));
+            assert!(input.is_absolute() && input.is_file(), "missing {key}");
+            println!("cargo:rerun-if-changed={}", input.display());
+            println!(
+                "cargo:rustc-link-arg-bin=anomalous-workspace-service={}",
+                input.display()
+            );
+        }
+    }
 }

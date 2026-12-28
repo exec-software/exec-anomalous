@@ -1,23 +1,52 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker entry (2026-12-26)
+## Android 16 linker entropy delivery (2026-12-27)
 
-At 96 and 320 MiB the real x86-64 `linker64` starts in Anomalous with
-an API 35 PIE mapped alongside it. The first call requests a temporary
-thread pointer on the stack. The native observer receives the request
-and retires the pair. FS remains unchanged. Only the stock emulator has
-reached the program's entry point and printed its 21 bytes.
+The pinned x86-64 `linker64` runs eight times per boot at 96 and 320 MiB
+with the API 35 PIE mapped alongside it. The first four launches hold
+`ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
-Two independent tests remain available. The freestanding NDK entry runs
-a syscall and hands off to the Rust editor. The host planner checks the
-PIE, linker, libc, libdl and initial stack. Neither supplies a reply to
-the linker. Next, verify ownership and isolation of the temporary thread
-control block and resume to `getpid`. APKs and framework services remain open.
+The fifth launch registers the aligned four-byte word at `0x6019d098`
+in the original writable interpreter region. The call returns the same
+thread ID as the earlier `gettid`. The observer holds a second `gettid`.
+The sixth launch returns 1 from that call as well and holds
+`faccessat(AT_FDCWD, "/dev/urandom", R_OK)`.
+
+The seventh launch reads all 13 bytes of the pathname, including its
+terminating zero, from the original read-only interpreter image. The
+observer returns 0 for the exact fixture. The linker requests 40 bytes
+with `getrandom` and `GRND_NONBLOCK`. That launch ends at the request.
+
+The eighth launch also returns 40 from that call. Operation 42 proposes
+the exact stack destination. After the observer confirms the byte count,
+the supervisor draws five words from guest RDRAND, checks the write
+by reading it back and clears its temporary buffers. An unavailable
+source stops this test before any write. The guest opens no device.
+The next request, a private anonymous read/write `mmap` for 1,104 bytes,
+stays pending. See [ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md)
+for the source's trust limits.
+
+In the last four launches the caller retains its thread pointer and
+both links to the separate 12 KiB allocation. The registered word remains 1 until
+the supervisor retires the registration. All three tasks retire and the
+guest restores the original page tree and allocator counts. Shared
+thread exit and futex wakeups remain untested.
+
+The freestanding NDK entry and the four-image host plan remain separate
+tests. Only the stock emulator has reached the dynamic program's entry
+point and printed its 21 bytes. General process management, library
+loading, APKs and framework services remain open.
 
 [ADR 0212](../../docs/adr/0212-start-android-with-the-native-ndk.md) ·
 [ADR 0213](../../docs/adr/0213-observe-the-android-linker-first-call.md) ·
+[ADR 0231](../../docs/adr/0231-install-the-android-linker-thread-pointer.md) ·
+[ADR 0232](../../docs/adr/0232-return-the-android-initial-thread-identity.md) ·
+[ADR 0233](../../docs/adr/0233-map-the-android-linker-thread-storage.md) ·
+[ADR 0234](../../docs/adr/0234-register-the-android-linker-exit-word.md) ·
+[ADR 0236](../../docs/adr/0236-check-the-android-linker-device-path.md) ·
+[ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20Log.md)
+[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Entropy.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 
@@ -2013,7 +2042,7 @@ establishes foreign or Electron compatibility.
 | Internal application profile | Proposed ADR 0048 implements eager x87/SSE2 ownership, current-task copies bounded to 4096 bytes, selected #DE/#UD/#GP/#PF containment, and last-current fault cleanup. All 28 targets passed on 265 unchanged frozen files, including two-size TCG and actual AMD-host KVM proofs. | Trusted removable fixture, not full untrusted-program admission. No TLS, AVX/XSAVE, #MF/#XM recovery, stable ABI, general loader, or Ny startup qualification. |
 | Bounded Ny object | Proposed ADR 0049 compiles one scalar source with the pinned SDK and preserves its emitted object, linking an inspected startup shim for initialized data, generated integer/f64 work, timer returns and failure/peer contrast. All 30 targets passed on 272 unchanged frozen files, including two-size TCG/AMD-host KVM proofs. | One fixed object and four narrow runtime hooks; no hosted runtime, general Ny target, arbitrary executable admission, stable application ABI or Antimatter execution. |
 | Bounded native application | Proposed ADR 0050 qualifies independent Rust editor/service tasks, canonical copied surface/input packets, seven real Antimatter reference states, terminal revocation and one deferred final presentation. All 33 matrix jobs passed on 291 unchanged frozen files, including two-size TCG/KVM and capture proofs. | Printable ASCII through 31 bytes, one undo entry, scripted commands and a 128×8 software surface. No full Electron editor, Ny frontend, physical input or stable application ABI; that checkpoint used host-extracted payloads. |
-| Windows x64 console | [ADR 0243](../../docs/adr/0243-exercise-windows-x64-console-imports.md) checks a PE32+ section in a user-mode Ny vessel. Two imports reach the native console. Wine and the guest agree on the successful 23-byte write. | Two pinned, statically bound fixtures. No general PE loading, independent Windows process, NT syscalls, DLL runtime, GUI or IA-32. |
+| Windows x64 console | [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md) checks a PE32+ section in a user-mode Ny vessel. Two imports reach the native console. Wine and the guest agree on the successful 23-byte write. | Two pinned, statically bound fixtures. No general PE loading, independent Windows process, NT syscalls, DLL runtime, GUI or IA-32. |
 | Windows x64 utility | [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md) receives LTR Data GetKey over COM1 after boot. A separate Ny task resolves five imports. All 95 printable keys match Wine for echo and exit. | One pinned release per boot, fixed placement policy, one input and one output byte. No general PE launcher. |
 | Userspace ELF loading | Proposed ADR 0051 implements a ring-3 parser of one canonical two-segment ELF64 profile, copied 96-byte inert plans, exact trusted-manifest admission, loader reclamation, and native/ELF route comparison. All 35 matrix jobs passed on 302 unchanged frozen files, including two-size TCG/KVM proofs and captures. | Inspected fixture with native `int 0xf4` startup/services. No arbitrary ELF, Linux personality, dynamic linker, TLS, foreign authority or stable loader API. |
 | Window content | Native immutable RGB8 frames, granted content owners, clipping, and complete-frame publication are implemented. | Producer and compositor share one trusted workspace vessel; no independent application or foreign graphics protocol. |
