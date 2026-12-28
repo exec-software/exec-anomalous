@@ -108,11 +108,34 @@ for NIL tool names, `nilstd/`, `nillib/`, documentation, a manifest and a
 freestanding archive. Legacy tool lookup for an **installed** SDK does
 not imply that a historical builder can satisfy this contract.
 
+## Build a separate host SDK
+
+On Linux x86-64 the [NIL Framework launcher](https://github.com/exec-software/exec-nilf/blob/master/docs/djinn.md)
+initializes and checks the [pinned source units](https://github.com/exec-software/exec-nilf/blob/master/nilf.units.json)
+before building. Run these commands from the Anomalous root, skipping
+the clone if you already have a current framework checkout.
+
+```sh
+git clone https://github.com/exec-software/exec-nilf.git ../exec-nilf
+(cd ../exec-nilf && ./djinn sdk)
+export NIL_SDK="$(cd ../exec-nilf/.execute/djinn-void/sdk && pwd -P)"
+export NY_RUNTIME_DIR="$NIL_SDK"
+python3 -I -B tools/source_units.py init oculus vessels/atoma
+./djinn run -- oculus-all-smoke
+./djinn run -- uniscreen-card-smoke
+```
+
+The installed SDK supports hosted checks without replacing the guest
+`runtime/`. The interactive Linux preview also needs a display provider
+and compatible Lambda and Dimension sources. See the
+[Oculus dependencies](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
+
 ## Other SDK consumers
 
 - The [Djinn rebuild script](../.execute/djinn/code/scripts/build.sh)
   reads `NIL_SDK`. It accepts an installed SDK or a built framework tree
-  with `build/bin/nilcompiler` and `nilstd/src/`.
+  with `nilstd/src/` and a compiler in `.execute/djinn-void/cmake/bin/`,
+  `build/cmake/bin/` or `build/bin/`.
 - The [Oculus host tests](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies) use
   `NIL_SDK` or `.runtime/oculus-host/`. They need a compatible installed
   host SDK and separate Lambda sources. The interactive display and

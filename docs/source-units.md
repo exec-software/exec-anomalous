@@ -40,6 +40,13 @@ with `python3 -I -B tools/source_units.py list`.
 - `./djinn check`, the `oculus-*` targets and the Ny vessel use Oculus. The
   [runtime guide](optional-runtime.md) distinguishes the standalone SDK
   from the exact toolchain used for the guest.
+- To boot the [Uniscreen guest](optional-runtime.md#uniscreen-guest), use
+  `./setup.sh --components`. Cargo loads the workspace before building
+  the image with Oculus, Vesper Radeon, Vesper EDID and Atoma. For a
+  standalone raster check, initialize only `vessels/workspace-service`.
+  The five strict VM checks need only `oculus` and `vessels/atoma`.
+- The hosted desk, profile and display tests use `vessels/cleanup`. Initialize it with
+  `python3 -I -B tools/source_units.py init vessels/cleanup`.
 - `./djinn ci` and the Djinn provider tests use Oculus and Eidolon. For the full
   set of host inputs, see [Choose a check](djinn.md#choose-a-check).
 - `./djinn doc` includes the manuals present at build time. Rebuild after
@@ -51,8 +58,7 @@ repository's package identity or its own. `.gitmodules` is rebuilt from those
 records and compared byte for byte, so a unit cannot be pinned without saying
 how it is released.
 
-Run `./djinn run -- pins` to see whether any unit's repository has moved
-past its pin.
+Run `./djinn run -- pins` to compare each pin with its published default branch.
 
 Leave `grimoire/effigy` and `grimoire/matrix` uninitialized in the image
 checkout. These separate dependencies keep their existing pins and access

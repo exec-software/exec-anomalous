@@ -204,7 +204,7 @@ def targets() -> dict[str, str]:
         "darwin-image-inspect": "Test the self-built Mach-O fixture and its inert plan",
         "darwin-veil-policy": "Check the Darwin veil's Ny call policy and vessel imports",
         "branches": "Report local branches holding commits that reach no remote",
-        "pins": "Report pinned units whose repository has moved past the pin (contacts remotes)",
+        "pins": "Compare pins with published default branches (contacts remotes)",
         "android-ndk-guest-smoke": "Exercise the Android NDK client in the guest",
         "native-renderer-comparison-smoke": "Compare native renderer reader and replay receipts",
         "virtualbox": "Build the normal image and launch VirtualBox",

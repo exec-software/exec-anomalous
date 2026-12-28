@@ -34,8 +34,8 @@ UNITS = {
     "grimoire/effigy": unit("e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43", None, False),
     "grimoire/matrix": unit("6fccf42111aaf8a383719dbd8067e9e752416311", None, False),
     "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
-    "oculus": unit("136cb50877216910a5dd9e24ee05733b27f60eb0", "v1-rc.1", True),
-    "vessels/cleanup": unit("8b76691b674fe85e5e00ecb1323532e3209e41b4", "v1-rc.1", False),
+    "oculus": unit("546e0326625d875b5b2d92b4caca0f1b8377ada5", "v1-rc.1", True),
+    "vessels/cleanup": unit("aca96c4455038b35df35363b25922cae7e92fce1", "v1-rc.1", False),
     "vesper/radeon": unit("673c7aae519266b59ef2eb2afbcfb608085773a1", "v1-rc.1", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
@@ -170,21 +170,14 @@ def remote_tip(url: str) -> str:
 
 
 def tips(root: Path) -> int:
-    """Report pinned units whose own repository has moved past the pin.
+    """Compare published default tips with the recorded pins on request.
 
-    Work merged in a unit is not reachable from this repository until the pin
-    advances, so it can be landed and absent at the same time. The Oculus
-    lattice snap sat merged and out of the image for exactly this reason, and
-    nothing asked the question.
-
-    Contacts each unit's repository, so it is never part of ./djinn ci and runs
-    only when asked. Being behind is often deliberate, a pin being a reviewed
-    revision rather than a moving target, so a stale pin is reported and not a
-    failure. A remote that cannot be reached is a failure, because then the
-    report is incomplete and silence about a unit would read as agreement.
+    A difference can be a pending review, an older release or a separate
+    branch. The remote tip alone cannot establish ancestry. Report differences
+    without failing, but fail if any remote could not be checked.
     """
     inventory(root)
-    behind, unreachable = [], []
+    different, unreachable = [], []
     for name, entry in UNITS.items():
         try:
             tip = remote_tip(unit_url(name))
@@ -192,17 +185,17 @@ def tips(root: Path) -> int:
             unreachable.append((name, str(error) or "timed out"))
             continue
         if tip != entry.pin:
-            behind.append((name, entry.pin, tip))
-    for name, pin, tip in behind:
-        print(f"{name} is pinned behind its repository:")
+            different.append((name, entry.pin, tip))
+    for name, pin, tip in different:
+        print(f"{name} pin differs from its default branch")
         print(f"  pinned {pin}")
         print(f"  tip    {tip}")
     for name, reason in unreachable:
         print(f"{name}: could not reach {unit_url(name)}: {reason}", file=sys.stderr)
-    if behind:
+    if different:
         print(
-            f"{len(behind)} of {len(UNITS)} pins are behind. Review the unit's commits, then "
-            "advance its record in tools/source_units.py and its gitlink together."
+            f"{len(different)} of {len(UNITS)} pins differ. Review the commits before changing "
+            "a record in tools/source_units.py and its gitlink together."
         )
     elif not unreachable:
         print(f"Every pin is current: {len(UNITS)} checked.")
@@ -212,14 +205,15 @@ def tips(root: Path) -> int:
 def verify_checkout(root: Path, name: str) -> None:
     """Require a real, clean, pinned worktree with matching release metadata."""
     path = root / name
+    setup = f"python3 -I -B tools/source_units.py init {name}"
     if path.resolve() != path or not (path / ".git").exists() or (path / ".git").is_symlink():
-        raise ValueError(f"missing {name} checkout. Run ./setup.sh --components")
+        raise ValueError(f"missing {name} checkout. Run {setup}")
     try:
         toplevel = git(path, "rev-parse", "--show-toplevel").decode().strip()
     except subprocess.CalledProcessError as error:
         # A populated directory whose `.git` is not a real gitdir reaches here.
         # Report it as the unusable checkout it is, not as a subprocess failure.
-        raise ValueError(f"missing {name} checkout. Run ./setup.sh --components") from error
+        raise ValueError(f"missing {name} checkout. Run {setup}") from error
     if Path(toplevel) != path:
         raise ValueError(f"expected a separate checkout at {name}")
     if git(path, "rev-parse", "HEAD").decode().strip() != PINNED_GITLINKS[name]:
