@@ -570,9 +570,10 @@ first command with `./setup.sh --scanner` to install it locally.
 ./djinn run -- list   # see all named targets
 ~~~
 
-For the full `./djinn check` suite, first provision the [pinned Linux
+Run `./setup.sh --components` to fetch the [source units](source-units.md)
+for the full suite or component work. For `./djinn check`, provision the [pinned Linux
 inputs](../readme.md#pinned-linux-regression-inputs) and the
-[standalone Oculus SDK](../oculus/README.md#dependencies). The suite checks
+[standalone Oculus SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies). The suite checks
 formatting and script syntax, runs host tests and Clippy, inspects and
 builds guest images and runs the standalone Matrix suites. Run the
 [QEMU guest checks](djinn.md#guest-checks) separately. Use `./djinn clean`
@@ -1046,8 +1047,8 @@ cargo run --locked --package xtask -- --help
 | [Djinn](djinn.md) | Build, test and run commands for the system, Oculus and Eidolon |
 | [djinn.anomalous.nildata](../djinn.anomalous.nildata) | Project identity, languages, source areas and build settings |
 | [tools/xtask](../tools/xtask) | Rust image builder and VM test harness |
-| [eidolon](../eidolon) | Experimental lossless framebuffer-trace codec and Ny proving project |
-| [oculus](../oculus) | Planned Matrix desktop system: session shell, window management, composition |
+| [eidolon](https://github.com/exec-software/exec-anomalous-grimoire-eidolon) | Lossless framebuffer-trace codec, Ny implementation and Python reference |
+| [oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus) | Matrix layout, window management, composition and Lambda host adapters |
 | [grimoire/matrix](../grimoire/matrix) | Optional Archon scanning and security assessment submodule |
 | [Optional runtime requirements](optional-runtime.md) | SDK layouts for Oculus and Eidolon |
 | [scripts/refresh-ny-runtime.sh](../scripts/refresh-ny-runtime.sh) | Build, validate and install a shared SDK from an explicit source checkout |
@@ -1137,7 +1138,7 @@ same transaction plan. See
 ## Eidolon and Ny
 
 **Eidolon** is the proposed lossless framebuffer-trace codec under
-[eidolon](../eidolon). It begins as host-side tooling for exact QEMU PPM captures,
+[eidolon](https://github.com/exec-software/exec-anomalous-grimoire-eidolon). It begins as host-side tooling for exact QEMU PPM captures,
 with a dependency-free Python conformance oracle and a strict hostile-input
 test suite. It is not linked into Threshold or the kernel and is not yet a
 stable format.
@@ -1155,8 +1156,9 @@ boot and kernel code remains authoritative until qualified replacements meet
 the migration gates. The language designation does not qualify Ny for a
 privileged boundary or establish an Anomalous application runtime.
 
-Run `./djinn run -- eidolon-test-reference` to exercise the Python codec
-without an SDK. For [Eidolon](../eidolon/README.md) and the standalone
+Initialize the two units with `./setup.sh --components`. Run
+`./djinn run -- eidolon-test-reference` to exercise the Python codec
+without an SDK. For [Eidolon](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/readme.md) and the standalone
 Oculus tests, use `runtime/` or set `NY_RUNTIME_DIR` to the absolute path
 of an installed SDK. The [runtime guide](optional-runtime.md) lists
 the preferred NIL tool names, legacy Ny alternatives and additional
@@ -1177,8 +1179,8 @@ a working guest toolchain.
 
 **Matrix** is a second surface language over the same NIL semantic core.
 Host build tools select it using `.mat` or `.matrix` source filenames.
-[Oculus](../oculus) develops the desktop host in Ny and Matrix. Its
-[roadmap](../oculus/roadmap.md) covers session controls, composition,
+[Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus) develops the desktop host in Ny and Matrix. Its
+[roadmap](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/roadmap.md) covers session controls, composition,
 input routing, and appearance.
 
 **Archon** is the planned scanning and security-assessment subsystem, written

@@ -33,7 +33,10 @@ class quality_tests(unittest.TestCase):
             formatter.assert_called_once_with(repository, ["--check"])
             jobs_run = [call.args[0] for call in jobs.call_args_list]
             self.assertEqual(
-                [a[-1] for a in jobs_run],
+                jobs_run[0][-4:], ["tools/source_units.py", "verify", "oculus", "eidolon"]
+            )
+            self.assertEqual(
+                [a[-1] for a in jobs_run[1:]],
                 ["inspect", "tools/test_audit_secrets.py", "build", "check", "test_djinn*.py"],
             )
             self.assertEqual([call.args[1] for call in targets.call_args_list], ["test", "check"])

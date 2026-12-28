@@ -12,41 +12,21 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
+# The audit runs in isolated Python mode. Only import the adjacent local helper.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from source_units import PINNED_GITLINKS, mountable, verify_checkout
+
 SCANNER_VERSION = "8.30.1"
-
-# Review these alongside any change to the external repositories' gitlinks.
-# The guest can mount these three source packages. Other pins must stay empty.
-GUEST_SOURCES = {"vesper/edid", "vesper/radeon", "vessels/atoma"}
-PINNED_GITLINKS = {
-    "grimoire/effigy": "e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43",
-    "grimoire/matrix": "6fccf42111aaf8a383719dbd8067e9e752416311",
-    "vesper/edid": "0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e",
-    "vesper/radeon": "673c7aae519266b59ef2eb2afbcfb608085773a1",
-    "vessels/atoma": "a4855a3a341368fe4b8c667eeb46d1573841e2d4",
-}
-
 
 def git(root: Path, *arguments: str) -> bytes:
     return subprocess.check_output(["git", "-C", str(root), *arguments])
 
 
-def check_guest_source(source: Path, name: str) -> None:
-    """Never let a plain directory fall back to its parent Git repository."""
-    metadata = source / ".git"
-    if name not in GUEST_SOURCES or metadata.is_symlink() or not metadata.exists():
-        raise ValueError(f"expected an empty or pinned guest source directory: {name!r}")
-    if git(source, "rev-parse", "--show-toplevel").rstrip(b"\n") != os.fsencode(source):
-        raise ValueError(f"unexpected guest source root: {name!r}")
-    if git(source, "rev-parse", "HEAD").strip() != PINNED_GITLINKS[name].encode():
-        raise ValueError(f"unexpected guest source revision: {name!r}")
-    if git(source, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching"):
-        raise ValueError(f"expected a clean guest source checkout: {name!r}")
-
-
-def snapshot(root: Path, destination: Path, *, guest: bool = False) -> list[dict]:
-    """Export local files, reviewed index records and any mounted guest sources."""
+def snapshot(root: Path, destination: Path) -> list[dict]:
+    """Export local files, gitlink records and the sources of checked out units."""
     # Keep raw untracked names separate from index metadata. A filename may
     # itself contain tabs, newlines or text resembling a stage record.
     names = set(git(root, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0"))
@@ -63,8 +43,6 @@ def snapshot(root: Path, destination: Path, *, guest: bool = False) -> list[dict
             if stage != b"0" or PINNED_GITLINKS.get(name) != revision.decode("ascii"):
                 raise ValueError(f"unreviewed Git submodule pin: {name!r}")
             gitlinks[name] = entry
-    if guest and (gitlinks or b".gitmodules" in tracked):
-        raise ValueError("unexpected nested guest submodules")
     if (gitlinks or b".gitmodules" in tracked) and gitlinks.keys() != PINNED_GITLINKS.keys():
         raise ValueError("missing reviewed Git submodule pin")
     if gitlinks and (b".gitmodules" not in tracked or not (root / ".gitmodules").is_file()):
@@ -90,22 +68,24 @@ def snapshot(root: Path, destination: Path, *, guest: bool = False) -> list[dict
         target.parent.mkdir(parents=True, exist_ok=True)
         record = {"file": name}
         if name in gitlinks:
+            state = "uninitialized-gitlink"
             if not source.is_dir():
                 raise ValueError(f"missing submodule directory: {name!r}")
-            state = "uninitialized-gitlink"
             if any(source.iterdir()):
-                # The parent index names only the commit. Export the guest
-                # files too so the scanner sees the code used by this build.
-                check_guest_source(source, name)
+                if not mountable(name):
+                    raise ValueError(f"expected an empty submodule directory: {name!r}")
+                # The parent index covers only the commit. Scan the mounted
+                # source as well, rejecting local drift or nested submodules.
+                verify_checkout(root, name)
                 target.mkdir()
-                for item in snapshot(source, target, guest=True):
+                for item in snapshot(source, target):
                     item["file"] = name + "/" + item["file"]
                     records.append(item)
                 target = target / ".gitlink"
-                if target.exists():
-                    raise ValueError(f"reserved audit path in {name!r}")
                 record["file"] = name + "/.gitlink"
                 state = "initialized-gitlink"
+                if target.exists():
+                    raise ValueError(f"reserved audit path in {name!r}")
             target.write_bytes(gitlinks[name] + b"\n")
             record.update(state=state, commit=PINNED_GITLINKS[name])
         else:
@@ -172,7 +152,7 @@ def main() -> int:
                    "staged_findings": staged_count,
                    "gitlink_pins": sum("commit" in item for item in files),
                    "scope": "local refs, staged changes, tracked/non-ignored working files, "
-                            "reviewed pins and mounted guest source files, no child history; archive depth 3",
+                            "reviewed pins and checked out unit files, no child history; archive depth 3",
                    "limits": "not a license, IP, vulnerability, artifact, or remote-only-ref clearance"}
         (reports / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         print(json.dumps(summary))

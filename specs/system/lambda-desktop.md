@@ -233,7 +233,7 @@ unattended agent cannot authorize its own outgoing connection or export.
 
 ## Evidence and remaining work
 
-The [Oculus host targets](../../oculus/README.md) exercise Lambda's Ny
+The [Oculus host targets](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md) exercise Lambda's Ny
 controller, Matrix geometry and a separate server-backed Antimatter surface
 inside one native HTML control. The interactive Linux preview includes a
 contextual UNIBAR, reversible single and split stages, independent desk

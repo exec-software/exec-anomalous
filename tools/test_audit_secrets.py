@@ -129,13 +129,9 @@ class AuditTests(unittest.TestCase):
             audit.snapshot(self.repository, self.exported)
 
     def add_reviewed_gitlinks(self):
-        pins = {
-            "grimoire/effigy": "e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43",
-            "grimoire/matrix": "6fccf42111aaf8a383719dbd8067e9e752416311",
-            "vesper/edid": "0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e",
-            "vesper/radeon": "673c7aae519266b59ef2eb2afbcfb608085773a1",
-            "vessels/atoma": "a4855a3a341368fe4b8c667eeb46d1573841e2d4",
-        }
+        # Mirror the reviewed inventory rather than restating it, so a repinned
+        # unit does not quietly leave this fixture behind.
+        pins = dict(audit.PINNED_GITLINKS)
         for name, revision in pins.items():
             (self.repository / name).mkdir(parents=True)
             self.git("update-index", "--add", "--cacheinfo", f"160000,{revision},{name}")
@@ -168,54 +164,55 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(json.loads(output)["gitlink_pins"], len(pins))
         self.assertEqual([call.args[1] for call in scans.call_args_list], ["dir", "git", "staged"])
 
-    def mount_guest_source(self, name):
+    def test_mounted_source_is_exported_and_dirty_or_replaced_units_are_rejected(self):
         self.add_reviewed_gitlinks()
+        path = self.repository / "eidolon"
+        self.git("-C", "eidolon", "init", "--quiet", "--template=")
+        (path / "version").write_text("v1-rc.1\n")
+        (path / "djinn.anomalous-grimoire-eidolon.nildata").write_text(
+            '  schema is "djinn.project.v1"\n  name is "anomalous-grimoire-eidolon"\n'
+            '  version is "v1-rc.1"\n    driver is "project-unit"\n'
+        )
+        (path / "codec.py").write_text("# source\n")
+        self.git("-C", "eidolon", "add", ".")
+        self.git("-C", "eidolon", "commit", "--quiet", "-m", "unit")
+        with self.assertRaisesRegex(ValueError, "different revision"):
+            audit.snapshot(self.repository, self.exported)
+        revision = self.git("-C", "eidolon", "rev-parse", "HEAD").decode().strip()
+        self.git("update-index", "--cacheinfo", f"160000,{revision},eidolon")
+        with patch.dict(audit.PINNED_GITLINKS, {"eidolon": revision}):
+            records = {item["file"]: item for item in audit.snapshot(self.repository, self.exported)}
+            self.assertEqual(records["eidolon/.gitlink"]["state"], "initialized-gitlink")
+            self.assertIn("eidolon/codec.py", records)
+            self.assertEqual((self.exported / "eidolon/codec.py").read_text(), "# source\n")
+            (path / "codec.py").write_text("# changed\n")
+            with self.assertRaisesRegex(ValueError, "save changes"):
+                audit.snapshot(self.repository, self.exported)
+
+    def test_mounted_guest_unit_is_exported_and_verified_like_its_own_project(self):
+        self.add_reviewed_gitlinks()
+        name = "vesper/radeon"
         path = self.repository / name
         self.git("-C", name, "init", "--quiet", "--template=")
+        (path / "version").write_text("v1-rc.1\n")
+        # A guest unit declares its own bare project name, not this
+        # repository's anomalous-grimoire identity.
+        (path / "djinn.radeon.nildata").write_text(
+            '  schema is "djinn.project.v1"\n  name is "radeon"\n  version is "v1-rc.1"\n'
+        )
         (path / "driver.ny").write_text("# fixture\n")
-        (path / ".gitignore").write_text("*.local\n")
         self.git("-C", name, "add", ".")
-        self.git("-C", name, "commit", "--quiet", "-m", "fixture")
-        revision = self.git("-C", name, "rev-parse", "HEAD").decode().strip()
-        return path, revision
-
-    def test_mounted_guest_source_and_pin_are_both_scanned(self):
-        name = "vesper/radeon"
-        path, revision = self.mount_guest_source(name)
-        with self.assertRaisesRegex(ValueError, "unexpected guest source revision"):
+        self.git("-C", name, "commit", "--quiet", "-m", "unit")
+        with self.assertRaisesRegex(ValueError, "different revision"):
             audit.snapshot(self.repository, self.exported)
+        revision = self.git("-C", name, "rev-parse", "HEAD").decode().strip()
         self.git("update-index", "--cacheinfo", f"160000,{revision},{name}")
         with patch.dict(audit.PINNED_GITLINKS, {name: revision}):
             records = {item["file"]: item for item in audit.snapshot(self.repository, self.exported)}
-            marker = name + "/.gitlink"
-            self.assertEqual(records[marker]["state"], "initialized-gitlink")
-            self.assertEqual(records[marker]["commit"], revision)
-            self.assertEqual((self.exported / marker).read_text(), f"160000 {revision} 0\t{name}\n")
+            self.assertEqual(records[name + "/.gitlink"]["state"], "initialized-gitlink")
             self.assertIn(name + "/driver.ny", records)
-            self.assertEqual((self.exported / name / "driver.ny").read_bytes(), (path / "driver.ny").read_bytes())
-
-    def test_mounted_guest_source_rejects_dirty_and_ignored_files(self):
-        name = "vessels/atoma"
-        path, revision = self.mount_guest_source(name)
-        self.git("update-index", "--cacheinfo", f"160000,{revision},{name}")
-        with patch.dict(audit.PINNED_GITLINKS, {name: revision}):
-            for child in (".hidden", "ignored.local", "driver.ny"):
-                with self.subTest(child=child):
-                    (path / child).write_text("other content\n")
-                    with self.assertRaisesRegex(ValueError, "clean guest source"):
-                        audit.snapshot(self.repository, self.exported)
-                    (path / child).unlink()
-
-    def test_mounted_guest_source_rejects_nested_modules(self):
-        name = "vesper/edid"
-        path, _ = self.mount_guest_source(name)
-        (path / ".gitmodules").write_text("# nested declaration\n")
-        self.git("-C", name, "add", ".gitmodules")
-        self.git("-C", name, "commit", "--quiet", "-m", "nested")
-        revision = self.git("-C", name, "rev-parse", "HEAD").decode().strip()
-        self.git("update-index", "--cacheinfo", f"160000,{revision},{name}")
-        with patch.dict(audit.PINNED_GITLINKS, {name: revision}):
-            with self.assertRaisesRegex(ValueError, "nested guest"):
+            (path / "driver.ny").write_text("# changed\n")
+            with self.assertRaisesRegex(ValueError, "save changes"):
                 audit.snapshot(self.repository, self.exported)
 
     def test_untracked_name_resembling_an_index_record_is_scanned_verbatim(self):
