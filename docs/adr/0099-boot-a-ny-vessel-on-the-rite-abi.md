@@ -179,6 +179,22 @@ This fixture owns interrupt vector `0xf3` exclusively while it is enabled;
 every other rite feature is excluded from selection, as those features already
 exclude one another.
 
+## SDK selection after the source split (2026-12-28)
+
+The [NIL Framework](https://github.com/exec-software/exec-nilf) now pins
+independent source repositories. A checkout of those sources and the
+installed guest SDK have different identities. Keep the vessel and
+Uniscreen on the same manifest, executable and archive checks in
+[`checked_sdk`](../../tools/xtask/src/ny_vessel_artifact.rs). The older
+Ny object test retains its own generation. A source update can therefore
+require a separate guest qualification even when the package versions
+match. Keeping the exact pins in the checkers avoids a second, potentially
+stale copy in the guide.
+
+Follow the [guest setup](../optional-runtime.md#uniscreen-guest) and run
+`./djinn run -- ny-vessel-inspect` and `./djinn run -- uniscreen-image`
+against the same installation.
+
 ## Validation and limits
 
 Qualified on 2026-11-09 under TCG. The vessel entered user mode with three

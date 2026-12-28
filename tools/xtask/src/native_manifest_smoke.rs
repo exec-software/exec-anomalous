@@ -211,7 +211,8 @@ fn fnv64(bytes: &[u8]) -> u64 {
 }
 
 pub(super) fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>, String> {
-    let file = fs::File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+    let file =
+        crate::proof_input::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() || metadata.len() > maximum as u64 {
         return Err("manifest fixture exceeds its regular-file byte bound".into());

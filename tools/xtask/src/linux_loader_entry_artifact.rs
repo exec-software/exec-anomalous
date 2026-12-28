@@ -291,7 +291,8 @@ pub(super) fn fnv64(bytes: &[u8]) -> u64 {
 }
 
 fn held_bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
-    let file = File::open(path).map_err(|error| format!("open {}: {error}", path.display()))?;
+    let file = crate::proof_input::open(path)
+        .map_err(|error| format!("open {}: {error}", path.display()))?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() || metadata.len() > limit as u64 {
         return Err("loader input is not a regular file within its operation budget".into());

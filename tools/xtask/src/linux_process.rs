@@ -279,7 +279,8 @@ fn parse_bias(value: &OsString) -> Result<u64, String> {
 }
 
 pub(super) fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
-    let file = File::open(path).map_err(|error| format!("open {}: {error}", path.display()))?;
+    let file = crate::proof_input::open(path)
+        .map_err(|error| format!("open {}: {error}", path.display()))?;
     let metadata = file
         .metadata()
         .map_err(|error| format!("stat {}: {error}", path.display()))?;

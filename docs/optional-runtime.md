@@ -46,30 +46,50 @@ manifest and the files it names.
 
 ## Uniscreen guest
 
-Initialize the display and agent packages with
-`git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
+Initialize Oculus, the display drivers and the default agent with
+`git submodule update --init oculus vesper/radeon vesper/edid vessels/atoma`.
 Their portable Ny sources enter the guest. Linux hardware checks use a
 separate host SDK and are optional.
 
 Use the same immutable `runtime/` generation as the freestanding Ny rite
-vessel. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
-pins the manifest SHA-256
-`7292b787e330aae54f4fe172f03ea436cfba09f7dae70546545c2d4eb40370ea`,
-the compiler, interpreter and assembler, and `nillib/native/libnilruntime_freestanding.a`.
-Run `./djinn run -- ny-vessel-inspect` to check this installation. The
+vessel. [Uniscreen](../tools/xtask/src/workspace_dev/uniscreen.rs) calls
+the [vessel checker](../tools/xtask/src/ny_vessel_artifact.rs) directly.
+Its `generation` constant is the required SHA-256 of `runtime/manifest.json`.
+The checker also verifies the compiler, interpreter, assembler and
+`nillib/native/libnilruntime_freestanding.a`. The older Ny object test has
+a separate [generation pin](../tools/xtask/src/ny_object_artifact.rs).
+
+Check the installed generation and build the guest from the Anomalous root.
+
+```sh
+sha256sum runtime/manifest.json
+./djinn run -- ny-vessel-inspect
+./djinn run -- uniscreen-image
+```
+
 Uniscreen targets compile without the standard library and reject a changed
 toolchain or unexpected native imports. The Linux preview uses a
-[separate host SDK](../oculus/README.md#dependencies).
+[separate host SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
+
+Public Anomalous and NIL Framework GitHub releases currently lack an SDK
+archive for the generation required by the artifact checker. If you already
+have it, install it in `runtime/` and run the verifier above. A plain checkout
+can boot the [Rust workspace demo](../readme.md#boot-in-qemu) without this SDK.
 
 ## Refresh the shared runtime
 
 If you already have a compatible SDK, use the directory override above.
 To build and replace the shared `runtime/` instead, choose a trusted source
 checkout explicitly. The refresh executes that checkout's own builder and
-validator. Run from the Anomalous root.
+validator. The [NIL Framework parent](https://github.com/exec-software/exec-nilf)
+selects independently versioned sources in
+[`nilf.units.json`](https://github.com/exec-software/exec-nilf/blob/master/nilf.units.json).
+Initialize the submodules at the commits selected by that checkout before
+running the builder. A shared release label alone cannot identify the exact
+sources. Run the refresh from the Anomalous root.
 
 ```sh
-NY_REPO_DIR=/absolute/path/to/exec-nil-framework ./djinn run -- eidolon-sdk
+NY_REPO_DIR=/absolute/path/to/exec-nilf ./djinn run -- eidolon-sdk
 ```
 
 [The refresh script](../scripts/refresh-ny-runtime.sh) asks the builder

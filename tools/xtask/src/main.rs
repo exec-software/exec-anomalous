@@ -72,6 +72,7 @@ mod owned_workspace;
 mod owned_workspace_cpu;
 mod preference_proof;
 mod program_manifest;
+mod proof_input;
 mod setup_completion_proof;
 mod shared_veil_smoke;
 mod sidebar_preferences_proof;
@@ -2364,7 +2365,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or("verify-ny-vessel-transcript requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             return ny_vessel_smoke::verify_transcript(&transcript);
         }
         Some(
@@ -2393,7 +2394,7 @@ fn run() -> Result<(), String> {
                 .and_then(decimal_byte)
                 .ok_or("EXPECTED_EXIT must be a decimal value from 0 to 255")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             return match command {
                 "verify-ny-streamed-peer-transcript" => {
                     ny_vessel_smoke::verify_streamed_peer_transcript(&transcript, input, exit)
@@ -2468,7 +2469,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or_else(|| "verify-control-transcript requires one log path".to_string())?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(&path)
+            let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
             verify_control_transcript(&transcript)?;
             println!(
@@ -2489,7 +2490,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or_else(|| "verify-rite-transcript requires one log path".to_string())?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(&path)
+            let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
             verify_rite_transcript(&transcript)?;
             println!(
@@ -2516,7 +2517,7 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("verify-elf-relaunch-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             elf_relaunch_smoke::verify_transcript(&transcript)
         }
         Some("native-durable-failure-build") => {
@@ -2569,7 +2570,7 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("verify-native-relaunch-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_relaunch_smoke::verify_transcript(&transcript)
         }
         Some("verify-native-relaunch-frame" | "verify-elf-relaunch-frame") => {
@@ -2577,14 +2578,12 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("relaunch frame verification requires one canonical P6 path")?;
             reject_extra_arguments(arguments)?;
-            if fs::metadata(&path)
-                .map_err(|error| error.to_string())?
-                .len()
-                != (b"P6\n1024 768\n255\n".len() + 1024 * 768 * 3) as u64
-            {
+            let expected = b"P6\n1024 768\n255\n".len() + 1024 * 768 * 3;
+            let bytes =
+                proof_input::read(Path::new(&path), expected).map_err(|error| error.to_string())?;
+            if bytes.len() != expected {
                 return Err("relaunch frame must be a complete 1024x768 RGB P6 capture".into());
             }
-            let bytes = fs::read(path).map_err(|error| error.to_string())?;
             native_relaunch_smoke::verify_frame(&bytes)
         }
         Some("elf-document-inspect") => {
@@ -2605,7 +2604,7 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("verify-elf-document-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             elf_document_smoke::verify_transcript(&transcript)
         }
         Some("native-document-inspect") => {
@@ -2626,7 +2625,7 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("verify-native-document-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_document_smoke::verify_transcript(&transcript)
         }
         Some("native-runtime-inspect") => {
@@ -2647,7 +2646,7 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("verify-native-runtime-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_runtime_smoke::verify_transcript(&transcript)
         }
         Some("native-setup-inspect") => {
@@ -2668,7 +2667,7 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("verify-native-setup-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_setup_smoke::verify_transcript(&transcript)
         }
         Some("conversation-preferences-proof") => {
@@ -2841,7 +2840,7 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("verify-native-setup-state-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_setup_state_smoke::verify_transcript(&transcript)
         }
         Some("native-execution-inspect") => {
@@ -2863,7 +2862,7 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("verify-native-execution-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_execution_smoke::verify_transcript(&transcript).map(|_| ())
         }
         Some("native-manifest-inspect") => {
@@ -2884,7 +2883,7 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("verify-native-manifest-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_manifest_smoke::verify_transcript(&transcript)
         }
         Some("native-program-inspect") => {
@@ -2905,7 +2904,7 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("verify-native-program-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_program_smoke::verify_transcript(&transcript)
         }
         Some("source-mapping-zero-image") => {
@@ -3097,7 +3096,7 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("verify-linux-tls-transcript requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             linux_tls_smoke::verify_transcript(&transcript)
         }
         Some("shared-veil-inspect") => {
@@ -3118,7 +3117,7 @@ fn run() -> Result<(), String> {
                 .next()
                 .ok_or("verify-shared-veil-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             shared_veil_smoke::verify_transcript(&transcript)
         }
         Some("veil-application-inspect") => {
@@ -3140,7 +3139,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or("verify-veil-application-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             veil_application_smoke::verify_transcript(&transcript)
         }
         Some("linux-application-inspect") => {
@@ -3162,7 +3161,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or("verify-linux-application-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             linux_application_smoke::verify_transcript(&transcript)
         }
         Some("elf-application-inspect") => {
@@ -3184,7 +3183,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or("verify-elf-application-transcript requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             elf_application_smoke::verify_transcript(&transcript)
         }
         Some("native-application-inspect") => {
@@ -3206,7 +3205,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or("verify-native-application-transcript requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_application_smoke::verify_transcript(&transcript)
         }
         Some("ny-object-inspect") => {
@@ -3261,7 +3260,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or("verify-ny-object-transcript requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             ny_object_smoke::verify_transcript(&transcript)
         }
         Some("mixed-workspace-build" | "build-mixed-workspace") => {
@@ -3286,7 +3285,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or("verify-mixed-workspace-log requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             mixed_workspace::verify_transcript(&transcript).map(|_| ())
         }
         Some("application-profile-image") => {
@@ -3303,7 +3302,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or("verify-application-profile-transcript requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             application_profile_smoke::verify_transcript(&transcript)
         }
         Some("owned-dispatcher-image") => {
@@ -3360,7 +3359,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or("verify-owned-multi-region-transcript requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             owned_multi_region_smoke::verify_transcript(&transcript)
         }
         Some("owned-dispatcher-smoke") => {
@@ -3373,7 +3372,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or("verify-owned-dispatcher-transcript requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             owned_dispatcher_smoke::verify_transcript(&transcript)
         }
         Some("dispatcher-image") => {
@@ -3390,7 +3389,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or("verify-dispatcher-transcript requires one log path")?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(path).map_err(|e| e.to_string())?;
+            let transcript = proof_input::transcript(path).map_err(|e| e.to_string())?;
             dispatcher_smoke::verify_transcript(&transcript)
         }
         Some("scheduler-smoke") => {
@@ -3408,7 +3407,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or_else(|| "verify-scheduler-transcript requires one log path".to_string())?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(&path)
+            let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
             let root = repository_root()?;
             let fault_address =
@@ -3435,7 +3434,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or_else(|| "verify-supervision-transcript requires one log path".to_string())?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(&path)
+            let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
             let root = repository_root()?;
             let fault_address =
@@ -3654,7 +3653,7 @@ fn run() -> Result<(), String> {
             build_image(&["shell_vessel_test"])?;
             let fault_address =
                 resolve_shell_vessel_fault_address(&root, &root.join("build/kernel.elf"))?;
-            let transcript = fs::read_to_string(&path)
+            let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
             verify_shell_vessel_transcript(&transcript, fault_address)?;
             println!(
@@ -3669,7 +3668,7 @@ fn run() -> Result<(), String> {
                 .map(PathBuf::from)
                 .ok_or_else(|| "verify-input-wait-transcript requires one log path".to_string())?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(&path)
+            let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
             verify_input_wait_transcript(&transcript)?;
             println!(
@@ -3683,7 +3682,7 @@ fn run() -> Result<(), String> {
                 "verify-display-vessel-transcript requires one log path".to_string()
             })?;
             reject_extra_arguments(arguments)?;
-            let transcript = fs::read_to_string(&path)
+            let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
             verify_display_vessel_transcript_redacted(&transcript)?;
             println!(
@@ -9309,8 +9308,7 @@ fn run_qemu_semantic_presentation_smoke(
         &artifacts.serial_part,
         semantic_presentation_transcript_limit,
     )?;
-    let frame = fs::read(&artifacts.frame_part)
-        .map_err(|error| format!("read {}: {error}", artifacts.frame_part.display()))?;
+    let frame = read_supervised_renderer_frame(&artifacts.frame_part)?;
     let evidence = match verify_semantic_presentation_evidence(
         &transcript,
         &frame,
@@ -9588,7 +9586,7 @@ fn wait_for_supervised_renderer_exit(
     }
 }
 
-fn verify_supervised_renderer_frame_file(path: &Path) -> Result<(), String> {
+fn read_supervised_renderer_frame(path: &Path) -> Result<Vec<u8>, String> {
     let expected_pixels = supervised_renderer_oracle::frame_width
         .checked_mul(supervised_renderer_oracle::frame_height)
         .and_then(|pixels| pixels.checked_mul(supervised_renderer_oracle::channel_count))
@@ -9597,15 +9595,12 @@ fn verify_supervised_renderer_frame_file(path: &Path) -> Result<(), String> {
         .len()
         .checked_add(expected_pixels)
         .ok_or_else(|| "supervised-renderer PPM length overflowed".to_string())?;
-    let actual_length = fs::metadata(path)
-        .map_err(|error| format!("inspect {}: {error}", path.display()))?
-        .len();
-    if actual_length != expected_length as u64 {
-        return Err(format!(
-            "supervised-renderer PPM has {actual_length} bytes; expected exactly {expected_length}"
-        ));
-    }
-    let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    proof_input::read(path, expected_length)
+        .map_err(|error| format!("read {}: {error}", path.display()))
+}
+
+fn verify_supervised_renderer_frame_file(path: &Path) -> Result<(), String> {
+    let bytes = read_supervised_renderer_frame(path)?;
     supervised_renderer_oracle::verify_ppm(&bytes)
 }
 
@@ -9640,26 +9635,11 @@ fn remove_optional_file(path: &Path) -> Result<(), String> {
 }
 
 fn read_bounded_optional_utf8_file(path: &Path, limit: usize) -> Result<String, String> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(error) => return Err(format!("open {}: {error}", path.display())),
-    };
-    let read_limit = u64::try_from(limit)
-        .ok()
-        .and_then(|limit| limit.checked_add(1))
-        .ok_or_else(|| "display-vessel diagnostic limit is invalid".to_string())?;
-    let mut bytes = Vec::with_capacity(limit.min(8192) + 1);
-    file.take(read_limit)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("read bounded {}: {error}", path.display()))?;
-    if bytes.len() > limit {
-        return Err(format!(
-            "{} exceeds the display-vessel transcript limit",
-            path.display()
-        ));
+    match proof_input::text(path, limit) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(format!("read {}: {error}", path.display())),
     }
-    String::from_utf8(bytes).map_err(|_| format!("{} is not valid UTF-8", path.display()))
 }
 
 fn verify_display_vessel_frame_file(path: &Path) -> Result<(), String> {
@@ -9671,15 +9651,8 @@ fn verify_display_vessel_frame_file(path: &Path) -> Result<(), String> {
         .len()
         .checked_add(expected_pixel_bytes)
         .ok_or_else(|| "display-vessel PPM file length overflowed".to_string())?;
-    let actual_length = fs::metadata(path)
-        .map_err(|error| format!("inspect {}: {error}", path.display()))?
-        .len();
-    if actual_length != expected_length as u64 {
-        return Err(format!(
-            "display-vessel PPM has {actual_length} bytes; expected exactly {expected_length}"
-        ));
-    }
-    let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let bytes = proof_input::read(path, expected_length)
+        .map_err(|error| format!("read {}: {error}", path.display()))?;
     verify_display_vessel_frame(&bytes)
 }
 
@@ -9853,7 +9826,7 @@ fn run_qemu_interrupt_smoke(image: &Path) -> Result<(), String> {
             .read_to_end(&mut stderr)
             .map_err(|error| format!("read QEMU interrupt smoke stderr: {error}"))?;
     }
-    let transcript = fs::read_to_string(&serial_log)
+    let transcript = proof_input::transcript(&serial_log)
         .map_err(|error| format!("read {}: {error}", serial_log.display()))?;
     print!("{transcript}");
 
@@ -9897,7 +9870,7 @@ fn wait_for_interrupt_serial_event(
     deadline: Instant,
 ) -> Result<String, String> {
     loop {
-        let transcript = match fs::read_to_string(serial_log) {
+        let transcript = match proof_input::transcript(serial_log) {
             Ok(transcript) => transcript,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(format!("read {}: {error}", serial_log.display())),
@@ -10027,7 +10000,7 @@ fn run_qemu_shell_smoke(image: &Path) -> Result<(), String> {
             .read_to_end(&mut stderr)
             .map_err(|error| format!("read QEMU shell smoke stderr: {error}"))?;
     }
-    let transcript = fs::read_to_string(&serial_log)
+    let transcript = proof_input::transcript(&serial_log)
         .map_err(|error| format!("read {}: {error}", serial_log.display()))?;
     print!("{transcript}");
     let result = result.and_then(|()| {
@@ -10094,7 +10067,7 @@ fn wait_for_serial_event(
 ) -> Result<String, String> {
     loop {
         ensure_child_running(child)?;
-        let transcript = match fs::read_to_string(serial_log) {
+        let transcript = match proof_input::transcript(serial_log) {
             Ok(transcript) => transcript,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(format!("read {}: {error}", serial_log.display())),
@@ -17190,7 +17163,7 @@ Usage:\n\
   cargo xtask smoke-linux-loader-cat boot and verify pinned cat at two RAM sizes\n\
   cargo xtask verify-linux-loader-cat-transcript LOG verify cat against its retained artifacts\n\
   cargo xtask build-android-linker build the Android 16 linker observation image\n\
-  cargo xtask smoke-android-linker verify Android linker getrandom and the next mmap request at two RAM sizes\n\
+  cargo xtask smoke-android-linker verify Android linker startup through the 48 KiB stack allocation at two RAM sizes\n\
   cargo xtask verify-android-linker-transcript LOG verify a run against retained Android inputs\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
@@ -18150,6 +18123,74 @@ mod tests {
             r#""event":"kernel.supervised_renderer_test.failed","level":"fatal""#,
         );
         assert!(verify_supervised_renderer_transcript(&failed, 2).is_err());
+    }
+
+    #[test]
+    fn proof_input_keeps_missing_optional_logs_distinct_from_bad_evidence() {
+        let path = temporary_file("proof-input");
+        assert_eq!(read_bounded_optional_utf8_file(&path, 4).unwrap(), "");
+        assert_eq!(
+            proof_input::transcript(&path).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        fs::create_dir(&path).unwrap();
+        assert!(read_bounded_optional_utf8_file(&path, 4).is_err());
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, b"okay").unwrap();
+        assert_eq!(read_bounded_optional_utf8_file(&path, 4).unwrap(), "okay");
+        fs::write(&path, [0xff]).unwrap();
+        assert!(proof_input::transcript(&path).is_err());
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(16 * 1024 * 1024 + 1)
+            .unwrap();
+        assert!(proof_input::transcript(&path).is_err());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn proof_input_frame_limits_apply_before_pixel_comparison() {
+        let path = temporary_file("proof-input-frame");
+        let limit = supervised_renderer_oracle::ppm_header.len()
+            + supervised_renderer_oracle::frame_width
+                * supervised_renderer_oracle::frame_height
+                * supervised_renderer_oracle::channel_count;
+        let file = File::create(&path).unwrap();
+        file.set_len(limit as u64 + 1).unwrap();
+        assert!(read_supervised_renderer_frame(&path).is_err());
+        assert!(verify_display_vessel_frame_file(&path).is_err());
+        file.set_len(limit as u64).unwrap();
+        assert_eq!(read_supervised_renderer_frame(&path).unwrap().len(), limit);
+        assert!(verify_supervised_renderer_frame_file(&path).is_err());
+        file.set_len(0).unwrap();
+        assert!(verify_display_vessel_frame_file(&path).is_err());
+        assert!(verify_supervised_renderer_frame_file(&path).is_err());
+        drop(file);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proof_input_follows_regular_links_and_refuses_special_files() {
+        let path = temporary_file("proof-input-regular");
+        let alias = temporary_file("proof-input-alias");
+        fs::write(&path, b"serial").unwrap();
+        std::os::unix::fs::symlink(&path, &alias).unwrap();
+        assert_eq!(proof_input::transcript(&alias).unwrap(), "serial");
+        fs::remove_file(&path).unwrap();
+        assert!(
+            Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(proof_input::transcript(&path).is_err());
+        assert!(read_bounded_optional_utf8_file(&alias, 8).is_err());
+        fs::remove_file(alias).unwrap();
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

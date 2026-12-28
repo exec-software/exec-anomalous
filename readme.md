@@ -32,7 +32,7 @@ the cards into position and press **T** to switch themes.
 
 ### Storage cleanup
 
-The Linux-hosted build adds [Settings → Storage](oculus/README.md#review-storage-and-set-a-schedule).
+The Linux-hosted build adds [Settings → Storage](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#review-storage-and-set-a-schedule).
 Review retired cache and temporary data, include discarded user data once
 or enable a daily or weekly system schedule. Scheduling starts off. Only
 data that producers have handed to the [cleanup service](https://github.com/exec-software/exec-anomalous-vessels-cleanup)
@@ -96,12 +96,12 @@ optional VirtualBox workflow.
 
 ## Run Uniscreen in QEMU
 
-For the native Ny desktop, install the [pinned guest SDK](docs/optional-runtime.md#uniscreen-guest)
-in `runtime/`. From the same checkout, fetch the display drivers and default
-agent, then launch the desktop.
+The native Ny desktop requires the [pinned guest SDK](docs/optional-runtime.md#uniscreen-guest)
+in `runtime/`. With that SDK installed, fetch Oculus, the display drivers
+and the default agent, then launch the desktop.
 
 ```sh
-git submodule update --init vesper/radeon vesper/edid vessels/atoma
+git submodule update --init oculus vesper/radeon vesper/edid vessels/atoma
 ./djinn run -- uniscreen-run
 ```
 
@@ -114,7 +114,7 @@ canvas** from Settings. **D** opens the drawer. Drag the preview in
 enable particle motion and click the canvas for a ripple. **Q** from the
 desk returns to the shell.
 
-[Oculus](oculus/README.md#boot-the-uniscreen-in-anomalous) composites
+[Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
 the desktop on the CPU. **Settings → Display** shows the PCI adapter
 identified by [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
 and the preferred timing reported by [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)
@@ -169,11 +169,12 @@ it. Searches and changes to the view preserve the file's identity and history.
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
 - The [Android NDK test](tools/android-ndk/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0237-supply-the-android-linker-entropy-request.md)
-  sets up the initial thread, checks the `/dev/urandom` pathname and
-  delivers 40 bytes from guest RDRAND to Bionic. The linker stops at a
-  second `mmap` request for 1,104 bytes. The dynamic program has yet to
-  reach its entry point. Anomalous cannot launch APKs.
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0263-map-the-android-linker-additional-stacks.md)
+  sets up the initial thread, supplies 40 bytes from guest RDRAND and
+  names the page used for Bionic's random state. The linker receives
+  48 KiB for additional stacks and asks to protect the first 16 KiB.
+  The guest holds that request. The dynamic program has yet to reach
+  its entry point. Anomalous cannot launch APKs.
 - The [Windows x64 test](tools/windows-x64/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.

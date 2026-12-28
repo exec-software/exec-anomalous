@@ -2023,13 +2023,16 @@ unsafe fn initialize_owners(
     // SAFETY: initialize has reserved the aligned storage exclusively. Write
     // each owner in place before activation or forming a runtime reference.
     unsafe {
-        ptr::addr_of_mut!((*pointer).circles).write(if anonymous_reply::heap_scenario(scenario) {
-            circle_table::new_loader_heap_runtime()
-        } else if matches!(scenario, 13..=last_scenario) {
-            circle_table::new_loader_anonymous_runtime()
-        } else {
-            circle_table::new_loader_runtime()
-        });
+        ptr::addr_of_mut!((*pointer).circles).write(
+            if anonymous_reply::heap_scenario(scenario) || (android_profile && scenario == 11) {
+                circle_table::new_loader_heap_runtime()
+            } else if (android_profile && scenario >= 8) || matches!(scenario, 13..=last_scenario) {
+                // Nine original regions plus two independently retained mappings.
+                circle_table::new_loader_anonymous_runtime()
+            } else {
+                circle_table::new_loader_runtime()
+            },
+        );
         ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
         ptr::addr_of_mut!((*pointer).scheduler).write(scheduler_table::new(3).unwrap());
         ptr::addr_of_mut!((*pointer).execution).write(owned_execution_group::new());
@@ -2722,6 +2725,13 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         value.register_9,
     ];
     let sequence = state.next_sequence;
+    #[cfg(feature = "android_linker_test")]
+    let arguments = if android_profile && sequence >= 11 {
+        android::projection::arguments(sequence, arguments)
+            .unwrap_or_else(|| fail("android_projection_shape"))
+    } else {
+        arguments
+    };
     let next_sequence = sequence
         .checked_add(1)
         .filter(|_| sequence != 0)
@@ -3401,7 +3411,14 @@ pub(super) fn run() -> ! {
             .write(decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    let stop = if android_profile { 7 } else { last_scenario };
+    #[cfg(feature = "android_linker_test")]
+    let stop = if android_profile {
+        android::last_launch
+    } else {
+        last_scenario
+    };
+    #[cfg(not(feature = "android_linker_test"))]
+    let stop = last_scenario;
     for scenario in first_scenario..=stop {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();

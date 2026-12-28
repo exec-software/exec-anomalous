@@ -1123,8 +1123,14 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             feature = "android_linker_test",
             not(feature = "source_mapping_execute_test")
         ))]
-        let validate_binding = if self.android_caller_mapping(index, launch)?.is_some() {
-            super::user_copy::validate_loader_mapping_copy_binding
+        let validate_binding = if let Some(slot) = self.android_caller_mapping(index, launch)? {
+            if slot.has_stack() {
+                super::user_copy::validate_loader_heap_copy_binding
+            } else if slot.has_state() {
+                super::user_copy::validate_loader_anonymous_copy_binding
+            } else {
+                super::user_copy::validate_loader_mapping_copy_binding
+            }
         } else {
             validate_binding
         };
@@ -1198,6 +1204,22 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             not(feature = "source_mapping_execute_test")
         ))]
         if let Some(slot) = android.filter(|slot| launch.task() == Some(slot.proposal.caller)) {
+            if slot.has_state() {
+                use super::owned_mapping::pdpt_graft::anonymous::copy_origin;
+                let (graft, view) = slot.composition(base)?;
+                // SAFETY: The exact caller and root mode are authenticated.
+                // All participating owners stay borrowed through the checked copy.
+                return unsafe {
+                    graft.preflight_user_copy(
+                        view,
+                        access,
+                        copy_origin::current_caller,
+                        direction,
+                        address,
+                        length,
+                    )
+                };
+            }
             let (graft, mapping) = slot.admitted()?;
             // SAFETY: The current caller binding retains the admitted anonymous
             // owner and the exact active caller root through the byte copy.
@@ -1431,7 +1453,13 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             if !slot.successor(authorization) {
                 return Err(user_copy_error::task_binding);
             }
-            super::user_copy::validate_loader_mapping_suspended_copy_binding
+            if slot.has_stack() {
+                super::user_copy::validate_loader_heap_suspended_copy_binding
+            } else if slot.has_state() {
+                super::user_copy::validate_loader_anonymous_suspended_copy_binding
+            } else {
+                super::user_copy::validate_loader_mapping_suspended_copy_binding
+            }
         } else {
             validate_binding
         };
@@ -1644,6 +1672,22 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             not(feature = "source_mapping_execute_test")
         ))]
         if let Some(slot) = android.filter(|slot| launch.task() == Some(slot.proposal.caller)) {
+            if slot.has_state() {
+                use super::owned_mapping::pdpt_graft::anonymous::copy_origin;
+                let (graft, view) = slot.composition(base)?;
+                // SAFETY: The exact caller and root mode are authenticated.
+                // All participating owners stay borrowed through the checked copy.
+                return unsafe {
+                    graft.preflight_user_copy(
+                        view,
+                        access,
+                        copy_origin::suspended_under(current_root),
+                        direction,
+                        address,
+                        length,
+                    )
+                };
+            }
             let (graft, mapping) = slot.admitted()?;
             // SAFETY: The sealed successor call keeps this caller suspended.
             // Both owners remain borrowed through the independent veil copy.
@@ -1930,13 +1974,21 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 .map_err(|_| "owned_android_caller_blocked")?
                 .is_some()
             {
-                let (graft, mapping) = slot.admitted().map_err(|_| "owned_android_caller_graft")?;
-                // SAFETY: The independent veil is current. Both exact owners
-                // remain retained under the original admission through CR3
-                // selection. The verifier also requires both roots inactive.
-                let observed =
+                let observed = if slot.has_state() {
+                    let (graft, view) = slot
+                        .composition(launch.mapping())
+                        .map_err(|_| "owned_android_state_graft")?;
+                    // SAFETY: The caller and all private roots are inactive
+                    // and pinned under the same dispatch exclusion.
+                    unsafe { graft.verify_selection(view, &mut self.access) }
+                } else {
+                    let (graft, mapping) =
+                        slot.admitted().map_err(|_| "owned_android_caller_graft")?;
+                    // SAFETY: The original caller and its only graft remain
+                    // inactive and retained through CR3 selection.
                     unsafe { graft.verify_selection(launch.mapping(), mapping, &mut self.access) }
-                        .map_err(|_| "owned_android_caller_tree")?;
+                }
+                .map_err(|_| "owned_android_caller_tree")?;
                 if observed != root {
                     return Err("owned_android_caller_root");
                 }

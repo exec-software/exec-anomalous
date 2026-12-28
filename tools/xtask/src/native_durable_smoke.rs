@@ -503,7 +503,7 @@ impl Drop for child_guard {
 
 pub(super) fn bounded_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    File::open(path)
+    crate::proof_input::open(path)
         .map_err(|e| format!("open {}: {e}", path.display()))?
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
