@@ -10,12 +10,18 @@ domain: foundations
 
 ## Native console checkpoint
 
-The [console vessel profile](../../docs/adr/0269-run-reviewed-console-vessels.md)
+The [console vessel profile](../../docs/adr/0272-run-reviewed-console-vessels.md)
 ran the archived HAG Info C entry in QEMU with a no-device provider. Its
 6,622 executable bytes produced four writes totalling 172 bytes and exit 0.
 The same profile ran C++ output, a silent C storage test and a C program
 returning −37 after fifteen writes. A sixteenth write failed the run.
 No application-specific comparison is built into this kernel profile.
+
+The [post-boot loader](../../docs/adr/0273-deliver-reviewed-console-programs-after-boot.md)
+ran C hello, C++ hello, HAG Info, the C storage test and a GNU C++ algorithm
+example in a single QEMU boot. All five returned 0 and restored the original
+free-frame count. Separate runs rejected changes inside and outside RX,
+a broken trailer and a file length of 65,537 before entering a second task.
 
 ## Windows x64 checkpoint — GetKey
 

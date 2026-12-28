@@ -2,7 +2,7 @@
 
 ## Reviewed console vessels
 
-The optional [ADR 0269](../../docs/adr/0269-run-reviewed-console-vessels.md)
+The optional [ADR 0272](../../docs/adr/0272-run-reviewed-console-vessels.md)
 image admits one Dimension program at `0x600000001000` under the Ny vessel
 ABI. Its 1–8192 executable bytes are mapped user RX. State, arena, mailbox
 and stack retain the Ny profile's separate writable, non-executable storage
@@ -24,6 +24,31 @@ one `kernel.console_vessel.write` per committed message, then
 The write records encode bytes as lowercase hex. Task entry and release use
 the Ny vessel records. Success requires verified cleanup and restored memory
 accounting. Ordinary boot and the fixed Ny proof remain separate.
+
+## Post-boot console programs
+
+The optional [ADR 0273](../../docs/adr/0273-deliver-reviewed-console-programs-after-boot.md)
+profile uses the same rights, user layout and per-task console bounds. It
+excludes both peer profiles and the embedded program. All integers below
+are little-endian. A read-only catalog contains one to eight consecutive
+152-byte records. Each contains a 32-byte whole-file SHA-256, a 64-bit
+file length and the fourteen 64-bit words of the inspected Ny vessel header.
+Reject duplicate digests. The executable extent begins at file offset 4096,
+has the length in header word 1 (zero based) and must fit in the file.
+
+After `kernel.console_loader.ready`, accept the four bytes `NYC1` and
+a 32-bit launch count from 1 to 8. For each one-based
+`kernel.console_loader.request`, accept `ELF1`, a 32-bit byte count
+from 4097 to 65536, exactly that many bytes, then `END1`. Each part has
+a finite polling budget. The host may repeat a selection. Only an exact
+whole-file match to a catalog record can provide a header and code.
+
+Emit `kernel.console_loader.accepted` with index, input length and computed
+digest after release of the supervisor source. Require console readiness,
+task entry, writes, terminal exit and complete retirement for each program.
+Restore the original boot accounting and kernel root before the next
+request. One `kernel.console_loader.passed` ends a successful boot.
+A refused transfer ends the session before entry of that program.
 
 ## Retained workspace admission
 

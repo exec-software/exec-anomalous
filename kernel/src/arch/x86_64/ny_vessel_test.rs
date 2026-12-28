@@ -78,6 +78,9 @@ const writable_address: u64 = user_window_address + 0x3000;
 const native_writable_pages: u64 = 3;
 const arena_address: u64 = user_window_address + 0x4000;
 const mailbox_address: u64 = user_window_address + 0x5000;
+#[cfg(feature = "ny_console_loader_test")]
+#[path = "ny_vessel_loader.rs"]
+mod loader;
 #[cfg(feature = "ny_planned_peer_test")]
 #[path = "ny_vessel_planner.rs"]
 mod planner;
@@ -827,9 +830,14 @@ pub(super) fn run(mut screen: screen_console) -> ! {
     let mut serial = serial_port::com1();
     serial.initialize();
     if cfg!(feature = "ny_console_vessel_test") {
+        let event = if cfg!(feature = "ny_console_loader_test") {
+            "kernel.console_loader.passed"
+        } else {
+            "kernel.console_vessel.passed"
+        };
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.console_vessel.passed","level":"info","terminal":true}}"#
+            r#"{{"schema":1,"event":"{event}","level":"info","terminal":true}}"#
         );
         super::qemu_exit_success();
         super::halt_forever()
@@ -868,31 +876,27 @@ fn run_with_allocator(
         return Err("initial_accounting_invalid");
     }
 
-    let header = read_header()?;
     let mut serial = serial_port::com1();
     serial.initialize();
+    if cfg!(feature = "ny_console_vessel_test") && cfg!(feature = "ny_serial_peer_test") {
+        return Err("console_vessel_profile_invalid");
+    }
+    #[cfg(feature = "ny_console_loader_test")]
+    if !cfg!(feature = "ny_serial_peer_test") {
+        return loader::run(allocator, kernel_cr3, screen, &mut serial, initial);
+    }
+    let header = read_header()?;
     if cfg!(feature = "ny_console_vessel_test") {
-        if cfg!(feature = "ny_serial_peer_test") || header.console_return == header.exit_return {
-            return Err("console_vessel_profile_invalid");
-        }
-        let mode = vessel_mode::console;
-        let _ = writeln!(
-            serial,
-            r#"{{"schema":1,"event":"kernel.console_vessel.ready","level":"info","arch":"x86_64","vector":243,"grant":{},"image_bytes":{},"entry":{},"max_writes":{},"max_bytes":{}}}"#,
-            mode.grant(),
-            header.image_length,
-            header.entry,
-            max_call_count - 1,
-            console_capacity
-        );
+        console_ready(&mut serial, &header)?;
         run_once(
             allocator,
             kernel_cr3,
             &header,
-            mode,
+            vessel_mode::console,
             screen,
             &mut serial,
             initial,
+            None,
         )?;
         return Ok(());
     }
@@ -923,9 +927,21 @@ fn run_with_allocator(
             screen,
             &mut serial,
             initial,
+            None,
         )?;
     }
     Ok(())
+}
+
+fn console_ready(serial: &mut serial_port, header: &vessel_header) -> Result<(), &'static str> {
+    if header.console_return == header.exit_return {
+        return Err("console_vessel_profile_invalid");
+    }
+    writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.console_vessel.ready","level":"info","arch":"x86_64","vector":243,"grant":{},"image_bytes":{},"entry":{},"max_writes":{},"max_bytes":{}}}"#,
+        vessel_mode::console.grant(), header.image_length, header.entry, max_call_count - 1, console_capacity
+    ).map_err(|_| "console_vessel_report_failed")
 }
 
 /// One entry of the vessel, in the run the mode names. Returns the console so
@@ -939,6 +955,7 @@ fn run_once(
     screen: screen_console,
     serial: &mut serial_port,
     initial: frame_accounting,
+    prepared: Option<task_space>,
 ) -> Result<screen_console, &'static str> {
     let mut screen = screen;
     // Both contexts point at this one console. Naming the slot separately
@@ -974,7 +991,13 @@ fn run_once(
     let circle = circles
         .create()
         .map_err(|_| "ny_vessel_circle_create_failed")?;
-    let mut space = prepare_task_space(allocator, kernel_cr3, &task_image::native(header))?;
+    // A post-boot delivery has already been copied and checked in a fresh
+    // task space. Its supervisor receive lease is gone before task entry.
+    let mut space = match prepared {
+        Some(space) if mode == vessel_mode::console => space,
+        Some(_) => return Err("ny_vessel_unexpected_delivery"),
+        None => prepare_task_space(allocator, kernel_cr3, &task_image::native(header), None)?,
+    };
     // Ask for this run. The cell is in the vessel's own state page and the
     // header stated where; the vessel only reads it. Writing it here is the
     // same kind of act as installing the region: the host prepares memory the
@@ -1444,6 +1467,20 @@ fn read_header() -> Result<vessel_header, &'static str> {
         // lives in this kernel's read-only data for the whole proof.
         *word = unsafe { ptr::read_volatile((start as *const u64).add(index)) };
     }
+    let payload_start = ptr::addr_of!(x86_64_ny_vessel_payload_start);
+    let payload_end = ptr::addr_of!(x86_64_ny_vessel_payload_end);
+    let carried = (payload_end as usize)
+        .checked_sub(payload_start as usize)
+        .ok_or("ny_vessel_payload_extent_invalid")?;
+    checked_header(words, carried)
+}
+
+/// Both the embedded wrapper and the read-only approval catalog supply
+/// this layout. A received file never supplies its own continuation addresses.
+fn checked_header(
+    words: [u64; header_words],
+    carried: usize,
+) -> Result<vessel_header, &'static str> {
     if words[0] != header_magic {
         return Err("ny_vessel_header_magic_invalid");
     }
@@ -1462,11 +1499,6 @@ fn read_header() -> Result<vessel_header, &'static str> {
         send_return: words[12],
         receive_return: words[13],
     };
-    let payload_start = ptr::addr_of!(x86_64_ny_vessel_payload_start);
-    let payload_end = ptr::addr_of!(x86_64_ny_vessel_payload_end);
-    let carried = (payload_end as usize)
-        .checked_sub(payload_start as usize)
-        .ok_or("ny_vessel_payload_extent_invalid")?;
     let code_end = code_address
         .checked_add(header.image_length)
         .ok_or("ny_vessel_image_extent_invalid")?;
@@ -1539,6 +1571,7 @@ fn prepare_task_space(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
     image: &task_image<'_>,
+    delivery: Option<&[u8]>,
 ) -> Result<task_space, &'static str> {
     let header = image.header;
     // Only the planner needs extra NX pages. Every root retains a full
@@ -1579,7 +1612,14 @@ fn prepare_task_space(
     {
         return Err("ny_vessel_private_frames_not_distinct_and_clear");
     }
-    let payload_start = image.payload_start();
+    let payload_start = match delivery {
+        Some(bytes) if bytes.len() as u64 == header.image_length => bytes.as_ptr(),
+        Some(_) => return Err("ny_vessel_delivery_extent_invalid"),
+        None if cfg!(feature = "ny_console_loader_test") => {
+            return Err("ny_vessel_delivery_missing");
+        }
+        None => image.payload_start(),
+    };
     // SAFETY: The allocator grants the exclusive code lease and the
     // header-checked immutable payload fits wholly in it.
     let payload_length = unsafe {
@@ -2006,7 +2046,7 @@ fn prepare_peer(
     let circle = circles
         .create()
         .map_err(|_| "ny_vessel_peer_circle_create_failed")?;
-    let space = prepare_task_space(allocator, kernel_cr3, image)?;
+    let space = prepare_task_space(allocator, kernel_cr3, image, None)?;
     // SAFETY: The extent's lease is exclusively held and not yet active, and
     // the header's cell was bounded inside its first page.
     unsafe { write_mode_cell(&space, header, mode)? };

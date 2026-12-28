@@ -502,6 +502,8 @@ mod controlled_source_plan;
 mod memory_test;
 #[cfg(any(test, feature = "owned_multi_region_test"))]
 mod multi_region_plan;
+#[cfg(any(test, feature = "ny_console_loader_test"))]
+mod ny_console_load;
 #[cfg(any(test, feature = "ny_planned_peer_test"))]
 mod ny_peer_plan;
 #[cfg(any(test, feature = "ny_vessel_test"))]

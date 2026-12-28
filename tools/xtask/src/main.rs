@@ -3213,6 +3213,19 @@ fn run() -> Result<(), String> {
             let root = repository_root()?;
             ny_object_artifact::package_image(&root, &root.join("build")).map(|_| ())
         }
+        Some("console-loader-image") => {
+            let root = repository_root()?;
+            let catalog = ny_vessel_artifact::console::package_catalog(&root, arguments)?;
+            let image = build_image_for_service(
+                &ny_vessel_artifact::console::loader_features,
+                None,
+                workspace_dev::service::workspace,
+                None,
+                Some(ny_vessel_artifact::console::attachment::loader(catalog)),
+            )?;
+            println!("Console loader image inspected: {}", image.path.display());
+            Ok(())
+        }
         Some(command @ ("console-vessel-inspect" | "console-vessel-image")) => {
             let usage = format!("{command} requires ELF SHA256");
             let source = arguments.next().ok_or(&usage)?;
@@ -3228,7 +3241,7 @@ fn run() -> Result<(), String> {
                     None,
                     workspace_dev::service::workspace,
                     None,
-                    Some(payload),
+                    Some(ny_vessel_artifact::console::attachment::embedded(payload)),
                 )?;
                 println!("Console vessel image inspected: {}", image.path.display());
             }
@@ -4002,9 +4015,12 @@ fn build_image_for_service(
     semantic_presentation_host: Option<&semantic_presentation_host_run>,
     service: workspace_dev::service,
     resident_padding: Option<u32>,
-    console_vessel: Option<ny_vessel_artifact::artifact>,
+    console: Option<ny_vessel_artifact::console::attachment>,
 ) -> Result<built_image, String> {
-    ny_vessel_artifact::console::check_profile(kernel_features, console_vessel.is_some())?;
+    ny_vessel_artifact::console::check_profile(
+        kernel_features,
+        console.as_ref().map(|input| input.profile()),
+    )?;
     if service == workspace_dev::service::uniscreen && kernel_features != [workspace_dev::feature] {
         return Err("Uniscreen requires the workspace development kernel alone".into());
     }
@@ -4235,9 +4251,7 @@ fn build_image_for_service(
     } else {
         None
     };
-    let ny_vessel_payload = if console_vessel.is_some() {
-        console_vessel
-    } else if ny_vessel_smoke::selected(kernel_features) {
+    let ny_vessel_payload = if console.is_none() && ny_vessel_smoke::selected(kernel_features) {
         Some(ny_vessel_artifact::package_image(
             &root,
             &build,
@@ -4368,7 +4382,8 @@ fn build_image_for_service(
                 ny_vessel_payload
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
-            }),
+            })
+            .or_else(|| console.as_ref().map(|input| input.object())),
         kernel_link_options {
             resident_padding,
             discard_unreferenced_sections: service == workspace_dev::service::uniscreen
@@ -4618,6 +4633,8 @@ fn build_image_for_service(
         "native-runtime-test.img"
     } else if native_application_smoke::selected(kernel_features) {
         "native-application-test.img"
+    } else if kernel_features == ny_vessel_artifact::console::loader_features {
+        "console-loader-test.img"
     } else if kernel_features == ny_vessel_artifact::console::features {
         "console-vessel-test.img"
     } else if ny_vessel_smoke::selected(kernel_features) {
@@ -4652,11 +4669,8 @@ fn build_image_for_service(
         "anomalous.img"
     });
     assemble_raw_disk(&stage_1, &manifest_path, &stage_2, &kernel, &image)?;
-    if kernel_features == ny_vessel_artifact::console::features {
-        let payload = ny_vessel_payload
-            .as_ref()
-            .ok_or("missing console payload")?;
-        ny_vessel_artifact::console::verify_disk(&root, &kernel_elf, &image, &manifest, payload)?;
+    if let Some(input) = &console {
+        ny_vessel_artifact::console::verify_disk(&root, &kernel_elf, &image, &manifest, input)?;
     }
     Ok(built_image {
         path: image,
@@ -17096,6 +17110,7 @@ fn print_help() {
     println!(
         "Anomalous development tasks\n\n\
 Usage:\n\
+  cargo xtask console-loader-image ELF SHA256 [ELF SHA256 ...] approve 1-8 post-boot console programs\n\
   cargo xtask console-vessel-inspect ELF SHA256 check and wrap a pinned Dimension vessel\n\
   cargo xtask console-vessel-image ELF SHA256 build the opt-in console vessel image\n\
   cargo xtask program-manifest-pack INPUT_NIL OUTPUT.re package a bounded unsigned program image\n\

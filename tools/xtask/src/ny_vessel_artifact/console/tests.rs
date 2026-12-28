@@ -2,13 +2,24 @@ use super::*;
 
 #[test]
 fn profile_requires_an_explicit_payload_and_excludes_peers() {
-    assert!(check_profile(&features, true).is_ok());
-    assert!(check_profile(&features, false).is_err());
-    assert!(check_profile(&[feature], true).is_err());
-    assert!(check_profile(&[features[0]], true).is_err());
-    assert!(check_profile(&[features[0], feature, "ny_serial_peer_test"], true).is_err());
-    assert!(check_profile(&[features[0], "ny_serial_peer_test"], false).is_ok());
-    assert!(check_profile(&[], false).is_ok());
+    assert!(check_profile(&features, Some(&features)).is_ok());
+    assert!(check_profile(&features, None).is_err());
+    assert!(check_profile(&[feature], Some(&features)).is_err());
+    assert!(check_profile(&[features[0]], Some(&features)).is_err());
+    assert!(
+        check_profile(
+            &[features[0], feature, "ny_serial_peer_test"],
+            Some(&features)
+        )
+        .is_err()
+    );
+    assert!(check_profile(&[features[0], "ny_serial_peer_test"], None).is_ok());
+    assert!(check_profile(&[], None).is_ok());
+    assert!(check_profile(&loader_features, Some(&loader_features)).is_ok());
+    assert!(check_profile(&loader_features, None).is_err());
+    assert!(check_profile(&[loader_feature], None).is_err());
+    assert!(check_profile(&loader_features, Some(&features)).is_err());
+    assert!(check_profile(&features, Some(&loader_features)).is_err());
 }
 
 #[test]
@@ -136,6 +147,125 @@ mod linked {
         assert!(
             matches!(package_image(root, &path, &digest), Err(reason) if reason.contains("SHA-256 mismatch"))
         );
+    }
+
+    fn approved_pair(root: &Path, name: &str, bytes: &[u8]) -> [OsString; 2] {
+        let path = root.join(name);
+        fs::write(&path, bytes).unwrap();
+        let digest = program_manifest::hex(&anomalous_program_manifest::sha256(bytes));
+        [path.into_os_string(), digest.into()]
+    }
+
+    #[test]
+    fn loader_accepts_only_one_to_eight_distinct_approved_bounded_executables() {
+        let directory = link("loader-input");
+        let root = &directory.0;
+        let mut bytes = fs::read(root.join("vessel.elf")).unwrap();
+        let first = approved_pair(root, "first.elf", &bytes);
+        let alias = approved_pair(root, "alias.elf", &bytes);
+        assert!(package_catalog(root, std::iter::empty()).is_err());
+        assert!(package_catalog(root, first.clone().into_iter().take(1)).is_err());
+        let duplicate = first.clone().into_iter().chain(alias);
+        assert!(
+            matches!(package_catalog(root, duplicate), Err(reason) if reason.contains("duplicate"))
+        );
+        let wrong = [first[0].clone(), "0".repeat(64).into()];
+        assert!(
+            matches!(package_catalog(root, wrong.into_iter()), Err(reason) if reason.contains("mismatch"))
+        );
+        let invalid = approved_pair(root, "short.elf", b"ELF");
+        assert!(package_catalog(root, first.clone().into_iter().chain(invalid)).is_err());
+        bytes.resize(65537, 0);
+        let huge = approved_pair(root, "huge.elf", &bytes);
+        assert!(
+            matches!(package_catalog(root, huge.into_iter()), Err(reason) if reason.contains("byte limit"))
+        );
+        assert!(!root.join("build/console-loader").exists());
+
+        bytes.pop();
+        // Distinct complete files can have identical code. Preserve approval order.
+        let mut arguments = Vec::new();
+        let mut hashes = Vec::new();
+        for index in 0..8 {
+            bytes[15] = index;
+            arguments.extend(approved_pair(root, &format!("app {index}.elf"), &bytes));
+            hashes.push(anomalous_program_manifest::sha256(&bytes));
+        }
+        let extra = arguments.clone().into_iter().chain(first);
+        assert!(matches!(package_catalog(root, extra), Err(reason) if reason.contains("1 to 8")));
+        package_catalog(root, arguments.into_iter()).unwrap();
+        let records = fs::read(root.join("build/console-loader/catalog.bin")).unwrap();
+        assert_eq!(records.len(), 8 * 152);
+        for (record, hash) in records.chunks_exact(152).zip(hashes) {
+            assert_eq!(record[..32], hash);
+            assert_eq!(elf_u64(record, 32).unwrap(), 65536);
+        }
+    }
+
+    #[test]
+    fn loader_links_only_the_catalog_and_checks_it_against_the_final_disk() {
+        let directory = link("loader-disk");
+        let root = &directory.0;
+        let bytes = fs::read(root.join("vessel.elf")).unwrap();
+        let pair = approved_pair(root, "reviewed.elf", &bytes);
+        let roster = package_catalog(root, pair.into_iter()).unwrap();
+        let output = root.join("build/console-loader");
+        assert!(!output.join("vessel_rx.bin").exists());
+        assert!(!root.join("build/console-vessel").exists());
+        let payload = inspect(&bytes, PathBuf::new()).unwrap();
+        let mut record = anomalous_program_manifest::sha256(&bytes).to_vec();
+        record.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        record.extend(
+            header_words(&payload)
+                .into_iter()
+                .flat_map(u64::to_le_bytes),
+        );
+        assert_eq!(record.len(), 152);
+        assert_eq!(fs::read(output.join("catalog.bin")).unwrap(), record);
+        let wrapper = fs::read(&roster.object).unwrap();
+        let object = parse_elf64(&wrapper).unwrap();
+        let section = object
+            .section_headers
+            .iter()
+            .find(|s| s.name == ".rodata.console_catalog")
+            .unwrap();
+        assert_eq!(section.flags, 2);
+        assert_eq!(
+            &wrapper[section.offset as usize..(section.offset + section.size) as usize],
+            record
+        );
+        assert!(
+            !wrapper
+                .windows(payload.image.len())
+                .any(|w| w == payload.image)
+        );
+        let labels = listing(root, &roster.object).unwrap();
+        assert_eq!(
+            symbol_u64_from_listing(&labels, "x86_64_console_catalog_start").unwrap(),
+            0
+        );
+        assert_eq!(
+            symbol_u64_from_listing(&labels, "x86_64_console_catalog_end").unwrap(),
+            152
+        );
+
+        let base = kernel_load_address as usize;
+        let end = base + record.len();
+        let symbols = format!(
+            "kernel_rodata_start R {base:x}\nkernel_rodata_end R {end:x}\n\
+             x86_64_console_catalog_start R {base:x}\nx86_64_console_catalog_end R {end:x}\n"
+        );
+        roster.verify(&record, &record, &symbols).unwrap();
+        let legacy = format!("{symbols}x86_64_ny_vessel_payload_start R {end:x}\n");
+        assert!(roster.verify(&record, &record, &legacy).is_err());
+        for index in [0, 31, 32, 39, 40, 151] {
+            record[index] ^= 1;
+            assert!(roster.verify(&record, &record, &symbols).is_err());
+            record[index] ^= 1;
+        }
+        let mut disk = record.clone();
+        disk.extend_from_slice(&payload.image);
+        assert!(roster.verify(&disk, &record, &symbols).is_err());
     }
 
     #[test]

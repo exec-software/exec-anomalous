@@ -28,7 +28,10 @@ impl serial_port {
     }
 
     /// A fixed-size transfer with a caller-selected total polling budget.
-    #[cfg(all(feature = "ny_serial_peer_test", not(test)))]
+    #[cfg(all(
+        any(feature = "ny_serial_peer_test", feature = "ny_console_loader_test"),
+        not(test)
+    ))]
     pub(crate) fn receive_bounded(
         &mut self,
         destination: &mut [u8],
@@ -62,7 +65,10 @@ impl serial_port {
 
     #[cfg(any(
         feature = "native_setup_bridge_test",
-        all(feature = "ny_serial_peer_test", not(test))
+        all(
+            any(feature = "ny_serial_peer_test", feature = "ny_console_loader_test"),
+            not(test)
+        )
     ))]
     fn receive_frame(
         &mut self,

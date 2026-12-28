@@ -194,7 +194,7 @@ the public application development kit. Each interface has a manifest that
 distinguishes tested operations from declarations.
 
 For small freestanding C and C++ programs, the opt-in
-[console profile](docs/adr/0269-run-reviewed-console-vessels.md) builds a
+[console profile](docs/adr/0272-run-reviewed-console-vessels.md) builds a
 Threshold disk from one reviewed Dimension ELF. Run
 `cargo xtask console-vessel-inspect "$ELF" "$SHA256"` to check the file
 or `cargo xtask console-vessel-image "$ELF" "$SHA256"` to also build
@@ -202,6 +202,14 @@ or `cargo xtask console-vessel-image "$ELF" "$SHA256"` to also build
 the complete file. Dimension's `vessel-run` command boots it in QEMU and
 verifies the transcript before returning the program's output and status.
 This development image grants only console write and exit.
+
+To run several reviewed programs in one boot, use the
+[post-boot console loader](docs/adr/0273-deliver-reviewed-console-programs-after-boot.md).
+`cargo xtask console-loader-image "$ELF1" "$HASH1" "$ELF2" "$HASH2"`
+writes `build/console-loader-test.img`. The disk contains the approved
+identities and layout metadata. Dimension's `vessel-launch` command sends
+the selected ELF files after the kernel requests them. The same program
+can run more than once. Each launch has a new user address space.
 
 The [source units](docs/source-units.md) include independently versioned
 vessels, Rust libraries, frame references, tooling, Oculus and Eidolon.

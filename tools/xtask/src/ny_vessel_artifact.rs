@@ -655,6 +655,7 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         "ny_vessel_test",
         "ny_peer_plan",
         "x86_64_ny_vessel_",
+        "x86_64_console_catalog_",
         "x86_64_enter_ny_vessel_",
         "x86_64_ny_plan_",
     ]
@@ -667,6 +668,8 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         &header_magic.to_le_bytes()[..],
         expected_first_message,
         b"kernel.ny_vessel.",
+        b"kernel.console_loader.",
+        b"kernel.console_vessel.",
         b"ny_plan_policy_mismatch",
     ] {
         if count_subslice(bytes, marker) != 0 {
@@ -698,6 +701,7 @@ mod tests {
         for symbol in [
             "x86_64_enter_ny_vessel_task",
             "x86_64_ny_vessel_header_start",
+            "x86_64_console_catalog_start",
             "x86_64_ny_plan_input_end",
             "x86_64_ny_plan_code_start",
             "x86_64_ny_plan_exit",
@@ -710,6 +714,8 @@ mod tests {
             &header_magic.to_le_bytes()[..],
             expected_first_message,
             b"kernel.ny_vessel.image.prepared",
+            b"kernel.console_loader.accepted",
+            b"kernel.console_vessel.exited",
             b"ny_plan_policy_mismatch",
             b"xxSetConsoleMode\0yyGetStdHandle\0zzKERNEL32.dll\0",
         ] {

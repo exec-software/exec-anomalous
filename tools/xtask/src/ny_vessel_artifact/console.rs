@@ -1,20 +1,47 @@
-//! Package one explicitly approved Dimension executable for the console proof.
+//! Prepare embedded and post-boot console images from approved Dimension executables.
 //! The digest binds this invocation to bytes the caller reviewed. It does not
 //! authenticate a compiler or confer any guest rights.
 use super::*;
 
 const feature: &str = "ny_console_vessel_test";
 pub(crate) const features: [&str; 2] = [ny_vessel_smoke::feature, feature];
+const loader_feature: &str = "ny_console_loader_test";
+pub(crate) const loader_features: [&str; 3] = [ny_vessel_smoke::feature, feature, loader_feature];
 const input_budget: usize = 1024 * 1024;
 
-pub(crate) fn check_profile(selected: &[&str], supplied: bool) -> Result<(), String> {
-    if (supplied && selected != features) || (!supplied && selected.contains(&feature)) {
-        return Err("console vessel requires exactly its own features and a checked ELF".into());
-    }
-    Ok(())
+mod loader;
+pub(crate) use loader::{catalog, package_catalog};
+
+pub(crate) enum attachment {
+    embedded(artifact),
+    loader(catalog),
 }
 
-pub(crate) fn package_image(root: &Path, path: &Path, digest: &str) -> Result<artifact, String> {
+impl attachment {
+    pub(crate) fn profile(&self) -> &'static [&'static str] {
+        match self {
+            Self::embedded(_) => &features,
+            Self::loader(_) => &loader_features,
+        }
+    }
+
+    pub(crate) fn object(&self) -> &Path {
+        match self {
+            Self::embedded(application) => &application.object,
+            Self::loader(roster) => &roster.object,
+        }
+    }
+}
+
+pub(crate) fn check_profile(selected: &[&str], supplied: Option<&[&str]>) -> Result<(), String> {
+    match supplied {
+        Some(profile) if selected == profile => Ok(()),
+        None if !selected.contains(&feature) && !selected.contains(&loader_feature) => Ok(()),
+        _ => Err("console image requires its exact profile and checked input".into()),
+    }
+}
+
+fn approved_input(path: &Path, digest: &str, limit: usize) -> Result<(Vec<u8>, [u8; 32]), String> {
     if digest.len() != 64
         || !digest
             .bytes()
@@ -25,11 +52,17 @@ pub(crate) fn package_image(root: &Path, path: &Path, digest: &str) -> Result<ar
         );
     }
     // Do not hand the source path to nm, a second reader, or the linker.
-    let bytes = proof_input::read(path, input_budget)
+    let bytes = proof_input::read(path, limit)
         .map_err(|error| format!("read {}: {error}", path.display()))?;
-    if program_manifest::hex(&anomalous_program_manifest::sha256(&bytes)) != digest {
+    let hash = anomalous_program_manifest::sha256(&bytes);
+    if program_manifest::hex(&hash) != digest {
         return Err("console vessel SHA-256 mismatch".into());
     }
+    Ok((bytes, hash))
+}
+
+pub(crate) fn package_image(root: &Path, path: &Path, digest: &str) -> Result<artifact, String> {
+    let (bytes, _) = approved_input(path, digest, input_budget)?;
     let output = root.join("build/console-vessel");
     let payload = inspect(&bytes, output.join("payload.o"))?;
     fs::create_dir_all(&output).map_err(|e| format!("create console vessel directory: {e}"))?;
@@ -49,7 +82,7 @@ pub(crate) fn verify_disk(
     kernel_elf: &Path,
     path: &Path,
     manifest: &threshold_manifest,
-    payload: &artifact,
+    input: &attachment,
 ) -> Result<(), String> {
     let disk = proof_input::read(path, disk_size as usize)
         .map_err(|error| format!("read {}: {error}", path.display()))?;
@@ -61,9 +94,18 @@ pub(crate) fn verify_disk(
     }
     let kernel = checked_extents(&disk, manifest)?;
     let symbols = listing(root, kernel_elf)?;
-    verify_linked(kernel, &symbols, payload)?;
+    let profile = match input {
+        attachment::embedded(payload) => {
+            verify_linked(kernel, &symbols, payload)?;
+            "vessel"
+        }
+        attachment::loader(roster) => {
+            roster.verify(&disk, kernel, &symbols)?;
+            "loader"
+        }
+    };
     let digest = program_manifest::hex(&anomalous_program_manifest::sha256(&disk));
-    println!("Console vessel disk verified: sha256={digest}");
+    println!("Console {profile} disk verified: sha256={digest}");
     Ok(())
 }
 
@@ -81,7 +123,7 @@ fn checked_extents<'a>(disk: &'a [u8], manifest: &threshold_manifest) -> Result<
     )
 }
 
-fn verify_linked(kernel: &[u8], symbols: &str, payload: &artifact) -> Result<(), String> {
+fn linked_range<'a>(kernel: &'a [u8], symbols: &str, name: &str) -> Result<&'a [u8], String> {
     let offset = |name: &str| {
         symbol_u64_from_listing(symbols, name)?
             .checked_sub(u64::from(kernel_load_address))
@@ -90,19 +132,22 @@ fn verify_linked(kernel: &[u8], symbols: &str, payload: &artifact) -> Result<(),
             .ok_or_else(|| format!("console symbol outside kernel: {name}"))
     };
     let rodata = offset("kernel_rodata_start")?..offset("kernel_rodata_end")?;
-    let bytes = |name: &str| {
-        let start = offset(&format!("x86_64_ny_vessel_{name}_start"))?;
-        let end = offset(&format!("x86_64_ny_vessel_{name}_end"))?;
-        if start < rodata.start || end > rodata.end || start >= end {
-            return Err(format!("invalid linked console {name} extent"));
-        }
-        Ok(&kernel[start..end])
-    };
+    let start = offset(&format!("{name}_start"))?;
+    let end = offset(&format!("{name}_end"))?;
+    if start < rodata.start || end > rodata.end || start >= end {
+        return Err(format!("invalid linked console {name} extent"));
+    }
+    Ok(&kernel[start..end])
+}
+
+fn verify_linked(kernel: &[u8], symbols: &str, payload: &artifact) -> Result<(), String> {
     let header: Vec<u8> = header_words(payload)
         .into_iter()
         .flat_map(u64::to_le_bytes)
         .collect();
-    if bytes("header")? != header || bytes("payload")? != payload.image {
+    if linked_range(kernel, symbols, "x86_64_ny_vessel_header")? != header
+        || linked_range(kernel, symbols, "x86_64_ny_vessel_payload")? != payload.image
+    {
         return Err("linked console vessel differs from the approved ELF".into());
     }
     Ok(())
