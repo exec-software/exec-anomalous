@@ -65,6 +65,7 @@ def _xtask_commands() -> dict[str, str]:
     )
     register(("desktop", "workspace"), "image", "run", "smoke")
     register(("uniscreen",), "image", "run")
+    register(("uniscreen-queue",), "image")
     register(
         (
             "source-mapping-write",
@@ -162,6 +163,9 @@ _uniscreen_radeon = {
     "uniscreen-radeon-smoke": "check",
     "uniscreen-radeon-reference": "reference",
 }
+_uniscreen_queue = {
+    f"uniscreen-queue-{mode}": f"queue-{mode}" for mode in ("run", "smoke", "reference")
+}
 _uniscreen_proofs = {
     f"uniscreen-{part}-smoke": part for part in ("drawer", "tooltip", "palette", "shortcut", "card")
 }
@@ -193,6 +197,9 @@ def targets() -> dict[str, str]:
         "uniscreen-radeon-run": "Run the Ny guest desktop on a hosted Radeon GPU",
         "uniscreen-radeon-smoke": "Compare Radeon output with guest CPU rows on Linux",
         "uniscreen-radeon-reference": "Compare Mesa software shaders with guest CPU rows",
+        "uniscreen-queue-run": "Boot Uniscreen with a shared-memory Radeon renderer",
+        "uniscreen-queue-smoke": "Check QEMU scanout and recovery with Radeon",
+        "uniscreen-queue-reference": "Check QEMU scanout and recovery with software Mesa",
         "uniscreen-render-smoke": "Run the guest rasterizer tests on the host",
         "uniscreen-smoke": "Test the renderer and exercise the Uniscreen guest in QEMU",
         **{
@@ -468,12 +475,14 @@ _kernel_tests = (
     "semantic_surface_presentation_test",
     "desktop_dev",
     "workspace_dev",
+    "workspace_gpu_queue",
     "owned_workspace_test",
     "owned_workspace_cpu_test",
 )
 _kernel_lints = (
     "desktop_dev",
     "workspace_dev",
+    "workspace_gpu_queue",
     "owned_workspace_test",
     "owned_workspace_cpu_test",
     "owned_workspace_cpu_test,owned_dispatcher_test",
@@ -967,6 +976,9 @@ def run(root: Path, name: str, args: list[str]) -> int:
             # first so a failed import check can never reuse a stale image.
             work.xtask("uniscreen-image")
             work.command("vesper/radeon/scripts/uniscreen.sh", _uniscreen_radeon[name])
+        elif name in _uniscreen_queue:
+            work.xtask("uniscreen-queue-image")
+            work.command("vesper/radeon/scripts/uniscreen.sh", _uniscreen_queue[name])
         elif name == "uniscreen-smoke":
             work.xtask("uniscreen-image")
             _uniscreen_render(work)

@@ -648,6 +648,10 @@ Choose the targets relevant to your change. Some need additional inputs.
 ./djinn run -- uniscreen-run # open the Anomalous Uniscreen in QEMU
 ./djinn run -- uniscreen-smoke # drive the guest through QMP and inspect the pixels
 ./djinn run -- uniscreen-render-smoke # exercise the CPU rasterizer and outlines
+./djinn run -- uniscreen-queue-image # build the opt-in Q35 guest
+./djinn run -- uniscreen-queue-run # boot with Vesper on a host Radeon
+./djinn run -- uniscreen-queue-smoke # check scanout, renderer loss and CPU replay
+./djinn run -- uniscreen-queue-reference # run the queue checks on Mesa software
 ./djinn run -- uniscreen-radeon-run # run the same desktop on a Linux Radeon context
 ./djinn run -- uniscreen-radeon-smoke # compare Radeon compute results against CPU rows
 ./djinn run -- uniscreen-radeon-reference # run the compute checks through Mesa software
@@ -681,6 +685,10 @@ its seven-state reference against that checkout's actual CodeMirror and editor
 bridge using existing installed dependencies; it launches no Electron window.
 
 ### Uniscreen desktop
+
+For GPU rendering inside the development VM, use the
+[booted Uniscreen renderer](optional-runtime.md#booted-uniscreen-renderer).
+The following ordinary image keeps the CPU path.
 
 Run `./setup.sh --components` to initialize the workspace, including
 Oculus, Vesper Radeon, Vesper EDID and Atoma.

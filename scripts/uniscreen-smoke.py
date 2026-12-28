@@ -104,8 +104,13 @@ class guest:
 
 
 @contextmanager
-def boot(image, *devices):
-    with tempfile.TemporaryDirectory(prefix="uniscreen-") as tmp:
+def boot(image, *devices, pass_fds=(), display="none"):
+    # A deep build or kit directory can exceed the Unix QMP socket path
+    # limit. Keep the session private even when using the short fallback.
+    parent = tempfile.gettempdir()
+    if len(os.fsencode(parent)) > 78 and Path("/tmp").is_dir():
+        parent = "/tmp"
+    with tempfile.TemporaryDirectory(prefix="uniscreen-", dir=parent) as tmp:
         root = Path(tmp)
         server = root / "qmp"
         accel = os.environ.get("ANOMALOUS_QEMU_ACCEL", "auto")
@@ -116,9 +121,10 @@ def boot(image, *devices):
         process = subprocess.Popen([
             "qemu-system-x86_64", "-machine", f"q35,accel={accel}", "-m", "256M",
             "-drive", f"format=raw,snapshot=on,file={image.resolve()}",
-            "-vga", "std", *devices, "-display", "none", "-nic", "none", "-no-reboot", "-no-shutdown",
+            "-vga", "std", *devices, "-display", display, "-nic", "none", "-no-reboot",
+            *(["-no-shutdown"] if display == "none" else []),
             "-serial", f"file:{root / 'serial.log'}", "-monitor", "none",
-            "-qmp", f"unix:{server},server=on,wait=off"])
+            "-qmp", f"unix:{server},server=on,wait=off"], pass_fds=pass_fds)
         try:
             with socket.socket(socket.AF_UNIX) as client:
                 client.settimeout(10)
@@ -139,7 +145,11 @@ def boot(image, *devices):
                     yield vm
         finally:
             process.terminate()
-            process.wait(timeout=10)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 # Fixed points in the 1x scanout, after layer opacity and the edge vignette.

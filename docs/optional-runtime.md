@@ -119,6 +119,46 @@ for frame in cards-stage cards-reverse cards-free cards-enabled; do
 done
 ```
 
+## Booted Uniscreen renderer
+
+Use the [hosted renderer prerequisites](#hosted-radeon-renderer) plus
+Linux memfd support, Python 3, QEMU x86-64 with Q35 and ivshmem-plain,
+and a GTK display for interactive use. Headless checks need no GTK session.
+Use a trusted host and checkout. The renderer receives drawing commands
+and can see the desktop pixels.
+
+```sh
+./djinn run -- uniscreen-queue-run
+./djinn run -- uniscreen-queue-smoke
+./djinn run -- uniscreen-queue-reference
+```
+
+Each command builds the separate `build/uniscreen-queue-dev.img`.
+Use `uniscreen-queue-image` to build it alone. Booting it without the
+launcher uses CPU vectors. The launcher requires the requested renderer
+at startup. For a machine without a Radeon, use the explicit Mesa
+reference check or launch the ordinary desktop with `uniscreen-run`.
+
+Press **S**, **Down** twice and **Enter**. Look for **Vesper / Radeon via
+QEMU** alongside **QEMU standard VGA** and **Threshold framebuffer**.
+Press **Esc** then **Q** to return to the guest shell. Close the QEMU
+window to release both processes. Restart the VM to obtain a fresh queue.
+
+The headless commands boot the same image first without the device,
+then with the requested renderer. They compare every rendered frame
+with CPU rows on the host and check complete guest scanouts, including
+the renderer label, free-card resizing and the palette. A stopped
+renderer forces the guest to replay the pending scene. The test then
+resumes the renderer, observes its late reply and checks further input,
+Display and shell recovery. Set `ANOMALOUS_QEMU_ACCEL=kvm` or `tcg` to
+choose the CPU backend. Set `ANOMALOUS_UNISCREEN_CAPTURE` to an existing
+directory to keep the QMP captures.
+
+[ADR 0270](adr/0270-queue-booted-uniscreen-scenes.md) describes the
+fixed machine and the private protocol. Linux retains the physical
+adapter and monitor. The guest still stages and presents a 1024 × 768
+RGB8 frame through Threshold.
+
 ## Refresh the shared runtime
 
 If you already have a compatible SDK, use the directory override above.
