@@ -128,6 +128,14 @@ dispatch are still in development.
 Use `./djinn run -- uniscreen-smoke` for the [headless input, frame and
 shell checks](docs/development-guide.md#uniscreen-desktop).
 
+## Run the desktop on a Radeon GPU
+
+On a Linux development host, follow the [Radeon setup](docs/optional-runtime.md#hosted-radeon-renderer)
+and run `./djinn run -- uniscreen-radeon-run`. The same Ny desktop runs
+in one accelerated host window. **Settings → Display** identifies the
+renderer. Linux owns the GPU and monitor. The booted Anomalous guest
+continues to use CPU rendering and the firmware framebuffer.
+
 ## Design goals
 
 A person can ask an agent to act on their behalf and then step away. The

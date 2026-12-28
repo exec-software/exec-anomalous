@@ -16,7 +16,7 @@ import anomalous_quality as quality
 def _required_units(root: Path, name: str) -> tuple[str, ...]:
     if name == "ci":
         return ("oculus", "eidolon")
-    if name in ("uniscreen-image", "uniscreen-run", "uniscreen-smoke"):
+    if name in ("uniscreen-image", "uniscreen-run", "uniscreen-smoke", *system._uniscreen_radeon):
         # Cargo loads the whole workspace before running xtask. Follow its
         # member list so new library and vessel mounts are checked as well.
         manifest = tomllib.loads((root / "Cargo.toml").read_text("utf-8"))

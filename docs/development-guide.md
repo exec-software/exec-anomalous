@@ -648,6 +648,9 @@ Choose the targets relevant to your change. Some need additional inputs.
 ./djinn run -- uniscreen-run # open the Anomalous Uniscreen in QEMU
 ./djinn run -- uniscreen-smoke # drive the guest through QMP and inspect the pixels
 ./djinn run -- uniscreen-render-smoke # exercise the CPU rasterizer and outlines
+./djinn run -- uniscreen-radeon-run # run the same desktop on a Linux Radeon context
+./djinn run -- uniscreen-radeon-smoke # compare Radeon compute results against CPU rows
+./djinn run -- uniscreen-radeon-reference # run the compute checks through Mesa software
 ./djinn run -- uniscreen-card-smoke # check resize limits, fixed origins and snapping after a resize
 ./djinn run -- uniscreen-drawer-smoke # check all 4,004 placements and shortcut overrides in the strict host VM
 ./djinn run -- uniscreen-tooltip-smoke # check UNIBAR focus, hover and panel bounds in the strict host VM

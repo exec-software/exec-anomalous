@@ -191,14 +191,18 @@ class AuditTests(unittest.TestCase):
 
     def test_mounted_guest_unit_is_exported_and_verified_like_its_own_project(self):
         self.add_reviewed_gitlinks()
+        # The driver and the other projects can advance independently.
+        from source_units import unit_version
+
         name = "vesper/radeon"
+        release = unit_version(name)
         path = self.repository / name
         self.git("-C", name, "init", "--quiet", "--template=")
-        (path / "version").write_text("v1-rc.1\n")
+        (path / "version").write_text(release + "\n")
         # A guest unit declares its own bare project name, not this
         # repository's anomalous-grimoire identity.
         (path / "djinn.radeon.nildata").write_text(
-            '  schema is "djinn.project.v1"\n  name is "radeon"\n  version is "v1-rc.1"\n'
+            f'  schema is "djinn.project.v1"\n  name is "radeon"\n  version is "{release}"\n'
         )
         (path / "driver.ny").write_text("# fixture\n")
         self.git("-C", name, "add", ".")
@@ -211,6 +215,9 @@ class AuditTests(unittest.TestCase):
             records = {item["file"]: item for item in audit.snapshot(self.repository, self.exported)}
             self.assertEqual(records[name + "/.gitlink"]["state"], "initialized-gitlink")
             self.assertIn(name + "/driver.ny", records)
+            with patch("source_units.unit_version", return_value=release + "-stale"):
+                with self.assertRaisesRegex(ValueError, "unexpected package identity or version"):
+                    audit.snapshot(self.repository, self.exported)
             (path / "driver.ny").write_text("# changed\n")
             with self.assertRaisesRegex(ValueError, "save changes"):
                 audit.snapshot(self.repository, self.exported)

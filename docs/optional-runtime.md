@@ -75,7 +75,7 @@ clang-18 --version
 ```
 
 Uniscreen targets compile without the standard library and reject a changed
-toolchain or unexpected native imports. The Linux preview uses a
+toolchain or unexpected native imports. The separate Oculus Linux preview uses a
 [separate host SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
 
 Public Anomalous and NIL Framework GitHub releases currently lack an SDK
@@ -83,6 +83,41 @@ archive for the generation required by the artifact checker. If you already
 have it, install it in `runtime/` and run the verifier above. After
 `./setup.sh`, you can boot the [Rust workspace demo](../readme.md#boot-in-qemu)
 without this SDK.
+
+## Hosted Radeon renderer
+
+Start with the [Uniscreen guest](#uniscreen-guest) prerequisites. On
+x86-64 Linux add a C11 compiler, pkg-config, the development headers for
+libepoxy and SDL 2.0.18 or newer, and Mesa with surfaceless EGL. The
+compute shaders require OpenGL 4.5 and `GL_ARB_gpu_shader_int64`.
+The checked image build supplies the Ny object and freestanding runtime
+for all three commands. Run only from a trusted checkout.
+
+```sh
+./djinn run -- uniscreen-radeon-smoke
+./djinn run -- uniscreen-radeon-run
+./djinn run -- uniscreen-radeon-reference
+```
+
+The first command selects a Radeon context and compares each pixel with
+the CPU rows. The second opens one interactive SDL window. Press **S**,
+**Down** twice and **Enter** to check the renderer in Display. Press
+**Esc** then **Q** to quit. The third forces Mesa software for the same
+comparison. Hardware mode must fail under `LIBGL_ALWAYS_SOFTWARE=1`.
+The host controls scanout. See [ADR 0269](adr/0269-render-the-uniscreen-guest-on-a-hosted-radeon.md).
+
+To compare the physical GPU with independent QEMU captures, use fresh
+directories. Keep these local. The GPU check refuses to overwrite a file.
+
+```sh
+gpu=$(mktemp -d)
+guest=$(mktemp -d)
+ANOMALOUS_RADEON_CAPTURE="$gpu" ./djinn run -- uniscreen-radeon-smoke
+ANOMALOUS_UNISCREEN_CAPTURE="$guest" ./djinn run -- uniscreen-smoke
+for frame in cards-stage cards-reverse cards-free cards-enabled; do
+    cmp "$gpu/$frame.ppm" "$guest/$frame.ppm" || exit 1
+done
+```
 
 ## Refresh the shared runtime
 
