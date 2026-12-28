@@ -55,10 +55,26 @@ def check_capture(work, version):
     return samples
 
 
+def dock_sources(work):
+    # The recorded coordinates and expected card IDs describe the fixed strip.
+    # A measured UNIBAR dispatches actions before desktop_input sees the press.
+    require(not (work / "lambda/surface/unibar_actions.ny").exists(),
+            "The gesture experiment needs fixed-strip Lambda (for example fcebdb3)")
+    adapter = "oculus/lambda/dock_legacy.ny"
+    if (work / adapter).is_file():
+        return [adapter]
+    # Earlier Oculus builds used dock_hit directly.
+    require("import oculus.lambda.dock_adapter" not in
+            (work / "oculus/lambda/core.ny").read_text(encoding="utf-8"),
+            "The selected Oculus core needs lambda/dock_legacy.ny")
+    return []
+
+
 def build(work, sdk):
     display = location("DISPLAY_ROOT")
     for path, name in [(location("LAMBDA_SRC"), "lambda"), (location("OCULUS_SRC"), "oculus")]:
         shutil.copytree(path, work / name)
+    dock = dock_sources(work)
     require((sdk / "hive.zip").is_file(), "NIL_SDK needs the Hivemind development package")
     sys.path.insert(0, str(sdk / "hive.zip"))
     from gestures import author
@@ -80,7 +96,7 @@ def build(work, sdk):
     run(work, sdk / "nilcompiler", "-q", "--no-bundle", "-I", sdk / "nilstd", "-I", ".",
         "-o", "exercise.nil", "lambda/lattice/document.ny", "lambda/lattice/operation.ny",
         "lambda/host/permission.ny", "lambda/host/surface.ny", "lambda/surface/layout.ny",
-        "lambda/surface/desktop.ny", "oculus/lambda/core.ny", "gesture.hvb", "replay.ny")
+        "lambda/surface/desktop.ny", *dock, "oculus/lambda/core.ny", "gesture.hvb", "replay.ny")
     run(work, sdk / "nilassembler", "-o", "exercise.o", "exercise.nil")
     run(work, sdk / "nillinker", "-o", "exercise.native", "exercise.o")
 

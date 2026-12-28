@@ -189,6 +189,32 @@ class AuditTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "save changes"):
                 audit.snapshot(self.repository, self.exported)
 
+    def test_mounted_guest_unit_is_exported_and_verified_like_its_own_project(self):
+        self.add_reviewed_gitlinks()
+        name = "vesper/radeon"
+        path = self.repository / name
+        self.git("-C", name, "init", "--quiet", "--template=")
+        (path / "version").write_text("v1-rc.1\n")
+        # A guest unit declares its own bare project name, not this
+        # repository's anomalous-grimoire identity.
+        (path / "djinn.radeon.nildata").write_text(
+            '  schema is "djinn.project.v1"\n  name is "radeon"\n  version is "v1-rc.1"\n'
+        )
+        (path / "driver.ny").write_text("# fixture\n")
+        self.git("-C", name, "add", ".")
+        self.git("-C", name, "commit", "--quiet", "-m", "unit")
+        with self.assertRaisesRegex(ValueError, "different revision"):
+            audit.snapshot(self.repository, self.exported)
+        revision = self.git("-C", name, "rev-parse", "HEAD").decode().strip()
+        self.git("update-index", "--cacheinfo", f"160000,{revision},{name}")
+        with patch.dict(audit.PINNED_GITLINKS, {name: revision}):
+            records = {item["file"]: item for item in audit.snapshot(self.repository, self.exported)}
+            self.assertEqual(records[name + "/.gitlink"]["state"], "initialized-gitlink")
+            self.assertIn(name + "/driver.ny", records)
+            (path / "driver.ny").write_text("# changed\n")
+            with self.assertRaisesRegex(ValueError, "save changes"):
+                audit.snapshot(self.repository, self.exported)
+
     def test_untracked_name_resembling_an_index_record_is_scanned_verbatim(self):
         name = "160000 " + "a" * 40 + " 0\tfile\nname"
         (self.repository / name).write_text("ordinary source\n")

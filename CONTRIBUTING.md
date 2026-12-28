@@ -60,8 +60,9 @@ community section when submitting a contribution.
 Keep workstation paths, private service names, credentials, and unredacted
 runtime captures outside the repository. Use `./djinn scan` before publication.
 Leave Effigy and Matrix uninitialized. The audit checks the working tree,
-staged changes, reachable parent history, reviewed pins and the source files
-of any initialized Oculus and Eidolon mounts. To keep detailed
+staged changes, reachable parent history, all seven reviewed submodule pins
+and the source files of any initialized Oculus and Eidolon mounts or
+[guest packages](docs/djinn.md#scan-source-and-history). To keep detailed
 reports in a private directory, invoke the scanner directly.
 
 ```sh

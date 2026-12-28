@@ -5,6 +5,7 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -52,6 +53,17 @@ class target_tests(unittest.TestCase):
             "virtualbox",
             "desktop-virtualbox",
             "workspace-virtualbox",
+            "uniscreen-smoke",
+            "uniscreen-render-smoke",
+            "uniscreen-drawer-smoke",
+            "uniscreen-tooltip-smoke",
+            "uniscreen-palette-smoke",
+            "uniscreen-shortcut-smoke",
+            "uniscreen-card-smoke",
+            "vesper-probe",
+            "vesper-smoke",
+            "vesper-edid-probe",
+            "vesper-edid-smoke",
         }
         self.assertTrue(special <= catalog.keys())
         source = (repository / "tools/xtask/src/main.rs").read_text()
@@ -72,6 +84,8 @@ class target_tests(unittest.TestCase):
             ("image", "image"),
             ("run", "qemu"),
             ("workspace-run", "workspace-run"),
+            ("uniscreen-image", "uniscreen-image"),
+            ("uniscreen-run", "uniscreen-run"),
             ("native-setup-state-image", "build-native-setup-state"),
             ("native-renderer-replies-smoke", "smoke-native-renderer-replies"),
             ("source-mapping-execute-smoke", "source-mapping-execute-smoke"),
@@ -89,6 +103,8 @@ class target_tests(unittest.TestCase):
             ("clean", ["--all"]),
             ("archon-smoke", ["--help"]),
             ("virtualbox", ["extra"]),
+            ("uniscreen-drawer-smoke", ["extra"]),
+            ("vesper-edid-probe", ["extra"]),
         ):
             self.assertEqual(self.invoke(name, *args), 2)
         self.process.assert_not_called()
@@ -196,6 +212,68 @@ class target_tests(unittest.TestCase):
                 ("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img"),
             ],
         )
+
+    def test_uniscreen_smoke_builds_and_checks_the_rasterizer_before_boot(self):
+        self.assertEqual(self.invoke("uniscreen-smoke"), 0)
+        image, compile, execute, boot = self.commands()
+        self.assertEqual(image, (*xtask, "uniscreen-image"))
+        self.assertEqual(compile[:4], ("rustc", "--edition", "2024", "--test"))
+        self.assertEqual(execute, ("target/uniscreen-raster-tests",))
+        self.assertEqual(compile[-1], execute[0])
+        self.assertEqual(
+            boot, ("python3", "-B", "scripts/uniscreen-smoke.py", "build/uniscreen-dev.img")
+        )
+        self.process.reset_mock()
+        self.assertEqual(self.invoke("uniscreen-render-smoke"), 0)
+        self.assertEqual(self.commands(), [compile, execute])
+
+    def test_guest_proofs_use_strict_vm_and_clean_private_artifacts(self):
+        sdk = "/sdk with spaces"
+        for part in ("drawer", "tooltip", "palette", "shortcut", "card"):
+            self.process.reset_mock()
+            with patch.dict(os.environ, NIL_SDK=sdk):
+                self.assertEqual(self.invoke(f"uniscreen-{part}-smoke"), 0)
+            compile, vm = self.commands()
+            self.assertEqual(compile[0], sdk + "/nilcompiler")
+            self.assertIn("--no-stdlib", compile)
+            self.assertIn(f"oculus/src/oculus/guest/{part}_smoke.ny", compile)
+            self.assertIn("vessels/atoma/code/vessels/atoma.ny", compile)
+            self.assertEqual(
+                "oculus/src/oculus/guest/palette_smoke_text.ny" in compile,
+                part in ("palette", "shortcut"),
+            )
+            artifact = compile[compile.index("--output") + 1]
+            self.assertEqual(
+                vm,
+                (
+                    sdk + "/nilinterpreter",
+                    "--no-ai",
+                    "--strict-bounds",
+                    "--memory-mode=safe",
+                    artifact,
+                ),
+            )
+            self.assertFalse(Path(artifact).parent.exists())
+
+    def test_vesper_targets_require_the_selected_driver_and_pass_the_sdk(self):
+        for name, script in (
+            ("vesper", "vesper/radeon/scripts/amd-display.sh"),
+            ("vesper-edid", "vesper/edid/scripts/edid.sh"),
+        ):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name + "-smoke"), 1)
+            self.process.assert_not_called()
+            entry = self.root / script
+            entry.parent.mkdir(parents=True)
+            entry.touch(mode=0o755)
+            with patch.dict(os.environ, NIL_SDK=""):
+                self.assertEqual(self.invoke(name + "-smoke"), 0)
+            env = self.process.call_args.kwargs["env"]
+            self.assertEqual(env["NIL_SDK"], str(self.root / ".runtime/oculus-host"))
+            with patch.dict(os.environ, NIL_SDK="/custom sdk"):
+                self.assertEqual(self.invoke(name + "-probe"), 0)
+            self.assertEqual(self.commands(), [(script, "smoke"), (script, "probe")])
+            self.assertEqual(self.process.call_args.kwargs["env"]["NIL_SDK"], "/custom sdk")
 
     def test_renderer_comparison_uses_private_receipts_and_cleans_up_on_failure(self):
         for failure in (False, True):

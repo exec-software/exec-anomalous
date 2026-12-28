@@ -642,6 +642,19 @@ Choose the targets relevant to your change. Some need additional inputs.
 ./djinn run -- shell-smoke # inject keyboard commands and verify command-text redaction
 ./djinn run -- workspace-image # build the separate native window workspace image
 ./djinn run -- workspace-run # launch the persistent workspace development vessel
+./djinn run -- uniscreen-image # compile and inspect the Ny desktop in a separate guest image
+./djinn run -- uniscreen-run # open the Anomalous Uniscreen in QEMU
+./djinn run -- uniscreen-smoke # drive the guest through QMP and inspect the pixels
+./djinn run -- uniscreen-render-smoke # exercise the CPU rasterizer and outlines
+./djinn run -- uniscreen-card-smoke # check resize limits, fixed origins and snapping after a resize
+./djinn run -- uniscreen-drawer-smoke # check all 4,004 placements and shortcut overrides in the strict host VM
+./djinn run -- uniscreen-tooltip-smoke # check UNIBAR focus, hover and panel bounds in the strict host VM
+./djinn run -- uniscreen-palette-smoke # check search ranks, scopes and remapped bindings in the strict host VM
+./djinn run -- uniscreen-shortcut-smoke # check make codes, modifiers, explicit clears and conflict-safe reset
+./djinn run -- vesper-smoke # test the Ny classifier with the host SDK, no GPU required
+./djinn run -- vesper-probe # optional read-only Linux check on the AMD reference machine
+./djinn run -- vesper-edid-smoke # exercise the Ny decoder and synthetic connector files
+./djinn run -- vesper-edid-probe # read the connected eDP panel preference on Linux
 ./djinn run -- workspace-smoke # verify interactions, composition, and contained fallback
 ./djinn run -- workspace-virtualbox # launch the workspace image in VirtualBox
 ./djinn run -- desktop-run # build and launch the earlier bootstrap desktop image
@@ -661,6 +674,86 @@ The native application proof uses Rust and the experimental native contract.
 `node scripts/native-application-reference.cjs /path/to/exec-antimatter` checks
 its seven-state reference against that checkout's actual CodeMirror and editor
 bridge using existing installed dependencies; it launches no Electron window.
+
+### Uniscreen desktop
+
+Initialize the desktop packages with
+`git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
+`./djinn run -- uniscreen-run` builds `build/uniscreen-dev.img` using the pinned
+[freestanding SDK](optional-runtime.md#uniscreen-guest). It boots Threshold
+and the workspace development kernel with the Oculus Ny entry. No display
+server or Lambda checkout is required in the image. Use **/** to explore
+the UNIBAR, **Ctrl+K** to search,
+**Tab** to switch desks, **D** for the drawer, **M** to toggle particle motion, **C** for the
+canvas, **S** for Settings and **Q** from a desk to return
+to the bootstrap shell. Type `desktop` there to start a fresh session.
+Search for **Atoma** in the palette to open the native connection status.
+From Settings use **/** to search for preferences. In the palette, **/**
+cycles through All, Settings and Keys while keeping the query.
+See [guest controls](../oculus/README.md#boot-the-uniscreen-in-anomalous).
+
+`./djinn run -- uniscreen-smoke` uses a disposable disk snapshot, an isolated QMP
+socket and no network device. It checks kernel acknowledgements, QEMU RGB
+pixels, orderly withdrawal and an identical first frame on relaunch. It
+also compares the kernel PCI observation with the rendered adapter label
+on boots with one and two VGA devices. It checks two advertised timings,
+disabled EDID and ambiguous display discovery against the same fixed output.
+The motion test checks drift, a click ripple, input accounting and idle
+suppression while the pointer is held, while Canvas is open and on Plain.
+The resize test compares Geometry's pixels after undo and redo, exercises
+both grips on both desks, and checks the minimum, the far edge, stage
+isolation, Home, Escape and release after a desk switch. Use
+`./djinn run -- oculus-desks-smoke` and `./djinn run -- oculus-profile-smoke` for hosted
+gesture handling and saved sizes.
+The drawer test changes placement by keyboard and pointer, checks the old
+edge and the folded UNIBAR trigger, and remaps the drawer across shortcut
+banks. The tooltip tests follow the keyboard through the enabled controls
+and the pointer across neighbouring icons into a related action. They
+check cancellation, release outside the panel and idle input accounting.
+The palette tests cover multiword lookup, paging by pointer and keyboard,
+focus restoration and remapping an action without invoking it. Shortcut
+tests exercise keyboard and pointer capture, rejected resets, palette
+recovery and a full-screen round trip after changing all thirteen bindings.
+The optional `./djinn run -- uniscreen-drawer-smoke`, `./djinn run -- uniscreen-tooltip-smoke`,
+`./djinn run -- uniscreen-palette-smoke` and `./djinn run -- uniscreen-shortcut-smoke`
+use the same host SDK as the Vesper tests
+below. They need no display or guest image. Set
+`ANOMALOUS_UNISCREEN_CAPTURE` to an existing directory to keep PPM captures.
+Use `ANOMALOUS_QEMU_ACCEL=tcg` for the software path or `kvm` to require KVM.
+The smoke exercises desk history, drag cancellation, snap, shortcut conflicts,
+remapping, read-only Wiring, Atoma's offline status and both themes. To compare captures, use
+Pillow on the development host and an Antimatter reference for the same
+theme and view at 1024 × 768 with device scale 1. The optional reference
+command executes the trusted Antimatter checkout's React components. It
+uses Node, that checkout's installed esbuild and built chrome stylesheet,
+and a local Chrome executable (override with `CHROME`).
+
+```sh
+mkdir -p build/guest-frames
+ANOMALOUS_UNISCREEN_CAPTURE="$PWD/build/guest-frames" ./djinn run -- uniscreen-smoke
+reference=build/antimatter-frames
+node scripts/uniscreen-reference.cjs ../exec-antimatter "$reference"
+python3 scripts/uniscreen-compare.py surface "$reference/dark-surface.png" build/guest-frames/dark-surface.ppm
+python3 scripts/uniscreen-compare.py palette "$reference/dark-palette.png" build/guest-frames/dark-palette.ppm
+python3 scripts/uniscreen-compare.py settings "$reference/dark-settings.png" build/guest-frames/dark-settings.ppm
+```
+
+The reference directory contains six PNGs and a browser and source record.
+The [measurement notes](../notebook/Development/2026-12-27%20Lambda%20Rendering.md)
+describe the fixture and explain how to interpret the regional scores.
+The guest build and smoke tests have no Pillow dependency.
+
+The optional Vesper host targets use `NIL_SDK`, defaulting to
+`.runtime/oculus-host`. The directory must contain `nilcompiler`,
+`nilinterpreter` and `nilstd/`. The [host probe](https://github.com/exec-software/exec-anomalous-vesper-radeon)
+requires Linux sysfs and the reference GPU bound to amdgpu. It reports
+the first listed panel mode as an estimate. The separate
+[EDID probe](https://github.com/exec-software/exec-anomalous-vesper-edid) double-reads the connected eDP
+panel's base block and validates the first detailed timing. It needs
+Python 3 and a single connected internal panel. Both probes are read-only.
+The guest reads firmware data independently and retains the inherited mode.
+
+### Workspace development image
 
 `./djinn run -- workspace-run` exercises the bounded windowing demo. It builds the
 separate `build/workspace-dev.img` and launches **Anomalous Workspace

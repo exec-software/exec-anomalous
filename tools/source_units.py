@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2008 - 2026 Execute Software. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""List reviewed submodule pins or initialize and verify the two optional source units."""
+"""List reviewed submodule pins or initialize and verify the optional source units."""
 
 import argparse
 from pathlib import Path
@@ -15,10 +15,33 @@ PINNED_GITLINKS = {
     "grimoire/effigy": "e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43",
     "grimoire/matrix": "6fccf42111aaf8a383719dbd8067e9e752416311",
     "eidolon": "7d87b41978b850c72488db1fdcb424e3762e4f7b",
-    "oculus": "18cadca28938791838123244649369e5e305dd7a",
+    "oculus": "4768a9c09298580593332edfb90fa38c205d9746",
     "vessels/cleanup": "8b76691b674fe85e5e00ecb1323532e3209e41b4",
+    "vesper/radeon": "673c7aae519266b59ef2eb2afbcfb608085773a1",
+    "vesper/edid": "0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e",
+    "vessels/atoma": "a4855a3a341368fe4b8c667eeb46d1573841e2d4",
 }
 VERSIONS = {"eidolon": "v1-rc.1", "oculus": "v1-rc.1"}
+# Driver and guest units the build may mount. They are independent Execute
+# Starter Kit projects, so they declare their own bare project names rather
+# than the anomalous-grimoire identity this repository gives its own units.
+GUEST_VERSIONS = {"vesper/radeon": "v1-rc.1", "vesper/edid": "v1-rc.1", "vessels/atoma": "v1-rc.1"}
+
+
+def mountable(name: str) -> bool:
+    """A unit the build may check out: this repository's own or a guest."""
+    return name in VERSIONS or name in GUEST_VERSIONS
+
+
+def unit_version(name: str) -> str:
+    return VERSIONS[name] if name in VERSIONS else GUEST_VERSIONS[name]
+
+
+def package(name: str) -> str:
+    """Name a unit broad to specific: exec-anomalous-<area>-<project>."""
+    area, _, project = name.rpartition("/")
+    # Eidolon and Oculus are grimoire units mounted at the repository root.
+    return f"anomalous-{area or 'grimoire'}-{project}"
 
 
 def package(name: str) -> str:
@@ -62,18 +85,25 @@ def verify_checkout(root: Path, name: str) -> None:
         line.startswith(b"160000 ") for line in git(path, "ls-files", "--stage", "-z").split(b"\0")
     ):
         raise ValueError(f"unexpected nested submodule in {name}")
-    project = package(name)
+    # This repository's own units carry the full package identity. A guest
+    # unit is an independent project, so only its declared name is checked.
+    if name in VERSIONS:
+        project = package(name)
+        manifest = path / f"djinn.{project}.nildata"
+    else:
+        project = Path(name).name
+        manifest = path / f"djinn.{project}.nildata"
     version = path / "version"
-    manifest = path / f"djinn.{project}.nildata"
     if any(p.is_symlink() or not p.is_file() for p in (version, manifest)):
         raise ValueError(f"missing project metadata in {name}")
     fields = {
         '  schema is "djinn.project.v1"',
         f'  name is "{project}"',
-        f'  version is "{VERSIONS[name]}"',
-        '    driver is "project-unit"',
+        f'  version is "{unit_version(name)}"',
     }
-    if version.read_text().strip() != VERSIONS[name] or not fields.issubset(
+    if name in VERSIONS:
+        fields.add('    driver is "project-unit"')
+    if version.read_text().strip() != unit_version(name) or not fields.issubset(
         manifest.read_text().splitlines()
     ):
         raise ValueError(f"unexpected package identity or version in {name}")
@@ -103,10 +133,12 @@ def prepare(root: Path, names: list[str], initialize: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("list", "init", "verify"))
-    parser.add_argument("units", nargs="*", metavar="UNIT", help="eidolon or oculus (default both)")
+    parser.add_argument(
+        "units", nargs="*", metavar="UNIT", help="a mountable unit path (default all of them)"
+    )
     args = parser.parse_args()
-    if set(args.units) - VERSIONS.keys() or (args.action == "list" and args.units):
-        parser.error("specify eidolon or oculus only with init or verify")
+    if not all(map(mountable, args.units)) or (args.action == "list" and args.units):
+        parser.error("name mountable units only with init or verify")
     root = Path(__file__).resolve().parents[1]
     if args.action == "list":
         inventory(root)
@@ -115,7 +147,7 @@ def main() -> int:
         names = args.units or list(VERSIONS)
         prepare(root, names, args.action == "init")
     for name in names:
-        print(name, VERSIONS.get(name, "external"), PINNED_GITLINKS[name])
+        print(name, unit_version(name) if mountable(name) else "external", PINNED_GITLINKS[name])
     return 0
 
 

@@ -167,8 +167,39 @@ Use the working Linux Antimatter Next bundle as the application reference and
 use the native build as the reference when Linux ELF work resumes.
 
 The [Uniscreen](../../specs/system/lambda-desktop.md) design calls for tabbed desks, an
-application-sensitive UNIBAR and packages of modules. The two-workspace
-demo below documents the earlier guest implementation. The current
+application-sensitive UNIBAR and packages of modules. The
+[first Ny guest](../Development/2026-12-27%20Uniscreen%20Guest.md) now runs
+with `./djinn run -- uniscreen-run`. Its two interactive desks, command palette and
+session settings run under Threshold in QEMU. The [vector and display
+update](../Development/2026-12-27%20Vesper%20and%20Oculus.md) adds
+CPU-composited layers, outline type and Vesper's read-only adapter probe.
+The [Lambda rendering pass](../Development/2026-12-27%20Lambda%20Rendering.md)
+adds the compact UNIBAR, proportional type, canvas gradients, Settings blur,
+read-only Wiring and one reversible edit per desk. The
+[live canvas and EDID update](../Development/2026-12-27%20Live%20Canvas%20and%20EDID.md)
+adds opt-in particle motion with **M**, click ripples and a separate
+monitor preference under **Settings → Display**. The
+[guest drawer](../Development/2026-12-27%20Guest%20Drawer.md)
+opens with **D**. Drag its miniature in **Settings → Drawer settings**
+to move between any edge and the UNIBAR. Hover or press **/** to
+[explore the UNIBAR](../../docs/adr/0249-explore-the-painted-unibar.md).
+Activity shows the event count. Settings shows the current theme and
+background. Use **Tab → Enter** there to open Canvas directly.
+The [guest command palette](../../docs/adr/0251-scope-guest-command-search.md)
+now has All, Settings and Keys scopes. Try **S → /** and search for
+`screen resolution`. From Keyboard shortcuts use **/** and look up
+`key d` to edit the drawer shortcut without opening the drawer.
+The [guest editor](../../docs/adr/0253-record-guest-shortcut-chords.md)
+records modifiers too. Try **Ctrl+Shift+1**, then search for `key 1`.
+**Delete** during capture clears a shortcut. Search for `unbound` to
+find it again. **Ctrl+Backspace** restores the selected default if free.
+Changes stay in the running desktop session.
+On the [free desktop](../../docs/adr/0254-resize-free-cards.md), drag a
+card's lower-right grip or press **Shift+Arrow** to resize it. Use
+**Home** to edit the desk beneath a held stage. The hosted profile saves
+committed sizes. The guest keeps them until the desktop service exits.
+Threshold's framebuffer remains active. The two-workspace demo below
+documents the earlier guest implementation, still available separately. The current
 [native file model](../../docs/adr/0184-one-root-and-tagged-files.md)
 uses one flat root and tag-based views. Host and compatibility examples
 retain their original paths and suffixes.

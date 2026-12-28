@@ -244,6 +244,18 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0236 — Check the Android linker's device path](0236-check-the-android-linker-device-path.md) — Read the complete device name from the suspended caller and hold the first nonblocking entropy request.
 - [0237 — Supply the Android linker's entropy request](0237-supply-the-android-linker-entropy-request.md) — Deliver 40 bytes to the suspended stack and hold the second mapping request.
 - [0239 — Track object liveness for Storage Cleanup](0239-track-object-liveness-for-cleanup.md) — Accepted bounded kernel pins, exact reservations and opt-in hosted cleanup.
+- [0243 — Separate display discovery from composition](0243-separate-display-discovery-from-composition.md) — Accepted for Uniscreen. Vesper Radeon identifies the adapter, Oculus composites the frame and the boot framebuffer remains active.
+- [0244 — Name packages and symbols by hierarchy](0244-name-packages-and-symbols-by-hierarchy.md) — Accepted. Family prefixes group independently versioned projects and their code.
+- [0245 — Render Lambda in bounded rows](0245-render-lambda-in-bounded-rows.md) — Accepted for Uniscreen. Ny composes the desktop and the existing row adapter renders proportional outlines, gradients and filtered backdrops.
+- [0246 — Observe the preferred display timing](0246-observe-the-preferred-display-timing.md) — Accepted for Uniscreen. Vesper EDID decodes a limited firmware observation independently of scanout.
+- [0247 — Advance the canvas on idle wakes](0247-advance-the-canvas-on-idle-wakes.md) — Accepted for Uniscreen. Motion is optional and yields to input.
+- [0248 — Project one drawer into the guest](0248-project-one-drawer-into-the-guest.md) — Accepted. Edge and UNIBAR placements share one menu, command and shortcut.
+- [0249 — Explore the painted UNIBAR](0249-explore-the-painted-unibar.md) — Accepted. Pointer and keyboard exploration share enabled controls, live bindings and related actions.
+- [0250 — Select Atoma as the default agent](0250-select-atoma-as-the-default-agent.md) — Accepted direction. Uniscreen discovers the default through its package. Authenticated transport and native agent actions remain open.
+- [0251 — Scope guest command search](0251-scope-guest-command-search.md) — Accepted. One ranked palette searches available actions, preferences and editable bindings.
+- [0252 — Pack the guest outline table](0252-pack-the-guest-outline-table.md) — Accepted. Lossless edge packing preserves text coverage within the existing boot limit.
+- [0253 — Record guest shortcut chords](0253-record-guest-shortcut-chords.md) — Accepted. One session map supplies capture, key lookup, dispatch and reset previews.
+- [0254 — Resize free cards](0254-resize-free-cards.md) — Accepted. The guest and hosted desktops use a lower-right grip and Shift+Arrow to resize a card on its own desk.
 
 ### Decision numbers in earlier branches
 
@@ -251,3 +263,7 @@ The native NIL and Antimatter records originally numbered 0171 through
 0186 on the ELF branch are now 0214 through 0229, in the same order.
 The existing mainline records keep their numbers. Use the document title
 to identify a decision in historical build logs or older commits.
+
+The Uniscreen branch originally used 0231 through 0242. Its records
+are now 0243 through 0254 in the same order to avoid overlapping
+decisions in concurrent reviews.

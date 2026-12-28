@@ -102,6 +102,9 @@ threshold_entry:
     call enable_a20
     call load_kernel
     call configure_display
+.ifdef uniscreen_edid
+    call exec_anomalous_threshold_display_edid
+.endif
     # VBE is the last firmware call. Verify the gate again before zeroing BSS.
     call check_a20
     jc fatal_a20
@@ -722,6 +725,72 @@ display_channels_selected:
     orl $boot_flag_framebuffer, boot_omen + 20 - threshold_entry
     ret
 
+.ifdef uniscreen_edid
+# Private Uniscreen observation. VBE/DDC controller zero, base block only.
+# Never let the optional read influence the mode or publish identification
+# strings. The timing output starts zero in the cleared boot workspace.
+exec_anomalous_threshold_display_edid:
+    testl $boot_flag_framebuffer, boot_omen + 20 - threshold_entry
+    jz .Lddc_done
+    movw $0x4f15, %ax
+    xorw %bx, %bx
+    xorw %cx, %cx
+    movw %cx, %es  # capabilities require ES:DI = 0000:0000
+    xorw %di, %di
+    int $0x10
+    movw %cs, %dx
+    movw %dx, %ds
+    movw %dx, %es
+    cld
+    cmpw $vbe_success, %ax
+    jne .Lddc_done
+    testb $2, %bl
+    jz .Lddc_done
+    movw $0x4f15, %ax
+    movw $1, %bx
+    xorw %cx, %cx
+    xorw %dx, %dx
+    movw $(edid_block - threshold_entry), %di
+    int $0x10
+    movw %cs, %dx
+    movw %dx, %ds
+    movw %dx, %es
+    cld
+    cmpw $vbe_success, %ax
+    jne .Lddc_clear
+    cmpl $0xffffff00, edid_block - threshold_entry
+    jne .Lddc_clear
+    cmpl $0x00ffffff, edid_block + 4 - threshold_entry
+    jne .Lddc_clear
+    movw $(edid_block - threshold_entry), %si
+    movw $128, %cx
+    xorb %al, %al
+.Lddc_sum:
+    addb (%si), %al
+    incw %si
+    loop .Lddc_sum
+    testb %al, %al
+    jnz .Lddc_clear
+    # First detailed descriptor clock, dimensions, blanking and sync.
+    movw $(edid_block + 54 - threshold_entry), %si
+    movw $(edid_timing - threshold_entry), %di
+    movw $6, %cx
+    rep movsw
+    movw edid_block + 18 - threshold_entry, %ax
+    stosw
+    movb edid_block + 24 - threshold_entry, %al
+    stosb
+    movb edid_block + 71 - threshold_entry, %al
+    stosb
+.Lddc_clear:
+    xorw %ax, %ax
+    movw $(edid_block - threshold_entry), %di
+    movw $64, %cx
+    rep stosw
+.Lddc_done:
+    ret
+.endif
+
 validate_display_channel:
     testl %eax, %eax
     jz invalid_display_channel
@@ -880,6 +949,11 @@ long_mode_entry:
     leaq stack_top(%rip), %rsp
     xorq %rbp, %rbp
     leaq boot_omen(%rip), %rdi
+.ifdef uniscreen_edid
+    movq edid_timing(%rip), %rsi
+    movq edid_timing + 8(%rip), %rdx
+    movl $0x31434444, %ecx  # DDC1 private handoff tag, independent of boot omen v2
+.endif
     movl manifest_address + kernel_entry_address_offset, %eax
     call *%rax
 
@@ -946,6 +1020,12 @@ vbe_controller_info:
 .balign 16
 vbe_mode_info:
     .skip 256
+.ifdef uniscreen_edid
+edid_block:
+    .skip 128
+edid_timing:
+    .skip 16
+.endif
 .balign 16
 memory_map:
     .skip maximum_memory_entries * memory_entry_size

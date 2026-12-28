@@ -106,12 +106,16 @@ The workflow uses a full fetch and read-only repository access. Check
 for the actual start time and result. To rerun manually, select **Run workflow**
 in the source audit. Manual runs and push checks have different event labels.
 
-A plain clone is sufficient. The audit records all five reviewed Git pins
-and scans `.gitmodules`. When Oculus or Eidolon is present, the audit
-verifies the clean checkout at its pinned commit and exports its source
-files for scanning. Leave Effigy, Matrix and Storage Cleanup uninitialized.
-Unknown pins, missing directories and unexpected contents stop the scan.
-Audit each child repository's history separately.
+A plain clone with no initialized submodules is sufficient. The audit
+records all eight reviewed Git pins and scans `.gitmodules`. When Oculus or
+Eidolon is present, the audit verifies the clean checkout at its pinned
+commit and exports its source files for scanning. The
+[Uniscreen guest](../oculus/readme.md#boot-the-uniscreen-in-anomalous) can
+mount clean checkouts of Vesper Radeon, Vesper EDID and Atoma the same way,
+at their reviewed revisions. Leave Effigy, Matrix and Storage Cleanup
+uninitialized. Unknown pins, missing directories, changed pins and
+unexpected or dirty contents stop the scan. Audit each child repository's
+history separately.
 Detailed reports remain private and temporary. To retain local evidence,
 follow the [contributor instructions](../CONTRIBUTING.md).
 

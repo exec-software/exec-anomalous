@@ -159,6 +159,8 @@ class component_tests(unittest.TestCase):
         os.environ.update(
             NIL_SDK=str(self.sdk), LAMBDA_DIR=str(checkout), DIMENSION_DIR="Dimension checkout"
         )
+        (self.oculus / "scripts").mkdir()
+        shutil.copy2(root / "oculus/scripts/peak-adapter.sh", self.oculus / "scripts")
         surface = checkout / "src/surface"
         surface.mkdir(parents=True)
         (surface / "desktop.ny").touch()
@@ -184,6 +186,32 @@ class component_tests(unittest.TestCase):
             self.assertEqual(
                 (self.oculus / "build/lambda" / output).read_text(), "oculus lambda smoke passed\n"
             )
+
+    def test_core_and_desks_select_one_dock_for_each_unibar_generation(self):
+        surface = self.host("array")
+        for adapter in ("legacy", "catalogue"):
+            if adapter == "catalogue":
+                for unit in ("unibar_actions.ny", "unibar_glyphs.ny", "unibar.ny"):
+                    (surface / unit).touch()
+            for proof in ("lambda-smoke", "desks-smoke"):
+                sources = components._host_sources(self.oculus, proof)
+                self.assertEqual(
+                    [unit.name for unit in sources if unit.name.startswith("dock_")],
+                    [f"dock_{adapter}.ny"],
+                )
+                for unit in ("unibar_actions.ny", "unibar_glyphs.ny", "unibar.ny"):
+                    self.assertEqual(surface / unit in sources, adapter == "catalogue")
+
+    def test_host_proofs_follow_the_selected_peak_presenter(self):
+        surface = self.host("vec")
+        for adapter, args in (("legacy", "x: i32"), ("staged", "x: i32,\n  staged: bool")):
+            (surface / "peak.ny").write_text(f"pub fn peak_face({args}) -> Scene\n")
+            sources = components._host_sources(self.oculus, "desks-smoke")
+            self.assertEqual(
+                [unit.name for unit in sources if unit.name.startswith("peak_")],
+                [f"peak_{adapter}.ny"],
+            )
+            self.assertIn(Path("src/oculus/lambda/desk_actions.ny"), sources)
 
     def test_host_requires_matching_bytes_exact_pass_line_and_no_failures(self):
         self.host("array")

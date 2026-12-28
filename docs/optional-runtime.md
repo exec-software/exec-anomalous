@@ -44,6 +44,23 @@ assembler, linker, matching native archive and SDK manifest. The
 [native test](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/tests/test_ny_native_cli.py) verifies the
 manifest and the files it names.
 
+## Uniscreen guest
+
+Initialize the display and agent packages with
+`git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
+Their portable Ny sources enter the guest. Linux hardware checks use a
+separate host SDK and are optional.
+
+Use the same immutable `runtime/` generation as the freestanding Ny rite
+vessel. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
+pins the manifest SHA-256
+`7292b787e330aae54f4fe172f03ea436cfba09f7dae70546545c2d4eb40370ea`,
+the compiler, interpreter and assembler, and `nillib/native/libnilruntime_freestanding.a`.
+Run `./djinn run -- ny-vessel-inspect` to check this installation. The
+Uniscreen targets compile without the standard library and reject a changed
+toolchain or unexpected native imports. The Linux preview uses a
+[separate host SDK](../oculus/README.md#dependencies).
+
 ## Refresh the shared runtime
 
 If you already have a compatible SDK, use the directory override above.

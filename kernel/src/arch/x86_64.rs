@@ -650,6 +650,9 @@ mod supervision_test;
 mod workspace_runtime;
 
 #[cfg(test)]
+mod display_pci;
+
+#[cfg(test)]
 mod workspace_mailbox;
 
 #[cfg(all(
@@ -1107,8 +1110,12 @@ fn write_debug_exit(value: u32) {
         feature = "desktop_dev"
     ))
 ))]
-pub fn run_workspace(framebuffer: crate::boot_omen::framebuffer_info) -> ! {
-    workspace_runtime::run(framebuffer)
+pub fn run_workspace(framebuffer: crate::boot_omen::framebuffer_info, _timing: [u64; 2]) -> ! {
+    workspace_runtime::run(
+        framebuffer,
+        #[cfg(not(feature = "owned_workspace_test"))]
+        _timing,
+    )
 }
 #[cfg(all(
     feature = "workspace_dev",

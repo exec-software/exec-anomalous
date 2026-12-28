@@ -16,7 +16,8 @@ remote agent access, and production security are still in development.
 ## Lambda desktop preview
 
 These screenshots show the Linux-hosted development build of Lambda running
-through Oculus. The public QEMU image below uses the Rust desktop.
+through Oculus. QEMU can run the [Uniscreen guest](#run-uniscreen-in-qemu)
+with a pinned SDK or the [Workspace demo](#boot-in-qemu) with the bundled tools.
 
 ![Lambda’s Time desk with a clock and calendar on a dark particle canvas](assets/desktop/lambda-time.png)
 
@@ -70,7 +71,7 @@ its own configuration, boots it headlessly and checks the serial log for
 physical disks.
 
 Run `./djinn run` for an interactive QEMU boot. On a host with a graphical
-display, launch the separate desktop image with the following command.
+display, launch the standalone Workspace demo with the following command.
 
 ```sh
 ./djinn run -- workspace-run
@@ -92,6 +93,38 @@ explicitly, run `ANOMALOUS_QEMU_ACCEL=tcg ./djinn run -- workspace-run`.
 Close QEMU to stop the guest. The [development guide](docs/development-guide.md)
 covers mouse controls, the in-memory editor, additional boot tests, and the
 optional VirtualBox workflow.
+
+## Run Uniscreen in QEMU
+
+For the native Ny desktop, install the [pinned guest SDK](docs/optional-runtime.md#uniscreen-guest)
+in `runtime/`. From the same checkout, fetch the display drivers and default
+agent, then launch the desktop.
+
+```sh
+git submodule update --init vesper/radeon vesper/edid vessels/atoma
+./djinn run -- uniscreen-run
+```
+
+Drag a free card's lower-right grip or press **Shift+Arrow** to resize it.
+Press **Tab** to switch desks or **Ctrl+K** to find commands, settings and
+shortcut bindings. Hover over an icon or press **/** to explore the UNIBAR.
+Use **Tab** on a tooltip to reach a related action such as **Personalize
+canvas** from Settings. **D** opens the drawer. Drag the preview in
+**Settings → Drawer settings** to change its position. Press **M** to
+enable particle motion and click the canvas for a ripple. **Q** from the
+desk returns to the shell.
+
+[Oculus](oculus/README.md#boot-the-uniscreen-in-anomalous) composites
+the desktop on the CPU. **Settings → Display** shows the PCI adapter
+identified by [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
+and the preferred timing reported by [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)
+when available. The guest keeps the boot framebuffer. Search the palette
+for [Atoma](https://github.com/exec-software/exec-anomalous-vessels-atoma)
+to see the default agent's status. Native agent transport and operation
+dispatch are still in development.
+
+Use `./djinn run -- uniscreen-smoke` for the [headless input, frame and
+shell checks](docs/development-guide.md#uniscreen-desktop).
 
 ## Design goals
 
@@ -117,9 +150,9 @@ it. Searches and changes to the view preserve the file's identity and history.
 - [Threshold](boot/) loads the [Rust kernel](kernel/) from a BIOS disk image.
   The kernel tests exercise memory ownership, interrupts, task isolation,
   preemption, and recovery after a fault.
-- A [workspace service](vessels/anomalous-workspace-service/) owns the window
-  state and draws the desktop in software. The applications in the launcher
-  are built into this service and share a process.
+- The [workspace service](vessels/anomalous-workspace-service/) hosts the
+  Ny presenter in the Uniscreen image. In the earlier Workspace demo, it
+  draws the desktop and runs the launcher's built-in applications in one process.
 - The [control ABI](crates/anomalous-abi/) defines the messages used to
   inspect state and request operations. The [session router](crates/anomalous-session-router/)
   and [desktop service](crates/anomalous-desktop-service/) exercise routing
@@ -179,9 +212,10 @@ Its Matrix tests cover splitting a region, placing panes, and dragging a pane
 between tiled and free layouts. On Linux, [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md) runs
 Lambda's Ny controller and can open server-backed Antimatter Lambda in one
 child WebView inside a NIL UI window. Oculus and the freestanding Ny drawing
-vessel share the Matrix code that calculates split boundaries. The QEMU
-desktop still uses the Rust workspace service. Running the full Lambda
-desktop in the guest requires application admission and a display provider.
+vessel share the Matrix code that calculates split boundaries. The
+Uniscreen guest shares that calculation and the Ny command catalogue.
+The full Lambda controller, editable Wiring and the server-backed WebView
+remain on Linux.
 See the [native layout decision](docs/adr/0182-unpin-the-vendored-nil-toolchain-before-running-the-lattice-natively.md)
 and the separate work on [HAG device access](docs/adr/0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md).
 
@@ -225,8 +259,10 @@ SDK paths. The [Eidolon codec](https://github.com/exec-software/exec-anomalous-g
 has a Python reference implementation you can test without an SDK.
 
 This repository includes the bootloader, kernel, core specifications, and
-[vessels](vessels/). Related projects use the `exec-anomalous-<system>`
-naming convention and can ship independently. Some tools require access to
+[vessels](vessels/). Components follow the
+[package and symbol hierarchy](docs/package-layout.md) with independently
+versioned `exec-anomalous-<area>-<project>` repositories and Djinn manifests.
+Some tools require access to
 [optional submodules](.gitmodules). The separate Archon checks require GNU
 Make and an initialized `grimoire/matrix` submodule. See the
 [repository layout](docs/adr/0172-adopt-the-gigarepo-layout-and-the-grimoire-term.md)

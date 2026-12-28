@@ -36,6 +36,23 @@ revision or the user switches back. Keep the active desk identity, session
 generation and document revision with the presented controls. Recheck the
 target and its availability at dispatch.
 
+## Free card geometry
+
+Each free card owns a position and size on its desk. Drag the body to
+move it or the lower-right grip to resize it. Capture the card, mode,
+original rectangle and pointer anchor together. Preview from that anchor
+and keep the top-left corner fixed during resize. Bound each dimension
+independently so that the controls stay usable and the card fits its field.
+Use the resulting rectangle for painting, picking and subsequent moves.
+Snap uses the current dimensions of both cards and acts only on moves.
+
+Release commits the final preview as one edit. A stationary gesture or
+one that returns to the same rectangle preserves history. Escape, loss
+of input or a desk switch cancels the preview. **Shift+Arrow** adjusts one
+dimension of the selected free card while the desktop owns focus.
+Stage, split and Wiring views keep their own geometry. **Home** reveals
+the editable desk while retaining the stage. See [ADR 0254](../../docs/adr/0254-resize-free-cards.md).
+
 ## From Antimatter to the desktop
 
 Antimatter's Lambda bar supplies the order and the interaction model. The
@@ -208,7 +225,7 @@ Resolve IDs within the current desk and session. Refresh the snapshot on
 each inspection. Access or feed freshness can change without a layout edit.
 Browsing shapes leaves the selection, stage and connections unchanged.
 
-The intended Agnes workflow is to place a report on the active canvas,
+The intended Atoma workflow is to place a report on the active canvas,
 connect permitted data and update the report in place. A person can then
 inspect its source and rearrange the same shape. A concurrent edit must
 produce a conflict or a fresh preview. Do not apply a stale request to
@@ -240,12 +257,106 @@ endpoint pair and requests a fresh decision to reconnect. Time and
 Workspace still expose no connectable ports.
 
 The web smoke matches a synthetic agent's inspected note to its
-visible editor and verifies its removal. Authenticated Agnes actions on
-the native desktop remain open. The [workspace launcher](desktop-launcher.md)
+visible editor and verifies its removal. The native command palette opens
+Atoma's connection status. Authenticated Atoma actions on the native desktop
+remain open. The [workspace launcher](desktop-launcher.md)
 describes the older bounded guest experiment. The fixed
 [Ny vessel](../../docs/adr/0183-qualify-ny-link-admission.md) exercises
 link admission within its own fixture.
 
-The guest still needs native storage and canvas providers, the host's Wiring
-and inspection controls, and live system application providers. General
-package discovery and bindings beyond Monitor and Signal remain open.
+### Current guest profile
+
+The opt-in [Uniscreen guest](../../oculus/README.md#boot-the-uniscreen-in-anomalous)
+shares the Ny command names and default bindings and the Matrix stage edges.
+It hosts two desks, each with two regions, in the existing workspace
+development service. The Ny presenter handles selection, loose placement,
+staging, the Reactor, the command palette, inspection and session settings.
+It uses the service's copied input, idle, RGB8 row and exit rites. The host
+adapter has no independent action catalogue. A lost input stream cancels
+capture. The service submits a complete frame before waiting for more input.
+
+Geometry, Session, Pointer and Keyboard are built in. The software canvas
+responds to input. The 33-pixel UNIBAR groups arrangement tools, desk tabs,
+layer selection and system actions. The guest Wiring view identifies the
+source feeding each card. Editing connections, guest storage, media and
+GPU shader providers, full semantic inspection, the server-backed HTML
+control and authenticated agent dispatch remain open.
+
+Each desk retains one reversible change to placement, geometry or stage.
+Commit a drag only on release. Snap affects a move, never a stationary
+click. Resolve the thirteen editable bindings through one map for input,
+conflict detection and hints. The [guest shortcut editor](../../docs/adr/0253-record-guest-shortcut-chords.md)
+records one US base letter, number-row digit, slash or backtick together
+with the Shift, Ctrl and Alt state. Reserve bare slash for exploration
+and search, Ctrl+Shift+P for palette recovery and Ctrl+Alt combinations
+for the host. A rejected chord leaves the existing owner and the edited
+row unchanged. Identify the owner on conflict.
+
+Delete during capture clears one override to an explicit unbound state.
+Ctrl+Backspace or the row's restore control requests the catalogue default
+through the same collision check. Require a distinct confirmation before
+resetting the entire map, including when invoked from search. Both desks
+share these changes until the guest service exits.
+
+Use `key` followed by a space and one base key to find every modifier
+variant in the current scope. The query `unbound` matches explicitly
+cleared slots. A command with no editable slot is never an unbound result.
+
+The [guest search](../../docs/adr/0251-scope-guest-command-search.md)
+accepts 24 letters and spaces. **All** searches available commands,
+**Settings** limits results to preference actions, and **Keys** searches
+editable bindings independently of command availability. A binding result
+selects its shortcut capture. It must never execute its target. A scope
+change retains the query and resets selection. Show at most eight complete
+rows per page. Match pointer and keyboard selection to the same ranked
+list and recheck the result before dispatch.
+
+Use **/** in Settings to find preferences and in Keyboard shortcuts to
+find a binding. Within the palette it cycles scopes except immediately
+after `key `, where it supplies the slash key. Escape or dismissal
+outside the palette restores the originating Settings page and selection.
+Shortcut capture takes priority over search.
+
+The guest exposes [elevated tooltips](../../docs/adr/0249-explore-the-painted-unibar.md)
+through hover, the fixed **/** key and **Explore UNIBAR** in the palette.
+Keyboard exploration starts on Activity and wraps through the enabled
+controls in paint order. A folded drawer joins that order immediately
+before Activity. Tab selects the related action while exploring and
+switches desks again after dismissal. Show the live binding on either
+action. Hover and crossing delays consume completed idle waits and must
+leave the input count unchanged.
+
+The [guest drawer](../../docs/adr/0248-project-one-drawer-into-the-guest.md)
+starts on the right at anchor 750. An edge handle and a folded UNIBAR
+icon are mutually exclusive. The same drawer offers Reactor, Desks,
+Canvas, theme switching and placement settings. In Settings, dragging
+on a quarter-scale preview changes the edge and anchor together. The
+slider adjusts the anchor alone. The slide preference applies only to
+this drawer. These preferences last for the current session. A command
+may appear in the menu and on the UNIBAR at once. Pressing one copy and
+releasing over another must leave both inactive.
+
+Particle motion defaults to paused. Expose the same toggle in Canvas,
+command search and keyboard settings. Both desks share the session
+preference. Idle steps change the field and advance a click ripple without
+adding input events. Stop idle presentation on Plain, during pointer
+capture, behind an inlay and in Wiring. See the
+[motion decision](../../docs/adr/0247-advance-the-canvas-on-idle-wakes.md).
+
+Oculus builds an ordered scene from the canvas, card groups, inlay,
+UNIBAR, hints and pointer. Clip each group to its own bounds and apply
+opacity once to its composed contents. The CPU rasterizes geometry and
+proportional outline text into RGB8 rows. Keep the desk visible under a
+modal inlay while suppressing input to the obscured cards. The
+[renderer decision](../../docs/adr/0245-render-lambda-in-bounded-rows.md)
+defines the blur boundary below Settings and the palette's dimming layer.
+
+**Settings → Display** distinguishes the observed PCI adapter from the
+renderer and the active scanout path. [Vesper Radeon](../../docs/adr/0243-separate-display-discovery-from-composition.md)
+classifies a private, read-only observation. Ambiguous adapters stay
+unassigned. [Vesper EDID](../../docs/adr/0246-observe-the-preferred-display-timing.md)
+reports the first supported preferred timing separately from current
+output. Display shows Unavailable for missing, invalid, unsupported or
+ambiguous observations. Retain Threshold's framebuffer in every case. The profile
+cannot change the video mode or program AMD hardware. It adds no public
+Dimension API or new package grants.
