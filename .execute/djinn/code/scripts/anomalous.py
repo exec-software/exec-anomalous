@@ -32,6 +32,8 @@ def _required_units(root: Path, name: str) -> tuple[str, ...]:
             raise ValueError("expected a workspace.members list in Cargo.toml")
         mounts = (m for m in members if m.startswith(("crates/", "vessels/")))
         return ("oculus", "vesper/radeon", "vesper/edid", "vessels/atoma", *mounts)
+    if name == "vesper-sdma-policy-smoke":
+        return ("vesper/radeon",)
     if name == "uniscreen-render-smoke":
         # rustc compiles the standalone rasterizer without Cargo.
         return ("vessels/workspace-service",)
