@@ -223,7 +223,7 @@ for `archon-check` or `archon-smoke`, or the Linux display provider for
 the Oculus canvas. The [Android guest tests](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md)
 require their own NDK and runtime inputs.
 
-The [Windows x64 tests](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/16f530d5a80cda8de6dad9c3bff6aaf1056e0bff/README.md) use LLVM 18
+The [Windows x64 tests](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/002d37cdadc0478396f00139c82fbdb4791b57a0/README.md) use LLVM 18
 and a hosted NIL SDK. Run `./djinn run -- windows-x64-inspect` to check
 all four PE fixtures. The optional `windows-x64-wine-reference` checks
 the original console writer and both orders of closing stdout and stderr
@@ -235,14 +235,14 @@ See [ADR 0269](adr/0269-close-windows-console-handles-independently.md)
 for the private handle model and its limits.
 
 Run `./djinn run -- windows-x64-getkey A` to boot the
-[released GetKey application](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/16f530d5a80cda8de6dad9c3bff6aaf1056e0bff/README.md#run-getkey).
+[released GetKey application](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/002d37cdadc0478396f00139c82fbdb4791b57a0/README.md#run-getkey).
 Omit the key for an interactive prompt. The driver checks a local
 `ANOMALOUS_GETKEY_EXE` or downloads the pinned archive from LTR Data.
 Use `windows-x64-getkey-inspect` for the PE reader,
-`windows-x64-getkey-smoke` for five traced loads and seven expected refusals,
+`windows-x64-getkey-smoke` for five traced loads and nine expected refusals,
 and `windows-x64-getkey-wine` for the optional comparison.
 
-To [reuse a loader](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/16f530d5a80cda8de6dad9c3bff6aaf1056e0bff/README.md#build-once-and-launch-a-separate-file),
+To [reuse a loader](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/002d37cdadc0478396f00139c82fbdb4791b57a0/README.md#build-once-and-launch-a-separate-file),
 run `./djinn run -- windows-x64-getkey-image` with the freestanding SDK,
 Oculus and QEMU. This step needs no publisher file or hosted SDK.
 Then use `./djinn run -- windows-x64-getkey-launch IMAGE_DIR EXE [KEY]`.
@@ -250,7 +250,7 @@ Launch requires the hosted SDK, QEMU and the Rust host verifier. It
 sends the file after the guest signals readiness and reuses the disk.
 
 Run `./djinn run -- windows-x64-rot13 'Hello, Ny!'` for the
-[released Windows text filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/16f530d5a80cda8de6dad9c3bff6aaf1056e0bff/README.md#run-rot13).
+[released Windows text filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/002d37cdadc0478396f00139c82fbdb4791b57a0/README.md#run-rot13).
 Use `ANOMALOUS_ROT13_EXE` for a local copy. The driver otherwise selects
 the pinned x64 archive. Use `windows-x64-rot13-image` to build without the
 file, then `windows-x64-rot13-launch IMAGE_DIR EXE [TEXT]` to reuse it.
@@ -259,6 +259,12 @@ The input accepts 1–32 printable ASCII bytes. For example,
 returns `Uryyb sebz gur frpbaq qryvirel!` in two writes.
 `windows-x64-rot13-smoke` traces 13 samples and checks the refusal paths.
 `windows-x64-rot13-wine` runs the same samples on the host.
+
+Both disks compile the [same Ny placement code](adr/0270-share-windows-image-placement.md)
+with separate profiles. Their smoke tests also check that overlapping
+sections and out-of-range 64-bit thunk values produce no transfers.
+In the evidence directory, compare `plan/expected-spans.txt` with
+`plan/linked-spans.txt` and inspect `plan/visits.txt` for each refusal.
 
 ### Interactive ROT13
 

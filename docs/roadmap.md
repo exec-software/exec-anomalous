@@ -893,7 +893,9 @@ important state depends only on color, depth, animation, or pixels.
   or [a live follow-up](adr/0268-accept-windows-input-after-a-write.md)
   after displaying the first write. [Separate console clients](adr/0269-close-windows-console-handles-independently.md)
   can close stdout and stderr independently and report stale handles.
-  Next, qualify shared placement rules across the two released images.
+  Both released images now use the [same placement checks](adr/0270-share-windows-image-placement.md).
+  Next, qualify more than one release on a single disk while preserving
+  the receiver's independent digest and layout checks.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.
