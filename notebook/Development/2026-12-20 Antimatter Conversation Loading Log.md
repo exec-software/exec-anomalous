@@ -132,4 +132,4 @@ Next, make that freestanding comparison reproducible in the repository.
 The guest still needs a separate snapshot grant, edition delivery, a
 method policy and evidence of task retirement before publication. Native
 saving and persistent conversation storage remain open. Linux ELF work
-is paused at `92599dcdf9720e95fe0031102ce71abbc8e5275c`.
+is paused at `b57c990a33821ba43251d5bbe00d12f94d1fe7db`.

@@ -74,7 +74,7 @@ missing-field policy changes and a full result 256 masquerading as zero through
 a process exit byte. These are separate from actual-VM oracle coverage.
 
 The final cohort freezes 742 non-Markdown files at base commit
-`140e730c23337700cad542500322506900aaf5fb`; source inventory SHA-256 is
+`c9c8428f2c2fdc252d1fe9c9d422ffce4a7f02e0`; source inventory SHA-256 is
 `3ba5c7ad2c0c718a3a75d943b184d8c5213bf6f245f42bb1138f303f62d52aac`.
 All 23 preceding proof/oracle sources remain unchanged. The new proof source is
 `3f0c19c623f3745349aeb306d0d199907abd4429851ec271796f379101040a3c`;

@@ -26,7 +26,7 @@ visible runtime-failure handling, and a yield that leaves and resumes the
 vessel's address space. Its reported `peer_ran = false` limit remains intact;
 this console increment does not claim a new peer-scheduling proof.
 
-The baseline also includes the Linux loader-input re-pin in `0419f1e`. Those
+The baseline also includes the Linux loader-input re-pin in `f86678e`. Those
 changed package bytes and geometry belong to the existing upstream baseline,
 not this console service. Only the console slice and its documentation are
 carried into this worktree. The original checkout's unrelated working notes,

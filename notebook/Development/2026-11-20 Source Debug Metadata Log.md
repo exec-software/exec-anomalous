@@ -4,7 +4,7 @@ This checkpoint develops explicit host profile 10 for validated descriptive
 source paths and lexical binding snapshots under
 [ADR 0114](../../docs/adr/0114-add-bounded-textual-source-debug-metadata.md). Its target is the complete textual
 source-debug auxiliary invocation from the unchanged compiler corpus. The
-preceding profile-9 checkpoint is `aaa6cb7501046660d8b19c9c9fa9ccf86e71ac7d`.
+preceding profile-9 checkpoint is `10b2ca4e7aeb53fabeda724082859bc643ae7c3d`.
 Kernel, native service, desktop and guest Linux-loader implementations are
 unchanged. Host regression input selection is extended as recorded below.
 
@@ -72,7 +72,7 @@ low-byte result aliases, rewritten source paths and changed capture evidence.
 A fresh revised proof passes with the original run retained separately. Neither
 review change alters the parser or executor.
 
-The first qualification run starts at `aaa6cb7501046660d8b19c9c9fa9ccf86e71ac7d` on
+The first qualification run starts at `10b2ca4e7aeb53fabeda724082859bc643ae7c3d` on
 `codex/nil-source-debug`. Its 726 non-Markdown source files are pinned by
 `qualification/source-sha256.json`, SHA-256
 `5bf678aad5ff0193e3703d816ab7498859106a3af2e71afca7fbdbc25c1adf46`.
@@ -105,7 +105,7 @@ and libc changed, while `/usr/bin/true` still matched its reviewed hash.
 
 The complete original three inputs remain available from the prior Linux
 checkpoint. Their hashes and reports agree with the explicit review in commit
-`0419f1e8c277ce6f822663995f4348adc9c179f0`. Copies are retained separately in
+`f86678e9d779e0a24755c606d62e2bc1f9212a21`. Copies are retained separately in
 `linux-fixtures/`, with provenance in `linux-input-provenance.json`. No host
 package or library was modified, and no expected hash was changed.
 

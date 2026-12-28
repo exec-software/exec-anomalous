@@ -69,7 +69,7 @@ qualification evidence.
 
 ## Evidence contract and source freeze
 
-The final run starts at `a62b5d5c017b0c6e8210604820edf930c4743352` on
+The final run starts at `3f7f21693122afed70ac4d59e42132e11e88614e` on
 `codex/nil-records`. Its 705 non-Markdown source files are pinned by
 `qualification/source-sha256.json`, SHA-256
 `9b8026f510c6c455fdb0b246c6efc448d65e387373f92d4e5dfeb34f13054cb2`.

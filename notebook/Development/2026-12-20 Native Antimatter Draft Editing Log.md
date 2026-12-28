@@ -16,7 +16,7 @@ Antimatter WebView remain outside this guest.
 [ADR 0192](../../docs/adr/0192-edit-antimatter-drafts-from-the-guest-keyboard.md)
 defines the editing contract. Keep the
 [reader comparison](2026-12-20%20Native%20Antimatter%20ELF%20Baseline%20Log.md)
-at `696c828e52a510832d71dd0bf861305d8f4247f0` as the original workload.
+at `a52093839086fb8a88152c30653361676d55604f` as the original workload.
 The [Linux ELF checkpoint](../Overview/Current%20State.md#paused-linux-elf-checkpoint--task-id-registration)
 has not moved.
 
@@ -71,7 +71,7 @@ persisted active chat opens, so select the other chat to see its draft.
 
 ## What ran
 
-The tested code was `ecaa029e364461f4ce31edfa11b76cebb184d025`. The
+The tested code was `463b9644556ba9cf2e3e6e3ac09b8ea8cadf4897`. The
 image SHA-256 was
 `06712878695bf0b27caf356230696235383fbcb5a1377919db8e7dbd43ea85bf`.
 The kernel occupied 364,544 bytes under Threshold's 393,216-byte limit.

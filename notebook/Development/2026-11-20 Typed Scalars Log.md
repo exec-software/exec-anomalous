@@ -71,7 +71,7 @@ not substitute for fresh complete qualification.
 ## Fresh language qualification
 
 The final cohort freezes 735 non-Markdown source files at base commit
-`421e97f456a66451dec51b22ac9cb1029edb7d73`. Its source inventory digest is
+`8a982ec4dd725f4a5a46c9a2866a5a3ee7bcd579`. Its source inventory digest is
 `12e4bc93efd784fceff9f112bd9d22a872149f067adf0a48ba58a524d7027321`.
 The new proof source is
 `91c03de8a7cbfa41f10e20ea1773de37301a13c5db39d253982c0f8d267b9f73`.
