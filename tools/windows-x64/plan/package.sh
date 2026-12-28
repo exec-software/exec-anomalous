@@ -1,13 +1,25 @@
-# Sourced by getkey.sh after vessel.sh. Everything the proof builds, links
+# Sourced by the Windows driver. Everything the proof builds, links
 # or modifies lives under its private run directory.
+case $profile in
+    getkey)
+        pin=2f27a4973bb8a036a1383daac8be8bb2f775d39da37da4e080ca6536e7432cea
+        image_command=ny-planned-peer-image ;;
+    rot13)
+        pin=990842d8ea734d2756a2ec3636a9c09b88036e58295f02b244ee7f5c35ce49b7
+        image_command=ny-filter-peer-image ;;
+    *) echo "Unknown Windows planner profile: $profile" >&2; exit 2 ;;
+esac
+
 prepare_planned_peer() (
     cd "$root"
     local vessel=vessels/anomalous-ny-vessel carrier=$source_root/build/ny-plan
     mkdir -p "$carrier"
-    sha256sum "$src/plan"/{build.sh,entry.S,getkey.ny,package.sh,planner.ld} >>"$run/toolchain.txt"
-    bash "$src/plan/build.sh" "$run/plan"
+    sha256sum "$src/plan"/{build.sh,entry.S,"$profile.ny",package.sh,planner.ld} >>"$run/toolchain.txt"
+    bash "$src/plan/build.sh" "$run/plan" "$profile"
     nm -n "$run/plan/planner.elf" >"$run/plan/symbols.txt"
     cp "$run/plan/planner.bin" "$carrier/"
+    local mailbox digest_bytes
+    mailbox=$(cd "$run/plan" && symbol_address mailbox)
 
     # The peer's console and input paths call the freestanding runtime.
     # Keep its text on page one. Move the native display and link code
@@ -16,16 +28,18 @@ prepare_planned_peer() (
     sed -e '/^\.global anomalous_rite_display_fill$/i\.pushsection .text.ny_native_only,"ax",@progbits' \
         -e '/^\.global anomalous_rite_input_read$/i\.popsection' \
         -e '/^\.global anomalous_ny_vessel_peer_entry$/,/^\.section \.bss\.ny_vessel_state/{ /^\.section \.bss\.ny_vessel_state/!d; }' \
+        -e "s/^\\.set vessel_mailbox_address, .*/.set vessel_mailbox_address, 0x$mailbox/" \
         "$root/$vessel/entry.S" >"$source_root/$vessel/entry.S"
-    cat "$src/getkey.S" >>"$source_root/$vessel/entry.S"
-    sed -e '/anomalous_ny_vessel_compiledcode_start =/i\        *libnilruntime_freestanding.a:*(.text)\n        . = ALIGN(16);\n        KEEP(*(.getkey_code))\n        KEEP(*(.text.ny_native_only))\n        . = ALIGN(16);' \
-        -e '/anomalous_ny_vessel_compiledcode_end =/a\        . = getkey_entry + 0x1000;\n        KEEP(*(.getkey_imports))' \
+    cat "$src/$profile.S" >>"$source_root/$vessel/entry.S"
+    sed -e '/anomalous_ny_vessel_compiledcode_start =/i\        *libnilruntime_freestanding.a:*(.text)\n        . = ALIGN(16);\n        KEEP(*(.'"$profile"'_code))\n        KEEP(*(.text.ny_native_only))\n        . = ALIGN(16);' \
+        -e '/anomalous_ny_vessel_compiledcode_end =/a\        . = '"$profile"'_entry + 0x1000;\n        KEEP(*(.'"$profile"'_imports))' \
         -e '/anomalous_ny_vessel_image_end =/i\    .ny_peer_policy anomalous_ny_vessel_image_start + 0x1f40 : { KEEP(*(.ny_peer_policy)) } :image' \
         "$root/$vessel/vessel.ld" >"$source_root/$vessel/vessel.ld"
 
     # The disk carries the planner, an approved digest and the terminal
     # return address. The executable arrives separately after boot.
-    cat >"$carrier/payload.S" <<'ASM'
+    digest_bytes=$(echo "$pin" | sed -E 's/(..)/0x\1,/g; s/,$//')
+    cat >"$carrier/payload.S" <<ASM
 .section .rodata.ny_plan,"a",@progbits
 .balign 16
 .global x86_64_ny_plan_code_start, x86_64_ny_plan_code_end
@@ -35,10 +49,7 @@ x86_64_ny_plan_code_end:
 .balign 8
 .global x86_64_ny_plan_digest
 x86_64_ny_plan_digest:
-.byte 0x2f, 0x27, 0xa4, 0x97, 0x3b, 0xb8, 0xa0, 0x36
-.byte 0xa1, 0x38, 0x3d, 0xaa, 0xc8, 0xbe, 0x8b, 0xb2
-.byte 0xf7, 0x75, 0xd3, 0x9d, 0xa3, 0x7d, 0xa4, 0xe0
-.byte 0x80, 0xca, 0x65, 0x36, 0xe7, 0x43, 0x2c, 0xea
+.byte $digest_bytes
 .global x86_64_ny_plan_exit
 x86_64_ny_plan_exit:
 .quad planner_exit_return
@@ -53,7 +64,7 @@ build_planned_peer() (
     cd "$carrier"
     as --64 --fatal-warnings --defsym "planner_exit_return=0x$return_address" -o payload.o payload.S
     cd "$source_root"
-    "${xtask[@]}" ny-planned-peer-image
+    "${xtask[@]}" "$image_command"
 )
 
 # Compare the final linked carrier with its original inputs. The carrier
@@ -73,7 +84,7 @@ verify_plan_carrier() (
     (( 16#$digest == ((16#$end + 7) & ~7) && 16#$exit_slot == 16#$digest + 32 ))
     cmp -n "$((16#$end - 16#$start))" -i "0:$((16#$start - 16#$base))" "$run/plan/planner.bin" rodata.bin
     actual=$(od -An -v -tx1 -j "$((16#$digest - 16#$base))" -N32 rodata.bin | tr -d '[:space:]')
-    [[ $actual == 2f27a4973bb8a036a1383daac8be8bb2f775d39da37da4e080ca6536e7432cea ]] || {
+    [[ $actual == "$pin" ]] || {
         echo 'Unexpected application digest in the boot image' >&2
         exit 1
     }
@@ -87,15 +98,38 @@ verify_planned_peer() {
     local base entry imports policy text_offset data_offset i target address name
     # This is a reviewed placement policy. Building it needs no PE file.
     local code_raw=1024 code_size=154 data_raw=1536 data_size=230 code_rva=4096 data_rva=8192
+    local targets=(entry imports exit_process get_std_handle read_file set_console_mode write_file)
+    local slots=(4 2 3 1 0)
+    if [[ $profile == rot13 ]]; then
+        code_size=288
+        data_size=236
+        targets[5]=sleep
+        slots=(4 3 2 1 0)
+    fi
     base=$(symbol_address anomalous_ny_vessel_image_start)
-    entry=$(symbol_address getkey_entry)
-    imports=$(symbol_address getkey_imports)
-    policy=$(symbol_address getkey_policy)
+    entry=$(symbol_address "${profile}_entry")
+    imports=$(symbol_address "${profile}_imports")
+    policy=$(symbol_address "${profile}_policy")
     text_offset=$((16#$entry - 16#$base))
     data_offset=$((16#$imports - 16#$base))
     (( text_offset >= 0 && text_offset + code_size <= 4096 ))
     (( data_offset - text_offset == data_rva - code_rva ))
     (( data_offset >= 4096 && data_offset + data_size <= 0x1f40 ))
+    local mailbox
+    mailbox=$(symbol_address vessel_mailbox_address)
+    [[ $mailbox == "$(cd plan && symbol_address mailbox)" ]]
+    if [[ $profile == rot13 ]]; then
+        # The first 16 writable bytes must precede the unused arena.
+        # The full PE .data must fit between native state and mailbox.
+        local state_end buffer stack_top
+        state_end=$(symbol_address anomalous_ny_vessel_state_end)
+        buffer=$(symbol_address rot13_data)
+        stack_top=$(symbol_address rot13_stack_top)
+        (( 16#$state_end <= 0x600000003400 && 16#$buffer >= 0x600000003400 ))
+        (( 16#$buffer == 16#$entry + 8192 && 16#$buffer + 16 <= 0x600000004000 ))
+        (( 16#$mailbox == 0x600000006000 && 16#$buffer + 8192 <= 16#$mailbox ))
+        (( 16#$stack_top == 0x600000009000 ))
+    fi
     # The peer must never branch into the non-executable second page,
     # including on a return from a native rite.
     for name in nyrt_str_length nyrt_mem_copy anomalous_rite_input_read anomalous_rite_console_write \
@@ -112,10 +146,8 @@ verify_planned_peer() {
 
     # Reconstruct the expected transfers from the pinned layout and import
     # order. Compare every byte of the linked policy.
-    local targets=(entry imports exit_process get_std_handle read_file set_console_mode write_file)
-    local slots=(4 2 3 1 0)
     for i in "${!targets[@]}"; do
-        name=getkey_${targets[i]}
+        name=${profile}_${targets[i]}
         target=$(symbol_address "$name")
         read -r address < <(od -An -tx8 -j "$((0x1f40 + 8*i))" -N8 vessel_rx.bin)
         [[ $address == "$target" ]] || { echo "Unexpected policy address for $name" >&2; return 1; }
@@ -149,6 +181,8 @@ verify_planned_visits() (
             exit 0 ;;
         ny_plan_declined) spans=0 ;;
         ny_plan_policy_mismatch|ny_plan_digest_mismatch|'') ;;
+        ny_vessel_peer_input_length|ny_vessel_peer_input_not_printable|ny_vessel_peer_input_failed)
+            [[ $profile == rot13 ]] ;;
         *) echo "Unexpected planner refusal $1" >&2; exit 1 ;;
     esac
     start=$(cd plan && symbol_address planner_entry)
@@ -170,14 +204,22 @@ verify_planned_visits() (
     trace=after-$trace
     if [[ -n ${1:-} ]]; then
         require_visits anomalous_ny_vessel_serial_peer_entry 0
-        require_visits getkey_entry 0
+        require_visits "${profile}_entry" 0
         exit 0
     fi
     require_visits anomalous_ny_vessel_serial_peer_entry 1
-    require_visits getkey_entry 1
-    require_visits getkey_get_std_handle 2
-    for name in set_console_mode read_file read_returned write_file write_returned exit_process; do
-        require_visits "getkey_$name" 1
+    require_visits "${profile}_entry" 1
+    require_visits "${profile}_get_std_handle" 2
+    if [[ $profile == rot13 ]]; then
+        require_visits rot13_read_file 2
+        require_visits rot13_sleep 1
+        require_visits rot13_eof 1
+    else
+        require_visits getkey_read_file 1
+        require_visits getkey_set_console_mode 1
+    fi
+    for name in read_returned write_file write_returned exit_process; do
+        require_visits "${profile}_$name" 1
     done
 )
 
@@ -186,34 +228,44 @@ verify_planned_visits() (
 # exercise name resolution, transfer policy and whole-file identity.
 verify_plan_refusals() (
     cd "$run"
-    local reason table variant
+    local reason table variant lookup=1632 name=0x6a0 expected=97
+    if [[ $profile == rot13 ]]; then
+        lookup=1648
+        name=0x6b0
+        expected=N
+    fi
     for reason in ny_plan_frame_invalid ny_plan_length_invalid ny_plan_trailer_invalid ny_plan_transfer_failed \
                   ny_plan_declined ny_plan_policy_mismatch ny_plan_digest_mismatch; do
-        sha256sum --status -c getkey.sha256
-        variant=$run/getkey.exe
+        sha256sum --status -c "$profile.sha256"
+        variant=$run/$profile.exe
         case $reason in
             ny_plan_declined|ny_plan_policy_mismatch|ny_plan_digest_mismatch)
                 variant=$run/plan/$reason.bin
-                cp getkey.exe "$variant" ;;
+                cp "$profile.exe" "$variant" ;;
         esac
         case $reason in
             ny_plan_declined)
                 # Unknown import name. The planner must offer zero transfers.
-                printf 'X' | dd of="$variant" bs=1 seek=$((0x6a0)) conv=notrunc status=none ;;
+                printf 'X' | dd of="$variant" bs=1 seek=$((name)) conv=notrunc status=none ;;
             ny_plan_policy_mismatch)
-                # Swap ReadFile and WriteFile in both tables. A name-based
+                # Swap the first two imports in both tables. A name-based
                 # resolver produces seven transfers that disagree with policy.
-                for table in 1536 1632; do
+                for table in 1536 "$lookup"; do
                     {
-                        dd if=getkey.exe bs=1 skip=$((table+8)) count=8 status=none
-                        dd if=getkey.exe bs=1 skip="$table" count=8 status=none
+                        dd if="$profile.exe" bs=1 skip=$((table+8)) count=8 status=none
+                        dd if="$profile.exe" bs=1 skip="$table" count=8 status=none
                     } | dd of="$variant" bs=1 seek="$table" conv=notrunc status=none
                 done ;;
             ny_plan_digest_mismatch)
                 # Change the first code byte, leaving the entire plan intact.
                 printf '\0' | dd of="$variant" bs=1 seek=1024 conv=notrunc status=none ;;
         esac
-        boot_getkey A 97 96M tcg "$reason" "$variant"
+        boot_peer A "$expected" 96M tcg "$reason" "$variant"
     done
     sha256sum plan/ny_plan_{declined,policy_mismatch,digest_mismatch}.bin >plan/refusal-inputs.sha256
+    if [[ $profile == rot13 ]]; then
+        for reason in ny_vessel_peer_input_length ny_vessel_peer_input_not_printable ny_vessel_peer_input_failed; do
+            boot_peer A N 96M tcg "$reason"
+        done
+    fi
 )

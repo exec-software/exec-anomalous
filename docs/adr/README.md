@@ -265,6 +265,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0258 — Exercise Windows x64 console imports](0258-exercise-windows-x64-console-imports.md) — Accepted a two-import, user-mode console experiment with a Wine reference and two memory sizes.
 - [0259 — Run Darwin as a sibling personality](0259-run-darwin-as-a-sibling-personality.md) — Proposed feature-exclusive Darwin personality beside the Linux one, sharing the personality-neutral SYSCALL entry and owner model while splitting the decode, so the Linux proofs need no widening.
 - [0260 — Separate Windows code and imports](0260-separate-windows-code-and-imports.md) — Accepted a split read-only image extent, checked console buffers and a shared NIL vessel SDK check.
+- [0261 — Run a Windows text filter](0261-run-a-windows-text-filter.md) — Accepted an independent ROT13 image with writable zero-fill, counted console I/O and end-of-file.
 
 
 ### Decision numbers in earlier branches

@@ -179,8 +179,10 @@ it. Searches and changes to the view preserve the file's identity and history.
   echo and exit status match Wine for all 95 printable ASCII characters.
   [Build the loader once](tools/windows-x64/README.md#build-once-and-launch-a-separate-file)
   and supply the executable after boot. A Ny task reads the complete
-  file and resolves five imports. The guest accepts one pinned release.
-  General Windows application loading remains open.
+  file and resolves five imports. A [second image](tools/windows-x64/README.md#run-rot13)
+  runs LTR Data's `rot13.exe` on 1–16 printable ASCII bytes through EOF.
+  Each image accepts one pinned release. General Windows application
+  loading remains open.
 
 In Anomalous terminology, a **vessel** is a supervised user-space service,
 a **rite** describes an operation, and a **sigil** represents scoped authority.

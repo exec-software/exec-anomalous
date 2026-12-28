@@ -75,12 +75,35 @@ const code_address: u64 = user_window_address + 0x1000;
 /// a circle admits rather than spending a second one on the pair.
 const code_pages: u64 = 2;
 const writable_address: u64 = user_window_address + 0x3000;
-const native_writable_pages: u64 = 3;
+// The filter's 8 KiB zero-fill starts partway into the state page.
+// Its final partial page would overlap the usual mailbox.
+const native_writable_pages: u64 = if cfg!(feature = "ny_filter_peer_test") {
+    4
+} else {
+    3
+};
 const arena_address: u64 = user_window_address + 0x4000;
-const mailbox_address: u64 = user_window_address + 0x5000;
+const mailbox_offset: u64 = (native_writable_pages - 1) * page_size;
+const mailbox_address: u64 = writable_address + mailbox_offset;
 #[cfg(feature = "ny_planned_peer_test")]
 #[path = "ny_vessel_planner.rs"]
 mod planner;
+
+#[cfg(feature = "ny_filter_peer_test")]
+use super::ny_peer_plan::filter::{self, text as peer_text};
+#[cfg(not(feature = "ny_filter_peer_test"))]
+type peer_text = u8;
+
+fn peer_bytes(value: &peer_text) -> &[u8] {
+    #[cfg(feature = "ny_filter_peer_test")]
+    {
+        value.as_bytes()
+    }
+    #[cfg(not(feature = "ny_filter_peer_test"))]
+    {
+        core::slice::from_ref(value)
+    }
+}
 
 struct task_image<'a> {
     header: &'a vessel_header,
@@ -142,9 +165,9 @@ enum vessel_mode {
     #[cfg(feature = "ny_planned_peer_test")]
     planning,
     /// The second task, entered at the image's own peer door while the vessel
-    /// is parked at its yield. A serial peer receives one printable byte
+    /// is parked at its yield. A serial peer receives one printable chunk
     /// through a session input rite in its own address space and mailbox.
-    peering(Option<u8>),
+    peering(Option<peer_text>),
     /// Same guest code and initial grant. The supervisor changes either
     /// attendance at launch or the send right after the port is live.
     linking,
@@ -295,8 +318,8 @@ impl vessel_mode {
         self.phases().len()
     }
 
-    /// The serial peer chooses its own byte-sized status. Its caller
-    /// checks the reported value against the program's behavior.
+    /// The key reader chooses a byte-sized status. The filter must exit
+    /// successfully after its single delivery.
     fn accepts_exit(self, code: i32) -> bool {
         code == match self {
             #[cfg(feature = "ny_planned_peer_test")]
@@ -304,6 +327,7 @@ impl vessel_mode {
             Self::speaking => expected_exit_code,
             Self::failing => expected_failure_exit_code,
             Self::peering(None) => expected_peer_exit_code,
+            Self::peering(Some(_)) if cfg!(feature = "ny_filter_peer_test") => 0,
             Self::peering(Some(_)) => return u8::try_from(code).is_ok(),
             Self::linking => expected_linking_exit_code,
             Self::unattended | Self::revoked => 22,
@@ -525,16 +549,16 @@ impl gate_phase {
         matches!(self, Self::third_console_write)
     }
 
-    /// The bytes this phase must carry. None for the read and the exit, whose
-    /// payloads are not console text, and none for the failure write, whose
-    /// text belongs to the runtime and is checked by shape instead.
+    /// The bytes this phase must carry. The filter uses the input as a
+    /// length reference. The read and exit carry no console text, and the
+    /// runtime's failure message is checked by shape instead.
     fn text(self, mode: &vessel_mode) -> Option<&[u8]> {
         match self {
             Self::first_console_write => Some(expected_first_text),
             Self::second_console_write => Some(expected_second_text),
             Self::third_console_write => Some(expected_third_text),
             Self::peer_console_write => match mode {
-                vessel_mode::peering(Some(byte)) => Some(core::slice::from_ref(byte)),
+                vessel_mode::peering(Some(input)) => Some(peer_bytes(input)),
                 vessel_mode::peering(None) => Some(expected_peer_text),
                 _ => None,
             },
@@ -555,6 +579,17 @@ impl gate_phase {
             | Self::display_fill
             | Self::idle => None,
         }
+    }
+
+    fn accepts_text(self, mode: &vessel_mode, expected: &[u8], actual: &[u8]) -> bool {
+        if cfg!(feature = "ny_filter_peer_test")
+            && self == Self::peer_console_write
+            && matches!(mode, vessel_mode::peering(Some(_)))
+        {
+            return actual.len() == expected.len()
+                && actual.iter().all(|b| (b' '..=b'~').contains(b));
+        }
+        actual == expected
     }
 }
 
@@ -600,7 +635,7 @@ struct vessel_observation {
     purpose: u32,
     bytes: u32,
     /// Captured from the committed body before private storage is wiped.
-    output_byte: Option<u8>,
+    peer_output: Option<peer_text>,
 }
 
 impl vessel_observation {
@@ -613,7 +648,7 @@ impl vessel_observation {
             depth: 0,
             purpose: 0,
             bytes: 0,
-            output_byte: None,
+            peer_output: None,
         }
     }
 }
@@ -699,10 +734,9 @@ struct task_space {
 }
 
 impl task_space {
-    /// The mailbox is the third page of the vessel's writable extent, so its
-    /// physical alias is that extent's base plus two pages.
+    /// The mailbox immediately precedes any planner input pages.
     const fn mailbox_alias(&self) -> u64 {
-        self.writable_base + 2 * page_size
+        self.writable_base + mailbox_offset
     }
 
     const fn arena_alias(&self) -> u64 {
@@ -740,14 +774,15 @@ struct rite_gate_frame {
 const _: () = {
     assert!(code_address == user_window_address + page_size);
     assert!(writable_address == code_address + code_pages * page_size);
-    assert!(
-        writable_address + (native_writable_pages + 1) * page_size == user_window_address + 0x7000
-    );
     assert!(call_size == 40);
     assert!(reply_size == 40);
     assert!(mem::size_of::<rite_gate_frame>() == 22 * mem::size_of::<u64>());
     assert!(arena_address == writable_address + page_size);
-    assert!(mailbox_address == writable_address + 2 * page_size);
+    #[cfg(feature = "ny_filter_peer_test")]
+    assert!(mailbox_address == user_window_address + 0x6000);
+    #[cfg(not(feature = "ny_filter_peer_test"))]
+    assert!(mailbox_address == user_window_address + 0x5000);
+    assert!(mailbox_address + page_size == writable_address + native_writable_pages * page_size);
     assert!(expected_first_text.len() < transport_payload_limit as usize);
     assert!(expected_second_text.len() <= console_capacity);
     assert!(expected_third_text.len() <= console_capacity);
@@ -917,7 +952,7 @@ fn run_once(
         #[cfg(not(feature = "ny_planned_peer_test"))]
         let peer = {
             #[cfg(feature = "ny_serial_peer_test")]
-            let input = Some(receive_key(serial)?);
+            let input = Some(receive_peer_text(serial)?);
             #[cfg(not(feature = "ny_serial_peer_test"))]
             let input = None;
             prepare_peer(
@@ -1208,18 +1243,31 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
             // task rather than a second vessel.
             gate_phase::peer_console_write => {
                 if let vessel_mode::peering(Some(input)) = context.mode {
-                    let output = observation.output_byte.ok_or("ny_vessel_missing_echo")?;
-                    let _ = writeln!(
+                    let output = observation
+                        .peer_output
+                        .ok_or("ny_vessel_missing_peer_output")?;
+                    write!(
                         serial,
-                        r#"{{"schema":1,"event":"kernel.ny_vessel.peer.committed","level":"info","sequence":{},"status":"{}","bytes":{},"composed_by":"image","issued_by":"binding","from_region":false,"entered_ny":false,"input_byte":{},"output_byte":{},"grant":{},"delivery_sequence":{}}}"#,
+                        r#"{{"schema":1,"event":"kernel.ny_vessel.peer.committed","level":"info","sequence":{},"status":"{}","bytes":{},"composed_by":"image","issued_by":"binding","from_region":false,"entered_ny":false,"#,
                         observation.sequence,
                         status,
-                        context.console_copy_length,
-                        input,
-                        output,
-                        observation.grant,
-                        delivery_sequence
-                    );
+                        context.console_copy_length
+                    ).map_err(|_| "ny_vessel_peer_report_failed")?;
+                    #[cfg(feature = "ny_filter_peer_test")]
+                    write!(
+                        serial,
+                        r#""input_hex":"{input:x}","output_hex":"{output:x}","#
+                    )
+                    .map_err(|_| "ny_vessel_peer_report_failed")?;
+                    #[cfg(not(feature = "ny_filter_peer_test"))]
+                    write!(serial, r#""input_byte":{input},"output_byte":{output},"#)
+                        .map_err(|_| "ny_vessel_peer_report_failed")?;
+                    writeln!(
+                        serial,
+                        r#""grant":{},"delivery_sequence":{}}}"#,
+                        observation.grant, delivery_sequence
+                    )
+                    .map_err(|_| "ny_vessel_peer_report_failed")?;
                     continue;
                 }
                 let _ = writeln!(
@@ -1411,6 +1459,10 @@ fn read_header() -> Result<vessel_header, &'static str> {
     let code_end = code_address
         .checked_add(header.image_length)
         .ok_or("ny_vessel_image_extent_invalid")?;
+    #[cfg(feature = "ny_filter_peer_test")]
+    let state_limit = filter::state_limit as u64;
+    #[cfg(not(feature = "ny_filter_peer_test"))]
+    let state_limit = page_size;
     if header.image_length == 0
         || header.image_length > code_pages * page_size
         || carried as u64 != header.image_length
@@ -1429,7 +1481,7 @@ fn read_header() -> Result<vessel_header, &'static str> {
         ]
         .iter()
         .all(|address| (code_address..code_end).contains(address))
-        || !(writable_address..writable_address + page_size).contains(&header.mode_cell)
+        || !(writable_address..writable_address + state_limit).contains(&header.mode_cell)
         || !header
             .mode_cell
             .is_multiple_of(mem::size_of::<u64>() as u64)
@@ -1482,8 +1534,8 @@ fn prepare_task_space(
     image: &task_image<'_>,
 ) -> Result<task_space, &'static str> {
     let header = image.header;
-    // Only the planner needs extra NX pages. Every root retains a full
-    // guard immediately below the stack and the original three mappings.
+    // The planner appends NX input pages after the mailbox. Every root
+    // retains a full guard below the stack and the original three mappings.
     let writable_pages = image.writable_pages();
     let stack_address = writable_address + (writable_pages + 1) * page_size;
     let stack_top = stack_address + page_size;
@@ -1904,14 +1956,23 @@ fn run_peer_while_parked(context: &mut vessel_context) -> Result<(), &'static st
     Ok(())
 }
 
-// The host has already collected the key and staged any file. Bound each
+// The host has already collected the text and staged any file. Bound each
 // machine-to-machine read, including missing data, without paying the much
 // longer interactive setup budget for every stalled UART transfer.
 #[cfg(feature = "ny_serial_peer_test")]
 const peer_polls: u32 = 1_000_000;
 
-#[cfg(feature = "ny_serial_peer_test")]
-fn receive_key(serial: &mut serial_port) -> Result<u8, &'static str> {
+#[cfg(feature = "ny_filter_peer_test")]
+fn receive_peer_text(serial: &mut serial_port) -> Result<peer_text, &'static str> {
+    peer_text::receive(|bytes| {
+        serial
+            .receive_bounded(bytes, peer_polls)
+            .map_err(|_| "ny_vessel_peer_input_failed")
+    })
+}
+
+#[cfg(all(feature = "ny_serial_peer_test", not(feature = "ny_filter_peer_test")))]
+fn receive_peer_text(serial: &mut serial_port) -> Result<peer_text, &'static str> {
     let mut byte = [0];
     serial
         .receive_bounded(&mut byte, peer_polls)
@@ -2088,12 +2149,15 @@ fn check_run_evidence(
                 0,
                 0,
             ),
-            vessel_mode::peering(Some(_)) => (
-                session_input_request_size + 1 + mem::size_of::<u64>(),
-                1,
-                1,
-                0,
-            ),
+            vessel_mode::peering(Some(input)) => {
+                let length = peer_bytes(&input).len();
+                (
+                    session_input_request_size + length + mem::size_of::<u64>(),
+                    length,
+                    1,
+                    0,
+                )
+            }
             vessel_mode::peering(None) => (
                 expected_peer_text.len() + mem::size_of::<u64>(),
                 expected_peer_text.len(),
@@ -2157,9 +2221,11 @@ fn check_run_evidence(
             let expected = gate_phase::peer_console_write
                 .text(&mode)
                 .ok_or("ny_vessel_missing_peer_text")?;
-            if context.console_copy_length != expected.len()
-                || context.console_copy[..context.console_copy_length] != *expected
-            {
+            if !gate_phase::peer_console_write.accepts_text(
+                &mode,
+                expected,
+                &context.console_copy[..context.console_copy_length],
+            ) {
                 return Err("ny_vessel_peer_message_invalid");
             }
         }
@@ -2791,7 +2857,11 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
     observation.status = reply.status;
     observation.bytes = reply.payload_size;
     if phase == gate_phase::peer_console_write && matches!(mode, vessel_mode::peering(Some(_))) {
-        observation.output_byte = Some(context.console_copy[0]);
+        #[cfg(feature = "ny_filter_peer_test")]
+        let output = peer_text::from_bytes(&context.console_copy[..context.console_copy_length])?;
+        #[cfg(not(feature = "ny_filter_peer_test"))]
+        let output = context.console_copy[0];
+        observation.peer_output = Some(output);
     }
     context.observations[index] = observation;
     context.observation_count += 1;
@@ -2948,12 +3018,10 @@ fn complete_admitted(
                 .map_err(|_| "ny_vessel_console_length_invalid")?;
             let text = core::str::from_utf8(&scratch[..length])
                 .map_err(|_| "ny_vessel_console_utf8_invalid")?;
-            // Every write must be printable and must fit the fixture's copy.
-            // Beyond that the two kinds differ: the vessel's own messages are
-            // required to match the expected payload byte for byte, while
-            // the runtime's failure message is upstream's prose and is
-            // required only to be bounded and to name its cause. Pinning its
-            // bytes here would pin a string this repository does not own.
+            // Every write must be printable and fit the fixture's copy.
+            // The vessel and echo peer must match the expected bytes.
+            // The filter must preserve the length. The runtime's failure
+            // message is upstream's prose and must name its cause.
             if !text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
                 || length > console_copy.len()
             {
@@ -2961,7 +3029,7 @@ fn complete_admitted(
             }
             match phase.text(&mode) {
                 Some(expected) => {
-                    if text.as_bytes() != expected {
+                    if !phase.accepts_text(&mode, expected, text.as_bytes()) {
                         return Err("ny_vessel_console_body_invalid");
                     }
                 }
@@ -3029,7 +3097,7 @@ fn complete_admitted(
                 return Err("ny_vessel_input_scratch_clear_failed");
             }
             let input = match &mode {
-                vessel_mode::peering(Some(byte)) => core::slice::from_ref(byte),
+                vessel_mode::peering(Some(input)) => peer_bytes(input),
                 vessel_mode::speaking => expected_delivered_text,
                 _ => return Err("ny_vessel_input_mode_invalid"),
             };

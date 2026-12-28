@@ -2373,6 +2373,20 @@ fn run() -> Result<(), String> {
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             return ny_vessel_smoke::verify_transcript(&transcript);
         }
+        Some("verify-ny-filter-peer-transcript") => {
+            let mut arguments = env::args_os().skip(2);
+            let usage = "verify-ny-filter-peer-transcript requires PATH INPUT OUTPUT";
+            let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
+            let input = arguments.next().ok_or(usage)?;
+            let output = arguments.next().ok_or(usage)?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            return ny_vessel_smoke::verify_filter_peer_transcript(
+                &transcript,
+                input.to_str().ok_or("INPUT must be printable ASCII")?,
+                output.to_str().ok_or("OUTPUT must be printable ASCII")?,
+            );
+        }
         Some(
             command @ ("verify-ny-serial-peer-transcript"
             | "verify-ny-planned-peer-transcript"
@@ -3240,17 +3254,24 @@ fn run() -> Result<(), String> {
             println!("Ny serial peer image inspected: {}", image.path.display());
             Ok(())
         }
-        Some("ny-planned-peer-image") => {
+        Some(command @ ("ny-planned-peer-image" | "ny-filter-peer-image")) => {
             reject_extra_arguments(arguments)?;
-            let image = build_image_with_context(
-                &[
-                    ny_vessel_smoke::feature,
-                    "ny_serial_peer_test",
-                    "ny_planned_peer_test",
-                ],
-                None,
-            )?;
-            println!("Ny planned peer image inspected: {}", image.path.display());
+            let mut features = vec![
+                ny_vessel_smoke::feature,
+                "ny_serial_peer_test",
+                "ny_planned_peer_test",
+            ];
+            let profile = if command == "ny-filter-peer-image" {
+                features.push("ny_filter_peer_test");
+                "filter"
+            } else {
+                "planned"
+            };
+            let image = build_image_with_context(&features, None)?;
+            println!(
+                "Ny {profile} peer image inspected: {}",
+                image.path.display()
+            );
             Ok(())
         }
         Some("ny-vessel-smoke") => {

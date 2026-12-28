@@ -138,7 +138,7 @@ impl<'a> admitted<'a> {
 }
 
 // The fixed byte count is an input bound, never a request to allocate.
-// The final word separates binary data from the later one-byte reply.
+// The final word separates binary data from the later console input.
 pub(super) const input_length: usize = 9_864;
 
 pub(super) fn receive_image(
@@ -160,6 +160,88 @@ pub(super) fn receive_image(
         return Err("ny_plan_trailer_invalid");
     }
     Ok(())
+}
+
+/// The filter makes one bounded, length-preserving pass. The kernel only
+/// transports printable bytes. The host checks the application's result.
+#[cfg(any(test, feature = "ny_filter_peer_test"))]
+pub(super) mod filter {
+    use super::{admitted, page_bytes};
+    use core::fmt;
+
+    const capacity: usize = 16;
+    pub(crate) const state_limit: usize = 0x400;
+    pub(crate) const zeroed_bytes: usize = 8192;
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(crate) struct text {
+        bytes: [u8; capacity],
+        length: u8,
+    }
+
+    impl text {
+        pub(crate) fn receive(
+            mut read: impl FnMut(&mut [u8]) -> Result<(), &'static str>,
+        ) -> Result<Self, &'static str> {
+            let mut length = [0];
+            read(&mut length)?;
+            let mut bytes = [0; capacity];
+            let body = bytes
+                .get_mut(..usize::from(length[0]))
+                .filter(|body| !body.is_empty())
+                .ok_or("ny_vessel_peer_input_length")?;
+            read(body)?;
+            Self::from_bytes(body)
+        }
+
+        pub(crate) fn from_bytes(body: &[u8]) -> Result<Self, &'static str> {
+            if !(1..=capacity).contains(&body.len()) {
+                return Err("ny_vessel_peer_input_length");
+            }
+            if !body.iter().all(|byte| (b' '..=b'~').contains(byte)) {
+                return Err("ny_vessel_peer_input_not_printable");
+            }
+            let mut bytes = [0; capacity];
+            bytes[..body.len()].copy_from_slice(body);
+            Ok(Self {
+                bytes,
+                length: body.len() as u8,
+            })
+        }
+
+        pub(crate) fn as_bytes(&self) -> &[u8] {
+            &self.bytes[..usize::from(self.length)]
+        }
+    }
+
+    impl fmt::LowerHex for text {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            for byte in self.as_bytes() {
+                write!(f, "{byte:02x}")?;
+            }
+            Ok(())
+        }
+    }
+
+    impl admitted<'_> {
+        /// The linked template and the PE keep the same two-page distance
+        /// from entry to .data. The writable lease starts two pages after
+        /// the image base, so both offsets are identical. Keep the used
+        /// prefix below the region and the entire section below the mailbox.
+        pub(crate) fn filter_data(&self, before_mailbox: &[u8]) -> Result<(), &'static str> {
+            let start = self.spans[0].start;
+            if !(state_limit..=page_bytes - capacity).contains(&start) {
+                return Err("ny_plan_filter_layout");
+            }
+            let data = before_mailbox
+                .get(start..start + zeroed_bytes)
+                .ok_or("ny_plan_filter_extent")?;
+            if data.iter().any(|&byte| byte != 0) {
+                return Err("ny_plan_filter_not_zero");
+            }
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -224,6 +306,37 @@ mod frame_tests {
             Err("ny_plan_length_invalid")
         );
         assert_eq!(output, [0; input_length]);
+    }
+
+    #[test]
+    fn filter_reads_one_printable_chunk_and_leaves_the_next_byte() {
+        fn receive_chunk(mut input: &[u8]) -> Result<filter::text, &'static str> {
+            let value = filter::text::receive(|bytes| {
+                let (body, rest) = input.split_at_checked(bytes.len()).ok_or("short_read")?;
+                bytes.copy_from_slice(body);
+                input = rest;
+                Ok(())
+            })?;
+            assert_eq!(input, b"!");
+            Ok(value)
+        }
+        assert_eq!(receive_chunk(b"\x01 !").unwrap().as_bytes(), b" ");
+        assert_eq!(
+            receive_chunk(b"\x10abcdefghABCDEFG~!").unwrap().as_bytes(),
+            b"abcdefghABCDEFG~"
+        );
+        for frame in [&b""[..], b"\x01", b"\x03ab"] {
+            assert_eq!(receive_chunk(frame), Err("short_read"));
+        }
+        for count in [0, 17, 255] {
+            assert_eq!(receive_chunk(&[count]), Err("ny_vessel_peer_input_length"));
+        }
+        for byte in [0, 31, 127, 255] {
+            assert_eq!(
+                receive_chunk(&[2, b'A', byte]),
+                Err("ny_vessel_peer_input_not_printable")
+            );
+        }
     }
 }
 
@@ -305,6 +418,45 @@ mod tests {
         let (mut template, offer) = fixture(records);
         template[96] = 0;
         assert!(admitted::check(&template, base, peer, &large_input, &offer).is_err());
+    }
+
+    #[test]
+    fn filter_data_is_clear_and_disjoint_from_state_and_mailbox() {
+        let (mut template, offer) = fixture(cases);
+        let mut writable = [0; 3 * page_bytes];
+        for start in [
+            filter::state_limit - 1,
+            filter::state_limit,
+            0xb40,
+            page_bytes - 15,
+        ] {
+            let entry = base + start as u64;
+            template[policy_offset..policy_offset + 8].copy_from_slice(&entry.to_le_bytes());
+            template[policy_offset + 8..policy_offset + 16]
+                .copy_from_slice(&(entry + page_bytes as u64).to_le_bytes());
+            let plan = admitted::check(&template, base, peer, input, &offer);
+            if start == page_bytes - 15 {
+                // This late an entry would overlap the linked policy too.
+                assert!(plan.is_err());
+                continue;
+            }
+            let plan = plan.unwrap();
+            if start < filter::state_limit {
+                assert_eq!(plan.filter_data(&writable), Err("ny_plan_filter_layout"));
+                continue;
+            }
+            let end = start + filter::zeroed_bytes;
+            assert_eq!(
+                plan.filter_data(&writable[..end - 1]),
+                Err("ny_plan_filter_extent")
+            );
+            assert_eq!(plan.filter_data(&writable[..end]), Ok(()));
+            for index in [start, start + page_bytes, end - 1] {
+                writable[index] = 1;
+                assert_eq!(plan.filter_data(&writable), Err("ny_plan_filter_not_zero"));
+                writable[index] = 0;
+            }
+        }
     }
 
     #[test]

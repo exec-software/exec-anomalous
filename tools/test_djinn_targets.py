@@ -49,6 +49,11 @@ class target_tests(unittest.TestCase):
             "windows-x64-getkey-launch",
             "windows-x64-getkey-wine",
             "windows-x64-getkey-smoke",
+            "windows-x64-rot13",
+            "windows-x64-rot13-image",
+            "windows-x64-rot13-launch",
+            "windows-x64-rot13-smoke",
+            "windows-x64-rot13-wine",
             "windows-x64-inspect",
             "windows-x64-wine-reference",
             "windows-x64-guest-smoke",
@@ -269,6 +274,33 @@ class target_tests(unittest.TestCase):
                 self.process.reset_mock()
                 self.assertEqual(self.invoke(name, *args), 2)
                 self.process.assert_not_called()
+
+    def test_rot13_accepts_one_bounded_printable_text_argument(self):
+        script = "tools/windows-x64/rot13.sh"
+        target = "windows-x64-rot13"
+        paths = ("guest image", "Publisher's files/$HOME *.exe")
+        for name, mode, prefix in [(target, "run", ()), (target + "-launch", "launch", paths)]:
+            for args in ((), (" ",), ("~",), ("Hello, Ny!",), (" 0123456789ABCD ",)):
+                with self.subTest(name=name, args=args):
+                    self.process.reset_mock()
+                    self.assertEqual(self.invoke(name, *prefix, *args), 0)
+                    self.assertEqual(self.commands(), [(script, mode, *prefix, *args)])
+            for args in (("",), ("A" * 17,), ("ø",), ("a\nb",), ("\x7f",), ("A", "B")):
+                with self.subTest(name=name, args=args):
+                    self.process.reset_mock()
+                    self.assertEqual(self.invoke(name, *prefix, *args), 2)
+                    self.process.assert_not_called()
+        for args in ((), ("guest image",), ("", paths[1]), (paths[0], "")):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(target + "-launch", *args), 2)
+            self.process.assert_not_called()
+        for mode in ("image", "smoke", "wine"):
+            self.process.reset_mock()
+            name = f"{target}-{mode}"
+            self.assertEqual(self.invoke(name, "extra"), 2)
+            self.process.assert_not_called()
+            self.assertEqual(self.invoke(name), 0)
+            self.assertEqual(self.commands(), [(script, mode)])
 
     def test_guest_launch_modes_and_stream_validation(self):
         for mode in ("desktop", "workspace"):

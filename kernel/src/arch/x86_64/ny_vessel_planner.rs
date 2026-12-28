@@ -72,6 +72,19 @@ pub(super) unsafe fn populate(
             if length as u64 > code.length {
                 return Err("ny_plan_code_extent");
             }
+            #[cfg(feature = "ny_filter_peer_test")]
+            {
+                if writable.length != native_writable_pages * page_size {
+                    return Err("ny_plan_filter_writable_extent");
+                }
+                // SAFETY: The inactive, cleared writable lease covers the
+                // prefix before the mailbox. Only the verified state area
+                // can receive a mode cell after this check.
+                let private = unsafe {
+                    core::slice::from_raw_parts(writable.base as *const u8, mailbox_offset as usize)
+                };
+                plan.filter_data(private)?;
+            }
             // SAFETY: The inactive code lease covers the checked template.
             // This borrow ends before the first user mapping is installed.
             let bytes = unsafe { core::slice::from_raw_parts_mut(code.base as *mut u8, length) };
@@ -169,7 +182,7 @@ fn prepare<'a>(
 }
 
 /// COM1 is already initialized. Keep the receive lease outside both user
-/// roots and release it on framing, planning, identity or key rejection too.
+/// roots and release it on framing, planning, identity or console input rejection too.
 pub(super) fn receive_peer(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
@@ -208,12 +221,12 @@ pub(super) fn receive_peer(
             write!(serial, "{byte:02x}").map_err(|_| "ny_plan_report_failed")?;
         }
         writeln!(serial, "\"}}").map_err(|_| "ny_plan_report_failed")?;
-        let key = receive_key(serial)?;
+        let text = receive_peer_text(serial)?;
         let peer = prepare_peer(
             allocator,
             kernel_cr3,
             screen,
-            vessel_mode::peering(Some(key)),
+            vessel_mode::peering(Some(text)),
             &task_image {
                 header,
                 source: source::prepared(&plan),
@@ -229,11 +242,15 @@ pub(super) fn receive_peer(
         return Err("ny_plan_source_accounting");
     }
     let (peer, input_bytes, copied_bytes) = received?;
-    writeln!(
+    write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":{},"copied_bytes":{},"bindings":{},"planner_exits":1,"planner_released":true,"source_released":true}}"#,
+        r#"{{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":{},"copied_bytes":{},"bindings":{},"planner_exits":1,"planner_released":true,"source_released":true"#,
         input_bytes, copied_bytes, bindings
     ).map_err(|_| "ny_plan_report_failed")?;
+    #[cfg(feature = "ny_filter_peer_test")]
+    write!(serial, r#","zeroed_bytes":{}"#, filter::zeroed_bytes)
+        .map_err(|_| "ny_plan_report_failed")?;
+    writeln!(serial, "}}").map_err(|_| "ny_plan_report_failed")?;
     // Walk the peer's private tables independently of the mapping policy.
     // Both physical destinations and the effective rights must match.
     let space = &peer.space;

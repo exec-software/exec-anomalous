@@ -2,7 +2,16 @@
 # Build the separate ring-3 Ny planner with the Ny vessel's pinned SDK.
 set -euo pipefail
 export LC_ALL=C
-[[ $# == 1 && -n $1 ]] || { echo 'usage: plan/build.sh OUTPUT_DIRECTORY' >&2; exit 2; }
+if [[ $# -lt 1 || $# -gt 2 || -z $1 ]]; then
+    echo 'usage: plan/build.sh OUTPUT_DIRECTORY [getkey|rot13]' >&2
+    exit 2
+fi
+profile=${2-getkey}
+case $profile in
+    getkey) mailbox=0x600000005000 ;;
+    rot13) mailbox=0x600000006000 ;;
+    *) echo "Unknown Windows planner profile: $profile" >&2; exit 2 ;;
+esac
 src=$(cd "$(dirname "$0")" && pwd -P)
 # Ask the same verifier that packages the native vessel. Use its resolved
 # directory for all tools, even if the runtime symlink is later redirected.
@@ -16,7 +25,7 @@ out=$(cd "$1" && pwd -P)
     sha256sum manifest.json nilcompiler nilassembler nilinterpreter nillib/native/libnilruntime_freestanding.a
 ) >"$out/planner-sdk.txt"
 cd "$out"
-"$sdk/nilcompiler" --quiet --no-bundle --no-stdlib -o planner.nil "$src/getkey.ny"
+"$sdk/nilcompiler" --quiet --no-bundle --no-stdlib -o planner.nil "$src/$profile.ny"
 "$sdk/nilassembler" --unmanaged --freestanding --no-red-zone --code-model large \
     -o planner.o planner.nil
 nm -u planner.o | awk '{print $NF}' | sort >planner.imports
@@ -30,7 +39,7 @@ planner_dword
 planner_equal
 planner_span
 IMPORTS
-as --64 --fatal-warnings -o planner-entry.o "$src/entry.S"
+as --64 --fatal-warnings --defsym "mailbox=$mailbox" -o planner-entry.o "$src/entry.S"
 ld --build-id=none --fatal-warnings --no-undefined --orphan-handling=error \
     -nostdlib -static -z max-page-size=0x1000 -T "$src/planner.ld" -o planner.elf \
     planner-entry.o planner.o "$sdk/nillib/native/libnilruntime_freestanding.a"

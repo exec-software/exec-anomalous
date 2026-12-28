@@ -1,11 +1,13 @@
 # SysV bindings for a separate, integer-only Ny task. The input is a copy
 # in private RW, non-executable pages. The supervisor compares it with
 # its private receive buffer after exit. Output is seven 16-byte records.
-.set file_base, 0x600000006000
+# The filter reserves one extra writable page before the mailbox.
+# The input starts on the next page. Three input pages and a guard
+# separate it from the task's single stack page.
+.set file_base, mailbox + 0x1000
 .set file_bytes, 9864
 .set plan_base, 0x600000004000
-.set mailbox, 0x600000005000
-.set stack_top, 0x60000000b000
+.set stack_top, file_base + 0x5000
 .set exit_trace, 0x4e59564553534c32
 
 .section .text.planner_entry,"ax",@progbits

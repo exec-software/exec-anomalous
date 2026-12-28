@@ -193,6 +193,11 @@ def targets() -> dict[str, str]:
         "windows-x64-getkey-launch": "Boot a built image with a separate GetKey file and optional key",
         "windows-x64-getkey-smoke": "Verify independent file delivery, GetKey input, echo and exit",
         "windows-x64-getkey-wine": "Compare GetKey on the host with Wine",
+        "windows-x64-rot13": "Boot LTR Data ROT13 with up to 16 printable ASCII characters",
+        "windows-x64-rot13-image": "Build the ROT13 guest image without an executable",
+        "windows-x64-rot13-launch": "Boot a built image with a separate ROT13 file and optional text",
+        "windows-x64-rot13-smoke": "Verify ROT13 file delivery, text output, EOF and exit",
+        "windows-x64-rot13-wine": "Compare ROT13 on the host with Wine",
         "windows-x64-inspect": "Build and validate the two-import Windows PE32+ fixture",
         "windows-x64-wine-reference": "Check the Windows x64 console client against host Wine",
         "windows-x64-guest-smoke": "Trace the Windows x64 console call in the Ny vessel",
@@ -904,16 +909,26 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name not in targets():
             print(f"Unknown Anomalous target: {name}", file=sys.stderr)
             return 2
-        elif name in ("windows-x64-getkey", "windows-x64-getkey-launch"):
-            launch = name == "windows-x64-getkey-launch"
+        elif name.removesuffix("-launch") in ("windows-x64-getkey", "windows-x64-rot13"):
+            launch = name.endswith("-launch")
+            program = name.removesuffix("-launch").removeprefix("windows-x64-")
+            label, limit = ("KEY", 1) if program == "getkey" else ("TEXT", 16)
             if launch and (len(args) not in (2, 3) or not all(args[:2])):
-                print(f"Usage: ./djinn run -- {name} IMAGE_DIR EXE [KEY]", file=sys.stderr)
+                print(f"Usage: ./djinn run -- {name} IMAGE_DIR EXE [{label}]", file=sys.stderr)
                 return 2
-            keys = args[2:] if launch else args
-            if len(keys) > 1 or (keys and not (len(keys[0]) == 1 and " " <= keys[0] <= "~")):
-                print(f"{name} accepts one optional printable ASCII key", file=sys.stderr)
+            values = args[2:] if launch else args
+            if len(values) > 1 or any(
+                not (1 <= len(value) <= limit and value.isascii() and value.isprintable())
+                for value in values
+            ):
+                expected = (
+                    "printable ASCII key"
+                    if limit == 1
+                    else f"text argument of 1 to {limit} printable ASCII characters"
+                )
+                print(f"{name} accepts one optional {expected}", file=sys.stderr)
                 return 2
-            work.command("tools/windows-x64/getkey.sh", "launch" if launch else "run", *args)
+            work.command(f"tools/windows-x64/{program}.sh", "launch" if launch else "run", *args)
         elif args:
             print(f"{name} takes no arguments", file=sys.stderr)
             return 2
@@ -941,8 +956,9 @@ def run(root: Path, name: str, args: list[str]) -> int:
                 print(f"Run git submodule update --init {Path(script).parents[1]}", file=sys.stderr)
                 return 1
             work.command(script, action, env={"NIL_SDK": _nil_sdk(work)})
-        elif name.startswith("windows-x64-getkey-"):
-            work.command("tools/windows-x64/getkey.sh", name.removeprefix("windows-x64-getkey-"))
+        elif name.startswith(("windows-x64-getkey-", "windows-x64-rot13-")):
+            program, mode = name.removeprefix("windows-x64-").split("-", 1)
+            work.command(f"tools/windows-x64/{program}.sh", mode)
         elif name == "windows-x64-inspect":
             work.command("tools/windows-x64/proof.sh", "inspect")
         elif name == "windows-x64-wine-reference":

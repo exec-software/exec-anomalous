@@ -94,6 +94,12 @@ from its publisher or reads the operator's own copy. The executable and
 generated images containing its code stay local. They are outside the
 repository's MIT license. Consult the publisher's terms before redistribution.
 
+The [text filter proof](tools/windows-x64/README.md#run-rot13) uses
+LTR Data's `rot13.exe` from the [x64 utilities archive](https://static.ltr-data.se/files/win64/exefiles.zip).
+The driver downloads it separately or reads a local copy. The archive
+and utility are outside this repository and its license. The filter uses
+the zero-duration case of [Sleep](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-sleep).
+
 The guest implements a narrow subset of Microsoft's
 [SetConsoleMode](https://learn.microsoft.com/en-us/windows/console/setconsolemode),
 [ReadFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-readfile)

@@ -8,7 +8,12 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Windows x64 checkpoint — GetKey
+## Windows x64 checkpoint — GetKey and ROT13
+
+LTR Data's [ROT13 utility](../Development/2026-12-28%20Windows%20x64%20text%20filter.md)
+runs in a second opt-in image. The guest accepts one short printable
+string, observes the application's changed bytes and checks exit after
+EOF. [Run the filter](../../tools/windows-x64/README.md#run-rot13).
 
 The publisher's x64 `getkey.exe` now runs as a separate user task.
 All 95 printable inputs matched Wine for echo and exit status. The

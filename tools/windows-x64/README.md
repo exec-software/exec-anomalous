@@ -1,10 +1,71 @@
 # Windows x64 on Anomalous
 
-The opt-in guest runs [LTR Data's GetKey](https://www.ltr-data.se/opencode.html/#CmdUtils),
-a Windows console utility for batch files. It echoes one key and exits
-with a value the caller can use. Anomalous executes the publisher's
-original x64 instructions in a supervised user task. No Windows installation
-or Wine runtime is needed in the guest.
+Anomalous runs two published [LTR Data command-line utilities](https://www.ltr-data.se/opencode.html/#CmdUtils)
+in separate opt-in images. GetKey echoes one key and sets an exit code.
+ROT13 changes text in a writable buffer and reads again until EOF.
+Both run the publisher's original x64 instructions in a supervised
+user task. Neither image needs Windows or Wine in the guest.
+
+## Run ROT13
+
+From the repository root on x86-64 Linux, initialize Oculus and install
+the [freestanding Ny vessel SDK](../../docs/optional-runtime.md#uniscreen-guest).
+The build uses Rust, GNU binutils and QEMU with TCG logging. The driver
+accepts `ANOMALOUS_ROT13_EXE` pointing to the [reviewed release](../../notebook/Development/2026-12-28%20Windows%20x64%20text%20filter.md).
+Otherwise it uses curl and unzip to extract only `rot13.exe` from the
+[publisher's x64 archive](https://static.ltr-data.se/files/win64/exefiles.zip).
+Both paths verify the file digest. A hosted NIL SDK is optional for this profile.
+
+```sh
+python3 -I -B tools/source_units.py init oculus
+./djinn run -- windows-x64-rot13 'Hello, Ny!'
+```
+
+Expect `ROT13 (tcg 96M) printed Uryyb, Al! and exited 0`. The default is
+`Hello, Ny!`. Quote a single string of 1–16 printable ASCII characters.
+The driver sends the length and text after the guest accepts the PE.
+The [Ny planner](plan/rot13.ny) checks four sections and resolves five
+imports. The guest verifies 524 prepared bytes and 8,192 zeroed bytes.
+The application receives a short read, modifies the data, writes the
+counted result, receives a successful zero-byte read and exits.
+
+Build a disk without the publisher file and reuse it with an external
+copy. Set `image` to the printed ROT13 image directory. Launch uses
+the host verifier and QEMU, with no SDK or source units required.
+
+```sh
+./djinn run -- windows-x64-rot13-image
+image=/absolute/path/to/rot13-image-directory
+exe=/absolute/path/to/rot13.exe
+./djinn run -- windows-x64-rot13-launch "$image" "$exe" 'Hello, Ny!'
+```
+
+### Check the filter
+
+```sh
+./djinn run -- windows-x64-rot13-smoke
+./djinn run -- windows-x64-rot13-wine
+```
+
+Both commands use ten samples covering every printable ASCII byte.
+The guest test traces every launch at 96 or 320 MiB. It also repeats
+the seven file refusal cases below, swapping WriteFile and Sleep for
+the import-order test, then checks oversized, nonprintable and truncated
+input after file acceptance. All refusals must precede application entry.
+The optional Wine command runs only on the host.
+
+In the printed evidence directory, `stdout-*.bin` holds bytes decoded
+from the verified guest output. The 51 serial records include the
+observed input and output in lowercase hexadecimal. To check the
+second smoke sample from the repository root, use the following command.
+
+```sh
+cargo xtask verify-ny-filter-peer-transcript /absolute/path/to/serial-tcg-320M-48656c6c6f2c204e7921.log 'Hello, Ny!' 'Uryyb, Al!'
+```
+
+[ADR 0261](../../docs/adr/0261-run-a-windows-text-filter.md) describes
+the single-chunk limit, the `Sleep(0)` behavior and the separate disk
+for each reviewed application.
 
 ## Run GetKey
 

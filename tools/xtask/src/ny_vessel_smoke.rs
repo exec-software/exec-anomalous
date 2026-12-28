@@ -204,8 +204,15 @@ pub(super) fn smoke() -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum expected_peer<'a> {
+    native,
+    echo(u8, u8),
+    filter(&'a str, &'a str),
+}
+
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    verify_records(transcript, None, &[])
+    verify_records(transcript, expected_peer::native, &[])
 }
 
 /// The caller supplies the injected byte and expected exit independently.
@@ -215,7 +222,7 @@ pub(super) fn verify_serial_peer_transcript(
     input_byte: u8,
     exit_code: u8,
 ) -> Result<(), String> {
-    verify_records(transcript, Some((input_byte, exit_code)), &[])
+    verify_records(transcript, expected_peer::echo(input_byte, exit_code), &[])
 }
 
 pub(super) fn verify_planned_peer_transcript(
@@ -223,7 +230,11 @@ pub(super) fn verify_planned_peer_transcript(
     input_byte: u8,
     exit_code: u8,
 ) -> Result<(), String> {
-    verify_records(transcript, Some((input_byte, exit_code)), &[prepared_image])
+    verify_records(
+        transcript,
+        expected_peer::echo(input_byte, exit_code),
+        &[prepared_image],
+    )
 }
 
 pub(super) fn verify_streamed_peer_transcript(
@@ -233,7 +244,7 @@ pub(super) fn verify_streamed_peer_transcript(
 ) -> Result<(), String> {
     verify_records(
         transcript,
-        Some((input_byte, exit_code)),
+        expected_peer::echo(input_byte, exit_code),
         &[accepted_stream, prepared_stream],
     )
 }
@@ -245,8 +256,32 @@ pub(super) fn verify_sectioned_peer_transcript(
 ) -> Result<(), String> {
     verify_records(
         transcript,
-        Some((input_byte, exit_code)),
+        expected_peer::echo(input_byte, exit_code),
         &[accepted_stream, prepared_stream, section_permissions],
+    )
+}
+
+/// A single, length-preserving text delivery followed by EOF. The host
+/// supplies both byte strings independently of what the guest recorded.
+pub(super) fn verify_filter_peer_transcript(
+    transcript: &str,
+    input: &str,
+    output: &str,
+) -> Result<(), String> {
+    for (name, text) in [("INPUT", input), ("OUTPUT", output)] {
+        if !(1..=16).contains(&text.len()) || !text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+            return Err(format!(
+                "{name} must contain 1 to 16 printable ASCII characters"
+            ));
+        }
+    }
+    if input.len() != output.len() {
+        return Err("filter output length must match the input length".into());
+    }
+    verify_records(
+        transcript,
+        expected_peer::filter(input, output),
+        &[accepted_filter, prepared_filter, section_permissions],
     )
 }
 
@@ -255,11 +290,13 @@ pub(super) fn verify_sectioned_peer_transcript(
 const prepared_image: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":384,"bindings":5,"planner_exits":1,"planner_released":true}"#;
 const accepted_stream: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.accepted","level":"info","transport":"com1","input_bytes":9864,"sha256":"2f27a4973bb8a036a1383daac8be8bb2f775d39da37da4e080ca6536e7432cea"}"#;
 const prepared_stream: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":384,"bindings":5,"planner_exits":1,"planner_released":true,"source_released":true}"#;
+const accepted_filter: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.accepted","level":"info","transport":"com1","input_bytes":9864,"sha256":"990842d8ea734d2756a2ec3636a9c09b88036e58295f02b244ee7f5c35ce49b7"}"#;
+const prepared_filter: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":524,"bindings":5,"planner_exits":1,"planner_released":true,"source_released":true,"zeroed_bytes":8192}"#;
 const section_permissions: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.sections","level":"info","code_pages":1,"read_only_pages":1,"code_writable":false,"data_writable":false,"data_executable":false,"verified":true}"#;
 
 fn verify_records(
     transcript: &str,
-    serial_peer: Option<(u8, u8)>,
+    expected: expected_peer<'_>,
     image_records: &[&str],
 ) -> Result<(), String> {
     let mut records = Vec::new();
@@ -468,16 +505,28 @@ fn verify_records(
         "entered_ny",
     ];
     // The serial peer consumes one additional input rite before its write.
-    let extra_delivery = u64::from(serial_peer.is_some());
-    let (peer_bytes, peer_exit) = if let Some((input, exit)) = serial_peer {
-        fields.extend(["input_byte", "output_byte", "grant", "delivery_sequence"]);
-        require_number(peer, expected_events[15], "input_byte", u64::from(input))?;
-        require_number(peer, expected_events[15], "output_byte", u64::from(input))?;
+    let extra_delivery = u64::from(!matches!(expected, expected_peer::native));
+    if extra_delivery != 0 {
+        fields.extend(["grant", "delivery_sequence"]);
         require_number(peer, expected_events[15], "grant", 37)?;
         require_number(peer, expected_events[15], "delivery_sequence", 1)?;
-        (1, u64::from(exit))
-    } else {
-        (expected_peer_bytes, expected_peer_exit_code)
+    }
+    let (peer_bytes, peer_exit) = match expected {
+        expected_peer::native => (expected_peer_bytes, expected_peer_exit_code),
+        expected_peer::echo(input, exit) => {
+            fields.extend(["input_byte", "output_byte"]);
+            require_number(peer, expected_events[15], "input_byte", u64::from(input))?;
+            require_number(peer, expected_events[15], "output_byte", u64::from(input))?;
+            (1, u64::from(exit))
+        }
+        expected_peer::filter(input, output) => {
+            for (field, text) in [("input_hex", input), ("output_hex", output)] {
+                fields.push(field);
+                let hex: String = text.bytes().map(|byte| format!("{byte:02x}")).collect();
+                require_string(peer, expected_events[15], field, &hex)?;
+            }
+            (output.len() as u64, 0)
+        }
     };
     require_control_header(peer, expected_events[15], &fields)?;
     require_number(peer, expected_events[15], "sequence", 1 + extra_delivery)?;
@@ -882,7 +931,7 @@ mod tests {
         assert!(verify_transcript(&transcript).is_err());
         assert!(verify_serial_peer_transcript(&transcript, 66, 97).is_err());
         assert!(verify_serial_peer_transcript(&transcript, 65, 98).is_err());
-        reject_field_mutations(records, Some((65, 97)), &[]);
+        reject_field_mutations(records, expected_peer::echo(65, 97), &[]);
     }
 
     #[test]
@@ -921,7 +970,7 @@ mod tests {
             assert!(verify(&altered).is_err());
         }
         assert!(verify_streamed_peer_transcript(&transcript, 65, 97).is_err());
-        reject_field_mutations(records, Some((65, 97)), &[prepared_image]);
+        reject_field_mutations(records, expected_peer::echo(65, 97), &[prepared_image]);
     }
 
     #[test]
@@ -974,7 +1023,11 @@ mod tests {
             altered[index] = &changed;
             assert!(verify(&altered).is_err());
         }
-        reject_field_mutations(records, Some((65, 97)), &[accepted_stream, prepared_stream]);
+        reject_field_mutations(
+            records,
+            expected_peer::echo(65, 97),
+            &[accepted_stream, prepared_stream],
+        );
     }
 
     #[test]
@@ -1024,19 +1077,65 @@ mod tests {
         }
         reject_field_mutations(
             records,
-            Some((65, 97)),
+            expected_peer::echo(65, 97),
             &[accepted_stream, prepared_stream, section_permissions],
         );
     }
 
     #[test]
+    fn filter_peer_requires_the_pinned_image_zero_fill_and_both_byte_strings() {
+        let mut records = serial_fixture();
+        records[15] = r#"{"schema":1,"event":"kernel.ny_vessel.peer.committed","level":"info","sequence":2,"status":"ok","bytes":10,"composed_by":"image","issued_by":"binding","from_region":false,"entered_ny":false,"input_hex":"48656c6c6f2c204e7921","output_hex":"55727979622c20416c21","grant":37,"delivery_sequence":1}"#;
+        records[16] = r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":3,"status":"ok","run":"peering","code":0,"returned_from_ny":false}"#;
+        let accepted = r#"{"schema":1,"event":"kernel.ny_vessel.image.accepted","level":"info","transport":"com1","input_bytes":9864,"sha256":"990842d8ea734d2756a2ec3636a9c09b88036e58295f02b244ee7f5c35ce49b7"}"#;
+        let prepared = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":524,"bindings":5,"planner_exits":1,"planner_released":true,"source_released":true,"zeroed_bytes":8192}"#;
+        records.splice(8..8, [accepted, prepared, section_permissions]);
+        assert_eq!(records.len(), 51);
+        let transcript = records.join("\r\n");
+        let (input, output) = ("Hello, Ny!", "Uryyb, Al!");
+        let verify = |text: &str| verify_filter_peer_transcript(text, input, output);
+        verify(&transcript).unwrap();
+        assert!(verify_sectioned_peer_transcript(&transcript, 72, 0).is_err());
+        assert!(verify_filter_peer_transcript(&transcript, "Hello, NY!", output).is_err());
+        assert!(verify_filter_peer_transcript(&transcript, input, input).is_err());
+        for (original, replacement) in [
+            (accepted, accepted_stream),
+            (prepared, prepared_stream),
+            (r#""zeroed_bytes":8192"#, r#""zeroed_bytes":8191"#),
+            ("55727979622c20416c21", "55727979622C20416C21"),
+            ("48656c6c6f2c204e7921", "48656c6c6f2c204e79"),
+        ] {
+            let changed = transcript.replace(original, replacement);
+            assert_ne!(changed, transcript);
+            assert!(verify(&changed).is_err());
+        }
+        reject_field_mutations(
+            records,
+            expected_peer::filter(input, output),
+            &[accepted_filter, prepared_filter, section_permissions],
+        );
+    }
+
+    #[test]
+    fn filter_peer_checks_text_arguments_before_reading_evidence() {
+        for bad in ["", "12345678901234567", "\n", "\x7f", "é"] {
+            for (field, input, output) in [("INPUT", bad, "a"), ("OUTPUT", "b", bad)] {
+                let error = verify_filter_peer_transcript("", input, output).unwrap_err();
+                assert!(error.starts_with(field), "{error}");
+            }
+        }
+        let error = verify_filter_peer_transcript("", "ok", "a").unwrap_err();
+        assert!(error.contains("length"), "{error}");
+    }
+
+    #[test]
     fn rejects_missing_changed_duplicate_and_unexpected_vessel_fields() {
-        reject_field_mutations(fixture(), None, &[]);
+        reject_field_mutations(fixture(), expected_peer::native, &[]);
     }
 
     fn reject_field_mutations(
         records: Vec<&str>,
-        serial_peer: Option<(u8, u8)>,
+        expected: expected_peer<'_>,
         image_records: &[&str],
     ) {
         for (index, line) in records.iter().enumerate().skip(7) {
@@ -1044,7 +1143,7 @@ mod tests {
                 let mut lines = records.clone();
                 lines[index] = &changed;
                 assert!(
-                    verify_records(&lines.join("\n"), serial_peer, image_records).is_err(),
+                    verify_records(&lines.join("\n"), expected, image_records).is_err(),
                     "accepted {index} {changed}"
                 );
             };

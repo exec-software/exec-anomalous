@@ -584,8 +584,13 @@ not a fallback.
   only the peer receives the loaded image. Under
   [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md) the host
   supplies the complete file over COM1 after boot, and the guest checks the
-  proposed placement and whole-file digest before peer creation. General image
-  admission and dynamic library loading remain open.
+  proposed placement and whole-file digest before peer creation.
+  [ADR 0260](../../docs/adr/0260-separate-windows-code-and-imports.md)
+  separates executable code from read-only, non-executable imports.
+  [ADR 0261](../../docs/adr/0261-run-a-windows-text-filter.md) admits a
+  second pinned utility in a separate image with zero-filled writable
+  data and a bounded read, write and EOF sequence. General image admission
+  and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and
 the Wine project and its contributors, in [the project notices](../../notice.md)

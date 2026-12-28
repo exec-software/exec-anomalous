@@ -242,6 +242,14 @@ Then use `./djinn run -- windows-x64-getkey-launch IMAGE_DIR EXE [KEY]`.
 Launch requires the hosted SDK, QEMU and the Rust host verifier. It
 sends the file after the guest signals readiness and reuses the disk.
 
+Run `./djinn run -- windows-x64-rot13 'Hello, Ny!'` for the
+[released Windows text filter](../tools/windows-x64/README.md#run-rot13).
+Use `ANOMALOUS_ROT13_EXE` for a local copy. The driver otherwise selects
+the pinned x64 archive. Use `windows-x64-rot13-image` to build without the
+file, then `windows-x64-rot13-launch IMAGE_DIR EXE [TEXT]` to reuse it.
+`windows-x64-rot13-smoke` traces ten samples and checks the refusal paths.
+`windows-x64-rot13-wine` runs the same samples on the host.
+
 ## Maintain the build commands
 
 The [Matrix entry point](../.execute/djinn/code/src/main.matrix) checks
