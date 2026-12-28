@@ -14,9 +14,10 @@ default branch leaves that selection unchanged.
 
 The [inventory](../tools/source_units.py) records each version and commit.
 [Repository URLs](../.gitmodules) follow the [package hierarchy](package-layout.md).
-The first Rust packages use `v0.1.0` to match their Cargo manifests.
-Other new units start at `v1-rc.1`. A mount such as `crates/abi` keeps
-the Cargo package name `anomalous-abi` and the shared root lockfile.
+Djinn pins use [rolling releases](adr/0174-adopt-the-rolling-version-scheme.md),
+starting with `v1-rc.1` for the extracted projects. Cargo keeps its own
+package version. For example, `crates/abi` still builds as `anomalous-abi`
+version `0.1.0` using the shared root lockfile.
 
 ## Get the sources
 

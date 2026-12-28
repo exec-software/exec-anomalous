@@ -24,7 +24,11 @@ The six existing public pins retain their ownership. Neither private codex
 participates in the public build.
 
 Each new repository declares a Djinn `project-unit`, a version, license,
-source package and explicit build and test recipes. Package the sources
+source package and explicit build and test recipes. Follow
+[ADR 0174](0174-adopt-the-rolling-version-scheme.md) for the Djinn version.
+The initial `v0.1.0` tags on the Rust imports stay in history. The first
+parent selection for development uses rolling candidates, starting at
+`v1-rc.1`, independently of Cargo package versions. Package the sources
 independently with the Execute Starter Kit. Build them in the assembled
 workspace so Rust dependencies, guest linker settings, image layouts and
 SDK choices stay consistent. The Ny guest and Darwin veil follow the

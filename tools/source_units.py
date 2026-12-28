@@ -39,65 +39,67 @@ UNITS = {
     "vesper/radeon": unit("673c7aae519266b59ef2eb2afbcfb608085773a1", "v1-rc.1", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
-    "crates/abi": unit("74d44fdd11cc45cb23e21e7b216a86b649f4665e", "v0.1.0", True),
-    "crates/desktop-compositor": unit("942734bfffd77d5345d452a58121fd3ac948402a", "v0.1.0", True),
-    "crates/desktop-recovery": unit("90119604d5f19e07c22e98e8cbf99806ac25a695", "v0.1.0", True),
-    "crates/desktop-renderer": unit("2509f475542ac26955f5c4417b855717e061a75d", "v0.1.0", True),
-    "crates/desktop-scene": unit("79edb5f6107fdc2d7f913c67a87062b90f78372a", "v0.1.0", True),
-    "crates/desktop-service": unit("5f4d1a3ccfd54305ab34e8612cbb253e6318cab9", "v0.1.0", True),
-    "crates/desktop-theme": unit("3f14a4afbf0436d37f11391d3ce2892899c46914", "v0.1.0", True),
-    "crates/desktop-transport": unit("e10d9d6fe699c6651ed44f32a7d1bf6687d84c0c", "v0.1.0", True),
-    "crates/desktop-workspace": unit("7277bf781734a422232da1b327711b9acc2ba4fe", "v0.1.0", True),
-    "crates/document-protocol": unit("2697aadb26490c4ee2ce0be9ee5b6c67553b872c", "v0.1.0", True),
-    "crates/editor-contract": unit("bcd483c2df248e478518c6ca62e78f44ea1065b1", "v0.1.0", True),
-    "crates/elf-adapter": unit("4d1d03fab1abb9a5522e8a698e33d922f1838d28", "v0.1.0", True),
-    "crates/macho-adapter": unit("07a616f6f8cf562e8635ade7db5fd6e5b228288c", "v0.1.0", True),
-    "crates/native-runtime": unit("bbf1301055434d7ebb2c17973a6119aee7dacc36", "v0.1.0", True),
-    "crates/program-executor": unit("035d6e5797e3d0a94fb9af3d6c69bfd46a816e23", "v0.1.0", True),
-    "crates/program-flow": unit("9e51df83dc55f17430f1ddd9a0f5f276af5b1164", "v0.1.0", True),
-    "crates/program-manifest": unit("ef960ecb0c074f706830101a21e36453e0957bc5", "v0.1.0", True),
-    "crates/session-router": unit("569dc16cb65040e3e67eeabf88ba8955a64fe771", "v0.1.0", True),
-    "crates/session": unit("b8bcf297de816bc7ce29f5de413af9a8229cef63", "v0.1.0", True),
-    "crates/veil-protocol": unit("c3044d6aafbabad5d31d89952caf6af8f36291e3", "v0.1.0", True),
-    "crates/window-surface": unit("f8e48903a27e5b3a0672236c5e6067532881ea8c", "v0.1.0", True),
+    "crates/abi": unit("6fa57b72cc6cfe1cf16ed5875a8143273d977722", "v1-rc.1", True),
+    "crates/desktop-compositor": unit("aa0b589c14cfe55c3d7df96c8e2a81ac2b24ad8b", "v1-rc.1", True),
+    "crates/desktop-recovery": unit("b9b2e0ae735dafe000580d3027775bc439781d36", "v1-rc.1", True),
+    "crates/desktop-renderer": unit("e56c86969e52dfac56e623208856bae9a314bd3d", "v1-rc.1", True),
+    "crates/desktop-scene": unit("5d0585190c38b19a9683259de934e14f90417c68", "v1-rc.1", True),
+    "crates/desktop-service": unit("137635e80d3c587bbf0c3fb0488febf93e16a820", "v1-rc.1", True),
+    "crates/desktop-theme": unit("c8ddfb9412e25aeaf9bdcbe9936f75f455258b49", "v1-rc.1", True),
+    "crates/desktop-transport": unit("68f6a9ecbf4cd2d33a48f4ce135c72ed0c99f1d7", "v1-rc.1", True),
+    "crates/desktop-workspace": unit("7c736c157c63a6873a69005fcba16fbdac3774ed", "v1-rc.1", True),
+    "crates/document-protocol": unit("1dcd0934a432a27034507932db12d0968e4d5183", "v1-rc.1", True),
+    "crates/editor-contract": unit("82668bd8495b3ffb3b30397d9ad78a4cc2c6de79", "v1-rc.1", True),
+    "crates/elf-adapter": unit("36a6c808fd56de542ca050040617d95107aacd5b", "v1-rc.1", True),
+    "crates/macho-adapter": unit("af2c8b3724b7b8544fc4301ee5bac6568db2cc9b", "v1-rc.1", True),
+    "crates/native-runtime": unit("e87ae9e5098214640ce930055f8fccd0bef1cb9c", "v1-rc.1", True),
+    "crates/program-executor": unit("f435f044c42543aacfc8cce5c7ea88701ee5e2ee", "v1-rc.1", True),
+    "crates/program-flow": unit("13dc368b237f6973f5359ed127d22f481c56eacc", "v1-rc.1", True),
+    "crates/program-manifest": unit("7e4b1e426c7e04255e261620ca7482b384231a7f", "v1-rc.1", True),
+    "crates/session-router": unit("2b4f94e7e8f5356f1dd0418551ce33b0a07040ac", "v1-rc.1", True),
+    "crates/session": unit("60234de27f5c57df37dbb6d8743f479831da8e39", "v1-rc.1", True),
+    "crates/veil-protocol": unit("c958b407341bb0b73374be5add96fc24f36c81aa", "v1-rc.1", True),
+    "crates/window-surface": unit("0c33515c4a3a7d282a05805ff02265f304731393", "v1-rc.1", True),
     "vessels/darwin-veil": unit("c82007d12dd63bef946b9d3a41288b923a386218", "v1-rc.1", True),
-    "vessels/elf-loader": unit("11888cb511764732ff46f0273c716fc586a0d368", "v0.1.0", True),
-    "vessels/linux-client": unit("f16323b7d0f08dc40772cae21d01883181638567", "v0.1.0", True),
-    "vessels/linux-veil": unit("7db4a7b35f200da284150d1e701c76e73ff7be09", "v0.1.0", True),
-    "vessels/native-client": unit("bc57a564b77f56d9420d41a941b823e16444d6cb", "v0.1.0", True),
+    "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
+    "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
+    "vessels/linux-veil": unit("5ed9077712e673fb8db8e7711e3d9db037d2c1a4", "v1-rc.1", True),
+    "vessels/native-client": unit("3d269dfcba391c6c1f457d717ffc4c48b6d11f31", "v1-rc.1", True),
     "vessels/native-document-client": unit(
-        "efd3f6db79617dc36315fa3f9acee06153c5030a", "v0.1.0", True
+        "b3e4ebcc8545f3c0490c1f6f687d93109ef0bd19", "v1-rc.1", True
     ),
     "vessels/native-durable-client": unit(
-        "af020890d5ceca9007696d5be89bc00e7982fd24", "v0.1.0", True
+        "44549a01a96cf31002b748dff0b03fac72ae0a89", "v1-rc.1", True
     ),
     "vessels/native-manifest-loader": unit(
-        "85ee32f50bfc42ace77f8c2abfbaeba03bf44d67", "v0.1.0", True
+        "1fc6a32ebce4b62f7aa52ff25dbd7f1af2baa5d5", "v1-rc.1", True
     ),
     "vessels/native-program-client": unit(
-        "e9736ffec2b28d825149368616f76f591e25ccdb", "v0.1.0", True
+        "e5d655a4556219d58a011ada773bd21ad3902840", "v1-rc.1", True
     ),
     "vessels/native-relaunch-client": unit(
-        "6b9586930d149f0ac6a0a6cb49c6366c435e4c6d", "v0.1.0", True
+        "6fe9fc6228205796261a9ee181bf959f57735c8e", "v1-rc.1", True
     ),
     "vessels/native-runtime-client": unit(
-        "103c01fb46d82b3d92e274d19a92a059bb9c67ce", "v0.1.0", True
+        "0f3c378689a6c57c35558df549af2d7d44f646f1", "v1-rc.1", True
     ),
     "vessels/ny-probe": unit("afb3c58decf8d1e297b2774e51fcf168cbaafa6d", "v1-rc.1", True),
     "vessels/ny-vessel": unit("4da68551cbde87b44cc6324ad62cbeb1157cbd07", "v1-rc.1", True),
     "vessels/semantic-surface-consumer": unit(
-        "eb96f7fe63633bad5acf226d3f4f67fc526ac32e", "v0.1.0", True
+        "2532af3aab953b96bd264a86a95b3622eef9e762", "v1-rc.1", True
     ),
     "vessels/semantic-surface-renderer": unit(
-        "353a2f9b40004e9c0a4398450bce9259f2267f2b", "v0.1.0", True
+        "939ab488c833818aa6425373255e691700f88dfb", "v1-rc.1", True
     ),
     "vessels/semantic-surface-source": unit(
-        "3a52c216f8ca57838678143d1ccbbedea9e69000", "v0.1.0", True
+        "c5bd0bf73f145237bd541039bb6a1f63d6b5d929", "v1-rc.1", True
     ),
-    "vessels/supervised-renderer": unit("a1c98f7c60c763c33205a84f877bc534dd7f1a93", "v0.1.0", True),
-    "vessels/workspace-service": unit("5e3a13e329991c17a8f81ce35a3320f774544bcc", "v0.1.0", True),
+    "vessels/supervised-renderer": unit(
+        "6135e962d78fdaaa4399513ec016b2d71e2e82de", "v1-rc.1", True
+    ),
+    "vessels/workspace-service": unit("9669dea8c88aa68cddd93e6fc09d7db9f902dc9f", "v1-rc.1", True),
     "vessels/desktop-preferences-probe": unit(
-        "3e7e68eaf15f7a8501ade7d0640c79196580ef27", "v0.1.0", True
+        "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),
     "tools/android-ndk": unit("f57f75f6791d4720cee2d525d8a2fd286aa40307", "v1-rc.1", True),
     "tools/darwin": unit("2c25b09e0a0ed464a4c6a59c7643016d391450f0", "v1-rc.1", True),

@@ -94,6 +94,12 @@ class SourceUnitTests(unittest.TestCase):
                 self.assertEqual(name in units.UNMOUNTED_UNITS, entry.release is None)
                 self.assertEqual(name in units.VERSIONS, entry.own)
 
+    def test_project_releases_follow_the_rolling_scheme(self):
+        # ADR 0174. Cargo package versions are independent of Djinn releases.
+        for name, release in units.VERSIONS.items():
+            with self.subTest(unit=name):
+                self.assertRegex(release, r"^v[1-9][0-9]*(?:-rc\.[1-9][0-9]*)?$")
+
     def test_a_pin_behind_its_repository_is_reported_without_failing(self):
         # The Oculus lattice snap merged and stayed out of the image because
         # the pin still named the revision before it. Being behind is often
