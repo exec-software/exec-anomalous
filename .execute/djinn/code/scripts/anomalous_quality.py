@@ -1,4 +1,4 @@
-# Copyright (C) 2008 - 2026 Execute Software. All rights reserved.
+# Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
 # SPDX-License-Identifier: MIT
 """Anomalous source checks. No automatic downloads or published audit reports."""
 

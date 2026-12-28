@@ -346,7 +346,7 @@ tracks rolling releases independently of the Cargo component versions.
 
 ## License and support
 
-Copyright (C) 2008 - 2026 Execute Software. Anomalous is available under
+Copyright (C) MMVIII - MMXXVI Execute Software.  Anomalous is available under
 the [MIT License](LICENSE).
 
 For enterprise licensing and support, contact
