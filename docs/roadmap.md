@@ -15,6 +15,15 @@ the native reader and editable conversation replay. Use those workloads
 for comparisons as Linux support grows. Full workspace integration remains
 open.
 
+### Android linker
+
+[The Android stack guard](adr/0267-protect-the-android-linker-stack-prefix.md)
+now leaves 32 KiB of Bionic's 48 KiB allocation available. The Linux veil
+checks receipt 13 and stops at `sigaltstack`. Next, validate the supplied
+descriptor and bind the alternate stack to the calling thread before
+returning a result. Keep signal delivery and dynamic application entry
+as separate milestones.
+
 ### Desktop and file model
 
 The [Lambda desktop](../specs/system/lambda-desktop.md) has one root canvas, the Uniscreen. Tabs select desks on that

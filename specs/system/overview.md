@@ -560,6 +560,10 @@ The [twelfth launch](../../docs/adr/0263-map-the-android-linker-additional-stack
 provides twelve pages alongside the other two allocations. Bionic asks
 to remove access to the first four pages. The observer holds this
 `mprotect` and the supervisor retires the newest allocation first.
+The [thirteenth launch](../../docs/adr/0267-protect-the-android-linker-stack-prefix.md)
+removes user access to the first 16 KiB under the prepared reply. The
+other 32 KiB remain writable and non-executable. The next call,
+`sigaltstack`, stays pending.
 
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,

@@ -2024,7 +2024,7 @@ unsafe fn initialize_owners(
     // each owner in place before activation or forming a runtime reference.
     unsafe {
         ptr::addr_of_mut!((*pointer).circles).write(
-            if anonymous_reply::heap_scenario(scenario) || (android_profile && scenario == 11) {
+            if anonymous_reply::heap_scenario(scenario) || (android_profile && scenario >= 11) {
                 circle_table::new_loader_heap_runtime()
             } else if (android_profile && scenario >= 8) || matches!(scenario, 13..=last_scenario) {
                 // Nine original regions plus two independently retained mappings.
