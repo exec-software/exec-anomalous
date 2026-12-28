@@ -32,7 +32,7 @@ the cards into position and press **T** to switch themes.
 
 ### Storage cleanup
 
-The Linux-hosted build adds [Settings → Storage](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#review-storage-and-set-a-schedule).
+The Linux-hosted build adds [Settings → Storage](oculus/README.md#review-storage-and-set-a-schedule).
 Review retired cache and temporary data, include discarded user data once
 or enable a daily or weekly system schedule. Scheduling starts off. Only
 data that producers have handed to the [cleanup service](https://github.com/exec-software/exec-anomalous-vessels-cleanup)
@@ -97,11 +97,11 @@ optional VirtualBox workflow.
 ## Run Uniscreen in QEMU
 
 For the native Ny desktop, install the [pinned guest SDK](docs/optional-runtime.md#uniscreen-guest)
-in `runtime/`. From the same checkout, fetch Oculus, the display drivers and
-the default agent, then launch the desktop.
+in `runtime/`. From the same checkout, fetch the display drivers and default
+agent, then launch the desktop.
 
 ```sh
-python3 -I -B tools/source_units.py init oculus vesper/radeon vesper/edid vessels/atoma
+git submodule update --init vesper/radeon vesper/edid vessels/atoma
 ./djinn run -- uniscreen-run
 ```
 
@@ -114,7 +114,7 @@ canvas** from Settings. **D** opens the drawer. Drag the preview in
 enable particle motion and click the canvas for a ripple. **Q** from the
 desk returns to the shell.
 
-[Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
+[Oculus](oculus/README.md#boot-the-uniscreen-in-anomalous) composites
 the desktop on the CPU. **Settings → Display** shows the PCI adapter
 identified by [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
 and the preferred timing reported by [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)

@@ -73,7 +73,7 @@ git submodule update --init vessels/cleanup
 ```
 
 Both commands create disposable private profiles. The
-[desktop guide](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies) lists the additional
+[desktop guide](../oculus/README.md#dependencies) lists the additional
 Lambda and display inputs for the hosted Settings checks. The boot image
 does not require the cleanup package.
 
@@ -112,9 +112,10 @@ Eidolon is present, the audit verifies the clean checkout at its pinned
 commit and exports its source files for scanning. The
 [Uniscreen guest](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) can
 mount clean checkouts of Vesper Radeon, Vesper EDID and Atoma the same way,
-at their reviewed revisions. Storage Cleanup can also be mounted for hosted checks.
-Leave Effigy and Matrix uninitialized in the image checkout. Unknown pins, missing directories, changed pins and
-unexpected or dirty contents stop the scan. Audit each child repository's
+at their reviewed revisions. Storage Cleanup can also be mounted for hosted
+checks. Leave Effigy and Matrix uninitialized in the image checkout. Unknown
+pins, missing directories, changed pins and unexpected or dirty contents
+stop the scan. Audit each child repository's
 history separately.
 Detailed reports remain private and temporary. To retain local evidence,
 follow the [contributor instructions](../CONTRIBUTING.md).

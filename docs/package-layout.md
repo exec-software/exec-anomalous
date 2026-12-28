@@ -58,10 +58,10 @@ an external interface. Coordinate callers and tests when changing a symbol.
    tests. Publish the component revision and verify a clean checkout.
 3. Pin that revision in Anomalous, update the build entry, and exercise the
    consuming artifact. Record the path, URL and commit in the
-   [source inventory](../tools/source_units.py). To build the [Uniscreen
-   guest](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous), initialize
-   Oculus, the two display drivers and the default agent with
-   `python3 -I -B tools/source_units.py init oculus vesper/radeon vesper/edid vessels/atoma`.
+   [source audit](../tools/audit_secrets.py). To build the [Uniscreen
+   guest](../oculus/README.md#boot-the-uniscreen-in-anomalous), initialize
+   the two display drivers and the default agent with
+   `git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
 
 The planned CI pipeline will discover packages by area and collect their
 versions. Planned system updates will use those packages. Today the root

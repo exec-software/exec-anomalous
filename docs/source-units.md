@@ -27,7 +27,7 @@ python3 -I -B tools/source_units.py verify
 Setup downloads only the missing units and checks the selected revisions.
 The last command runs the Python reference tests without a separate language
 SDK. To work with a single unit, use `python3 -I -B tools/source_units.py init oculus`
-or substitute `eidolon`. Inspect all pins without downloading anything
+or substitute `eidolon`. Inspect all four pins without downloading anything
 with `python3 -I -B tools/source_units.py list`.
 
 - `./djinn check`, the `oculus-*` targets and the Ny vessel use Oculus. The

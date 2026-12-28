@@ -46,20 +46,46 @@ manifest and the files it names.
 
 ## Uniscreen guest
 
-Initialize Oculus, the display drivers and the default agent with
-`python3 -I -B tools/source_units.py init oculus vesper/radeon vesper/edid vessels/atoma`.
+Initialize the display and agent packages with
+`git submodule update --init vesper/radeon vesper/edid vessels/atoma`.
 Their portable Ny sources enter the guest. Linux hardware checks use a
 separate host SDK and are optional.
 
 Use the same immutable `runtime/` generation as the freestanding Ny rite
 vessel. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
 pins the manifest SHA-256
-`5ce04b9c771b5f2e159336433cecdd075eea1b35753401950a6f6e0da93d9551`,
+`7292b787e330aae54f4fe172f03ea436cfba09f7dae70546545c2d4eb40370ea`,
 the compiler, interpreter and assembler, and `nillib/native/libnilruntime_freestanding.a`.
 Run `./djinn run -- ny-vessel-inspect` to check this installation. The
 Uniscreen targets compile without the standard library and reject a changed
 toolchain or unexpected native imports. The Linux preview uses a
-[separate host SDK](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
+[separate host SDK](../oculus/README.md#dependencies).
+
+## Refresh the shared runtime
+
+If you already have a compatible SDK, use the directory override above.
+To build and replace the shared `runtime/` instead, choose a trusted source
+checkout explicitly. The refresh executes that checkout's own builder and
+validator. Run from the Anomalous root.
+
+```sh
+NY_REPO_DIR=/absolute/path/to/exec-nil-framework ./djinn run -- eidolon-sdk
+```
+
+[The refresh script](../scripts/refresh-ny-runtime.sh) asks the builder
+to publish a generation under `.runtime/store/` and activate it through
+`.runtime/sdk`. It checks the resolved location, copies that generation to
+a staging directory, verifies the installed tools and compiled modules,
+and runs the SDK validator against the selected source revision. Only then
+does it replace `runtime/`. Both directories are ignored by Git.
+
+The refresh defaults to a clean source tree with toolchain tests enabled.
+`NY_BUILD_DIR` selects the build directory. `NY_RUN_TESTS=OFF` skips the
+builder's test suite and `NY_ALLOW_DIRTY_SOURCE=ON` requests a development
+build. Record these choices when reporting results. The refresh checks
+for NIL tool names, `nilstd/`, `nillib/`, documentation, a manifest and a
+freestanding archive. Legacy tool lookup for an **installed** SDK does
+not imply that a historical builder can satisfy this contract.
 
 ## Build a separate host SDK
 
@@ -83,32 +109,6 @@ The installed SDK supports hosted checks without replacing the guest
 `runtime/`. The interactive Linux preview also needs a display provider
 and compatible Lambda and Dimension sources. See the
 [Oculus dependencies](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#dependencies).
-
-## Refresh the shared runtime
-
-If you already have a compatible SDK, use the directory override above.
-To build and replace the shared `runtime/` instead, choose a trusted source
-checkout explicitly. The refresh executes that checkout's own builder and
-validator. Run from the Anomalous root.
-
-```sh
-NY_REPO_DIR=/absolute/path/to/exec-nilf ./djinn run -- eidolon-sdk
-```
-
-[The refresh script](../scripts/refresh-ny-runtime.sh) asks the builder
-to publish a generation under `.runtime/store/` and activate it through
-`.runtime/sdk`. It checks the resolved location, copies that generation to
-a staging directory, verifies the installed tools and compiled modules,
-and runs the SDK validator against the selected source revision. Only then
-does it replace `runtime/`. Both directories are ignored by Git.
-
-The refresh defaults to a clean source tree with toolchain tests enabled.
-`NY_BUILD_DIR` selects the build directory. `NY_RUN_TESTS=OFF` skips the
-builder's test suite and `NY_ALLOW_DIRTY_SOURCE=ON` requests a development
-build. Record these choices when reporting results. The refresh checks
-for NIL tool names, `nilstd/`, `nillib/`, documentation, a manifest and a
-freestanding archive. Legacy tool lookup for an **installed** SDK does
-not imply that a historical builder can satisfy this contract.
 
 ## Other SDK consumers
 
