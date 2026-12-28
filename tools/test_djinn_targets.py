@@ -54,6 +54,9 @@ class target_tests(unittest.TestCase):
             "windows-x64-getkey-smoke",
             "windows-x64-rot13",
             "windows-x64-rot13-image",
+            "windows-x64-rot13-live",
+            "windows-x64-rot13-live-launch",
+            "windows-x64-rot13-live-smoke",
             "windows-x64-rot13-launch",
             "windows-x64-rot13-smoke",
             "windows-x64-rot13-wine",
@@ -340,6 +343,30 @@ class target_tests(unittest.TestCase):
             self.process.assert_not_called()
             self.assertEqual(self.invoke(name), 0)
             self.assertEqual(self.commands(), [(script, mode)])
+
+    def test_rot13_live_requires_one_short_first_input(self):
+        target = "windows-x64-rot13-live"
+        script = "tools/windows-x64/rot13.sh"
+        paths = ("path to image", "Publisher's files/ROT13.exe")
+        for suffix, action, prefix in (("", "live", ()), ("-launch", "live-launch", paths)):
+            for first in [" ", "Az!", "ABCDEFGHIJKLMNOP"]:
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(target + suffix, *prefix, first), 0)
+                self.assertEqual(self.commands(), [(script, action, *prefix, first)])
+            for args in ((), ("",), ("A" * 17,), ("ø",), ("\n",), ("A", "B")):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(target + suffix, *prefix, *args), 2)
+                self.process.assert_not_called()
+        for args in ((), ("dir",), ("", "exe", "A"), ("dir", "", "A")):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(target + "-launch", *args), 2)
+            self.process.assert_not_called()
+        self.process.reset_mock()
+        self.assertEqual(self.invoke(target + "-smoke"), 0)
+        self.assertEqual(self.commands(), [(script, "live-smoke")])
+        self.process.reset_mock()
+        self.assertEqual(self.invoke(target + "-smoke", "A"), 2)
+        self.process.assert_not_called()
 
     def test_guest_launch_modes_and_stream_validation(self):
         for mode in ("desktop", "workspace"):

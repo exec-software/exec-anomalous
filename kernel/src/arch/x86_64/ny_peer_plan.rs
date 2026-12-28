@@ -179,10 +179,22 @@ pub(super) mod filter {
         length: u8,
     }
 
+    // A tagged first length requests one more host decision after the first
+    // write commits. Ordinary frames still validate both deliveries up front.
+    const live: u8 = 0x80;
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum continuation {
+        waiting,
+        closed,
+        delivered(text),
+        refused(&'static str),
+    }
+
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub(crate) struct frame {
         first: text,
-        second: Option<text>,
+        second: continuation,
     }
 
     impl frame {
@@ -191,38 +203,85 @@ pub(super) mod filter {
         ) -> Result<Self, &'static str> {
             let mut length = [0];
             read(&mut length)?;
+            let interactive = length[0] & live != 0;
+            let size = usize::from(length[0] & !live);
             let mut bytes = [0; 2 * capacity];
-            let body = bytes
-                .get_mut(..usize::from(length[0]))
-                .filter(|body| !body.is_empty())
-                .ok_or("ny_vessel_peer_input_length")?;
+            let limit = if interactive { capacity } else { bytes.len() };
+            if !(1..=limit).contains(&size) {
+                return Err("ny_vessel_peer_input_length");
+            }
+            let body = &mut bytes[..size];
             read(body)?;
-            let (first, rest) = body.split_at(body.len().min(capacity));
+            let (first, rest) = body.split_at(size.min(capacity));
             Ok(Self {
                 first: text::from_bytes(first)?,
-                second: if rest.is_empty() {
-                    None
+                second: if interactive {
+                    continuation::waiting
+                } else if rest.is_empty() {
+                    continuation::closed
                 } else {
-                    Some(text::from_bytes(rest)?)
+                    continuation::delivered(text::from_bytes(rest)?)
                 },
             })
         }
 
+        pub(crate) fn waiting_capacity(&self) -> Option<usize> {
+            matches!(self.second, continuation::waiting).then_some(self.first.as_bytes().len())
+        }
+
+        /// Resolve the live prompt once. The PE retries with the previous
+        /// write count as its capacity. With no valid further delivery, let
+        /// it observe EOF and retain any refusal until both tasks retire.
+        pub(crate) fn resume(
+            &mut self,
+            mut read: impl FnMut(&mut [u8]) -> Result<(), &'static str>,
+        ) -> Result<(), &'static str> {
+            let limit = self
+                .waiting_capacity()
+                .ok_or("ny_vessel_peer_not_waiting")?;
+            let mut next = || {
+                let mut length = [0];
+                read(&mut length)?;
+                if length[0] == 0 {
+                    return Ok(continuation::closed);
+                }
+                let mut bytes = [0; capacity];
+                let body = bytes[..limit]
+                    .get_mut(..usize::from(length[0]))
+                    .ok_or("ny_vessel_peer_input_length")?;
+                read(body)?;
+                Ok(continuation::delivered(text::from_bytes(body)?))
+            };
+            self.second = next().unwrap_or_else(continuation::refused);
+            Ok(())
+        }
+
+        pub(crate) fn finish(&self) -> Result<(), &'static str> {
+            match self.second {
+                continuation::waiting => Err("ny_vessel_peer_unanswered"),
+                continuation::refused(reason) => Err(reason),
+                _ => Ok(()),
+            }
+        }
+
         pub(crate) const fn delivery_count(&self) -> usize {
-            if self.second.is_some() { 2 } else { 1 }
+            if matches!(self.second, continuation::delivered(_)) {
+                2
+            } else {
+                1
+            }
         }
 
         pub(crate) fn delivery(&self, sequence: u8) -> Option<&text> {
-            match sequence {
-                1 => Some(&self.first),
-                2 => self.second.as_ref(),
+            match (sequence, &self.second) {
+                (1, _) => Some(&self.first),
+                (2, continuation::delivered(next)) => Some(next),
                 _ => None,
             }
         }
 
         pub(crate) fn len(&self) -> usize {
-            self.first.as_bytes().len()
-                + self.second.as_ref().map_or(0, |text| text.as_bytes().len())
+            self.first.as_bytes().len() + self.delivery(2).map_or(0, |text| text.as_bytes().len())
         }
     }
 
@@ -377,6 +436,89 @@ mod frame_tests {
             filter::text::from_bytes(&body[..17]),
             Err("ny_vessel_peer_input_length")
         );
+    }
+
+    fn resume_filter(frame: &mut filter::frame, mut input: &[u8]) -> Result<usize, &'static str> {
+        let before = input.len();
+        frame.resume(|bytes| {
+            let (body, rest) = input.split_at_checked(bytes.len()).ok_or("short_read")?;
+            bytes.copy_from_slice(body);
+            input = rest;
+            Ok(())
+        })?;
+        Ok(before - input.len())
+    }
+
+    #[test]
+    fn live_filter_waits_once_and_honours_every_previous_write_size() {
+        for first in 1..=16 {
+            let mut start = [b'A'; 18];
+            start[0] = 0x80 | first as u8;
+            start[first + 1] = b'!';
+            let waiting = receive_filter(&start[..first + 2]).unwrap();
+            assert_eq!(waiting.waiting_capacity(), Some(first));
+            assert_eq!(waiting.delivery_count(), 1);
+            assert_eq!(waiting.finish(), Err("ny_vessel_peer_unanswered"));
+            for second in 0..=first {
+                let mut frame = waiting;
+                let mut response = [b' '; 18];
+                response[0] = second as u8;
+                assert_eq!(resume_filter(&mut frame, &response), Ok(1 + second));
+                assert_eq!(frame.waiting_capacity(), None);
+                assert_eq!(frame.len(), first + second);
+                assert_eq!(frame.delivery(1), waiting.delivery(1));
+                assert_eq!(frame.delivery_count(), if second == 0 { 1 } else { 2 });
+                assert_eq!(
+                    frame.delivery(2).map(filter::text::as_bytes),
+                    (second != 0).then(|| &response[1..1 + second])
+                );
+                assert_eq!(frame.finish(), Ok(()));
+                assert_eq!(
+                    resume_filter(&mut frame, b""),
+                    Err("ny_vessel_peer_not_waiting")
+                );
+            }
+            let mut rejected = waiting;
+            assert_eq!(resume_filter(&mut rejected, &[first as u8 + 1]), Ok(1));
+            assert_eq!(rejected.finish(), Err("ny_vessel_peer_input_length"));
+            assert_eq!(rejected.delivery(2), None);
+        }
+    }
+
+    #[test]
+    fn live_filter_refuses_incomplete_or_nonprintable_input_without_losing_first_write() {
+        for (bytes, reason) in [
+            (&b""[..], "short_read"),
+            (b"\x02a", "short_read"),
+            (b"\x02a\n", "ny_vessel_peer_input_not_printable"),
+            (b"\x01\xff", "ny_vessel_peer_input_not_printable"),
+            (b"\x81A", "ny_vessel_peer_input_length"),
+        ] {
+            let mut frame = receive_filter(b"\x82Ab!").unwrap();
+            resume_filter(&mut frame, bytes).unwrap();
+            assert_eq!(frame.finish(), Err(reason));
+            assert_eq!(frame.delivery(1).unwrap().as_bytes(), b"Ab");
+            assert_eq!(frame.delivery(2), None);
+            assert_eq!(
+                resume_filter(&mut frame, b"\x01X"),
+                Err("ny_vessel_peer_not_waiting")
+            );
+            assert_eq!(frame.finish(), Err(reason));
+        }
+        for tag in [0x80, 0x91, 0xa0, 0xff] {
+            assert_eq!(receive_filter(&[tag]), Err("ny_vessel_peer_input_length"));
+        }
+        assert_eq!(
+            receive_filter(b"\x81\n!"),
+            Err("ny_vessel_peer_input_not_printable")
+        );
+        assert_eq!(receive_filter(b"\x82A"), Err("short_read"));
+        let mut fixed = receive_filter(b"\x02Ab!").unwrap();
+        assert_eq!(
+            resume_filter(&mut fixed, b"\x01X"),
+            Err("ny_vessel_peer_not_waiting")
+        );
+        assert_eq!(fixed.finish(), Ok(()));
     }
 
     #[test]

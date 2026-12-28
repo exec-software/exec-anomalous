@@ -193,13 +193,20 @@ class djinn_cli_tests(unittest.TestCase):
         self.invoke(launcher, "run", "--", target, text)
         self.assertEqual(self.calls()[-1]["args"], ["run", text])
         self.invoke(launcher, "run", "--", target, text + "!", status=2)
+        first = text[:16]
+        self.invoke(launcher, "run", "--", target + "-live", first)
+        self.assertEqual(self.calls()[-1]["args"], ["live", first])
+        self.invoke(bundle, "run", "--", target + "-live-smoke")
+        self.assertEqual(self.calls()[-1]["args"], ["live-smoke"])
         verifier.unlink()
         paths = ["guest images", "Publisher's files/ROT13.exe"]
         self.invoke(bundle, "run", "--", target + "-launch", *paths, text)
         self.assertEqual(self.calls()[-1]["args"], ["launch", *paths, text])
         self.invoke(launcher, "run", "--", target + "-wine")
         self.assertEqual(self.calls()[-1]["args"], ["wine"])
-        self.assertEqual([call["tool"] for call in self.calls()], ["rot13.sh"] * 3)
+        self.invoke(bundle, "run", "--", target + "-live-launch", *paths, first)
+        self.assertEqual(self.calls()[-1]["args"], ["live-launch", *paths, first])
+        self.assertEqual([call["tool"] for call in self.calls()], ["rot13.sh"] * 6)
 
     def test_audit_controls_cannot_be_disabled_in_the_manifest(self):
         path = self.root / canon

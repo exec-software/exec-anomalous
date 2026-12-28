@@ -76,7 +76,7 @@ implementation.
 
 ## Windows x64 test references
 
-The [console experiment](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/05b3ee549a5e42ad7aecdaea3f99c4c789a3dd0a/README.md) uses Microsoft's
+The [console experiment](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/911d3e7448af60fbe9524bbf30684895808fd327/README.md) uses Microsoft's
 published [PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format),
 [x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention),
 [GetStdHandle](https://learn.microsoft.com/en-us/windows/console/getstdhandle)
@@ -87,14 +87,14 @@ provide the optional host comparison. The guest uses Anomalous's own
 binding. No Windows DLL, Wine implementation or third-party source is
 included in this experiment.
 
-The [GetKey test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/05b3ee549a5e42ad7aecdaea3f99c4c789a3dd0a/README.md#run-getkey) uses the
+The [GetKey test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/911d3e7448af60fbe9524bbf30684895808fd327/README.md#run-getkey) uses the
 [GetKey x64 utility by Olof Lagerkvist, LTR Data](https://www.ltr-data.se/opencode.html/#CmdUtils).
 The opt-in driver obtains the [2016-02-21 distribution](https://static.ltr-data.se/files/win64/getkey64.zip)
 from its publisher or reads the operator's own copy. The executable and
 generated images containing its code stay local. They are outside the
 repository's MIT license. Consult the publisher's terms before redistribution.
 
-The [text filter proof](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/05b3ee549a5e42ad7aecdaea3f99c4c789a3dd0a/README.md#run-rot13) uses
+The [text filter proof](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/911d3e7448af60fbe9524bbf30684895808fd327/README.md#run-rot13) uses
 LTR Data's `rot13.exe` from the [x64 utilities archive](https://static.ltr-data.se/files/win64/exefiles.zip).
 The driver downloads it separately or reads a local copy. The archive
 and utility are outside this repository and its license. The filter uses

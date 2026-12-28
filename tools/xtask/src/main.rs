@@ -2374,6 +2374,22 @@ fn run() -> Result<(), String> {
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             return ny_vessel_smoke::verify_transcript(&transcript);
         }
+        Some("verify-ny-live-filter-peer-transcript") => {
+            let mut arguments = env::args_os().skip(2);
+            let usage = "verify-ny-live-filter-peer-transcript requires PATH FIRST SECOND OUTPUT";
+            let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
+            let first = arguments.next().ok_or(usage)?;
+            let second = arguments.next().ok_or(usage)?;
+            let output = arguments.next().ok_or(usage)?;
+            reject_extra_arguments(arguments)?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
+            return ny_vessel_smoke::verify_live_filter_peer_transcript(
+                &transcript,
+                first.to_str().ok_or("FIRST must be printable ASCII")?,
+                second.to_str().ok_or("SECOND must be printable ASCII")?,
+                output.to_str().ok_or("OUTPUT must be printable ASCII")?,
+            );
+        }
         Some("verify-ny-filter-peer-transcript") => {
             let mut arguments = env::args_os().skip(2);
             let usage = "verify-ny-filter-peer-transcript requires PATH INPUT OUTPUT";

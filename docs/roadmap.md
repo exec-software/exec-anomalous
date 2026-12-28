@@ -889,9 +889,10 @@ important state depends only on color, depth, animation, or pixels.
   [Separate code and import permissions](adr/0264-separate-windows-code-and-imports.md)
   and [a bounded text filter](adr/0266-run-a-windows-text-filter.md)
   cover two released programs. ROT13 now handles
-  [two deliveries](adr/0267-repeat-windows-console-input.md) from one frame.
-  Next, qualify input that arrives after the first write, independent
-  handle lifetimes and shared placement rules across images.
+  [two deliveries](adr/0267-repeat-windows-console-input.md) from one frame
+  or [a live follow-up](adr/0268-accept-windows-input-after-a-write.md)
+  after displaying the first write. Next, qualify independent handle
+  lifetimes and shared placement rules across images.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

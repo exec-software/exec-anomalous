@@ -98,6 +98,35 @@ included a length of 33, a 17th byte containing a line feed and a missing
 17th byte. A valid 16-byte prefix never led to partial output. The five
 traced GetKey runs and seven GetKey refusals still passed.
 
-The host supplies the entire frame after image approval and before entry.
-Input arriving while the program runs, independent handle lifetimes and
-general application loading remain open.
+In buffered mode the host supplies the entire frame after image approval
+and before entry. Independent handle lifetimes and general application
+loading remain open.
+
+## Interactive follow-up
+
+[ADR 0268](../../docs/adr/0268-accept-windows-input-after-a-write.md)
+adds a second protocol to this disk. In a terminal test the guest
+processed `Hello, ` and displayed `Uryyb, ` before receiving `Ny!`.
+The same running program returned `Uryyb, Al!` and exited 0. The host
+verifier requires a prompt containing the actual first output before the
+ordinary deferred records, then matches the writes independently.
+
+| First input | Response | Write sizes | Exit |
+| --- | --- | --- | ---: |
+| `AB` | EOF | 2 | 0 |
+| `Az!` | ` y ` | 3, 3 | 0 |
+| `0123456789ABCDef` | `ZYXWVUTSRQPONMLK` | 16, 16 | 0 |
+| `Hello, Ny!` | `Z` | 10, 1 | 0 |
+
+The four TCG launches alternated between 96 and 320 MiB. Three more
+launches began with `AB`. A length of three, a line feed and an incomplete
+two-byte response each left the original `NO` intact. Each trace contained
+one write and an EOF. The guest exited the peer, restored the frame counts,
+released both tasks and reported the refusal before another run started.
+
+The same image ran all 152 length pairs under KVM at 96 MiB. For each
+first length from 1 through 16, the response length ranged from zero to
+that length. Independent replay checked the prompt, byte counts, output,
+exit code and all six releases in every run. A separate TCG relaunch
+used the same disk for 31 buffered bytes. All 13 buffered samples matched
+Wine byte for byte across the 95 printable ASCII characters.

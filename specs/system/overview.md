@@ -607,8 +607,10 @@ not a fallback.
   [ADR 0266](../../docs/adr/0266-run-a-windows-text-filter.md) admits a
   second pinned utility in a separate image with zero-filled writable
   data. [ADR 0267](../../docs/adr/0267-repeat-windows-console-input.md)
-  permits one or two read/write cycles before EOF. General image admission
-  and dynamic library loading remain open.
+  permits one or two read/write cycles before EOF.
+  [ADR 0268](../../docs/adr/0268-accept-windows-input-after-a-write.md)
+  allows the second input to arrive after the first committed write.
+  General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and
 the Wine project and its contributors, in [the project notices](../../notice.md)

@@ -1004,7 +1004,7 @@ fn run_once(
     // vessel will find, and nothing of the choice travels in a register.
     // SAFETY: The writable extent's lease is exclusively held and not yet
     // active, and the header's cell was bounded inside its first page.
-    unsafe { write_mode_cell(&space, header, mode)? };
+    unsafe { write_mode_cell(space.writable_base, header, mode)? };
     attach_task_space(&mut circles, circle)?;
     let task = create_task(&mut circles, &mut tasks, circle, &space)?;
 
@@ -1173,6 +1173,14 @@ fn run_once(
         context.tasks.active_count(),
         circle_accounting.mappings
     );
+    // The first write committed before the live question. A late refusal
+    // closes input and lets the peer exit through the ordinary cleanup path.
+    #[cfg(feature = "ny_filter_peer_test")]
+    if let Some(handoff) = &peer
+        && let vessel_mode::peering(Some(frame)) = &handoff.context.mode
+    {
+        frame.finish()?;
+    }
     // Neither context is used past this point, so nothing reads the slot
     // again and the console moves out by value.
     let deliveries = peer
@@ -1181,15 +1189,14 @@ fn run_once(
     Ok((screen, deliveries))
 }
 
-/// Writes the run the host is asking for into the vessel's own state page,
-/// through this kernel's physical alias, before the space is ever active.
+/// Write the run selector or peer delivery count through the kernel alias.
 ///
 /// # Safety
 ///
-/// `space` must hold the exclusive, not-yet-active lease of the writable
-/// extent whose first page is the vessel's state page.
+/// `writable_base` must be the first page of the exclusively held writable
+/// extent. The task must be unstarted or stopped in its own gate.
 unsafe fn write_mode_cell(
-    space: &task_space,
+    writable_base: u64,
     header: &vessel_header,
     mode: vessel_mode,
 ) -> Result<(), &'static str> {
@@ -1198,8 +1205,7 @@ unsafe fn write_mode_cell(
         .checked_sub(writable_address)
         .filter(|offset| *offset + mem::size_of::<u64>() as u64 <= page_size)
         .ok_or("ny_vessel_mode_cell_outside_state_page")?;
-    let alias = space
-        .writable_base
+    let alias = writable_base
         .checked_add(offset)
         .ok_or("ny_vessel_mode_cell_alias_invalid")?;
     let cell = usize::try_from(alias).map_err(|_| "ny_vessel_mode_cell_alias_invalid")? as *mut u64;
@@ -1999,9 +2005,8 @@ fn run_peer_while_parked(context: &mut vessel_context) -> Result<(), &'static st
     Ok(())
 }
 
-// The host has already collected the text and staged any file. Bound each
-// machine-to-machine read, including missing data, without paying the much
-// longer interactive setup budget for every stalled UART transfer.
+// Bound all machine-to-machine transfers. Only a live response's length
+// byte receives a larger budget while the user is typing.
 #[cfg(feature = "ny_serial_peer_test")]
 const peer_polls: u32 = 1_000_000;
 
@@ -2012,6 +2017,57 @@ fn receive_peer_text(serial: &mut serial_port) -> Result<peer_input, &'static st
             .receive_bounded(bytes, peer_polls)
             .map_err(|_| "ny_vessel_peer_input_failed")
     })
+}
+
+/// Only the opt-in filter can stop here. The first console rite is settled
+/// and its bytes have been captured. No other task may enter this BSP's gate.
+/// Keep the line wait finite even if the host disappears.
+#[cfg(feature = "ny_filter_peer_test")]
+fn resume_filter(context: &mut vessel_context) -> Result<(), &'static str> {
+    let vessel_mode::peering(Some(frame)) = &mut context.mode else {
+        return Ok(());
+    };
+    let Some(capacity) = frame.waiting_capacity() else {
+        return Ok(());
+    };
+    let [_, write, ..] = &context.observations;
+    let output = write.peer_output.ok_or("ny_vessel_missing_peer_output")?;
+    if context.observation_count != 2
+        || write.sequence != 2
+        || write.status != rite_status::ok
+        || context.deliveries_published != 1
+        || output.as_bytes().len() != capacity
+    {
+        return Err("ny_vessel_peer_prompt_order");
+    }
+
+    // COM1 is already configured. Reinitializing it here would clear its FIFO.
+    let mut serial = serial_port::com1();
+    writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":{capacity},"output_hex":"{output:x}"}}"#
+    ).map_err(|_| "ny_vessel_peer_report_failed")?;
+    let mut polls = 100_000_000;
+    frame.resume(|bytes| {
+        let budget = mem::replace(&mut polls, peer_polls);
+        serial
+            .receive_bounded(bytes, budget)
+            .map_err(|_| "ny_vessel_peer_input_failed")
+    })?;
+
+    if frame.delivery_count() == 2 {
+        // The mailbox follows the state pages within the same private
+        // allocation. Its alias comes from the supervisor's task_space.
+        let base = context
+            .mailbox_alias
+            .checked_sub(mailbox_offset)
+            .ok_or("ny_vessel_mode_cell_alias_invalid")?;
+        // SAFETY: The interrupted peer is the sole owner of this validated
+        // extent. Its gate is exclusive, the task cannot run until return,
+        // and write_mode_cell checks both the state-page offset and readback.
+        unsafe { write_mode_cell(base, &context.header, context.mode)? };
+    }
+    Ok(())
 }
 
 #[cfg(all(feature = "ny_serial_peer_test", not(feature = "ny_filter_peer_test")))]
@@ -2046,7 +2102,7 @@ fn prepare_peer(
     let space = prepare_task_space(allocator, kernel_cr3, image)?;
     // SAFETY: The extent's lease is exclusively held and not yet active, and
     // the header's cell was bounded inside its first page.
-    unsafe { write_mode_cell(&space, header, mode)? };
+    unsafe { write_mode_cell(space.writable_base, header, mode)? };
     attach_task_space(&mut circles, circle)?;
     let task = create_task(&mut circles, &mut tasks, circle, &space)?;
     // Only the serial profile adds the read right. Neither peer can yield.
@@ -2915,6 +2971,11 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
     context.observations[index] = observation;
     context.observation_count += 1;
 
+    #[cfg(feature = "ny_filter_peer_test")]
+    if phase == gate_phase::peer_console_write(1) {
+        resume_filter(context)?;
+    }
+
     // The yield is where a second task gets the processor. It happens here
     // rather than inside the completion because this is the only place the
     // parked vessel's whole context -- and so its peer -- is in hand.
@@ -2936,8 +2997,9 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
         context.phase = gate_phase::idle;
         return Ok(gate_action::complete);
     }
+    // A live response can extend the phase list after the first write.
     context.phase = phase
-        .next(mode)
+        .next(context.mode)
         .ok_or("ny_vessel_phase_advanced_past_terminal")?;
     match outcome {
         rite_outcome::reply => Ok(gate_action::return_to_user(reply)),

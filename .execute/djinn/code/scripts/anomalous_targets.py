@@ -198,6 +198,9 @@ def targets() -> dict[str, str]:
         "windows-x64-getkey-smoke": "Verify independent file delivery, GetKey input, echo and exit",
         "windows-x64-getkey-wine": "Compare GetKey on the host with Wine",
         "windows-x64-rot13": "Boot LTR Data ROT13 with up to 32 printable ASCII characters",
+        "windows-x64-rot13-live": "Read a second line after the Windows ROT13 utility writes its first result",
+        "windows-x64-rot13-live-launch": "Run live ROT13 with a built image, separate executable and first input",
+        "windows-x64-rot13-live-smoke": "Check the live ROT13 prompt, a second input, EOF and late refusals",
         "windows-x64-rot13-image": "Build the ROT13 guest image without an executable",
         "windows-x64-rot13-launch": "Boot a built image with a separate ROT13 file and optional text",
         "windows-x64-rot13-smoke": "Verify ROT13 file delivery, text output, EOF and exit",
@@ -924,14 +927,25 @@ def run(root: Path, name: str, args: list[str]) -> int:
             work.cargo(
                 name.removeprefix("crate-"), "--offline", "--package", "anomalous-" + args[0]
             )
-        elif name.removesuffix("-launch") in ("windows-x64-getkey", "windows-x64-rot13"):
+        elif name.removesuffix("-launch") in (
+            "windows-x64-getkey",
+            "windows-x64-rot13",
+            "windows-x64-rot13-live",
+        ):
             launch = name.endswith("-launch")
-            program = name.removesuffix("-launch").removeprefix("windows-x64-")
-            label, limit = ("KEY", 1) if program == "getkey" else ("TEXT", 32)
-            if launch and (len(args) not in (2, 3) or not all(args[:2])):
-                print(f"Usage: ./djinn run -- {name} IMAGE_DIR EXE [{label}]", file=sys.stderr)
-                return 2
+            target = name.removesuffix("-launch").removeprefix("windows-x64-")
+            live = target.endswith("-live")
+            program = target.removesuffix("-live")
+            label, limit = {
+                "getkey": ("[KEY]", 1),
+                "rot13": ("[TEXT]", 32),
+                "rot13-live": ("FIRST", 16),
+            }[target]
             values = args[2:] if launch else args
+            if (launch and (len(args) < 2 or not all(args[:2]))) or (live and len(values) != 1):
+                prefix = "IMAGE_DIR EXE " if launch else ""
+                print(f"Usage: ./djinn run -- {name} {prefix}{label}", file=sys.stderr)
+                return 2
             if len(values) > 1 or any(
                 not (1 <= len(value) <= limit and value.isascii() and value.isprintable())
                 for value in values
@@ -941,9 +955,14 @@ def run(root: Path, name: str, args: list[str]) -> int:
                     if limit == 1
                     else f"text argument of 1 to {limit} printable ASCII characters"
                 )
-                print(f"{name} accepts one optional {expected}", file=sys.stderr)
+                qualifier = "" if live else "optional "
+                print(f"{name} accepts one {qualifier}{expected}", file=sys.stderr)
                 return 2
-            work.command(f"tools/windows-x64/{program}.sh", "launch" if launch else "run", *args)
+            if live:
+                mode = "live-launch" if launch else "live"
+            else:
+                mode = "launch" if launch else "run"
+            work.command(f"tools/windows-x64/{program}.sh", mode, *args)
         elif args:
             print(f"{name} takes no arguments", file=sys.stderr)
             return 2

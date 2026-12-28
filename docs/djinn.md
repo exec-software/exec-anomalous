@@ -223,7 +223,7 @@ for `archon-check` or `archon-smoke`, or the Linux display provider for
 the Oculus canvas. The [Android guest tests](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md)
 require their own NDK and runtime inputs.
 
-The [Windows x64 tests](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/05b3ee549a5e42ad7aecdaea3f99c4c789a3dd0a/README.md) use LLVM 18
+The [Windows x64 tests](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/911d3e7448af60fbe9524bbf30684895808fd327/README.md) use LLVM 18
 and a hosted NIL SDK. Run `./djinn run -- windows-x64-inspect` to check
 both PE fixtures. The optional `windows-x64-wine-reference` compares the
 successful call on the host. The `windows-x64-guest-smoke` target also
@@ -231,14 +231,14 @@ needs Oculus and the pinned Ny vessel SDK. It boots both clients in
 QEMU and checks execution traces against the linked addresses.
 
 Run `./djinn run -- windows-x64-getkey A` to boot the
-[released GetKey application](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/05b3ee549a5e42ad7aecdaea3f99c4c789a3dd0a/README.md#run-getkey).
+[released GetKey application](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/911d3e7448af60fbe9524bbf30684895808fd327/README.md#run-getkey).
 Omit the key for an interactive prompt. The driver checks a local
 `ANOMALOUS_GETKEY_EXE` or downloads the pinned archive from LTR Data.
 Use `windows-x64-getkey-inspect` for the PE reader,
 `windows-x64-getkey-smoke` for five traced loads and seven expected refusals,
 and `windows-x64-getkey-wine` for the optional comparison.
 
-To [reuse a loader](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/05b3ee549a5e42ad7aecdaea3f99c4c789a3dd0a/README.md#build-once-and-launch-a-separate-file),
+To [reuse a loader](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/911d3e7448af60fbe9524bbf30684895808fd327/README.md#build-once-and-launch-a-separate-file),
 run `./djinn run -- windows-x64-getkey-image` with the freestanding SDK,
 Oculus and QEMU. This step needs no publisher file or hosted SDK.
 Then use `./djinn run -- windows-x64-getkey-launch IMAGE_DIR EXE [KEY]`.
@@ -246,7 +246,7 @@ Launch requires the hosted SDK, QEMU and the Rust host verifier. It
 sends the file after the guest signals readiness and reuses the disk.
 
 Run `./djinn run -- windows-x64-rot13 'Hello, Ny!'` for the
-[released Windows text filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/05b3ee549a5e42ad7aecdaea3f99c4c789a3dd0a/README.md#run-rot13).
+[released Windows text filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/911d3e7448af60fbe9524bbf30684895808fd327/README.md#run-rot13).
 Use `ANOMALOUS_ROT13_EXE` for a local copy. The driver otherwise selects
 the pinned x64 archive. Use `windows-x64-rot13-image` to build without the
 file, then `windows-x64-rot13-launch IMAGE_DIR EXE [TEXT]` to reuse it.
@@ -255,6 +255,28 @@ The input accepts 1–32 printable ASCII bytes. For example,
 returns `Uryyb sebz gur frpbaq qryvirel!` in two writes.
 `windows-x64-rot13-smoke` traces 13 samples and checks the refusal paths.
 `windows-x64-rot13-wine` runs the same samples on the host.
+
+### Interactive ROT13
+
+To supply more text while the utility runs, start with 1–16 printable
+ASCII bytes. Keep the trailing space in the example below.
+
+```sh
+./djinn run -- windows-x64-rot13-live 'Hello, '
+```
+
+Wait for `ROT13 first write: Uryyb, `, type `Ny!` and press Enter. The
+combined result is `Uryyb, Al!`. The program asks for up to the previous
+write count on its next read. A blank line or closed stdin ends input.
+You have 30 seconds to respond. The host reports invalid input or timeout
+after closing the guest's input and checking its exit.
+
+Reuse a disk built with the live protocol through
+`windows-x64-rot13-live-launch IMAGE_DIR EXE FIRST`. The
+`windows-x64-rot13-live-smoke` target tests early EOF, short and full
+responses and three invalid serial frames after the first write.
+See [ADR 0268](adr/0268-accept-windows-input-after-a-write.md) for replay
+and the limits of this interactive mode.
 
 ## Maintain the build commands
 
