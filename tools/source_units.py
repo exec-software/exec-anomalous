@@ -15,9 +15,17 @@ PINNED_GITLINKS = {
     "grimoire/effigy": "e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43",
     "grimoire/matrix": "6fccf42111aaf8a383719dbd8067e9e752416311",
     "eidolon": "7d87b41978b850c72488db1fdcb424e3762e4f7b",
-    "oculus": "9ac705832deb57e01368181de5a64d20228b23d9",
+    "oculus": "18cadca28938791838123244649369e5e305dd7a",
+    "vessels/cleanup": "8b76691b674fe85e5e00ecb1323532e3209e41b4",
 }
 VERSIONS = {"eidolon": "v1-rc.1", "oculus": "v1-rc.1"}
+
+
+def package(name: str) -> str:
+    """Name a unit broad to specific: exec-anomalous-<area>-<project>."""
+    area, _, project = name.rpartition("/")
+    # Eidolon and Oculus are grimoire units mounted at the repository root.
+    return f"anomalous-{area or 'grimoire'}-{project}"
 
 
 def git(root: Path, *args: str) -> bytes:
@@ -27,7 +35,7 @@ def git(root: Path, *args: str) -> bytes:
 def inventory(root: Path) -> None:
     expected = "".join(
         f'[submodule "{name}"]\n\tpath = {name}\n'
-        f"\turl = https://github.com/exec-software/exec-anomalous-grimoire-{Path(name).name}.git\n"
+        f"\turl = https://github.com/exec-software/exec-{package(name)}.git\n"
         for name in PINNED_GITLINKS
     )
     modules = root / ".gitmodules"
@@ -54,7 +62,7 @@ def verify_checkout(root: Path, name: str) -> None:
         line.startswith(b"160000 ") for line in git(path, "ls-files", "--stage", "-z").split(b"\0")
     ):
         raise ValueError(f"unexpected nested submodule in {name}")
-    project = "anomalous-grimoire-" + name
+    project = package(name)
     version = path / "version"
     manifest = path / f"djinn.{project}.nildata"
     if any(p.is_symlink() or not p.is_file() for p in (version, manifest)):

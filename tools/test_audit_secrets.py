@@ -129,12 +129,9 @@ class AuditTests(unittest.TestCase):
             audit.snapshot(self.repository, self.exported)
 
     def add_reviewed_gitlinks(self):
-        pins = {
-            "eidolon": "7d87b41978b850c72488db1fdcb424e3762e4f7b",
-            "oculus": "9ac705832deb57e01368181de5a64d20228b23d9",
-            "grimoire/effigy": "e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43",
-            "grimoire/matrix": "6fccf42111aaf8a383719dbd8067e9e752416311",
-        }
+        # Mirror the reviewed inventory rather than restating it, so a repinned
+        # unit does not quietly leave this fixture behind.
+        pins = dict(audit.PINNED_GITLINKS)
         for name, revision in pins.items():
             (self.repository / name).mkdir(parents=True)
             self.git("update-index", "--add", "--cacheinfo", f"160000,{revision},{name}")
@@ -164,7 +161,7 @@ class AuditTests(unittest.TestCase):
 
         status, output, scans = self.main(scan)
         self.assertEqual(status, 0)
-        self.assertEqual(json.loads(output)["gitlink_pins"], 4)
+        self.assertEqual(json.loads(output)["gitlink_pins"], len(pins))
         self.assertEqual([call.args[1] for call in scans.call_args_list], ["dir", "git", "staged"])
 
     def test_mounted_source_is_exported_and_dirty_or_replaced_units_are_rejected(self):
