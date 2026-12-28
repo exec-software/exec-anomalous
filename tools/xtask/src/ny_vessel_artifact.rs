@@ -11,6 +11,8 @@
 //! loader, a general Ny runtime, or a validator of arbitrary objects.
 use super::*;
 
+pub(super) mod console;
+
 /// The Ny runtime generation this vessel is built from, by manifest hash.
 /// Refresh with `scripts/refresh-ny-runtime.sh` and re-pin deliberately.
 const generation: &str = "5ce04b9c771b5f2e159336433cecdd075eea1b35753401950a6f6e0da93d9551";
@@ -282,24 +284,36 @@ pub(super) fn package_image(
     } else {
         "anomalous_ny_vessel_peer_entry"
     };
+    let artifact = checked_artifact(wrapper, image_bytes(root, &elf)?, peer_symbol, |name| {
+        symbol_u64_from_listing(&symbols, name)
+    })?;
+    write_wrapper(root, &output, &artifact)?;
+    Ok(artifact)
+}
+
+fn checked_artifact(
+    wrapper: PathBuf,
+    image: Vec<u8>,
+    peer_symbol: &str,
+    symbol: impl Fn(&str) -> Result<u64, String>,
+) -> Result<artifact, String> {
     let artifact = artifact {
         object: wrapper,
-        image: image_bytes(root, &elf)?,
-        entry: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_entry")?,
-        peer_entry: symbol_u64_from_listing(&symbols, peer_symbol)?,
-        failed: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_failed")?,
-        console_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_console_return")?,
-        input_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_input_return")?,
-        yield_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_yield_return")?,
-        exit_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_exit_return")?,
-        fill_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_fill_return")?,
-        declare_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_declare_return")?,
-        send_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_send_return")?,
-        receive_return: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_receive_return")?,
-        mode_cell: symbol_u64_from_listing(&symbols, "anomalous_ny_vessel_mode")?,
+        image,
+        entry: symbol("anomalous_ny_vessel_entry")?,
+        peer_entry: symbol(peer_symbol)?,
+        failed: symbol("anomalous_ny_vessel_failed")?,
+        console_return: symbol("anomalous_ny_vessel_console_return")?,
+        input_return: symbol("anomalous_ny_vessel_input_return")?,
+        yield_return: symbol("anomalous_ny_vessel_yield_return")?,
+        exit_return: symbol("anomalous_ny_vessel_exit_return")?,
+        fill_return: symbol("anomalous_ny_vessel_fill_return")?,
+        declare_return: symbol("anomalous_ny_vessel_declare_return")?,
+        send_return: symbol("anomalous_ny_vessel_send_return")?,
+        receive_return: symbol("anomalous_ny_vessel_receive_return")?,
+        mode_cell: symbol("anomalous_ny_vessel_mode")?,
     };
-    check_layout(&artifact, &symbols)?;
-    write_wrapper(root, &output, &artifact)?;
+    check_layout(&artifact, symbol)?;
     Ok(artifact)
 }
 
@@ -396,7 +410,10 @@ pub(super) fn check_object_imports(
     Ok(())
 }
 
-fn check_layout(artifact: &artifact, symbols: &str) -> Result<(), String> {
+fn check_layout(
+    artifact: &artifact,
+    symbol: impl Fn(&str) -> Result<u64, String>,
+) -> Result<(), String> {
     if artifact.entry != image_base {
         return Err("Ny vessel entry is not at the base of its code page".into());
     }
@@ -427,9 +444,9 @@ fn check_layout(artifact: &artifact, symbols: &str) -> Result<(), String> {
     {
         return Err("Ny vessel mode cell lies outside its state page".into());
     }
-    let state = symbol_u64_from_listing(symbols, "anomalous_ny_vessel_state_start")?;
-    let arena = symbol_u64_from_listing(symbols, "anomalous_ny_vessel_arena_start")?;
-    let arena_end = symbol_u64_from_listing(symbols, "anomalous_ny_vessel_arena_end")?;
+    let state = symbol("anomalous_ny_vessel_state_start")?;
+    let arena = symbol("anomalous_ny_vessel_arena_start")?;
+    let arena_end = symbol("anomalous_ny_vessel_arena_end")?;
     if state != state_base || arena != arena_base || arena_end != arena_base + page_size {
         return Err("Ny vessel writable layout differs from the mapped profile".into());
     }

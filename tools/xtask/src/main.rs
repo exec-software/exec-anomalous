@@ -3213,6 +3213,27 @@ fn run() -> Result<(), String> {
             let root = repository_root()?;
             ny_object_artifact::package_image(&root, &root.join("build")).map(|_| ())
         }
+        Some(command @ ("console-vessel-inspect" | "console-vessel-image")) => {
+            let usage = format!("{command} requires ELF SHA256");
+            let source = arguments.next().ok_or(&usage)?;
+            let digest = arguments.next().ok_or(&usage)?;
+            reject_extra_arguments(arguments)?;
+            let digest = digest.to_str().ok_or(&usage)?;
+            let root = repository_root()?;
+            let payload =
+                ny_vessel_artifact::console::package_image(&root, Path::new(&source), digest)?;
+            if command == "console-vessel-image" {
+                let image = build_image_for_service(
+                    &ny_vessel_artifact::console::features,
+                    None,
+                    workspace_dev::service::workspace,
+                    None,
+                    Some(payload),
+                )?;
+                println!("Console vessel image inspected: {}", image.path.display());
+            }
+            Ok(())
+        }
         Some("ny-vessel-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3972,6 +3993,7 @@ fn build_image_with_layout(
         semantic_presentation_host,
         workspace_dev::service::workspace,
         resident_padding,
+        None,
     )
 }
 
@@ -3980,7 +4002,9 @@ fn build_image_for_service(
     semantic_presentation_host: Option<&semantic_presentation_host_run>,
     service: workspace_dev::service,
     resident_padding: Option<u32>,
+    console_vessel: Option<ny_vessel_artifact::artifact>,
 ) -> Result<built_image, String> {
+    ny_vessel_artifact::console::check_profile(kernel_features, console_vessel.is_some())?;
     if service == workspace_dev::service::uniscreen && kernel_features != [workspace_dev::feature] {
         return Err("Uniscreen requires the workspace development kernel alone".into());
     }
@@ -4211,7 +4235,9 @@ fn build_image_for_service(
     } else {
         None
     };
-    let ny_vessel_payload = if ny_vessel_smoke::selected(kernel_features) {
+    let ny_vessel_payload = if console_vessel.is_some() {
+        console_vessel
+    } else if ny_vessel_smoke::selected(kernel_features) {
         Some(ny_vessel_artifact::package_image(
             &root,
             &build,
@@ -4592,6 +4618,8 @@ fn build_image_for_service(
         "native-runtime-test.img"
     } else if native_application_smoke::selected(kernel_features) {
         "native-application-test.img"
+    } else if kernel_features == ny_vessel_artifact::console::features {
+        "console-vessel-test.img"
     } else if ny_vessel_smoke::selected(kernel_features) {
         "ny-vessel-test.img"
     } else if ny_object_smoke::selected(kernel_features) {
@@ -17062,6 +17090,8 @@ fn print_help() {
     println!(
         "Anomalous development tasks\n\n\
 Usage:\n\
+  cargo xtask console-vessel-inspect ELF SHA256 check and wrap a pinned Dimension vessel\n\
+  cargo xtask console-vessel-image ELF SHA256 build the opt-in console vessel image\n\
   cargo xtask program-manifest-pack INPUT_NIL OUTPUT.re package a bounded unsigned program image\n\
   cargo xtask program-manifest-inspect PACKAGE CEILING rederive claims under none|console_write\n\
   cargo xtask program-manifest-proof check bounded host-only admission and refusal fixtures\n\

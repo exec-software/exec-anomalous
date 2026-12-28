@@ -193,6 +193,16 @@ Start with [Anomalous Dimension](https://github.com/exec-software/exec-anomalous
 the public application development kit. Each interface has a manifest that
 distinguishes tested operations from declarations.
 
+For small freestanding C and C++ programs, the opt-in
+[console profile](docs/adr/0269-run-reviewed-console-vessels.md) builds a
+Threshold disk from one reviewed Dimension ELF. Run
+`cargo xtask console-vessel-inspect "$ELF" "$SHA256"` to check the file
+or `cargo xtask console-vessel-image "$ELF" "$SHA256"` to also build
+`build/console-vessel-test.img`. Supply the approved lowercase digest of
+the complete file. Dimension's `vessel-run` command boots it in QEMU and
+verifies the transcript before returning the program's output and status.
+This development image grants only console write and exit.
+
 The [source units](docs/source-units.md) include independently versioned
 vessels, Rust libraries, frame references, tooling, Oculus and Eidolon.
 From the Anomalous root, fetch all public units and test

@@ -8,6 +8,15 @@ domain: foundations
 
 # Anomalous — Current State
 
+## Native console checkpoint
+
+The [console vessel profile](../../docs/adr/0269-run-reviewed-console-vessels.md)
+ran the archived HAG Info C entry in QEMU with a no-device provider. Its
+6,622 executable bytes produced four writes totalling 172 bytes and exit 0.
+The same profile ran C++ output, a silent C storage test and a C program
+returning −37 after fifteen writes. A sixteenth write failed the run.
+No application-specific comparison is built into this kernel profile.
+
 ## Windows x64 checkpoint — GetKey
 
 The publisher's x64 `getkey.exe` now runs as a separate user task.

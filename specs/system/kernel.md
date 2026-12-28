@@ -1,5 +1,30 @@
 # Kernel foundation architecture
 
+## Reviewed console vessels
+
+The optional [ADR 0269](../../docs/adr/0269-run-reviewed-console-vessels.md)
+image admits one Dimension program at `0x600000001000` under the Ny vessel
+ABI. Its 1–8192 executable bytes are mapped user RX. State, arena, mailbox
+and stack retain the Ny profile's separate writable, non-executable storage
+and guards. The host requires a reviewed digest, a regular ELF of at most
+1 MiB and the unstripped Dimension layout. The profile excludes peer modes.
+
+Grant exactly `console_write | task_exit` (5). Select an operation only at
+its inspected gate continuation and verify its exact header and trace.
+Accept zero to fifteen complete NUL-free UTF-8 writes of 1–511 bytes each,
+with equal payload size and limit. Refuse further writes before body copy.
+Require one terminal exit with a signed 32-bit status and zero reserved
+bytes. The sequence starts at one, advances on every call and includes exit.
+Copy each body once and publish one reply per write. Never publish a terminal
+reply. Any violation fails this image.
+
+A successful transcript contains `kernel.console_vessel.ready`, task entry,
+one `kernel.console_vessel.write` per committed message, then
+`kernel.console_vessel.exited`, task release and `kernel.console_vessel.passed`.
+The write records encode bytes as lowercase hex. Task entry and release use
+the Ny vessel records. Success requires verified cleanup and restored memory
+accounting. Ordinary boot and the fixed Ny proof remain separate.
+
 ## Retained workspace admission
 
 Proposed [ADR 0067](../../docs/adr/0067-qualify-retained-native-workspace-admission.md)

@@ -127,7 +127,7 @@ pub(super) fn run(guard: workspace_lock) -> Result<(), String> {
 }
 
 pub(super) fn build_uniscreen() -> Result<built_image, String> {
-    let image = build_image_for_service(&[feature], None, service::uniscreen, None)?;
+    let image = build_image_for_service(&[feature], None, service::uniscreen, None, None)?;
     println!("Uniscreen guest image inspected: {}", image.path.display());
     Ok(image)
 }

@@ -122,6 +122,8 @@ const status_completed: u64 = 0x40;
 /// The host selects the guest code path and its authority independently.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum vessel_mode {
+    /// A reviewed application chooses how many writes to make before exiting.
+    console,
     speaking,
     failing,
     /// A separate launch with only a terminal exit. Its output is inert data.
@@ -181,14 +183,18 @@ const denied_send_phases: [gate_phase; 4] = [
 /// and a phase for it would assert that a rite happened when none did.
 const drawing_phases: [gate_phase; 2] = [gate_phase::display_fill, gate_phase::task_exit];
 /// The longest run, which is what the observation array has to hold.
-const max_call_count: usize = speaking_phases.len();
+const max_call_count: usize = if cfg!(feature = "ny_console_vessel_test") {
+    crate::act::act_ledger_capacity
+} else {
+    speaking_phases.len()
+};
 
 impl vessel_mode {
     const fn cell_value(self) -> u64 {
         match self {
             #[cfg(feature = "ny_planned_peer_test")]
             Self::planning => 0,
-            Self::speaking => 0,
+            Self::console | Self::speaking => 0,
             Self::failing => 1,
             // The peer never reaches Ny, so the cell it reads is immaterial;
             // it is still written, because a task space this fixture prepares
@@ -203,6 +209,7 @@ impl vessel_mode {
         match self {
             #[cfg(feature = "ny_planned_peer_test")]
             Self::planning => "planning",
+            Self::console => "console",
             Self::speaking => "speaking",
             Self::failing => "failing",
             Self::peering(_) => "peering",
@@ -217,6 +224,9 @@ impl vessel_mode {
         match self {
             #[cfg(feature = "ny_planned_peer_test")]
             Self::planning => &[gate_phase::task_exit],
+            // Only the initial state is fixed. The inspected return site selects
+            // each subsequent operation, including an immediate exit.
+            Self::console => &[gate_phase::application_write],
             Self::speaking => &speaking_phases,
             Self::failing => &failing_phases,
             Self::peering(None) => &peering_phases,
@@ -242,7 +252,7 @@ impl vessel_mode {
                     | rite_rights::session_input_read
                     | rite_rights::task_yield
             }
-            Self::failing | Self::peering(None) => rite_rights::console_write,
+            Self::console | Self::failing | Self::peering(None) => rite_rights::console_write,
             Self::peering(Some(_)) => rite_rights::console_write | rite_rights::session_input_read,
             Self::drawing => rite_rights::display_update,
             Self::linking | Self::unattended | Self::revoked => {
@@ -287,6 +297,7 @@ impl vessel_mode {
         code == match self {
             #[cfg(feature = "ny_planned_peer_test")]
             Self::planning => return u8::try_from(code).is_ok(),
+            Self::console => return true,
             Self::speaking => expected_exit_code,
             Self::failing => expected_failure_exit_code,
             Self::peering(None) => expected_peer_exit_code,
@@ -319,10 +330,12 @@ const expected_third_text: &[u8] = b"ny heard: say it back";
 const expected_delivered_text: &[u8] = b"say it back";
 const input_preface: &[u8] = b"ny heard: ";
 const delivery_sequence: u64 = 1;
-/// The fixture keeps a copy of the last message each run committed. The
-/// largest it may have to hold is not one of the vessel's own: it is the
-/// runtime's failure message, bounded by the cell the binding copies that into.
-const console_capacity: usize = failure_message_capacity;
+/// The application contract accepts up to 511 bytes in one console rite.
+const console_capacity: usize = if cfg!(feature = "ny_console_vessel_test") {
+    511
+} else {
+    failure_message_capacity
+};
 const expected_exit_code: i32 = 42;
 /// What the binding exits with when Ny fails inside it. Stated in
 /// `vessels/ny-vessel/entry.S`, and deliberately outside the range
@@ -392,6 +405,8 @@ enum gate_phase {
     failure_console_write,
     /// The peer's one write, through the same stub the vessel's writes use.
     peer_console_write,
+    /// One complete application message. The sequence counts calls, not phases.
+    application_write,
     /// Link 1, asked for too quietly and refused.
     ///
     /// The kernel refuses this, not the fixture and not the stub. What makes
@@ -460,6 +475,7 @@ impl gate_phase {
             | Self::second_console_write
             | Self::third_console_write
             | Self::failure_console_write
+            | Self::application_write
             | Self::peer_console_write => Some(console_trace_word),
             Self::input_read => Some(input_trace_word),
             Self::processor_yield => Some(yield_trace_word),
@@ -481,6 +497,7 @@ impl gate_phase {
             | Self::second_console_write
             | Self::third_console_write
             | Self::failure_console_write
+            | Self::application_write
             | Self::peer_console_write => Some(rite_operation::console_write),
             Self::input_read => Some(rite_operation::session_input_read),
             Self::processor_yield => Some(rite_operation::task_yield),
@@ -524,7 +541,8 @@ impl gate_phase {
                 vessel_mode::peering(None) => Some(expected_peer_text),
                 _ => None,
             },
-            Self::failure_console_write
+            Self::application_write
+            | Self::failure_console_write
             | Self::input_read
             | Self::processor_yield
             | Self::task_exit
@@ -808,6 +826,14 @@ pub(super) fn run(mut screen: screen_console) -> ! {
 
     let mut serial = serial_port::com1();
     serial.initialize();
+    if cfg!(feature = "ny_console_vessel_test") {
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.console_vessel.passed","level":"info","terminal":true}}"#
+        );
+        super::qemu_exit_success();
+        super::halt_forever()
+    }
     let extra = u32::from(cfg!(feature = "ny_serial_peer_test"));
     let _ = writeln!(
         serial,
@@ -845,6 +871,31 @@ fn run_with_allocator(
     let header = read_header()?;
     let mut serial = serial_port::com1();
     serial.initialize();
+    if cfg!(feature = "ny_console_vessel_test") {
+        if cfg!(feature = "ny_serial_peer_test") || header.console_return == header.exit_return {
+            return Err("console_vessel_profile_invalid");
+        }
+        let mode = vessel_mode::console;
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.console_vessel.ready","level":"info","arch":"x86_64","vector":243,"grant":{},"image_bytes":{},"entry":{},"max_writes":{},"max_bytes":{}}}"#,
+            mode.grant(),
+            header.image_length,
+            header.entry,
+            max_call_count - 1,
+            console_capacity
+        );
+        run_once(
+            allocator,
+            kernel_cr3,
+            &header,
+            mode,
+            screen,
+            &mut serial,
+            initial,
+        )?;
+        return Ok(());
+    }
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.ny_vessel.ready","level":"info","arch":"x86_64","vector":243,"grant":{},"image_bytes":{},"entry":{},"region_pages":1,"operations":3}}"#,
@@ -1141,6 +1192,18 @@ unsafe fn write_mode_cell(
 }
 
 fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(), &'static str> {
+    if context.mode == vessel_mode::console {
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.console_vessel.exited","level":"info","sequence":{},"code":{},"bytes":{},"body_copies":{},"reply_copies":{},"terminal_reply_copied":false}}"#,
+            context.observation_count,
+            context.exit_code.ok_or("ny_vessel_exit_code_missing")?,
+            context.console_bytes_committed,
+            context.body_copy_count,
+            context.reply_copy_count
+        );
+        return Ok(());
+    }
     // The committed bytes are stated as their length and their source, not
     // echoed because the vessel's text already reached the console through the
     // ordinary commit path. Ny issues the rites, and Matrix composes the reply.
@@ -1304,7 +1367,9 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                     !matches!(context.mode, vessel_mode::peering(_) | vessel_mode::failing)
                 );
             }
-            gate_phase::idle => return Err("ny_vessel_idle_observation"),
+            gate_phase::application_write | gate_phase::idle => {
+                return Err("ny_vessel_idle_observation");
+            }
         }
     }
     Ok(())
@@ -1330,12 +1395,20 @@ fn validate_observations(
     mode: vessel_mode,
     observations: &[vessel_observation],
 ) -> Result<(), &'static str> {
-    if observations.len() != mode.call_count() {
+    if mode != vessel_mode::console && observations.len() != mode.call_count() {
         return Err("ny_vessel_observation_count_invalid");
     }
     let mut expected = mode.grant();
     for (index, observation) in observations.iter().enumerate() {
-        let phase = phase_from_index(mode, index).ok_or("ny_vessel_observation_index_invalid")?;
+        let phase = if mode == vessel_mode::console {
+            if index + 1 == observations.len() {
+                gate_phase::task_exit
+            } else {
+                gate_phase::application_write
+            }
+        } else {
+            phase_from_index(mode, index).ok_or("ny_vessel_observation_index_invalid")?
+        };
         if observation.grant != expected {
             return Err("ny_vessel_wrong_live_grant");
         }
@@ -1343,7 +1416,7 @@ fn validate_observations(
             expected &= !rite_rights::endpoint_send;
         }
         if observation.remaining != expected
-            || observation.sequence != phase.sequence(mode).ok_or("ny_vessel_sequence_missing")?
+            || observation.sequence != (index + 1) as u64
             || observation.status != phase.expected_status()
         {
             return Err("ny_vessel_observation_mismatch");
@@ -2064,6 +2137,23 @@ fn check_run_evidence(
         match mode {
             #[cfg(feature = "ny_planned_peer_test")]
             vessel_mode::planning => (8, 0, 0, 0),
+            vessel_mode::console => {
+                let count = context.observation_count;
+                if !(1..=max_call_count).contains(&count) {
+                    return Err("console_vessel_call_count_invalid");
+                }
+                let bytes =
+                    context.observations[..count - 1]
+                        .iter()
+                        .try_fold(0usize, |sum, call| {
+                            let length = call.bytes as usize;
+                            if !(1..=console_capacity).contains(&length) {
+                                return Err("console_vessel_write_length_invalid");
+                            }
+                            Ok(sum + length)
+                        })?;
+                (bytes + mem::size_of::<u64>(), bytes, 0, 0)
+            }
             vessel_mode::speaking => (
                 expected_first_text.len()
                     + expected_second_text.len()
@@ -2111,7 +2201,11 @@ fn check_run_evidence(
             // Both denial paths must leave the send body unread.
             vessel_mode::unattended | vessel_mode::revoked => (2 * declaration_size + 8, 0, 0, 0),
         };
-    let call_count = mode.call_count();
+    let call_count = if mode == vessel_mode::console {
+        context.observation_count
+    } else {
+        mode.call_count()
+    };
     if exited.state() != task_state::exited
         || context.phase != gate_phase::idle
         || context.observation_count != call_count
@@ -2136,7 +2230,8 @@ fn check_run_evidence(
         // answered.
         #[cfg(feature = "ny_planned_peer_test")]
         vessel_mode::planning => {}
-        vessel_mode::drawing
+        vessel_mode::console
+        | vessel_mode::drawing
         | vessel_mode::linking
         | vessel_mode::unattended
         | vessel_mode::revoked => {}
@@ -2218,7 +2313,8 @@ fn check_run_evidence(
         // answered.
         #[cfg(feature = "ny_planned_peer_test")]
         vessel_mode::planning => {}
-        vessel_mode::drawing
+        vessel_mode::console
+        | vessel_mode::drawing
         | vessel_mode::linking
         | vessel_mode::unattended
         | vessel_mode::revoked => {}
@@ -2455,6 +2551,15 @@ unsafe extern "C" fn x86_64_ny_vessel_gate_dispatch(frame: *mut rite_gate_frame)
     // SAFETY: Assembly supplies exactly 22 naturally aligned qwords whose
     // lifetime covers this dispatch.
     let frame = unsafe { &mut *frame };
+    if context.mode == vessel_mode::console {
+        // This is a choice between two inspected return sites. The full frame,
+        // trace, operation and payload checks below still apply to each call.
+        context.phase = if frame.instruction_pointer == context.header.exit_return {
+            gate_phase::task_exit
+        } else {
+            gate_phase::application_write
+        };
+    }
     if !valid_gate_frame(context, frame) {
         fail("ny_vessel_gate_frame_validation_failed");
     }
@@ -2603,6 +2708,7 @@ fn expected_gate_instruction_pointer(context: &vessel_context) -> Option<u64> {
         | gate_phase::second_console_write
         | gate_phase::third_console_write
         | gate_phase::failure_console_write
+        | gate_phase::application_write
         | gate_phase::peer_console_write => Some(context.header.console_return),
         gate_phase::input_read => Some(context.header.input_return),
         gate_phase::processor_yield => Some(context.header.yield_return),
@@ -2615,7 +2721,17 @@ fn expected_gate_instruction_pointer(context: &vessel_context) -> Option<u64> {
 fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static str> {
     let phase = context.phase;
     let mode = context.mode;
-    let index = phase.index(mode).ok_or("ny_vessel_gate_idle_phase")?;
+    let index = if mode == vessel_mode::console {
+        // Reserve a slot for exit. Refuse an excess write before copying it.
+        if context.observation_count >= max_call_count
+            || (phase != gate_phase::task_exit && context.observation_count == max_call_count - 1)
+        {
+            return Err("console_vessel_write_limit");
+        }
+        context.observation_count
+    } else {
+        phase.index(mode).ok_or("ny_vessel_gate_idle_phase")?
+    };
     if context.observation_count != index {
         return Err("ny_vessel_observation_order_invalid");
     }
@@ -2655,7 +2771,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                             return Err("ny_vessel_unexpected_link_rejection");
                         }
                         observation.depth = links.depth()?;
-                        validate_reply(mode, phase, reply)?;
+                        validate_reply(index, phase, reply)?;
                         // SAFETY: Preflight covers this exclusive stopped mailbox.
                         unsafe { publish_link_reply(context.mailbox_alias, reply, &[]) };
                         reply
@@ -2713,7 +2829,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                             _ => return Err("ny_vessel_link_completion_invalid"),
                         }
                         .map_err(|_| "ny_vessel_link_completion_failed")?;
-                        validate_reply(mode, phase, reply)?;
+                        validate_reply(index, phase, reply)?;
                         if reply.payload_size as usize != result.length {
                             return Err("ny_vessel_link_wrong_reply_size");
                         }
@@ -2762,7 +2878,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
     {
         return Err("ny_vessel_body_copy_order_invalid");
     }
-    validate_reply(mode, phase, reply)?;
+    validate_reply(index, phase, reply)?;
 
     // The guest cannot change its own grant. At this supervisor boundary
     // the declaration has settled and no new guest call can race us.
@@ -2783,7 +2899,25 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
     };
     observation.sequence = reply.sequence;
     observation.status = reply.status;
-    observation.bytes = reply.payload_size;
+    observation.bytes = if phase == gate_phase::application_write {
+        // Serial is a record stream. Keep all guest bytes inside a hex field,
+        // including newlines, so they cannot introduce a supervisor event.
+        let mut serial = serial_port::com1();
+        let bytes = &context.console_copy[..context.console_copy_length];
+        let _ = write!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.console_vessel.write","level":"info","sequence":{},"bytes":{},"hex":""#,
+            reply.sequence,
+            bytes.len()
+        );
+        for byte in bytes {
+            let _ = write!(serial, "{byte:02x}");
+        }
+        let _ = writeln!(serial, r#""}}"#);
+        call.payload_size
+    } else {
+        reply.payload_size
+    };
     if phase == gate_phase::peer_console_write && matches!(mode, vessel_mode::peering(Some(_))) {
         observation.output_byte = Some(context.console_copy[0]);
     }
@@ -2811,9 +2945,11 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
         context.phase = gate_phase::idle;
         return Ok(gate_action::complete);
     }
-    context.phase = phase
-        .next(mode)
-        .ok_or("ny_vessel_phase_advanced_past_terminal")?;
+    if mode != vessel_mode::console {
+        context.phase = phase
+            .next(mode)
+            .ok_or("ny_vessel_phase_advanced_past_terminal")?;
+    }
     match outcome {
         rite_outcome::reply => Ok(gate_action::return_to_user(reply)),
         rite_outcome::published_reply => {
@@ -2925,6 +3061,7 @@ fn complete_admitted(
         | gate_phase::second_console_write
         | gate_phase::third_console_write
         | gate_phase::failure_console_write
+        | gate_phase::application_write
         | gate_phase::peer_console_write => {
             // SAFETY: `mailbox` is the active task space's exclusively owned,
             // identity-mapped alias for the vessel's mailbox page.
@@ -2942,15 +3079,14 @@ fn complete_admitted(
                 .map_err(|_| "ny_vessel_console_length_invalid")?;
             let text = core::str::from_utf8(&scratch[..length])
                 .map_err(|_| "ny_vessel_console_utf8_invalid")?;
-            // Every write must be printable and must fit the fixture's copy.
-            // Beyond that the two kinds differ: the vessel's own messages are
-            // required to match the expected payload byte for byte, while
-            // the runtime's failure message is upstream's prose and is
-            // required only to be bounded and to name its cause. Pinning its
-            // bytes here would pin a string this repository does not own.
-            if !text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
-                || length > console_copy.len()
-            {
+            // Only applications may supply their own NUL-free UTF-8, including
+            // line breaks. The fixed fixtures still require printable ASCII.
+            let valid_text = if phase == gate_phase::application_write {
+                !text.as_bytes().contains(&0)
+            } else {
+                text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+            };
+            if !valid_text || length > console_copy.len() {
                 return Err("ny_vessel_console_body_invalid");
             }
             match phase.text(&mode) {
@@ -2959,6 +3095,7 @@ fn complete_admitted(
                         return Err("ny_vessel_console_body_invalid");
                     }
                 }
+                None if phase == gate_phase::application_write => {}
                 None => {
                     if phase != gate_phase::failure_console_write
                         || length > failure_message_capacity
@@ -3145,6 +3282,7 @@ fn validate_vessel_call(
         | gate_phase::second_console_write
         | gate_phase::third_console_write
         | gate_phase::failure_console_write
+        | gate_phase::application_write
         | gate_phase::peer_console_write => rite_payload_kind::utf8_text,
         gate_phase::input_read => rite_payload_kind::session_input_request,
         gate_phase::processor_yield => rite_payload_kind::none,
@@ -3159,10 +3297,7 @@ fn validate_vessel_call(
         }
         gate_phase::idle => return Err("ny_vessel_idle_call"),
     };
-    // Every phase but the failure write states its exact payload size, because
-    // every other payload is one this fixture decided. The failure message's
-    // length is the runtime's, so it is bounded rather than pinned, and its
-    // content is checked where the body is copied.
+    // Application writes and runtime failures have bounded variable lengths.
     let expected_size = match phase {
         gate_phase::port_declare_refused | gate_phase::port_declare => {
             Some(declaration_size as u32)
@@ -3178,7 +3313,7 @@ fn validate_vessel_call(
                 .ok_or("ny_vessel_phase_has_no_text")?
                 .len() as u32,
         ),
-        gate_phase::failure_console_write => None,
+        gate_phase::application_write | gate_phase::failure_console_write => None,
         gate_phase::display_fill => {
             Some((mem::size_of::<rite_display_patch_v1>() + fill_body_bytes) as u32)
         }
@@ -3192,7 +3327,12 @@ fn validate_vessel_call(
         None => {
             call.payload_size == call.payload_limit
                 && call.payload_size > 0
-                && call.payload_size as usize <= failure_message_capacity
+                && call.payload_size as usize
+                    <= if phase == gate_phase::application_write {
+                        console_capacity
+                    } else {
+                        failure_message_capacity
+                    }
         }
     };
     if call.header_size as usize != call_size
@@ -3207,11 +3347,7 @@ fn validate_vessel_call(
     Ok(())
 }
 
-fn validate_reply(
-    mode: vessel_mode,
-    phase: gate_phase,
-    reply: rite_reply,
-) -> Result<(), &'static str> {
+fn validate_reply(index: usize, phase: gate_phase, reply: rite_reply) -> Result<(), &'static str> {
     let trace = phase.trace_word().ok_or("ny_vessel_trace_missing")?;
     let mut expected = [0u8; 16];
     expected[..8].copy_from_slice(&trace.to_le_bytes());
@@ -3228,6 +3364,7 @@ fn validate_reply(
         | gate_phase::second_console_write
         | gate_phase::third_console_write
         | gate_phase::failure_console_write
+        | gate_phase::application_write
         | gate_phase::peer_console_write
         | gate_phase::processor_yield
         // A patch is acknowledged with a bare header: the kernel has nothing
@@ -3243,7 +3380,7 @@ fn validate_reply(
         || reply.payload_size != expected_payload_size
         || reply.reserved != 0
         || reply.reserved_2 != 0
-        || reply.sequence != phase.sequence(mode).ok_or("ny_vessel_sequence_missing")?
+        || reply.sequence != (index + 1) as u64
         || reply.trace_id != id_128::from_bytes(expected)
     {
         return Err("ny_vessel_reply_invalid");
