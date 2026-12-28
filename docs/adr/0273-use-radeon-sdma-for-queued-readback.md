@@ -1,4 +1,4 @@
-# ADR 0272 — Use Radeon SDMA for queued readback
+# ADR 0273 — Use Radeon SDMA for queued readback
 
 Accepted 2026-12-28 for the opt-in Linux renderer on the reference 8060S.
 

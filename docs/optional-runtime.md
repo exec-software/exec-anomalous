@@ -187,7 +187,7 @@ terminal. **Settings → Display** still shows **Vesper / Radeon via QEMU**.
 The change affects readback after the compute shader. Unsupported hardware
 or software GL fails startup. Use the standard queue or CPU launcher on
 other machines. Close QEMU and check the copy count and teardown message.
-See [ADR 0272](adr/0272-use-radeon-sdma-for-queued-readback.md) for the
+See [ADR 0273](adr/0273-use-radeon-sdma-for-queued-readback.md) for the
 ownership and recovery boundaries.
 
 ## Refresh the shared runtime
