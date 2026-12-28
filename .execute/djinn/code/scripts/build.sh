@@ -6,7 +6,10 @@ here=$(CDPATH='' cd -P -- "$(dirname -- "$0")/.." && pwd)
 pipeline=$(CDPATH='' cd -P -- "$here/../.." && pwd)
 sdk=${NIL_SDK:-"$pipeline/djinn-runtime/nil-sdk"}
 case $sdk in /*) ;; *) sdk="$PWD/$sdk" ;; esac
-if [ -x "$sdk/build/bin/nilcompiler" ] && [ -d "$sdk/nilstd/src" ]; then
+if [ -x "$sdk/build/cmake/bin/nilcompiler" ] && [ -d "$sdk/nilstd/src" ]; then
+    compiler="$sdk/build/cmake/bin/nilcompiler"
+    stdlib="$sdk/nilstd/src"
+elif [ -x "$sdk/build/bin/nilcompiler" ] && [ -d "$sdk/nilstd/src" ]; then
     compiler="$sdk/build/bin/nilcompiler"
     stdlib="$sdk/nilstd/src"
 elif [ -f "$sdk/nilcompiler" ] && [ -x "$sdk/nilcompiler" ] && [ -d "$sdk/nilstd" ]; then

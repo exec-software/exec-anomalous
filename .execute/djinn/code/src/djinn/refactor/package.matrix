@@ -40,13 +40,13 @@ public find-symbol-files receives root as text, name as text returns array of te
     !!! The graph store lives at the PROJECT ROOT's .antimatter/codegraph (where
     !!! djinn graph index writes it), not the manifest directory's.
     variable graph-dir is (combine with part1 being root, part2 being ".antimatter/codegraph")
-    when not (directory-exists with path being graph-dir) then
+    when not (nil.std.io::directory_exists with path being graph-dir) then
         give []
     end when
     !!! List the record bodies and find the ones whose record mentions the name.
     variable bodies-dir is (combine with part1 being graph-dir, part2 being "bodies")
     variable results as array of text is []
-    when directory-exists with path being bodies-dir then
+    when nil.std.io::directory_exists with path being bodies-dir then
         variable entries is directory-names with path being bodies-dir
         consider entries
             when Result.Ok holding listed then begin block
@@ -220,7 +220,7 @@ public refactor-run returns number begin paragraph
         !!! The independent path is explicit (--independent) or forced when there
         !!! is no graph.  With a graph and no flag, the graph-driven rename runs.
         variable graph-dir is (combine with part1 being root, part2 being ".antimatter/codegraph")
-        when independent or not (directory-exists with path being graph-dir) then
+        when independent or not (nil.std.io::directory_exists with path being graph-dir) then
             give (rename-independent with root being root, old-name being old-name, new-name being new-name)
         end when
         give (rename-symbol with root being root, old-name being old-name, new-name being new-name)
@@ -398,11 +398,11 @@ public rename-independent receives root as text, old-name as text, new-name as t
     !!! project uses.
     variable files as array of text is []
     variable djinn-code as text is combine with part1 being (area-path with root being root, area being "djinn"), part2 being "code"
-    when directory-exists with path being djinn-code then
+    when nil.std.io::directory_exists with path being djinn-code then
         set files to (collect-refactor-source-files with dir being djinn-code)
     end when
     variable project-code as text is combine with part1 being root, part2 being "code"
-    when directory-exists with path being project-code then
+    when nil.std.io::directory_exists with path being project-code then
         variable extra-files as array of text is (collect-refactor-source-files with dir being project-code)
         repeat for each extra in extra-files
             append extra to files
@@ -459,7 +459,7 @@ public collect-refactor-source-files receives dir as text returns array of text 
                                 variable full as text is combine with part1 being current, part2 being name
                                 when is-refactor-source with path being full then
                                     append full to files
-                                otherwise when directory-exists with path being full then
+                                otherwise when nil.std.io::directory_exists with path being full then
                                     append full to pending
                                 end when
                             end when
