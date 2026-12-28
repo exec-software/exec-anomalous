@@ -28,7 +28,7 @@ import program_conformance_proof as conformance
 require, digest, write_json = baseline.require, baseline.digest, baseline.write_json
 parse_probe, parse_production = typed_proof.parse_probe, typed_proof.parse_production
 source_pins = dict(typed_proof.source_pins, **{
-    'program_typed_scalars_proof.py': '91c03de8a7cbfa41f10e20ea1773de37301a13c5db39d253982c0f8d267b9f73',
+    'program_typed_scalars_proof.py': '7890351ac79fb29f3a1a9e53a5bcc7f1059e31b35465f7106eff5c236edbbc87',
     'program_typed_scalars_reference.cpp': '41f1526ed5f4c4dc027e98315f579b5491babd177ec35fbd6a513cdda09c2afc',
 })
 archive_pins = typed_proof.archive_pins

@@ -26,7 +26,7 @@ import program_conformance_proof as conformance
 
 require, digest, write_json = baseline.require, baseline.digest, baseline.write_json
 source_pins = dict(enums_proof.source_pins, **{
-    "program_enum_proof.py": "15674db0f0f4224e6dbfdcbda8734e9a2ff6c3eb83cf78f91b11b0f8a1a07864",
+    "program_enum_proof.py": "8d14b012dcaf12903a793f96b17545d6f2a97d73f9f561577c961b3dc7f89ca5",
     "program_enum_reference.cpp": "462b276c1af3f2861126f52eecc564239d52333feada100cd879365e7d279db4",
 })
 archive_pins = enums_proof.archive_pins

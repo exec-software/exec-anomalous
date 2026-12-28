@@ -27,11 +27,11 @@ require = baseline.require
 digest = baseline.digest
 write_json = baseline.write_json
 source_pins = {
-    "program_execution_proof.py": "c86a0a9357f2a0e361baea1e4fbcabe4e8a1018111e6aa5cf57e98eb92bc75b3",
+    "program_execution_proof.py": "8ee21bd7d45e81ed1200673aeb00f8b43bbbd7505d3012dacd3e5c84dd81e81c",
     "program_execution_reference.cpp": "259aef1f61c850cd887a913e75024e936c81f8bb34dff8a62473022e9658fa0e",
-    "program_flow_proof.py": "d9bd4098e0c8ca5ca6f372752c8d6e6698c1a75467d21c91e34ce6f636b8400f",
+    "program_flow_proof.py": "b803235bedb8a41d2867095f44cd01f15a79d66a6071ba922a73e197b829c559",
     "program_flow_reference.cpp": "73431f73d39bf72831fb3f727ed94035ae654c8a0bf8e10dab554984db9031e9",
-    "program_scalar_flow_proof.py": "9dee89caa23d2e0f36fae4ab66f61a96a2ea5b5329e8d33f9459707774c0935d",
+    "program_scalar_flow_proof.py": "e021916becdefc5cdc35e030a4853cbe0b316481e6d3993b8edb8898e4f14422",
     "program_scalar_flow_reference.cpp": "28261d497a1490828cfb5aff94f6bd23538800ccd987d4db00f43230b1c556ff",
 }
 archive_pins = {

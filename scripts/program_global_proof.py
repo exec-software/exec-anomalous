@@ -26,7 +26,7 @@ import program_conformance_proof as conformance
 require, digest, write_json = baseline.require, baseline.digest, baseline.write_json
 parse_probe = conformance.parse_probe
 source_pins = dict(records.source_pins, **{
-    "program_record_proof.py": "ef81c6bea6be3099564a99f4a4b56bb6772716a1954b9d9265bc10c5f488c5e0",
+    "program_record_proof.py": "faff18e98e3c54ede6bb434f9287e674421ade9bf007c2566945e9e0070bb817",
     "program_record_reference.cpp": "e2a59ecf729fff58958f59a8f9be4fe802da343a16ed9cffd72a95bdae29346e",
 })
 archive_pins = records.archive_pins
