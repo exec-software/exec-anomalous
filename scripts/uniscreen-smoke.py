@@ -672,6 +672,80 @@ def exec_anomalous_uniscreen_check_resize(vm):
     vm.screen("resize-switch-back", workspace_tab, limit)
 
 
+def exec_anomalous_uniscreen_check_divider(vm):
+    vm.frame()
+    move, click = exec_anomalous_uniscreen_pointer(vm)
+    # Sample the two facing corners, clear of the pointer and live values.
+    # The selected corner uses the accent, the other uses the quieter rule.
+    across = ((495, 78, 0xAB4735), (528, 78, 0x3D3A37))
+    wider = ((559, 78, 0xAA4736), (592, 78, 0x3D3A37))
+    stepped = ((569, 78, 0xAA4736), (602, 78, 0x3D3A37))
+    down = ((50, 377, 0xA14434), (50, 398, 0x3A3936))
+    limit = ((50, 451, 0x9F4434), (50, 472, 0x3A3836))
+
+    click(239, 16)
+    move(517, 398)
+    vm.screen("divider-across", *across, (512, 365, 0xC44E3A), (525, 398, 0xE8E5E0))
+    # Start five pixels off centre. Only the horizontal displacement counts.
+    vm.button(True)
+    move(581, 441)
+    vm.screen("divider-preview", *wider, (576, 365, 0xC44E3A))
+    vm.button(False)
+    vm.screen("divider-drop", *wider)
+    vm.key("h")
+    vm.screen("divider-home", first_card, (491, 589, 0xB74B39))
+    vm.key("h")
+    vm.screen("divider-restored", *wider)
+    # A stationary grab must leave the last resize available for undo.
+    click(581, 441)
+    vm.key("ctrl", "z", frames=2)
+    vm.screen("divider-undo", *across)
+    vm.key("ctrl", "y", frames=2)
+    vm.screen("divider-redo", *wider)
+    vm.key("shift", "right", frames=2)
+    vm.key("shift", "down", frames=2)
+    vm.screen("divider-step", *stepped)
+    vm.button(True)
+    move(470, 441)
+    vm.key("tab")
+    vm.button(False)
+    vm.screen("divider-switch", (518, 31, 0xAA4635), first_card)
+    vm.key("tab")
+    vm.screen("divider-switch-back", workspace_tab, *stepped, (586, 392, 0x96928C))
+
+    click(265, 16)
+    move(512, 392)
+    vm.screen("divider-down", *down, (490, 388, 0xC44E3A), (512, 400, 0xE8E5E0))
+    vm.button(True)
+    move(531, 502)
+    vm.screen("divider-limit", *limit, (512, 462, 0xC44E3A))
+    vm.key("esc")
+    vm.button(False)
+    vm.screen("divider-cancel", *down)
+    move(512, 392)
+    vm.button(True)
+    move(512, 435)
+    # Queue the last 67 pixels and release in a single QMP request.
+    # The guest can acknowledge them in one or two frames.
+    vm.command("input-send-event", events=[
+        {"type": "rel", "data": {"axis": "y", "value": 67}},
+        {"type": "btn", "data": {"button": "left", "down": False}}])
+    vm.frame()
+    vm.screen("divider-outside-release", *limit, (512, 462, 0x96928C), quiet=True)
+    vm.key("shift", "up", frames=2)
+    raised = ((50, 441, 0xA04534), (50, 462, 0x3A3836))
+    vm.screen("divider-up", *raised)
+    # Choosing the current orientation again centres both panes. It is
+    # a stage edit, so undo restores the keyboard-adjusted split.
+    vm.motion(0, -67)  # Return to the position tracked by move() before the raw packet.
+    click(265, 16)
+    vm.screen("divider-centred", *down)
+    vm.key("ctrl", "z", frames=2)
+    vm.screen("divider-before-centre", *raised)
+    vm.key("esc")
+    vm.screen("divider-closed", first_card, (491, 589, 0xB74B39))
+
+
 def exec_anomalous_uniscreen_check_shortcuts(vm):
     def keys(*sequence):
         for key in sequence:
@@ -1014,6 +1088,8 @@ if __name__ == "__main__":
         exec_anomalous_uniscreen_check_shortcuts(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_resize(machine)
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_divider(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_shortcut_capacity(machine)
     with boot(Path(sys.argv[1])) as machine:

@@ -55,6 +55,7 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Home** | The four loose cards on the UNIBAR. Press once to set the stage aside, then again to return to the surviving cards. |
 | **Split across** | Place two regions side by side. |
 | **Split down** | Place one region above the other. |
+| **Divider** | The shared edge of two staged regions. Drag it or use Shift+Arrow to give one region more space. |
 | **Collapse** | Dismiss a staged arrangement and return to the desk. The underlying cards stay in place. |
 | **Layer** | A way of working with the same desk. Desktop shows usable content. Wiring exposes the shapes and their ports. |
 | **Arrangements** | The desk switcher. It shows the full names of open desks and provides naming and creation commands. |

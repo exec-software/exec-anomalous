@@ -53,6 +53,25 @@ dimension of the selected free card while the desktop owns focus.
 Stage, split and Wiring views keep their own geometry. **Home** reveals
 the editable desk while retaining the stage. See [ADR 0254](../../docs/adr/0254-resize-free-cards.md).
 
+## Split dividers
+
+A split starts centred. Drag the shared edge to resize the two panes
+together. The grab can start on either side of the edge. Preserve that
+offset through the drag and use the final pointer position on release.
+Keep both contents readable and ignore motion parallel to the edge.
+For **Split across**, use **Shift+Left/Right**. For **Split down**, use
+**Shift+Up/Down**. These keys resize a free card when Home exposes the desk.
+
+The divider belongs to one desk's temporary stage. **Home** holds its
+position along with the two cards. Choosing a split again centres it.
+**Collapse** discards the stage. A single card has no divider.
+Escape, a desk switch, an output change or lost input discards a preview.
+A cancelled or stationary gesture preserves the previous undo and redo
+state. A guest resize consumes one stage edit. Hosted stages leave the
+underlying Lambda document and its edit history untouched. Neither
+presenter writes the split into free-card rectangles or a saved profile.
+See [ADR 0266](../../docs/adr/0266-resize-uniscreen-splits.md).
+
 ## From Antimatter to the desktop
 
 Antimatter's Lambda bar supplies the order and the interaction model. The
