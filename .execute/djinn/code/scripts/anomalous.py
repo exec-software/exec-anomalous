@@ -63,6 +63,16 @@ def dispatch(root: Path, command: str, args: list[str]) -> int:
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     if name == "ci" and args:
         return 2
+    if (root / ".gitmodules").is_file() and (
+        name in ("ci", "check") or name.startswith("ny-vessel-")
+    ):
+        required = ["oculus", "eidolon"] if name == "ci" else ["oculus"]
+        status = subprocess.run(
+            [sys.executable, "-I", "-B", "tools/source_units.py", "verify", *required],
+            cwd=root,
+        ).returncode
+        if status:
+            return status
     if name in ("image", "ci"):
         status = quality.scan(root)
         if status:

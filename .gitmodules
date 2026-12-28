@@ -4,6 +4,12 @@
 [submodule "grimoire/matrix"]
 	path = grimoire/matrix
 	url = https://github.com/exec-software/exec-anomalous-grimoire-matrix.git
+[submodule "eidolon"]
+	path = eidolon
+	url = https://github.com/exec-software/exec-anomalous-grimoire-eidolon.git
+[submodule "oculus"]
+	path = oculus
+	url = https://github.com/exec-software/exec-anomalous-grimoire-oculus.git
 [submodule "vessels/cleanup"]
 	path = vessels/cleanup
 	url = https://github.com/exec-software/exec-anomalous-vessels-cleanup.git
