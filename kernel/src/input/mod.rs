@@ -167,6 +167,17 @@ pub(crate) unsafe fn ps2_delivery_ready_if_disabled() -> bool {
     unsafe { ps2_samples.with_exclusive(|state| state.delivery_ready()) }
 }
 
+/// Leave room for more keyboard IRQs while a blocked display falls back.
+///
+/// # Safety
+///
+/// As for `ps2_delivery_ready_if_disabled`, the sole BSP must hold IF clear.
+#[cfg(feature = "workspace_gpu_queue")]
+pub(crate) unsafe fn ps2_delivery_pressure_if_disabled() -> bool {
+    // SAFETY: The caller excludes interrupt and other-CPU mutation.
+    unsafe { ps2_samples.with_exclusive(|state| state.transitions.half_full()) }
+}
+
 /// Pop the next physical transition or explicit loss boundary.
 ///
 /// # Safety
@@ -420,6 +431,19 @@ mod tests {
         ));
         assert!(!publication.is_lost());
         assert!(publication.terminal_reason().is_none());
+    }
+
+    #[test]
+    fn keyboard_pressure_reserves_space_for_release_without_consuming_events() {
+        let mut state = ps2_input_state::<4>::new();
+        assert_published(state.publish(ps2_sample::new(0x1e), at(1)), 0);
+        assert!(!state.transitions.half_full());
+        assert_published(state.publish(ps2_sample::new(0x9e), at(2)), 1);
+        assert!(state.transitions.half_full());
+        assert!(state.pop().is_some());
+        assert!(!state.transitions.half_full());
+        assert!(state.record_discontinuity(at(3)).is_lost());
+        assert!(state.transitions.half_full());
     }
 
     #[test]

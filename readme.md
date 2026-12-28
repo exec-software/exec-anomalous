@@ -117,7 +117,7 @@ enable particle motion and click the canvas for a ripple. **Q** from the
 desk returns to the shell.
 
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
-the desktop on the CPU. **Settings → Display** shows the PCI adapter
+the desktop on the CPU by default. **Settings → Display** shows the PCI adapter
 identified by [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
 and the preferred timing reported by [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)
 when available. The guest keeps the boot framebuffer. Search the palette
@@ -130,11 +130,15 @@ shell checks](docs/development-guide.md#uniscreen-desktop).
 
 ## Run the desktop on a Radeon GPU
 
-On a Linux development host, follow the [Radeon setup](docs/optional-runtime.md#hosted-radeon-renderer)
-and run `./djinn run -- uniscreen-radeon-run`. The same Ny desktop runs
-in one accelerated host window. **Settings → Display** identifies the
-renderer. Linux owns the GPU and monitor. The booted Anomalous guest
-continues to use CPU rendering and the firmware framebuffer.
+On a Linux development host, follow the [QEMU setup](docs/optional-runtime.md#booted-uniscreen-renderer)
+and run `./djinn run -- uniscreen-queue-run`. Anomalous boots in QEMU
+and sends each scene to Vesper on the host Radeon. **Settings → Display**
+shows the renderer alongside the guest adapter and Threshold scanout.
+If the renderer stops responding, the guest replays the frame on CPU.
+
+For a [standalone host preview](docs/optional-runtime.md#hosted-radeon-renderer),
+use `./djinn run -- uniscreen-radeon-run`. Linux owns the physical GPU
+and monitor in both modes.
 
 ## Design goals
 

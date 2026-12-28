@@ -34,7 +34,10 @@ check. Host builds and foreign adapters keep their own naming conventions.
 The [hosted Radeon renderer](adr/0269-render-the-uniscreen-guest-on-a-hosted-radeon.md)
 runs the guest's Ny and Matrix presenter on Linux. Vesper paints the
 desktop with GPU compute shaders and compares the result with the
-workspace CPU rasterizer. The booted guest retains firmware scanout.
+workspace CPU rasterizer. The [QEMU queue](adr/0271-queue-booted-uniscreen-scenes.md)
+extends this to the booted guest with firmware scanout, bounded waiting
+and local replay. Measure readback, staging and input latency separately
+before selecting a new presentation strategy.
 
 For the first native offscreen frame, qualify memory isolation, completion
 and recovery on a dedicated adapter. Compare readback against the same
