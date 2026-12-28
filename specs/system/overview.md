@@ -554,17 +554,26 @@ runtime behavior and display protocols need separate tests for each platform.
   and BSD interfaces and [dyld](https://github.com/apple-oss-distributions/dyld)
   for Mach-O loading and dynamic linking. Evaluate reuse component by component
   under the existing macOS feasibility review. Track Apple frameworks separately.
-- **Windows.** Start with the [Wine project](https://gitlab.winehq.org/wine/wine).
-  Evaluate reuse of its PE loader and Windows API implementations. Identify
-  which Unix services each component expects and test whether the Linux veil
-  or a native service can supply them.
+- **Windows.** Use [Wine](https://gitlab.winehq.org/wine/wine) as a host
+  reference. [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md)
+  qualifies two independently implemented imports in a private Ny vessel.
+  [ADR 0255](../../docs/adr/0255-run-a-released-windows-utility-as-a-serial-peer.md)
+  runs the published GetKey executable in its own supervised task. Five
+  Win32 imports support one byte of input, console echo and terminal
+  exit. Under [ADR 0256](../../docs/adr/0256-plan-a-windows-image-in-a-ny-user-task.md),
+  an isolated Ny task reads the complete file and resolves imports
+  by name. Only the peer receives the loaded image. Under
+  [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md)
+  the host supplies the complete file over COM1 after boot. The guest
+  checks the proposed placement and whole-file digest before peer creation.
+  General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, and the Wine project and its
 contributors, in the relevant design and release notes. Cite the source
 when it informs a design. For code we adapt or ship, record the upstream
 URL, revision, source files, local changes and applicable licenses. Preserve
 the required notices and review redistribution obligations before inclusion.
-These are planned sources of work. Neither project ships with Anomalous today.
+Neither project ships with Anomalous today.
 
 ## Human interface
 

@@ -256,6 +256,10 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0252 — Pack the guest outline table](0252-pack-the-guest-outline-table.md) — Accepted. Lossless edge packing preserves text coverage within the existing boot limit.
 - [0253 — Record guest shortcut chords](0253-record-guest-shortcut-chords.md) — Accepted. One session map supplies capture, key lookup, dispatch and reset previews.
 - [0254 — Resize free cards](0254-resize-free-cards.md) — Accepted. The guest and hosted desktops use a lower-right grip and Shift+Arrow to resize a card on its own desk.
+- [0255 — Run a released Windows utility as a serial peer](0255-run-a-released-windows-utility-as-a-serial-peer.md) — Accepted one published GetKey x64 executable in a separate task with a serial input, echo and terminal exit.
+- [0256 — Plan a Windows image in a Ny user task](0256-plan-a-windows-image-in-a-ny-user-task.md) — Accepted guest PE inspection, name-based binding and private executable pages for GetKey.
+- [0257 — Deliver a Windows image after boot](0257-deliver-a-windows-image-after-boot.md) — Accepted a separate GetKey file over COM1 with a bounded transfer and a guest identity check.
+- [0258 — Exercise Windows x64 console imports](0258-exercise-windows-x64-console-imports.md) — Accepted a two-import, user-mode console experiment with a Wine reference and two memory sizes.
 
 ### Decision numbers in earlier branches
 
@@ -267,3 +271,8 @@ to identify a decision in historical build logs or older commits.
 The Uniscreen branch originally used 0231 through 0242. Its records
 are now 0243 through 0254 in the same order to avoid overlapping
 decisions in concurrent reviews.
+
+The Windows x64 console record originally numbered 0243 on its branch
+is now 0258, because 0243 had been taken by the Uniscreen renumbering
+above while both reviews were open. The vacated 0240 through 0242 stay
+unused so that a number in an older build log resolves to one decision.

@@ -43,6 +43,15 @@ class target_tests(unittest.TestCase):
         special = {
             "archon-check",
             "archon-smoke",
+            "windows-x64-getkey",
+            "windows-x64-getkey-image",
+            "windows-x64-getkey-inspect",
+            "windows-x64-getkey-launch",
+            "windows-x64-getkey-wine",
+            "windows-x64-getkey-smoke",
+            "windows-x64-inspect",
+            "windows-x64-wine-reference",
+            "windows-x64-guest-smoke",
             "android-ndk-inspect",
             "android-ndk-guest-smoke",
             "test",
@@ -194,6 +203,63 @@ class target_tests(unittest.TestCase):
                 self.assertEqual(self.invoke(name), 17)
                 self.process.assert_called_once()
             components.assert_not_called()
+
+    def test_windows_proofs_only_build_the_checked_in_client(self):
+        for target, mode in (
+            ("windows-x64-inspect", "inspect"),
+            ("windows-x64-wine-reference", "wine"),
+            ("windows-x64-guest-smoke", "guest"),
+        ):
+            with self.subTest(target=target):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(target, "other.exe"), 2)
+                self.process.assert_not_called()
+                self.assertEqual(self.invoke(target), 0)
+                self.assertEqual(self.commands(), [("tools/windows-x64/proof.sh", mode)])
+
+    def test_getkey_accepts_one_printable_input_and_no_executable_argument(self):
+        for args in ((), ("A",), (" ",), ("~",)):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke("windows-x64-getkey", *args), 0)
+            self.assertEqual(self.commands(), [("tools/windows-x64/getkey.sh", "run", *args)])
+        for args in (("other.exe",), ("",), ("ø",), ("\n",), ("A", "B")):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke("windows-x64-getkey", *args), 2)
+            self.process.assert_not_called()
+        for mode in ("image", "inspect", "wine", "smoke"):
+            self.process.reset_mock()
+            name = f"windows-x64-getkey-{mode}"
+            self.assertEqual(self.invoke(name, "A"), 2)
+            self.process.assert_not_called()
+            self.assertEqual(self.invoke(name), 0)
+            self.assertEqual(self.commands(), [("tools/windows-x64/getkey.sh", mode)])
+
+    def test_getkey_launch_requires_two_literal_paths_and_an_optional_printable_key(self):
+        name = "windows-x64-getkey-launch"
+        paths = ("guest image", "Publisher's files/$HOME *.exe")
+        for args in (paths, (*paths, "A"), (*paths, " "), (*paths, "~")):
+            with self.subTest(args=args):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name, *args), 0)
+                self.assertEqual(
+                    self.commands(), [("tools/windows-x64/getkey.sh", "launch", *args)]
+                )
+        for args in (
+            (),
+            ("guest image",),
+            ("", paths[1]),
+            (paths[0], ""),
+            (*paths, ""),
+            (*paths, "AB"),
+            (*paths, "ø"),
+            (*paths, "\n"),
+            (*paths, "\x7f"),
+            (*paths, "A", "B"),
+        ):
+            with self.subTest(args=args):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name, *args), 2)
+                self.process.assert_not_called()
 
     def test_guest_launch_modes_and_stream_validation(self):
         for mode in ("desktop", "workspace"):

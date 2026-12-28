@@ -178,6 +178,28 @@ for `archon-check` or `archon-smoke`, or the Linux display provider for
 the Oculus canvas. The [Android guest tests](../tools/android-ndk/README.md)
 require their own NDK and runtime inputs.
 
+The [Windows x64 tests](../tools/windows-x64/README.md) use LLVM 18
+and a hosted NIL SDK. Run `./djinn run -- windows-x64-inspect` to check
+both PE fixtures. The optional `windows-x64-wine-reference` compares the
+successful call on the host. The `windows-x64-guest-smoke` target also
+needs Oculus and the pinned Ny vessel SDK. It boots both clients in
+QEMU and checks execution traces against the linked addresses.
+
+Run `./djinn run -- windows-x64-getkey A` to boot the
+[released GetKey application](../tools/windows-x64/README.md#run-getkey).
+Omit the key for an interactive prompt. The driver checks a local
+`ANOMALOUS_GETKEY_EXE` or downloads the pinned archive from LTR Data.
+Use `windows-x64-getkey-inspect` for the PE reader,
+`windows-x64-getkey-smoke` for five traced loads and seven expected refusals,
+and `windows-x64-getkey-wine` for the optional comparison.
+
+To [reuse a loader](../tools/windows-x64/README.md#build-once-and-launch-a-separate-file),
+run `./djinn run -- windows-x64-getkey-image` with the freestanding SDK,
+Oculus and QEMU. This step needs no publisher file or hosted SDK.
+Then use `./djinn run -- windows-x64-getkey-launch IMAGE_DIR EXE [KEY]`.
+Launch requires the hosted SDK, QEMU and the Rust host verifier. It
+sends the file after the guest signals readiness and reuses the disk.
+
 ## Maintain the build commands
 
 The [Matrix entry point](../.execute/djinn/code/src/main.matrix) checks
