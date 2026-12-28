@@ -29,6 +29,18 @@ Check that a single file can appear in several virtual folders, that sorting
 changes only the view, and that showing hidden files preserves every access
 check. Host builds and foreign adapters keep their own naming conventions.
 
+### Uniscreen graphics
+
+The [hosted Radeon renderer](adr/0269-render-the-uniscreen-guest-on-a-hosted-radeon.md)
+runs the guest's Ny and Matrix presenter on Linux. Vesper paints the
+desktop with GPU compute shaders and compares the result with the
+workspace CPU rasterizer. The booted guest retains firmware scanout.
+
+For the first native offscreen frame, qualify memory isolation, completion
+and recovery on a dedicated adapter. Compare readback against the same
+scenes. Keep display takeover separate until a verified controller,
+surface and connector can survive a failed mode change.
+
 ### Linux ELF loader
 
 The [earlier checkpoint](../notebook/Overview/Current%20State.md#paused-linux-elf-checkpoint--task-id-registration)

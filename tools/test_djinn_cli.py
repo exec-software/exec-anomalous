@@ -174,7 +174,14 @@ class djinn_cli_tests(unittest.TestCase):
         self.env["EXPECTED_UNITS"] = (
             "oculus vesper/radeon vesper/edid vessels/atoma crates/abi vessels/workspace-service"
         )
-        for target in ("uniscreen-image", "uniscreen-run", "uniscreen-smoke"):
+        for target in (
+            "uniscreen-image",
+            "uniscreen-run",
+            "uniscreen-smoke",
+            "uniscreen-radeon-run",
+            "uniscreen-radeon-smoke",
+            "uniscreen-radeon-reference",
+        ):
             self.invoke(launcher, "run", "--", target, status=41)
         self.env["EXPECTED_UNITS"] = "oculus vessels/atoma"
         for part in ("card", "drawer", "palette", "shortcut", "tooltip"):

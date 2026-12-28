@@ -157,6 +157,11 @@ def _xtask_commands() -> dict[str, str]:
 
 
 _xtasks = _xtask_commands()
+_uniscreen_radeon = {
+    "uniscreen-radeon-run": "run",
+    "uniscreen-radeon-smoke": "check",
+    "uniscreen-radeon-reference": "reference",
+}
 _uniscreen_proofs = {
     f"uniscreen-{part}-smoke": part for part in ("drawer", "tooltip", "palette", "shortcut", "card")
 }
@@ -185,6 +190,9 @@ def targets() -> dict[str, str]:
         "frame-assets-check": "Compare the versioned desktop frame references with their exporter",
         "clean": "Clean Cargo output and top-level image and capture files in build/",
         "threshold-stream-smoke": "Check sector streaming with the normal boot image",
+        "uniscreen-radeon-run": "Run the Ny guest desktop on a hosted Radeon GPU",
+        "uniscreen-radeon-smoke": "Compare Radeon output with guest CPU rows on Linux",
+        "uniscreen-radeon-reference": "Compare Mesa software shaders with guest CPU rows",
         "uniscreen-render-smoke": "Run the guest rasterizer tests on the host",
         "uniscreen-smoke": "Test the renderer and exercise the Uniscreen guest in QEMU",
         **{
@@ -954,6 +962,11 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name == "threshold-stream-smoke":
             work.xtask("image")
             work.command("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img")
+        elif name in _uniscreen_radeon:
+            # Link the same checked Ny object. Every launch rebuilds the guest
+            # first so a failed import check can never reuse a stale image.
+            work.xtask("uniscreen-image")
+            work.command("vesper/radeon/scripts/uniscreen.sh", _uniscreen_radeon[name])
         elif name == "uniscreen-smoke":
             work.xtask("uniscreen-image")
             _uniscreen_render(work)

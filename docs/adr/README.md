@@ -272,6 +272,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0265 — Assemble the public workspace during setup](0265-assemble-the-public-workspace-during-setup.md) — Pin each vessel, library, tool suite and frame package and preserve the original source history.
 - [0266 — Resize Uniscreen splits](0266-resize-uniscreen-splits.md) — Keep one adjustable divider per staged desk and preserve the free cards across Home.
 - [0268 — Fit guest card motion in the workspace](0268-fit-guest-card-motion-in-the-workspace.md) — Settle layouts through the row compositor and optimize the pinned assembler’s IR within the existing executable allocation.
+- [0269 — Render the Uniscreen guest on a hosted Radeon](0269-render-the-uniscreen-guest-on-a-hosted-radeon.md) — Compare the checked desktop object on a Linux GPU with the native CPU renderer.
 
 
 ### Decision numbers in earlier branches
