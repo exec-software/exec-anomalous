@@ -175,17 +175,18 @@ it. Searches and changes to the view preserve the file's identity and history.
   48 KiB for additional stacks and asks to protect the first 16 KiB.
   The guest holds that request. The dynamic program has yet to reach
   its entry point. Anomalous cannot launch APKs.
-- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/911d3e7448af60fbe9524bbf30684895808fd327/README.md#run-getkey) runs
+- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/16f530d5a80cda8de6dad9c3bff6aaf1056e0bff/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.
-  [Build the loader once](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/911d3e7448af60fbe9524bbf30684895808fd327/README.md#build-once-and-launch-a-separate-file)
+  [Build the loader once](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/16f530d5a80cda8de6dad9c3bff6aaf1056e0bff/README.md#build-once-and-launch-a-separate-file)
   and supply the executable after boot. A Ny task reads the complete
-  file and resolves five imports. A [second image](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/911d3e7448af60fbe9524bbf30684895808fd327/README.md#run-rot13)
+  file and resolves five imports. A [second image](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/16f530d5a80cda8de6dad9c3bff6aaf1056e0bff/README.md#run-rot13)
   runs LTR Data's `rot13.exe` on 1–32 printable ASCII bytes in one or two
   read/write cycles followed by EOF. In [live mode](docs/djinn.md#interactive-rot13)
   you can see the first result before typing the second line.
-  Each image accepts one pinned release. General Windows application
-  loading remains open.
+  Each image accepts one pinned release. [Separate compiled clients](docs/adr/0269-close-windows-console-handles-independently.md)
+  test closing stdout and stderr independently and reporting invalid
+  handles. General Windows application loading remains open.
 
 In Anomalous terminology, a **vessel** is a supervised user-space service,
 a **rite** describes an operation, and a **sigil** represents scoped authority.

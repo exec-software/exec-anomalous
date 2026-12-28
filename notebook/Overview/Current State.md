@@ -14,7 +14,7 @@ LTR Data's [ROT13 utility](../Development/2026-12-28%20Windows%20x64%20text%20fi
 runs in a second opt-in image. It can now [display the first result](../../docs/adr/0268-accept-windows-input-after-a-write.md)
 before the user enters a second line. The first input takes 1–16 printable
 ASCII bytes and sets the next read's capacity. The [buffered command](../../docs/adr/0267-repeat-windows-console-input.md)
-still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/911d3e7448af60fbe9524bbf30684895808fd327/README.md#run-rot13).
+still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/16f530d5a80cda8de6dad9c3bff6aaf1056e0bff/README.md#run-rot13).
 
 The publisher's x64 `getkey.exe` now runs as a separate user task.
 All 95 printable inputs matched Wine for echo and exit status. The
@@ -25,7 +25,10 @@ reads the PE and resolves the five imports after boot. Only GetKey's
 task receives the populated pages. The [loader now builds without the file](../Development/2026-12-27%20GetKey%20external%20image.md).
 The host sends it after boot, and the guest checks its digest before
 accepting a key. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
-still check the console call and refusal paths.
+still check the console call and refusal paths. [Two more clients](../Development/2026-12-28%20Windows%20x64%20handle%20lifetimes.md)
+close stdout and stderr in opposite orders. Each writes once through
+the survivor and reports error 6 for a stale write and repeated close.
+These tests use the Ny vessel's console grant.
 
 ## Current Android checkpoint — Bionic requests a stack guard region
 

@@ -593,6 +593,10 @@ not a fallback.
   Its value here is the problem description, which is considerable.
   [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md)
   qualifies two independently implemented imports in a private Ny vessel.
+  [ADR 0269](../../docs/adr/0269-close-windows-console-handles-independently.md)
+  adds `CloseHandle` and `GetLastError` for separate stdout and stderr
+  lifetimes in two additional clients. Both slots share a native console.
+  A close invalidates the selected handle and preserves the native grant.
   [ADR 0255](../../docs/adr/0255-run-a-released-windows-utility-as-a-serial-peer.md)
   runs the published GetKey executable in its own supervised task, where five
   Win32 imports support one byte of input, console echo and terminal exit.

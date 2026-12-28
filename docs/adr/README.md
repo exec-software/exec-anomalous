@@ -273,6 +273,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0266 — Run a Windows text filter](0266-run-a-windows-text-filter.md) — Accepted an independent ROT13 image with writable zero-fill, counted console I/O and end-of-file.
 - [0267 — Repeat Windows console input](0267-repeat-windows-console-input.md) — Deliver up to two 16-byte chunks to ROT13 and check each write and the final EOF.
 - [0268 — Accept Windows input after a write](0268-accept-windows-input-after-a-write.md) — Display the first ROT13 result before reading one follow-up, preserve committed output and release both tasks on a late refusal.
+- [0269 — Close Windows console handles independently](0269-close-windows-console-handles-independently.md) — Exercise both close orders, stale writes, repeated close and last-error reporting in a Ny vessel.
 
 
 ### Decision numbers in earlier branches
