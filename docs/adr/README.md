@@ -271,6 +271,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0264 — Separate Windows code and imports](0264-separate-windows-code-and-imports.md) — Accepted a split read-only image extent, checked console buffers and a shared NIL vessel SDK check.
 - [0265 — Assemble the public workspace during setup](0265-assemble-the-public-workspace-during-setup.md) — Pin each vessel, library, tool suite and frame package and preserve the original source history.
 - [0266 — Run a Windows text filter](0266-run-a-windows-text-filter.md) — Accepted an independent ROT13 image with writable zero-fill, counted console I/O and end-of-file.
+- [0267 — Repeat Windows console input](0267-repeat-windows-console-input.md) — Deliver up to two 16-byte chunks to ROT13 and check each write and the final EOF.
 
 
 ### Decision numbers in earlier branches

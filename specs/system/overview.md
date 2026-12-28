@@ -606,7 +606,8 @@ not a fallback.
   separates executable code from read-only, non-executable imports.
   [ADR 0266](../../docs/adr/0266-run-a-windows-text-filter.md) admits a
   second pinned utility in a separate image with zero-filled writable
-  data and a bounded read, write and EOF sequence. General image admission
+  data. [ADR 0267](../../docs/adr/0267-repeat-windows-console-input.md)
+  permits one or two read/write cycles before EOF. General image admission
   and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and

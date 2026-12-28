@@ -175,13 +175,14 @@ it. Searches and changes to the view preserve the file's identity and history.
   48 KiB for additional stacks and asks to protect the first 16 KiB.
   The guest holds that request. The dynamic program has yet to reach
   its entry point. Anomalous cannot launch APKs.
-- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
+- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/05b3ee549a5e42ad7aecdaea3f99c4c789a3dd0a/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.
-  [Build the loader once](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#build-once-and-launch-a-separate-file)
+  [Build the loader once](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/05b3ee549a5e42ad7aecdaea3f99c4c789a3dd0a/README.md#build-once-and-launch-a-separate-file)
   and supply the executable after boot. A Ny task reads the complete
-  file and resolves five imports. A [second image](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/166cad8e56cb2c6c40d9aa3f84281170c186b90d/README.md#run-rot13)
-  runs LTR Data's `rot13.exe` on 1–16 printable ASCII bytes through EOF.
+  file and resolves five imports. A [second image](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/05b3ee549a5e42ad7aecdaea3f99c4c789a3dd0a/README.md#run-rot13)
+  runs LTR Data's `rot13.exe` on 1–32 printable ASCII bytes in one or two
+  read/write cycles followed by EOF.
   Each image accepts one pinned release. General Windows application
   loading remains open.
 

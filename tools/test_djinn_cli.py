@@ -189,7 +189,7 @@ class djinn_cli_tests(unittest.TestCase):
         (self.root / ".gitmodules").touch()
         verifier = self.root / "tools/source_units.py"
         verifier.write_text('import sys\nassert sys.argv[1:] == ["verify", "oculus"]\n')
-        text = " $HOME * ' ~ Ny "
+        text = " $HOME * ' ~ Ny " * 2
         self.invoke(launcher, "run", "--", target, text)
         self.assertEqual(self.calls()[-1]["args"], ["run", text])
         self.invoke(launcher, "run", "--", target, text + "!", status=2)

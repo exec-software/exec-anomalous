@@ -90,9 +90,22 @@ const mailbox_address: u64 = writable_address + mailbox_offset;
 mod planner;
 
 #[cfg(feature = "ny_filter_peer_test")]
-use super::ny_peer_plan::filter::{self, text as peer_text};
+use super::ny_peer_plan::filter::{self, frame as peer_input, text as peer_text};
 #[cfg(not(feature = "ny_filter_peer_test"))]
 type peer_text = u8;
+#[cfg(not(feature = "ny_filter_peer_test"))]
+type peer_input = peer_text;
+
+fn peer_delivery(input: &peer_input, sequence: u8) -> Option<&peer_text> {
+    #[cfg(feature = "ny_filter_peer_test")]
+    {
+        input.delivery(sequence)
+    }
+    #[cfg(not(feature = "ny_filter_peer_test"))]
+    {
+        (sequence == 1).then_some(input)
+    }
+}
 
 fn peer_bytes(value: &peer_text) -> &[u8] {
     #[cfg(feature = "ny_filter_peer_test")]
@@ -165,9 +178,9 @@ enum vessel_mode {
     #[cfg(feature = "ny_planned_peer_test")]
     planning,
     /// The second task, entered at the image's own peer door while the vessel
-    /// is parked at its yield. A serial peer receives one printable chunk
-    /// through a session input rite in its own address space and mailbox.
-    peering(Option<peer_text>),
+    /// is parked at its yield. A serial peer receives its validated frame
+    /// through session input rites in its own address space and mailbox.
+    peering(Option<peer_input>),
     /// Same guest code and initial grant. The supervisor changes either
     /// attendance at launch or the send right after the port is live.
     linking,
@@ -187,16 +200,24 @@ enum vessel_mode {
 const speaking_phases: [gate_phase; 6] = [
     gate_phase::first_console_write,
     gate_phase::second_console_write,
-    gate_phase::input_read,
+    gate_phase::input_read(1),
     gate_phase::processor_yield,
     gate_phase::third_console_write,
     gate_phase::task_exit,
 ];
 const failing_phases: [gate_phase; 2] = [gate_phase::failure_console_write, gate_phase::task_exit];
-const peering_phases: [gate_phase; 2] = [gate_phase::peer_console_write, gate_phase::task_exit];
+const peering_phases: [gate_phase; 2] = [gate_phase::peer_console_write(0), gate_phase::task_exit];
 const serial_peer_phases: [gate_phase; 3] = [
-    gate_phase::input_read,
-    gate_phase::peer_console_write,
+    gate_phase::input_read(1),
+    gate_phase::peer_console_write(1),
+    gate_phase::task_exit,
+];
+#[cfg(feature = "ny_filter_peer_test")]
+const two_delivery_phases: [gate_phase; 5] = [
+    gate_phase::input_read(1),
+    gate_phase::peer_console_write(1),
+    gate_phase::input_read(2),
+    gate_phase::peer_console_write(2),
     gate_phase::task_exit,
 ];
 const linking_phases: [gate_phase; 6] = [
@@ -227,9 +248,10 @@ impl vessel_mode {
             Self::planning => 0,
             Self::speaking => 0,
             Self::failing => 1,
-            // The peer never reaches Ny, so the cell it reads is immaterial;
-            // it is still written, because a task space this fixture prepares
-            // and does not initialize is one it cannot reason about.
+            // The filter binding uses the count to return EOF even when
+            // the last delivery exactly fills a chunk.
+            #[cfg(feature = "ny_filter_peer_test")]
+            Self::peering(Some(frame)) => frame.delivery_count() as u64,
             Self::peering(_) => 0,
             Self::linking | Self::unattended | Self::revoked => 2,
             Self::drawing => 3,
@@ -257,6 +279,8 @@ impl vessel_mode {
             Self::speaking => &speaking_phases,
             Self::failing => &failing_phases,
             Self::peering(None) => &peering_phases,
+            #[cfg(feature = "ny_filter_peer_test")]
+            Self::peering(Some(frame)) if frame.delivery_count() == 2 => &two_delivery_phases,
             Self::peering(Some(_)) => &serial_peer_phases,
             Self::linking => &linking_phases,
             Self::unattended | Self::revoked => &denied_send_phases,
@@ -319,7 +343,7 @@ impl vessel_mode {
     }
 
     /// The key reader chooses a byte-sized status. The filter must exit
-    /// successfully after its single delivery.
+    /// successfully after all deliveries.
     fn accepts_exit(self, code: i32) -> bool {
         code == match self {
             #[cfg(feature = "ny_planned_peer_test")]
@@ -356,7 +380,6 @@ const expected_third_text: &[u8] = b"ny heard: say it back";
 /// third message is the evidence that the delivery reached Ny's own code.
 const expected_delivered_text: &[u8] = b"say it back";
 const input_preface: &[u8] = b"ny heard: ";
-const delivery_sequence: u64 = 1;
 /// The fixture keeps a copy of the last message each run committed. The
 /// largest it may have to hold is not one of the vessel's own: it is the
 /// runtime's failure message, bounded by the cell the binding copies that into.
@@ -419,7 +442,8 @@ const header_words: usize = 14;
 enum gate_phase {
     first_console_write,
     second_console_write,
-    input_read,
+    /// The one-based delivery sequence distinguishes repeated reads.
+    input_read(u8),
     /// Ny gives up the processor in the middle of its own work. Its address
     /// space is deactivated and reactivated around this rite, so what it
     /// holds has to survive the round trip.
@@ -428,8 +452,8 @@ enum gate_phase {
     /// The only rite of the failing run before its exit: the runtime's failure
     /// message, spoken through the same stub the other writes use.
     failure_console_write,
-    /// The peer's one write, through the same stub the vessel's writes use.
-    peer_console_write,
+    /// The matching delivery sequence, or zero for the peer without input.
+    peer_console_write(u8),
     /// Link 1, asked for too quietly and refused.
     ///
     /// The kernel refuses this, not the fixture and not the stub. What makes
@@ -467,14 +491,7 @@ impl gate_phase {
     /// own list of phases, so the order, the length and the rite sequence are
     /// one statement per run rather than three matches that could disagree.
     fn index(self, mode: vessel_mode) -> Option<usize> {
-        let mut position = 0;
-        while position < mode.phases().len() {
-            if mode.phases()[position] as usize == self as usize {
-                return Some(position);
-            }
-            position += 1;
-        }
-        None
+        mode.phases().iter().position(|phase| *phase == self)
     }
 
     fn next(self, mode: vessel_mode) -> Option<Self> {
@@ -498,8 +515,8 @@ impl gate_phase {
             | Self::second_console_write
             | Self::third_console_write
             | Self::failure_console_write
-            | Self::peer_console_write => Some(console_trace_word),
-            Self::input_read => Some(input_trace_word),
+            | Self::peer_console_write(_) => Some(console_trace_word),
+            Self::input_read(_) => Some(input_trace_word),
             Self::processor_yield => Some(yield_trace_word),
             Self::task_exit => Some(exit_trace_word),
             // Both declarations carry the same trace, as the console writes
@@ -519,8 +536,8 @@ impl gate_phase {
             | Self::second_console_write
             | Self::third_console_write
             | Self::failure_console_write
-            | Self::peer_console_write => Some(rite_operation::console_write),
-            Self::input_read => Some(rite_operation::session_input_read),
+            | Self::peer_console_write(_) => Some(rite_operation::console_write),
+            Self::input_read(_) => Some(rite_operation::session_input_read),
             Self::processor_yield => Some(rite_operation::task_yield),
             Self::task_exit => Some(rite_operation::task_exit),
             Self::port_declare_refused | Self::port_declare => Some(rite_operation::port_declare),
@@ -557,13 +574,13 @@ impl gate_phase {
             Self::first_console_write => Some(expected_first_text),
             Self::second_console_write => Some(expected_second_text),
             Self::third_console_write => Some(expected_third_text),
-            Self::peer_console_write => match mode {
-                vessel_mode::peering(Some(input)) => Some(peer_bytes(input)),
-                vessel_mode::peering(None) => Some(expected_peer_text),
+            Self::peer_console_write(sequence) => match mode {
+                vessel_mode::peering(Some(input)) => peer_delivery(input, sequence).map(peer_bytes),
+                vessel_mode::peering(None) if sequence == 0 => Some(expected_peer_text),
                 _ => None,
             },
             Self::failure_console_write
-            | Self::input_read
+            | Self::input_read(_)
             | Self::processor_yield
             | Self::task_exit
             // The link payloads are declarations and bonded values, not
@@ -583,7 +600,7 @@ impl gate_phase {
 
     fn accepts_text(self, mode: &vessel_mode, expected: &[u8], actual: &[u8]) -> bool {
         if cfg!(feature = "ny_filter_peer_test")
-            && self == Self::peer_console_write
+            && matches!(self, Self::peer_console_write(_))
             && matches!(mode, vessel_mode::peering(Some(_)))
         {
             return actual.len() == expected.len()
@@ -788,6 +805,8 @@ const _: () = {
     assert!(expected_third_text.len() <= console_capacity);
     assert!(failure_message_capacity <= console_capacity);
     assert!(failure_message_mark.len() <= failure_message_capacity);
+    #[cfg(feature = "ny_filter_peer_test")]
+    assert!(two_delivery_phases.len() <= max_call_count);
     assert!(session_input_request_size == 16);
     assert!(session_input_delivery_size == 280);
 };
@@ -849,21 +868,24 @@ pub(super) fn run(mut screen: screen_console) -> ! {
     if paging::read_cr3() != kernel_cr3 {
         fail("kernel_root_restore_failed");
     }
-    match result {
-        Ok(Ok(())) => {}
+    let peer_deliveries = match result {
+        Ok(Ok(count)) => count,
         Ok(Err(reason)) => fail(reason),
         Err(error) => fail(error.reason()),
-    }
+    };
 
     let mut serial = serial_port::com1();
     serial.initialize();
-    let extra = u32::from(cfg!(feature = "ny_serial_peer_test"));
+    // The native peer already accounts for a single write and exit.
+    let extra_writes = peer_deliveries.saturating_sub(1);
+    let extra_calls = peer_deliveries + extra_writes;
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":6,"peer_tasks":1,"calls":{},"commits":{},"denials":6,"revocations":1,"link_deliveries":1,"console_writes":5,"deliveries":{},"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true}}"#,
-        26 + extra,
-        20 + extra,
-        1 + extra
+        r#"{{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":6,"peer_tasks":1,"calls":{},"commits":{},"denials":6,"revocations":1,"link_deliveries":1,"console_writes":{},"deliveries":{},"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true}}"#,
+        26 + extra_calls,
+        20 + extra_calls,
+        5 + extra_writes,
+        1 + peer_deliveries
     );
     super::qemu_exit_success();
     super::halt_forever()
@@ -873,7 +895,7 @@ fn run_with_allocator(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
     screen: screen_console,
-) -> Result<(), &'static str> {
+) -> Result<usize, &'static str> {
     if !active_context.load(Ordering::Acquire).is_null()
         || gate_active.load(Ordering::Acquire)
         || !paging::protections_are_enabled()
@@ -905,6 +927,7 @@ fn run_with_allocator(
     // Fresh state, mappings and channel on every launch, including the
     // three runs that execute exactly the same Ny linking branch.
     let mut screen = screen;
+    let mut peer_deliveries = 0;
     for mode in [
         vessel_mode::speaking,
         vessel_mode::failing,
@@ -913,7 +936,7 @@ fn run_with_allocator(
         vessel_mode::unattended,
         vessel_mode::revoked,
     ] {
-        screen = run_once(
+        let (next_screen, deliveries) = run_once(
             allocator,
             kernel_cr3,
             &header,
@@ -922,12 +945,14 @@ fn run_with_allocator(
             &mut serial,
             initial,
         )?;
+        screen = next_screen;
+        peer_deliveries += deliveries;
     }
-    Ok(())
+    Ok(peer_deliveries)
 }
 
-/// One entry of the vessel, in the run the mode names. Returns the console so
-/// the next run can have it: the context owns it while the vessel is live.
+/// Return the console to the next run, along with the number of input
+/// deliveries observed in this run's independent peer, if any.
 #[allow(clippy::too_many_arguments)]
 fn run_once(
     allocator: &mut frame_allocator<'_>,
@@ -937,7 +962,7 @@ fn run_once(
     screen: screen_console,
     serial: &mut serial_port,
     initial: frame_accounting,
-) -> Result<screen_console, &'static str> {
+) -> Result<(screen_console, usize), &'static str> {
     let mut screen = screen;
     // Both contexts point at this one console. Naming the slot separately
     // keeps the console itself nameable, so it goes back to the caller by
@@ -1150,7 +1175,10 @@ fn run_once(
     );
     // Neither context is used past this point, so nothing reads the slot
     // again and the console moves out by value.
-    Ok(screen)
+    let deliveries = peer
+        .as_ref()
+        .map_or(0, |peer| peer.context.deliveries_published);
+    Ok((screen, deliveries))
 }
 
 /// Writes the run the host is asking for into the vessel's own state page,
@@ -1190,9 +1218,9 @@ unsafe fn write_mode_cell(
 }
 
 fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(), &'static str> {
-    // The committed bytes are stated as their length and their source, not
-    // echoed because the vessel's text already reached the console through the
-    // ordinary commit path. Ny issues the rites, and Matrix composes the reply.
+    // The vessel reports the length and source of text already on the console.
+    // The serial peer also records each input and output pair for host replay.
+    // Use the saved bytes because the next write can replace the console copy.
     // The region flag identifies text allocated in the runtime arena.
     for index in 0..context.mode.call_count() {
         let observation = &context.observations[index];
@@ -1227,22 +1255,23 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
             // transcript that claimed otherwise would be claiming a blocking
             // path nothing here exercises.
             // The peer reports the input and its matching commit together.
-            gate_phase::input_read if context.mode.entry_is_peer_door() => {}
-            gate_phase::input_read => {
+            gate_phase::input_read(_) if context.mode.entry_is_peer_door() => {}
+            gate_phase::input_read(sequence) => {
                 let _ = writeln!(
                     serial,
                     r#"{{"schema":1,"event":"kernel.ny_vessel.input.delivered","level":"info","sequence":{},"status":"{}","bytes":{},"origin":"human_text","delivery_sequence":{},"waited":false,"read_by":"ny"}}"#,
                     observation.sequence,
                     status,
                     expected_delivered_text.len(),
-                    delivery_sequence
+                    sequence
                 );
             }
-            // The peer's one write. `issued_by` is the binding, not Ny: this
-            // task never entered Ny at all, which is what makes it a second
-            // task rather than a second vessel.
-            gate_phase::peer_console_write => {
-                if let vessel_mode::peering(Some(input)) = context.mode {
+            // Each write has its own saved bytes, even after the shared
+            // console scratch has been reused and cleared.
+            gate_phase::peer_console_write(sequence) => {
+                if let vessel_mode::peering(Some(frame)) = &context.mode {
+                    let input =
+                        peer_delivery(frame, sequence).ok_or("ny_vessel_missing_peer_text")?;
                     let output = observation
                         .peer_output
                         .ok_or("ny_vessel_missing_peer_output")?;
@@ -1251,7 +1280,7 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                         r#"{{"schema":1,"event":"kernel.ny_vessel.peer.committed","level":"info","sequence":{},"status":"{}","bytes":{},"composed_by":"image","issued_by":"binding","from_region":false,"entered_ny":false,"#,
                         observation.sequence,
                         status,
-                        context.console_copy_length
+                        peer_bytes(&output).len()
                     ).map_err(|_| "ny_vessel_peer_report_failed")?;
                     #[cfg(feature = "ny_filter_peer_test")]
                     write!(
@@ -1265,7 +1294,7 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                     writeln!(
                         serial,
                         r#""grant":{},"delivery_sequence":{}}}"#,
-                        observation.grant, delivery_sequence
+                        observation.grant, sequence
                     )
                     .map_err(|_| "ny_vessel_peer_report_failed")?;
                     continue;
@@ -1403,6 +1432,20 @@ fn validate_observations(
         }
         if mode == vessel_mode::revoked && phase == gate_phase::port_declare {
             expected &= !rite_rights::endpoint_send;
+        }
+        if matches!(phase, gate_phase::peer_console_write(_))
+            && matches!(mode, vessel_mode::peering(Some(_)))
+        {
+            let input = phase.text(&mode).ok_or("ny_vessel_missing_peer_text")?;
+            let output = observation
+                .peer_output
+                .as_ref()
+                .ok_or("ny_vessel_missing_peer_output")?;
+            if !phase.accepts_text(&mode, input, peer_bytes(output)) {
+                return Err("ny_vessel_peer_message_invalid");
+            }
+        } else if observation.peer_output.is_some() {
+            return Err("ny_vessel_unexpected_peer_output");
         }
         if observation.remaining != expected
             || observation.sequence != phase.sequence(mode).ok_or("ny_vessel_sequence_missing")?
@@ -1963,8 +2006,8 @@ fn run_peer_while_parked(context: &mut vessel_context) -> Result<(), &'static st
 const peer_polls: u32 = 1_000_000;
 
 #[cfg(feature = "ny_filter_peer_test")]
-fn receive_peer_text(serial: &mut serial_port) -> Result<peer_text, &'static str> {
-    peer_text::receive(|bytes| {
+fn receive_peer_text(serial: &mut serial_port) -> Result<peer_input, &'static str> {
+    peer_input::receive(|bytes| {
         serial
             .receive_bounded(bytes, peer_polls)
             .map_err(|_| "ny_vessel_peer_input_failed")
@@ -1972,7 +2015,7 @@ fn receive_peer_text(serial: &mut serial_port) -> Result<peer_text, &'static str
 }
 
 #[cfg(all(feature = "ny_serial_peer_test", not(feature = "ny_filter_peer_test")))]
-fn receive_peer_text(serial: &mut serial_port) -> Result<peer_text, &'static str> {
+fn receive_peer_text(serial: &mut serial_port) -> Result<peer_input, &'static str> {
     let mut byte = [0];
     serial
         .receive_bounded(&mut byte, peer_polls)
@@ -2150,11 +2193,14 @@ fn check_run_evidence(
                 0,
             ),
             vessel_mode::peering(Some(input)) => {
-                let length = peer_bytes(&input).len();
+                #[cfg(feature = "ny_filter_peer_test")]
+                let (length, count) = (input.len(), input.delivery_count());
+                #[cfg(not(feature = "ny_filter_peer_test"))]
+                let (length, count) = (peer_bytes(&input).len(), 1);
                 (
-                    session_input_request_size + length + mem::size_of::<u64>(),
+                    count * session_input_request_size + length + mem::size_of::<u64>(),
                     length,
-                    1,
+                    count,
                     0,
                 )
             }
@@ -2218,10 +2264,11 @@ fn check_run_evidence(
             }
         }
         vessel_mode::peering(_) => {
-            let expected = gate_phase::peer_console_write
+            let last_write = gate_phase::peer_console_write(context.deliveries_published as u8);
+            let expected = last_write
                 .text(&mode)
                 .ok_or("ny_vessel_missing_peer_text")?;
-            if !gate_phase::peer_console_write.accepts_text(
+            if !last_write.accepts_text(
                 &mode,
                 expected,
                 &context.console_copy[..context.console_copy_length],
@@ -2675,8 +2722,8 @@ fn expected_gate_instruction_pointer(context: &vessel_context) -> Option<u64> {
         | gate_phase::second_console_write
         | gate_phase::third_console_write
         | gate_phase::failure_console_write
-        | gate_phase::peer_console_write => Some(context.header.console_return),
-        gate_phase::input_read => Some(context.header.input_return),
+        | gate_phase::peer_console_write(_) => Some(context.header.console_return),
+        gate_phase::input_read(_) => Some(context.header.input_return),
         gate_phase::processor_yield => Some(context.header.yield_return),
         gate_phase::task_exit => Some(context.header.exit_return),
         gate_phase::display_fill => Some(context.header.fill_return),
@@ -2856,7 +2903,9 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
     observation.sequence = reply.sequence;
     observation.status = reply.status;
     observation.bytes = reply.payload_size;
-    if phase == gate_phase::peer_console_write && matches!(mode, vessel_mode::peering(Some(_))) {
+    if matches!(phase, gate_phase::peer_console_write(_))
+        && matches!(mode, vessel_mode::peering(Some(_)))
+    {
         #[cfg(feature = "ny_filter_peer_test")]
         let output = peer_text::from_bytes(&context.console_copy[..context.console_copy_length])?;
         #[cfg(not(feature = "ny_filter_peer_test"))]
@@ -3001,7 +3050,7 @@ fn complete_admitted(
         | gate_phase::second_console_write
         | gate_phase::third_console_write
         | gate_phase::failure_console_write
-        | gate_phase::peer_console_write => {
+        | gate_phase::peer_console_write(_) => {
             // SAFETY: `mailbox` is the active task space's exclusively owned,
             // identity-mapped alias for the vessel's mailbox page.
             unsafe {
@@ -3068,7 +3117,7 @@ fn complete_admitted(
         // in the mailbox before the rite is settled and its validity marker
         // after, so the staging happens here rather than in the gate: the
         // ordering is part of the delivery, not a detail of returning.
-        gate_phase::input_read => {
+        gate_phase::input_read(sequence) => {
             // SAFETY: `mailbox` is the active task space's exclusively owned,
             // identity-mapped alias for the vessel's mailbox page.
             unsafe {
@@ -3097,13 +3146,15 @@ fn complete_admitted(
                 return Err("ny_vessel_input_scratch_clear_failed");
             }
             let input = match &mode {
-                vessel_mode::peering(Some(input)) => peer_bytes(input),
-                vessel_mode::speaking => expected_delivered_text,
+                vessel_mode::peering(Some(frame)) => peer_delivery(frame, sequence)
+                    .map(peer_bytes)
+                    .ok_or("ny_vessel_missing_peer_text")?,
+                vessel_mode::speaking if sequence == 1 => expected_delivered_text,
                 _ => return Err("ny_vessel_input_mode_invalid"),
             };
             let delivery = rite_session_input_delivery_v1::try_insert_text(
                 rite_session_input_origin::human_text,
-                delivery_sequence,
+                u64::from(sequence),
                 input,
             )
             .ok_or("ny_vessel_input_delivery_invalid")?;
@@ -3219,8 +3270,8 @@ fn validate_vessel_call(
         | gate_phase::second_console_write
         | gate_phase::third_console_write
         | gate_phase::failure_console_write
-        | gate_phase::peer_console_write => rite_payload_kind::utf8_text,
-        gate_phase::input_read => rite_payload_kind::session_input_request,
+        | gate_phase::peer_console_write(_) => rite_payload_kind::utf8_text,
+        gate_phase::input_read(_) => rite_payload_kind::session_input_request,
         gate_phase::processor_yield => rite_payload_kind::none,
         gate_phase::task_exit => rite_payload_kind::exit_status,
         gate_phase::display_fill => rite_payload_kind::display_patch,
@@ -3246,7 +3297,7 @@ fn validate_vessel_call(
         gate_phase::first_console_write
         | gate_phase::second_console_write
         | gate_phase::third_console_write
-        | gate_phase::peer_console_write => Some(
+        | gate_phase::peer_console_write(_) => Some(
             phase
                 .text(&mode)
                 .ok_or("ny_vessel_phase_has_no_text")?
@@ -3256,7 +3307,7 @@ fn validate_vessel_call(
         gate_phase::display_fill => {
             Some((mem::size_of::<rite_display_patch_v1>() + fill_body_bytes) as u32)
         }
-        gate_phase::input_read => Some(session_input_request_size as u32),
+        gate_phase::input_read(_) => Some(session_input_request_size as u32),
         gate_phase::processor_yield => Some(0),
         gate_phase::task_exit => Some(mem::size_of::<u64>() as u32),
         gate_phase::idle => return Err("ny_vessel_idle_call"),
@@ -3294,7 +3345,7 @@ fn validate_reply(
         gate_phase::port_declare => (rite_payload_kind::port_reference, anomalous_abi::rite_port_reference_v1_size),
         gate_phase::endpoint_receive => (rite_payload_kind::purposed_delivery, link_message.len() as u32),
         gate_phase::port_declare_refused | gate_phase::purpose_refused | gate_phase::endpoint_send | gate_phase::send_refused => (rite_payload_kind::none,0),
-        gate_phase::input_read => (
+        gate_phase::input_read(_) => (
             rite_payload_kind::session_input_delivery,
             session_input_delivery_size as u32,
         ),
@@ -3302,7 +3353,7 @@ fn validate_reply(
         | gate_phase::second_console_write
         | gate_phase::third_console_write
         | gate_phase::failure_console_write
-        | gate_phase::peer_console_write
+        | gate_phase::peer_console_write(_)
         | gate_phase::processor_yield
         // A patch is acknowledged with a bare header: the kernel has nothing
         // to say back about pixels it accepted.

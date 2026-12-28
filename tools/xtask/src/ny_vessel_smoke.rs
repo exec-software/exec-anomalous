@@ -261,7 +261,10 @@ pub(super) fn verify_sectioned_peer_transcript(
     )
 }
 
-/// A single, length-preserving text delivery followed by EOF. The host
+const filter_chunk_bytes: usize = 16;
+const filter_frame_bytes: usize = 2 * filter_chunk_bytes;
+
+/// One or two length-preserving deliveries followed by EOF. The host
 /// supplies both byte strings independently of what the guest recorded.
 pub(super) fn verify_filter_peer_transcript(
     transcript: &str,
@@ -269,9 +272,11 @@ pub(super) fn verify_filter_peer_transcript(
     output: &str,
 ) -> Result<(), String> {
     for (name, text) in [("INPUT", input), ("OUTPUT", output)] {
-        if !(1..=16).contains(&text.len()) || !text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+        if !(1..=filter_frame_bytes).contains(&text.len())
+            || !text.bytes().all(|b| (b' '..=b'~').contains(&b))
+        {
             return Err(format!(
-                "{name} must contain 1 to 16 printable ASCII characters"
+                "{name} must contain 1 to {filter_frame_bytes} printable ASCII characters"
             ));
         }
     }
@@ -294,11 +299,80 @@ const accepted_filter: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.acc
 const prepared_filter: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":524,"bindings":5,"planner_exits":1,"planner_released":true,"source_released":true,"zeroed_bytes":8192}"#;
 const section_permissions: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.sections","level":"info","code_pages":1,"read_only_pages":1,"code_writable":false,"data_writable":false,"data_executable":false,"verified":true}"#;
 
+// Each serial write is preceded by a separate input rite. Compare both
+// sides of each delivery so a correct overall byte string cannot hide a
+// repeated, shifted or omitted write.
+fn verify_peer_write(
+    peer: &structured_record,
+    expected: expected_peer<'_>,
+    index: usize,
+) -> Result<(), String> {
+    let event = expected_events[15];
+    let mut fields = vec![
+        "sequence",
+        "status",
+        "bytes",
+        "composed_by",
+        "issued_by",
+        "from_region",
+        "entered_ny",
+    ];
+    let sequence = if matches!(expected, expected_peer::native) {
+        1
+    } else {
+        let delivery = index as u64 + 1;
+        fields.extend(["grant", "delivery_sequence"]);
+        require_number(peer, event, "grant", 37)?;
+        require_number(peer, event, "delivery_sequence", delivery)?;
+        2 * delivery
+    };
+    let bytes = match expected {
+        expected_peer::native => expected_peer_bytes,
+        expected_peer::echo(input, _) => {
+            fields.extend(["input_byte", "output_byte"]);
+            require_number(peer, event, "input_byte", u64::from(input))?;
+            require_number(peer, event, "output_byte", u64::from(input))?;
+            1
+        }
+        expected_peer::filter(input, output) => {
+            // Both strings are checked for equal length and ASCII before parsing.
+            let start = index * filter_chunk_bytes;
+            let end = (start + filter_chunk_bytes).min(input.len());
+            for (field, text) in [("input_hex", input), ("output_hex", output)] {
+                fields.push(field);
+                let hex: String = text.as_bytes()[start..end]
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                require_string(peer, event, field, &hex)?;
+            }
+            (end - start) as u64
+        }
+    };
+    require_control_header(peer, event, &fields)?;
+    require_number(peer, event, "sequence", sequence)?;
+    require_string(peer, event, "status", "ok")?;
+    require_number(peer, event, "bytes", bytes)?;
+    require_string(peer, event, "composed_by", "image")?;
+    require_string(peer, event, "issued_by", "binding")?;
+    require_bool(peer, event, "from_region", false)?;
+    require_bool(peer, event, "entered_ny", false)
+}
+
 fn verify_records(
     transcript: &str,
     expected: expected_peer<'_>,
     image_records: &[&str],
 ) -> Result<(), String> {
+    let (peer_deliveries, peer_exit) = match expected {
+        expected_peer::native => (0, expected_peer_exit_code),
+        expected_peer::echo(_, exit) => (1, u64::from(exit)),
+        expected_peer::filter(input, _) => (input.len().div_ceil(filter_chunk_bytes), 0),
+    };
+    // The base lifecycle already includes one peer write and no peer reads.
+    let peer_writes = peer_deliveries.max(1);
+    let extra_calls = (peer_deliveries + peer_writes - 1) as u64;
+    let mut writes_seen = 0;
     let mut records = Vec::new();
     let mut lines = transcript.lines().enumerate();
     while let Some((index, line)) = lines.next() {
@@ -321,6 +395,15 @@ fn verify_records(
         require_string(&record, event, "event", event)?;
         require_number(&record, event, "schema", 1)?;
         require_string(&record, event, "level", "info")?;
+        if *event == "kernel.ny_vessel.peer.committed" {
+            verify_peer_write(&record, expected, writes_seen)?;
+            writes_seen += 1;
+            // Keep the shared lifecycle at the peer slot until the last
+            // expected write passes. A premature exit fails the event check.
+            if writes_seen < peer_writes {
+                continue;
+            }
+        }
         records.push(record);
         if *event == "kernel.ny_vessel.ready" {
             for expected in image_records {
@@ -491,52 +574,6 @@ fn verify_records(
     require_bool(yielded, expected_events[12], "peer_ran", true)?;
     require_bool(yielded, expected_events[12], "scheduler_preempted", false)?;
 
-    // The second task's one write. `entered_ny` is false: this task never
-    // went through `__ny_entry` at all, which is what makes it a peer rather
-    // than a second vessel.
-    let peer = &records[15];
-    let mut fields = vec![
-        "sequence",
-        "status",
-        "bytes",
-        "composed_by",
-        "issued_by",
-        "from_region",
-        "entered_ny",
-    ];
-    // The serial peer consumes one additional input rite before its write.
-    let extra_delivery = u64::from(!matches!(expected, expected_peer::native));
-    if extra_delivery != 0 {
-        fields.extend(["grant", "delivery_sequence"]);
-        require_number(peer, expected_events[15], "grant", 37)?;
-        require_number(peer, expected_events[15], "delivery_sequence", 1)?;
-    }
-    let (peer_bytes, peer_exit) = match expected {
-        expected_peer::native => (expected_peer_bytes, expected_peer_exit_code),
-        expected_peer::echo(input, exit) => {
-            fields.extend(["input_byte", "output_byte"]);
-            require_number(peer, expected_events[15], "input_byte", u64::from(input))?;
-            require_number(peer, expected_events[15], "output_byte", u64::from(input))?;
-            (1, u64::from(exit))
-        }
-        expected_peer::filter(input, output) => {
-            for (field, text) in [("input_hex", input), ("output_hex", output)] {
-                fields.push(field);
-                let hex: String = text.bytes().map(|byte| format!("{byte:02x}")).collect();
-                require_string(peer, expected_events[15], field, &hex)?;
-            }
-            (output.len() as u64, 0)
-        }
-    };
-    require_control_header(peer, expected_events[15], &fields)?;
-    require_number(peer, expected_events[15], "sequence", 1 + extra_delivery)?;
-    require_string(peer, expected_events[15], "status", "ok")?;
-    require_number(peer, expected_events[15], "bytes", peer_bytes)?;
-    require_string(peer, expected_events[15], "composed_by", "image")?;
-    require_string(peer, expected_events[15], "issued_by", "binding")?;
-    require_bool(peer, expected_events[15], "from_region", false)?;
-    require_bool(peer, expected_events[15], "entered_ny", false)?;
-
     let reported = &records[19];
     require_control_header(
         reported,
@@ -657,7 +694,7 @@ fn verify_records(
 
     for (index, run, sequence, code, returned) in [
         (14, "speaking", 6, expected_exit_code, true),
-        (16, "peering", 2 + extra_delivery, peer_exit, false),
+        (16, "peering", 2 + extra_calls, peer_exit, false),
         (20, "failing", 2, expected_failure_exit_code, false),
         (24, "drawing", 2, expected_drawing_exit_code, true),
         (32, "linking", 6, expected_linking_exit_code, true),
@@ -740,12 +777,12 @@ fn verify_records(
     for (field, expected) in [
         ("runs", 6),
         ("peer_tasks", 1),
-        ("calls", 26 + extra_delivery),
-        ("commits", 20 + extra_delivery),
+        ("calls", 26 + extra_calls),
+        ("commits", 20 + extra_calls),
         ("denials", 6),
         ("revocations", 1),
-        ("console_writes", 5),
-        ("deliveries", 1 + extra_delivery),
+        ("console_writes", 4 + peer_writes as u64),
+        ("deliveries", 1 + peer_deliveries as u64),
         ("link_deliveries", 1),
         ("yields", 1),
         ("ny_failures", 1),
@@ -1117,8 +1154,68 @@ mod tests {
     }
 
     #[test]
+    fn filter_peer_requires_each_delivery_in_order_and_accounts_for_its_rites() {
+        let input = "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456";
+        let output = "NOPQRSTUVWXYZABCDEFGHIJKLM123456";
+        let input_hex = "4142434445464748494a4b4c4d4e4f505152535455565758595a313233343536";
+        let output_hex = "4e4f505152535455565758595a4142434445464748494a4b4c4d313233343536";
+        let write = |sequence, delivery, start, end| {
+            let bytes = end - start;
+            let input = &input_hex[2 * start..2 * end];
+            let output = &output_hex[2 * start..2 * end];
+            format!(
+                r#"{{"schema":1,"event":"kernel.ny_vessel.peer.committed","level":"info","sequence":{sequence},"status":"ok","bytes":{bytes},"composed_by":"image","issued_by":"binding","from_region":false,"entered_ny":false,"input_hex":"{input}","output_hex":"{output}","grant":37,"delivery_sequence":{delivery}}}"#
+            )
+        };
+        for len in [1, 16, 17, 31, 32] {
+            let mut records = serial_fixture();
+            let first = write(2, 1, 0, len.min(16));
+            let second;
+            records[15] = &first;
+            records[16] = r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":3,"status":"ok","run":"peering","code":0,"returned_from_ny":false}"#;
+            if len > 16 {
+                second = write(4, 2, 16, len);
+                records[16] = r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":5,"status":"ok","run":"peering","code":0,"returned_from_ny":false}"#;
+                records[47] = r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":6,"peer_tasks":1,"calls":29,"commits":23,"console_writes":6,"deliveries":3,"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#;
+                records.insert(16, &second);
+            }
+            let image = [accepted_filter, prepared_filter, section_permissions];
+            records.splice(8..8, image);
+            let input = &input[..len];
+            let output = &output[..len];
+            let verify =
+                |lines: &[&str]| verify_filter_peer_transcript(&lines.join("\n"), input, output);
+            verify(&records).unwrap();
+            if len == 17 {
+                let mut changed = records.clone();
+                changed.swap(18, 19);
+                assert!(verify(&changed).is_err());
+                changed[18] = &first;
+                assert!(verify(&changed).is_err());
+                changed.remove(19);
+                assert!(verify(&changed).is_err());
+                // Identical concatenated strings, but the delivery boundary moved.
+                let short = write(2, 1, 0, 15);
+                let long = write(4, 2, 15, 17);
+                changed = records.clone();
+                changed[18] = &short;
+                changed[19] = &long;
+                assert!(verify(&changed).is_err());
+                reject_field_mutations(records, expected_peer::filter(input, output), &image);
+            }
+        }
+    }
+
+    #[test]
     fn filter_peer_checks_text_arguments_before_reading_evidence() {
-        for bad in ["", "12345678901234567", "\n", "\x7f", "é"] {
+        for bad in [
+            "",
+            "123456789012345678901234567890123",
+            "\n",
+            "\x7f",
+            "é",
+            "1234567890123456\n",
+        ] {
             for (field, input, output) in [("INPUT", bad, "a"), ("OUTPUT", "b", bad)] {
                 let error = verify_filter_peer_transcript("", input, output).unwrap_err();
                 assert!(error.starts_with(field), "{error}");

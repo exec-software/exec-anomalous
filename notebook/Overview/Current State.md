@@ -11,9 +11,9 @@ domain: foundations
 ## Windows x64 checkpoint — GetKey and ROT13
 
 LTR Data's [ROT13 utility](../Development/2026-12-28%20Windows%20x64%20text%20filter.md)
-runs in a second opt-in image. The guest accepts one short printable
-string, observes the application's changed bytes and checks exit after
-EOF. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/166cad8e56cb2c6c40d9aa3f84281170c186b90d/README.md#run-rot13).
+runs in a second opt-in image. The guest accepts 1–32 printable ASCII
+bytes in one frame. [The utility reads and writes twice](../../docs/adr/0267-repeat-windows-console-input.md)
+when given more than 16 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/05b3ee549a5e42ad7aecdaea3f99c4c789a3dd0a/README.md#run-rot13).
 
 The publisher's x64 `getkey.exe` now runs as a separate user task.
 All 95 printable inputs matched Wine for echo and exit status. The

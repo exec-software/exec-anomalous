@@ -162,8 +162,8 @@ pub(super) fn receive_image(
     Ok(())
 }
 
-/// The filter makes one bounded, length-preserving pass. The kernel only
-/// transports printable bytes. The host checks the application's result.
+/// Validate the entire frame before starting the peer. Each input delivery
+/// has one length-preserving write. The host checks the application's result.
 #[cfg(any(test, feature = "ny_filter_peer_test"))]
 pub(super) mod filter {
     use super::{admitted, page_bytes};
@@ -179,21 +179,54 @@ pub(super) mod filter {
         length: u8,
     }
 
-    impl text {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(crate) struct frame {
+        first: text,
+        second: Option<text>,
+    }
+
+    impl frame {
         pub(crate) fn receive(
             mut read: impl FnMut(&mut [u8]) -> Result<(), &'static str>,
         ) -> Result<Self, &'static str> {
             let mut length = [0];
             read(&mut length)?;
-            let mut bytes = [0; capacity];
+            let mut bytes = [0; 2 * capacity];
             let body = bytes
                 .get_mut(..usize::from(length[0]))
                 .filter(|body| !body.is_empty())
                 .ok_or("ny_vessel_peer_input_length")?;
             read(body)?;
-            Self::from_bytes(body)
+            let (first, rest) = body.split_at(body.len().min(capacity));
+            Ok(Self {
+                first: text::from_bytes(first)?,
+                second: if rest.is_empty() {
+                    None
+                } else {
+                    Some(text::from_bytes(rest)?)
+                },
+            })
         }
 
+        pub(crate) const fn delivery_count(&self) -> usize {
+            if self.second.is_some() { 2 } else { 1 }
+        }
+
+        pub(crate) fn delivery(&self, sequence: u8) -> Option<&text> {
+            match sequence {
+                1 => Some(&self.first),
+                2 => self.second.as_ref(),
+                _ => None,
+            }
+        }
+
+        pub(crate) fn len(&self) -> usize {
+            self.first.as_bytes().len()
+                + self.second.as_ref().map_or(0, |text| text.as_bytes().len())
+        }
+    }
+
+    impl text {
         pub(crate) fn from_bytes(body: &[u8]) -> Result<Self, &'static str> {
             if !(1..=capacity).contains(&body.len()) {
                 return Err("ny_vessel_peer_input_length");
@@ -308,34 +341,62 @@ mod frame_tests {
         assert_eq!(output, [0; input_length]);
     }
 
+    fn receive_filter(mut input: &[u8]) -> Result<filter::frame, &'static str> {
+        let value = filter::frame::receive(|bytes| {
+            let (body, rest) = input.split_at_checked(bytes.len()).ok_or("short_read")?;
+            bytes.copy_from_slice(body);
+            input = rest;
+            Ok(())
+        })?;
+        assert_eq!(input, b"!");
+        Ok(value)
+    }
+
     #[test]
-    fn filter_reads_one_printable_chunk_and_leaves_the_next_byte() {
-        fn receive_chunk(mut input: &[u8]) -> Result<filter::text, &'static str> {
-            let value = filter::text::receive(|bytes| {
-                let (body, rest) = input.split_at_checked(bytes.len()).ok_or("short_read")?;
-                bytes.copy_from_slice(body);
-                input = rest;
-                Ok(())
-            })?;
-            assert_eq!(input, b"!");
-            Ok(value)
+    fn filter_splits_one_frame_into_bounded_deliveries_without_overreading() {
+        let body = b" abcdefghABCDEFG0123456789!@#$%~";
+        for length in 1..=32 {
+            let mut bytes = [b'!'; 34];
+            bytes[0] = length as u8;
+            bytes[1..=length].copy_from_slice(&body[..length]);
+            let frame = receive_filter(&bytes[..length + 2]).unwrap();
+            assert_eq!(frame.len(), length);
+            assert_eq!(frame.delivery_count(), if length > 16 { 2 } else { 1 });
+            assert_eq!(
+                frame.delivery(1).unwrap().as_bytes(),
+                &body[..length.min(16)]
+            );
+            assert_eq!(
+                frame.delivery(2).map(filter::text::as_bytes),
+                (length > 16).then(|| &body[16..length])
+            );
+            assert_eq!(frame.delivery(0), None);
+            assert_eq!(frame.delivery(3), None);
         }
-        assert_eq!(receive_chunk(b"\x01 !").unwrap().as_bytes(), b" ");
         assert_eq!(
-            receive_chunk(b"\x10abcdefghABCDEFG~!").unwrap().as_bytes(),
-            b"abcdefghABCDEFG~"
+            filter::text::from_bytes(&body[..17]),
+            Err("ny_vessel_peer_input_length")
         );
-        for frame in [&b""[..], b"\x01", b"\x03ab"] {
-            assert_eq!(receive_chunk(frame), Err("short_read"));
+    }
+
+    #[test]
+    fn filter_refuses_invalid_frames_including_a_bad_or_short_second_delivery() {
+        for frame in [&b""[..], b"\x01", b"\x03ab", b"\x11abcdefghijklmnop"] {
+            assert_eq!(receive_filter(frame), Err("short_read"));
         }
-        for count in [0, 17, 255] {
-            assert_eq!(receive_chunk(&[count]), Err("ny_vessel_peer_input_length"));
+        for count in [0, 33, 255] {
+            assert_eq!(receive_filter(&[count]), Err("ny_vessel_peer_input_length"));
         }
         for byte in [0, 31, 127, 255] {
-            assert_eq!(
-                receive_chunk(&[2, b'A', byte]),
-                Err("ny_vessel_peer_input_not_printable")
-            );
+            for index in [1, 16, 17, 32] {
+                let mut bytes = [b'A'; 33];
+                bytes[0] = 32;
+                bytes[index] = byte;
+                assert_eq!(
+                    receive_filter(&bytes),
+                    Err("ny_vessel_peer_input_not_printable")
+                );
+            }
         }
     }
 }

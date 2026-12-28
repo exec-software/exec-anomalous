@@ -197,7 +197,7 @@ def targets() -> dict[str, str]:
         "windows-x64-getkey-launch": "Boot a built image with a separate GetKey file and optional key",
         "windows-x64-getkey-smoke": "Verify independent file delivery, GetKey input, echo and exit",
         "windows-x64-getkey-wine": "Compare GetKey on the host with Wine",
-        "windows-x64-rot13": "Boot LTR Data ROT13 with up to 16 printable ASCII characters",
+        "windows-x64-rot13": "Boot LTR Data ROT13 with up to 32 printable ASCII characters",
         "windows-x64-rot13-image": "Build the ROT13 guest image without an executable",
         "windows-x64-rot13-launch": "Boot a built image with a separate ROT13 file and optional text",
         "windows-x64-rot13-smoke": "Verify ROT13 file delivery, text output, EOF and exit",
@@ -927,7 +927,7 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name.removesuffix("-launch") in ("windows-x64-getkey", "windows-x64-rot13"):
             launch = name.endswith("-launch")
             program = name.removesuffix("-launch").removeprefix("windows-x64-")
-            label, limit = ("KEY", 1) if program == "getkey" else ("TEXT", 16)
+            label, limit = ("KEY", 1) if program == "getkey" else ("TEXT", 32)
             if launch and (len(args) not in (2, 3) or not all(args[:2])):
                 print(f"Usage: ./djinn run -- {name} IMAGE_DIR EXE [{label}]", file=sys.stderr)
                 return 2

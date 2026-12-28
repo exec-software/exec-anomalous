@@ -69,9 +69,35 @@ showed no application entry. The text refusal checks sent a length of 17, a line
 frame and a truncated two-byte frame. Each guest accepted the correct
 file, rejected the input and stopped before the application entry.
 
-## Scope
+## Scope of the first run
 
 The evidence covers one chunk per boot and one file identity per
 image. The guest cannot load other Windows programs through this
-profile. Repeated reads of new data, general handle lifetimes and a
-shared loader for multiple releases remain open.
+profile. The follow-up below exercises the same loop with a second delivery.
+
+## Follow-up after the source split
+
+Anomalous at `0f24885b` mounts the Windows tools and Ny vessel separately.
+The [Windows package](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/05b3ee549a5e42ad7aecdaea3f99c4c789a3dd0a/README.md#run-rot13)
+is now `v1-rc.3`. Default setup fetched and verified 47 public units.
+The component selection verified 51. The NIL Framework verifier at
+`ef38b5d6` accepted all 21 pinned units. The vessel SDK stayed at the
+generation recorded above.
+
+[ADR 0267](../../docs/adr/0267-repeat-windows-console-input.md) extends
+the maximum frame to 32 printable bytes. The 13 TCG cases alternated
+between 96 and 320 MiB and matched Wine byte for byte. The three
+additional inputs exercised writes of 16 + 1, 16 + 15 and 16 + 16 bytes.
+The 31-byte case retained its final space. All three had 52 serial
+records. Each trace showed three calls to ReadFile, two writes, two
+zero-duration sleeps, one EOF and exit 0. The peer's two writes had
+sequences 2 and 4 and delivery numbers 1 and 2. Exit followed at 5.
+
+All 32 lengths also passed under KVM at 96 MiB. The ten guest refusals
+included a length of 33, a 17th byte containing a line feed and a missing
+17th byte. A valid 16-byte prefix never led to partial output. The five
+traced GetKey runs and seven GetKey refusals still passed.
+
+The host supplies the entire frame after image approval and before entry.
+Input arriving while the program runs, independent handle lifetimes and
+general application loading remain open.

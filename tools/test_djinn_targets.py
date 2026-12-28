@@ -311,12 +311,20 @@ class target_tests(unittest.TestCase):
         target = "windows-x64-rot13"
         paths = ("guest image", "Publisher's files/$HOME *.exe")
         for name, mode, prefix in [(target, "run", ()), (target + "-launch", "launch", paths)]:
-            for args in ((), (" ",), ("~",), ("Hello, Ny!",), (" 0123456789ABCD ",)):
+            for args in (
+                (),
+                (" ",),
+                ("~",),
+                ("Hello, Ny!",),
+                (" 0123456789ABCD ",),
+                ("Z" * 17,),
+                (" " * 32,),
+            ):
                 with self.subTest(name=name, args=args):
                     self.process.reset_mock()
                     self.assertEqual(self.invoke(name, *prefix, *args), 0)
                     self.assertEqual(self.commands(), [(script, mode, *prefix, *args)])
-            for args in (("",), ("A" * 17,), ("ø",), ("a\nb",), ("\x7f",), ("A", "B")):
+            for args in (("",), ("A" * 33,), ("ø",), ("a\nb",), ("\x7f",), ("A", "B")):
                 with self.subTest(name=name, args=args):
                     self.process.reset_mock()
                     self.assertEqual(self.invoke(name, *prefix, *args), 2)
