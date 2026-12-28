@@ -273,7 +273,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0266 — Resize Uniscreen splits](0266-resize-uniscreen-splits.md) — Keep one adjustable divider per staged desk and preserve the free cards across Home.
 - [0268 — Fit guest card motion in the workspace](0268-fit-guest-card-motion-in-the-workspace.md) — Settle layouts through the row compositor and optimize the pinned assembler’s IR within the existing executable allocation.
 - [0269 — Render the Uniscreen guest on a hosted Radeon](0269-render-the-uniscreen-guest-on-a-hosted-radeon.md) — Compare the checked desktop object on a Linux GPU with the native CPU renderer.
-- [0270 — Queue booted Uniscreen scenes for a host GPU](0270-queue-booted-uniscreen-scenes.md) — Render the guest scene on Linux and recover through the guest CPU after renderer loss.
+- [0271 — Queue booted Uniscreen scenes for a host GPU](0271-queue-booted-uniscreen-scenes.md) — Render the guest scene on Linux and recover through the guest CPU after renderer loss.
 
 
 ### Decision numbers in earlier branches

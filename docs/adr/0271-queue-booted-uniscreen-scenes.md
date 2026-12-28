@@ -1,4 +1,4 @@
-# ADR 0270 — Queue booted Uniscreen scenes for a host GPU
+# ADR 0271 — Queue booted Uniscreen scenes for a host GPU
 
 Accepted 2026-12-28 for opt-in development on QEMU Q35 and Linux.
 

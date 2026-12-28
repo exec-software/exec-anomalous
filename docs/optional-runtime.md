@@ -154,7 +154,7 @@ Display and shell recovery. Set `ANOMALOUS_QEMU_ACCEL=kvm` or `tcg` to
 choose the CPU backend. Set `ANOMALOUS_UNISCREEN_CAPTURE` to an existing
 directory to keep the QMP captures.
 
-[ADR 0270](adr/0270-queue-booted-uniscreen-scenes.md) describes the
+[ADR 0271](adr/0271-queue-booted-uniscreen-scenes.md) describes the
 fixed machine and the private protocol. Linux retains the physical
 adapter and monitor. The guest still stages and presents a 1024 × 768
 RGB8 frame through Threshold.
