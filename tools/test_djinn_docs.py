@@ -75,6 +75,29 @@ class documentation_tests(unittest.TestCase):
         with contextlib.redirect_stdout(self.log), contextlib.redirect_stderr(self.log):
             return docs.run(self.root, list(args))
 
+    def test_two_records_cannot_claim_one_decision_number(self):
+        # Three renumberings have been needed because concurrent branches each
+        # took the next number they could see. The directory is the authority.
+        with tempfile.TemporaryDirectory() as directory:
+            tree = Path(directory)
+            adr = tree / "docs/adr"
+            adr.mkdir(parents=True)
+            (adr / "0240-first-decision.md").write_text("# ADR 0240\n")
+            docs.decision_numbers(tree)
+            (adr / "0240-a-second-decision.md").write_text("# ADR 0240\n")
+            with self.assertRaisesRegex(ValueError, "decision 0240 names two records"):
+                docs.decision_numbers(tree)
+
+    def test_decision_numbers_ignores_unnumbered_and_absent_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tree = Path(directory)
+            docs.decision_numbers(tree)
+            adr = tree / "docs/adr"
+            adr.mkdir(parents=True)
+            (adr / "README.md").write_text("index\n")
+            (adr / "notes.md").write_text("not a record\n")
+            docs.decision_numbers(tree)
+
     def test_cross_repository_docs_resolve_only_when_mounted(self):
         url = docs.repository + "-grimoire-eidolon/blob/main/docs/source-unit.md"
         self.write("readme.md", f"# System\n\n[Codec]({url}#format)\n")
