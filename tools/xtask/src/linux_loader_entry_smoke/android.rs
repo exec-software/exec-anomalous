@@ -1,4 +1,4 @@
-//! Verify all fourteen Android linker lifetimes with the existing Rust xtask
+//! Verify all fifteen Android linker lifetimes with the existing Rust xtask
 //! oracle so both profiles use identical boot, SYSCALL and saved-frame checks.
 use super::*;
 use anomalous_veil_protocol::invocation;
@@ -18,6 +18,7 @@ const scheduler_reply: &str = "kernel.android_linker_test.scheduler_reply";
 const stack_mapping_reply: &str = "kernel.android_linker_test.stack_mapping_reply";
 const stack_guard_reply: &str = "kernel.android_linker_test.stack_guard_reply";
 const altstack_reply: &str = "kernel.android_linker_test.altstack_reply";
+const stack_name_reply: &str = "kernel.android_linker_test.stack_name_reply";
 const passed: &str = "kernel.android_linker_test.passed";
 
 // Properties of the pinned image and stack. Offset 0xd8 locates Bionic's
@@ -32,6 +33,8 @@ const altstack_bytes: u64 = 0x8000;
 const altstack_descriptor: u64 = entry_rsp - 0x15d0;
 const altstack_name_address: u64 = 0x6000_89c6;
 const altstack_name: &[u8] = b"thread signal stack\0";
+const relro_base: u64 = 0x6018_0000;
+const relro_bytes: u64 = 0xa000;
 const state_name_address: u64 = 0x6000_1789;
 const state_name: &[u8] = b"arc4random data\0";
 const tid_address: u64 = 0x6019_d098;
@@ -120,6 +123,7 @@ pub(super) fn verify(
         (11, 12, 64),
         (12, 13, 67),
         (13, 14, 71),
+        (14, 15, 74),
     ] {
         let launch = next(ready)?;
         let cpu = verify_launch(&launch, scenario, plan)?;
@@ -149,6 +153,7 @@ pub(super) fn verify(
                 12 => stack_mapping_reply,
                 13 => stack_guard_reply,
                 14 => altstack_reply,
+                15 => stack_name_reply,
                 _ => return Err("unexpected Android linker reply".into()),
             };
             verify_call(call, &next(event)?, event, scenario, sequence, plan, source)?;
@@ -417,6 +422,16 @@ fn verify_call(
             ],
             [0; 6],
         ),
+        // The same mprotect stub now requests PROT_READ over the
+        // interpreter's ten RELRO pages. This request stays unanswered.
+        16 => (
+            10,
+            0x600b_c095,
+            0x206,
+            entry_rsp - 0x1648,
+            [relro_base, relro_bytes, 1, 0, 0, 0],
+            [0; 6],
+        ),
         _ => return Err("unexpected Android linker call".into()),
     };
     let committed = event != held;
@@ -476,6 +491,8 @@ fn verify_call(
             verify_stack_guard_reply(evidence, scenario)?;
         } else if event == altstack_reply {
             verify_altstack_reply(evidence, scenario)?;
+        } else if event == stack_name_reply {
+            verify_stack_name_reply(evidence, scenario, plan, source)?;
         } else if event == vma_name_reply {
             verify_vma_name_reply(evidence, scenario, plan, source)?;
         } else if event == scheduler_reply {
@@ -539,6 +556,10 @@ fn verify_call(
             15 => {
                 verify_retained_name(plan, source, altstack_name_address, altstack_name)?;
                 5
+            }
+            16 => {
+                verify_relro_mapping(plan)?;
+                3
             }
             _ => return Err("unexpected projected Android request".into()),
         };
@@ -685,7 +706,7 @@ fn verify_mapping_reply(reply: &structured_record, scenario: u64) -> Result<(), 
 
 fn verify_tid_reply(reply: &structured_record, scenario: u64) -> Result<(), String> {
     let retired_sequence = match scenario {
-        4..=13 => scenario + 2,
+        4..=14 => scenario + 2,
         _ => return Err("unexpected Android TID registration".into()),
     };
     fields(
@@ -949,6 +970,73 @@ fn verify_altstack_reply(reply: &structured_record, scenario: u64) -> Result<(),
     )
 }
 
+fn verify_stack_name_reply(
+    reply: &structured_record,
+    scenario: u64,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+) -> Result<(), String> {
+    fields(
+        reply,
+        stack_name_reply,
+        &[
+            ("scenario", scenario),
+            ("sequence", 15),
+            ("result_bits", 0),
+            ("address", altstack_base),
+            ("byte_length", altstack_bytes),
+            ("name_address", altstack_name_address),
+            ("name_bytes", altstack_name.len() as u64),
+            ("rejected_result", 1),
+            ("completion_rejections", 1),
+            ("retired_sequence", 16),
+            ("fs_base", tcb),
+            ("argument_count", 5),
+        ],
+        &[
+            ("frame_projected", true),
+            ("pending_preserved", true),
+            ("owner_verified", true),
+            ("name_revalidated", true),
+            ("name_retired", true),
+            ("guard_preserved", true),
+            ("registration_preserved", true),
+            ("state_name_preserved", true),
+            ("resources_restored", true),
+        ],
+        &[
+            "request_hex",
+            "frame_before_hex",
+            "frame_after_hex",
+            "correlation_hex",
+            "next_correlation_hex",
+            "name_hex",
+        ],
+    )?;
+    let name = retained_path_hex(plan, source, altstack_name_address, altstack_name)?;
+    require_string(reply, stack_name_reply, "name_hex", &name)
+}
+
+// The retained plan is rebuilt from the pinned ELF pair. Region six is the
+// linker's writable, non-executable PT_LOAD covering its entire GNU_RELRO.
+// Check the requested extent against that initial owner, before any reply.
+fn verify_relro_mapping(plan: &[u64; plan_word_count]) -> Result<(), String> {
+    if plan[34..37] != [relro_base, relro_bytes / memory_frame_size, 3] {
+        return Err("Android RELRO request differs from the initial RW/NX mapping".into());
+    }
+    for (index, region) in plan[16..43].chunks_exact(3).enumerate() {
+        let end = region[1]
+            .checked_mul(memory_frame_size)
+            .and_then(|bytes| region[0].checked_add(bytes))
+            .ok_or("Android RELRO mapping extent overflow")?;
+        if index != 6 && region[1] != 0 && region[0] < relro_base + relro_bytes && relro_base < end
+        {
+            return Err("Android RELRO request has overlapping mappings".into());
+        }
+    }
+    Ok(())
+}
+
 fn verify_vma_name_reply(
     reply: &structured_record,
     scenario: u64,
@@ -1203,6 +1291,14 @@ mod tests {
                 [1398164801, 0, 6442467328, 32768, 1610648006, 0],
                 [0; 6],
             ),
+            16 => (
+                10,
+                0x600b_c097,
+                0x206,
+                0x7fff_0000_e8b8,
+                [1612185600, 40960, 1, 0, 0, 0],
+                [0; 6],
+            ),
             _ => unreachable!(),
         };
         let [rbx, rbp, r12, r13, r14, r15] = saved;
@@ -1237,6 +1333,7 @@ mod tests {
         plan[12..16].copy_from_slice(&[0x4000_4600, 0x4000_0040, 0x6000_0000, 0x4000_d000]);
         plan[16..22].copy_from_slice(&[0x6000_a000, 1, 1, 0x6000_1000, 1, 1]);
         plan[22..25].copy_from_slice(&[0x6000_8000, 1, 1]);
+        plan[34..37].copy_from_slice(&[0x6018_0000, 10, 3]);
         plan[43..70].copy_from_slice(&[
             0x6000_ab25,
             354,
@@ -1288,6 +1385,7 @@ mod tests {
             (11, 12, 13, 64),
             (12, 13, 14, 67),
             (13, 14, 15, 71),
+            (14, 15, 16, 74),
         ] {
             let returns = raw - 1;
             lines.push(format!(
@@ -1340,7 +1438,7 @@ mod tests {
                     let projection = match seq {
                         11 => r#","argument_count":1,"frame_projected":true"#,
                         12 => r#","argument_count":6,"frame_projected":true"#,
-                        13 => r#","argument_count":3,"frame_projected":true"#,
+                        13 | 16 => r#","argument_count":3,"frame_projected":true"#,
                         14 => r#","argument_count":2,"frame_projected":true"#,
                         15 => r#","argument_count":5,"frame_projected":true"#,
                         _ => "",
@@ -1365,6 +1463,7 @@ mod tests {
                     12 => [23, 24, 25, 26],
                     13 => [25, 26, 27, 28],
                     14 => [27, 28, 29, 30],
+                    15 => [29, 30, 31, 32],
                     _ => unreachable!(),
                 };
                 let tickets = format!(
@@ -1417,6 +1516,10 @@ mod tests {
                     evidence.push(format!(
                         r#"{{"schema":1,"event":"{altstack_reply}","level":"info","scenario":{scenario},"sequence":14,"result_bits":0,"descriptor_address":140733193447728,"descriptor_bytes":24,"address":6442467328,"byte_length":32768,"flags":0,"rejected_result":1,"completion_rejections":1,"fs_base":140733193453096,{witness},{tickets},"argument_count":2,"frame_projected":true,"pending_preserved":true,"guard_preserved":true,"descriptor_verified":true,"registered":true,"retired":true,"resources_restored":true}}"#
                     ));
+                } else if seq == 15 {
+                    evidence.push(format!(
+                        r#"{{"schema":1,"event":"{stack_name_reply}","level":"info","scenario":{scenario},"sequence":15,"result_bits":0,"address":6442467328,"byte_length":32768,"name_address":1610648006,"name_bytes":20,"name_hex":"746872656164207369676e616c20737461636b00","rejected_result":1,"completion_rejections":1,"retired_sequence":16,"fs_base":140733193453096,{witness},{tickets},"argument_count":5,"frame_projected":true,"pending_preserved":true,"owner_verified":true,"name_revalidated":true,"name_retired":true,"guard_preserved":true,"registration_preserved":true,"state_name_preserved":true,"resources_restored":true}}"#
+                    ));
                 } else {
                     let (rejected, refusals) = match seq {
                         2 => (1, 1),
@@ -1465,8 +1568,10 @@ mod tests {
         let (log, plan, source) = fixture();
         verify(&log, &plan, &source).unwrap();
         let lines = log.lines().collect::<Vec<_>>();
-        assert_eq!(lines.len(), 270);
-        for end in [12, 18, 28, 40, 54, 70, 88, 108, 130, 154, 180, 208, 238] {
+        assert_eq!(lines.len(), 304);
+        for end in [
+            12, 18, 28, 40, 54, 70, 88, 108, 130, 154, 180, 208, 238, 270,
+        ] {
             assert!(verify(&lines[..end].join("\n"), &plan, &source).is_err());
         }
         for index in 0..lines.len() {
@@ -1486,7 +1591,7 @@ mod tests {
     }
 
     #[test]
-    fn all_fourteen_launches_fit_the_transcript_and_record_limits() {
+    fn all_fifteen_launches_fit_the_transcript_and_record_limits() {
         let (log, plan, source) = fixture();
         let crlf = log.replace('\n', "\r\n");
         verify(&crlf, &plan, &source).unwrap();
@@ -1575,8 +1680,8 @@ mod tests {
                 r#""frame_after_hex":"0100000000000000"#,
                 r#""frame_after_hex":"0700000000000000"#,
             );
-        assert_eq!(wrong_id.matches(r#""result_bits":7"#).count(), 86);
-        assert_eq!(wrong_id.matches(r#""frame_after_hex":"07"#).count(), 43);
+        assert_eq!(wrong_id.matches(r#""result_bits":7"#).count(), 94);
+        assert_eq!(wrong_id.matches(r#""frame_after_hex":"07"#).count(), 47);
         assert!(verify(&wrong_id, &plan, &source).is_err());
 
         // Both sides of the same transition must name the new incarnation,
@@ -1616,6 +1721,9 @@ mod tests {
             (14, 25, 26, 2),
             (14, 27, 28, 2),
             (14, 29, 30, 1),
+            (15, 27, 28, 2),
+            (15, 29, 30, 2),
+            (15, 31, 32, 1),
         ] {
             let ticket = words(&[incarnation, 0, a, b]);
             assert_eq!(log.matches(&ticket).count(), count);
@@ -1664,6 +1772,7 @@ mod tests {
             (185, 198),
             (213, 227),
             (243, 258),
+            (275, 291),
         ] {
             for address in [0x6019_d09c, 0x1_0000_0000] {
                 let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
@@ -1826,13 +1935,15 @@ mod tests {
             (232, 0, 1),
             (263, 0, 157),
             (263, 0, 1),
+            (296, 0, 157),
+            (296, 0, 1),
         ] {
             let mut altered = lines[index].to_owned();
             change_word(&mut altered, "frame_after_hex", 0, old, new);
             assert!(verify(&log.replace(lines[index], &altered), &plan, &source).is_err());
         }
         let label = "6172633472616e646f6d206461746100";
-        assert_eq!(log.matches(label).count(), 5);
+        assert_eq!(log.matches(label).count(), 6);
         for bad in [label[..30].to_owned(), format!("{label}00")] {
             assert!(verify(&log.replace(label, &bad), &plan, &source).is_err());
         }
@@ -1859,6 +1970,12 @@ mod tests {
             (266, 3),
             (267, 2),
             (268, 5),
+            (297, 1),
+            (298, 6),
+            (299, 3),
+            (300, 2),
+            (301, 5),
+            (302, 3),
         ] {
             let projection = format!(r#","argument_count":{count},"frame_projected":true"#);
             assert!(lines[index].contains(&projection));
@@ -1898,7 +2015,14 @@ mod tests {
         let (log, plan, source) = fixture();
         // Keep the wire packet, both saved frames and the syscall boundary
         // consistent. Reject a different pid or any published scratch word.
-        for (call, evidence) in [(141, 152), (165, 177), (191, 204), (219, 233), (249, 264)] {
+        for (call, evidence) in [
+            (141, 152),
+            (165, 177),
+            (191, 204),
+            (219, 233),
+            (249, 264),
+            (281, 297),
+        ] {
             for arg in 0..6 {
                 let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
                 change_argument(&mut lines, call, evidence, arg, 0, 1);
@@ -1924,7 +2048,7 @@ mod tests {
         let (log, plan, source) = fixture();
         // The three mmap calls share one syscall site. Do not confuse
         // their sizes, discard the fd or accept its sign-extended form.
-        for (call, evidence) in [(166, 178), (192, 205), (220, 234), (250, 265)] {
+        for (call, evidence) in [(166, 178), (192, 205), (220, 234), (250, 265), (282, 298)] {
             for (arg, old, new) in [
                 (0, 0, 0x1_0000_0000),
                 (1, 49152, 12288),
@@ -1945,7 +2069,7 @@ mod tests {
     #[test]
     fn stack_mapping_cannot_alias_or_relocate_even_if_protection_tracks_it() {
         let (log, plan, source) = fixture();
-        for (call, reply) in [(192, 205), (220, 234), (250, 265)] {
+        for (call, reply) in [(192, 205), (220, 234), (250, 265), (282, 298)] {
             for base in [0x1_0000_0000, 0x1_4000_0000, 0x1_8000_1000] {
                 let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
                 for index in [call, reply] {
@@ -1967,7 +2091,7 @@ mod tests {
     #[test]
     fn held_and_committed_protection_cover_only_the_prefix_and_omit_scratch_words() {
         let (log, plan, source) = fixture();
-        for (call, evidence) in [(193, 206), (221, 235), (251, 266)] {
+        for (call, evidence) in [(193, 206), (221, 235), (251, 266), (283, 299)] {
             for (arg, old, new) in [
                 (0, 6442450944, 6442450944 + 16384),
                 (1, 16384, 4096),
@@ -1998,7 +2122,7 @@ mod tests {
         let (log, plan, source) = fixture();
         // Both boundaries publish zero result bits. Only an accepted
         // mprotect may replace syscall 10 with zero in the saved RAX.
-        for (index, old, new) in [(206, 10, 0), (235, 0, 10), (266, 0, 10)] {
+        for (index, old, new) in [(206, 10, 0), (235, 0, 10), (266, 0, 10), (299, 0, 10)] {
             let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
             change_word(&mut lines[index], "frame_after_hex", 0, old, new);
             assert!(verify(&lines.join("\n"), &plan, &source).is_err());
@@ -2019,7 +2143,7 @@ mod tests {
         let (log, plan, source) = fixture();
         // Both the held call and its later completion must identify the
         // descriptor on the caller stack, even if every public copy agrees.
-        for (call, evidence) in [(222, 236), (252, 267)] {
+        for (call, evidence) in [(222, 236), (252, 267), (284, 300)] {
             for (arg, old, new) in [
                 (0, 0x7fff_0000_e930, 0x7fff_0000_e938),
                 (0, 0x7fff_0000_e930, 0x1_8000_4000),
@@ -2043,9 +2167,9 @@ mod tests {
     }
 
     #[test]
-    fn only_the_last_launch_returns_from_sigaltstack_and_holds_the_new_prctl() {
+    fn sigaltstack_preserves_the_held_frame_then_returns_zero() {
         let (log, plan, source) = fixture();
-        for (index, old, new) in [(236, 131, 0), (267, 0, 131), (268, 157, 0)] {
+        for (index, old, new) in [(236, 131, 0), (267, 0, 131), (300, 0, 131)] {
             let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
             change_word(&mut lines[index], "frame_after_hex", 0, old, new);
             assert!(verify(&lines.join("\n"), &plan, &source).is_err());
@@ -2071,40 +2195,115 @@ mod tests {
     #[test]
     fn successor_can_name_only_the_registered_suffix_and_omits_scratch() {
         let (log, plan, source) = fixture();
-        // Change the registration metadata, wire request, boundary and
-        // both projected frames together. Agreement cannot move the suffix.
+        // Keep the registration, naming receipt, wire request, boundary
+        // and both projected frames consistent for both prctl outcomes.
+        for (call, evidence) in [(253, 268), (285, 301)] {
+            for (arg, old, new) in [
+                (0, 0x5356_4d41, 0),
+                (1, 0, 1),
+                (2, 6442467328, 6442450944),
+                (2, 6442467328, 5368709120),
+                (2, 6442467328, 6442467328 + 4096),
+                (3, 32768, 49152),
+                (3, 32768, 32767),
+                (4, 0x6000_89c6, 0x6000_1789),
+                (5, 0, 1),
+            ] {
+                let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
+                change_argument(&mut lines, call, evidence, arg, old, new);
+                if (2..=4).contains(&arg) {
+                    let key = ["address", "byte_length", "name_address"][arg - 2];
+                    let prior = format!(r#""{key}":{old}"#);
+                    let new_field = format!(r#""{key}":{new}"#);
+                    if arg < 4 {
+                        assert!(lines[evidence - 1].contains(&prior));
+                        lines[evidence - 1] = lines[evidence - 1].replace(&prior, &new_field);
+                    }
+                    if lines[evidence].contains(stack_name_reply) {
+                        assert!(lines[evidence].contains(&prior));
+                        lines[evidence] = lines[evidence].replace(&prior, &new_field);
+                    }
+                }
+                assert!(verify(&lines.join("\n"), &plan, &source).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_last_launch_returns_from_naming_and_holds_relro_protection() {
+        let (log, plan, source) = fixture();
+        for (index, old, new) in [(268, 157, 0), (301, 0, 157), (302, 10, 0)] {
+            let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
+            change_word(&mut lines[index], "frame_after_hex", 0, old, new);
+            assert!(verify(&lines.join("\n"), &plan, &source).is_err());
+        }
+
+        // A rejected completion must never be published as a return.
+        let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
+        for index in [285, 301] {
+            assert!(lines[index].contains(r#""result_bits":0"#));
+            lines[index] = lines[index].replace(r#""result_bits":0"#, r#""result_bits":1"#);
+        }
+        change_word(&mut lines[301], "frame_after_hex", 0, 0, 1);
+        assert!(verify(&lines.join("\n"), &plan, &source).is_err());
+    }
+
+    #[test]
+    fn held_mprotect_requires_exact_relro_pages_and_prot_read() {
+        let (log, plan, source) = fixture();
         for (arg, old, new) in [
-            (0, 0x5356_4d41, 0),
-            (1, 0, 1),
-            (2, 6442467328, 6442450944),
-            (2, 6442467328, 5368709120),
-            (2, 6442467328, 6442467328 + 4096),
-            (3, 32768, 49152),
-            (3, 32768, 32767),
-            (4, 0x6000_89c6, 0x6000_1789),
+            (0, 0x6018_0000, 0x6018_1000),
+            (0, 0x6018_0000, 0x1_8000_0000),
+            (1, 40960, 0x97b8), // initialized bytes omit the last part of the mapping
+            (1, 40960, 45056),
+            (2, 1, 0),
+            (2, 1, 3),
+            (3, 0, 1),
+            (4, 0, 1),
             (5, 0, 1),
         ] {
             let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
-            change_argument(&mut lines, 253, 268, arg, old, new);
-            if matches!(arg, 2 | 3) {
-                let key = if arg == 2 { "address" } else { "byte_length" };
-                let prior = format!(r#""{key}":{old}"#);
-                assert!(lines[267].contains(&prior));
-                lines[267] = lines[267].replace(&prior, &format!(r#""{key}":{new}"#));
-            }
+            change_argument(&mut lines, 286, 302, arg, old, new);
             assert!(verify(&lines.join("\n"), &plan, &source).is_err());
+        }
+        for (index, value) in [(34, 0x6018_1000), (35, 9), (35, 11), (36, 1), (36, 7)] {
+            let mut altered = plan;
+            altered[index] = value;
+            assert!(verify(&log, &altered, &source).is_err());
+        }
+        for alias in [
+            [0x6018_9000, 1, 3],
+            [0x6017_f000, 2, 1],
+            [0x6018_0000, 10, 3],
+            [u64::MAX - 4095, 1, 3],
+            [0, u64::MAX, 3],
+        ] {
+            let mut altered = plan;
+            altered[37..40].copy_from_slice(&alias);
+            assert!(verify(&log, &altered, &source).is_err());
         }
     }
 
     #[test]
     fn signal_stack_name_requires_one_initialized_read_only_label_including_nul() {
         let (log, plan, source) = fixture();
+        let label = "746872656164207369676e616c20737461636b00";
+        assert_eq!(log.matches(label).count(), 1);
+        for bad in [
+            &label[..38],
+            &format!("{label}00"),
+            "6172633472616e646f6d206461746100",
+        ] {
+            assert!(verify(&log.replace(label, bad), &plan, &source).is_err());
+        }
         for offset in 371..391 {
             let mut changed = source.clone();
             changed[offset] ^= 1;
             let mut altered = plan;
             altered[3] = linux_loader_entry_artifact::fnv64(&changed);
-            let updated = log.replace(&plan[3].to_string(), &altered[3].to_string());
+            let updated = log
+                .replace(&plan[3].to_string(), &altered[3].to_string())
+                .replace(label, &hex(changed[371..391].iter().copied()));
             assert!(
                 verify(&updated, &altered, &changed).is_err(),
                 "label byte {offset}"
@@ -2170,14 +2369,14 @@ mod tests {
     fn entropy_receipt_permits_only_metadata_and_the_full_return() {
         let (log, plan, source) = fixture();
         let provider = r#""provider":"rdrand""#;
-        assert_eq!(log.matches(provider).count(), 7);
+        assert_eq!(log.matches(provider).count(), 8);
         for field in ["payload", "digest"] {
             let extra = log.replace(provider, &format!(r#"{provider},"{field}":"""#));
             assert!(verify(&extra, &plan, &source).is_err());
         }
         // The next launch may attest to the guard check, never its value.
         let guard = r#""stack_guard_verified":true"#;
-        assert_eq!(log.matches(guard).count(), 5);
+        assert_eq!(log.matches(guard).count(), 6);
         let extra = log.replace(guard, &format!(r#"{guard},"stack_guard_hex":"00""#));
         assert!(verify(&extra, &plan, &source).is_err());
         // Even a consistent short result in the boundary, receipt and
@@ -2190,6 +2389,7 @@ mod tests {
             (188, 201),
             (216, 230),
             (246, 261),
+            (278, 294),
         ] {
             let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
             for index in [call, reply] {
@@ -2212,14 +2412,14 @@ mod tests {
             .map(|line| json_parser::new(line).parse_record().unwrap())
             .collect::<Vec<_>>();
         for (field, bytes, count) in [
-            ("request_hex", 80, 117),
-            ("frame_before_hex", 176, 117),
-            ("frame_after_hex", 176, 117),
-            ("correlation_hex", 32, 103),
-            ("next_correlation_hex", 32, 103),
-            ("stack_hex", 72, 13),
-            ("path_hex", 13, 8),
-            ("name_hex", 16, 5),
+            ("request_hex", 80, 133),
+            ("frame_before_hex", 176, 133),
+            ("frame_after_hex", 176, 133),
+            ("correlation_hex", 32, 118),
+            ("next_correlation_hex", 32, 118),
+            ("stack_hex", 72, 14),
+            ("path_hex", 13, 9),
+            ("name_hex", 16, 7),
         ] {
             let prefix = format!(r#""{field}":""#);
             assert_eq!(log.matches(&prefix).count(), count);
@@ -2239,6 +2439,15 @@ mod tests {
                     verify_call(call, evidence, event, scenario, sequence, &plan, &source)
                 };
                 check(&record).unwrap();
+                let bytes = if field == "name_hex" && event == stack_name_reply {
+                    20
+                } else {
+                    bytes
+                };
+                assert_eq!(
+                    required_string(&record, event, field).unwrap().len(),
+                    2 * bytes
+                );
                 let start = line.find(&prefix).unwrap() + prefix.len();
                 for index in (start..start + 2 * bytes).step_by(2) {
                     let mut changed = line.as_bytes().to_vec();
