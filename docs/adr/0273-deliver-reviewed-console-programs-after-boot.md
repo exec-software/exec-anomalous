@@ -44,8 +44,12 @@ A single disk supports different orders and repeated launches, including
 silent tasks and application failures. Adding a new approved file requires
 rebuilding the catalog. The disk fixes trusted identities without identifying
 a publisher. A trusted disk and host build remain prerequisites. Serial
-delivery is bounded and synchronous. There is no concurrent execution,
-persistent installation, filesystem or interactive input here.
+delivery is bounded and synchronous. The shorter serial peer budget
+expired during a 20 KiB upload on a busy host. Each frame part uses the
+setup bridge's finite 25 million polls across all bytes, including a
+full 64 KiB body. A stalled sender can take longer to reject. The launcher
+also limits the duration of the complete session. There is no concurrent
+execution, persistent installation, filesystem or interactive input here.
 
 ## Verification
 
@@ -59,5 +63,6 @@ cargo xtask console-loader-image "$ELF1" "$HASH1" "$ELF2" "$HASH2"
 
 From Dimension run `make cc-loader` with `ANOMALOUS_ROOT` pointing to this
 checkout. Check repeated launches, changed file bytes outside RX, rejected
-catalogs, release accounting, output order and the original embedded and Ny
-profiles separately. The standard image must exclude both console profiles.
+catalogs, a 64 KiB padded ELF, release accounting, output order and the
+original embedded and Ny profiles separately. The standard image must
+exclude both console profiles.

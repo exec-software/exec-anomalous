@@ -3,7 +3,6 @@
 use super::super::ny_console_load::{max_file_bytes, receive, receive_count, validate_catalog};
 use super::*;
 
-const transfer_polls: u32 = 1_000_000;
 const source_pages: u64 = (max_file_bytes as u64).div_ceil(page_size);
 
 unsafe extern "C" {
@@ -40,7 +39,9 @@ pub(super) fn run(
         serial,
         r#"{{"schema":1,"event":"kernel.console_loader.ready","level":"info","transport":"com1","approved":{approved},"max_programs":8,"max_file_bytes":{max_file_bytes}}}"#
     ).map_err(|_| "console_loader_report")?;
-    let count = receive_count(|part| serial.receive_bounded(part, transfer_polls))?;
+    // Use the full serial frame budget even for the largest ELF. Each
+    // part has one bounded allowance shared across all of its bytes.
+    let count = receive_count(|part| serial.receive_raw(part))?;
     for index in 1..=count {
         writeln!(
             serial,
@@ -86,9 +87,7 @@ fn prepare(
         // the borrow and the RX subslice end before the release below.
         let buffer =
             unsafe { core::slice::from_raw_parts_mut(range.base as *mut u8, max_file_bytes) };
-        let file = receive(catalog, buffer, |part| {
-            serial.receive_bounded(part, transfer_polls)
-        })?;
+        let file = receive(catalog, buffer, |part| serial.receive_raw(part))?;
         let header = checked_header(file.words, file.rx.len())?;
         if header.console_return == header.exit_return {
             return Err("console_vessel_profile_invalid");
