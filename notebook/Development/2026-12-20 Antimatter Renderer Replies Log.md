@@ -118,4 +118,4 @@ read grant and a narrow NILData integer constructor for the default
 revision. Keep setup clock and write operations restricted to completion.
 The diagnostic substitution provides sizing evidence only. Conversation
 loading and saving still run on Linux. Linux ELF work remains paused at
-`92599dcdf9720e95fe0031102ce71abbc8e5275c`.
+`b57c990a33821ba43251d5bbe00d12f94d1fe7db`.

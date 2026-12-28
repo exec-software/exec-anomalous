@@ -61,7 +61,7 @@ No failed preliminary output is overwritten.
 
 ## Evidence contract and source freeze
 
-The final run starts at `e9c6037f6aa5e968f7f4f9fa4aec0230cb3e403f` on
+The final run starts at `ec156536d1faa9942aa5ac5e7c2e5372d3b1cda2` on
 `codex/nil-callable-dispatch`. Its 698 non-Markdown source files are pinned by
 `qualification/source-sha256.json`, SHA-256
 `6cf33fa91aef5bace266a1b708fb6af4332d14f13e17cb82015130fcd545c341`.

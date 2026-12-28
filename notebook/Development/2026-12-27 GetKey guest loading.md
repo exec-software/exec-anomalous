@@ -29,7 +29,7 @@ and 230 bytes respectively. The planner selected file offset 1,024 for
 the first range. For the second it selected offsets 32, 16, 24, 8 and
 0 in the approved table, followed by 190 bytes at file offset 1,576.
 All 384 selected bytes agreed with the corresponding bytes of the
-[previous build](https://github.com/exec-software/exec-anomalous/commit/b3b49529beebcab8c3e9ba755dfe182d05702168).
+[previous build](https://github.com/exec-software/exec-anomalous/commit/c5a0efc4525c4399190dbcc4f478cfa6650a1d6a).
 The guest independently checked the entire populated template after
 mapping and before user entry.
 

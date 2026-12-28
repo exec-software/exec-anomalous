@@ -2,7 +2,7 @@
 
 ## Scope
 
-The starting checkpoint is `7a483d85d91a9d3a00422198883c027f08519e84`.
+The starting checkpoint is `794c78b22d2e7f5c77b40ab2c882061eac0f6e1e`.
 [ADR 0122](../../docs/adr/0122-return-the-pinned-linux-writable-mapping.md)
 established the current pinned writable reply. The archived work at
 `7c5a5f1` supplies the anonymous request model and detached storage

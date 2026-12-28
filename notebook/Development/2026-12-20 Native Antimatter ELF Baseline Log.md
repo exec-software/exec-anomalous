@@ -17,7 +17,7 @@ WebView to the same Anomalous conversation service.
 defines the boundary. The full guest application milestone in
 [ADR 0131](../../docs/adr/0131-prioritize-native-antimatter-next.md)
 remains open. The [Linux loader checkpoint](../Overview/Current%20State.md#paused-linux-elf-checkpoint--task-id-registration)
-still ends after reply 19 at `92599dcdf9720e95fe0031102ce71abbc8e5275c`.
+still ends after reply 19 at `b57c990a33821ba43251d5bbe00d12f94d1fe7db`.
 
 ## Rebuild the reference
 

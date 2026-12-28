@@ -706,7 +706,7 @@ See the [Choice Record Fields Log](../Development/2026-12-02%20Choice%20Record%2
 ## Paused Linux ELF checkpoint — task ID registration
 
 The Linux backend checkpoint on `codex/linux-loader-tid-reply` is
-`92599dcdf9720e95fe0031102ce71abbc8e5275c`. The pinned
+`b57c990a33821ba43251d5bbe00d12f94d1fe7db`. The pinned
 `/usr/bin/true` interpreter has received 19 replies. Request 20 is
 x86-64 syscall 273, `set_robust_list(0x140001460, 24)`, at
 `0x60014f7c` with FS at `0x140001180`. The interpreter has yet to

@@ -67,7 +67,7 @@ validation credit. The completed harness subsequently passes all seven
 selftests. No implementation or expectation correction was needed after the
 first complete differential run.
 
-The final run starts at `64a4696d1cf22c0f316de4bd1c64d4f0299fcbb6` on
+The final run starts at `e8773c5c3509a92c70195edbeafca6edef85a24d` on
 `codex/nil-module-globals`. Its 711 non-Markdown source files are pinned by
 `qualification/source-sha256.json`, SHA-256
 `c525551f0ec19be80a91a5ed8d480485cc58e2b55b75c402cd29a355ca90b4ff`.

@@ -72,9 +72,9 @@ and inspect the recovered state before repeating any action.
 ## Comparison workloads
 
 Keep the default reader comparison at
-`696c828e52a510832d71dd0bf861305d8f4247f0` and the
+`a52093839086fb8a88152c30653361676d55604f` and the
 [draft-only workload](2026-12-20%20Native%20Antimatter%20Draft%20Editing%20Log.md)
-at `a15ce2e8243e552dd7f513c2d339553a3fd98cde` separate. Only the
+at `2949b12e9ec7f1cf14454c141c85bcc6a2861d8c` separate. Only the
 original reader self-test emits a comparison receipt.
 
 The chat self-test starts with a fresh encrypted volume. It cancels an

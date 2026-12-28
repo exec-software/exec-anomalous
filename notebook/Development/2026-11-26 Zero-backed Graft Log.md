@@ -2,7 +2,7 @@
 
 ## Starting point
 
-The isolated loader checkout started at `bfb28be7870ebd0a903f6b5218bd3fd9dcd87a9a`.
+The isolated loader checkout started at `fdb2ce7686548187efbec3ec00b7858546790287`.
 [ADR 0123](../../docs/adr/0123-prepare-pinned-linux-zero-backing.md)
 qualified the detached storage owner and the pinned anonymous geometry.
 [ADR 0124](../../docs/adr/0124-publish-and-withdraw-a-zero-backed-graft.md)

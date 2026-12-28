@@ -77,7 +77,7 @@ audit confirms all boundary results, complete corpus lanes and guard fixtures.
 Its development receipt has SHA-256
 `b62d5bc49eda395d73f716b16e35bfcbc4842c6a106840fc4f92df8db4ba09b2`.
 
-The final run starts at `b39340b7f0ea3e9c978e0f794cad6abccf803ea5` on
+The final run starts at `b040db9f196190f1524a15eb30fb701f43bea25b` on
 `codex/nil-nominal-enums`. Its 718 non-Markdown source files are pinned by
 `qualification/source-sha256.json`, SHA-256
 `40ca0b14405f9346c0e679afb0a6bc854f59bba834c73d1a186b8a2e83e08c84`.

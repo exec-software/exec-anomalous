@@ -2,7 +2,7 @@
 
 ## Observed loader boundary
 
-The isolated checkout started at `efaaa09e4f7ef14933128a52069afd76441e17b3`.
+The isolated checkout started at `ec2a5162fead41f87a84a5952b66a57913908ad5`.
 The pinned `true`, glibc interpreter, and libc inputs were reused byte
 for byte. The existing eleven Linux lifetimes are followed by a
 twelfth that answers the interpreter's request 15.
