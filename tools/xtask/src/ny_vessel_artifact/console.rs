@@ -42,6 +42,61 @@ pub(crate) fn package_image(root: &Path, path: &Path, digest: &str) -> Result<ar
     Ok(payload)
 }
 
+/// Read the linked ranges back from the disk that Threshold will boot.
+/// A successful inspection of a wrapper alone cannot detect a stale link.
+pub(crate) fn verify_disk(
+    root: &Path,
+    kernel_elf: &Path,
+    path: &Path,
+    manifest: &threshold_manifest,
+    payload: &artifact,
+) -> Result<(), String> {
+    let disk = proof_input::read(path, disk_size as usize)
+        .map_err(|error| format!("read {}: {error}", path.display()))?;
+    let sector = (manifest_lba * sector_size) as usize;
+    if disk.len() != disk_size as usize
+        || disk[sector..sector + manifest_sector_size] != manifest.encode()
+    {
+        return Err("console disk size or Threshold manifest changed".into());
+    }
+    let offset = ((stage_2_lba + u64::from(manifest.stage_2.sector_count)) * sector_size) as usize;
+    let kernel = disk
+        .get(offset..offset + manifest.kernel.file_size as usize)
+        .ok_or("console kernel outside disk")?;
+    let symbols = listing(root, kernel_elf)?;
+    verify_linked(kernel, &symbols, payload)?;
+    let digest = program_manifest::hex(&anomalous_program_manifest::sha256(&disk));
+    println!("Console vessel disk verified: sha256={digest}");
+    Ok(())
+}
+
+fn verify_linked(kernel: &[u8], symbols: &str, payload: &artifact) -> Result<(), String> {
+    let offset = |name: &str| {
+        symbol_u64_from_listing(symbols, name)?
+            .checked_sub(u64::from(kernel_load_address))
+            .filter(|value| *value <= kernel.len() as u64)
+            .map(|value| value as usize)
+            .ok_or_else(|| format!("console symbol outside kernel: {name}"))
+    };
+    let rodata = offset("kernel_rodata_start")?..offset("kernel_rodata_end")?;
+    let bytes = |name: &str| {
+        let start = offset(&format!("x86_64_ny_vessel_{name}_start"))?;
+        let end = offset(&format!("x86_64_ny_vessel_{name}_end"))?;
+        if start < rodata.start || end > rodata.end || start >= end {
+            return Err(format!("invalid linked console {name} extent"));
+        }
+        Ok(&kernel[start..end])
+    };
+    let header: Vec<u8> = header_words(payload)
+        .into_iter()
+        .flat_map(u64::to_le_bytes)
+        .collect();
+    if bytes("header")? != header || bytes("payload")? != payload.image {
+        return Err("linked console vessel differs from the approved ELF".into());
+    }
+    Ok(())
+}
+
 fn inspect(bytes: &[u8], wrapper: PathBuf) -> Result<artifact, String> {
     // Bound both tables before allocating or reading names. Dimension links
     // through the vessel script with two LOADs and retains its static symbols.

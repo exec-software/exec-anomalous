@@ -33,6 +33,12 @@ entry and return sites. The digest identifies approved bytes. It conveys no
 authority and provides no assurance about who produced them. Review the
 compiler, runtime, source and build environment separately.
 
+Read the completed disk back before reporting success. Compare its Threshold
+manifest and the linked read-only header and payload at their symbol offsets
+against the in-memory build inputs. Publish the disk SHA-256 for Dimension
+to check against the private copy it boots. This also detects a stale disk
+or wrapper when several programs are built from the same checkout.
+
 The inspected continuation selects write or exit at each gate. The ordinary
 frame, trace, kind, operation, grant, copy and completion checks still apply.
 Reserve one of the 16 decision slots for exit. Emit committed bytes as hex

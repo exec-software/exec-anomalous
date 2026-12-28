@@ -504,12 +504,7 @@ fn image_bytes(root: &Path, elf: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes[start..end].to_vec())
 }
 
-fn write_wrapper(root: &Path, output: &Path, artifact: &artifact) -> Result<(), String> {
-    fs::write(output.join("vessel_rx.bin"), &artifact.image)
-        .map_err(|e| format!("write Ny vessel image: {e}"))?;
-    // An opaque carrier: the kernel link gains bytes and a few symbols, not a
-    // second loader. Nothing here is executed in kernel context.
-    //
+fn header_words(artifact: &artifact) -> [u64; header_bytes / 8] {
     // The header states the addresses the kernel cannot derive for itself. For
     // a fixture assembled into the kernel these come from linker symbols, but
     // a Ny vessel's code is produced by the toolchain, so the addresses the
@@ -517,7 +512,7 @@ fn write_wrapper(root: &Path, output: &Path, artifact: &artifact) -> Result<(), 
     // bytes. The kernel checks the magic and bounds every one of them.
     // The array's length is `header_bytes`, so the words written here and the
     // extent the kernel requires are one statement rather than two.
-    let words: [u64; header_bytes / 8] = [
+    [
         header_magic,
         artifact.image.len() as u64,
         artifact.entry,
@@ -532,7 +527,14 @@ fn write_wrapper(root: &Path, output: &Path, artifact: &artifact) -> Result<(), 
         artifact.declare_return,
         artifact.send_return,
         artifact.receive_return,
-    ];
+    ]
+}
+
+fn write_wrapper(root: &Path, output: &Path, artifact: &artifact) -> Result<(), String> {
+    fs::write(output.join("vessel_rx.bin"), &artifact.image)
+        .map_err(|e| format!("write Ny vessel image: {e}"))?;
+    // An opaque carrier: the kernel link gains bytes and a few symbols, not a
+    // second loader. Nothing here is executed in kernel context.
     let mut header = String::from(
         ".section .rodata.ny_vessel_header,\"a\",@progbits\n\
          .balign 16\n\
@@ -540,7 +542,7 @@ fn write_wrapper(root: &Path, output: &Path, artifact: &artifact) -> Result<(), 
          .global x86_64_ny_vessel_header_end\n\
          x86_64_ny_vessel_header_start:\n",
     );
-    for word in words {
+    for word in header_words(artifact) {
         header.push_str(&format!(".quad {word}\n"));
     }
     header.push_str("x86_64_ny_vessel_header_end:\n");

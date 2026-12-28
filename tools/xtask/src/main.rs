@@ -4652,6 +4652,12 @@ fn build_image_for_service(
         "anomalous.img"
     });
     assemble_raw_disk(&stage_1, &manifest_path, &stage_2, &kernel, &image)?;
+    if kernel_features == ny_vessel_artifact::console::features {
+        let payload = ny_vessel_payload
+            .as_ref()
+            .ok_or("missing console payload")?;
+        ny_vessel_artifact::console::verify_disk(&root, &kernel_elf, &image, &manifest, payload)?;
+    }
     Ok(built_image {
         path: image,
         manifest,

@@ -111,6 +111,41 @@ mod linked {
     }
 
     #[test]
+    fn disk_ranges_must_match_the_approved_header_and_payload() {
+        let directory = link("disk");
+        let bytes = fs::read(directory.0.join("vessel.elf")).unwrap();
+        let payload = inspect(&bytes, PathBuf::new()).unwrap();
+        let mut kernel = vec![0u8; 16];
+        kernel.extend(
+            header_words(&payload)
+                .into_iter()
+                .flat_map(u64::to_le_bytes),
+        );
+        let start = kernel.len();
+        kernel.extend_from_slice(&payload.image);
+        let base = kernel_load_address as usize;
+        let mut symbols = String::new();
+        for (name, position) in [
+            ("kernel_rodata_start", 16),
+            ("kernel_rodata_end", kernel.len()),
+            ("x86_64_ny_vessel_header_start", 16),
+            ("x86_64_ny_vessel_header_end", start),
+            ("x86_64_ny_vessel_payload_start", start),
+            ("x86_64_ny_vessel_payload_end", kernel.len()),
+        ] {
+            symbols.push_str(&format!("{name} R {:x}\n", base + position));
+        }
+        verify_linked(&kernel, &symbols, &payload).unwrap();
+        for index in [16, start - 1, start, kernel.len() - 1] {
+            kernel[index] ^= 1;
+            assert!(verify_linked(&kernel, &symbols, &payload).is_err());
+            kernel[index] ^= 1;
+        }
+        kernel.pop();
+        assert!(verify_linked(&kernel, &symbols, &payload).is_err());
+    }
+
+    #[test]
     fn rejects_foreign_loads_relocations_unresolved_imports_and_bad_cells() {
         let directory = link("layout");
         let bytes = fs::read(directory.0.join("vessel.elf")).unwrap();
