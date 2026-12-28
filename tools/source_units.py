@@ -25,7 +25,16 @@ VERSIONS = {"eidolon": "v1-rc.1", "oculus": "v1-rc.1"}
 # Driver and guest units the build may mount. They are independent Execute
 # Starter Kit projects, so they declare their own bare project names rather
 # than the anomalous-grimoire identity this repository gives its own units.
-GUEST_VERSIONS = {"vesper/radeon": "v1-rc.1", "vesper/edid": "v1-rc.1", "vessels/atoma": "v1-rc.1"}
+GUEST_VERSIONS = {
+    "vesper/radeon": "v1-rc.1",
+    "vesper/edid": "v1-rc.1",
+    "vessels/atoma": "v1-rc.1",
+    "vessels/cleanup": "v1-rc.1",
+}
+# Pinned dependencies that the image checkout leaves uninitialized, by the
+# decision in docs/source-units.md. They predate the Execute Starter Kit and
+# carry no Djinn manifest, and Archon work uses its own checkout instead.
+UNMOUNTED_UNITS = frozenset({"grimoire/effigy", "grimoire/matrix"})
 
 
 def mountable(name: str) -> bool:
@@ -75,7 +84,13 @@ def verify_checkout(root: Path, name: str) -> None:
     path = root / name
     if path.resolve() != path or not (path / ".git").exists() or (path / ".git").is_symlink():
         raise ValueError(f"missing {name} checkout. Run ./setup.sh --components")
-    if Path(git(path, "rev-parse", "--show-toplevel").decode().strip()) != path:
+    try:
+        toplevel = git(path, "rev-parse", "--show-toplevel").decode().strip()
+    except subprocess.CalledProcessError as error:
+        # A populated directory whose `.git` is not a real gitdir reaches here.
+        # Report it as the unusable checkout it is, not as a subprocess failure.
+        raise ValueError(f"missing {name} checkout. Run ./setup.sh --components") from error
+    if Path(toplevel) != path:
         raise ValueError(f"expected a separate checkout at {name}")
     if git(path, "rev-parse", "HEAD").decode().strip() != PINNED_GITLINKS[name]:
         raise ValueError(f"{name} is at a different revision. See docs/source-units.md")

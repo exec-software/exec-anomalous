@@ -73,7 +73,11 @@ def snapshot(root: Path, destination: Path) -> list[dict]:
                 raise ValueError(f"missing submodule directory: {name!r}")
             if any(source.iterdir()):
                 if not mountable(name):
-                    raise ValueError(f"expected an empty submodule directory: {name!r}")
+                    # A recursive clone populates these, so say what to do.
+                    raise ValueError(
+                        f"the image checkout leaves {name} uninitialized: run "
+                        f"git submodule deinit {name}. See docs/source-units.md"
+                    )
                 # The parent index covers only the commit. Scan the mounted
                 # source as well, rejecting local drift or nested submodules.
                 verify_checkout(root, name)
