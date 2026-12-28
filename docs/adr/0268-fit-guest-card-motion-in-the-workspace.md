@@ -1,4 +1,4 @@
-# ADR 0267 — Fit guest card motion in the workspace
+# ADR 0268 — Fit guest card motion in the workspace
 
 Accepted 2026-12-28 for the opt-in Uniscreen guest.
 

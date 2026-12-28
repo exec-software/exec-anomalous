@@ -360,7 +360,7 @@ the same instruments between arrangements. A reversal starts from their
 visible positions. Keep direct dragging and keyboard sizing immediate.
 A desk switch or an inlay ends the move. Turning off **Card motion** in
 Canvas or command search applies to both desks for the session. It leaves
-particle and drawer preferences alone. See [ADR 0267](../../docs/adr/0267-fit-guest-card-motion-in-the-workspace.md).
+particle and drawer preferences alone. See [ADR 0268](../../docs/adr/0268-fit-guest-card-motion-in-the-workspace.md).
 
 Particle motion defaults to paused. Expose the same toggle in Canvas,
 command search and keyboard settings. Both desks share the session

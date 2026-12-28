@@ -63,7 +63,7 @@ The Uniscreen image also needs `clang-18` on PATH. The build asks the
 pinned assembler to emit LLVM IR and uses the host compiler to optimize
 that IR for the workspace's 256 KiB executable allocation. Both objects
 must pass the same import check. Clang is separate from the verified NIL
-generation. See [ADR 0267](adr/0267-fit-guest-card-motion-in-the-workspace.md).
+generation. See [ADR 0268](adr/0268-fit-guest-card-motion-in-the-workspace.md).
 
 Check the installed generation and build the guest from the Anomalous root.
 
