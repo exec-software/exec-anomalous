@@ -759,7 +759,13 @@ mod tests {
             (source_zero_smoke::feature, source_zero_smoke::selected),
         ] {
             assert!(choose(&[other]), "{other}");
-            for mixed in [[feature, other], [other, feature]] {
+            // Standalone selectors can run before Cargo expands dependencies.
+            for mixed in [
+                [feature, other],
+                [other, feature],
+                [runtime_feature, other],
+                [other, runtime_feature],
+            ] {
                 assert!(selected(&mixed).is_none() && !choose(&mixed), "{mixed:?}");
             }
             for mixed in [
