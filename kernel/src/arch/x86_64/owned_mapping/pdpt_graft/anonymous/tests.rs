@@ -850,3 +850,158 @@ fn latest_graft_retains_thread_pages_until_the_heap_is_withdrawn() {
         assert_eq!(allocator.accounting(), initial);
     }
 }
+
+#[test]
+fn android_second_mapping_keeps_three_thread_pages_until_reverse_withdrawal() {
+    let mut ledger = vec![0; frames];
+    let mut allocator = allocator(&mut ledger);
+    let initial = allocator.accounting();
+    let mut memory = model_memory::new();
+    let mut caller = owner(original_base, 1, read_only, 0);
+    let rw = page_permissions {
+        writable: true,
+        ..read_only
+    };
+    let mut thread = owner(window_base, 3, rw, 0);
+    // SAFETY: Private model RAM and all owners stay live under exclusive
+    // control. Only the caller root is selected, then fenced before detach.
+    unsafe {
+        build_pair(&mut caller, &mut thread, &mut allocator, &mut memory);
+        let original = caller
+            .verified_inactive_fingerprint(&allocator, &mut memory)
+            .unwrap();
+        let root = caller.root_address().unwrap();
+        let mut first =
+            pdpt_graft::prepare_anonymous(&caller, &thread, &allocator, &mut memory).unwrap();
+        first
+            .publish(&caller, &thread, &allocator, &mut memory)
+            .unwrap();
+        first
+            .admit_hardware_use(&caller, &thread, &allocator, &mut memory)
+            .unwrap();
+        let checkpoint = allocator.accounting();
+        let tls = thread.data_range(0).unwrap();
+        memory.set(tls.base, 0, 0x1234);
+
+        // The planner must preserve the raw request while backing the entire page.
+        let plan = runtime_plan::place_anonymous(
+            caller.plan(),
+            &[],
+            anonymous_base..anonymous_base + (1 << 30),
+            1104,
+            runtime_budget {
+                virtual_pages: 1,
+                data_pages: 1,
+                table_frames: 4,
+            },
+        )
+        .unwrap();
+        let geometry = plan.geometry();
+        assert_eq!(geometry.start(), anonymous_base);
+        assert_eq!(geometry.byte_length(), 1104);
+        assert_eq!(geometry.populated_byte_length(), page_size);
+        assert_eq!(geometry.permissions(), rw);
+        let mut sibling = runtime_mapping::new(plan, ());
+        sibling
+            .prepare(&mut allocator, &mut memory, |mapping, _, memory| {
+                let data = mapping.data_range(0).unwrap();
+                data.length == page_size
+                    && (0..entries_per_table).all(|i| memory.get(data.base, i) == 0)
+            })
+            .unwrap();
+        let live = allocator.accounting();
+        assert_eq!(live.data_owned, checkpoint.data_owned + 1);
+        assert_eq!(live.table_owned, checkpoint.table_owned + 4);
+        assert_eq!(live.active_leases, checkpoint.active_leases + 2);
+        assert_eq!(live.bound_leases, checkpoint.bound_leases + 2);
+        let mut second = anonymous_graft::prepare(
+            composed(&caller, &first, &thread, sibling.mapping()),
+            &allocator,
+            &mut memory,
+        )
+        .unwrap();
+        sibling
+            .publish(|mapping, _, _| {
+                second
+                    .publish(
+                        composed(&caller, &first, &thread, mapping),
+                        &allocator,
+                        &mut memory,
+                    )
+                    .unwrap();
+                publication_result::published
+            })
+            .unwrap();
+        let view = composed(&caller, &first, &thread, sibling.mapping());
+        second
+            .admit_hardware_use(view, &allocator, &mut memory)
+            .unwrap();
+        assert_eq!(second.verify_selection(view, &mut memory), Ok(root));
+        assert_eq!(
+            first.verify_selection(&caller, &thread, &mut memory),
+            Err(graft_error::mapping(mapping_error::entry_mismatch))
+        );
+
+        let data = sibling.mapping().data_range(0).unwrap();
+        for (direction, active) in [
+            (copy_direction::to_user, root),
+            (copy_direction::from_user, other_root),
+        ] {
+            memory.active = active;
+            let mut copy = |address, length| {
+                let origin = if active == root {
+                    copy_origin::current_caller
+                } else {
+                    copy_origin::suspended_under(other_root)
+                };
+                second.preflight_user_copy(view, &mut memory, origin, direction, address, length)
+            };
+            for (base, physical, length) in [
+                (window_base, tls.base, page_size),
+                (window_base + page_size, tls.base + page_size, page_size),
+                (
+                    window_base + 2 * page_size,
+                    tls.base + 2 * page_size,
+                    page_size,
+                ),
+                (anonymous_base, data.base, 1104),
+                (anonymous_base + 1104, data.base + 1104, page_size - 1104),
+            ] {
+                let spans = copy(base, length as usize).unwrap();
+                assert_eq!(spans.ranges(), &[physical_range::new(physical, length)]);
+            }
+            for boundary in [
+                window_base,
+                anonymous_end,
+                anonymous_base,
+                anonymous_base + page_size,
+            ] {
+                assert_eq!(copy(boundary - 1, 2).err(), Some(user_copy_error::unmapped));
+            }
+        }
+
+        memory.active = other_root;
+        memory.set(data.base, 0, 0x5678);
+        second.detach(view, &mut memory).unwrap();
+        second.confirm_invalidation(view, &mut memory).unwrap();
+        sibling.confirm_withdrawal().unwrap();
+        sibling.cleanup(&mut allocator, &mut memory).unwrap();
+        assert_eq!(allocator.accounting(), checkpoint);
+        assert_eq!(memory.get(data.base, 0), 0);
+        assert_eq!(memory.get(tls.base, 0), 0x1234);
+        assert_eq!(
+            first.verify_selection(&caller, &thread, &mut memory),
+            Ok(root)
+        );
+        first.detach(&caller, &thread, &mut memory).unwrap();
+        first
+            .confirm_invalidation(&caller, &thread, &mut memory)
+            .unwrap();
+        assert_eq!(
+            caller.verified_inactive_fingerprint(&allocator, &mut memory),
+            Ok(original)
+        );
+        release_pair(&mut caller, &mut thread, &mut allocator, &mut memory);
+        assert_eq!(allocator.accounting(), initial);
+    }
+}

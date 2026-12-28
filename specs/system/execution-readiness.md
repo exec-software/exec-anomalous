@@ -1,8 +1,8 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker entropy delivery (2026-12-27)
+## Android 16 linker scheduling policy (2026-12-27)
 
-The pinned x86-64 `linker64` runs eight times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs eleven times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -26,7 +26,30 @@ The next request, a private anonymous read/write `mmap` for 1,104 bytes,
 stays pending. See [ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md)
 for the source's trust limits.
 
-In the last four launches the caller retains its thread pointer and
+The ninth launch returns `0x140000000` from that mapping request.
+The new page is writable, non-executable and zeroed across all
+4,096 bytes. The 12 KiB thread allocation remains at `0x100000000`.
+Bionic next calls `prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, ...)` with
+the new address, length 1,104 and the name `arc4random data`. The
+observer holds this call. The supervisor withdraws the new page before
+releasing the thread allocation.
+
+The tenth launch names the second allocation and returns zero after
+rejecting a nonzero completion. Bionic initializes its stack guard.
+The supervisor verifies that word against the original writable image
+and checks all remaining TCB bytes. The next request is
+`sched_getscheduler(0)`. The caller remains suspended until retirement.
+Only the first argument is exposed. The complete private frame is
+checked before the transcript omits unrelated registers.
+
+The eleventh launch first refuses a result of 1, then returns
+`SCHED_OTHER` (0) for the same request. This is a fixed policy for the
+test thread. The live name follows the next call ticket and the
+supervisor checks the stack guard again. Bionic requests a private
+anonymous read/write mapping for 49,152 bytes. The observer holds this
+third `mmap` with all six arguments visible. No stack pages are added.
+
+From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
 guest restores the original page tree and allocator counts. Shared
@@ -45,8 +68,11 @@ loading, APKs and framework services remain open.
 [ADR 0234](../../docs/adr/0234-register-the-android-linker-exit-word.md) ·
 [ADR 0236](../../docs/adr/0236-check-the-android-linker-device-path.md) ·
 [ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
+[ADR 0238](../../docs/adr/0238-map-the-android-linker-random-state.md) ·
+[ADR 0260](../../docs/adr/0260-name-the-android-linker-random-state.md) ·
+[ADR 0261](../../docs/adr/0261-return-the-android-linker-scheduling-policy.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Entropy.md)
+[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Scheduler.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

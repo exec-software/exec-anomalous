@@ -6,7 +6,7 @@ mod android;
 mod file_reply;
 
 pub(super) const android_feature: &str = "android_linker_test";
-pub(super) const android_transcript_limit: usize = 96 * 1024;
+pub(super) const android_transcript_limit: usize = 160 * 1024;
 
 pub(super) const feature: &str = "linux_loader_entry_test";
 pub(super) const echo_feature: &str = "linux_loader_echo_test";
@@ -165,7 +165,7 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
         println!("{} QEMU RAM: {memory}", profile.directory());
         let mut observed = None;
         let budget = if profile == program_profile::android {
-            // Eight launches each load the pinned image through fw_cfg.
+            // Each Android launch loads the pinned image through fw_cfg.
             // Leave headroom for TCG on a busy build host.
             Duration::from_secs(600)
         } else {
@@ -196,7 +196,7 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
     }
     match profile {
         program_profile::android => println!(
-            "Verified Android 16 linker64 at 96/320 MiB. Bionic received a 40-byte getrandom reply and stopped at its second mmap request."
+            "Verified Android 16 linker64 at 96/320 MiB. Bionic received SCHED_OTHER and stopped at the 48 KiB mmap request."
         ),
         program_profile::true_program => println!(
             "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
@@ -794,23 +794,33 @@ fn verify_copy(
     require_string(record, event, "copy_hex", &hex)
 }
 
-// Derive each static pathname independently of the read journal. Both
-// profiles require the full name and NUL in one initialized R/NX span.
 fn retained_path_hex(
     plan: &[u64; plan_word_count],
     source: &[u8],
     address: u64,
     expected: &[u8],
 ) -> Result<String, String> {
+    verify_retained_name(plan, source, address, expected)?;
+    Ok(expected.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+// A static pathname or mapping label must fit in one initialized R/NX
+// span, including the NUL, independently of any guest read journal.
+fn verify_retained_name(
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    address: u64,
+    expected: &[u8],
+) -> Result<(), String> {
     let end = address
         .checked_add(expected.len() as u64)
-        .ok_or("copied pathname guest extent overflow")?;
+        .ok_or("retained name guest extent overflow")?;
     let mut covering_region = None;
     for region in plan[16..43].chunks_exact(3) {
         let region_end = region[1]
             .checked_mul(4096)
             .and_then(|bytes| region[0].checked_add(bytes))
-            .ok_or("copied pathname mapping extent overflow")?;
+            .ok_or("retained name mapping extent overflow")?;
         if region[1] != 0
             && address < region_end
             && region[0] < end
@@ -819,42 +829,40 @@ fn retained_path_hex(
                 || end > region_end
                 || covering_region.replace(region).is_some())
         {
-            return Err(
-                "copied pathname lacks one complete read-only non-executable mapping".into(),
-            );
+            return Err("retained name lacks one complete read-only non-executable mapping".into());
         }
     }
     if covering_region.is_none() {
-        return Err("copied pathname is outside retained mappings".into());
+        return Err("retained name is outside retained mappings".into());
     }
     let mut covering_span = None;
     for span in plan[43..70].chunks_exact(3) {
         let span_end = span[0]
             .checked_add(span[2])
-            .ok_or("copied pathname initialized extent overflow")?;
+            .ok_or("retained name initialized extent overflow")?;
         if span[2] != 0
             && address < span_end
             && span[0] < end
             && (span[0] > address || end > span_end || covering_span.replace(span).is_some())
         {
-            return Err("copied pathname lacks one complete initialized source span".into());
+            return Err("retained name lacks one complete initialized source span".into());
         }
     }
-    let span = covering_span.ok_or("copied pathname is outside retained initialized source")?;
+    let span = covering_span.ok_or("retained name is outside retained initialized source")?;
     let offset = span[1]
         .checked_add(address - span[0])
-        .ok_or("copied pathname source offset overflow")?;
-    let offset = usize::try_from(offset).map_err(|_| "copied pathname offset does not fit host")?;
+        .ok_or("retained name source offset overflow")?;
+    let offset = usize::try_from(offset).map_err(|_| "retained name offset does not fit host")?;
     let source_end = offset
         .checked_add(expected.len())
-        .ok_or("copied pathname source extent overflow")?;
+        .ok_or("retained name source extent overflow")?;
     let bytes = source
         .get(offset..source_end)
-        .ok_or("copied pathname source extent escaped held bytes")?;
+        .ok_or("retained name source extent escaped held bytes")?;
     if bytes != expected {
-        return Err("copied pathname differs from the exact pinned name".into());
+        return Err("retained name differs from the exact pinned name".into());
     }
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(())
 }
 
 #[cfg(test)]

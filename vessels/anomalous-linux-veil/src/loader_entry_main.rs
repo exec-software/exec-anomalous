@@ -423,6 +423,7 @@ fn consume_file_source(sequence: u64) {
     check_source_canaries(0);
 }
 
+// Keep Android assertions on one panic path so the observer fits one RX page.
 // All staged Android replies, including negative probes, check the complete
 // native receipt. Keep one copy of the gate and comparison for each profile.
 #[cfg(android_observer)]
@@ -505,7 +506,7 @@ fn android_thread_pointer(first: invocation, scenario: u64) -> invocation {
     if scenario >= 2 {
         android_identity(second, acknowledged, token, scenario)
     } else {
-        assert_eq!((second.sequence(), second.number()), (2, 39)); // getpid
+        assert!(second.sequence() == 2 && second.number() == 39); // getpid
         second
     }
 }
@@ -542,15 +543,19 @@ fn android_identity(
     }
 }
 
+// Both placements reject a changed length, a duplicate stage and a
+// completion naming the wrong base. Share the full exchange in one RX page.
 #[cfg(android_observer)]
-fn android_mapping(
+#[inline(never)]
+fn android_publish_mapping(
     intent: anomalous_veil_protocol::loader_anonymous_policy::anonymous_mapping_intent,
-    tid: u64,
-    scenario: u64,
-) -> invocation {
-    use anomalous_veil_protocol::{
-        anonymous_mapping::{anonymous_mapping_call, anonymous_mapping_operation},
-        source_mapping::page_size,
+    wrong_length: u64,
+    expected_base: u64,
+    rounded_length: u64,
+    wrong_base: u64,
+) -> (u64, u64) {
+    use anomalous_veil_protocol::anonymous_mapping::{
+        anonymous_mapping_call, anonymous_mapping_operation,
     };
 
     let sequence = intent.sequence();
@@ -563,13 +568,32 @@ fn android_mapping(
             bytes,
         )
     };
-    // The Linux two-page length must not reserve this Bionic request.
-    stage(2 * page_size, native_status::invalid, 0, 0);
+    stage(wrong_length, native_status::invalid, 0, 0);
     let length = intent.byte_length();
-    let base = stage(length, native_status::ok, 0x1_0000_0000, length);
+    let base = stage(length, native_status::ok, expected_base, rounded_length);
     stage(length, native_status::invalid, 0, 0);
-    android_complete(sequence, base + page_size, sequence, native_status::invalid);
+    android_complete(sequence, wrong_base, sequence, native_status::invalid);
     let receipt = android_complete(sequence, base, sequence, native_status::ok);
+    (base, receipt)
+}
+
+#[cfg(android_observer)]
+fn android_mapping(
+    intent: anomalous_veil_protocol::loader_anonymous_policy::anonymous_mapping_intent,
+    tid: u64,
+    scenario: u64,
+) -> invocation {
+    use anomalous_veil_protocol::source_mapping::page_size;
+
+    // The Linux two-page length must not reserve this Bionic request.
+    const thread_base: u64 = 0x1_0000_0000;
+    let (base, receipt) = android_publish_mapping(
+        intent,
+        2 * page_size,
+        thread_base,
+        intent.byte_length(),
+        thread_base + page_size,
+    );
 
     let registration = request();
     let address =
@@ -630,7 +654,7 @@ fn android_register(
     let acknowledged = android_complete(gettid.sequence(), same_tid, 0, native_status::ok);
     let access = request();
     if scenario == 5 {
-        assert_eq!(access.sequence(), 7);
+        assert!(access.sequence() == 7);
         return access;
     }
     android_access(access, acknowledged, mapping_base, token, scenario)
@@ -667,7 +691,7 @@ fn android_access(
             for byte in &bytes {
                 // SAFETY: This task retains the initialized destination
                 // across both calls. Observe each byte after each refusal.
-                assert_eq!(unsafe { ptr::read_volatile(byte) }, 0xa5);
+                assert!(unsafe { ptr::read_volatile(byte) } == 0xa5);
             }
         }
         read(sequence, address, native_status::ok, length);
@@ -678,10 +702,10 @@ fn android_access(
     let receipt = android_complete(sequence, result, 0, native_status::ok);
     let next = request();
     if scenario == 6 {
-        assert_eq!(next.sequence(), 8);
+        assert!(next.sequence() == 8);
         return next;
     }
-    android_entropy(next, receipt, mapping_base)
+    android_entropy(next, receipt, mapping_base, scenario)
 }
 
 #[cfg(android_observer)]
@@ -706,7 +730,12 @@ fn android_entropy_stage(sequence: u64, address: u64, status: native_status) -> 
 }
 
 #[cfg(android_observer)]
-fn android_entropy(getrandom: invocation, acknowledged: u64, mapping_base: u64) -> invocation {
+fn android_entropy(
+    getrandom: invocation,
+    acknowledged: u64,
+    mapping_base: u64,
+    scenario: u64,
+) -> invocation {
     use anomalous_veil_protocol::{
         entropy_stage::entropy_bytes, loader_getrandom_policy::android_getrandom,
     };
@@ -727,7 +756,7 @@ fn android_entropy(getrandom: invocation, acknowledged: u64, mapping_base: u64) 
     );
     android_complete(sequence, entropy_bytes - 1, token, native_status::invalid);
     // This delayed receipt must also acknowledge the full copied length.
-    android_checked_call(
+    let receipt = android_checked_call(
         complete_operation,
         [
             sequence,
@@ -742,25 +771,93 @@ fn android_entropy(getrandom: invocation, acknowledged: u64, mapping_base: u64) 
         entropy_bytes,
     );
     let next = request();
-    assert_eq!(next.sequence(), 9);
+    if scenario == 7 {
+        assert!(next.sequence() == 9);
+        return next;
+    }
+    android_second_mapping(next, receipt, mapping_base, scenario)
+}
+
+#[cfg(android_observer)]
+fn android_second_mapping(
+    mapping: invocation,
+    acknowledged: u64,
+    first_base: u64,
+    scenario: u64,
+) -> invocation {
+    use anomalous_veil_protocol::{loader_anonymous_policy, source_mapping::page_size};
+
+    let intent = loader_anonymous_policy::android_second_mapping(mapping, acknowledged).unwrap();
+    // A page-sized request and the still-live TLS base both describe
+    // different placements. Neither can complete this allocation.
+    let (base, receipt) =
+        android_publish_mapping(intent, page_size, 0x1_4000_0000, page_size, first_base);
+    let name = request();
+    assert!(name.sequence() == 10 && name.number() == 157); // prctl
+    if scenario == 8 {
+        return name;
+    }
+    android_name_mapping(name, receipt, base, intent.byte_length(), scenario)
+}
+
+// PR_SET_VMA, PR_SET_VMA_ANON_NAME. Bionic passes the same address and
+// byte count as the second allocation. The supervisor reads the live label.
+#[cfg(android_observer)]
+fn android_name_mapping(
+    name: invocation,
+    receipt: u64,
+    base: u64,
+    bytes: u64,
+    scenario: u64,
+) -> invocation {
+    assert!(receipt == 9);
+    assert!(matches!(
+        name.arguments(),
+        [0x5356_4d41, 0, address, length, 0x6000_1789, 0]
+            if address == base && length == bytes
+    ));
+    let next = android_zero_reply(name.sequence());
+    // Only the pid is an input to sched_getscheduler. The supervisor
+    // withholds unrelated registers after random-state initialization.
+    assert!(next.sequence() == 11 && next.number() == 145 && next.arguments()[0] == 0);
+    if scenario == 9 {
+        return next;
+    }
+    // The fixture has one ordinary thread. Return SCHED_OTHER (0) without
+    // querying or changing the host scheduler.
+    let allocation = android_zero_reply(next.sequence());
+    assert!(allocation.number() == 9 && allocation.arguments()[1] == 0xc000); // mmap
+    allocation
+}
+
+// Naming and the scheduling query both reject result 1 first. The
+// successful zero reply must acknowledge the pending sequence, and the
+// next request must immediately follow that acknowledgement.
+#[cfg(android_observer)]
+#[inline(never)]
+fn android_zero_reply(sequence: u64) -> invocation {
+    android_complete(sequence, 1, 0, native_status::invalid);
+    let receipt = android_complete(sequence, 0, 0, native_status::ok);
+    let next = request();
+    assert!(next.sequence() == receipt + 1);
     next
 }
 
 #[cfg(android_observer)]
 #[unsafe(no_mangle)]
 extern "C" fn anomalous_linux_veil_run(role: u64, scenario: u64) -> ! {
-    assert!(matches!(role, 1 | 2) && scenario <= 7);
+    assert!(matches!(role, 1 | 2) && scenario <= 10);
     // SAFETY: The initialized canary follows the inert 128-byte prefix.
-    assert_eq!(
-        unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) },
-        0x454c_465f_4441_5441
+    assert!(
+        unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) }
+            == 0x454c_465f_4441_5441
     );
     if role == 1 {
         call(5, [0; 6]);
         panic!("native peer exit returned");
     }
     let first = request();
-    assert_eq!((first.sequence(), first.number()), (1, 158));
+    assert!(first.sequence() == 1 && first.number() == 158);
     assert!(matches!(
         first.arguments(),
         [0x1002, 0x7fff_0000_fe28, 0, 0, 0, 0]

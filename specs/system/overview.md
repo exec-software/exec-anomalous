@@ -543,6 +543,19 @@ returns success for this fixed access check and holds the first
 uses guest RDRAND to supply 40 bytes at the prepared reply and holds the
 second `mmap`. The observer receives only a receipt. No device opens.
 The provider is confined to the x86-64 Android linker test.
+The [ninth launch](../../docs/adr/0238-map-the-android-linker-random-state.md)
+adds a separate zeroed page while retaining the thread allocation.
+Bionic requests the name `arc4random data` for the 1,104-byte extent.
+The observer holds that `prctl` without applying a name.
+The [tenth launch](../../docs/adr/0260-name-the-android-linker-random-state.md)
+binds the name to the second allocation and returns zero. Bionic sets its
+stack guard and requests the current scheduling policy. The test holds
+this request and omits unused registers from its published evidence.
+The [eleventh launch](../../docs/adr/0261-return-the-android-linker-scheduling-policy.md)
+returns `SCHED_OTHER` to the initial thread. The named allocation and
+the stack guard survive the reply. The observer holds Bionic's request
+for a third allocation of 48 KiB for additional stacks.
+
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
 runtime behavior and display protocols need separate tests for each platform.

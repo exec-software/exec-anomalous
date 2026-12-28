@@ -68,6 +68,23 @@ pub fn android_thread_storage(
     )
 }
 
+/// After getrandom, Bionic requests 1,104 bytes. Keep the unrounded
+/// length in the proposal even though the native receipt covers one page.
+pub fn android_second_mapping(
+    request: invocation,
+    acknowledged_sequence: u64,
+) -> Option<anonymous_mapping_intent> {
+    let [0, length @ 1104, 3, 0x22, 0xffff_ffff, 0] = request.arguments() else {
+        return None;
+    };
+    (acknowledged_sequence == 8 && request.sequence() == 9 && request.number() == 9).then_some(
+        anonymous_mapping_intent {
+            sequence: request.sequence(),
+            byte_length: length,
+        },
+    )
+}
+
 /// After the refused brk growth, libc requests one MiB of private RW data.
 /// Propose the pinned address only for the observed fallback. The kernel
 /// must commit its zero-filled, non-executable backing before resumption.
@@ -124,6 +141,48 @@ mod tests {
                 changed[index] ^= 1 << bit;
                 let query = invocation::new(4, 9, changed).unwrap();
                 assert_eq!(android_thread_storage(query, 3), None);
+            }
+        }
+    }
+
+    #[test]
+    fn android_second_mapping_requires_getrandom_and_preserves_the_requested_length() {
+        let args = [0, 1104, 3, 0x22, 0xffff_ffff, 0];
+        let request = invocation::new(9, 9, args).unwrap();
+        let intent = android_second_mapping(request, 8).unwrap();
+        assert_eq!(intent.sequence(), 9);
+        assert_eq!(intent.byte_length(), 1104);
+        assert_eq!(
+            intent.permissions(),
+            anonymous_mapping_permissions::user_read_write_no_execute
+        );
+        assert_eq!(android_thread_storage(request, 3), None);
+        for (sequence, number, ack) in [
+            (4, 9, 3),
+            (8, 9, 8),
+            (10, 9, 8),
+            (9 | (1 << 32), 9, 8),
+            (9, 318, 8),
+            (9, 9 | (1 << 32), 8),
+            (9, 9, 7),
+            (9, 9, 9),
+            (9, 9, 8 | (1 << 32)),
+        ] {
+            let changed = invocation::new(sequence, number, args).unwrap();
+            assert_eq!(android_second_mapping(changed, ack), None);
+        }
+        for length in [0, 1103, 1105, 4096, 12_288] {
+            let mut changed = args;
+            changed[1] = length;
+            let query = invocation::new(9, 9, changed).unwrap();
+            assert_eq!(android_second_mapping(query, 8), None);
+        }
+        for index in 0..args.len() {
+            for bit in 0..64 {
+                let mut changed = args;
+                changed[index] ^= 1 << bit;
+                let query = invocation::new(9, 9, changed).unwrap();
+                assert_eq!(android_second_mapping(query, 8), None);
             }
         }
     }

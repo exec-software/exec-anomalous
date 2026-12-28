@@ -10,7 +10,7 @@ const width: usize = 13;
 
 #[derive(Default)]
 pub(super) struct event {
-    window: Option<android_read_window>,
+    pub(super) window: Option<android_read_window>,
     destination: Option<u64>,
     attempts: u64,
     refusals: u64,

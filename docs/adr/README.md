@@ -243,6 +243,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0235 — Version Oculus and Eidolon independently](0235-version-oculus-and-eidolon.md) — Proposed separate releases at the existing component paths.
 - [0236 — Check the Android linker's device path](0236-check-the-android-linker-device-path.md) — Read the complete device name from the suspended caller and hold the first nonblocking entropy request.
 - [0237 — Supply the Android linker's entropy request](0237-supply-the-android-linker-entropy-request.md) — Deliver 40 bytes to the suspended stack and hold the second mapping request.
+- [0238 — Map the Android linker's random state](0238-map-the-android-linker-random-state.md) — Preserve the thread allocation, publish a separate page for 1,104 requested bytes and hold the mapping name request.
 - [0239 — Track object liveness for Storage Cleanup](0239-track-object-liveness-for-cleanup.md) — Accepted bounded kernel pins, exact reservations and opt-in hosted cleanup.
 - [0240 — Implement restricted foreign ABIs ourselves](0240-implement-restricted-foreign-abis-ourselves.md) — Accepted standing rule that closed or non-redistributable foreign components are reimplemented, with pinned vendor binaries used only as measurement oracles.
 - [0241 — Admit a bounded thin Mach-O subset](0241-admit-a-bounded-thin-mach-o-subset.md) — Proposed inert host adapter for one thin x86-64 image, separating reservation from zero fill and recording the Darwin carry-flag return contract.
@@ -264,6 +265,8 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0257 — Deliver a Windows image after boot](0257-deliver-a-windows-image-after-boot.md) — Accepted a separate GetKey file over COM1 with a bounded transfer and a guest identity check.
 - [0258 — Exercise Windows x64 console imports](0258-exercise-windows-x64-console-imports.md) — Accepted a two-import, user-mode console experiment with a Wine reference and two memory sizes.
 - [0259 — Run Darwin as a sibling personality](0259-run-darwin-as-a-sibling-personality.md) — Proposed feature-exclusive Darwin personality beside the Linux one, sharing the personality-neutral SYSCALL entry and owner model while splitting the decode, so the Linux proofs need no widening.
+- [0260 — Name the Android linker's random state](0260-name-the-android-linker-random-state.md) — Bind the complete label to the live allocation, verify the new stack guard and hold the scheduler query.
+- [0261 — Return the Android linker's scheduling policy](0261-return-the-android-linker-scheduling-policy.md) — Return the ordinary policy for the pinned thread, recheck its named allocation and hold the 48 KiB stack request.
 
 
 ### Decision numbers in earlier branches
@@ -283,3 +286,7 @@ record is now 0258 and the Darwin sibling-personality record is now 0259.
 The Darwin branch's 0240 through 0242 keep their numbers: the Uniscreen
 renumbering vacated them before those records were written, and no
 accepted decision has ever carried them.
+
+The Android mapping name and scheduler records were 0255 and 0256
+on their original review branches. They are now 0260 and 0261. The
+Windows utility and image planner keep 0255 and 0256.

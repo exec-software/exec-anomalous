@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-12-27
+date: 2026-12-28
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -21,25 +21,27 @@ The host sends it after boot, and the guest checks its digest before
 accepting a key. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
 still check the console call and refusal paths.
 
-## Current Android checkpoint — Bionic receives 40 bytes
+## Current Android checkpoint — Bionic requests its additional stacks
 
-`./djinn run -- android-linker-smoke` runs eight launches. The seventh
-holds `getrandom(0x7fff0000e8c0, 40, GRND_NONBLOCK)` after the
-`/dev/urandom` access check. In the eighth, the supervisor fills that
-stack buffer from guest RDRAND and Bionic receives 40. The transcript
-contains no output bytes. The guest stops at
-`mmap(NULL, 1104, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)`.
+`./djinn run -- android-linker-smoke` runs eleven launches. The tenth
+stops at `sched_getscheduler(0)`. In the eleventh, the observer returns
+`SCHED_OTHER` (0) for the initial thread. The guest checks both live
+mappings, the name `arc4random data`, the registered thread ID and
+the stack guard. Bionic asks for a private, writable 48 KiB mapping.
+The guest holds that request and releases the two earlier allocations.
 
-Next, support a second anonymous extent while the first 12 KiB mapping
-and the thread registration remain live. Keep the requested length
-distinct from the page-rounded allocation. Check both mappings through
-retirement and observe Bionic's next request.
-Only the stock emulator has printed the dynamic program's 21 bytes and
-exited successfully.
+Next, supply that third mapping while keeping the thread and random
+state intact. Check how Bionic divides the allocation before granting
+any protection changes. Only the stock emulator has printed the dynamic
+program's 21 bytes and exited successfully.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
+
+[ADR 0261](../../docs/adr/0261-return-the-android-linker-scheduling-policy.md) ·
+[Run the checks](../../tools/android-ndk/README.md) ·
+[Linker measurements](../Development/2026-12-27%20Android%20Linker%20Scheduler.md)
 
 Keep Linux as a regression while Android work continues. The Windows
 console experiment runs independently of Android and the Apple work.
@@ -72,10 +74,6 @@ program that cannot be told its call failed cannot get far.
 [ADR 0241](../../docs/adr/0241-admit-a-bounded-thin-mach-o-subset.md) ·
 [Run the checks](../../tools/darwin/README.md) ·
 [Adapter log](../Development/2026-12-27%20Darwin%20Mach-O%20Adapter%20Log.md)
-
-[ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
-[Run the checks](../../tools/android-ndk/README.md) ·
-[Linker measurements](../Development/2026-12-27%20Android%20Linker%20Entropy.md)
 
 ## Current Linux ELF checkpoint — cat copies standard input and exits
 
