@@ -78,9 +78,9 @@ jobs:
           python3 - <<'PY'
           import ast, pathlib, re
           root = pathlib.Path.cwd()
-          source = (root / 'crates/anomalous-desktop-theme/examples/export_assets.rs').read_text()
+          source = (root / 'crates/desktop-theme/examples/export_assets.rs').read_text()
           match = re.search(r'fn readme\(\) -> &\x27static str \{\s*("(?:[^"\\]|\\.)*")\s*\}', source, re.S)
           assert match, 'Missing static README generator'
-          assert ast.literal_eval(match[1]) == (root / 'assets/desktop/frames/README.md').read_text()
+          assert ast.literal_eval(match[1]) == (root / 'assets/frames/README.md').read_text()
           PY
       # Rustfmt uses the pinned toolchain. No guest or host fixture is needed.

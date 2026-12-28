@@ -23,7 +23,7 @@ import program_hygienic_locals_reference as adapter
 require, digest, write_json = base.require, base.digest, base.write_json
 parse_probe = typed.parse_probe
 pins = dict(nested.source_pins, **{
-    'program_nested_records_proof.py': '3f0c19c623f3745349aeb306d0d199907abd4429851ec271796f379101040a3c',
+    'program_nested_records_proof.py': '95138cc9bd2eb81f751f0355f4f202889d566215545dff83c1b3d2b8d0116c02',
     'program_nested_records_reference.cpp': '59a1bf0b4272a65bca19cfef4be5074810bfbea785b3e723bd3a874b6142ebbc',
 })
 capture_pins = {

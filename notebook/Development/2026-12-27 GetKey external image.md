@@ -7,7 +7,7 @@ status: measured
 
 # GetKey x64 delivered after boot
 
-Built the [loader](../../tools/windows-x64/README.md#build-once-and-launch-a-separate-file)
+Built the [loader](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#build-once-and-launch-a-separate-file)
 with `NY_RUNTIME_DIR` unset and `ANOMALOUS_GETKEY_EXE` pointing to a
 missing file. The build used the pinned freestanding SDK. Supplied
 [LTR Data's 2016 executable](2026-12-27%20GetKey%20x64.md) separately

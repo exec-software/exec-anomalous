@@ -267,7 +267,7 @@ fn envelope(edition: &[u8], spec: &edition_spec) -> Vec<u8> {
 }
 
 pub(super) fn fixture_images(root: &Path) -> Result<Vec<Vec<u8>>, String> {
-    let directory = root.join("crates/anomalous-program-manifest/fixtures");
+    let directory = root.join("crates/program-manifest/fixtures");
     let mut sources = Vec::new();
     for spec in &editions {
         let bytes = read_bounded(&directory.join(spec.path), 65536)?;

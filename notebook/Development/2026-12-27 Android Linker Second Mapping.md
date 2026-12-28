@@ -12,7 +12,7 @@ thread allocation remained at `0x100000000`. Bionic then asked to name
 the new region `arc4random data`. That call stayed pending. The API 35
 program remained mapped without entering its own code.
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Decision](../../docs/adr/0238-map-the-android-linker-random-state.md) ·
 [Previous entropy measurement](2026-12-27%20Android%20Linker%20Entropy.md)
 

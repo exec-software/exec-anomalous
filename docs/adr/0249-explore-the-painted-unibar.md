@@ -14,7 +14,7 @@ a stationary canvas where the presenter normally blocks on input.
 
 Register each enabled control once during paint. Use its rectangle for
 pointer hits and pass its identity and bounds to the [Ny tooltip
-controller](../../oculus/src/oculus/guest/tooltip.ny). Retain the focused
+controller](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/src/oculus/guest/tooltip.ny). Retain the focused
 control, its neighbours and the two ends for wraparound. Clear focus when
 the control disappears. This takes constant space and follows the actual
 desk even when its tools change.

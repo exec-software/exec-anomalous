@@ -63,7 +63,7 @@ leaves room for line endings and boot metadata. The record limit remains
 ## Verification
 
 Run `./djinn run -- android-linker-smoke` with the
-[pinned inputs](../../tools/android-ndk/README.md). Check that the
+[pinned inputs](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md). Check that the
 ninth launch holds the naming request and the tenth returns zero before
 holding the scheduler query. Run `cargo test --locked -p kernel --lib --features android_linker_test`
 and `cargo test --locked -p xtask android`. The tests cover stale

@@ -16,7 +16,7 @@ The Ny scene groups cards, shadows, modal dimming, inlays, hover hints and
 the pointer separately. The service accepts 24 explicit groups and up to
 1,792 primitives. A clipped layer blends once per pixel. A 3,072-byte output
 row and a scratch row replace the need for an offscreen buffer per layer.
-The [outline subset](../../vessels/anomalous-workspace-service/src/uniscreen_outlines.md)
+The [outline subset](https://github.com/exec-software/exec-anomalous-vessels-workspace-service/blob/main/src/uniscreen_outlines.md)
 is reproducible from a local font. The linked service contains the license.
 
 The Rust changes extend the existing freestanding device edge. It already

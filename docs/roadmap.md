@@ -413,7 +413,8 @@ design does not replace the address-space and launch prerequisites above.
 - Emit structured COM1 boot events and render an accessible neumorphic surface.
 - Prove the path with an automated QEMU smoke test and a VirtualBox workflow.
 
-Gate: a clean checkout can build a 16 MiB disk and report `boot.ready`.
+After [setup](source-units.md), a clean checkout must build a 16 MiB disk
+and report `boot.ready`.
 
 ## Milestone 1 — Kernel foundations
 

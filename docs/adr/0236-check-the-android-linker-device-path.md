@@ -55,7 +55,7 @@ and Djinn targets remain unchanged.
 
 ## Verification
 
-Run the [Android linker smoke test](../../tools/android-ndk/README.md)
+Run the [Android linker smoke test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md)
 and replay the logs at both memory sizes. Require a held `faccessat`
 in launch six, one verified access reply in launch seven and a held
 40-byte nonblocking `getrandom` request. Check that all three tasks

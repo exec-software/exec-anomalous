@@ -30,7 +30,7 @@ Only the Uniscreen builder enables the following private path.
    the first four service arguments. The existing Rust transport separates
    the private scalar indices 0–5 and 6–9 at the device boundary. This
    avoids a firmware pointer, a new mapping or a new operation.
-4. The [driver contract](../../vesper/edid/docs/adr/0006-validate-the-preferred-edid-timing.md)
+4. The [driver contract](https://github.com/exec-software/exec-anomalous-vesper-edid/blob/main/docs/adr/0006-validate-the-preferred-edid-timing.md)
    defines accepted detailed timings, the packed Ny result and the zero
    sentinel. The serial event records only observation availability.
    Oculus shows **Unavailable** if decoding fails. Keep the current output,

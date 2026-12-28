@@ -119,6 +119,38 @@ class documentation_tests(unittest.TestCase):
             docs.repository + "-grimoire-oculus/blob/main/src/hello.mat",
         )
 
+    def test_public_unit_manual_and_rust_links_use_the_owning_repository(self):
+        unit = "vessels/atoma"
+        remote = docs.repository + "-vessels-atoma"
+        self.write(
+            "readme.md",
+            f"# System\n\n[Unit]({remote}) [Guide]({remote}/blob/main/docs/guide.md#usage) "
+            f"[Local]({unit}/readme.md)\n",
+        )
+        self.write(f"{unit}/README.md", "# Unit\n\n![Logo](badge.svg)\n")
+        self.write(f"{unit}/badge.svg", "<svg/>")
+        self.write(f"{unit}/docs/guide.md", "# Usage\n")
+        self.write("grimoire/matrix/readme.md", "# Private unit\n")
+        self.write("Cargo.toml", f'[workspace]\nmembers = ["{unit}"]\n')
+        self.write(f"{unit}/Cargo.toml", '[package]\nname = "example"\n')
+        self.write(f"{unit}/src/lib.rs", "//! Example\n")
+        self.assertEqual(self.invoke(), 0, self.log.getvalue())
+        home = (self.site / "index.html").read_text()
+        self.assertEqual(home.count(f'href="{unit}/index.html"'), 2)
+        self.assertIn(f'href="{unit}/docs/guide.html#usage"', home)
+        self.assertIn(f"{remote}/blob/main/src/lib.rs", (self.site / "api/index.html").read_text())
+        self.assertEqual((self.site / "media" / unit / "badge.svg").read_text(), "<svg/>")
+        self.assertFalse((self.site / "grimoire/matrix/index.html").exists())
+        self.assertEqual(
+            docs.remote("vessels/atoma-other/file.ny"),
+            docs.repository + "/blob/main/vessels/atoma-other/file.ny",
+        )
+
+    def test_missing_workspace_unit_explains_how_to_initialize_it(self):
+        self.write("Cargo.toml", '[workspace]\nmembers = ["oculus"]\n')
+        self.assertEqual(self.invoke(), 1)
+        self.assertIn("./setup.sh", self.log.getvalue())
+
     def test_local_navigation_images_search_and_rust_source_index(self):
         self.assertEqual(self.invoke(), 0, self.log.getvalue())
         self.assertEqual(self.invoke("check"), 0, self.log.getvalue())

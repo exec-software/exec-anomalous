@@ -224,7 +224,7 @@ ADR 0259 said the Darwin veil waits on a NIL slice rather than being written
 twice in Rust. That slice landed (`exec-nil-framework` NIL-0040), so the veil
 is now written in the language the project says it should be.
 
-`vessels/anomalous-darwin-veil/darwin_veil.ny` carries the call policy: the
+`vessels/darwin-veil/darwin_veil.ny` carries the call policy: the
 selector decode, the class table, and the ADR 0242 failure shape — carry set
 with a positive errno, not Linux's negative return. It compiles through the
 exact vessel pipeline the kernel's user window requires (`--unmanaged

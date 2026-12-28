@@ -7,7 +7,7 @@ status: measured
 
 # GetKey x64 loaded by a Ny user task
 
-The [GetKey test](../../tools/windows-x64/README.md#check-the-application)
+The [GetKey test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#check-the-application)
 now carries the complete publisher file. An independent Ny task decides
 how to load it in the guest. The 95 echoes and process statuses agree
 with Wine and with the [earlier prebound guest](2026-12-27%20GetKey%20x64.md).

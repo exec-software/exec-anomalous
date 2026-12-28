@@ -153,6 +153,13 @@ class djinn_cli_tests(unittest.TestCase):
             self.invoke(launcher, "run", "--", target, status=41)
         self.assertFalse(self.log.exists())
 
+    def test_uniscreen_image_requires_the_workspace_member_list(self):
+        (self.root / ".gitmodules").touch()
+        (self.root / "Cargo.toml").write_text("[workspace]\n")
+        result = self.invoke(launcher, "run", "--", "uniscreen-image", status=1)
+        self.assertIn("expected a workspace.members list in Cargo.toml", result.stderr)
+        self.assertFalse(self.log.exists())
+
     def test_uniscreen_checks_only_the_units_used_by_each_action(self):
         (self.root / ".gitmodules").touch()
         self.env["NIL_SDK"] = self.env["NY_RUNTIME_DIR"]
@@ -161,15 +168,23 @@ class djinn_cli_tests(unittest.TestCase):
             'assert sys.argv[1:] == ["verify", *os.environ["EXPECTED_UNITS"].split()]\n'
             "sys.exit(41)\n"
         )
-        self.env["EXPECTED_UNITS"] = "oculus vesper/radeon vesper/edid vessels/atoma"
+        (self.root / "Cargo.toml").write_text(
+            '[workspace]\nmembers = ["crates/abi", "kernel", "tools/xtask", "vessels/workspace-service"]\n'
+        )
+        self.env["EXPECTED_UNITS"] = (
+            "oculus vesper/radeon vesper/edid vessels/atoma crates/abi vessels/workspace-service"
+        )
         for target in ("uniscreen-image", "uniscreen-run", "uniscreen-smoke"):
             self.invoke(launcher, "run", "--", target, status=41)
         self.env["EXPECTED_UNITS"] = "oculus vessels/atoma"
         for part in ("card", "drawer", "palette", "shortcut", "tooltip"):
             self.invoke(bundle, "run", "--", f"uniscreen-{part}-smoke", status=41)
+        self.env["EXPECTED_UNITS"] = "vessels/workspace-service"
+        self.invoke(launcher, "run", "--", "uniscreen-render-smoke", status=41)
         self.assertFalse(self.log.exists())
 
-        # An empty checkout must still reach the standalone Rust renderer.
+        # With its one mount verified the renderer goes straight to rustc.
+        (self.root / "tools/source_units.py").write_text("import sys\nsys.exit(0)\n")
         rustc = self.temp / "stub tools/rustc"
         rustc.write_text(recorder)
         rustc.chmod(0o755)

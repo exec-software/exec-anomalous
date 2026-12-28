@@ -16,6 +16,9 @@ identifies one member. Search or sort by a common prefix to list a family.
 | Area | Repository prefix | Example or purpose |
 | --- | --- | --- |
 | Vesper | `exec-anomalous-vesper-` | [Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon) at `vesper/radeon` and [EDID](https://github.com/exec-software/exec-anomalous-vesper-edid) at `vesper/edid` |
+| Libraries | `exec-anomalous-crates-` | [ABI](https://github.com/exec-software/exec-anomalous-crates-abi) at `crates/abi` |
+| Tools | `exec-anomalous-tools-` | [Android NDK](https://github.com/exec-software/exec-anomalous-tools-android-ndk) at `tools/android-ndk` |
+| Assets | `exec-anomalous-assets-` | [Desktop frames](https://github.com/exec-software/exec-anomalous-assets-frames) at `assets/frames` |
 | Rite | `exec-anomalous-rite-` | Every independently packaged rite uses this prefix |
 | Vessels | `exec-anomalous-vessels-` | [Atoma](https://github.com/exec-software/exec-anomalous-vessels-atoma) at `vessels/atoma` |
 | Reliquary | `exec-anomalous-reliquary-` | Antimatter and Fission applications |
@@ -52,16 +55,18 @@ an external interface. Coordinate callers and tests when changing a symbol.
 ## Package and consume a component
 
 1. Start new packages with the [Execute Starter Kit](https://github.com/exec-software/exec).
-   Run `sh setup.sh --name <project>` in the new repository. Keep the
-   project's Djinn manifest and version with the code.
+   Use its
+   [external project driver](source-units.md#check-and-package-a-release-candidate)
+   for a source unit or initialize the full starter for a standalone application.
+   Keep the project's Djinn manifest, license and version with the code.
 2. Run Djinn inspection, the integrity and secret audit, and the component
    tests. Publish the component revision and verify a clean checkout.
 3. Pin that revision in Anomalous, update the build entry, and exercise the
    consuming artifact. Record the path, URL and commit in the
-   [source audit](../tools/audit_secrets.py). To build the [Uniscreen
+   [source inventory](../tools/source_units.py) and `.gitmodules`. To build the [Uniscreen
    guest](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous),
    initialize Oculus, the display drivers and the default agent with
-   `git submodule update --init oculus vesper/radeon vesper/edid vessels/atoma`.
+   `./setup.sh --components`.
 
 The planned CI pipeline will discover packages by area and collect their
 versions. Planned system updates will use those packages. Today the root

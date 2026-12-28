@@ -89,8 +89,10 @@ work and keep each checkpoint reviewable.
 Extracted codices follow the gigarepo layout (ADR 0172): they are git
 submodules under category folders such as `grimoire/`. The existing `oculus/`
 and `eidolon/` paths are the [two exceptions](docs/source-units.md).
-A plain clone suffices for the image build and source audit.
-Run `./setup.sh --components` for the integrated checks.
+Run `./setup.sh` to fetch the exact public workspace pins before building.
+Use `./setup.sh --tools --components` for the scanner, formatter, drivers,
+Atoma and Cleanup. Avoid a recursive clone because it also selects private
+codices. Save local work in each repository before updating a pin.
 In a separate checkout for Archon,
 run `git submodule update --init grimoire/matrix`.
 Both `./djinn run -- archon-smoke` and

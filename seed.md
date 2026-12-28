@@ -1,5 +1,10 @@
 # Seed — Anomalous gigarepo extraction (2026-12-22)
 
+> This dated record predates the public package split. For a current
+> workspace, clone without recursion and run `./setup.sh`. Use
+> `./setup.sh --components` for all public packages. Follow the
+> [source unit guide](docs/source-units.md) when updating an existing checkout.
+
 This file exists so a fresh agent can reconstruct the whole picture after a
 token cutoff. Read it before anything else, then `docs/adr/0101`,
 `docs/adr/0100`, `docs/nomenclature.md`, and
@@ -23,7 +28,7 @@ exec-anomalous-<category>-<name>
 ```
 
 cloned into the Anomalous tree as a git submodule at `<category>/<name>/`.
-Clone with `git clone --recurse-submodules`. The pipeline tool that
+This early workflow used `git clone --recurse-submodules`. The pipeline tool that
 automates fetching the whole gigarepo (an Unreal-Build-style orchestrator)
 is future work — not part of this session.
 

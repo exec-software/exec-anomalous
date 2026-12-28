@@ -18,7 +18,7 @@ import program_hygienic_locals_proof as prior
 base, flow, debug, typed, nested = prior.base, prior.flow, prior.debug, prior.typed, prior.nested
 require, digest, write_json, parse_probe = prior.require, prior.digest, prior.write_json, prior.parse_probe
 pins = dict(prior.pins, **{
-    'program_hygienic_locals_proof.py': 'd264528469796cd48778b180bb577d2a060b5fc27088c7e20cd4dde820883e61',
+    'program_hygienic_locals_proof.py': 'f877f06763dbca6ad6f67cf1aa8fddabe4eb7204f3fae084afeb17b5c61384dc',
     'program_hygienic_locals_reference.py': prior.adapter_hash,
 })
 previous_pins = {

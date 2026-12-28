@@ -8,12 +8,12 @@ The guest at `49ace94` used 385,024 of the 393,216 bytes available to
 Threshold's flat kernel image. Extending Settings would consume most of
 the remaining room. The contour table alone used 32,000 bytes of edges.
 Keep the coverage, advances and full font license described in the
-[outline asset notes](../../vessels/anomalous-workspace-service/src/uniscreen_outlines.md).
+[outline asset notes](https://github.com/exec-software/exec-anomalous-vessels-workspace-service/blob/main/src/uniscreen_outlines.md).
 
 ## Decision
 
 Keep the imported edges readable. Pack them at compile time in the
-[row renderer](../../vessels/anomalous-workspace-service/src/uniscreen_type.rs)
+[row renderer](https://github.com/exec-software/exec-anomalous-vessels-workspace-service/blob/main/src/uniscreen_type.rs)
 that already owns the immutable table under [ADR 0245](./0245-render-lambda-in-bounded-rows.md).
 The new Rust code is confined to that adapter because it changes the
 private storage and iteration of its own compiled asset. Moving that

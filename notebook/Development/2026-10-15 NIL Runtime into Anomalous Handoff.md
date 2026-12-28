@@ -83,7 +83,7 @@ GOT/PLT/imports. Artifact geometry (`tools/xtask/src/native_application_artifact
 - `image_base = 0x400000`, `data_base = 0x800000`
 - `image_limit = 8 * 4096` (32 KiB RX), `data_limit = 2 * 4096` (8 KiB RW)
 
-**Native runtime startup** (`crates/anomalous-native-runtime/src/startup.rs`):
+**Native runtime startup** (`crates/native-runtime/src/startup.rs`):
 
 - descriptor is **128 bytes**, magic `ANRT`, version bytes `[1, 0, 128, 0]`
 - `role <= 1`, `scenario <= 3`
@@ -91,16 +91,16 @@ GOT/PLT/imports. Artifact geometry (`tools/xtask/src/native_application_artifact
 - `outbound_handle` and `inbound_handle`: distinct, nonzero
 - `document`: at most **31 printable ASCII** bytes (not a general program image)
 
-**Arena** (`crates/anomalous-native-runtime/src/arena.rs`): bounded bump
+**Arena** (`crates/native-runtime/src/arena.rs`): bounded bump
 allocator over the 32 KiB, aligned, disjoint, no zeroing, exhaustion-safe.
 
-**ELF adapter** (`crates/anomalous-elf-adapter/src/lib.rs`): accepts a
+**ELF adapter** (`crates/elf-adapter/src/lib.rs`): accepts a
 **sectionless** ELF64 deployment subset ("ANEL profile") only —
 `image_limit = 65536` (64 KiB), page `4096`, `rx_base = 0x400000`,
 `rw_base = 0x800000`, `rx_limit = 8 pages`, `rw_limit = 2 pages`, fixed entry,
 zero padding, no allocation, no implied authority.
 
-**Control plane ABI** (`crates/anomalous-abi/src/lib.rs`): invocation magic
+**Control plane ABI** (`crates/abi/src/lib.rs`): invocation magic
 `ANOM`, `abi_major = 0`, `abi_minor = 1`. The crate says plainly: "The ABI is not
 stable while Anomalous is pre-alpha."
 

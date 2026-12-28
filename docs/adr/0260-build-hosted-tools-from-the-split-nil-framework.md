@@ -17,8 +17,10 @@ tree. Qualify ambiguous Matrix calls against the I/O module. Keep the
 Linux preview's display provider selection consistent with Oculus.
 
 Check the source units needed by each desktop target before invoking its
-tools. A guest image needs Oculus, Radeon, EDID and Atoma. The strict VM
-proofs need Oculus and Atoma. Keep the CPU raster tests independent.
+tools. A guest image needs Oculus, Radeon, EDID and Atoma plus the mounted
+Cargo workspace members that xtask resolves. The strict VM proofs need
+only Oculus and Atoma. The CPU raster tests invoke rustc directly, so
+they need only the workspace service that owns the renderer.
 Continue checking the guest runtime against its own artifact manifest.
 
 ## Consequences

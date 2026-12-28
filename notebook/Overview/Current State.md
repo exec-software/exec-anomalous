@@ -13,7 +13,7 @@ domain: foundations
 The publisher's x64 `getkey.exe` now runs as a separate user task.
 All 95 printable inputs matched Wine for echo and exit status. The
 [qualification log](../Development/2026-12-27%20GetKey%20x64.md)
-records the exact release and checks. [Run it with one key](../../tools/windows-x64/README.md#run-getkey).
+records the exact release and checks. [Run it with one key](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey).
 A [separate Ny planner](../Development/2026-12-27%20GetKey%20guest%20loading.md)
 reads the PE and resolves the five imports after boot. Only GetKey's
 task receives the populated pages. The [loader now builds without the file](../Development/2026-12-27%20GetKey%20external%20image.md).
@@ -39,7 +39,7 @@ Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separat
 four-image process plan.
 
 [ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
-[Run the checks](../../tools/android-ndk/README.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Linker measurements](../Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
 
 Keep Linux as a regression while Android work continues. The Windows
@@ -71,7 +71,7 @@ boundary change needing its own record, and it is the next step — a
 program that cannot be told its call failed cannot get far.
 
 [ADR 0241](../../docs/adr/0241-admit-a-bounded-thin-mach-o-subset.md) ·
-[Run the checks](../../tools/darwin/README.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/main/README.md) ·
 [Adapter log](../Development/2026-12-27%20Darwin%20Mach-O%20Adapter%20Log.md)
 
 ## Current Linux ELF checkpoint — cat copies standard input and exits

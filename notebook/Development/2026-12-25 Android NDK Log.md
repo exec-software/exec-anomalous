@@ -10,7 +10,7 @@ status: measured
 Two different programs answer two different questions. The first puts
 NDK-compiled code in an Anomalous guest. The second establishes the real
 Bionic startup target using a conventional Android executable. The
-[reproduction guide](../../tools/android-ndk/README.md) covers both.
+[reproduction guide](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) covers both.
 [ADR 0212](../../docs/adr/0212-start-android-with-the-native-ndk.md)
 records the limits.
 
@@ -46,7 +46,7 @@ returned QEMU status 33. No Bionic code was linked into this client.
 
 ## Standard Android executable
 
-The unmodified NDK link of [hello.c](../../tools/android-ndk/hello.c)
+The unmodified NDK link of [hello.c](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/hello.c)
 requested `/system/bin/linker64`. The following inputs came from a local
 build and the Android 16 API 36 Google APIs x86-64 SDK image, revision 7.
 We checked the same four SHA-256 values inside a fresh emulator before

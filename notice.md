@@ -76,7 +76,7 @@ implementation.
 
 ## Windows x64 test references
 
-The [console experiment](tools/windows-x64/README.md) uses Microsoft's
+The [console experiment](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md) uses Microsoft's
 published [PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format),
 [x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention),
 [GetStdHandle](https://learn.microsoft.com/en-us/windows/console/getstdhandle)
@@ -87,7 +87,7 @@ provide the optional host comparison. The guest uses Anomalous's own
 binding. No Windows DLL, Wine implementation or third-party source is
 included in this experiment.
 
-The [GetKey test](tools/windows-x64/README.md#run-getkey) uses the
+The [GetKey test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) uses the
 [GetKey x64 utility by Olof Lagerkvist, LTR Data](https://www.ltr-data.se/opencode.html/#CmdUtils).
 The opt-in driver obtains the [2016-02-21 distribution](https://static.ltr-data.se/files/win64/getkey64.zip)
 from its publisher or reads the operator's own copy. The executable and

@@ -23,13 +23,13 @@ the existing ring-3 Ny test vessel. Keep the code in the core verification
 suite, like the Android NDK fixture. It adds no installed service, new
 process type, kernel operation, grant or public Dimension interface.
 
-Build the [foreign client](../../tools/windows-x64/client.c) with Clang's
+Build the [foreign client](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/client.c) with Clang's
 Windows MSVC target. C supplies independent evidence of the compiler's
 LLP64 layout and call sequence. A local import definition gives LLD the
 two published names. Neither client uses a CRT or a vendor implementation.
 Use Wine as an independent host comparison for the positive case.
 
-The [Ny reader](../../tools/windows-x64/inspect.ny) accepts the one-section
+The [Ny reader](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/inspect.ny) accepts the one-section
 AMD64 console profile. Require a file-backed executable entry before the
 import descriptor, one readable and executable section, no writable
 section, two matching unbound thunk tables, exact names and terminators,
@@ -41,7 +41,7 @@ In a private build, retain the Ny program, its allowed symbols and the
 kernel's console checks. Route the Ny confirmation through the Windows
 entry. The two reviewed sections use only relative code and data references.
 Copy their initialized bytes at unchanged relative offsets and bind just
-the two IAT words to [guest functions](../../tools/windows-x64/bridge.S).
+the two IAT words to [guest functions](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/bridge.S).
 The resulting user image is RX throughout execution. The guest does not
 map the complete PE at its preferred base or perform general relocation.
 
@@ -80,7 +80,7 @@ separate admission decision.
 
 ## Verification
 
-Follow the [Windows x64 guide](../../tools/windows-x64/README.md).
+Follow the [Windows x64 guide](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md).
 Use the same console PE digest for Wine and the guest. Check the linked
 section against the original, including the destinations of both IAT slots.
 At 96 and 320 MiB require execution traces for the PE entry, both imports

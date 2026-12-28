@@ -57,7 +57,7 @@ operation. The Linux command probes retain their existing fallback.
 
 ## Verification
 
-Run [the linker smoke and transcript checks](../../tools/android-ndk/README.md).
+Run [the linker smoke and transcript checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md).
 Require a stale sequence, another writable destination, a duplicate
 proposal, a stale token and a short completion to leave the caller
 pending. The successful return must lead to the second `mmap`. Mask

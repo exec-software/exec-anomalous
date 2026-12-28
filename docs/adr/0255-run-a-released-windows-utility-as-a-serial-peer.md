@@ -33,7 +33,7 @@ prepared RX image. Only the peer enters GetKey.
 ### Image and calls
 
 Require the exact archive digest on download and the whole PE digest
-on every path, including a local copy. A [Ny reader](../../tools/windows-x64/getkey.ny)
+on every path, including a local copy. A [Ny reader](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/getkey.ny)
 checks the AMD64 PE32+ headers, entry, three sections, directories, thunk
 tables, names and unwind metadata. Validate the certificate extent as
 file data. No Authenticode trust decision is inferred from its presence.
@@ -47,7 +47,7 @@ five independently checked pointers. The PE headers, padding, certificate
 and exception table are not needed at execution. No fixup is applied
 to a machine instruction. This reasoning applies only to this binary.
 
-The [user-mode binding](../../tools/windows-x64/getkey.S) supplies Win64
+The [user-mode binding](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/getkey.S) supplies Win64
 home space. GetStdHandle returns private input and output tokens.
 SetConsoleMode accepts mode zero on stdin. ReadFile consumes a single
 session byte. WriteFile copies one byte into a terminated local buffer for
@@ -85,7 +85,7 @@ remain separate decisions.
 
 ## Verification
 
-Follow the [GetKey guide](../../tools/windows-x64/README.md#run-getkey).
+Follow the [GetKey guide](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey).
 Compare the echoed byte and actual exit status with Wine. Trace entry,
 both standard-handle requests, all other imports and the two native
 returns under TCG. Require the parked task to resume, every release to

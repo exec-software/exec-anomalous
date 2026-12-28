@@ -22,3 +22,138 @@
 [submodule "vessels/atoma"]
 	path = vessels/atoma
 	url = https://github.com/exec-software/exec-anomalous-vessels-atoma.git
+[submodule "crates/abi"]
+	path = crates/abi
+	url = https://github.com/exec-software/exec-anomalous-crates-abi.git
+[submodule "crates/desktop-compositor"]
+	path = crates/desktop-compositor
+	url = https://github.com/exec-software/exec-anomalous-crates-desktop-compositor.git
+[submodule "crates/desktop-recovery"]
+	path = crates/desktop-recovery
+	url = https://github.com/exec-software/exec-anomalous-crates-desktop-recovery.git
+[submodule "crates/desktop-renderer"]
+	path = crates/desktop-renderer
+	url = https://github.com/exec-software/exec-anomalous-crates-desktop-renderer.git
+[submodule "crates/desktop-scene"]
+	path = crates/desktop-scene
+	url = https://github.com/exec-software/exec-anomalous-crates-desktop-scene.git
+[submodule "crates/desktop-service"]
+	path = crates/desktop-service
+	url = https://github.com/exec-software/exec-anomalous-crates-desktop-service.git
+[submodule "crates/desktop-theme"]
+	path = crates/desktop-theme
+	url = https://github.com/exec-software/exec-anomalous-crates-desktop-theme.git
+[submodule "crates/desktop-transport"]
+	path = crates/desktop-transport
+	url = https://github.com/exec-software/exec-anomalous-crates-desktop-transport.git
+[submodule "crates/desktop-workspace"]
+	path = crates/desktop-workspace
+	url = https://github.com/exec-software/exec-anomalous-crates-desktop-workspace.git
+[submodule "crates/document-protocol"]
+	path = crates/document-protocol
+	url = https://github.com/exec-software/exec-anomalous-crates-document-protocol.git
+[submodule "crates/editor-contract"]
+	path = crates/editor-contract
+	url = https://github.com/exec-software/exec-anomalous-crates-editor-contract.git
+[submodule "crates/elf-adapter"]
+	path = crates/elf-adapter
+	url = https://github.com/exec-software/exec-anomalous-crates-elf-adapter.git
+[submodule "crates/macho-adapter"]
+	path = crates/macho-adapter
+	url = https://github.com/exec-software/exec-anomalous-crates-macho-adapter.git
+[submodule "crates/native-runtime"]
+	path = crates/native-runtime
+	url = https://github.com/exec-software/exec-anomalous-crates-native-runtime.git
+[submodule "crates/program-executor"]
+	path = crates/program-executor
+	url = https://github.com/exec-software/exec-anomalous-crates-program-executor.git
+[submodule "crates/program-flow"]
+	path = crates/program-flow
+	url = https://github.com/exec-software/exec-anomalous-crates-program-flow.git
+[submodule "crates/program-manifest"]
+	path = crates/program-manifest
+	url = https://github.com/exec-software/exec-anomalous-crates-program-manifest.git
+[submodule "crates/session-router"]
+	path = crates/session-router
+	url = https://github.com/exec-software/exec-anomalous-crates-session-router.git
+[submodule "crates/session"]
+	path = crates/session
+	url = https://github.com/exec-software/exec-anomalous-crates-session.git
+[submodule "crates/veil-protocol"]
+	path = crates/veil-protocol
+	url = https://github.com/exec-software/exec-anomalous-crates-veil-protocol.git
+[submodule "crates/window-surface"]
+	path = crates/window-surface
+	url = https://github.com/exec-software/exec-anomalous-crates-window-surface.git
+[submodule "vessels/darwin-veil"]
+	path = vessels/darwin-veil
+	url = https://github.com/exec-software/exec-anomalous-vessels-darwin-veil.git
+[submodule "vessels/elf-loader"]
+	path = vessels/elf-loader
+	url = https://github.com/exec-software/exec-anomalous-vessels-elf-loader.git
+[submodule "vessels/linux-client"]
+	path = vessels/linux-client
+	url = https://github.com/exec-software/exec-anomalous-vessels-linux-client.git
+[submodule "vessels/linux-veil"]
+	path = vessels/linux-veil
+	url = https://github.com/exec-software/exec-anomalous-vessels-linux-veil.git
+[submodule "vessels/native-client"]
+	path = vessels/native-client
+	url = https://github.com/exec-software/exec-anomalous-vessels-native-client.git
+[submodule "vessels/native-document-client"]
+	path = vessels/native-document-client
+	url = https://github.com/exec-software/exec-anomalous-vessels-native-document-client.git
+[submodule "vessels/native-durable-client"]
+	path = vessels/native-durable-client
+	url = https://github.com/exec-software/exec-anomalous-vessels-native-durable-client.git
+[submodule "vessels/native-manifest-loader"]
+	path = vessels/native-manifest-loader
+	url = https://github.com/exec-software/exec-anomalous-vessels-native-manifest-loader.git
+[submodule "vessels/native-program-client"]
+	path = vessels/native-program-client
+	url = https://github.com/exec-software/exec-anomalous-vessels-native-program-client.git
+[submodule "vessels/native-relaunch-client"]
+	path = vessels/native-relaunch-client
+	url = https://github.com/exec-software/exec-anomalous-vessels-native-relaunch-client.git
+[submodule "vessels/native-runtime-client"]
+	path = vessels/native-runtime-client
+	url = https://github.com/exec-software/exec-anomalous-vessels-native-runtime-client.git
+[submodule "vessels/ny-probe"]
+	path = vessels/ny-probe
+	url = https://github.com/exec-software/exec-anomalous-vessels-ny-probe.git
+[submodule "vessels/ny-vessel"]
+	path = vessels/ny-vessel
+	url = https://github.com/exec-software/exec-anomalous-vessels-ny-vessel.git
+[submodule "vessels/semantic-surface-consumer"]
+	path = vessels/semantic-surface-consumer
+	url = https://github.com/exec-software/exec-anomalous-vessels-semantic-surface-consumer.git
+[submodule "vessels/semantic-surface-renderer"]
+	path = vessels/semantic-surface-renderer
+	url = https://github.com/exec-software/exec-anomalous-vessels-semantic-surface-renderer.git
+[submodule "vessels/semantic-surface-source"]
+	path = vessels/semantic-surface-source
+	url = https://github.com/exec-software/exec-anomalous-vessels-semantic-surface-source.git
+[submodule "vessels/supervised-renderer"]
+	path = vessels/supervised-renderer
+	url = https://github.com/exec-software/exec-anomalous-vessels-supervised-renderer.git
+[submodule "vessels/workspace-service"]
+	path = vessels/workspace-service
+	url = https://github.com/exec-software/exec-anomalous-vessels-workspace-service.git
+[submodule "vessels/desktop-preferences-probe"]
+	path = vessels/desktop-preferences-probe
+	url = https://github.com/exec-software/exec-anomalous-vessels-desktop-preferences-probe.git
+[submodule "tools/android-ndk"]
+	path = tools/android-ndk
+	url = https://github.com/exec-software/exec-anomalous-tools-android-ndk.git
+[submodule "tools/darwin"]
+	path = tools/darwin
+	url = https://github.com/exec-software/exec-anomalous-tools-darwin.git
+[submodule "tools/windows-x64"]
+	path = tools/windows-x64
+	url = https://github.com/exec-software/exec-anomalous-tools-windows-x64.git
+[submodule "tools/lambda-gestures"]
+	path = tools/lambda-gestures
+	url = https://github.com/exec-software/exec-anomalous-tools-lambda-gestures.git
+[submodule "assets/frames"]
+	path = assets/frames
+	url = https://github.com/exec-software/exec-anomalous-assets-frames.git

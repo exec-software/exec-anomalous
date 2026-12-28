@@ -12,7 +12,7 @@ with RAX equal to 40. Its next call requested 1,104 bytes of private
 anonymous read/write memory. The observer held that request. The API 35
 program remained mapped without reaching its entry point.
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Decision](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
 [Previous access measurement](2026-12-27%20Android%20Linker%20Access.md)
 

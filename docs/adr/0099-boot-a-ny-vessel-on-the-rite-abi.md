@@ -36,7 +36,7 @@ through the ordinary dispatcher -- six on the run that works, two on a second
 task that runs while that one is parked, and two on the run that fails inside
 Ny on purpose.
 
-The vessel is `vessels/anomalous-ny-vessel`. **Ny issues the rites itself.**
+The vessel is `vessels/ny-vessel`. **Ny issues the rites itself.**
 The console write is a symbol this vessel's Anomalous half defines and its Ny
 half declares with `@interop("host")`, so it is called from inside Ny's own
 control flow. The vessel composes a message by concatenation rather than naming

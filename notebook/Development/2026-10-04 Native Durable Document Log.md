@@ -64,7 +64,7 @@ is the scoped ADR exception, not a permanent general driver or filesystem.
 
 ## Wire contracts and userspace policy
 
-`crates/anomalous-document-protocol/src/durable_startup.rs` adds canonical
+`crates/document-protocol/src/durable_startup.rs` adds canonical
 192-byte `ANDD` startup and 128-byte `ANDM` readiness records. Existing `ANDS`
 RAM metadata keeps its meaning. Startup includes role/phase, 32 KiB arena,
 four task-local routes, editor identity, persistent volume/object identity,

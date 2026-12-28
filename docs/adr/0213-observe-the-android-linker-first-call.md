@@ -57,5 +57,5 @@ control block. Before returning success, prove that the caller owns its
 span, that switching tasks isolates FS, and that teardown restores the
 bootstrap state. A check for a canonical address alone is insufficient.
 
-[Reproduction](../../tools/android-ndk/README.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
 [Guest measurements](../../notebook/Development/2026-12-26%20Android%20Linker%20Log.md)

@@ -32,6 +32,8 @@ fi
 sha256sum --check .execute/djinn.sha256
 ./djinn inspect
 if [ "$components" = yes ]; then
+    python3 -I -B tools/source_units.py init --components
+else
     python3 -I -B tools/source_units.py init
 fi
 if [ "$scanner" = yes ] || [ "$formatter" = yes ]; then
