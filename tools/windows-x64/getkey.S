@@ -6,10 +6,11 @@
 .type anomalous_ny_vessel_serial_peer_entry, @function
 anomalous_ny_vessel_serial_peer_entry:
     cld
-    testq $15, %rsp
+    # The kernel enters on the upper boundary of one guarded stack page.
+    testq $4095, %rsp
     jnz .Lvessel_invalid
+    movq %rsp, getkey_stack_top(%rip)
     subq $32, %rsp
-    movq %rsp, getkey_home(%rip)
     callq getkey_entry
     ud2
 .size anomalous_ny_vessel_serial_peer_entry, . - anomalous_ny_vessel_serial_peer_entry
@@ -40,55 +41,101 @@ getkey_set_console_mode:
     movl $1, %eax
     retq
 
-# Both calls use the PE entry's first two home slots for data and count.
-# Validate against the saved entry frame before touching caller storage.
-# The fifth Win64 argument follows the return address and 32 home bytes.
-.macro getkey_check_io token
-    leaq 8(%rsp), %r10
-    testq $15, %r10
-    jnz .Lio_failed
-    movq getkey_home(%rip), %r10
-    addq $8, %r10
+# Synchronous one-byte I/O. Carry the requested direction in EAX while
+# validating the common arguments. Check the full HANDLE on each path.
+getkey_read_file:
+    xorl %eax, %eax
+    jmp .Lcheck_io
+getkey_write_file:
+    movl $1, %eax
+.Lcheck_io:
+    # Keep 256 bytes below RSP for the native call chain. Above the return
+    # address, four Win64 home slots and the fifth argument belong to this
+    # call. Only the caller's live bytes at [RSP+48, stack_top) are offered.
+    movq getkey_stack_top(%rip), %r11
+    movq %r11, %r10
+    subq %rsp, %r10
+    cmpq $(4096 - 256), %r10
+    ja .Lio_failed
+    leaq -4(%r11), %r10
     cmpq %r10, %r9
-    jne .Lio_failed
+    ja .Lio_failed
+    leaq 8(%rsp), %r10
+    testb $15, %r10b
+    jnz .Lio_failed
+    addq $40, %r10
+    cmpq %r10, %r9
+    jb .Lio_failed
+    # Clear the whole validated DWORD before any other parameter failure.
     movl $0, (%r9)
-    subq $8, %r10
-    cmpq %r10, %rdx
-    jne .Lio_failed
-    movabsq $\token, %r10
-    cmpq %r10, %rcx
-    jne .Lio_failed
     cmpl $1, %r8d
     jne .Lio_failed
     cmpq $0, 40(%rsp)
     jne .Lio_failed
-.endm
+    # Reject an overlapping byte without adding to an unchecked pointer.
+    movq %rdx, %r8
+    subq %r9, %r8
+    cmpq $4, %r8
+    jb .Lio_failed
+    movq %r9, 8(%rsp)
+    testl %eax, %eax
+    jnz .Lwrite_source
 
-getkey_read_file:
-    getkey_check_io getkey_stdin
+    movabsq $getkey_stdin, %rax
+    cmpq %rax, %rcx
+    jne .Lio_failed
+    cmpq %r10, %rdx
+    jb .Lio_failed
+    cmpq %r11, %rdx
+    jae .Lio_failed
     cmpb $1, getkey_raw(%rip)
     jne .Lio_failed
     movb $0, getkey_raw(%rip)
-    # Three saves preserve Win64 nonvolatiles and align the SysV call.
+    # Save the caller's actual buffer. The count pointer lives in our
+    # first home slot. Three pushes align each System V call site.
     pushq %rdi
     pushq %rsi
-    pushq %r9
+    pushq %rdx
     callq anomalous_rite_input_read
 getkey_read_returned:
-    popq %r9
+    popq %rdx
     popq %rsi
     popq %rdi
     cmpq $1, anomalous_ny_vessel_line_length(%rip)
     jne .Lio_failed
     movb (%rax), %al
-    movb %al, -8(%r9)
+    movb %al, (%rdx)
     jmp .Lio_done
 
-getkey_write_file:
-    getkey_check_io getkey_stdout
-    # WriteFile takes a byte count. Pass a private, terminated copy to
-    # the text rite. Never scan the application's stack for a terminator.
+.Lio_failed:
+    xorl %eax, %eax
+    retq
+
+.Lwrite_source:
+    movabsq $getkey_stdout, %rax
+    cmpq %rax, %rcx
+    jne .Lio_failed
+    cmpq %r10, %rdx
+    jb .Lcheck_rodata
+    cmpq %r11, %rdx
+    jb .Lwrite_byte
+.Lcheck_rodata:
+    # Only WriteFile can read the loaded .rdata tail. Exclude the five
+    # bound import addresses and all adjacent native code and metadata.
+    leaq getkey_imports + 40(%rip), %rax
+    cmpq %rax, %rdx
+    jb .Lio_failed
+    leaq getkey_imports_end(%rip), %rax
+    cmpq %rax, %rdx
+    jae .Lio_failed
+.Lwrite_byte:
+    # The peer console accepts printable bytes only. Pass a terminated
+    # private copy so the text rite never scans past the caller's byte.
     movzbl (%rdx), %eax
+    cmpb $32, %al
+    jb .Lio_failed
+    cmpb $126, %al
+    ja .Lio_failed
     pushq %rdi
     pushq %rsi
     pushq %rax
@@ -100,14 +147,10 @@ getkey_write_returned:
     popq %rdi
     cmpq $1, %rax
     jne .Lio_failed
-    movq getkey_home(%rip), %r9
-    addq $8, %r9
 .Lio_done:
+    movq 8(%rsp), %r9
     movl $1, (%r9)
     movl $1, %eax
-    retq
-.Lio_failed:
-    xorl %eax, %eax
     retq
 
 getkey_exit_process:
@@ -115,12 +158,12 @@ getkey_exit_process:
     # rite consumes the continuation. No foreign unwind is required.
     movl %ecx, %eax
     movq %rax, anomalous_ny_vessel_status(%rip)
-    movq getkey_home(%rip), %rsp
+    movq getkey_stack_top(%rip), %rsp
     jmp .Lvessel_exit
 
 .section .bss.ny_vessel_state,"aw",@nobits
 .p2align 3
-getkey_home: .zero 8
+getkey_stack_top: .zero 8
 getkey_raw: .zero 1
 
 # The linked template is inert. The supervisor populates both holes only

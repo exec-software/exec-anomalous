@@ -2312,6 +2312,12 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     // These host-only inspectors never build, map, or execute foreign images.
     match env::args_os().nth(1).as_deref().and_then(OsStr::to_str) {
+        Some("ny-vessel-sdk-path") => {
+            reject_extra_arguments(env::args_os().skip(2))?;
+            let sdk = ny_vessel_artifact::checked_sdk(&repository_root()?)?;
+            println!("{}", sdk.display());
+            return Ok(());
+        }
         Some("program-manifest-pack") => {
             let mut arguments = env::args_os().skip(2);
             let input = arguments
@@ -2370,7 +2376,8 @@ fn run() -> Result<(), String> {
         Some(
             command @ ("verify-ny-serial-peer-transcript"
             | "verify-ny-planned-peer-transcript"
-            | "verify-ny-streamed-peer-transcript"),
+            | "verify-ny-streamed-peer-transcript"
+            | "verify-ny-sectioned-peer-transcript"),
         ) => {
             let mut arguments = env::args_os().skip(2);
             let path = arguments
@@ -2395,6 +2402,9 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             return match command {
+                "verify-ny-sectioned-peer-transcript" => {
+                    ny_vessel_smoke::verify_sectioned_peer_transcript(&transcript, input, exit)
+                }
                 "verify-ny-streamed-peer-transcript" => {
                     ny_vessel_smoke::verify_streamed_peer_transcript(&transcript, input, exit)
                 }

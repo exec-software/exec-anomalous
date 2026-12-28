@@ -190,7 +190,7 @@ boot_getkey() (
         echo "QEMU failed for $visit_label with status $rc. See $run/$serial" >&2
         exit 1
     fi
-    (cd "$source_root" && "${xtask[@]}" verify-ny-streamed-peer-transcript "$run/$serial" "$input" "$expected")
+    (cd "$source_root" && "${xtask[@]}" verify-ny-sectioned-peer-transcript "$run/$serial" "$input" "$expected")
     grep -Fq "\"image_bytes\":$(stat -c %s vessel_rx.bin)," "$serial"
     if [[ $accel == tcg ]]; then
         verify_planned_visits

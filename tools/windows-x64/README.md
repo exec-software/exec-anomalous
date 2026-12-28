@@ -105,14 +105,14 @@ echo, the peer's exit, Ny's continuation and resource recovery. Replay
 the log for `A` with the expected decimal input and exit values.
 
 ```sh
-cargo xtask verify-ny-streamed-peer-transcript /absolute/path/to/serial-tcg-96M-65.log 65 97
+cargo xtask verify-ny-sectioned-peer-transcript /absolute/path/to/serial-tcg-96M-65.log 65 97
 ```
 
 ## How the guest loads the file
 
 The disk contains the [Ny planner](plan/getkey.ny), a digest, a placement
 policy and a native template with empty code and import ranges. Look for
-these events in a successful 50-record serial log.
+these events in a successful 51-record serial log.
 
 1. `kernel.ny_vessel.ready` tells the driver to send the complete 9,864-byte
    file over COM1. The kernel checks the header, length and trailer.
@@ -124,9 +124,16 @@ these events in a successful 50-record serial log.
 3. `kernel.ny_vessel.image.prepared` accounts for 384 copied bytes and
    five bindings. The peer has its own checked image. The planner and
    original receive buffer have both been released.
+   `kernel.ny_vessel.image.sections` confirms a read-only executable code
+   page and a read-only, non-executable import page in the peer's page tables.
 4. The original instructions call the [five user-mode bindings](getkey.S).
    `kernel.ny_vessel.peer.committed` records the input and echo. The next
    record gives the process exit code for the `peering` run.
+
+GetKey's one-byte console calls use separate byte and DWORD locations in
+the caller's live stack. A write may also read from the initialized data
+after the five bound import addresses. [ADR 0260](../../docs/adr/0260-separate-windows-code-and-imports.md)
+describes the range checks and the runtime placement on the code page.
 
 The two user tasks reuse virtual addresses. Check `plan/visits.txt` for
 the planner and `visits.txt` for application visits after its submission.
@@ -195,7 +202,7 @@ considering a different compiler build.
 The guest needs QEMU with TCG execution logging, the pinned Oculus
 source and the [Ny vessel's exact freestanding SDK](../../tools/xtask/src/ny_vessel_artifact.rs)
 in `runtime/` at the repository root. Its manifest hash starts with
-`7292b787e330`. Keep `NY_RUNTIME_DIR` pointed at the hosted SDK.
+`5ce04b9c771b`. Keep `NY_RUNTIME_DIR` pointed at the hosted SDK.
 The two SDKs serve different stages.
 
 ```sh

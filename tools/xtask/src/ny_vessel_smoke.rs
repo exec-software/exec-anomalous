@@ -238,11 +238,24 @@ pub(super) fn verify_streamed_peer_transcript(
     )
 }
 
+pub(super) fn verify_sectioned_peer_transcript(
+    transcript: &str,
+    input_byte: u8,
+    exit_code: u8,
+) -> Result<(), String> {
+    verify_records(
+        transcript,
+        Some((input_byte, exit_code)),
+        &[accepted_stream, prepared_stream, section_permissions],
+    )
+}
+
 // Each profile has an exact sequence immediately after readiness. Check it
 // separately so every profile still passes all 48 shared lifecycle checks.
 const prepared_image: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":384,"bindings":5,"planner_exits":1,"planner_released":true}"#;
 const accepted_stream: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.accepted","level":"info","transport":"com1","input_bytes":9864,"sha256":"2f27a4973bb8a036a1383daac8be8bb2f775d39da37da4e080ca6536e7432cea"}"#;
 const prepared_stream: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":384,"bindings":5,"planner_exits":1,"planner_released":true,"source_released":true}"#;
+const section_permissions: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.sections","level":"info","code_pages":1,"read_only_pages":1,"code_writable":false,"data_writable":false,"data_executable":false,"verified":true}"#;
 
 fn verify_records(
     transcript: &str,
@@ -962,6 +975,58 @@ mod tests {
             assert!(verify(&altered).is_err());
         }
         reject_field_mutations(records, Some((65, 97)), &[accepted_stream, prepared_stream]);
+    }
+
+    #[test]
+    fn sectioned_peer_requires_exact_permissions_immediately_after_preparation() {
+        let verify = |lines: &[&str]| verify_sectioned_peer_transcript(&lines.join("\r\n"), 65, 97);
+        assert!(verify(&fixture()).is_err());
+        let mut records = serial_fixture();
+        assert!(verify(&records).is_err());
+        records.insert(8, prepared_image);
+        assert!(verify(&records).is_err());
+        records.splice(8..9, [accepted_stream, prepared_stream]);
+        assert!(verify(&records).is_err());
+        let sections = r#"{"schema":1,"event":"kernel.ny_vessel.image.sections","level":"info","code_pages":1,"read_only_pages":1,"code_writable":false,"data_writable":false,"data_executable":false,"verified":true}"#;
+        records.insert(10, sections);
+        assert_eq!(records.len(), 51);
+        verify(&records).unwrap();
+        let transcript = records.join("\n");
+        assert!(verify_transcript(&transcript).is_err());
+        assert!(verify_serial_peer_transcript(&transcript, 65, 97).is_err());
+        assert!(verify_planned_peer_transcript(&transcript, 65, 97).is_err());
+        assert!(verify_streamed_peer_transcript(&transcript, 65, 97).is_err());
+        assert!(verify_sectioned_peer_transcript(&transcript, 66, 97).is_err());
+        assert!(verify_sectioned_peer_transcript(&transcript, 65, 98).is_err());
+        for index in [8, 9, 10] {
+            let mut missing = records.clone();
+            missing.remove(index);
+            assert!(verify(&missing).is_err());
+            let mut reordered = records.clone();
+            reordered.swap(index, index + 1);
+            assert!(verify(&reordered).is_err());
+            for extra in [records[index], ""] {
+                let mut extended = records.clone();
+                extended.insert(index, extra);
+                assert!(verify(&extended).is_err());
+            }
+        }
+        for changed in [
+            sections.replace(',', ", "),
+            sections.replace(
+                r#""code_pages":1,"read_only_pages":1"#,
+                r#""read_only_pages":1,"code_pages":1"#,
+            ),
+        ] {
+            let mut altered = records.clone();
+            altered[10] = &changed;
+            assert!(verify(&altered).is_err());
+        }
+        reject_field_mutations(
+            records,
+            Some((65, 97)),
+            &[accepted_stream, prepared_stream, section_permissions],
+        );
     }
 
     #[test]

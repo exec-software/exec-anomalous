@@ -37,7 +37,7 @@ use core::mem;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 
-use super::address_space::{address_space, mapping_evidence};
+use super::address_space::{address_space, extent_permissions, mapping_evidence};
 use super::ny_vessel_links::link_session;
 use super::rite_transport::{
     call_size, clear_and_verify_bytes, copy_admitted_body, decode_display_patch,
@@ -95,6 +95,20 @@ impl<'a> task_image<'a> {
             #[cfg(feature = "ny_planned_peer_test")]
             source: planner::source::native,
         }
+    }
+
+    fn image_permissions(&self) -> extent_permissions {
+        // Ny and its planner both execute code on the second page. Only
+        // the admitted Windows task uses it solely for read-only data.
+        #[cfg(feature = "ny_planned_peer_test")]
+        if matches!(self.source, planner::source::prepared(_)) {
+            return extent_permissions::user_image { code_pages: 1 };
+        }
+        extent_permissions::uniform(paging::page_permissions {
+            user: true,
+            writable: false,
+            executable: true,
+        })
     }
 
     fn writable_pages(&self) -> u64 {
@@ -1532,17 +1546,9 @@ fn prepare_task_space(
         })
     }
     .map_err(|_| "ny_vessel_address_space_create_failed")?;
-    root.map_owned_extent(
-        allocator,
-        code_address,
-        code,
-        paging::page_permissions {
-            user: true,
-            writable: false,
-            executable: true,
-        },
-    )
-    .map_err(|_| "ny_vessel_code_mapping_failed")?;
+    let permissions = image.image_permissions();
+    root.map_owned_extent(allocator, code_address, code, permissions)
+        .map_err(|_| "ny_vessel_code_mapping_failed")?;
     root.map_owned_extent(
         allocator,
         writable_address,
@@ -1573,7 +1579,7 @@ fn prepare_task_space(
                 .map_err(|_| "ny_vessel_code_mapping_walk_failed")?,
             code_range.base + page * page_size,
             false,
-            true,
+            permissions.page(page as usize).executable,
         )?;
     }
     for page in 0..writable_pages {

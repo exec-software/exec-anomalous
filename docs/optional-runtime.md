@@ -54,9 +54,11 @@ separate host SDK and are optional.
 Use the same immutable `runtime/` generation as the freestanding Ny rite
 vessel. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
 pins the manifest SHA-256
-`7292b787e330aae54f4fe172f03ea436cfba09f7dae70546545c2d4eb40370ea`,
+`5ce04b9c771b5f2e159336433cecdd075eea1b35753401950a6f6e0da93d9551`,
 the compiler, interpreter and assembler, and `nillib/native/libnilruntime_freestanding.a`.
-Run `./djinn run -- ny-vessel-inspect` to check this installation. The
+Run `cargo xtask ny-vessel-sdk-path` to verify these files and print the
+resolved installation path. The Windows planners use this same check
+before compiling. Run `./djinn run -- ny-vessel-inspect` to build the vessel. The
 Uniscreen targets compile without the standard library and reject a changed
 toolchain or unexpected native imports. The Linux preview uses a
 [separate host SDK](../oculus/README.md#dependencies).
@@ -66,10 +68,15 @@ toolchain or unexpected native imports. The Linux preview uses a
 If you already have a compatible SDK, use the directory override above.
 To build and replace the shared `runtime/` instead, choose a trusted source
 checkout explicitly. The refresh executes that checkout's own builder and
-validator. Run from the Anomalous root.
+validator. The [NIL Framework root](https://github.com/exec-software/exec-nilf)
+pins its compiler, assembler, interpreter, standard library, freestanding
+runtime and other units as submodules. Initialize the versions selected
+by that root before building from source. Installed SDKs need no source
+checkout. Run from the Anomalous root.
 
 ```sh
-NY_REPO_DIR=/absolute/path/to/exec-nil-framework ./djinn run -- eidolon-sdk
+git -C /absolute/path/to/exec-nilf submodule update --init --recursive
+NY_REPO_DIR=/absolute/path/to/exec-nilf ./djinn run -- eidolon-sdk
 ```
 
 [The refresh script](../scripts/refresh-ny-runtime.sh) asks the builder

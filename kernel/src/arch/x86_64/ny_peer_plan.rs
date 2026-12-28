@@ -2,6 +2,7 @@
 //! template. No address, grant or mapping permission comes from its output.
 #![forbid(unsafe_code)]
 
+const page_bytes: usize = 4096;
 const policy_offset: usize = 0x1f40;
 pub(super) const bindings: usize = 5;
 const transfers: usize = bindings + 2;
@@ -42,7 +43,13 @@ impl<'a> admitted<'a> {
         let limit = base
             .checked_add(policy_offset as u64)
             .ok_or("ny_plan_bounds")?;
-        if !(base < peer && peer < entry && entry < data && data < limit) {
+        // Only the first page executes. All bindings precede the PE
+        // entry, and its original RIP-relative IAT distance is one page.
+        if !base.is_multiple_of(page_bytes as u64)
+            || !(base < peer && peer < entry && entry < base + page_bytes as u64)
+            || data != entry + page_bytes as u64
+            || data >= limit
+        {
             return Err("ny_plan_layout");
         }
         for i in 2..bindings + 2 {
@@ -74,7 +81,7 @@ impl<'a> admitted<'a> {
                 return Err("ny_plan_destination");
             }
             let bytes = match (i, source) {
-                (0, 0) if end <= data_start => input,
+                (0, 0) if end <= page_bytes => input,
                 (last, 0) if last == transfers - 1 => input,
                 (1..=bindings, 1)
                     if length == 8 && offset.is_multiple_of(8) && offset / 8 < bindings =>
@@ -230,12 +237,12 @@ mod tests {
     const input: &[u8] = b"1234abcd";
     const cases: [[u32; 4]; transfers] = [
         [0, 0, 0, 4],
-        [1, 32, 128, 8],
-        [1, 16, 136, 8],
-        [1, 24, 144, 8],
-        [1, 8, 152, 8],
-        [1, 0, 160, 8],
-        [0, 4, 168, 4],
+        [1, 32, 4096, 8],
+        [1, 16, 4104, 8],
+        [1, 24, 4112, 8],
+        [1, 8, 4120, 8],
+        [1, 0, 4128, 8],
+        [0, 4, 4136, 4],
     ];
 
     fn fixture(records: [[u32; 4]; transfers]) -> ([u8; size], [u8; offer_bytes]) {
@@ -248,7 +255,7 @@ mod tests {
         let (addresses, expected) = template[policy_offset..].split_at_mut(address_bytes);
         for (dest, offset) in addresses
             .chunks_exact_mut(8)
-            .zip([64, 192, 16, 24, 32, 40, 48])
+            .zip([64, 4160, 16, 24, 32, 40, 48])
         {
             dest.copy_from_slice(&(base + offset).to_le_bytes());
         }
@@ -265,17 +272,39 @@ mod tests {
         assert_eq!(plan.copied_bytes(), 48);
         plan.populate(&mut image).unwrap();
         assert_eq!(&image[64..68], b"1234");
-        assert_eq!(&image[192..200], &(base + 48).to_le_bytes());
-        assert_eq!(&image[232..236], b"abcd");
+        assert_eq!(&image[4160..4168], &(base + 48).to_le_bytes());
+        assert_eq!(&image[4200..4204], b"abcd");
         assert_eq!(image[96], 0xcc);
         let valid = |bytes: &[u8]| plan.verify(|i, span| &bytes[i..i + span.len()] == span);
         assert!(valid(&image));
         assert!(plan.populate(&mut image).is_err());
-        for i in [0, 64, 96, 192, 232, size - 1] {
+        for i in [0, 64, 96, 4160, 4200, size - 1] {
             image[i] ^= 1;
             assert!(!valid(&image));
             image[i] ^= 1;
         }
+    }
+
+    #[test]
+    fn sections_cannot_cross_or_exchange_permission_domains() {
+        let (mut template, offer) = fixture(cases);
+        for (entry, data) in [(64, 192), (64, 4161), (4096, 8192), (4095, 8191)] {
+            template[policy_offset..policy_offset + 8]
+                .copy_from_slice(&(base + entry).to_le_bytes());
+            template[policy_offset + 8..policy_offset + 16]
+                .copy_from_slice(&(base + data).to_le_bytes());
+            assert!(admitted::check(&template, base, peer, input, &offer).is_err());
+        }
+        let mut records = cases;
+        records[0][3] = 4096 - 64;
+        let (mut template, offer) = fixture(records);
+        template[96] = 0;
+        let large_input = [0; 4096];
+        assert!(admitted::check(&template, base, peer, &large_input, &offer).is_ok());
+        records[0][3] += 1;
+        let (mut template, offer) = fixture(records);
+        template[96] = 0;
+        assert!(admitted::check(&template, base, peer, &large_input, &offer).is_err());
     }
 
     #[test]
@@ -298,8 +327,8 @@ mod tests {
             (1, 1, 1),
             (1, 1, 40),
             (1, 3, 7),
-            (2, 2, 128),
-            (2, 2, 137),
+            (2, 2, 4096),
+            (2, 2, 4105),
             (3, 0, 2),
             (4, 2, u32::MAX),
             (6, 1, u32::MAX),
@@ -313,7 +342,7 @@ mod tests {
         let (mut template, offer) = fixture(cases);
         assert!(admitted::check(&template[..size - 1], base, peer, input, &offer).is_err());
         assert!(admitted::check(&template, base, peer, &input[..7], &offer).is_err());
-        for i in [64, 192, 235, policy_offset + 18] {
+        for i in [64, 4160, 4203, policy_offset + 18] {
             template[i] ^= 1;
             assert!(admitted::check(&template, base, peer, input, &offer).is_err());
             template[i] ^= 1;

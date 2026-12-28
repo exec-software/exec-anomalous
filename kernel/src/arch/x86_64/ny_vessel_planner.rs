@@ -234,5 +234,26 @@ pub(super) fn receive_peer(
         r#"{{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":{},"copied_bytes":{},"bindings":{},"planner_exits":1,"planner_released":true,"source_released":true}}"#,
         input_bytes, copied_bytes, bindings
     ).map_err(|_| "ny_plan_report_failed")?;
+    // Walk the peer's private tables independently of the mapping policy.
+    // Both physical destinations and the effective rights must match.
+    let space = &peer.space;
+    let code = space
+        .root
+        .validate_mapping(code_address)
+        .map_err(|_| "ny_plan_text_walk")?;
+    let data = space
+        .root
+        .validate_mapping(code_address + page_size)
+        .map_err(|_| "ny_plan_data_walk")?;
+    validate_mapping(code, space.code_page, false, true)?;
+    validate_mapping(data, space.code_page + page_size, false, false)?;
+    if !paging::protections_are_enabled() {
+        return Err("ny_plan_protection_disabled");
+    }
+    writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.ny_vessel.image.sections","level":"info","code_pages":1,"read_only_pages":1,"code_writable":{},"data_writable":{},"data_executable":{},"verified":true}}"#,
+        code.permissions.writable, data.permissions.writable, data.permissions.executable
+    ).map_err(|_| "ny_plan_report_failed")?;
     Ok(peer)
 }

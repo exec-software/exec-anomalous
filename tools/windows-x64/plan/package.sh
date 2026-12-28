@@ -9,10 +9,16 @@ prepare_planned_peer() (
     nm -n "$run/plan/planner.elf" >"$run/plan/symbols.txt"
     cp "$run/plan/planner.bin" "$carrier/"
 
-    # Keep the reviewed RIP-relative spacing with native code in the gap.
-    # ld rejects overlaps. Both placement policy and template fit in 8 KiB.
-    cat "$root/$vessel/entry.S" "$src/getkey.S" >"$source_root/$vessel/entry.S"
-    sed -e '/anomalous_ny_vessel_compiledcode_start =/i\        KEEP(*(.getkey_code))\n        . = ALIGN(16);' \
+    # The peer's console and input paths call the freestanding runtime.
+    # Keep its text on page one. Move the native display and link code
+    # into the gap between PE sections in this private copy of the vessel.
+    # Omit the unused fallback peer and its message from the serial build.
+    sed -e '/^\.global anomalous_rite_display_fill$/i\.pushsection .text.ny_native_only,"ax",@progbits' \
+        -e '/^\.global anomalous_rite_input_read$/i\.popsection' \
+        -e '/^\.global anomalous_ny_vessel_peer_entry$/,/^\.section \.bss\.ny_vessel_state/{ /^\.section \.bss\.ny_vessel_state/!d; }' \
+        "$root/$vessel/entry.S" >"$source_root/$vessel/entry.S"
+    cat "$src/getkey.S" >>"$source_root/$vessel/entry.S"
+    sed -e '/anomalous_ny_vessel_compiledcode_start =/i\        *libnilruntime_freestanding.a:*(.text)\n        . = ALIGN(16);\n        KEEP(*(.getkey_code))\n        KEEP(*(.text.ny_native_only))\n        . = ALIGN(16);' \
         -e '/anomalous_ny_vessel_compiledcode_end =/a\        . = getkey_entry + 0x1000;\n        KEEP(*(.getkey_imports))' \
         -e '/anomalous_ny_vessel_image_end =/i\    .ny_peer_policy anomalous_ny_vessel_image_start + 0x1f40 : { KEEP(*(.ny_peer_policy)) } :image' \
         "$root/$vessel/vessel.ld" >"$source_root/$vessel/vessel.ld"
@@ -87,7 +93,19 @@ verify_planned_peer() {
     policy=$(symbol_address getkey_policy)
     text_offset=$((16#$entry - 16#$base))
     data_offset=$((16#$imports - 16#$base))
+    (( text_offset >= 0 && text_offset + code_size <= 4096 ))
     (( data_offset - text_offset == data_rva - code_rva ))
+    (( data_offset >= 4096 && data_offset + data_size <= 0x1f40 ))
+    # The peer must never branch into the non-executable second page,
+    # including on a return from a native rite.
+    for name in nyrt_str_length nyrt_mem_copy anomalous_rite_input_read anomalous_rite_console_write \
+        anomalous_ny_vessel_{serial_peer_entry,input_return,console_return,exit_return}; do
+        target=$(symbol_address "$name")
+        (( 16#$target >= 16#$base && 16#$target < 16#$entry )) || {
+            echo "Peer code on the wrong page: $name" >&2
+            return 1
+        }
+    done
     (( 16#$policy - 16#$base == 0x1f40 && $(stat -c %s vessel_rx.bin) == 0x1fe8 ))
     cmp -n "$code_size" -i "0:$text_offset" /dev/zero vessel_rx.bin
     cmp -n "$data_size" -i "0:$data_offset" /dev/zero vessel_rx.bin
