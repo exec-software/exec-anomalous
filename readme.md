@@ -175,7 +175,7 @@ it. Searches and changes to the view preserve the file's identity and history.
   48 KiB for additional stacks and asks to protect the first 16 KiB.
   The guest holds that request. The dynamic program has yet to reach
   its entry point. Anomalous cannot launch APKs.
-- The [Darwin x86-64 test](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/914ac3f004f5f0a9d5883bdd1266664a1575cb2b/README.md) runs one self-built,
+- The [Darwin x86-64 test](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md) runs one self-built,
   static Mach-O program in a separate user task. A Ny service handles its
   BSD calls. The program checks that an invalid descriptor returns
   `EBADF`, retries on stdout, checks the ten-byte write and exits with

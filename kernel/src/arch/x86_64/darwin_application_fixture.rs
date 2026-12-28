@@ -170,8 +170,8 @@ use super::scheduler_test::scheduler_frame;
 
 pub(super) const entry_rip: u64 = pagezero_limit + 0x168;
 const refused_return: u64 = entry_rip + 25;
-const write_return: u64 = entry_rip + 56;
-const exit_return: u64 = entry_rip + 78;
+const write_return: u64 = entry_rip + 52;
+const exit_return: u64 = entry_rip + 74;
 const invalid_fd: u64 = u32::MAX as u64; // MOV -1 into EDI zero-extends into RDI.
 pub(super) const message: &[u8; 10] = b"anomalous\n";
 pub(super) const message_address: u64 = entry_rip + instructions.len() as u64;
@@ -180,14 +180,14 @@ pub(super) const fixture_size: usize = (message_address - pagezero_limit) as usi
 // Independent of the host generator. All six failed checks and a returning
 // exit land at UD2. The first instruction after each write observes carry.
 #[rustfmt::skip]
-const instructions: [u8; 80] = [
+const instructions: [u8; 76] = [
     // write(-1, message, 10) with CF clear
     0xb8, 4, 0, 0, 2, 0xbf, 0xff, 0xff, 0xff, 0xff,
-    0x48, 0x8d, 0x35, 63, 0, 0, 0, 0xba, 10, 0, 0, 0, 0xf8, 0x0f, 5,
-    // JNC, CMP RAX,9, JNE, TEST RDX,RDX, JNE
-    0x73, 51, 0x48, 0x83, 0xf8, 9, 0x75, 45, 0x48, 0x85, 0xd2, 0x75, 40,
-    // write(1, message, 10) with CF set, retaining RSI
-    0xb8, 4, 0, 0, 2, 0xbf, 1, 0, 0, 0, 0xba, 10, 0, 0, 0, 0xf9, 0x0f, 5,
+    0x48, 0x8d, 0x35, 59, 0, 0, 0, 0xba, 10, 0, 0, 0, 0xf8, 0x0f, 5,
+    // JNC, CMP RAX,9, JNE, CMP RDX,10, JNE
+    0x73, 47, 0x48, 0x83, 0xf8, 9, 0x75, 41, 0x48, 0x83, 0xfa, 10, 0x75, 35,
+    // write(1, message, 10) with CF set, retaining RSI and RDX
+    0xb8, 4, 0, 0, 2, 0xbf, 1, 0, 0, 0, 0xf9, 0x0f, 5,
     // JC, CMP RAX,10, JNE, TEST RDX,RDX, JNE
     0x72, 20, 0x48, 0x83, 0xf8, 10, 0x75, 14, 0x48, 0x85, 0xd2, 0x75, 9,
     // exit(0), UD2
@@ -261,18 +261,20 @@ pub(super) fn record(frame: scheduler_frame) -> [u8; 56] {
     bytes
 }
 
-/// The only fields a BSD completion may change (ADR 0242).
+/// Model the x86-64 BSD return seen by the caller (ADR 0267). An error
+/// has no secondary result. Its zero gate slot must leave RDX untouched.
 pub(super) fn returned_frame(
     mut before: scheduler_frame,
     result: u64,
     secondary: u64,
     carry: u64,
 ) -> Option<scheduler_frame> {
-    if carry > 1 {
-        return None;
+    match carry {
+        0 => before.data = secondary,
+        1 if secondary == 0 => {}
+        _ => return None,
     }
     before.accumulator = result;
-    before.data = secondary;
     before.flags = (before.flags & !1) | carry;
     Some(before)
 }
@@ -367,7 +369,6 @@ mod reply_tests {
             failure,
             scheduler_frame {
                 accumulator: 9,
-                data: 0,
                 flags: 0x25_0fd7,
                 ..before
             }
@@ -386,11 +387,25 @@ mod reply_tests {
     }
 
     #[test]
+    fn an_error_preserves_all_of_rdx_while_a_success_installs_the_second_result() {
+        for count in [0, 10, 1 << 32, u64::MAX] {
+            let before = scheduler_frame {
+                data: count,
+                ..scheduler_frame::initial(refused_return)
+            };
+            let error = returned_frame(before, 9, 0, 1).unwrap();
+            assert_eq!(error.data, count);
+            assert!(returned_frame(before, 9, 1, 1).is_none());
+            assert_eq!(returned_frame(error, 10, 0, 0).unwrap().data, 0);
+        }
+    }
+
+    #[test]
     fn every_guest_instruction_and_message_byte_is_pinned() {
         let mut payload = [0; instructions.len() + message.len()];
         payload[..instructions.len()].copy_from_slice(&instructions);
         payload[instructions.len()..].copy_from_slice(message);
-        assert_eq!(fixture_size, 450);
+        assert_eq!(fixture_size, 446);
         assert!(matches_payload(&payload));
         assert!(!matches_payload(&payload[..payload.len() - 1]));
         for i in 0..payload.len() {
@@ -427,12 +442,12 @@ mod reply_tests {
                 0x1_0000_0181,
                 0,
             ),
-            (write_site::standard_output, 1, 0x1_0000_01a0, 1),
+            (write_site::standard_output, 1, 0x1_0000_019c, 1),
         ] {
             let frame = scheduler_frame {
                 accumulator: 0x2000004,
                 destination_index: fd,
-                source_index: 0x1_0000_01b8,
+                source_index: 0x1_0000_01b4,
                 data: 10,
                 stack_pointer: darwin_stack_top,
                 flags: 0x202 | carry,
@@ -469,7 +484,7 @@ mod reply_tests {
                     ..frame
                 },
                 scheduler_frame {
-                    source_index: 0x1b8,
+                    source_index: 0x1b4,
                     ..frame
                 },
                 scheduler_frame {
@@ -510,9 +525,9 @@ mod reply_tests {
     fn exit_requires_the_saved_pointer_zero_status_and_matching_stack() {
         let exit = scheduler_frame {
             accumulator: 0x2000001,
-            source_index: 0x1_0000_01b8,
+            source_index: 0x1_0000_01b4,
             stack_pointer: darwin_stack_top,
-            ..scheduler_frame::initial(0x1_0000_01b6)
+            ..scheduler_frame::initial(0x1_0000_01b2)
         };
         assert!(!matches_exit(scheduler_frame {
             source_index: exit_return,

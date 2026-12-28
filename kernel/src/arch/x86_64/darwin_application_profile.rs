@@ -446,13 +446,17 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         state.finish();
     }
     let expected = fixture::returned_frame(request, result, secondary, carry)
-        .unwrap_or_else(|| fail("reply_carry"));
+        .unwrap_or_else(|| fail("reply_shape"));
     // SAFETY: The scheduler has consumed this exact call's authority. Both
     // frames remain in private retained stacks with IRQ/NMI excluded. Read
     // all 22 words back independently before allowing the caller to resume.
     let observed = unsafe {
         (*blocked).accumulator = result;
-        (*blocked).data = secondary;
+        // The error gate has no second result. Keep the caller's original
+        // RDX so the retry can reuse its count without reloading it.
+        if carry == 0 {
+            (*blocked).data = secondary;
+        }
         (*blocked).flags = ((*blocked).flags & !1) | carry;
         (*frame).accumulator = 1;
         ptr::read_volatile(blocked)
@@ -722,7 +726,7 @@ fn report(state: &runtime) {
     let mut port = serial_port::com1();
     let _ = writeln!(
         port,
-        r#"{{"schema":1,"event":"kernel.darwin_application_test.refused","level":"info","selector":"{:#x}","fd":{},"buffer":"{:#x}","count":{},"return_rip":"{:#x}","value":{},"secondary":{},"carry":{},"bytes_accepted":{}}}"#,
+        r#"{{"schema":1,"event":"kernel.darwin_application_test.refused","level":"info","selector":"{:#x}","fd":{},"buffer":"{:#x}","count":{},"return_rip":"{:#x}","value":{},"rdx":{},"carry":{},"bytes_accepted":{}}}"#,
         first.accumulator,
         first.destination_index,
         first.source_index,

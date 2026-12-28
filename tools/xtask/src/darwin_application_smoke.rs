@@ -21,7 +21,7 @@ pub(super) fn package_image(build: &Path) -> Result<PathBuf, String> {
         .map_err(|e| format!("self-built Mach-O fixture rejected: {e:?}"))?;
     // Match the fixed-width extern static in the kernel. The path accepted by
     // the inert inspector never feeds this build.
-    if image.len() != 450 {
+    if image.len() != 446 {
         return Err("the Darwin payload no longer fits the kernel fixture".into());
     }
     fs::write(directory.join("fixture.macho"), image)
@@ -302,9 +302,11 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
     )?;
     require_string(ready, event, "entry", "0x100000168")?;
     require_string(ready, event, "stack", "0x7ffefff00000")?;
-    require_number(ready, event, "image_bytes", 450)?;
+    require_number(ready, event, "image_bytes", 446)?;
     require_number(ready, event, "reserved_bytes", 1 << 32)?;
 
+    // An error preserves the caller's RDX (count). Only the successful
+    // write returns a secondary result, which the caller expects to be zero.
     let refused = &records[9];
     let event = "kernel.darwin_application_test.refused";
     require_control_header(
@@ -317,19 +319,19 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
             "count",
             "return_rip",
             "value",
-            "secondary",
+            "rdx",
             "carry",
             "bytes_accepted",
         ],
     )?;
     require_string(refused, event, "selector", "0x2000004")?;
-    require_string(refused, event, "buffer", "0x1000001b8")?;
+    require_string(refused, event, "buffer", "0x1000001b4")?;
     require_string(refused, event, "return_rip", "0x100000181")?;
     for (name, value) in [
         ("fd", u64::from(u32::MAX)),
         ("count", 10),
         ("value", 9),
-        ("secondary", 0),
+        ("rdx", 10),
         ("carry", 1),
         ("bytes_accepted", 0),
     ] {
@@ -353,8 +355,8 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
         ],
     )?;
     require_string(held, event, "selector", "0x2000004")?;
-    require_string(held, event, "buffer", "0x1000001b8")?;
-    require_string(held, event, "return_rip", "0x1000001a0")?;
+    require_string(held, event, "buffer", "0x1000001b4")?;
+    require_string(held, event, "return_rip", "0x10000019c")?;
     for (name, value) in [
         ("fd", 1),
         ("count", 10),
@@ -393,7 +395,7 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
     require_control_header(exit, event, &["selector", "status", "return_rip"])?;
     require_string(exit, event, "selector", "0x2000001")?;
     require_number(exit, event, "status", 0)?;
-    require_string(exit, event, "return_rip", "0x1000001b6")?;
+    require_string(exit, event, "return_rip", "0x1000001b2")?;
 
     let passed = &records[13];
     let event = "kernel.darwin_application_test.passed";
@@ -425,11 +427,11 @@ mod tests {
             .lines()
             .take(8)
             .chain([
-                r#"{"schema":1,"event":"kernel.darwin_application_test.ready","level":"info","entry":"0x100000168","stack":"0x7ffefff00000","image_bytes":450,"reserved_bytes":4294967296}"#,
-                r#"{"schema":1,"event":"kernel.darwin_application_test.refused","level":"info","selector":"0x2000004","fd":4294967295,"buffer":"0x1000001b8","count":10,"return_rip":"0x100000181","value":9,"secondary":0,"carry":1,"bytes_accepted":0}"#,
-                r#"{"schema":1,"event":"kernel.darwin_application_test.held","level":"info","selector":"0x2000004","fd":1,"buffer":"0x1000001b8","count":10,"return_rip":"0x1000001a0","user":1,"bytes_verified":10,"blocked":1}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.ready","level":"info","entry":"0x100000168","stack":"0x7ffefff00000","image_bytes":446,"reserved_bytes":4294967296}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.refused","level":"info","selector":"0x2000004","fd":4294967295,"buffer":"0x1000001b4","count":10,"return_rip":"0x100000181","value":9,"rdx":10,"carry":1,"bytes_accepted":0}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.held","level":"info","selector":"0x2000004","fd":1,"buffer":"0x1000001b4","count":10,"return_rip":"0x10000019c","user":1,"bytes_verified":10,"blocked":1}"#,
                 r#"{"schema":1,"event":"kernel.darwin_application_test.write","level":"info","value":10,"secondary":0,"carry":0,"stdout_hex":"616e6f6d616c6f75730a"}"#,
-                r#"{"schema":1,"event":"kernel.darwin_application_test.exit","level":"info","selector":"0x2000001","status":0,"return_rip":"0x1000001b6"}"#,
+                r#"{"schema":1,"event":"kernel.darwin_application_test.exit","level":"info","selector":"0x2000001","status":0,"return_rip":"0x1000001b2"}"#,
                 r#"{"schema":1,"event":"kernel.darwin_application_test.passed","level":"info","traps":3,"replies":2,"exits":1,"resources_restored":1}"#,
             ])
             .collect::<Vec<_>>()
@@ -470,22 +472,26 @@ mod tests {
         for (before, after) in [
             ("0x100000168", "0x400168"),
             ("0x7ffefff00000", "0x7fff0000"),
-            (r#""image_bytes":450"#, r#""image_bytes":449"#),
+            (r#""image_bytes":446"#, r#""image_bytes":445"#),
             ("4294967296", "4294967295"),
             ("0x2000004", "0x4"),
-            ("0x1000001b8", "0x1000001b9"),
-            ("0x100000181", "0x1000001a0"),
-            ("0x1000001b6", "0x1000001b8"),
+            ("0x1000001b4", "0x1000001b5"),
+            ("0x100000181", "0x10000019c"),
+            ("0x1000001b2", "0x1000001b4"),
             (r#""fd":4294967295"#, r#""fd":1"#),
             (r#""value":9"#, r#""value":10"#),
             (r#""value":9"#, r#""value":-9"#),
+            (r#""value":9"#, r#""value":4294967305"#),
+            (r#""rdx":10"#, r#""rdx":0"#),
+            (r#""rdx":10"#, r#""rdx":4294967306"#),
+            (r#""rdx":10"#, r#""secondary":0"#),
             (r#""carry":1"#, r#""carry":0"#),
             (r#""bytes_accepted":0"#, r#""bytes_accepted":10"#),
             (
                 r#""bytes_accepted":0"#,
                 r#""bytes_accepted":0,"stdout_hex":"""#,
             ),
-            ("0x1000001a0", "0x10000017e"),
+            ("0x10000019c", "0x10000017e"),
             (r#""fd":1"#, r#""fd":2"#),
             (r#""fd":1"#, r#""fd":1,"fd":1"#),
             (r#""count":10"#, r#""count":9"#),
@@ -495,6 +501,7 @@ mod tests {
             (r#""value":10"#, r#""value":9"#),
             (r#""carry":0"#, r#""carry":1"#),
             (r#""secondary":0"#, r#""secondary":1"#),
+            (r#""secondary":0"#, r#""secondary":4294967296"#),
             ("616e6f6d616c6f75730a", "616e6f6d616c6f757300"),
             ("616e6f6d616c6f75730a", "616e6f6d616c6f75730A"),
             ("616e6f6d616c6f75730a", "616e6f6d616c6f7573"),

@@ -97,7 +97,7 @@ mod tests {
             message.len(),
         )
         .unwrap();
-        assert_eq!(read.spans()[0].region_offset, 0x1b8);
+        assert_eq!(read.spans()[0].region_offset, 0x1b4);
         assert_eq!(
             copy_plan::new(
                 &plan,

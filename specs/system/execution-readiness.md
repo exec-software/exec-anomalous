@@ -3,7 +3,7 @@
 ## Static Darwin x86-64 guest (2026-12-28)
 
 The standalone `darwin_application_test` profile admits the project's
-450-byte Mach-O executable. A 4 GiB user reservation precedes its single
+446-byte Mach-O executable. A 4 GiB user reservation precedes its single
 read-execute page. A separate user task runs the Ny service. The caller
 uses SYSCALL, the service uses a native gate, and the scheduler binds
 each request to the blocked caller and the selected service. The two
@@ -11,11 +11,13 @@ tasks share no user mappings.
 
 The caller must observe a failed write to descriptor -1 followed by a
 successful write to stdout using the same ten-byte buffer. On the first
-return it checks carry set, RAX = 9 and RDX = 0. On the second it checks
-carry clear, RAX = 10 and RDX = 0. An unexpected value traps before the
-next call. Each write enters with the opposite carry. The kernel compares
-all 22 saved frame words before each return. Only RAX, RDX and carry may
-change. The rejected call contributes no bytes.
+return it checks carry set, RAX = 9 and RDX unchanged at 10. The caller
+reuses RSI and RDX for the retry. On the second return it checks carry
+clear, RAX = 10 and RDX = 0. An unexpected value traps before the next
+call. Each write enters with the opposite carry. The kernel compares all
+22 saved frame words before each return. Only RAX and carry may change
+on failure. Success may also update RDX. The rejected call contributes
+no bytes.
 
 The exit call retires both tasks without returning to userspace. Successful
 completion requires restoration of the bootstrap page tree, CPU state,

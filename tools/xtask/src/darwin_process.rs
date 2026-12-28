@@ -111,12 +111,12 @@ fn fixture_code() -> Vec<u8> {
         code.push(0xbf); // mov $fd, %edi
         code.extend_from_slice(&fd.to_le_bytes());
         if fd == u32::MAX {
-            // Reuse the same RSI across the error return and retry.
+            // Retry directly with the RSI and RDX preserved across EBADF.
             lea = code.len();
             code.extend_from_slice(&[0x48, 0x8d, 0x35, 0, 0, 0, 0]); // lea message(%rip), %rsi
+            code.push(0xba); // mov $count, %edx
+            code.extend_from_slice(&count.to_le_bytes());
         }
-        code.push(0xba); // mov $count, %edx
-        code.extend_from_slice(&count.to_le_bytes());
         code.extend_from_slice(&[set_flags, 0x0f, 0x05]); // clc/stc, syscall
 
         code.push(bad_carry);
@@ -125,7 +125,12 @@ fn fixture_code() -> Vec<u8> {
         code.extend_from_slice(&[0x48, 0x83, 0xf8, expected, 0x75]); // cmp $expected, %rax; jne
         failures.push(code.len());
         code.push(0);
-        code.extend_from_slice(&[0x48, 0x85, 0xd2, 0x75]); // test %rdx, %rdx; jne
+        if fd == u32::MAX {
+            code.extend_from_slice(&[0x48, 0x83, 0xfa, count as u8]); // cmp $count, %rdx
+        } else {
+            code.extend_from_slice(&[0x48, 0x85, 0xd2]); // test %rdx, %rdx
+        }
+        code.push(0x75); // jne
         failures.push(code.len());
         code.push(0);
     }
@@ -446,42 +451,41 @@ mod tests {
     }
 
     #[test]
-    fn the_guest_retries_only_after_checking_both_return_registers_and_carry() {
+    fn the_guest_checks_carry_and_both_registers_and_retries_with_the_original_arguments() {
         let code = fixture_code();
-        assert_eq!(fixture().len(), 450);
-        for (at, fd, count_at, flags, carry_branch, result) in [
-            (0, u32::MAX, 17, 0xf8, 0x73, 9),
-            (38, 1, 48, 0xf9, 0x72, 10),
+        assert_eq!(fixture().len(), 446);
+        // Only the first write sets RSI and RDX. The retry proceeds directly
+        // from MOV fd to STC and SYSCALL with the original pointer and count.
+        assert_eq!(&code[10..13], &[0x48, 0x8d, 0x35]);
+        assert_eq!(code[17], 0xba);
+        assert_eq!(&code[18..22], &(fixture_message.len() as u32).to_le_bytes());
+        assert_eq!(&code[33..37], &[0x48, 0x83, 0xfa, 10]); // cmpq $10, %rdx
+        assert_eq!(&code[60..63], &[0x48, 0x85, 0xd2]); // testq %rdx, %rdx
+        for (at, fd, resume, flags, carry_branch, result, rdx_branch) in [
+            (0, u32::MAX, 25, 0xf8, 0x73, 9, 37),
+            (39, 1, 52, 0xf9, 0x72, 10, 63),
         ] {
             let write = darwin_trap::classify(selector_at(&code, at)).unwrap();
             assert_eq!(write.class, darwin_trap::trap_class::unix);
             assert_eq!(write.number, darwin_trap::unix_number::write);
             assert_eq!(code[at + 5], 0xbf);
             assert_eq!(&code[at + 6..at + 10], &fd.to_le_bytes());
-            assert_eq!(code[count_at], 0xba);
-            assert_eq!(
-                &code[count_at + 1..count_at + 5],
-                &(fixture_message.len() as u32).to_le_bytes()
-            );
-
-            let resume = count_at + 8;
             assert_eq!(&code[resume - 3..resume], &[flags, 0x0f, 0x05]);
             assert_eq!(&code[resume + 2..resume + 6], &[0x48, 0x83, 0xf8, result]);
-            assert_eq!(&code[resume + 8..resume + 11], &[0x48, 0x85, 0xd2]);
             for (branch, opcode) in [
                 (resume, carry_branch),
                 (resume + 6, 0x75),
-                (resume + 11, 0x75),
+                (rdx_branch, 0x75),
             ] {
                 assert_eq!(code[branch], opcode);
-                assert_eq!(branch as i32 + 2 + i32::from(code[branch + 1] as i8), 78);
+                assert_eq!(branch as i32 + 2 + i32::from(code[branch + 1] as i8), 74);
             }
         }
-        let exit = darwin_trap::classify(selector_at(&code, 69)).unwrap();
+        let exit = darwin_trap::classify(selector_at(&code, 65)).unwrap();
         assert_eq!(exit.class, darwin_trap::trap_class::unix);
         assert_eq!(exit.number, darwin_trap::unix_number::exit);
-        assert_eq!(&code[74..78], &[0x31, 0xff, 0x0f, 0x05]);
-        assert_eq!(&code[78..80], &[0x0f, 0x0b]);
+        assert_eq!(&code[70..74], &[0x31, 0xff, 0x0f, 0x05]);
+        assert_eq!(&code[74..76], &[0x0f, 0x0b]);
     }
 
     #[test]

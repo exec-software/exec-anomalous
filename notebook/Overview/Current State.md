@@ -52,12 +52,13 @@ Keep the Apple feasibility review and Linux multi-read case open.
 
 ## Darwin x86-64 — a static Mach-O recovers from EBADF
 
-`./djinn run -- darwin-application-smoke` runs a self-built 450-byte
+`./djinn run -- darwin-application-smoke` runs a self-built 446-byte
 `LC_UNIXTHREAD` executable in ring three. A Ny veil in a separate address
 space handles its BSD calls. The caller checks carry, RAX and RDX after
 both an invalid write and a successful retry. The first call returns
-`EBADF` without output. The second writes `anomalous` and a newline. The
-program then exits with status zero.
+`EBADF` without output and preserves the pointer and count for the retry.
+The second writes `anomalous` and a newline. The program then exits with
+status zero.
 
 The same disk passed at 96 and 320 MiB under both TCG and KVM. Changing
 any one of the three return values on either path made the caller trap.
@@ -71,7 +72,7 @@ programs, dynamic linking, Mach IPC and arm64 remain open.
 
 [ADR 0266](../../docs/adr/0266-run-a-static-darwin-program-through-a-ny-veil.md) ·
 [ADR 0267](../../docs/adr/0267-check-darwin-bsd-replies-in-the-caller.md) ·
-[Run the checks](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/914ac3f004f5f0a9d5883bdd1266664a1575cb2b/README.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md) ·
 [Adapter log](../Development/2026-12-27%20Darwin%20Mach-O%20Adapter%20Log.md)
 
 ## Current Linux ELF checkpoint — cat copies standard input and exits
