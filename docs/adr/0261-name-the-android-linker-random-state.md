@@ -1,4 +1,4 @@
-# ADR 0260 — Name the Android linker's random state
+# ADR 0261 — Name the Android linker's random state
 
 - Status — Accepted for the pinned Android 16 x86-64 test
 - Date — 2026-12-27

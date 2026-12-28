@@ -14,7 +14,7 @@ scheduling policy. The guest held that request. The API 35 program
 remained mapped without entering its own code.
 
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Decision](../../docs/adr/0260-name-the-android-linker-random-state.md) ·
+[Decision](../../docs/adr/0261-name-the-android-linker-random-state.md) ·
 [Previous launch](2026-12-27%20Android%20Linker%20Second%20Mapping.md)
 
 ## What changed at the boundary

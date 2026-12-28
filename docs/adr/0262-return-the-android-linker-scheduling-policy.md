@@ -1,8 +1,8 @@
-# ADR 0261 — Return the Android linker's scheduling policy
+# ADR 0262 — Return the Android linker's scheduling policy
 
 - Status — Accepted for the pinned Android 16 x86-64 test
 - Date — 2026-12-27
-- Related — [ADR 0260](0260-name-the-android-linker-random-state.md) and [ADR 0238](0238-map-the-android-linker-random-state.md)
+- Related — [ADR 0261](0261-name-the-android-linker-random-state.md) and [ADR 0238](0238-map-the-android-linker-random-state.md)
 
 ## Context
 

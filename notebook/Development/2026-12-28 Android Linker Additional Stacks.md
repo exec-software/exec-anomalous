@@ -13,7 +13,7 @@ request. The linker immediately asked to remove access to the first
 The API 35 program remained mapped without reaching its entry.
 
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Decision](../../docs/adr/0262-map-the-android-linker-additional-stacks.md) ·
+[Decision](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
 [Previous launch](2026-12-27%20Android%20Linker%20Scheduler.md)
 
 ## Baseline after the repository change

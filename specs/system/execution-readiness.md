@@ -76,9 +76,9 @@ loading, APKs and framework services remain open.
 [ADR 0236](../../docs/adr/0236-check-the-android-linker-device-path.md) ·
 [ADR 0237](../../docs/adr/0237-supply-the-android-linker-entropy-request.md) ·
 [ADR 0238](../../docs/adr/0238-map-the-android-linker-random-state.md) ·
-[ADR 0260](../../docs/adr/0260-name-the-android-linker-random-state.md) ·
-[ADR 0261](../../docs/adr/0261-return-the-android-linker-scheduling-policy.md) ·
-[ADR 0262](../../docs/adr/0262-map-the-android-linker-additional-stacks.md) ·
+[ADR 0261](../../docs/adr/0261-name-the-android-linker-random-state.md) ·
+[ADR 0262](../../docs/adr/0262-return-the-android-linker-scheduling-policy.md) ·
+[ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
 [Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
 

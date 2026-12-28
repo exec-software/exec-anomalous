@@ -182,5 +182,5 @@ launches and their matching retained files. Its input limit is 192 KiB
 per boot and 4 KiB per record.
 
 The dynamic program's `hello.c` output remains a result from the stock
-emulator. See [ADR 0262](../../docs/adr/0262-map-the-android-linker-additional-stacks.md)
+emulator. See [ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md)
 and the [guest measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md).

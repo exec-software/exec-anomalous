@@ -1,8 +1,8 @@
-# ADR 0262 — Map the Android linker's additional stacks
+# ADR 0263 — Map the Android linker's additional stacks
 
 - Status — Accepted for the pinned Android 16 x86-64 test
 - Date — 2026-12-28
-- Related — [ADR 0238](0238-map-the-android-linker-random-state.md), [ADR 0260](0260-name-the-android-linker-random-state.md) and [ADR 0261](0261-return-the-android-linker-scheduling-policy.md)
+- Related — [ADR 0238](0238-map-the-android-linker-random-state.md), [ADR 0261](0261-name-the-android-linker-random-state.md) and [ADR 0262](0262-return-the-android-linker-scheduling-policy.md)
 
 ## Context
 

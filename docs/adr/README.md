@@ -265,9 +265,9 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0257 — Deliver a Windows image after boot](0257-deliver-a-windows-image-after-boot.md) — Accepted a separate GetKey file over COM1 with a bounded transfer and a guest identity check.
 - [0258 — Exercise Windows x64 console imports](0258-exercise-windows-x64-console-imports.md) — Accepted a two-import, user-mode console experiment with a Wine reference and two memory sizes.
 - [0259 — Run Darwin as a sibling personality](0259-run-darwin-as-a-sibling-personality.md) — Proposed feature-exclusive Darwin personality beside the Linux one, sharing the personality-neutral SYSCALL entry and owner model while splitting the decode, so the Linux proofs need no widening.
-- [0260 — Name the Android linker's random state](0260-name-the-android-linker-random-state.md) — Bind the complete label to the live allocation, verify the new stack guard and hold the scheduler query.
-- [0261 — Return the Android linker's scheduling policy](0261-return-the-android-linker-scheduling-policy.md) — Return the ordinary policy for the pinned thread, recheck its named allocation and hold the 48 KiB stack request.
-- [0262 — Map the Android linker's additional stacks](0262-map-the-android-linker-additional-stacks.md) — Supply twelve zeroed pages alongside both existing allocations and hold the request to protect the first four.
+- [0261 — Name the Android linker's random state](0261-name-the-android-linker-random-state.md) — Bind the complete label to the live allocation, verify the new stack guard and hold the scheduler query.
+- [0262 — Return the Android linker's scheduling policy](0262-return-the-android-linker-scheduling-policy.md) — Return the ordinary policy for the pinned thread, recheck its named allocation and hold the 48 KiB stack request.
+- [0263 — Map the Android linker's additional stacks](0263-map-the-android-linker-additional-stacks.md) — Supply twelve zeroed pages alongside both existing allocations and hold the request to protect the first four.
 
 
 ### Decision numbers in earlier branches
@@ -289,5 +289,5 @@ renumbering vacated them before those records were written, and no
 accepted decision has ever carried them.
 
 The Android mapping name and scheduler records were 0255 and 0256
-on their original review branches. They are now 0260 and 0261. The
+on their original review branches. They are now 0261 and 0262. The
 Windows utility and image planner keep 0255 and 0256.
