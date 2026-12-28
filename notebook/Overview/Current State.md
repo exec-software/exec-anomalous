@@ -50,7 +50,20 @@ here, per [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourse
 and the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit).
 Keep the Apple feasibility review and Linux multi-read case open.
 
-## Darwin x86-64 — a static Mach-O recovers from EBADF
+## Darwin x86-64 — a static caller links the Ny runtime
+
+`./djinn run -- darwin-runtime-smoke` boots a 768-byte Mach-O. A separate
+caller links the [Darwin dimension](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/39584df5a9b031558d2ced2c555e114ffb97df0e)
+and calls `write`, `__error` and `_exit`. It sees -1 with errno 9 on the
+invalid descriptor, then 10 with errno still 9. The guest has one
+thread and a private stack slot. Both sizes passed on TCG and KVM.
+The [additional assembler](../../docs/optional-runtime.md#darwin-runtime)
+provides a standalone Ny function with a full-width result. The installed
+guest SDK and the service protocol stay unchanged.
+[ADR 0268](../../docs/adr/0268-link-an-independent-darwin-runtime.md)
+records the boundary.
+
+### Raw syscall regression
 
 `./djinn run -- darwin-application-smoke` runs a self-built 446-byte
 `LC_UNIXTHREAD` executable in ring three. A Ny veil in a separate address

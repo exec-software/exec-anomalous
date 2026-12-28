@@ -56,6 +56,40 @@ individually. The matching manifest records clean NIL Framework revision
 `8445a2de58d4b0b26d15faa13a4444c97dc6d607`. The Darwin guest build uses
 the same checks through `./djinn run -- darwin-application-smoke`.
 
+## Darwin runtime
+
+The raw Darwin test above needs only the vessel SDK. The library test
+adds GNU Make, GNU binutils and a second NIL assembler capable of
+exporting a callable Ny function without a program entry. Leave
+`runtime/` intact. The following commands use the tested NIL Framework
+revision and LLVM 18.1.3 on x86-64 Linux. Run them from the Anomalous root.
+
+```sh
+git clone https://github.com/exec-software/exec-nilf.git ../nil-darwin
+git -C ../nil-darwin checkout --detach 4be8eb5e6a2621c97211e92e3691c37daef4379a
+git -C ../nil-darwin submodule update --init --recursive
+cmake -S ../nil-darwin -B ../nil-darwin-build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
+    -DCMAKE_CXX_COMPILER=clang++ -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm \
+    -DNIL_ENABLE_LLVM=ON -DBUILD_TESTING=ON
+cmake --build ../nil-darwin-build --target nilassembler
+export ANOMALOUS_DARWIN_NILASSEMBLER="$PWD/../nil-darwin-build/bin/nilassembler"
+make -C grimoire/darwin check NILCOMPILER="$PWD/runtime/nilcompiler" \
+    NILASSEMBLER="$ANOMALOUS_DARWIN_NILASSEMBLER" OUT="$PWD/build/darwin-host-check"
+./djinn run -- darwin-runtime-smoke
+./djinn run -- verify-darwin-runtime-log build/qemu_darwin_runtime_96M.log
+```
+
+The host harness exercises only the result function. The boot test
+builds `build/darwin-runtime/fixture.macho` and embeds it in
+`build/darwin-runtime-test.img`. To build without booting, run
+`./djinn run -- darwin-runtime-image`. The assembler path is explicit.
+The host and the kernel each check the 408 resolved bytes against
+`30682c437f0df18f7d120d3206ef4ebf8a838bf319e2b33c677f1847c316b33b`.
+An SDK or linker producing different bytes needs review before use.
+The [design record](adr/0268-link-an-independent-darwin-runtime.md)
+describes the expected results and single-thread limit.
+
 ## Uniscreen guest
 
 Run `./setup.sh --components` to initialize the workspace with the

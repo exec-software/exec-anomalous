@@ -500,3 +500,34 @@ and [veil](https://github.com/exec-software/exec-anomalous-vessels-darwin-veil/b
 at `v1-rc.3`. All five guest SDK hashes matched. A separate NIL checkout
 at `ef38b5d` verified its 21 units online and offline and packaged all 21
 source archives. The guest SDK stays at its existing generation.
+
+## 2026-12-28 — First static Darwin library caller
+
+The [Darwin dimension](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/39584df5a9b031558d2ced2c555e114ffb97df0e)
+ships the Ny result function and x86-64 bindings together. The archive
+has one external data dependency, the caller's errno slot. The caller
+imports three library functions and contains no syscall. Its Mach-O
+SHA-256 is `a503582eb0e7c9244d04f88f9ab79f635d1253d6e02eafeada67ae59b3a10449`.
+The pinned compiler and the [NIL-0236 assembler](https://github.com/exec-software/exec-nilf/commit/4be8eb5e6a2621c97211e92e3691c37daef4379a)
+produced a 54-byte function. A Linux harness verified its result above
+4 GiB, error and retry with guards on both sides of the slot.
+
+QEMU TCG (Nehalem) and KVM (host) each reported 24,165 and 81,509 free
+frames at 96 and 320 MiB. The invalid descriptor emitted no bytes.
+The library converted positive 9 and carry into a signed -1 with errno
+9. The retry wrote `anomalous` and a newline, returned 10 and preserved
+errno. Both tasks retired and accounting returned to its initial state.
+The old 446-byte image also passed, and neither verifier accepted the
+other profile's transcript.
+
+GDB stopped fresh TCG guests immediately after each library return at
+`0x10000019a` and `0x1000001cc`. Both untouched runs passed. Toggling
+bit 32 of the result, clearing errno or clearing the saved pointer at
+either return made the caller fault at `0x1000001f8`. Clearing the guard
+after the retry produced the same fault. All seven changed runs stopped
+without a pass record. The disk and executable stayed identical.
+
+The [Dimension kit](https://github.com/exec-software/exec-anomalous-dimension/commit/99369ad68112ac3aaf28549eae61a2432e28a16b)
+checks the C declarations and the x86-64 Mach-O import names. Running
+a caller compiled from that header, selecting storage for another
+thread and resolving dynamic imports remain open.

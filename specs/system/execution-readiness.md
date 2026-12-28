@@ -1,5 +1,29 @@
 # Native execution and compatibility readiness
 
+## Darwin x86-64 static runtime (2026-12-28)
+
+The opt-in `darwin_runtime_test` profile selects the same supervision,
+separate Ny veil and teardown as the raw test below. It admits one
+768-byte project-built Mach-O. The application links the Darwin dimension
+and calls `write`, `__error` and `_exit`. Trap replies retain the raw BSD
+contract. Only the library converts the error to a signed -1 and stores
+the positive error number in the caller's private stack.
+
+| At entry to the trap | Saved caller return address | Previous result | errno |
+| --- | --- | --- | --- |
+| Invalid write | `0x10000019a` | 0 | 0 |
+| Stdout retry | `0x1000001cc` | -1 | 9 |
+| Exit | `0x1000001f8` | 10 | 9 |
+
+Both writes resume in the library at `0x100000255`. Exit must never
+resume at `0x100000286`. The guest and kernel check the errno pointer
+at `0x7ffeffeffff0` and the adjacent guard. The runtime transcript must
+report the observed results and errors between exit and successful
+restoration. The raw transcript must omit that record. This proves one
+thread with one fixed stack. The [public C declaration](https://github.com/exec-software/exec-anomalous-dimension/blob/99369ad68112ac3aaf28549eae61a2432e28a16b/code/interop/darwin/open.h)
+has a compile check. The booted caller uses assembly. See
+[ADR 0268](../../docs/adr/0268-link-an-independent-darwin-runtime.md).
+
 ## Static Darwin x86-64 guest (2026-12-28)
 
 The standalone `darwin_application_test` profile admits the project's

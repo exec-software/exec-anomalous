@@ -175,11 +175,14 @@ it. Searches and changes to the view preserve the file's identity and history.
   48 KiB for additional stacks and asks to protect the first 16 KiB.
   The guest holds that request. The dynamic program has yet to reach
   its entry point. Anomalous cannot launch APKs.
-- The [Darwin x86-64 test](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md) runs one self-built,
-  static Mach-O program in a separate user task. A Ny service handles its
-  BSD calls. The program checks that an invalid descriptor returns
-  `EBADF`, retries on stdout, checks the ten-byte write and exits with
-  status zero. General macOS applications remain unsupported.
+- Two static x86-64 Mach-O programs run in a separate user task. The
+  [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
+  checks BSD return registers. A second caller links the
+  [Anomalous Darwin runtime](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/39584df5a9b031558d2ced2c555e114ffb97df0e)
+  and checks that an invalid write returns -1 and sets errno to `EBADF`.
+  Both retry on stdout, write ten bytes and exit with status zero. A Ny
+  service handles their traps. Each test accepts one project-built image.
+  General macOS applications remain unsupported.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.
@@ -287,7 +290,10 @@ for the division of responsibilities.
 
 With the [pinned guest SDK](docs/optional-runtime.md#pinned-guest-sdk),
 run `./djinn run -- darwin-application-smoke` to boot the Mach-O test at
-96 and 320 MiB. The separate `./djinn run -- darwin-image-inspect` command
+96 and 320 MiB. For the library caller, follow the
+[additional assembler setup](docs/optional-runtime.md#darwin-runtime)
+and run `./djinn run -- darwin-runtime-smoke`. The separate
+`./djinn run -- darwin-image-inspect` command
 checks the file format without an SDK or a guest boot.
 
 To exercise the ELF parser and the Android runtime planner on the host, run

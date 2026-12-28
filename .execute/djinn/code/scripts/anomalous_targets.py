@@ -22,6 +22,7 @@ def _xtask_commands() -> dict[str, str]:
         "run": "qemu",
         "smoke": "smoke",
         "normal-exclusion": "normal-exclusion",
+        "verify-darwin-runtime-log": "verify-darwin-runtime-log",
         "display-demo": "display-demo",
         "supervised-renderer-demo": "supervised-renderer-demo",
         "native-renderer-replies-smoke": "smoke-native-renderer-replies",
@@ -58,6 +59,7 @@ def _xtask_commands() -> dict[str, str]:
             "source-mapping-zero",
             "application-profile",
             "darwin-application",
+            "darwin-runtime",
             "owned-dispatcher",
             "owned-multi-region",
         ),
@@ -202,6 +204,7 @@ def targets() -> dict[str, str]:
         "windows-x64-wine-reference": "Check the Windows x64 console client against host Wine",
         "windows-x64-guest-smoke": "Trace the Windows x64 console call in the Ny vessel",
         "android-ndk-inspect": "Test the Android NDK artifact inspector",
+        "verify-darwin-runtime-log": "Replay the retained Darwin runtime transcript",
         "darwin-image-inspect": "Test the self-built Mach-O fixture and its inert plan",
         "darwin-veil-policy": "Check the Darwin veil's Ny call policy and vessel imports",
         "branches": "Report local branches holding commits that reach no remote",
@@ -440,6 +443,7 @@ _kernel_tests = (
     "elf_relaunch_test",
     "elf_application_test",
     "darwin_application_test",
+    "darwin_runtime_test",
     "linux_application_test",
     *_loader_features,
     "shared_veil_test",
@@ -502,6 +506,7 @@ _kernel_lints = (
     "elf_application_test",
     "elf_application_test,workspace_dev",
     "darwin_application_test",
+    "darwin_runtime_test",
     "linux_application_test",
     "linux_application_test,workspace_dev",
     *_loader_features,
@@ -534,6 +539,7 @@ def _quick_tests(work: _workspace):
     # The Darwin personality is feature-exclusive (ADR 0259), so its host
     # expectations compile only when it is selected.
     work.tests("kernel", "darwin_application_test", library=True)
+    work.tests("kernel", "darwin_runtime_test", library=True)
     work.tests("xtask")
 
 

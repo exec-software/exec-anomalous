@@ -271,6 +271,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0265 — Assemble the public workspace during setup](0265-assemble-the-public-workspace-during-setup.md) — Pin each vessel, library, tool suite and frame package and preserve the original source history.
 - [0266 — Run a static Darwin program through a Ny veil](0266-run-a-static-darwin-program-through-a-ny-veil.md) — Proposed a fixed x86-64 Mach-O guest with a checked BSD write reply, terminal exit and full resource cleanup.
 - [0267 — Check Darwin BSD replies in the caller](0267-check-darwin-bsd-replies-in-the-caller.md) — Proposed testing carry and both return registers in a static Mach-O that recovers from EBADF and retries on stdout.
+- [0268 — Link an independent Darwin runtime](0268-link-an-independent-darwin-runtime.md) — Proposed a separate Ny dimension and static Mach-O caller that translate a BSD failure into -1 and errno, then retry through the same library entry.
 
 
 ### Decision numbers in earlier branches

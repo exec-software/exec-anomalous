@@ -107,6 +107,9 @@ class target_tests(unittest.TestCase):
             ("source-mapping-execute-smoke", "source-mapping-execute-smoke"),
             ("darwin-application-image", "darwin-application-image"),
             ("darwin-application-smoke", "darwin-application-smoke"),
+            ("darwin-runtime-image", "darwin-runtime-image"),
+            ("darwin-runtime-smoke", "darwin-runtime-smoke"),
+            ("verify-darwin-runtime-log", "verify-darwin-runtime-log"),
             ("elf-relaunch-image", "elf-relaunch-image"),
         ):
             self.process.reset_mock()
@@ -169,6 +172,7 @@ class target_tests(unittest.TestCase):
                 # host expectations do not compile unless it is selected, so a
                 # featureless kernel run is not coverage of them.
                 (*cargo, "kernel", "--lib", "--features", "darwin_application_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_runtime_test"),
                 (*cargo, "xtask"),
             ],
         )
@@ -207,12 +211,14 @@ class target_tests(unittest.TestCase):
             },
         )
         self.assertIn((*xtask, "semantic-presentation-all-features-link"), commands)
-        self.assertNotIn((*xtask, "darwin-application-image"), commands)
-        for action in ("test", "clippy"):
-            self.assertTrue(any(
-                args[:5] == ("cargo", action, "--locked", "--package", "kernel")
-                and "darwin_application_test" in args for args in commands
-            ))
+        for profile in ("application", "runtime"):
+            for target in ("image", "smoke"):
+                self.assertNotIn((*xtask, f"darwin-{profile}-{target}"), commands)
+            for action in ("test", "clippy"):
+                self.assertTrue(any(
+                    args[:5] == ("cargo", action, "--locked", "--package", "kernel")
+                    and f"darwin_{profile}_test" in args for args in commands
+                ))
         loader = next(i for i, args in enumerate(commands) if "anomalous-elf-loader" in args)
         self.assertLess(commands.index((*xtask, "elf-application-image")), loader)
         env = self.process.call_args_list[loader].kwargs["env"]

@@ -48,7 +48,7 @@ fn protection(value: u32) -> String {
     text
 }
 
-fn sha256(bytes: &[u8]) -> Result<String, String> {
+pub(super) fn sha256(bytes: &[u8]) -> Result<String, String> {
     let mut child = Command::new("sha256sum")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -151,14 +151,24 @@ fn fixture_code() -> Vec<u8> {
     code
 }
 
-/// Compose the whole image. `LC_UNIXTHREAD` names the entry as an address, so
+pub(super) fn fixture() -> Vec<u8> {
+    image_with_code(&fixture_code())
+}
+
+const command_bytes: u32 = 72 + 72 + 184;
+const header_end: usize = 32 + command_bytes as usize;
+
+pub(super) fn image_with_code(code: &[u8]) -> Vec<u8> {
+    let mut image = image_header(header_end + code.len());
+    image.extend_from_slice(code);
+    image
+}
+
+/// Compose the shared static image header. `LC_UNIXTHREAD` names the entry as an address, so
 /// the image is not position independent and must not claim to be: a loader
 /// that slid it would send control somewhere else entirely.
-pub(super) fn fixture() -> Vec<u8> {
-    let code = fixture_code();
-    let command_bytes: u32 = 72 + 72 + 184;
-    let header_end = 32 + command_bytes as usize;
-    let text_file_bytes = (header_end + code.len()) as u64;
+pub(super) fn image_header(image_bytes: usize) -> Vec<u8> {
+    let text_file_bytes = image_bytes as u64;
 
     let mut image = Vec::new();
     image.extend_from_slice(&macho::mh_magic_64.to_le_bytes());
@@ -203,7 +213,6 @@ pub(super) fn fixture() -> Vec<u8> {
     }
 
     debug_assert_eq!(image.len(), header_end);
-    image.extend_from_slice(&code);
     image
 }
 

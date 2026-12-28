@@ -78,6 +78,7 @@ native_relaunch_test = ["native_runtime_test", "dep:anomalous-document-protocol"
 elf_application_test = ["native_application_test", "dep:anomalous-elf-adapter"]
 # The two syscall personalities share a sealed handoff, never a decoder (ADR 0259).
 sealed_veil_calls = []
+darwin_runtime_test = ["darwin_application_test", "dep:sha2"]
 darwin_application_test = ["native_application_test", "sealed_veil_calls", "dep:anomalous-macho-adapter"]
 elf_document_test = ["native_document_test", "elf_application_test"]
 elf_relaunch_test = ["native_relaunch_test", "elf_application_test"]

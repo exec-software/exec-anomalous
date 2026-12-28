@@ -48,7 +48,12 @@ struct write_completion {
     stdout: Option<[u8; 10]>,
 }
 
+#[cfg(feature = "darwin_runtime_test")]
+use super::darwin_runtime_fixture as library;
+
 struct runtime {
+    #[cfg(feature = "darwin_runtime_test")]
+    observations: [Option<library::observation>; 3],
     circles: circle_table,
     tasks: task_table,
     scheduler: scheduler_table,
@@ -334,6 +339,26 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         2 if state.replies[1].is_some() && fixture::matches_exit(value) => scheduler_context::saved,
         _ => fail("trap_shape"),
     };
+    #[cfg(feature = "darwin_runtime_test")]
+    {
+        // Read the live caller's frame only after checking the trap and RSP,
+        // before scheduling the veil. No guest address is dereferenced here.
+        let mut bytes = [0; library::frame_bytes];
+        state
+            .execution
+            .copy_from_user(
+                &state.tasks,
+                &state.circles,
+                &state.scheduler,
+                client,
+                value.stack_pointer,
+                &mut bytes,
+            )
+            .unwrap_or_else(|_| fail("runtime_stack_copy"));
+        let observed =
+            library::observe(state.calls, &bytes).unwrap_or_else(|| fail("runtime_stack_shape"));
+        state.observations[state.calls] = Some(observed);
+    }
     state.traps[state.calls] = value;
     state.calls += 1;
     let handoff = state
@@ -540,6 +565,8 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
             ptr::addr_of_mut!((*pointer).sites).write(sites);
             ptr::addr_of_mut!((*pointer).delivered).write(false);
             ptr::addr_of_mut!((*pointer).calls).write(0);
+            #[cfg(feature = "darwin_runtime_test")]
+            ptr::addr_of_mut!((*pointer).observations).write([None; 3]);
             ptr::addr_of_mut!((*pointer).traps).write([scheduler_frame::initial(0); 3]);
             ptr::addr_of_mut!((*pointer).staged).write(None);
             ptr::addr_of_mut!((*pointer).replies).write([None; 2]);
@@ -764,6 +791,17 @@ fn report(state: &runtime) {
         r#"{{"schema":1,"event":"kernel.darwin_application_test.exit","level":"info","selector":"{:#x}","status":{status},"return_rip":"{:#x}"}}"#,
         exit.accumulator, exit.instruction_pointer
     );
+    #[cfg(feature = "darwin_runtime_test")]
+    {
+        let [Some(before), Some(error), Some(success)] = state.observations else {
+            fail("runtime_observations");
+        };
+        let _ = writeln!(
+            port,
+            r#"{{"schema":1,"event":"kernel.darwin_application_test.runtime","level":"info","errno_address":"{:#x}","errno_before":{},"errno_after_error":{},"errno_after_success":{},"failure_result":"{:#x}","success_result":{}}}"#,
+            before.address, before.errno, error.errno, success.errno, error.result, success.result
+        );
+    }
     let _ = writeln!(
         port,
         r#"{{"schema":1,"event":"kernel.darwin_application_test.passed","level":"info","traps":{},"replies":{},"exits":1,"resources_restored":1}}"#,

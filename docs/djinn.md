@@ -140,7 +140,9 @@ configuration it exercises.
 ./djinn run -- smoke                   # require boot.ready and kernel.interrupts.ready
 ./djinn run -- fault-smoke             # check attribution of an invalid opcode
 ./djinn run -- threshold-stream-smoke  # exercise BIOS transfer sizes and rejection paths
-./djinn run -- darwin-application-smoke # run the fixed Mach-O with the pinned Ny SDK
+./djinn run -- darwin-application-smoke # raw BSD traps with the pinned Ny SDK
+./djinn run -- darwin-runtime-smoke # static Ny library with the additional assembler
+./djinn run -- verify-darwin-runtime-log build/qemu_darwin_runtime_96M.log
 ./djinn run -- desktop-smoke           # verify desktop rendering and shell handoff
 ./djinn run -- workspace-smoke         # test the workspace in QEMU
 ```
