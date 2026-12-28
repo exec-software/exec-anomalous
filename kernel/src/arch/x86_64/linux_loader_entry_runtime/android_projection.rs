@@ -16,6 +16,10 @@ pub(in crate::arch::x86_64) fn arguments(sequence: u64, raw: [u64; 6]) -> Option
         }
         // Only the new descriptor address and the null old-stack destination.
         14 if matches!(raw, [0x7fff_0000_e930, 0, ..]) => Some([raw[0], raw[1], 0, 0, 0, 0]),
+        // The stack label has five arguments. Never forward a spare R9.
+        15 if matches!(raw, [0x5356_4d41, 0, 0x1_8000_4000, 0x8000, 0x6000_89c6, _]) => {
+            Some([raw[0], raw[1], raw[2], raw[3], raw[4], 0])
+        }
         _ => None,
     }
 }
@@ -26,6 +30,7 @@ pub(super) fn argument_count(sequence: u64) -> u64 {
         12 => 6,
         13 => 3,
         14 => 2,
+        15 => 5,
         _ => unreachable!(),
     }
 }
@@ -103,6 +108,27 @@ mod tests {
             ]
         );
         assert_eq!(arguments(15, input), None);
+    }
+
+    #[test]
+    fn stack_label_exposes_exactly_five_checked_arguments() {
+        let mut raw = [0x5356_4d41, 0, 0x1_8000_4000, 0x8000, 0x6000_89c6, u64::MAX];
+        let projected = arguments(15, raw).unwrap();
+        raw[5] = 0;
+        assert_eq!(projected, raw);
+        for index in 0..5 {
+            let mut changed = raw;
+            changed[index] ^= 1;
+            assert_eq!(arguments(15, changed), None);
+        }
+        let words = core::array::from_fn(|i| i as u64 + 1);
+        assert_eq!(
+            frame(&words, 15),
+            [
+                1, 0, 3, 4, 0, 6, 7, 8, 0, 10, 11, 0, 0, 0, 0, 16, 17, 18, 19, 20, 21, 22
+            ]
+        );
+        assert_eq!(arguments(16, raw), None);
     }
 
     #[test]

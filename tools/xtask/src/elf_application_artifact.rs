@@ -234,7 +234,9 @@ fn build_vessel_profile(
         rustflags.push("\u{1f}-Z\u{1f}emit-stack-sizes");
     }
     let mut environment = vec![("CARGO_ENCODED_RUSTFLAGS", rustflags)];
-    if cat {
+    // Keep the Android observer in one executable page. Machine outlining stays cat-only.
+    let android = package == "anomalous-linux-veil" && feature == Some("android-linker");
+    if cat || android {
         environment.push(("CARGO_PROFILE_RELEASE_OPT_LEVEL", "z".into()));
     }
     if let Some(path) = deployment {

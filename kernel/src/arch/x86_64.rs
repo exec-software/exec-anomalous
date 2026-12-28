@@ -48,6 +48,9 @@ use core::arch::{asm, global_asm};
 mod active_mapping_test;
 mod address_space;
 #[cfg(all(test, feature = "android_linker_test"))]
+#[path = "x86_64/linux_loader_entry_runtime/android_altstack_binding.rs"]
+mod android_altstack_binding;
+#[cfg(all(test, feature = "android_linker_test"))]
 #[path = "x86_64/linux_loader_entry_runtime/android_exit_word.rs"]
 mod android_exit_word;
 #[cfg(all(test, feature = "android_linker_test"))]

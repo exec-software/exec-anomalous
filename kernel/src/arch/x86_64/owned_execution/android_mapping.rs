@@ -193,6 +193,28 @@ impl owned_execution_group<3> {
             })
     }
 
+    // Derive the registerable range from the retained publication. Caller
+    // bytes can never select a different sibling or include a guard page.
+    pub(in crate::arch::x86_64) fn android_guarded_span(
+        &self,
+        call: &scheduler_call_authorization,
+    ) -> Option<[u64; 2]> {
+        let slot = self.android_mapping.as_ref()?;
+        let stack = slot.stack.as_ref()?;
+        if !slot.attached(call.caller(), 0, self.root(0).ok()?)
+            || !slot.successor(call)
+            || !self.has_android_stack_guard()
+            || stack.proposal.address != stack_start
+            || stack.proposal.requested != stack_length
+        {
+            return None;
+        }
+        Some([
+            stack_start + stack_guard_length,
+            stack_length - stack_guard_length,
+        ])
+    }
+
     pub(in crate::arch::x86_64) fn android_state_named(&self) -> bool {
         self.android_mapping
             .as_ref()

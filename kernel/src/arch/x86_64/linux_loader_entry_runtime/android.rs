@@ -13,10 +13,16 @@
 //! The twelfth adds a third allocation beside the two live mappings.
 //! Launch thirteen denies access to the leading four pages and verifies
 //! the remaining eight under the next sealed request.
-//! Only userspace interprets the foreign syscall numbers and stack contents.
+//! Launch fourteen registers the usable suffix for one thread and holds
+//! the next naming request. Userspace selects foreign syscall policy.
 use super::*;
 #[path = "android_access.rs"]
 mod access;
+#[path = "android_altstack.rs"]
+mod altstack;
+#[path = "android_altstack_binding.rs"]
+mod binding;
+pub(super) use altstack::read_descriptor;
 #[path = "android_entropy.rs"]
 mod entropy;
 #[path = "android_random.rs"]
@@ -44,7 +50,7 @@ use anomalous_veil_protocol::{
 };
 pub(super) use mapping::stage_mapping;
 
-pub(super) const last_launch: u64 = 12;
+pub(super) const last_launch: u64 = 13;
 
 #[derive(Default)]
 pub(super) struct observation {
@@ -60,6 +66,7 @@ pub(super) struct observation {
     state_mapping: mapping::receipt,
     stack_mapping: mapping::receipt,
     guard: guard::event,
+    altstack: binding::registration,
     tid: tid::event,
     access: access::event,
     entropy: entropy::event,
@@ -82,6 +89,7 @@ pub(super) fn terminal_sequence(scenario: u64) -> u64 {
         10 => 12,
         11 => 13,
         12 => 14,
+        13 => 15,
         _ => fail("android_scenario"),
     }
 }
@@ -175,11 +183,17 @@ pub(super) fn check_operation(state: &runtime, value: scheduler_frame) {
             state.authenticated_request(12) && args == [12, value.source_index, 0, 12, 0, 0]
         }
         (2, 11..=last_launch, 61, request_operation) => state.authenticated_request(13),
-        (2, 12, 62 | 63, complete_operation) => {
+        (2, 12..=last_launch, 62 | 63, complete_operation) => {
             state.authenticated_request(13) && args == [13, value.source_index, 0, 0, 0, 0]
         }
-        (2, 12, 64, request_operation) => state.authenticated_request(14),
-        (2, 12, 65, complete_operation)
+        (2, 12..=last_launch, 64, request_operation) => state.authenticated_request(14),
+        (2, 13, 65, caller_read_operation) => state.authenticated_request(14),
+        (2, 13, 66 | 67, complete_operation) => {
+            state.authenticated_request(14) && args == [14, value.source_index, 0, 0, 0, 0]
+        }
+        (2, 13, 68, request_operation) => state.authenticated_request(15),
+        (2, 13, 69, complete_operation)
+        | (2, 12, 65, complete_operation)
         | (2, 11, 62, complete_operation)
         | (2, 10, 56, complete_operation)
         | (2, 9, 53, complete_operation)
@@ -451,7 +465,10 @@ pub(super) fn reject_completion(
             state.android.refused_policy =
                 Some(state.pending.as_ref().unwrap().correlation_words());
         }
-        (12, 62, 13, 0) if current == stack.base => guard::reject(state, value.source_index),
+        (12..=last_launch, 62, 13, 0) if current == stack.base => {
+            guard::reject(state, value.source_index)
+        }
+        (13, 66, 14, 0) if current == stack.base => altstack::reject(state, value.source_index),
         _ => fail("android_rejection_phase"),
     }
     // SAFETY: Only the authenticated observer's private return frame changes.
@@ -478,10 +495,11 @@ pub(super) fn complete(
     let publishing = resume && sequence == 4 && state.scenario >= 3;
     let publishing_state = resume && sequence == 9 && state.scenario >= 8;
     let publishing_stack = resume && sequence == 12 && state.scenario >= 11;
-    let protecting = resume && sequence == 13 && state.scenario == 12;
+    let protecting = resume && sequence == 13 && state.scenario >= 12;
+    let installing_stack = resume && sequence == 14 && state.scenario == 13;
     let naming = resume && sequence == 10 && state.scenario >= 9;
     let policy = resume && sequence == 11 && state.scenario >= 10;
-    if (naming || policy || protecting) && value.source_index != 0 {
+    if (naming || policy || protecting || installing_stack) && value.source_index != 0 {
         return reject_completion(state, frame, value);
     }
     let registering = resume && sequence == 5 && state.scenario >= 4;
@@ -522,6 +540,11 @@ pub(super) fn complete(
             && state.android.stack_mapping.ready()
             && state.fs.update.storage_is_cleared()
             && value.register_10 == sequence
+    } else if installing_stack {
+        state.calls == 67
+            && matches!(state.android.altstack, binding::registration::refused(_, _))
+            && state.fs.update.storage_is_cleared()
+            && value.register_10 == 0
     } else if protecting {
         state.calls == 63
             && state.android.guard.ready(state)
@@ -666,7 +689,7 @@ pub(super) fn complete(
             state.boundaries[11].result_bits,
         );
     }
-    if sequence == 14 {
+    if sequence >= 14 {
         state.android.guard.inspect(
             &mut state.execution,
             &state.circles,
@@ -703,6 +726,19 @@ pub(super) fn complete(
             &prepared,
             state.android.access.window.unwrap(),
             state.boundaries[9].arguments[4],
+        )
+    });
+    // Prepare the thread-local binding under the same scheduler transition
+    // as the existing name and TID. Publish only after that transition commits.
+    let signal_stack = (installing_stack || sequence == 15).then(|| {
+        altstack::prepare(
+            &state.android.altstack,
+            &mut state.execution,
+            &state.circles,
+            &prepared,
+            &state.boundaries[index],
+            state.incarnation,
+            installing_stack.then_some(value.source_index),
         )
     });
     if publishing || publishing_state {
@@ -773,6 +809,9 @@ pub(super) fn complete(
         }
         prepared.commit();
     }
+    if let Some(binding) = signal_stack {
+        state.android.altstack = binding;
+    }
     if let Some(binding) = next {
         state.android.tid.binding = binding;
     }
@@ -829,6 +868,7 @@ pub(super) fn capture_fault(state: &mut runtime, observer_fault: bool) {
     }
     // A contained fault cannot qualify. retire_tls discards any inert update.
     state.android.stack = None;
+    state.android.altstack = binding::registration::empty;
     state.android.tid = tid::event::default();
     state.android.access = access::event::default();
     state.android.entropy = entropy::event::default();
@@ -855,6 +895,7 @@ pub(super) fn qualified(state: &runtime) -> bool {
                     | (10, 58)
                     | (11, 64)
                     | (12, 67)
+                    | (13, 71)
             ) && state
                 .android
                 .stack
@@ -876,6 +917,7 @@ pub(super) fn qualified(state: &runtime) -> bool {
         && state.android.state_mapping.state_qualified(state)
         && state.android.stack_mapping.stack_qualified(state)
         && state.android.guard.qualified(state)
+        && altstack::qualified(state)
         && state.android.tid.qualified(state)
         && state.android.access.qualified(state)
         && state.android.entropy.qualified(state)
@@ -1064,6 +1106,9 @@ pub(super) fn emit(
     }
     if state.scenario >= 12 {
         guard::emit(state, serial);
+    }
+    if state.scenario >= 13 {
+        altstack::emit(state, serial);
     }
     let held = &state.boundaries[state.raw_calls as usize - 1];
     let _ = write!(
