@@ -1124,7 +1124,9 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             not(feature = "source_mapping_execute_test")
         ))]
         let validate_binding = if let Some(slot) = self.android_caller_mapping(index, launch)? {
-            if slot.has_state() {
+            if slot.has_stack() {
+                super::user_copy::validate_loader_heap_copy_binding
+            } else if slot.has_state() {
                 super::user_copy::validate_loader_anonymous_copy_binding
             } else {
                 super::user_copy::validate_loader_mapping_copy_binding
@@ -1206,7 +1208,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 use super::owned_mapping::pdpt_graft::anonymous::copy_origin;
                 let (graft, view) = slot.composition(base)?;
                 // SAFETY: The exact caller and root mode are authenticated.
-                // All three owners stay borrowed through the checked copy.
+                // All participating owners stay borrowed through the checked copy.
                 return unsafe {
                     graft.preflight_user_copy(
                         view,
@@ -1451,7 +1453,9 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             if !slot.successor(authorization) {
                 return Err(user_copy_error::task_binding);
             }
-            if slot.has_state() {
+            if slot.has_stack() {
+                super::user_copy::validate_loader_heap_suspended_copy_binding
+            } else if slot.has_state() {
                 super::user_copy::validate_loader_anonymous_suspended_copy_binding
             } else {
                 super::user_copy::validate_loader_mapping_suspended_copy_binding
@@ -1672,7 +1676,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 use super::owned_mapping::pdpt_graft::anonymous::copy_origin;
                 let (graft, view) = slot.composition(base)?;
                 // SAFETY: The exact caller and root mode are authenticated.
-                // All three owners stay borrowed through the checked copy.
+                // All participating owners stay borrowed through the checked copy.
                 return unsafe {
                     graft.preflight_user_copy(
                         view,
@@ -1974,7 +1978,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                     let (graft, view) = slot
                         .composition(launch.mapping())
                         .map_err(|_| "owned_android_state_graft")?;
-                    // SAFETY: The caller and both private roots are inactive
+                    // SAFETY: The caller and all private roots are inactive
                     // and pinned under the same dispatch exclusion.
                     unsafe { graft.verify_selection(view, &mut self.access) }
                 } else {

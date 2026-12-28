@@ -1,8 +1,10 @@
 //! Native operation 35 from the fourth launch onward. Only the observer recognizes
-//! the foreign syscall. The supervisor chooses each placement, checks both
+//! the foreign syscall. The supervisor chooses each placement, checks the live
 //! owners and holds the sealed successor.
 use super::*;
-use crate::arch::x86_64::owned_execution::android_mapping::{length, proposal, state_length};
+use crate::arch::x86_64::owned_execution::android_mapping::{
+    length, proposal, stack_length, state_length,
+};
 use crate::scheduler::prepared_scheduler_call_reply;
 use anomalous_veil_protocol::anonymous_mapping::anonymous_mapping_call;
 
@@ -19,14 +21,19 @@ pub(super) struct receipt {
 
 impl observation {
     pub(in super::super) fn mapping_pending(&self) -> bool {
-        self.mapping.staged.is_some() || self.state_mapping.staged.is_some()
+        self.mapping.staged.is_some()
+            || self.state_mapping.staged.is_some()
+            || self.stack_mapping.staged.is_some()
     }
 }
 
 fn placement(state: &runtime) -> proposal {
     let before = memory::with_frame_allocator(|allocator| allocator.accounting())
         .unwrap_or_else(|e| fail(e.reason()));
-    if state.execution.has_android_mapping() != (state.sequence == 9)
+    if state.execution.has_android_mapping() != matches!(state.sequence, 9 | 12)
+        || state.execution.has_android_state_mapping() != (state.sequence == 12)
+        || state.execution.android_state_named() != (state.sequence == 12)
+        || state.execution.has_android_stack_mapping()
         || before
             != state
                 .execution
@@ -70,6 +77,7 @@ pub(in super::super) fn stage_mapping(
     let (event, control) = match state.sequence {
         4 => (&mut state.android.mapping, 8192),
         9 => (&mut state.android.state_mapping, paging::page_size),
+        12 => (&mut state.android.stack_mapping, 4 * paging::page_size),
         _ => fail("android_mapping_sequence"),
     };
     let old = event.staged;
@@ -105,6 +113,10 @@ pub(super) fn reject_base(state: &mut runtime, result: u64) {
         9 => (
             &mut state.android.state_mapping,
             state.boundaries[3].result_bits,
+        ),
+        12 => (
+            &mut state.android.stack_mapping,
+            state.boundaries[8].result_bits,
         ),
         _ => fail("android_mapping_rejection_sequence"),
     };
@@ -159,6 +171,38 @@ impl receipt {
             && self.rejected_base == Some(state.boundaries[3].result_bits)
             && self.rejected_length == paging::page_size
             && state.boundaries[8].arguments[1] == state_length
+    }
+
+    pub(super) fn stack_qualified(&self, state: &runtime) -> bool {
+        if state.scenario < 11 {
+            return self == &Self::default() && !state.execution.has_android_stack_mapping();
+        }
+        self.ready()
+            && self.staged.is_none()
+            && self.inspected
+            && state.execution.has_android_stack_mapping()
+            && self.rejected_base == Some(state.boundaries[8].result_bits)
+            && self.rejected_length == 4 * paging::page_size
+            && state.boundaries[11].arguments[1] == stack_length
+            && state.boundaries[12].arguments[0] == state.boundaries[11].result_bits
+    }
+
+    pub(super) fn inspect_stack(
+        &mut self,
+        execution: &mut owned_execution_group<3>,
+        circles: &circle_table,
+        prepared: &prepared_scheduler_call_reply<'_>,
+        base: u64,
+    ) {
+        if !execution.has_android_stack_mapping()
+            || !execution.android_state_named()
+            || self.staged.is_some()
+            || self.inspected
+        {
+            fail("android_stack_successor");
+        }
+        inspect_extent(execution, circles, prepared, base, stack_length);
+        self.inspected = true;
     }
 
     pub(super) fn inspect_state(
@@ -318,5 +362,44 @@ pub(super) fn emit_state(state: &runtime, serial: &mut serial_port) {
     let _ = writeln!(
         serial,
         r#","zero_verified":true,"writable":true,"nonexecutable":true,"guard_refused":true,"thread_mapping_preserved":true,"withdrawn":true,"resources_restored":true,"pending_preserved":true}}"#
+    );
+}
+
+pub(super) fn emit_stack(state: &runtime, serial: &mut serial_port) {
+    let event = &state.android.stack_mapping;
+    let call = &state.boundaries[11];
+    let _ = write!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.android_linker_test.stack_mapping_reply","level":"info","scenario":{},"sequence":{},"result_bits":{},"byte_length":{},"rounded_bytes":{},"stage_token":{},"stage_attempts":{},"stage_rejections":{},"rejected_length":{},"completion_rejections":1,"rejected_base":{},"fs_base":{},"added_data_frames":12,"added_table_frames":4,"added_leases":2,"thread_mapping_base":{},"state_mapping_base":{}"#,
+        state.scenario,
+        call.sequence,
+        call.result_bits,
+        call.arguments[1],
+        stack_length,
+        call.sequence,
+        event.attempts,
+        event.refusals,
+        event.rejected_length,
+        event.rejected_base.unwrap(),
+        call.fs_base,
+        state.boundaries[3].result_bits,
+        state.boundaries[8].result_bits,
+    );
+    registration::emit_field(serial, "request_hex", &invocation_bytes(call));
+    for (field, words) in ["frame_before_hex", "frame_after_hex"]
+        .into_iter()
+        .zip(&state.reply_frames[11])
+    {
+        relro::emit_words(serial, field, &projection::frame(words, call.sequence));
+    }
+    relro::emit_words(serial, "correlation_hex", &state.reply_correlations[11]);
+    relro::emit_words(
+        serial,
+        "next_correlation_hex",
+        &state.reply_correlations[12],
+    );
+    let _ = writeln!(
+        serial,
+        r#","zero_verified":true,"writable":true,"nonexecutable":true,"guard_refused":true,"thread_mapping_preserved":true,"state_mapping_preserved":true,"withdrawn":true,"resources_restored":true,"pending_preserved":true,"argument_count":6,"frame_projected":true}}"#
     );
 }

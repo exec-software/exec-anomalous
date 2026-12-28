@@ -267,6 +267,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0259 — Run Darwin as a sibling personality](0259-run-darwin-as-a-sibling-personality.md) — Proposed feature-exclusive Darwin personality beside the Linux one, sharing the personality-neutral SYSCALL entry and owner model while splitting the decode, so the Linux proofs need no widening.
 - [0260 — Name the Android linker's random state](0260-name-the-android-linker-random-state.md) — Bind the complete label to the live allocation, verify the new stack guard and hold the scheduler query.
 - [0261 — Return the Android linker's scheduling policy](0261-return-the-android-linker-scheduling-policy.md) — Return the ordinary policy for the pinned thread, recheck its named allocation and hold the 48 KiB stack request.
+- [0262 — Map the Android linker's additional stacks](0262-map-the-android-linker-additional-stacks.md) — Supply twelve zeroed pages alongside both existing allocations and hold the request to protect the first four.
 
 
 ### Decision numbers in earlier branches

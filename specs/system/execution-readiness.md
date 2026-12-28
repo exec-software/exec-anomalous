@@ -1,8 +1,8 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker scheduling policy (2026-12-27)
+## Android 16 linker additional stacks (2026-12-28)
 
-The pinned x86-64 `linker64` runs eleven times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs twelve times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -49,6 +49,13 @@ supervisor checks the stack guard again. Bionic requests a private
 anonymous read/write mapping for 49,152 bytes. The observer holds this
 third `mmap` with all six arguments visible. No stack pages are added.
 
+The twelfth launch returns `0x180000000` for the third allocation.
+The twelve pages start zeroed, writable and non-executable. Both
+earlier mappings remain live. Bionic calls
+`mprotect(0x180000000, 16384, PROT_NONE)`. The observer receives three
+arguments. The supervisor leaves the protection request unanswered
+and withdraws the allocations in reverse order.
+
 From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
@@ -71,8 +78,9 @@ loading, APKs and framework services remain open.
 [ADR 0238](../../docs/adr/0238-map-the-android-linker-random-state.md) ·
 [ADR 0260](../../docs/adr/0260-name-the-android-linker-random-state.md) ·
 [ADR 0261](../../docs/adr/0261-return-the-android-linker-scheduling-policy.md) ·
+[ADR 0262](../../docs/adr/0262-map-the-android-linker-additional-stacks.md) ·
 [Reproduction](../../tools/android-ndk/README.md) ·
-[Measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Scheduler.md)
+[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

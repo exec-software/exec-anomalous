@@ -9,7 +9,21 @@ pub(in crate::arch::x86_64) fn arguments(sequence: u64, raw: [u64; 6]) -> Option
         // All six inputs are public for the pinned allocation. Refuse an
         // unexpected tuple before it can expose scratch registers.
         12 if raw == [0, 0xc000, 3, 0x22, 0xffff_ffff, 0] => Some(raw),
+        // Only the leading three registers belong to the protection
+        // request. Never expose the previous mapping's scratch arguments.
+        13 if matches!(raw, [0x1_8000_0000, 0x4000, 0, ..]) => {
+            Some([raw[0], raw[1], raw[2], 0, 0, 0])
+        }
         _ => None,
+    }
+}
+
+pub(super) fn argument_count(sequence: u64) -> u64 {
+    match sequence {
+        11 => 1,
+        12 => 6,
+        13 => 3,
+        _ => unreachable!(),
     }
 }
 
@@ -20,8 +34,13 @@ pub(super) fn frame(words: &[u64; 22], sequence: u64) -> [u64; 22] {
     for i in [0, 2, 6, 10, 15, 16, 17, 18, 19, 20, 21] {
         public[i] = words[i];
     }
+    if sequence == 12 || sequence == 13 {
+        // RSI and RDX are inputs for both mmap and mprotect.
+        public[5] = words[5];
+        public[3] = words[3];
+    }
     if sequence == 12 {
-        for i in [3, 5, 7, 8, 9] {
+        for i in [7, 8, 9] {
             public[i] = words[i];
         }
     }
@@ -43,6 +62,25 @@ mod tests {
             ]
         );
         assert_eq!(arguments(11, [7; 6]), Some([7, 0, 0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn protection_query_masks_scratch_and_checks_the_exact_subrange() {
+        let raw = [0x1_8000_0000, 0x4000, 0, 11, 22, 33];
+        assert_eq!(arguments(13, raw), Some([raw[0], raw[1], 0, 0, 0, 0]));
+        for index in 0..3 {
+            let mut different = raw;
+            different[index] ^= 1;
+            assert_eq!(arguments(13, different), None);
+        }
+        let original = core::array::from_fn(|i| i as u64 + 1);
+        assert_eq!(
+            frame(&original, 13),
+            [
+                1, 0, 3, 4, 0, 6, 7, 0, 0, 0, 11, 0, 0, 0, 0, 16, 17, 18, 19, 20, 21, 22
+            ]
+        );
+        assert_eq!(arguments(14, raw), None);
     }
 
     #[test]

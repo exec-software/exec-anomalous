@@ -21,27 +21,26 @@ The host sends it after boot, and the guest checks its digest before
 accepting a key. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
 still check the console call and refusal paths.
 
-## Current Android checkpoint — Bionic requests its additional stacks
+## Current Android checkpoint — Bionic requests a stack guard region
 
-`./djinn run -- android-linker-smoke` runs eleven launches. The tenth
-stops at `sched_getscheduler(0)`. In the eleventh, the observer returns
-`SCHED_OTHER` (0) for the initial thread. The guest checks both live
-mappings, the name `arc4random data`, the registered thread ID and
-the stack guard. Bionic asks for a private, writable 48 KiB mapping.
-The guest holds that request and releases the two earlier allocations.
+`./djinn run -- android-linker-smoke` runs twelve launches. The eleventh
+holds the 48 KiB allocation request. In the twelfth, Bionic receives
+`0x180000000` while the 12 KiB thread allocation and named random state
+remain live. It asks to remove access to the first 16 KiB with
+`mprotect(0x180000000, 16384, PROT_NONE)`. The guest holds this call
+and retires all three allocations in reverse order.
 
-Next, supply that third mapping while keeping the thread and random
-state intact. Check how Bionic divides the allocation before granting
-any protection changes. Only the stock emulator has printed the dynamic
-program's 21 bytes and exited successfully.
+Next, protect just those four pages, verify that the remaining eight
+stay writable and observe the next call. The dynamic API 35 program
+has only printed its 21 bytes on the stock emulator.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0261](../../docs/adr/0261-return-the-android-linker-scheduling-policy.md) ·
+[ADR 0262](../../docs/adr/0262-map-the-android-linker-additional-stacks.md) ·
 [Run the checks](../../tools/android-ndk/README.md) ·
-[Linker measurements](../Development/2026-12-27%20Android%20Linker%20Scheduler.md)
+[Linker measurements](../Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
 
 Keep Linux as a regression while Android work continues. The Windows
 console experiment runs independently of Android and the Apple work.

@@ -853,6 +853,15 @@ fn latest_graft_retains_thread_pages_until_the_heap_is_withdrawn() {
 
 #[test]
 fn android_second_mapping_keeps_three_thread_pages_until_reverse_withdrawal() {
+    android_mapping_lifecycle(false);
+}
+
+#[test]
+fn android_third_mapping_preserves_thread_and_state_through_twelve_stack_pages() {
+    android_mapping_lifecycle(true);
+}
+
+fn android_mapping_lifecycle(with_stacks: bool) {
     let mut ledger = vec![0; frames];
     let mut allocator = allocator(&mut ledger);
     let initial = allocator.accounting();
@@ -982,6 +991,9 @@ fn android_second_mapping_keeps_three_thread_pages_until_reverse_withdrawal() {
 
         memory.active = other_root;
         memory.set(data.base, 0, 0x5678);
+        if with_stacks {
+            exercise_android_stacks(view, &second, &mut allocator, &mut memory);
+        }
         second.detach(view, &mut memory).unwrap();
         second.confirm_invalidation(view, &mut memory).unwrap();
         sibling.confirm_withdrawal().unwrap();
@@ -1003,5 +1015,135 @@ fn android_second_mapping_keeps_three_thread_pages_until_reverse_withdrawal() {
         );
         release_pair(&mut caller, &mut thread, &mut allocator, &mut memory);
         assert_eq!(allocator.accounting(), initial);
+    }
+}
+
+/// Exercise the twelve-page sibling beside the original thread and state.
+/// Its publication must not transfer ownership of either earlier extent.
+unsafe fn exercise_android_stacks(
+    prior: owners<'_>,
+    state: &anonymous_graft,
+    allocator: &mut frame_allocator<'_>,
+    memory: &mut model_memory,
+) {
+    let before = allocator.accounting();
+    let root = prior.caller.root_address().unwrap();
+    let tls = prior.primary_mapping.data_range(0).unwrap();
+    let random = prior.anonymous.data_range(0).unwrap();
+    let base = 6 << 30;
+    // SAFETY: This model retains exclusive access to every owner, the
+    // allocator and the inactive caller across publication and withdrawal.
+    unsafe {
+        let mut stacks = prepare_extent(prior.caller, allocator, memory, base, 12);
+        let data = stacks.mapping().data_range(0).unwrap();
+        let active = allocator.accounting();
+        assert_eq!(active.data_owned, before.data_owned + 12);
+        assert_eq!(active.table_owned, before.table_owned + 4);
+        assert_eq!(active.active_leases, before.active_leases + 2);
+        assert_eq!(active.bound_leases, before.bound_leases + 2);
+        let mut third = anonymous_graft::prepare(
+            with_newer(prior, state, stacks.mapping()),
+            allocator,
+            memory,
+        )
+        .unwrap();
+        stacks
+            .publish(|mapping, _, _| {
+                third
+                    .publish(with_newer(prior, state, mapping), allocator, memory)
+                    .unwrap();
+                publication_result::published
+            })
+            .unwrap();
+        let view = with_newer(prior, state, stacks.mapping());
+        assert_eq!(third.admit_hardware_use(view, allocator, memory), Ok(root));
+        assert!(state.verify_selection(prior, memory).is_err());
+        assert!(
+            third
+                .verify_selection(
+                    owners {
+                        older: None,
+                        ..view
+                    },
+                    memory
+                )
+                .is_err()
+        );
+        assert_eq!(third.verify_selection(view, memory), Ok(root));
+
+        for (direction, active_root) in [
+            (copy_direction::to_user, root),
+            (copy_direction::from_user, other_root),
+        ] {
+            memory.active = active_root;
+            let mut copy = |address, length| {
+                let origin = if active_root == root {
+                    copy_origin::current_caller
+                } else {
+                    copy_origin::suspended_under(other_root)
+                };
+                third.preflight_user_copy(view, memory, origin, direction, address, length)
+            };
+            for (start, range) in [(window_base, tls), (anonymous_base, random), (base, data)] {
+                for page in 0..range.length / page_size {
+                    let offset = page * page_size;
+                    let spans = copy(start + offset, page_size as usize).unwrap();
+                    assert_eq!(
+                        spans.ranges(),
+                        &[physical_range::new(range.base + offset, page_size)]
+                    );
+                }
+                assert_eq!(
+                    copy(start + range.length - 1, 2).err(),
+                    Some(user_copy_error::unmapped)
+                );
+            }
+            for offset in [4 * page_size, 11 * page_size] {
+                let spans = copy(base + offset - 1, 2).unwrap();
+                assert_eq!(
+                    spans.ranges(),
+                    &[
+                        physical_range::new(data.base + offset - 1, 1),
+                        physical_range::new(data.base + offset, 1)
+                    ]
+                );
+            }
+        }
+
+        memory.active = other_root;
+        let paths = third.observe_endpoints(view, memory).unwrap();
+        let table = paging::entry_address(paths[0][2]);
+        // Reject a changed interior PTE or a new page beyond the extent,
+        // even when accessing a different live owner.
+        for slot in [4, 11, 12] {
+            let word = memory.get(table, slot);
+            memory.set(table, slot, word ^ writable);
+            assert_eq!(
+                third
+                    .preflight_user_copy(
+                        view,
+                        memory,
+                        copy_origin::suspended_under(other_root),
+                        copy_direction::from_user,
+                        anonymous_base,
+                        8
+                    )
+                    .err(),
+                Some(user_copy_error::translation_mismatch)
+            );
+            memory.set(table, slot, word);
+        }
+        memory.set(data.base, 0, 0xaaaa);
+        memory.set(data.base + 11 * page_size, 0, 0xbbbb);
+        third.detach(view, memory).unwrap();
+        third.confirm_invalidation(view, memory).unwrap();
+        stacks.confirm_withdrawal().unwrap();
+        stacks.cleanup(allocator, memory).unwrap();
+        assert_eq!(allocator.accounting(), before);
+        assert_eq!(memory.get(data.base, 0), 0);
+        assert_eq!(memory.get(data.base + 11 * page_size, 0), 0);
+        assert_eq!(memory.get(random.base, 0), 0x5678);
+        assert_eq!(memory.get(tls.base, 0), 0x1234);
+        assert_eq!(state.verify_selection(prior, memory), Ok(root));
     }
 }

@@ -555,6 +555,10 @@ The [eleventh launch](../../docs/adr/0261-return-the-android-linker-scheduling-p
 returns `SCHED_OTHER` to the initial thread. The named allocation and
 the stack guard survive the reply. The observer holds Bionic's request
 for a third allocation of 48 KiB for additional stacks.
+The [twelfth launch](../../docs/adr/0262-map-the-android-linker-additional-stacks.md)
+provides twelve pages alongside the other two allocations. Bionic asks
+to remove access to the first four pages. The observer holds this
+`mprotect` and the supervisor retires the newest allocation first.
 
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,

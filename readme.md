@@ -169,12 +169,12 @@ it. Searches and changes to the view preserve the file's identity and history.
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
 - The [Android NDK test](tools/android-ndk/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0261-return-the-android-linker-scheduling-policy.md)
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0262-map-the-android-linker-additional-stacks.md)
   sets up the initial thread, supplies 40 bytes from guest RDRAND and
   names the page used for Bionic's random state. The linker receives
-  `SCHED_OTHER` and requests 48 KiB for additional stacks. The guest holds
-  that request. The dynamic program has yet to reach its entry point.
-  Anomalous cannot launch APKs.
+  48 KiB for additional stacks and asks to protect the first 16 KiB.
+  The guest holds that request. The dynamic program has yet to reach
+  its entry point. Anomalous cannot launch APKs.
 - The [Windows x64 test](tools/windows-x64/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.

@@ -1,4 +1,4 @@
-//! Thread storage and one independent anonymous sibling in a suspended launch.
+//! Thread storage, named random state and additional stacks for a suspended launch.
 //! A proposal records placement and identity. Only a live, prepared scheduler
 //! reply can publish it, using the same retained root and allocator.
 use super::*;
@@ -20,6 +20,8 @@ pub(in crate::arch::x86_64) const length: u64 = 3 * page_size;
 const start: u64 = 1 << 32;
 pub(in crate::arch::x86_64) const state_length: u64 = 1104;
 const state_start: u64 = 5 << 30;
+pub(in crate::arch::x86_64) const stack_length: u64 = 12 * page_size;
+const stack_start: u64 = 6 << 30;
 const budget: runtime_budget = runtime_budget {
     virtual_pages: 3,
     data_pages: 3,
@@ -42,18 +44,43 @@ pub(super) struct retained {
     owner: runtime_mapping<()>,
     graft: Option<pdpt_graft>,
     fingerprint: u64,
-    state: Option<state_allocation>,
+    state: Option<sibling>,
+    stack: Option<sibling>,
     live: frame_accounting,
     committed: bool,
 }
 
-struct state_allocation {
+struct sibling {
     name: Option<name::binding>,
     proposal: proposal,
     owner: runtime_mapping<()>,
     graft: Option<anonymous_graft>,
     live: frame_accounting,
     committed: bool,
+}
+
+impl sibling {
+    fn attached(&self, parent: proposal, before: frame_accounting) -> bool {
+        self.committed
+            && self.proposal.caller == parent.caller
+            && self.proposal.root == parent.root
+            && self.proposal.veil == parent.veil
+            && self.proposal.before == before
+            && self.graft.is_some()
+            && self.owner.phase() == runtime_phase::published
+    }
+
+    fn admitted(&self) -> Result<(&anonymous_graft, &staged_mapping), user_copy_error> {
+        if !self.committed || self.owner.phase() != runtime_phase::published {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        Ok((
+            self.graft
+                .as_ref()
+                .ok_or(user_copy_error::owner_unavailable)?,
+            self.owner.mapping(),
+        ))
+    }
 }
 
 impl retained {
@@ -75,6 +102,10 @@ impl retained {
         self.state.is_some()
     }
 
+    pub(super) fn has_stack(&self) -> bool {
+        self.stack.is_some()
+    }
+
     pub(super) fn composition<'a>(
         &'a self,
         caller: &'a staged_mapping,
@@ -84,20 +115,20 @@ impl retained {
             .state
             .as_ref()
             .ok_or(user_copy_error::owner_unavailable)?;
-        if !state.committed || state.owner.phase() != runtime_phase::published {
-            return Err(user_copy_error::owner_unavailable);
-        }
+        // Only the newest edge authenticates the complete composed tree.
+        let state_view = state.admitted()?;
+        let ((graft, anonymous), older) = match &self.stack {
+            Some(stack) => (stack.admitted()?, Some(state_view)),
+            None => (state_view, None),
+        };
         Ok((
-            state
-                .graft
-                .as_ref()
-                .ok_or(user_copy_error::owner_unavailable)?,
+            graft,
             owners {
                 caller,
                 primary,
                 primary_mapping,
-                anonymous: state.owner.mapping(),
-                older: None,
+                anonymous,
+                older,
             },
         ))
     }
@@ -107,23 +138,26 @@ impl retained {
             && self.proposal.caller == caller
             && self.proposal.root == root
             && self.admitted().is_ok()
-            && self.state.as_ref().is_none_or(|state| {
-                state.committed
-                    && state.proposal.caller == caller
-                    && state.proposal.root == root
-                    && state.proposal.veil == self.proposal.veil
-                    && state.proposal.before == self.live
-                    && state.graft.is_some()
-                    && state.owner.phase() == runtime_phase::published
-            })
+            && match &self.state {
+                None => self.stack.is_none(),
+                Some(state) => {
+                    state.attached(self.proposal, self.live)
+                        && self.stack.as_ref().is_none_or(|stack| {
+                            state.name.is_some()
+                                && stack.name.is_none()
+                                && stack.attached(self.proposal, state.live)
+                        })
+                }
+            }
     }
 
     pub(super) fn successor(&self, call: &scheduler_call_authorization) -> bool {
         let previous = self
-            .state
+            .stack
             .as_ref()
-            .map_or(self.proposal.correlation, |state| {
-                state.proposal.correlation
+            .or(self.state.as_ref())
+            .map_or(self.proposal.correlation, |entry| {
+                entry.proposal.correlation
             });
         let current = call.correlation_words();
         self.proposal.caller == call.caller()
@@ -141,6 +175,12 @@ impl owned_execution_group<3> {
             .is_some_and(retained::has_state)
     }
 
+    pub(in crate::arch::x86_64) fn has_android_stack_mapping(&self) -> bool {
+        self.android_mapping
+            .as_ref()
+            .is_some_and(retained::has_stack)
+    }
+
     pub(in crate::arch::x86_64) fn android_state_named(&self) -> bool {
         self.android_mapping
             .as_ref()
@@ -148,10 +188,7 @@ impl owned_execution_group<3> {
             .is_some_and(|state| state.name.is_some())
     }
 
-    fn name_owner(
-        &mut self,
-        prepared: &prepared_scheduler_call_reply<'_>,
-    ) -> &mut state_allocation {
+    fn name_owner(&mut self, prepared: &prepared_scheduler_call_reply<'_>) -> &mut sibling {
         let call = prepared.authorization();
         let root = self.root(0).unwrap_or_else(|e| fail(e));
         let slot = self
@@ -197,6 +234,20 @@ impl owned_execution_group<3> {
         state.name = Some(checked);
     }
 
+    fn next_android_name(
+        &mut self,
+        prepared: &prepared_scheduler_call_reply<'_>,
+        fresh: [u8; name::width],
+    ) -> (&mut sibling, name::binding) {
+        let ticket = prepared.authorization().correlation_words();
+        let state = self.name_owner(prepared);
+        let checked = state
+            .name
+            .and_then(|name| name.successor(ticket, fresh))
+            .unwrap_or_else(|| fail("android_name_successor"));
+        (state, checked)
+    }
+
     // Consume the next ticket only at commit. A refused result must leave
     // the live name anchored to the preceding publication.
     pub(in crate::arch::x86_64) fn commit_android_named_successor(
@@ -204,12 +255,7 @@ impl owned_execution_group<3> {
         prepared: prepared_scheduler_call_reply<'_>,
         fresh: [u8; name::width],
     ) {
-        let state = self.name_owner(&prepared);
-        let ticket = prepared.authorization().correlation_words();
-        let checked = state
-            .name
-            .and_then(|name| name.successor(ticket, fresh))
-            .unwrap_or_else(|| fail("android_name_successor"));
+        let (state, checked) = self.next_android_name(&prepared, fresh);
         prepared.commit();
         state.name = Some(checked);
     }
@@ -220,7 +266,9 @@ impl owned_execution_group<3> {
     ) -> frame_accounting {
         match &self.android_mapping {
             None => initial,
-            Some(slot) if slot.proposal.before == initial && !slot.has_state() => slot.live,
+            Some(slot) if slot.proposal.before == initial && slot.stack.is_none() => {
+                slot.state.as_ref().map_or(slot.live, |state| state.live)
+            }
             _ => fail("android_mapping_baseline"),
         }
     }
@@ -230,18 +278,37 @@ impl owned_execution_group<3> {
         if !launch.has_multi_region_profile() || self.loader_mapping.is_some() {
             fail("android_mapping_owner");
         }
-        let retained;
+        let thread;
+        let both;
         let (occupied, address, requested, limit) = match &self.android_mapping {
             None => (&[][..], start, length, budget),
             Some(slot) if slot.live == before && !slot.has_state() => {
-                retained = [slot.owner.geometry()];
+                thread = [slot.owner.geometry()];
                 (
-                    &retained[..],
+                    &thread[..],
                     state_start,
                     state_length,
                     runtime_budget {
                         virtual_pages: 1,
                         data_pages: 1,
+                        table_frames: 4,
+                    },
+                )
+            }
+            Some(slot) if slot.stack.is_none() => {
+                let state = slot
+                    .state
+                    .as_ref()
+                    .filter(|state| state.name.is_some() && state.live == before)
+                    .unwrap_or_else(|| fail("android_stack_baseline"));
+                both = [slot.owner.geometry(), state.owner.geometry()];
+                (
+                    &both[..],
+                    stack_start,
+                    stack_length,
+                    runtime_budget {
+                        virtual_pages: stack_length / page_size,
+                        data_pages: stack_length / page_size,
                         table_frames: 4,
                     },
                 )
@@ -298,16 +365,14 @@ impl owned_execution_group<3> {
         )
     }
 
-    /// Consume the exact prepared transition here, before dispatch can resume.
-    #[inline(never)]
-    pub(in crate::arch::x86_64) fn commit_android_mapping(
-        &mut self,
-        allocator: &mut frame_allocator<'_>,
-        circles: &mut circle_table,
-        prepared: prepared_scheduler_call_reply<'_>,
+    fn confirmed_android_plan(
+        &self,
+        allocator: &frame_allocator<'_>,
+        circles: &circle_table,
+        prepared: &prepared_scheduler_call_reply<'_>,
         staged: proposal,
         result: u64,
-    ) {
+    ) -> runtime_plan {
         let (current, plan) = self.propose_android_mapping(
             prepared.tasks(),
             circles,
@@ -323,9 +388,50 @@ impl owned_execution_group<3> {
         {
             fail("android_mapping_proposal");
         }
+        plan
+    }
+
+    /// Publish the third extent and advance the existing name under one
+    /// prepared reply. Neither becomes visible to a resumed task separately.
+    #[inline(never)]
+    pub(in crate::arch::x86_64) fn commit_android_stack_mapping(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        prepared: prepared_scheduler_call_reply<'_>,
+        staged: proposal,
+        result: u64,
+        fresh: [u8; name::width],
+    ) {
+        let plan = self.confirmed_android_plan(allocator, circles, &prepared, staged, result);
+        let (_, checked) = self.next_android_name(&prepared, fresh);
+        let base = self.launches[0].as_ref().unwrap().mapping();
+        let slot = self.android_mapping.as_mut().unwrap();
+        slot.publish_sibling(base, plan, staged, allocator, circles, &mut self.access);
+        let state = slot.state.as_mut().unwrap();
+        let stack = slot.stack.as_mut().unwrap();
+        prepared.commit();
+        state.name = Some(checked);
+        stack.committed = true;
+    }
+
+    /// Consume the exact prepared transition here, before dispatch can resume.
+    #[inline(never)]
+    pub(in crate::arch::x86_64) fn commit_android_mapping(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        prepared: prepared_scheduler_call_reply<'_>,
+        staged: proposal,
+        result: u64,
+    ) {
+        if self.has_android_state_mapping() {
+            fail("android_mapping_needs_name");
+        }
+        let plan = self.confirmed_android_plan(allocator, circles, &prepared, staged, result);
         let base = self.launches[0].as_ref().unwrap().mapping();
         if let Some(slot) = self.android_mapping.as_mut() {
-            slot.publish_state(base, plan, staged, allocator, circles, &mut self.access);
+            slot.publish_sibling(base, plan, staged, allocator, circles, &mut self.access);
             prepared.commit();
             slot.state.as_mut().unwrap().committed = true;
             return;
@@ -341,6 +447,7 @@ impl owned_execution_group<3> {
             graft: None,
             fingerprint,
             state: None,
+            stack: None,
             live: staged.before,
             committed: false,
         });
@@ -406,8 +513,9 @@ impl owned_execution_group<3> {
         (slot.owner.mapping().disjoint_from(data)
             && slot
                 .state
-                .as_ref()
-                .is_none_or(|state| state.owner.mapping().disjoint_from(data)))
+                .iter()
+                .chain(slot.stack.iter())
+                .all(|entry| entry.owner.mapping().disjoint_from(data)))
         .then_some((region, data))
     }
 
@@ -433,9 +541,10 @@ impl owned_execution_group<3> {
             fail("android_mapping_release");
         }
         let base = self.launches[0].as_ref().unwrap().mapping();
-        if slot.has_state() {
-            // SAFETY: The same terminal exclusion covers both detachments.
-            unsafe { slot.release_state(base, allocator, circles, &mut self.access) };
+        while slot.has_state() {
+            // SAFETY: The same terminal exclusion covers every detachment.
+            // Remove stacks before state, then the original thread pages.
+            unsafe { slot.release_latest(base, allocator, circles, &mut self.access) };
         }
         if allocator.accounting() != slot.live {
             fail("android_mapping_remaining");
@@ -523,7 +632,7 @@ fn prepare_zeroed(
 
 impl retained {
     #[inline(never)]
-    fn publish_state(
+    fn publish_sibling(
         &mut self,
         caller: &staged_mapping,
         plan: runtime_plan,
@@ -532,16 +641,29 @@ impl retained {
         circles: &mut circle_table,
         access: &mut bootstrap_physical_access_group<3>,
     ) {
-        if self.state.is_some()
-            || !self.attached(staged.caller, 0, staged.root)
-            || staged.before != self.live
-            || staged.requested != state_length
-        {
-            fail("android_state_owner");
+        if self.stack.is_some() || !self.attached(staged.caller, 0, staged.root) {
+            fail("android_sibling_owner");
         }
+        let (target, older) = match staged.requested {
+            state_length if self.state.is_none() && staged.before == self.live => {
+                (&mut self.state, None)
+            }
+            stack_length => {
+                let state = self
+                    .state
+                    .as_ref()
+                    .filter(|state| state.name.is_some() && staged.before == state.live)
+                    .unwrap_or_else(|| fail("android_stack_owner"));
+                (
+                    &mut self.stack,
+                    Some((state.graft.as_ref().unwrap(), state.owner.mapping())),
+                )
+            }
+            _ => fail("android_sibling_size"),
+        };
         let primary = self.graft.as_ref().unwrap();
         let primary_mapping = self.owner.mapping();
-        let state = self.state.insert(state_allocation {
+        let entry = target.insert(sibling {
             name: None,
             proposal: staged,
             owner: runtime_mapping::new(plan, ()),
@@ -549,60 +671,60 @@ impl retained {
             live: staged.before,
             committed: false,
         });
-        state.live = prepare_zeroed(&mut state.owner, allocator, access, staged);
+        entry.live = prepare_zeroed(&mut entry.owner, allocator, access, staged);
         let view = owners {
             caller,
             primary,
             primary_mapping,
-            anonymous: state.owner.mapping(),
-            older: None,
+            anonymous: entry.owner.mapping(),
+            older,
         };
-        // SAFETY: All three owners are retained, inactive and exclusively
+        // SAFETY: All owners are retained, inactive and exclusively
         // controlled by the prepared reply. Verify the empty sibling slot.
         let graft = unsafe { anonymous_graft::prepare(view, allocator, access) }
-            .unwrap_or_else(|_| fail("android_state_graft"));
+            .unwrap_or_else(|_| fail("android_sibling_graft"));
         circles
             .attach_child(staged.caller.circle(), circle_child_kind::mapping)
-            .unwrap_or_else(|_| fail("android_state_child"));
-        let graft = state.graft.insert(graft);
+            .unwrap_or_else(|_| fail("android_sibling_child"));
+        let graft = entry.graft.insert(graft);
         // SAFETY: Neither participant can resume during publication. Any
         // uncertain parent store halts with all owners and leases retained.
         unsafe {
-            state.owner.publish(|mapping, _, _| {
+            entry.owner.publish(|mapping, _, _| {
                 let view = owners {
                     caller,
                     primary,
                     primary_mapping,
                     anonymous: mapping,
-                    older: None,
+                    older,
                 };
                 graft
                     .publish(view, allocator, access)
-                    .unwrap_or_else(|_| fail("android_state_publish"));
+                    .unwrap_or_else(|_| fail("android_sibling_publish"));
                 publication_result::published
             })
         }
-        .unwrap_or_else(|_| fail("android_state_phase"));
+        .unwrap_or_else(|_| fail("android_sibling_phase"));
         let view = owners {
             caller,
             primary,
             primary_mapping,
-            anonymous: state.owner.mapping(),
-            older: None,
+            anonymous: entry.owner.mapping(),
+            older,
         };
-        // SAFETY: Both directories and the original caller tree remain
+        // SAFETY: All directories and the original caller tree remain
         // pinned. Only the composed caller root can be selected on commit.
         let root = unsafe { graft.admit_hardware_use(view, allocator, access) }
-            .unwrap_or_else(|_| fail("android_state_admission"));
-        if root != staged.root || allocator.accounting() != state.live {
-            fail("android_state_root");
+            .unwrap_or_else(|_| fail("android_sibling_admission"));
+        if root != staged.root || allocator.accounting() != entry.live {
+            fail("android_sibling_root");
         }
     }
 
     /// # Safety
     /// All tasks are terminal on the bootstrap root. Keep the primary
-    /// directory, both sets of leases and the independent alias pinned.
-    unsafe fn release_state(
+    /// directory, all surviving owners and the independent alias pinned.
+    unsafe fn release_latest(
         &mut self,
         caller: &staged_mapping,
         allocator: &mut frame_allocator<'_>,
@@ -610,52 +732,62 @@ impl retained {
         access: &mut bootstrap_physical_access_group<3>,
     ) {
         if !self.attached(self.proposal.caller, 0, self.proposal.root) {
-            fail("android_state_binding");
+            fail("android_sibling_binding");
         }
-        let state = self.state.as_mut().unwrap();
-        if state.live != allocator.accounting() {
-            fail("android_state_accounting");
+        let (target, older, previous) = if self.stack.is_some() {
+            let state = self.state.as_ref().unwrap();
+            (
+                &mut self.stack,
+                Some((state.graft.as_ref().unwrap(), state.owner.mapping())),
+                state.live,
+            )
+        } else {
+            (&mut self.state, None, self.live)
+        };
+        let entry = target.as_mut().unwrap();
+        if entry.live != allocator.accounting() {
+            fail("android_sibling_accounting");
         }
-        state.committed = false;
+        entry.committed = false;
         let view = owners {
             caller,
             primary: self.graft.as_ref().unwrap(),
             primary_mapping: self.owner.mapping(),
-            anonymous: state.owner.mapping(),
-            older: None,
+            anonymous: entry.owner.mapping(),
+            older,
         };
-        let graft = state.graft.as_mut().unwrap();
+        let graft = entry.graft.as_mut().unwrap();
         view.verify_leases(allocator)
-            .unwrap_or_else(|_| fail("android_state_leases"));
+            .unwrap_or_else(|_| fail("android_sibling_leases"));
         // SAFETY: Remove only this edge, invalidate non-global translations
-        // on the sole BSP and revalidate the surviving primary before free.
+        // on the sole BSP and revalidate surviving owners before release.
         unsafe {
             graft
                 .detach(view, access)
-                .unwrap_or_else(|_| fail("android_state_detach"));
+                .unwrap_or_else(|_| fail("android_sibling_detach"));
             paging::write_cr3(paging::read_cr3());
             if !access.is_current() {
-                fail("android_state_flush");
+                fail("android_sibling_flush");
             }
             graft
                 .confirm_invalidation(view, access)
-                .unwrap_or_else(|_| fail("android_state_invalidate"));
-            state
+                .unwrap_or_else(|_| fail("android_sibling_invalidate"));
+            entry
                 .owner
                 .confirm_withdrawal()
-                .unwrap_or_else(|_| fail("android_state_withdraw"));
-            if state.owner.cleanup(allocator, access).is_err()
-                && state.owner.cleanup(allocator, access).is_err()
+                .unwrap_or_else(|_| fail("android_sibling_withdraw"));
+            if entry.owner.cleanup(allocator, access).is_err()
+                && entry.owner.cleanup(allocator, access).is_err()
             {
-                fail("android_state_cleanup");
+                fail("android_sibling_cleanup");
             }
         }
         circles
-            .detach_child(state.proposal.caller.circle(), circle_child_kind::mapping)
-            .unwrap_or_else(|_| fail("android_state_unbind"));
-        if allocator.accounting() != self.live || state.owner.mapping().retained_leases() != 0 {
-            fail("android_state_restore");
+            .detach_child(entry.proposal.caller.circle(), circle_child_kind::mapping)
+            .unwrap_or_else(|_| fail("android_sibling_unbind"));
+        if allocator.accounting() != previous || entry.owner.mapping().retained_leases() != 0 {
+            fail("android_sibling_restore");
         }
-        self.state = None;
+        *target = None;
     }
 }

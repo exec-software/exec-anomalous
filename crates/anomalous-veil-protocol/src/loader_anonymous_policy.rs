@@ -51,38 +51,51 @@ pub fn anonymous_mapping(
     })
 }
 
+// Bionic's x86-64 wrapper writes the unused descriptor through R8D,
+// zero-extending it. Keep every argument and the immediate receipt in
+// the comparison, including the unrounded byte count of the second call.
+#[inline(never)]
+fn android_mapping(
+    request: &invocation,
+    acknowledged_sequence: u64,
+    sequence: u64,
+    byte_length: u64,
+) -> Option<anonymous_mapping_intent> {
+    let [0, length, 3, 0x22, 0xffff_ffff, 0] = request.arguments() else {
+        return None;
+    };
+    (acknowledged_sequence == sequence - 1
+        && request.sequence() == sequence
+        && request.number() == 9
+        && length == byte_length)
+        .then_some(anonymous_mapping_intent {
+            sequence,
+            byte_length,
+        })
+}
+
 /// Bionic allocates three pages for temporary TLS after the gettid reply.
-/// Its x86-64 wrapper writes the unused descriptor through R8D, zero-extending it.
 pub fn android_thread_storage(
     request: invocation,
     acknowledged_sequence: u64,
 ) -> Option<anonymous_mapping_intent> {
-    let [0, length @ 12_288, 3, 0x22, 0xffff_ffff, 0] = request.arguments() else {
-        return None;
-    };
-    (acknowledged_sequence == 3 && request.sequence() == 4 && request.number() == 9).then_some(
-        anonymous_mapping_intent {
-            sequence: request.sequence(),
-            byte_length: length,
-        },
-    )
+    android_mapping(&request, acknowledged_sequence, 4, 12_288)
 }
 
-/// After getrandom, Bionic requests 1,104 bytes. Keep the unrounded
-/// length in the proposal even though the native receipt covers one page.
+/// The random state uses 1,104 bytes of a page after getrandom.
 pub fn android_second_mapping(
     request: invocation,
     acknowledged_sequence: u64,
 ) -> Option<anonymous_mapping_intent> {
-    let [0, length @ 1104, 3, 0x22, 0xffff_ffff, 0] = request.arguments() else {
-        return None;
-    };
-    (acknowledged_sequence == 8 && request.sequence() == 9 && request.number() == 9).then_some(
-        anonymous_mapping_intent {
-            sequence: request.sequence(),
-            byte_length: length,
-        },
-    )
+    android_mapping(&request, acknowledged_sequence, 9, 1104)
+}
+
+/// The ordinary policy reply precedes the 48 KiB additional stacks.
+pub fn android_stack_mapping(
+    request: invocation,
+    acknowledged_sequence: u64,
+) -> Option<anonymous_mapping_intent> {
+    android_mapping(&request, acknowledged_sequence, 12, 49_152)
 }
 
 /// After the refused brk growth, libc requests one MiB of private RW data.
@@ -183,6 +196,52 @@ mod tests {
                 changed[index] ^= 1 << bit;
                 let query = invocation::new(9, 9, changed).unwrap();
                 assert_eq!(android_second_mapping(query, 8), None);
+            }
+        }
+    }
+
+    #[test]
+    fn android_additional_stacks_require_the_scheduler_receipt_and_exact_mapping() {
+        let args = [0, 49_152, 3, 0x22, 0xffff_ffff, 0];
+        let request = invocation::new(12, 9, args).unwrap();
+        let intent = android_stack_mapping(request, 11).unwrap();
+        assert_eq!(intent.sequence(), 12);
+        assert_eq!(intent.byte_length(), 49_152);
+        assert_eq!(
+            intent.permissions(),
+            anonymous_mapping_permissions::user_read_write_no_execute
+        );
+        assert_eq!(android_thread_storage(request, 3), None);
+        assert_eq!(android_second_mapping(request, 8), None);
+        for (sequence, number, acknowledgement) in [
+            (4, 9, 3),
+            (9, 9, 8),
+            (11, 9, 11),
+            (13, 9, 11),
+            (12 | 1 << 32, 9, 11),
+            (12, 10, 11),
+            (12, 9 | 1 << 32, 11),
+            (12, 9, 10),
+            (12, 9, 12),
+            (12, 9, 11 | 1 << 32),
+        ] {
+            let changed = invocation::new(sequence, number, args).unwrap();
+            assert_eq!(android_stack_mapping(changed, acknowledgement), None);
+        }
+        for length in [1104, 12_288, 16_384, 32_768, 49_151, 49_153] {
+            let mut changed = args;
+            changed[1] = length;
+            assert_eq!(
+                android_stack_mapping(invocation::new(12, 9, changed).unwrap(), 11),
+                None
+            );
+        }
+        for index in 0..args.len() {
+            for bit in 0..64 {
+                let mut changed = args;
+                changed[index] ^= 1 << bit;
+                let query = invocation::new(12, 9, changed).unwrap();
+                assert_eq!(android_stack_mapping(query, 11), None);
             }
         }
     }

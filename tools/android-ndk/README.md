@@ -102,7 +102,7 @@ The disk image alone lacks the program and interpreter. Keep the local
 `build/android-linker/` directory for the verification commands. They
 reconstruct the launch from retained files without access to the SDK.
 
-Each boot runs eleven launches of the same interpreter. The smoke test
+Each boot runs twelve launches of the same interpreter. The smoke test
 uses QEMU TCG with `-cpu Nehalem,+rdrand` and allows ten minutes
 per boot. A custom VM must expose RDRAND. If the instruction is
 unavailable or its retry limit is reached, the eighth launch fails
@@ -121,6 +121,7 @@ with `android_entropy_unavailable` before writing to the caller.
 | Ninth | Same first eight returns, then `mmap` returns `0x140000000` | `prctl` to name the mapping `arc4random data` |
 | Tenth | Same first nine returns, then `prctl` returns 0 | `sched_getscheduler(0)` |
 | Eleventh | Same first ten returns, then `sched_getscheduler(0)` returns 0 | Private anonymous read/write `mmap` for 49,152 bytes |
+| Twelfth | Same first eleven returns, then `mmap` returns `0x180000000` | `mprotect(0x180000000, 16384, PROT_NONE)` |
 
 All three tasks retire in each launch. From the fourth launch onward,
 both pointers in `kernel.android_linker_test.mapping_reply` must equal
@@ -156,24 +157,30 @@ zero of `arc4random data`. Replay matches all 16 bytes against the
 retained interpreter. The guest checks the live name and stack guard
 at the next call. It records no guard value.
 
-The tenth launch holds the scheduler query. In the eleventh, look for
+The tenth launch holds the scheduler query. From the eleventh onward, look for
 `kernel.android_linker_test.scheduler_reply` with one rejected result
 of 1 and a return value of 0. Both the earlier hold and this reply have
 `argument_count=1` and `frame_projected=true`. Only the process ID is
 an input. Unused arguments and saved general registers appear as zero.
 
-The last `held` record has `argument_count=6` and `frame_projected=true`.
-Check sequence 12 for syscall 9 with arguments
-`[0, 49152, 3, 34, 4294967295, 0]`. The supervisor compares complete
-frames before omitting saved general registers from the public copies.
-The last `passed` record reports 12 raw calls, 11 returns and 58 native
-operations. Replay verifies reported checks and control flow. It cannot
-measure the quality of the entropy source.
+The eleventh launch holds the third mapping request. In the twelfth,
+check `kernel.android_linker_test.stack_mapping_reply` for six arguments,
+a rejected 16 KiB proposal, two stage refusals and a rejected completion
+with the earlier address `0x140000000`. The successful reply supplies
+49,152 bytes at `0x180000000`. Both earlier allocations remain live.
 
-Regenerate older logs before verification. The verifier needs all eleven
-launches and their matching retained files. Its input limit is 160 KiB
+The last `held` record has `argument_count=3` and `frame_projected=true`.
+Check sequence 13 for syscall 10 with arguments
+`[6442450944, 16384, 0, 0, 0, 0]`. The guest leaves page permissions
+unchanged. It compares complete frames before omitting unused registers.
+The last `passed` record reports 13 raw calls, 12 returns and 64 native
+operations. Replay checks the records and control flow. Only a live
+run can check the private memory contents.
+
+Regenerate older logs before verification. The verifier needs all twelve
+launches and their matching retained files. Its input limit is 192 KiB
 per boot and 4 KiB per record.
 
 The dynamic program's `hello.c` output remains a result from the stock
-emulator. See [ADR 0261](../../docs/adr/0261-return-the-android-linker-scheduling-policy.md)
-and the [guest measurements](../../notebook/Development/2026-12-27%20Android%20Linker%20Scheduler.md).
+emulator. See [ADR 0262](../../docs/adr/0262-map-the-android-linker-additional-stacks.md)
+and the [guest measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md).
