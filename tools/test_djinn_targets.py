@@ -69,6 +69,12 @@ class target_tests(unittest.TestCase):
             "workspace-virtualbox",
             "uniscreen-smoke",
             "uniscreen-render-smoke",
+            "uniscreen-radeon-run",
+            "uniscreen-radeon-smoke",
+            "uniscreen-radeon-reference",
+            "uniscreen-queue-run",
+            "uniscreen-queue-smoke",
+            "uniscreen-queue-reference",
             "uniscreen-drawer-smoke",
             "uniscreen-tooltip-smoke",
             "uniscreen-palette-smoke",
@@ -332,6 +338,35 @@ class target_tests(unittest.TestCase):
         self.process.reset_mock()
         self.assertEqual(self.invoke("uniscreen-render-smoke"), 0)
         self.assertEqual(self.commands(), [compile, execute])
+
+    def test_radeon_uses_checked_guest_and_separates_hardware_from_software(self):
+        for target, mode in (("run", "run"), ("smoke", "check"), ("reference", "reference")):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(f"uniscreen-radeon-{target}"), 0)
+            self.assertEqual(
+                self.commands(),
+                [(*xtask, "uniscreen-image"), ("vesper/radeon/scripts/uniscreen.sh", mode)],
+            )
+        self.process.reset_mock()
+        self.process.side_effect = subprocess.CalledProcessError(19, "cargo")
+        self.assertEqual(self.invoke("uniscreen-radeon-run"), 19)
+        self.assertEqual(self.commands(), [(*xtask, "uniscreen-image")])
+
+    def test_queue_uses_a_separate_image_and_requires_a_successful_build(self):
+        for mode in ("run", "smoke", "reference"):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(f"uniscreen-queue-{mode}"), 0)
+            self.assertEqual(
+                self.commands(),
+                [
+                    (*xtask, "uniscreen-queue-image"),
+                    ("vesper/radeon/scripts/uniscreen.sh", f"queue-{mode}"),
+                ],
+            )
+        self.process.reset_mock()
+        self.process.side_effect = subprocess.CalledProcessError(19, "cargo")
+        self.assertEqual(self.invoke("uniscreen-queue-run"), 19)
+        self.assertEqual(self.commands(), [(*xtask, "uniscreen-queue-image")])
 
     def test_guest_proofs_use_strict_vm_and_clean_private_artifacts(self):
         sdk = "/sdk with spaces"

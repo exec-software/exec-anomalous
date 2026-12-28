@@ -668,7 +668,7 @@ public census-walk receives root as text,
                         end when
                         when not (listing-is-directory with listing being listing, index being ei) then
                             !!! A file: check the size ceiling, then collect it.
-                            variable size-result is size with path being full
+                            variable size-result is nil.std.io::size with path being full
                             variable keep as boolean is yes
                             when size-result.is-error with nothing then
                                 set keep to no
@@ -1457,7 +1457,7 @@ public extract-python receives source as text,
 
     !!! The file's hash and size, for the FileRecord's fields.
     variable hash is (file-hash with path being path)
-    variable size-result is size with path being path
+    variable size-result is nil.std.io::size with path being path
     variable byte-count as number is 0
     when not size-result.is-error with nothing then
         set byte-count to size-result.unwrap with nothing
@@ -1641,7 +1641,7 @@ public extract-rust receives source as text, path as text, language as text retu
     end repeat
 
     variable hash is (file-hash with path being path)
-    variable size-result is size with path being path
+    variable size-result is nil.std.io::size with path being path
     variable byte-count as number is 0
     when not size-result.is-error with nothing then
         set byte-count to size-result.unwrap with nothing
@@ -1853,7 +1853,7 @@ public extract-typescript receives source as text, path as text, language as tex
     end repeat
 
     variable hash is (file-hash with path being path)
-    variable size-result is size with path being path
+    variable size-result is nil.std.io::size with path being path
     variable byte-count as number is 0
     when not size-result.is-error with nothing then
         set byte-count to size-result.unwrap with nothing
@@ -2045,7 +2045,7 @@ public extract-php receives source as text, path as text, language as text retur
     end repeat
 
     variable hash is (file-hash with path being path)
-    variable size-result is size with path being path
+    variable size-result is nil.std.io::size with path being path
     variable byte-count as number is 0
     when not size-result.is-error with nothing then
         set byte-count to size-result.unwrap with nothing
@@ -2228,7 +2228,7 @@ public extract-html receives source as text, path as text, language as text retu
     end repeat
 
     variable hash is (file-hash with path being path)
-    variable size-result is size with path being path
+    variable size-result is nil.std.io::size with path being path
     variable byte-count as number is 0
     when not size-result.is-error with nothing then
         set byte-count to size-result.unwrap with nothing
@@ -2312,7 +2312,7 @@ public extract-nyhtml receives source as text, path as text, language as text re
     end repeat
 
     variable hash is (file-hash with path being path)
-    variable size-result is size with path being path
+    variable size-result is nil.std.io::size with path being path
     variable byte-count as number is 0
     when not size-result.is-error with nothing then
         set byte-count to size-result.unwrap with nothing

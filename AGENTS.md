@@ -40,7 +40,7 @@ Anomalous is pre-alpha operating-system research for people and machines. Read
   and the separate family `exec_rendering_audio_world_*`. The NIL
   framework carries **`exec-nilf`**, and
   splits the same way as it is pulled apart: `exec-nilf-compiler`,
-  `exec-nilf-library`, `exec-nilf-assembler`. See ADR 0172 for the category
+  `exec-nilf-std`, `exec-nilf-assembler`. See ADR 0172 for the category
   scheme and ADR 0177 for the kit.
 - **Every project has a root repository that pulls in its parts.** The root is
   what somebody clones; the parts are what get versioned and shipped. This is

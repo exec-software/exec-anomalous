@@ -18,7 +18,9 @@ parentheses.
 | **oracle** | Observability vessel for structured events, traces, and crash artifacts |
 | **Reliquary** | Native signed executable and package artifact format |
 | **covenant_manifest** | Declarative document describing desired environment state |
-| **Covenant** | Package and environment transaction system |
+| **Covenant** | [Package manager](../specs/system/package-management.md) that checks and selects complete sets of packages. |
+| **Component package** | Independently released part of a program or system. A release identifies the version and exact content to install. |
+| **Package generation** | Immutable selection of component releases for one environment. Rollback selects retained releases in a new generation. |
 | **veil** | Isolated foreign-platform compatibility subsystem |
 | **Canticle** *(proposed)* | Typed, capability-explicit Anomalous command language and its machine-equivalent AST |
 | **Eidolon** *(proposed)* | Lossless framebuffer-trace codec and container |
@@ -48,13 +50,14 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Canvas** | The drawable area of the Uniscreen. Background sources include a plain fill, a particle field, an image, a muted looping movie or a shader. Live content sits above it. The guest currently implements the fill and interactive field. |
 | **Lambda** | The desktop layer that composes applications, data and system controls. |
 | **Oculus** | The desktop compositor. It resolves layout, routes input and combines visual layers into an output frame. |
-| **Vesper** | The driver area. [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon) identifies adapters and targets the Radeon 8060S. [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid) decodes the monitor's preferred timing independently of the adapter. [Threshold retains the boot display](adr/0246-observe-the-preferred-display-timing.md). |
+| **Vesper** | The driver area. [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon) identifies adapters and targets the Radeon 8060S. Its [hosted compositor](adr/0269-render-the-uniscreen-guest-on-a-hosted-radeon.md) uses Linux for GPU submission. The [QEMU queue](adr/0271-queue-booted-uniscreen-scenes.md) lets a booted Uniscreen use that renderer while Threshold retains scanout. [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid) decodes the monitor's preferred timing independently of the adapter. [Threshold retains the boot display](adr/0246-observe-the-preferred-display-timing.md). |
 | **Scanout** | The display engine reading a completed frame for an output. Threshold supplies the initial framebuffer until a display driver takes ownership. |
 | **UNIBAR** | The top bar and its menu. It holds system entries and commands for the current application. |
 | **Elevated tooltip** | A temporary panel above the desk that names a control and can offer a shortcut, current details and a related action. |
 | **Home** | The four loose cards on the UNIBAR. Press once to set the stage aside, then again to return to the surviving cards. |
 | **Split across** | Place two regions side by side. |
 | **Split down** | Place one region above the other. |
+| **Divider** | The shared edge of two staged regions. Drag it or use Shift+Arrow to give one region more space. |
 | **Collapse** | Dismiss a staged arrangement and return to the desk. The underlying cards stay in place. |
 | **Layer** | A way of working with the same desk. Desktop shows usable content. Wiring exposes the shapes and their ports. |
 | **Arrangements** | The desk switcher. It shows the full names of open desks and provides naming and creation commands. |
@@ -66,7 +69,7 @@ Settings inlay on the Uniscreen.” It leaves the current desk in place.
 | **Inlay** | A system application presented within the Uniscreen. Activity, Settings and Terminal open this way. |
 | **Desk** | A live workspace selected by a tab. The tab is its selector. |
 | **Reactor** | The menu for finding applications, their shipped views, personal profiles and individual pieces. |
-| **Application** | A collection of functionality distributed as a package. |
+| **Application** | A collection of functionality and context. One or more component packages can supply it. |
 | **Module** | A capability from a package that can be used in a composition. |
 | **Atom** | An individually placeable unit of functionality. |
 | **Molecule** | A group of atoms that can be placed together. |
