@@ -70,6 +70,11 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
             "notify_base",
             "notify_length",
             "notify_multiplier",
+            "decode_enabled_here",
+            "handshake_refusal",
+            "agreed_features",
+            "status",
+            "bus_master_on",
         ],
     )?;
     require_bool(&record, probe_event, "found", true)?;
@@ -120,9 +125,71 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
              [{notify_base}, {notify_end}) overlap"
         ));
     }
+    // The handshake must have completed, because a refusal here means the
+    // device was reached and then declined to agree, which is a different and
+    // worse outcome than not finding it at all.
+    require_string(&record, probe_event, "handshake_refusal", "")?;
+    let agreed = numbered("agreed_features")?;
+    let status = numbered("status")?;
+
+    // Feature bit 32 is how both sides say they speak the current
+    // specification. Without it the agreement is for the legacy layout, which
+    // is not what was negotiated.
+    const version_1: u64 = 1 << 32;
+    if agreed & version_1 == 0 {
+        return Err(format!(
+            "`{probe_event}` agreed {agreed:#x}, which does not include feature bit 32"
+        ));
+    }
+    // The MAC feature lives in the lower half, so agreeing both it and bit 32
+    // is what shows each half of the feature set was read and written.
+    const network_mac: u64 = 1 << 5;
+    if agreed & network_mac == 0 {
+        return Err(format!(
+            "`{probe_event}` agreed {agreed:#x}, which does not include the MAC feature; \
+             the lower half of the feature set may not have been read"
+        ));
+    }
+    // ACKNOWLEDGE, DRIVER and FEATURES_OK, and not DRIVER_OK: the device has
+    // been agreed with, not put to use.
+    const acknowledge: u64 = 1;
+    const driver: u64 = 2;
+    const driver_ok: u64 = 4;
+    const features_ok: u64 = 8;
+    const failed: u64 = 128;
+    if status & (acknowledge | driver | features_ok) != (acknowledge | driver | features_ok) {
+        return Err(format!(
+            "`{probe_event}` left the device at status {status:#x}; expected acknowledge, \
+             driver and features_ok"
+        ));
+    }
+    if status & driver_ok != 0 {
+        return Err(format!(
+            "`{probe_event}` set driver_ok at status {status:#x}, claiming the driver was \
+             ready before any queue existed"
+        ));
+    }
+    if status & failed != 0 {
+        return Err(format!(
+            "`{probe_event}` left the device failed at status {status:#x}"
+        ));
+    }
+    // Nothing here grants a device the means to reach host memory.
+    if record_bool(&record, "bus_master_on") == Some(true) {
+        return Err(format!(
+            "`{probe_event}` reports the device bus mastering, which this probe must \
+             never enable"
+        ));
+    }
+    let enabled_here = record_bool(&record, "decode_enabled_here")
+        .ok_or_else(|| format!("event `{probe_event}` has no decode_enabled_here"))?;
     println!(
         "Virtio network function verified: common at {common_base:#x} for {common_length:#x}, \
          notify at {notify_base:#x} for {notify_length:#x}, multiplier {multiplier}"
+    );
+    println!(
+        "Handshake verified: agreed {agreed:#x}, status {status:#x}, \
+         decoding enabled by the probe: {enabled_here}"
     );
     Ok(())
 }

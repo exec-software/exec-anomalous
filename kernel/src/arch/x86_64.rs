@@ -681,7 +681,9 @@ mod virtio_pci;
 
 // The virtio device initialization handshake, driven over injected register
 // access. Compiled for its host tests here.
-#[cfg(test)]
+#[cfg(any(test, feature = "virtio_network_probe"))]
+// The probe calls part of this; the rest answers to the host tests.
+#[cfg_attr(not(test), allow(dead_code))]
 mod virtio_device;
 
 // Measuring a region's extent, which writes to configuration space. Compiled
@@ -698,6 +700,12 @@ mod device_region;
 // The probe calls part of this; the rest answers to the host tests.
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtio_network;
+
+// Reaching a device's registers through the identity map, bounded and
+// volatile. Compiled for its host tests here.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod device_memory;
 
 // The one place in this sequence that touches a device: port I/O for the
 // preparation above, and a flat report the caller can write out.

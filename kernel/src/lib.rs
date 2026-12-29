@@ -153,7 +153,7 @@ pub unsafe extern "C" fn kernel_main(
         let report = arch::probe_virtio_network();
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.virtio_network_probe.function","level":"info","found":{},"refusal":"{}","refused_structure":"{}","address":{},"common_base":{},"common_length":{},"notify_base":{},"notify_length":{},"notify_multiplier":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.function","level":"info","found":{},"refusal":"{}","refused_structure":"{}","address":{},"common_base":{},"common_length":{},"notify_base":{},"notify_length":{},"notify_multiplier":{},"decode_enabled_here":{},"handshake_refusal":"{}","agreed_features":{},"status":{},"bus_master_on":{}}}"#,
             report.found,
             report.refusal,
             report.refused_structure,
@@ -162,7 +162,12 @@ pub unsafe extern "C" fn kernel_main(
             report.common_length,
             report.notify_base,
             report.notify_length,
-            report.notify_multiplier
+            report.notify_multiplier,
+            report.decode_enabled_here,
+            report.handshake_refusal,
+            report.agreed_features,
+            report.status,
+            report.bus_master_on
         );
     }
 
