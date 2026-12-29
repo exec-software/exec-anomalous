@@ -665,6 +665,11 @@ mod workspace_runtime;
 #[cfg(test)]
 mod display_pci;
 
+// Read-only base address and capability decode for one identified device
+// function. Compiled for its host tests here; a driver selects it by feature.
+#[cfg(test)]
+mod device_pci;
+
 #[cfg(test)]
 mod workspace_mailbox;
 

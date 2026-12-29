@@ -309,3 +309,4 @@ accepted decision has ever carried them.
 The Android mapping name and scheduler records were 0255 and 0256
 on their original review branches. They are now 0261 and 0262. The
 Windows utility and image planner keep 0255 and 0256.
+- [0285 — Read device base addresses and capabilities](0285-read-device-base-addresses-and-capabilities.md)
