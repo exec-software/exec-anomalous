@@ -100,7 +100,7 @@ of Anomalous, run the following commands.
 
 ```sh
 git clone https://github.com/exec-software/exec-anomalous-dimension.git ../dimension-darwin
-git -C ../dimension-darwin checkout --detach 1d86054e55f182c33f3d5103c272b205e089686a
+git -C ../dimension-darwin checkout --detach e46fcbec022bf158c0943f943f8989ae846f7bda
 export ANOMALOUS_DARWIN_DIMENSION="$PWD/../dimension-darwin"
 export LLVM_BIN=/usr/lib/llvm-18/bin
 ./djinn run -- darwin-c-smoke
@@ -108,7 +108,7 @@ export LLVM_BIN=/usr/lib/llvm-18/bin
 ./djinn run -- verify-darwin-c-log build/qemu_darwin_c_320M.log
 ```
 
-The kit can also [verify the guest against its public interface](https://github.com/exec-software/exec-anomalous-dimension/blob/1d86054e55f182c33f3d5103c272b205e089686a/code/interop/darwin/readme.md#boot-the-c-consumer).
+The kit can also [verify the guest against its public interface](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/interop/darwin/readme.md#boot-the-c-consumer).
 With `jq` available, run the following command from the Anomalous root.
 It compiles the C source independently, repeats both boots, replays the
 logs and compares the object and final image with the kit's evidence.
@@ -148,7 +148,7 @@ addresses before the C client runs. The later `runtime` event must
 identify the caller as `c11-dynamic`. The static and dynamic transcript
 verifiers reject each other's records.
 
-The [Dimension kit](https://github.com/exec-software/exec-anomalous-dimension/blob/1d86054e55f182c33f3d5103c272b205e089686a/code/interop/darwin/readme.md#executable-with-one-dynamic-library)
+The [Dimension kit](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/interop/darwin/readme.md#executable-with-one-dynamic-library)
 can check the public interface against both linked files. With `jq`
 installed, run this command from the same Anomalous checkout.
 
@@ -188,6 +188,15 @@ record for the Ny target, rebased pointer, both initializer PCs and
 the marker observed on the user stack. The runtime record identifies
 `c11-startup`. Both runs must report errno 9 after the failed write,
 ten bytes on retry, exit status zero and restored resources.
+
+The [Dimension check](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/interop/darwin/readme.md#executable-with-two-dynamic-libraries)
+independently compiles the C object, checks all four imports, the
+initializer records and the rebase, then replays both logs. With
+`jq` installed, run it from the same checkout.
+
+```sh
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-startup-guest
+```
 
 To exercise the parser with both real file sets, build the
 [single-library guest](#darwin-dynamic-linking) too, then run the

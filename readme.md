@@ -202,7 +202,7 @@ it. Searches and changes to the view preserve the file's identity and history.
 - Five x86-64 Mach-O tests exercise Darwin calls from user
   space. The [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
   checks BSD registers. An assembly program and the public
-  [Dimension C11 client](https://github.com/exec-software/exec-anomalous-dimension/blob/fa3b8a3516798589b028517a5456bce19b7d67cb/code/tests/darwin.c)
+  [Dimension C11 client](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/tests/darwin.c)
   link the [Ny runtime](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/17b1ca2b2697e29cc5328f60f4f80d067b200226)
   statically. A [fourth test](docs/optional-runtime.md#darwin-dynamic-linking)
   runs the same C client with a separate dylib. Anomalous resolves its

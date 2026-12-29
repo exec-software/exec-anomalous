@@ -49,7 +49,25 @@ here, per [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourse
 and the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit).
 Keep the Apple feasibility review and Linux multi-read case open.
 
-## Darwin x86-64 — the guest binds the C client to a separate dylib
+## Darwin x86-64 — two libraries initialize before C
+
+`./djinn run -- darwin-startup-smoke` runs the same public C11 object
+against two libraries. The executable lists bindings first. Its
+dependency on reply makes reply the first initializer to run. The
+guest resolves the three C imports, a fourth import into Ny and a
+local pointer in reply. The debugger observed that pointer move from
+`0x3b0` to `0x1000063b0` and the stack marker advance twice before C.
+
+TCG and KVM passed at 96 and 320 MiB. Reversing the two calls,
+skipping the second or supplying the original offset after the load
+stopped the client before C. The normal execution path still uses the
+separate Ny veil and releases every lease. This profile admits one
+fixed graph. Library search, general process startup, other dependency
+graphs and thread-local errno remain open.
+[Build and run](../../docs/optional-runtime.md#darwin-library-startup) ·
+[ADR 0277](../../docs/adr/0277-initialize-darwin-library-dependencies.md)
+
+### Single-library regression
 
 `./djinn run -- darwin-dynamic-smoke` embeds an unresolved executable
 and a separate [Darwin library](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/5a062b502aa3633b2e9c6766bca8ebba06235e3a).
@@ -58,8 +76,7 @@ matches the three chained imports to the library's export trie. The guest
 installs the addresses before entering user mode. GDB observed the live
 pointer table and followed all six calls into the library. TCG and KVM
 passed at both memory sizes with the same signed results, errno and exit
-status as the static C client. Both files remain pinned. Searching for
-libraries, additional providers and general macOS startup remain open.
+status as the static C client. Both files remain pinned in this profile.
 [Build and run](../../docs/optional-runtime.md#darwin-dynamic-linking) ·
 [ADR 0276](../../docs/adr/0276-bind-the-darwin-c-client-to-a-dylib.md)
 

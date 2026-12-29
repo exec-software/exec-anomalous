@@ -2,7 +2,7 @@
 title: "Anomalous — Darwin Mach-O adapter and trap contract"
 date: 2026-12-27
 tags: [darwin, macos, mach-o, abi, x86-64, licensing]
-status: static-guest
+status: dynamic-guest
 ---
 
 # Darwin Mach-O adapter and trap contract
@@ -622,3 +622,57 @@ The full four-profile rerun at both memory sizes passed. All eight
 transcripts passed their own verifier, and all 24 mismatched replays
 failed. The three earlier static executables stayed byte-identical.
 The normal disk contained neither dynamic file.
+
+## 2026-12-28 — Two dependent libraries and a local rebase
+
+The [startup controller](https://github.com/exec-software/exec-anomalous/commit/f527d9c4549b5ce37d4c497550dabb9726a31f28)
+runs the original Dimension C object. Bindings provides `_write` and
+`__exit`. Reply provides `___error` and the Ny function used by the
+write wrapper. The original Mach-O files occurred once each in the
+boot disk. Independent OS and kit builds produced identical disks.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `consumer.macho` | 8,568 | `9d569ce0db62b7d09eb59dfe0e535dd62522ae73a36be497102166deb8745202` |
+| `libanomalous_darwin.dylib` | 8,632 | `288691ab88d038f5ae2f319d445d894874e63e4fe6a91311225bdd07b5c2fe2e` |
+| `libanomalous_reply.dylib` | 8,584 | `f8534e61563c52db10e1bd27bf3f594cde5484a8021a4ac82f0fe38dca19122c` |
+
+In QEMU TCG, GDB compared all six live pages against the files after
+accounting for four binds and one rebase. It observed the reply
+initializer at `0x100006386` read the slid pointer to `0x1000063b0`.
+Bindings ran next at `0x1000033bf`. The marker progressed from zero to
+`0x7265706c79000001` and then `0x626f756e64000002`. The debugger
+followed all six C calls and both transfers to the Ny result function.
+
+Six additional guests checked what could prevent completion.
+
+| Change to the live test process | Observed result |
+| --- | --- |
+| Reverse the initializer order | User fault at `0x1000033e0` |
+| Skip bindings initialization | User fault at `0x10000042e` |
+| Put the original file offset in RAX immediately after loading the pointer | User fault at `0x1000063aa` before dereference |
+| Damage the final marker separately at the invalid write, retry and exit | All three reported `runtime_stack_shape` |
+
+The register substitution left the read-only page intact. In a separate
+disk check, changing one link-edit byte in each of three disposable
+copies triggered the Threshold refusal before kernel entry.
+
+TCG and KVM both showed 24,154 free frames at 96 MiB and 81,498 at
+320 MiB. The nine application records matched across all four boots.
+The client observed -1 and errno 9, wrote ten bytes, preserved errno
+and exited with status zero. Both roots and all leases were released.
+[ADR 0277](../../docs/adr/0277-initialize-darwin-library-dependencies.md)
+records the bounds of the private startup convention.
+
+The [Dimension kit](https://github.com/exec-software/exec-anomalous-dimension/commit/e46fcbec022bf158c0943f943f8989ae846f7bda)
+independently compiled the same C source and checked the four binds,
+two initializer offsets, rebase and three file digests. It replayed
+both startup transcripts and rejected them under the single-library
+profile. The public header and C object are unchanged.
+
+All 826 kernel tests for the startup profile passed. Both real-file
+adapter tests passed. The five Darwin profiles produced ten accepted
+logs and rejected all 40 mismatched replays. The four earlier programs
+and single-provider dylib remained byte-identical. Rebuilding the
+single-provider disk changed the embedded kernel and its manifest
+entry and hashes. Both independent builds agreed on the new disk.
