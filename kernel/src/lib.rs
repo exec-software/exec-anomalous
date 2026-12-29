@@ -234,7 +234,7 @@ pub unsafe extern "C" fn kernel_main(
         let network = arch::open_network_device();
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.network_device","level":"info","opened":{},"refusal":"{}","mac":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","buffers":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.network_device","level":"info","opened":{},"refusal":"{}","mac":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","buffers":{},"kept":{}}}"#,
             network.opened,
             network.refusal,
             network.mac[0],
@@ -243,8 +243,26 @@ pub unsafe extern "C" fn kernel_main(
             network.mac[3],
             network.mac[4],
             network.mac[5],
-            network.buffers
+            network.buffers,
+            network.kept
         );
+
+        // Spoken to from here, which is not where it was opened. That is the
+        // whole of what this reports: a device that was opened and dropped
+        // reads the same as one that was kept, until somebody reaches for it.
+        if network.kept {
+            let spoken = arch::speak_to_network_device();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":{},"refusal":"{}","sent":{},"received":{},"polls":{},"answered":{}}}"#,
+                spoken.borrowed,
+                spoken.refusal,
+                spoken.sent,
+                spoken.received,
+                spoken.polls,
+                spoken.answered
+            );
+        }
     }
 
     // The probe, in its own build, brings the device up itself and reports

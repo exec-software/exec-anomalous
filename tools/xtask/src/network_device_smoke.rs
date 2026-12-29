@@ -14,6 +14,9 @@ use crate::json_parser;
 /// The record a plain kernel writes about its network device.
 pub(super) const event: &str = "kernel.network_device";
 
+/// The record it writes about speaking to the device it kept.
+pub(super) const speech_event: &str = "kernel.network_device.speech";
+
 /// Check the line, and say what it proves.
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
     let mut seen = None;
@@ -97,12 +100,100 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
         );
     }
 
+    if !crate::record_bool(&record, "kept").unwrap_or(false) {
+        return Err(
+            "the kernel opened the device and did not keep it. An opened \
+             device that is dropped reads exactly like one that was kept, \
+             right up until something tries to send"
+                .to_string(),
+        );
+    }
+    verify_speech(transcript, mac)?;
+
     println!(
         "A plain kernel opened the network device at {mac} with {} receive \
          buffer(s), taking frames from its own published allocator. The only \
          feature built in is the exit harness that lets the kernel stop so this \
          transcript can be read; the network path is the shipped one.",
         buffers
+    );
+    Ok(())
+}
+
+/// Check that something other than the opener reached the device.
+///
+/// This is the line the brick exists for. Opening a device and keeping it are
+/// different claims, and the difference only shows when a later call borrows
+/// it and the segment answers.
+fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(speech_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{speech_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!(
+            "the kernel kept the device and never reported `{speech_event}`, \
+             so nothing established that the device it kept can still be \
+             reached"
+        ));
+    };
+
+    let refusal = crate::record_string(&record, "refusal").unwrap_or_default();
+    if !crate::record_bool(&record, "borrowed").unwrap_or(false) {
+        return Err(format!(
+            "the kept device could not be borrowed: `{refusal}`. It was \
+             published by the call that opened it, so this is the publication \
+             failing and not the bus"
+        ));
+    }
+    if !crate::record_bool(&record, "sent").unwrap_or(false) {
+        return Err("the device was borrowed and would not take a frame to send".to_string());
+    }
+    let received = crate::record_u64(&record, "received")
+        .ok_or_else(|| format!("`{speech_event}` carried no `received`"))?;
+    if received == 0 {
+        return Err(
+            "the device sent a question and nothing came back. The backend \
+             attached to this run answers one, so silence here is the \
+             receive path and not the segment"
+                .to_string(),
+        );
+    }
+    if !crate::record_bool(&record, "answered").unwrap_or(false) {
+        return Err(format!(
+            "{received} bytes came back, but not an answer to what was asked: \
+             an ARP reply addressed to {mac}. A frame arriving is not the \
+             segment answering -- a broadcast from somebody else would have \
+             satisfied a byte count"
+        ));
+    }
+    let polls = crate::record_u64(&record, "polls")
+        .ok_or_else(|| format!("`{speech_event}` carried no `polls`"))?;
+    if polls == 0 {
+        return Err(
+            "the device answered in no polls at all, which means the reply \
+             was read before it was asked for"
+                .to_string(),
+        );
+    }
+    println!(
+        "The kept device was borrowed by a later call, asked the segment who \
+         holds the gateway's address, and was answered in {polls} poll(s) \
+         with {received} bytes: an ARP reply addressed to {mac}. Nothing that \
+         opened the device was involved."
     );
     Ok(())
 }
@@ -116,10 +207,11 @@ mod tests {
     /// amongst them, and ignore the rest rather than trip over them.
     fn good() -> String {
         format!(
-            "{}\n{}\n{}\n",
+            "{}\n{}\n{}\n{}\n",
             r#"{"schema":1,"event":"boot.ready","level":"info","framebuffer":true}"#,
-            r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":true,"refusal":"","mac":"52:54:00:12:34:56","buffers":4}"#,
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info"}"#,
+            r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":true,"refusal":"","mac":"52:54:00:12:34:56","buffers":4,"kept":true}"#,
+            r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"received":64,"polls":1,"answered":true}"#,
         )
     }
 
@@ -193,5 +285,73 @@ mod tests {
         let both = good().replace(r#""refusal":"""#, r#""refusal":"mac_unknown""#);
         let error = verify_transcript(&both).unwrap_err();
         assert!(error.contains("cannot both be true"), "{error}");
+    }
+
+    #[test]
+    fn a_device_that_was_opened_and_not_kept_is_refused() {
+        let dropped = good().replace(r#""kept":true"#, r#""kept":false"#);
+        let error = verify_transcript(&dropped).unwrap_err();
+        assert!(error.contains("did not keep it"), "{error}");
+    }
+
+    #[test]
+    fn a_kept_device_that_is_never_spoken_to_is_refused() {
+        let silent = good()
+            .lines()
+            .filter(|line| !line.contains(speech_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("can still be reached"), "{error}");
+    }
+
+    #[test]
+    fn a_device_that_cannot_be_borrowed_back_is_refused() {
+        let lost = good().replace(
+            r#""borrowed":true,"refusal":"""#,
+            r#""borrowed":false,"refusal":"absent""#,
+        );
+        let error = verify_transcript(&lost).unwrap_err();
+        // Named for where the fault is: the call that opened the device is
+        // the one that published it, so failing to borrow it back is that
+        // publication and not the bus.
+        assert!(error.contains("publication failing"), "{error}");
+        assert!(error.contains("absent"), "{error}");
+    }
+
+    #[test]
+    fn a_question_with_no_answer_is_refused() {
+        let unanswered = good().replace(
+            r#""received":64,"polls":1,"answered":true"#,
+            r#""received":0,"polls":4096,"answered":false"#,
+        );
+        let error = verify_transcript(&unanswered).unwrap_err();
+        assert!(error.contains("nothing came back"), "{error}");
+    }
+
+    #[test]
+    fn a_frame_that_is_not_the_answer_is_refused() {
+        // The guard this one exists for: bytes arrived, so every count-based
+        // check passes, and what arrived is not an answer to anything.
+        let other = good().replace(r#""answered":true"#, r#""answered":false"#);
+        let error = verify_transcript(&other).unwrap_err();
+        assert!(error.contains("not an answer to what was asked"), "{error}");
+        assert!(error.contains("52:54:00:12:34:56"), "{error}");
+    }
+
+    #[test]
+    fn an_answer_that_arrived_before_it_was_asked_for_is_refused() {
+        let impossible = good().replace(r#""polls":1"#, r#""polls":0"#);
+        let error = verify_transcript(&impossible).unwrap_err();
+        assert!(error.contains("before it was asked for"), "{error}");
+    }
+
+    #[test]
+    fn speech_reported_twice_is_refused() {
+        let twice = format!("{}{}", good(), good());
+        let error = verify_transcript(&twice).unwrap_err();
+        // The device line is doubled too and is checked first, so this says
+        // only that doubling is caught -- which both guards do.
+        assert!(error.contains("more than once"), "{error}");
     }
 }

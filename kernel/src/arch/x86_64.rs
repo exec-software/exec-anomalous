@@ -802,6 +802,11 @@ mod file_transfer;
 // A device a network stack can speak to, rather than only the probe.
 #[cfg_attr(not(test), allow(dead_code))]
 mod network_device;
+
+// Where the opened device is kept, so something other than whoever opened it
+// can reach it.
+#[cfg_attr(not(test), allow(dead_code))]
+mod published_network_device;
 // The concrete common-configuration structure both the handshake and the
 // device driver need, which belongs to neither of them.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -854,6 +859,13 @@ pub struct network_device_report {
     pub mac: [u8; 6],
     /// How many buffers it was given to receive into.
     pub buffers: u16,
+    /// Whether the opened device was kept, so something else can reach it.
+    ///
+    /// Separate from `opened`, because they are different claims and the
+    /// first version of this reported only the first. A device that opened
+    /// and was then dropped reads exactly like one that was kept, right up
+    /// until something tries to send.
+    pub kept: bool,
 }
 
 /// Bring up the network device, if the bus has one.
@@ -876,12 +888,135 @@ pub fn open_network_device() -> network_device_report {
     unsafe { restore_selector(before) };
 
     let seen = came.seen;
+    let mac = came.device.as_ref().map_or([0; 6], |device| device.mac());
+    let opened = came.device.is_some();
+    // Kept where something other than this call can reach it. Published
+    // before the report is written, so `kept` is what happened and not what
+    // was intended.
+    let kept = match came.device {
+        Some(device) => published_network_device::publish(device),
+        None => false,
+    };
     network_device_report {
-        opened: came.device.is_some(),
+        opened,
         refusal: came.refusal,
-        mac: came.device.map_or([0; 6], |device| device.mac()),
+        mac,
         buffers: seen.map_or(0, |seen| seen.buffers_offered),
+        kept,
     }
+}
+
+/// What came of speaking to the device that was kept.
+///
+/// The point of this record is the first field. Everything else is detail
+/// about a frame; `borrowed` is whether the device was still there to be
+/// spoken to at all, which is the thing [`open_network_device`] cannot say.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+#[derive(Clone, Copy)]
+pub struct network_speech_report {
+    /// Whether the published device could be borrowed.
+    pub borrowed: bool,
+    /// Empty when it could, and otherwise why not.
+    pub refusal: &'static str,
+    /// Whether a frame was handed to the device to send.
+    pub sent: bool,
+    /// How many bytes came back, and from how many polls.
+    pub received: usize,
+    pub polls: u32,
+    /// Whether what came back is an answer to what was asked: addressed to
+    /// this interface, carrying ARP, and an answer rather than a question.
+    ///
+    /// A byte count alone proves a frame arrived, which is not the same as
+    /// the segment having answered. Anything at all would have satisfied it --
+    /// a broadcast from somebody else would have done.
+    pub answered: bool,
+}
+
+/// Ask the kept device a question, from somewhere that did not open it.
+///
+/// A device that was opened and then dropped reads exactly like one that was
+/// kept. The difference only shows when something reaches for it later, which
+/// is what this does: it borrows the published device, asks the segment who
+/// holds the gateway's address, and reads the answer.
+///
+/// The question is ARP because it is the one question that needs nothing
+/// agreed first -- no address of our own, no server, no protocol above the
+/// frame. What is being proved is the borrow, not the protocol; the probe
+/// proved the protocol.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn speak_to_network_device() -> network_speech_report {
+    use network_device::network_device;
+    use published_network_device::{borrow_named, with_network_device};
+    use virtio_network_frame::{build, transmit_bytes};
+
+    /// Long enough for the gateway to answer on a backend that answers at
+    /// once, and short enough that a kernel with nobody listening gets on
+    /// with booting.
+    const most_polls: u32 = 4096;
+
+    let spoken = with_network_device(|device: &mut network_device| {
+        let mut asking = [0u8; transmit_bytes];
+        let Ok(length) = build(&mut asking, device.mac(), [10, 0, 2, 15], [10, 0, 2, 2]) else {
+            return (false, 0, 0, false);
+        };
+        if device.send(&asking[..length]).is_err() {
+            return (false, 0, 0, false);
+        }
+        let mut frame = [0u8; 1522];
+        for poll in 0..most_polls {
+            match device.receive(&mut frame) {
+                Ok(Some(read)) => {
+                    return (true, read, poll + 1, answers(&frame[..read], device.mac()));
+                }
+                Ok(None) => continue,
+                Err(_) => return (true, 0, poll + 1, false),
+            }
+        }
+        (true, 0, most_polls, false)
+    });
+    match spoken {
+        Ok((sent, received, polls, answered)) => network_speech_report {
+            borrowed: true,
+            refusal: "",
+            sent,
+            received,
+            polls,
+            answered,
+        },
+        Err(error) => network_speech_report {
+            borrowed: false,
+            refusal: borrow_named(error),
+            sent: false,
+            received: 0,
+            polls: 0,
+            answered: false,
+        },
+    }
+}
+
+/// Whether a frame is an answer to the question that was asked.
+///
+/// Three things, and all three are needed. Addressed to this interface, so a
+/// broadcast somebody else sent does not count. Carrying ARP, so an unrelated
+/// protocol does not. And an ARP *reply*, so the question coming back -- which
+/// is what a loopback would give -- does not either.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn answers(frame: &[u8], mac: [u8; 6]) -> bool {
+    use virtio_network_frame::{arp_type, ethernet_header_bytes};
+
+    // Fourteen of Ethernet, then an ARP body whose operation is its seventh
+    // and eighth bytes.
+    if frame.len() < ethernet_header_bytes + 8 {
+        return false;
+    }
+    if frame[..6] != mac {
+        return false;
+    }
+    if frame[12..14] != arp_type {
+        return false;
+    }
+    let operation = u16::from_be_bytes([frame[20], frame[21]]);
+    operation == 2
 }
 
 #[cfg(test)]

@@ -11,7 +11,9 @@ pub use x86_64::{probe_virtio_network, virtio_network_report};
 // beside the probe rather than under its gate.
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 #[allow(unused_imports)]
-pub use x86_64::{network_device_report, open_network_device};
+pub use x86_64::{
+    network_device_report, network_speech_report, open_network_device, speak_to_network_device,
+};
 
 #[allow(unused_imports)]
 pub use x86_64::qemu_exit_success;

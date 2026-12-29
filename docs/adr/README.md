@@ -333,6 +333,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0325 — Open the device](0325-open-the-device.md) — Accepted moving bring-up into the device so it can be opened at all, with the record copied by a destructure that will not compile if a field is missed.
 - [0326 — Hand the device its memory](0326-hand-the-device-its-memory.md) — Accepted asking a caller for frames instead of taking them, which un-gated eleven modules so a plain kernel build holds the whole device, and took the hardcoded ARP request out of bring-up.
 - [0327 — The kernel opens the device](0327-the-kernel-opens-the-device.md) — Accepted removing the proof-only gate on the frame allocator so the kernel brings its network device up at boot, measured live at 52:54:00:12:34:56 with a no-device control.
+- [0328 — Keep the device that was opened](0328-keep-the-device-that-was-opened.md) — Accepted publishing the opened device behind a single borrow, proven by a later call borrowing it and being answered by the segment, with controls on both the keeping and the answer.
 
 ### Decision numbers in earlier branches
 
