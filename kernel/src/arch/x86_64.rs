@@ -800,6 +800,11 @@ mod internet_checksum;
 #[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod dynamic_address;
+// Reading a file from a server, which is the first inbound data this kernel
+// did not dictate the shape of.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod file_transfer;
 // The IPv4 header, written and read.
 #[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]

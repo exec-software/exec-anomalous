@@ -180,6 +180,31 @@ mod tests {
     }
 
     #[test]
+    fn a_swapped_pair_of_addresses_is_invisible_to_the_sum() {
+        // A limitation of this checksum, not a fault in this code, and worth
+        // knowing before relying on it: the pseudo-header is a *sum*, and
+        // addition does not care about order. Exchanging the source and
+        // destination addresses therefore produces the same sum, so a
+        // datagram read with the pair the wrong way round passes its own
+        // check.
+        //
+        // This was measured. A live transfer read with the addresses swapped
+        // completed normally; read with a *different* address, every block
+        // was refused. So the sum does cover the addresses -- it simply
+        // cannot tell which is which, and anything that needs to know must
+        // look at the header rather than trust the sum to have checked.
+        let from = [10, 0, 2, 2];
+        let to = [10, 0, 2, 15];
+        assert_eq!(pseudo(from, to, 100), pseudo(to, from, 100));
+        // A genuinely different address is a different sum, which is what
+        // makes the check worth having at all.
+        assert_ne!(pseudo(from, to, 100), pseudo([10, 0, 2, 7], to, 100));
+        // And the length is covered, which is the other field the datagram
+        // does not carry twice.
+        assert_ne!(pseudo(from, to, 100), pseudo(from, to, 101));
+    }
+
+    #[test]
     fn a_datagram_carries_its_ports_its_length_and_a_sum_that_checks() {
         let (bytes, length) = a_datagram();
         assert_eq!(length, datagram_header_bytes + payload.len());

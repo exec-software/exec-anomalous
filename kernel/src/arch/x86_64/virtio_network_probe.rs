@@ -221,6 +221,23 @@ pub struct virtio_network_report {
     /// Whether the echo below was sent from the granted address rather than
     /// from a constant.
     pub echo_from_granted: bool,
+    /// Reading a file from a server: the first inbound data whose shape this
+    /// kernel did not dictate, and so the first real check of a checksum
+    /// somebody else computed.
+    pub file_refusal: &'static str,
+    pub file_asked: bool,
+    pub file_complete: bool,
+    /// How many bytes arrived, how many blocks they came in, and a sum over
+    /// the whole of them. The sum is what lets the file be compared with the
+    /// one the server was given, byte for byte, without carrying it in a
+    /// record.
+    pub file_bytes: u32,
+    pub file_blocks: u32,
+    pub file_sum: u16,
+    /// The port the server chose for this transfer, which is not the port it
+    /// was asked on.
+    pub file_port: u16,
+    pub file_polls: u32,
 }
 
 /// A virtio common configuration structure reached through the identity map.
@@ -392,6 +409,14 @@ fn reported(
             address_claimed: false,
             address_acknowledged: false,
             echo_from_granted: false,
+            file_refusal: "",
+            file_asked: false,
+            file_complete: false,
+            file_bytes: 0,
+            file_blocks: 0,
+            file_sum: 0,
+            file_port: 0,
+            file_polls: 0,
         },
         Err(error) => {
             let (refusal, refused_structure) = refused(error);
@@ -487,6 +512,14 @@ fn reported(
                 address_claimed: false,
                 address_acknowledged: false,
                 echo_from_granted: false,
+                file_refusal: "",
+                file_asked: false,
+                file_complete: false,
+                file_bytes: 0,
+                file_blocks: 0,
+                file_sum: 0,
+                file_port: 0,
+                file_polls: 0,
             }
         }
     }
@@ -1268,6 +1301,22 @@ fn exchange(
             received,
         );
     }
+
+    // And last, read a file. This is the only exchange where the server
+    // decides what arrives, so it is the only one that checks a sum somebody
+    // else computed over bytes this kernel had not seen.
+    if report.echo_answered {
+        read_file(
+            report,
+            sending,
+            &transmit_window,
+            receive,
+            receive_window,
+            region,
+            transmit_doorbell,
+            received,
+        );
+    }
 }
 
 /// Ask the segment for an address, and read what a server offers.
@@ -1298,11 +1347,7 @@ fn obtain_address(
         address_named, claim_bytes, claim_request, client_port, discover_request, request_bytes,
         server_port,
     };
-    use super::internet_header::{self, header_bytes as internet_bytes};
-    use super::internet_udp::{self, datagram_header_bytes};
-    use super::virtio_network_frame::{envelope, internet_type};
     use super::virtqueue_rings::republish;
-    use crate::memory::physical::frame_size;
 
     const attempts: u32 = 2_000_000;
     /// A host with no address sends from nowhere to everyone. These are the
@@ -1313,79 +1358,30 @@ fn obtain_address(
 
     report.address_transaction = identity;
 
-    // The whole frame: device header, Ethernet to the broadcast address, an
-    // IPv4 header, a datagram, and the message.
-    let mut bytes = [0u8; 14 + 12 + internet_bytes + datagram_header_bytes + request_bytes];
-    let at = match envelope(
-        &mut bytes,
-        [0xff; 6],
-        report.mac,
-        internet_type,
-        internet_bytes + datagram_header_bytes + request_bytes,
-    ) {
-        Ok(at) => at,
-        Err(_) => {
-            report.address_refusal = "envelope_too_short";
-            return;
-        }
-    };
-
-    // The message first, then the datagram around it, then the header: each
-    // layer's length is the one above it plus its own, and each sum covers
-    // what is already written.
     let mut message = [0u8; request_bytes];
     if let Err(error) = discover_request(&mut message, report.mac, identity) {
         report.address_refusal = address_named(error);
         return;
     }
-    let datagram_at = at + internet_bytes;
-    let datagram_length = match internet_udp::write(
-        &mut bytes[datagram_at..],
+    // Sent by the same function the claim below uses: one implementation of
+    // the layering -- Ethernet, IPv4, UDP, message -- rather than two.
+    if let Err(refusal) = send_datagram(
+        report,
+        sending,
+        transmit_window,
+        region,
+        transmit_doorbell,
+        [0xff; 6],
         nowhere,
         everyone,
         client_port,
         server_port,
         &message,
     ) {
-        Ok(length) => length,
-        Err(_) => {
-            report.address_refusal = "datagram_too_short";
-            return;
-        }
-    };
-    // Protocol 17 is UDP, which the pseudo-header above also carries: the two
-    // must agree or a server computes a different sum and says nothing.
-    if internet_header::write(&mut bytes[at..], nowhere, everyone, 17, datagram_length, 1).is_err()
-    {
-        report.address_refusal = "header_too_short";
+        report.address_refusal = refusal;
         return;
     }
-
-    let Some(into) = device_window::new(report.frame_address, frame_size as u32) else {
-        report.address_refusal = "frame_unreachable";
-        return;
-    };
-    for (index, byte) in bytes.iter().enumerate() {
-        if !into.write8(index as u32, *byte) {
-            report.address_refusal = "frame_write_refused";
-            return;
-        }
-    }
-    if !transmit_window.write32(sending.descriptor_offset + 8, bytes.len() as u32) {
-        report.address_refusal = "descriptor_refused";
-        return;
-    }
-    if let Err(error) = republish(sending, transmit_window, 0) {
-        report.address_refusal = fill_named(error);
-        return;
-    }
-    match notify(region, transmit_doorbell, report.notify_multiplier, 1) {
-        Ok(_) => report.address_asked = true,
-        Err(error) => {
-            report.address_refusal = notify_named(error);
-            return;
-        }
-    }
+    report.address_asked = true;
 
     // The offer. Anything that is not one is passed over: a segment carries
     // other hosts' traffic, and this kernel's own ARP replies are still
@@ -1442,18 +1438,20 @@ fn obtain_address(
         report.address_refusal = address_named(error);
         return;
     }
-    if !send_datagram(
+    if let Err(refusal) = send_datagram(
         report,
         sending,
         transmit_window,
         region,
         transmit_doorbell,
+        [0xff; 6],
         nowhere,
         everyone,
         client_port,
         server_port,
         &claim,
     ) {
+        report.address_refusal = refusal;
         return;
     }
     report.address_claimed = true;
@@ -1492,6 +1490,234 @@ fn obtain_address(
     report.address_refusal = "never_acknowledged";
 }
 
+/// Read a file from a server, one block at a time.
+///
+/// This is the first exchange where the server decides what arrives. Every
+/// earlier one either sent bytes and looked for an answer, or read a reply
+/// whose every field this kernel had written moments before. Here the server
+/// says how many blocks there are and what is in them, so each block's
+/// checksum is one this kernel did not compute over bytes it had not seen --
+/// which is the half of UDP that [ADR 0321] could not check.
+///
+/// [ADR 0321]: ../../../../docs/adr/0321-ask-the-segment-for-an-address.md
+#[cfg(not(test))]
+#[allow(clippy::too_many_arguments)]
+fn read_file(
+    report: &mut virtio_network_report,
+    sending: &super::virtqueue::queue_layout,
+    transmit_window: &device_window,
+    receive: &super::virtqueue::queue_layout,
+    receive_window: &device_window,
+    region: &device_window,
+    transmit_doorbell: u16,
+    already_received: u16,
+) {
+    use super::file_transfer::{
+        acknowledgement, header_bytes as transfer_header, request, request_port, take, transfer,
+        transfer_named,
+    };
+    use super::internet_checksum::checksum;
+    use super::virtqueue_rings::republish;
+
+    const attempts: u32 = 2_000_000;
+    /// The server a user-mode backend serves files from, which is also its
+    /// gateway. Nothing here is reachable off this machine.
+    const server: [u8; 4] = [10, 0, 2, 2];
+    /// The port this kernel listens on for the transfer. Any port will do:
+    /// the server replies to whatever it was asked from.
+    const ours: u16 = 50_000;
+    /// What the backend is given to serve, and the most of it there is room
+    /// for. A file longer than this stops rather than overrunning.
+    const name: &[u8] = b"probe.bin";
+    const room: usize = 4096;
+
+    // The transfer depends on both of the things learned rather than assumed:
+    // the gateway's hardware address, and this kernel's own address.
+    if !report.gateway_known {
+        report.file_refusal = "gateway_unknown";
+        return;
+    }
+    if !report.address_acknowledged {
+        report.file_refusal = "no_granted_address";
+        return;
+    }
+
+    let mut asking = [0u8; 64];
+    let asked = match request(&mut asking, name) {
+        Ok(length) => length,
+        Err(error) => {
+            report.file_refusal = transfer_named(error);
+            return;
+        }
+    };
+    if let Err(refusal) = send_datagram(
+        report,
+        sending,
+        transmit_window,
+        region,
+        transmit_doorbell,
+        report.gateway,
+        report.internet_address,
+        server,
+        ours,
+        request_port,
+        &asking[..asked],
+    ) {
+        report.file_refusal = refusal;
+        return;
+    }
+    report.file_asked = true;
+
+    let mut file = [0u8; room];
+    let mut going = transfer::new();
+    let mut waited = already_received;
+    for _ in 0..attempts {
+        if going.complete {
+            break;
+        }
+        report.file_polls = report.file_polls.wrapping_add(1);
+        let Some(index) = published(receive, receive_window) else {
+            report.file_refusal = "receive_used_unreadable";
+            return;
+        };
+        if index.wrapping_sub(waited) == 0 {
+            core::hint::spin_loop();
+            continue;
+        }
+        let done = match entry(
+            receive,
+            receive_window,
+            waited % receive.size,
+            report.buffer_length,
+        ) {
+            Ok(done) => done,
+            Err(error) => {
+                report.file_refusal = used_named(error);
+                return;
+            }
+        };
+        waited = waited.wrapping_add(1);
+
+        let mut message = [0u8; transfer_header + 512];
+        let carried = read_block(report, done.descriptor, done.written, ours, &mut message);
+        let _ = republish(receive, receive_window, done.descriptor);
+        let _ = notify(region, report.notify_offset, report.notify_multiplier, 0);
+        let Some(carried) = carried else {
+            continue;
+        };
+
+        match take(&mut going, &carried.0, &message[..carried.1], &mut file) {
+            Ok(_) => {}
+            // A block out of order is the sender retrying, which is its
+            // business: the loop waits for the one it is expecting rather
+            // than treating a repeat as a failure.
+            Err(super::file_transfer::transfer_error::wrong_block) => continue,
+            Err(error) => {
+                report.file_refusal = transfer_named(error);
+                return;
+            }
+        }
+        report.file_blocks = report.file_blocks.wrapping_add(1);
+        report.file_port = going.port;
+
+        // Acknowledged to the port the server chose, not the one it was asked
+        // on. Sending to the request port instead reaches the part of the
+        // server that hands out transfers rather than this transfer, and the
+        // exchange stalls.
+        let mut saying = [0u8; transfer_header];
+        if let Err(error) = acknowledgement(&mut saying, going.block) {
+            report.file_refusal = transfer_named(error);
+            return;
+        }
+        if let Err(refusal) = send_datagram(
+            report,
+            sending,
+            transmit_window,
+            region,
+            transmit_doorbell,
+            report.gateway,
+            report.internet_address,
+            server,
+            ours,
+            going.port,
+            &saying,
+        ) {
+            report.file_refusal = refusal;
+            return;
+        }
+    }
+
+    if !going.complete {
+        report.file_refusal = "never_finished";
+        return;
+    }
+    report.file_complete = true;
+    report.file_bytes = going.read as u32;
+    // A sum over what arrived, so the record can be compared with the file the
+    // server was given without carrying the file itself.
+    report.file_sum = checksum(&file[..going.read]);
+}
+
+/// Read one block out of a received frame.
+///
+/// Returns what UDP read, so the caller can learn the port the server chose,
+/// and how many bytes of the block were copied out.
+#[cfg(not(test))]
+fn read_block(
+    report: &virtio_network_report,
+    descriptor: u16,
+    written: u32,
+    ours: u16,
+    into: &mut [u8],
+) -> Option<(super::internet_udp::received, usize)> {
+    use super::internet_header;
+    use super::internet_udp;
+    use super::virtio_network_frame::{ethernet_header_bytes, header_bytes, internet_type};
+    use crate::memory::physical::frame_size;
+
+    let at = report.first_buffer_address + u64::from(descriptor) * frame_size;
+    let start = (header_bytes + ethernet_header_bytes) as u32;
+    if written <= start {
+        return None;
+    }
+    let arrived = device_window::new(at, written)?;
+    let frame = header_bytes as u32;
+    if arrived.read8(frame + 12) != Some(internet_type[0])
+        || arrived.read8(frame + 13) != Some(internet_type[1])
+    {
+        return None;
+    }
+
+    let mut packet = [0u8; 20 + 8 + 4 + 512];
+    let available = (written - start) as usize;
+    let length = if available < packet.len() {
+        available
+    } else {
+        packet.len()
+    };
+    for (index, byte) in packet[..length].iter_mut().enumerate() {
+        *byte = arrived.read8(start + index as u32)?;
+    }
+
+    let head = internet_header::read(&packet[..length]).ok()?;
+    if head.protocol != 17 {
+        return None;
+    }
+    let body = &packet[head.payload_at..head.payload_at + head.payload_bytes];
+    // The sum the server computed, checked against the pseudo-header rebuilt
+    // from the header that carried it. This is the first datagram whose sum
+    // this kernel did not compute, over bytes it had not seen.
+    let datagram = internet_udp::read(body, head.from, head.to, ours).ok()?;
+    let message = &body[datagram.payload_at..datagram.payload_at + datagram.payload_bytes];
+    let copied = if message.len() < into.len() {
+        message.len()
+    } else {
+        into.len()
+    };
+    into[..copied].copy_from_slice(&message[..copied]);
+    Some((datagram, copied))
+}
+
 /// Put one UDP datagram on the transmit queue and announce it.
 ///
 /// The address exchange sends two datagrams that differ only in their
@@ -1506,12 +1732,13 @@ fn send_datagram(
     transmit_window: &device_window,
     region: &device_window,
     transmit_doorbell: u16,
+    to_mac: [u8; 6],
     from: [u8; 4],
     to: [u8; 4],
     from_port: u16,
     to_port: u16,
     message: &[u8],
-) -> bool {
+) -> Result<(), &'static str> {
     use super::dynamic_address::reply_bytes;
     use super::internet_header::{self, header_bytes as internet_bytes};
     use super::internet_udp::{self, datagram_header_bytes};
@@ -1521,12 +1748,9 @@ fn send_datagram(
 
     let mut bytes = [0u8; 14 + 12 + 20 + 8 + reply_bytes];
     let whole = internet_bytes + datagram_header_bytes + message.len();
-    let at = match envelope(&mut bytes, [0xff; 6], report.mac, internet_type, whole) {
+    let at = match envelope(&mut bytes, to_mac, report.mac, internet_type, whole) {
         Ok(at) => at,
-        Err(_) => {
-            report.address_refusal = "envelope_too_short";
-            return false;
-        }
+        Err(_) => return Err("envelope_too_short"),
     };
     let datagram_length = match internet_udp::write(
         &mut bytes[at + internet_bytes..],
@@ -1537,42 +1761,33 @@ fn send_datagram(
         message,
     ) {
         Ok(length) => length,
-        Err(_) => {
-            report.address_refusal = "datagram_too_short";
-            return false;
-        }
+        Err(_) => return Err("datagram_too_short"),
     };
     // Protocol 17 is UDP, which the pseudo-header also carries: the two must
     // agree or a server computes a different sum and says nothing.
     if internet_header::write(&mut bytes[at..], from, to, 17, datagram_length, 1).is_err() {
-        report.address_refusal = "header_too_short";
-        return false;
+        return Err("header_too_short");
     }
     let sent = at + internet_bytes + datagram_length;
 
     let Some(into) = device_window::new(report.frame_address, frame_size as u32) else {
-        report.address_refusal = "frame_unreachable";
-        return false;
+        return Err("frame_unreachable");
     };
     for (index, byte) in bytes[..sent].iter().enumerate() {
         if !into.write8(index as u32, *byte) {
-            report.address_refusal = "frame_write_refused";
-            return false;
+            return Err("frame_write_refused");
         }
     }
     if !transmit_window.write32(sending.descriptor_offset + 8, sent as u32) {
-        report.address_refusal = "descriptor_refused";
-        return false;
+        return Err("descriptor_refused");
     }
     if let Err(error) = republish(sending, transmit_window, 0) {
-        report.address_refusal = fill_named(error);
-        return false;
+        return Err(fill_named(error));
     }
     if let Err(error) = notify(region, transmit_doorbell, report.notify_multiplier, 1) {
-        report.address_refusal = notify_named(error);
-        return false;
+        return Err(notify_named(error));
     }
-    true
+    Ok(())
 }
 
 /// Read an arrived frame as an offer, if that is what it is.

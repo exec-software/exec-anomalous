@@ -19,6 +19,45 @@ pub(super) const ready_event: &str = "kernel.virtio_network_probe.ready";
 pub(super) const transmit_event: &str = "kernel.virtio_network_probe.transmit";
 pub(super) const echo_event: &str = "kernel.virtio_network_probe.echo";
 pub(super) const address_event: &str = "kernel.virtio_network_probe.address";
+pub(super) const file_event: &str = "kernel.virtio_network_probe.file";
+
+/// The name the backend serves the file under, and the name the kernel asks
+/// for. They are the same string in two places, which is what the transfer
+/// establishes.
+pub(super) const probe_file_name: &str = "probe.bin";
+
+/// The file the backend is given to serve.
+///
+/// Three blocks' worth and not a whole number of them: a transfer ends with a
+/// short block, so a file that divided evenly would end with an empty one and
+/// never exercise a partial. The pattern is not random, so that a transfer
+/// that dropped or repeated a block produces a different sum rather than a
+/// plausible one.
+pub(super) fn probe_file_bytes() -> Vec<u8> {
+    (0..1500u32).map(|index| (index % 251) as u8).collect()
+}
+
+/// The internet checksum of a block of bytes, which is how the kernel reports
+/// what it read without carrying the file in a record.
+///
+/// This is a second implementation of the arithmetic the kernel does, written
+/// from the specification rather than copied, so that agreement between them
+/// means the file arrived rather than that one function agrees with itself.
+pub(super) fn internet_sum(data: &[u8]) -> u16 {
+    let mut total: u32 = 0;
+    let mut index = 0;
+    while index + 1 < data.len() {
+        total += u32::from(u16::from_be_bytes([data[index], data[index + 1]]));
+        index += 2;
+    }
+    if index < data.len() {
+        total += u32::from(data[index]) << 8;
+    }
+    while total >> 16 != 0 {
+        total = (total & 0xffff) + (total >> 16);
+    }
+    !(total as u16)
+}
 pub(super) const transcript_byte_limit: usize = 1 << 16;
 
 pub(super) fn build() -> Result<built_image, String> {
@@ -946,7 +985,141 @@ fn verify_transmit(
          given back, which only a refilled queue can do."
     );
     verify_echo(transcript, mac)?;
-    verify_address(transcript)
+    verify_address(transcript)?;
+    verify_file(transcript)
+}
+
+/// Check the record for the file read from a server.
+///
+/// This is the only exchange in the probe where the server decides what
+/// arrives. Everything else either sent bytes and looked for an answer, or
+/// read a reply whose every field the kernel had written moments before. So
+/// it is the only one whose checksums were computed by somebody else over
+/// bytes the kernel had not seen, and the only one where the content can be
+/// compared against something this verifier knows independently.
+fn verify_file(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!("malformed structured record on line {}: {error}", index + 1)
+        })?;
+        if record_string(&record, "event") != Some(file_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{file_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let record = seen.ok_or_else(|| format!("the transcript has no `{file_event}`"))?;
+    require_control_header(
+        &record,
+        file_event,
+        &[
+            "file_refusal",
+            "file_asked",
+            "file_complete",
+            "file_bytes",
+            "file_blocks",
+            "file_sum",
+            "file_port",
+            "file_polls",
+        ],
+    )?;
+
+    let boolean = |field: &str| -> Result<bool, String> {
+        record_bool(&record, field).ok_or_else(|| format!("event `{file_event}` has no `{field}`"))
+    };
+    let number = |field: &str| -> Result<u64, String> {
+        record_u64(&record, field).ok_or_else(|| format!("event `{file_event}` has no `{field}`"))
+    };
+    let refusal = record_string(&record, "file_refusal")
+        .ok_or_else(|| format!("event `{file_event}` has no file_refusal"))?;
+    if !refusal.is_empty() {
+        return Err(format!(
+            "`{file_event}` refused to read the file: {refusal}"
+        ));
+    }
+    if !boolean("file_asked")? {
+        return Err(format!("`{file_event}` never asked for the file"));
+    }
+    if !boolean("file_complete")? {
+        return Err(format!(
+            "`{file_event}` reports the transfer never finished, so the file is partial"
+        ));
+    }
+
+    // What the backend was given to serve, which this verifier knows and the
+    // kernel does not: the kernel asked for a name and reported what came
+    // back.
+    let expected = probe_file_bytes();
+    let read = number("file_bytes")?;
+    if read != expected.len() as u64 {
+        return Err(format!(
+            "`{file_event}` read {read} bytes, but the file served is {} long",
+            expected.len()
+        ));
+    }
+    // The sum is the part that establishes the bytes are the right ones. A
+    // transfer that dropped, repeated or reordered a block would report the
+    // right length and a different sum.
+    let sum = number("file_sum")?;
+    let want = u64::from(internet_sum(&expected));
+    if sum != want {
+        return Err(format!(
+            "`{file_event}` reports a sum of {sum} over what it read, but the file served \
+             sums to {want}: the bytes that arrived are not the bytes that were sent"
+        ));
+    }
+    // Three blocks for 1500 bytes: two full and one short, the short one being
+    // what ends a transfer.
+    let blocks = number("file_blocks")?;
+    let wanted_blocks = expected.len().div_ceil(512) as u64;
+    if blocks != wanted_blocks {
+        return Err(format!(
+            "`{file_event}` reports {blocks} blocks for {} bytes, which needs {wanted_blocks}",
+            expected.len()
+        ));
+    }
+
+    // The port the transfer ran on, which the kernel reads from the first
+    // block rather than assuming.
+    //
+    // This check used to refuse port 69, on the reasoning that a server
+    // answers a transfer from a fresh port and so a kernel reporting the
+    // request port must have assumed it. **That was measured and it is
+    // wrong.** This backend answers from port 69 itself, so the assertion
+    // failed against a working transfer -- and worse, it was never evidence
+    // of what it claimed: it asserts a property of the server, not of the
+    // kernel. A kernel that hardcoded 69 would pass it here too.
+    //
+    // So what is checked is what can be: that a port was read from a datagram
+    // at all. That the kernel *learns* it rather than assuming it is
+    // established by its own test over a server that does use a fresh port,
+    // and this run cannot distinguish the two. The limitation is recorded
+    // rather than papered over with an assertion that looks stronger than it
+    // is.
+    let port = number("file_port")?;
+    if port == 0 {
+        return Err(format!(
+            "`{file_event}` reports no port for the transfer, so none was read from a block"
+        ));
+    }
+    if number("file_polls")? == 0 {
+        return Err(format!("`{file_event}` reports no blocks were waited for"));
+    }
+
+    println!(
+        "Read {read} bytes of `{probe_file_name}` from the server in {blocks} blocks, \
+         acknowledged on port {port}. The bytes sum to {sum}, the same as the file the \
+         backend was given: every block's checksum was computed by the server over bytes \
+         this kernel had not seen."
+    );
+    Ok(())
 }
 
 /// Check the record for the address a server offered.
@@ -1326,7 +1499,7 @@ mod tests {
         .to_string()
     }
 
-    fn valid_transcript() -> String {
+    fn valid_transcript_without_file() -> String {
         format!(
             "{}\n{}\n{}\n{}\n{}\n{}\n{}",
             valid_function(),
@@ -1337,6 +1510,39 @@ mod tests {
             valid_echo(),
             valid_address()
         )
+    }
+
+    fn valid_transcript() -> String {
+        format!("{}\n{}", valid_transcript_without_file(), valid_file())
+    }
+
+    fn valid_file() -> String {
+        let bytes = probe_file_bytes();
+        format!(
+            concat!(
+                r#"{{"schema":1,"event":"kernel.virtio_network_probe.file","level":"info","#,
+                r#""file_refusal":"","file_asked":true,"file_complete":true,"#,
+                r#""file_bytes":{},"file_blocks":{},"file_sum":{},"file_port":69,"file_polls":7}}"#
+            ),
+            bytes.len(),
+            bytes.len().div_ceil(512),
+            internet_sum(&bytes)
+        )
+    }
+
+    /// Replace a field's value in the file record.
+    fn file_with(field: &str, value: &str) -> String {
+        let mut record = valid_file();
+        let at = record
+            .find(&format!("\"{field}\":"))
+            .unwrap_or_else(|| panic!("the valid record has no {field}"));
+        let start = at + field.len() + 3;
+        let end = record[start..]
+            .find([',', '}'])
+            .map(|offset| start + offset)
+            .unwrap();
+        record = format!("{}{value}{}", &record[..start], &record[end..]);
+        format!("{}\n{record}", valid_transcript_without_file())
     }
 
     fn valid_address() -> String {
@@ -1363,13 +1569,14 @@ mod tests {
             .unwrap();
         record = format!("{}{value}{}", &record[..start], &record[end..]);
         format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{record}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{record}\n{}",
             valid_function(),
             valid_queue(),
             valid_buffers(),
             valid_ready(),
             valid_transmit(),
-            valid_echo()
+            valid_echo(),
+            valid_file()
         )
     }
 
@@ -1397,12 +1604,14 @@ mod tests {
             .unwrap();
         record = format!("{}{value}{}", &record[..start], &record[end..]);
         format!(
-            "{}\n{}\n{}\n{}\n{}\n{record}",
+            "{}\n{}\n{}\n{}\n{}\n{record}\n{}\n{}",
             valid_function(),
             valid_queue(),
             valid_buffers(),
             valid_ready(),
-            valid_transmit()
+            valid_transmit(),
+            valid_address(),
+            valid_file()
         )
     }
 
@@ -1445,13 +1654,14 @@ mod tests {
             record = format!("{}{value}{}", &record[..start], &record[end..]);
         }
         format!(
-            "{}\n{}\n{}\n{}\n{record}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{record}\n{}\n{}\n{}",
             valid_function(),
             valid_queue(),
             valid_buffers(),
             valid_ready(),
             valid_echo(),
-            valid_address()
+            valid_address(),
+            valid_file()
         )
     }
 
@@ -1468,13 +1678,14 @@ mod tests {
             .unwrap();
         record = format!("{}{value}{}", &record[..start], &record[end..]);
         format!(
-            "{}\n{}\n{}\n{record}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{record}\n{}\n{}\n{}\n{}",
             valid_function(),
             valid_queue(),
             valid_buffers(),
             valid_transmit(),
             valid_echo(),
-            valid_address()
+            valid_address(),
+            valid_file()
         )
     }
 
@@ -1493,13 +1704,14 @@ mod tests {
             record = format!("{}{value}{}", &record[..start], &record[end..]);
         }
         format!(
-            "{}\n{}\n{record}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{record}\n{}\n{}\n{}\n{}\n{}",
             valid_function(),
             valid_queue(),
             valid_ready(),
             valid_transmit(),
             valid_echo(),
-            valid_address()
+            valid_address(),
+            valid_file()
         )
     }
 
@@ -1669,6 +1881,73 @@ mod tests {
             &transmit_with("receive_used_refusal", "\"length_too_long\""),
             "refused to read what arrived: length_too_long",
         );
+    }
+
+    #[test]
+    fn rejects_a_transfer_that_did_not_finish_or_never_started() {
+        rejected_because(
+            &file_with("file_asked", "false"),
+            "never asked for the file",
+        );
+        rejected_because(
+            &file_with("file_complete", "false"),
+            "never finished, so the file is partial",
+        );
+        rejected_because(
+            &file_with("file_refusal", "\"never_finished\""),
+            "refused to read the file: never_finished",
+        );
+        rejected_because(&file_with("file_polls", "0"), "no blocks were waited for");
+        // A port of zero means nothing was read out of a block, since the
+        // field is only ever set from one that arrived.
+        rejected_because(
+            &file_with("file_port", "0"),
+            "no port for the transfer, so none was read",
+        );
+    }
+
+    #[test]
+    fn rejects_a_file_whose_bytes_are_not_the_bytes_that_were_sent() {
+        // The length alone would pass a transfer that dropped one block and
+        // repeated another, so the sum is what establishes the content. This
+        // verifier computes it from the file it served, with its own
+        // implementation of the arithmetic: agreement means the file arrived,
+        // not that one function agrees with itself.
+        rejected_because(
+            &file_with("file_sum", "1"),
+            "the bytes that arrived are not the bytes that were sent",
+        );
+        rejected_because(
+            &file_with("file_bytes", "1499"),
+            "but the file served is 1500 long",
+        );
+        // 1500 bytes is three blocks: two full and one short. A count that
+        // does not divide that way means blocks were lost or duplicated even
+        // if the bytes happen to add up.
+        rejected_because(&file_with("file_blocks", "2"), "which needs 3");
+        rejected_because(&file_with("file_blocks", "4"), "which needs 3");
+    }
+
+    #[test]
+    fn rejects_a_run_whose_file_record_never_arrived_or_arrived_twice() {
+        assert!(verify_transcript(&valid_transcript_without_file()).is_err());
+        let doubled = format!("{}\n{}", valid_transcript(), valid_file());
+        assert!(verify_transcript(&doubled).is_err());
+    }
+
+    #[test]
+    fn the_file_served_is_three_blocks_and_not_a_whole_number_of_them() {
+        // A property of the fixture rather than of the kernel, asserted so a
+        // later change to the file cannot quietly stop exercising a partial
+        // block. A file that divided evenly would end with an empty block and
+        // never test a short one.
+        let bytes = probe_file_bytes();
+        assert_eq!(bytes.len(), 1500);
+        assert_ne!(bytes.len() % 512, 0);
+        assert_eq!(bytes.len().div_ceil(512), 3);
+        // And the sum is over content that is not uniform: a transfer that
+        // repeated a block would otherwise produce a plausible sum.
+        assert_ne!(internet_sum(&bytes), internet_sum(&bytes[..1000]));
     }
 
     #[test]
