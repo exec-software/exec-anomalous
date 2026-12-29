@@ -797,6 +797,11 @@ impl owned_execution_group<3> {
 
 // Both loader and controlled profiles use the same fresh-invocation owner.
 mod execute;
+#[cfg(all(
+    feature = "android_linker_test",
+    not(feature = "source_mapping_execute_test")
+))]
+pub(super) use execute::execute_controls_valid;
 pub(in crate::arch::x86_64) use execute::{execute_context, loader_execute_observation};
 #[cfg(not(feature = "source_mapping_execute_test"))]
 mod retained_reply;

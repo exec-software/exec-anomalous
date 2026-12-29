@@ -1,4 +1,4 @@
-//! Reversible reductions on two disjoint caller-owned RW/NX regions.
+//! Reversible reductions on caller-owned RW/NX regions.
 //! The immutable launch plan supplies all addresses and original permissions.
 //! Every composed walk and copy observes the same retained reductions.
 
@@ -7,13 +7,70 @@ use super::*;
 const accessed: u64 = 1 << 5;
 const dirty: u64 = 1 << 6;
 
-// The executable protects one of two pages, the interpreter two of four.
-// Only the typed entry points below can choose a region size.
+// The Linux executable and interpreter protect one of two and two of
+// four pages respectively. Android protects a separate ten-page region
+// in its entirety. It occupies the first slot instead of the Linux pair.
+const android_base: u64 = 0x6018_0000;
+
 const fn slot<const PAGES: usize>() -> usize {
     match PAGES {
-        2 => 0,
+        2 | 10 => 0,
         4 => 1,
         _ => unreachable!(),
+    }
+}
+
+const fn prefix<const PAGES: usize>() -> usize {
+    match PAGES {
+        2 => 1,
+        4 => 2,
+        10 => 10,
+        _ => unreachable!(),
+    }
+}
+
+// The checked paths belong to one contiguous data lease with uniform
+// flags. Keep each leaf's hardware history in two masks. Verify the
+// reconstruction before relying on it for either outcome of a failed store.
+#[derive(Clone, Copy)]
+struct originals {
+    first: u64,
+    accessed_pages: u16,
+    dirty_pages: u16,
+    count: u8,
+}
+
+impl originals {
+    fn capture(paths: &[[u64; 4]]) -> Result<Self, mapping_error> {
+        let mut saved = Self {
+            first: (paths[0][3] | writable) & !(accessed | dirty),
+            accessed_pages: 0,
+            dirty_pages: 0,
+            count: paths.len() as u8,
+        };
+        for (page, path) in paths.iter().enumerate() {
+            if path[3] & accessed != 0 {
+                saved.accessed_pages |= 1 << page;
+            }
+            if path[3] & dirty != 0 {
+                saved.dirty_pages |= 1 << page;
+            }
+            if saved.leaf(page) != (path[3] | writable) {
+                return Err(mapping_error::entry_mismatch);
+            }
+        }
+        Ok(saved)
+    }
+
+    fn leaf(self, page: usize) -> u64 {
+        let mut entry = self.first + page as u64 * page_size;
+        if self.accessed_pages & (1 << page) != 0 {
+            entry |= accessed;
+        }
+        if self.dirty_pages & (1 << page) != 0 {
+            entry |= dirty;
+        }
+        entry
     }
 }
 
@@ -27,7 +84,7 @@ enum progress {
 #[derive(Clone, Copy)]
 struct reduction {
     base: u64,
-    original: [u64; 2],
+    original: originals,
     // Installation runs forward, restoration backward. At every interruption
     // a read-only prefix and at most one uncertain leaf describe the effect.
     protected: u8,
@@ -50,16 +107,15 @@ impl reductions {
     }
 
     pub(super) fn expected(&self, address: u64, planned: u64) -> Result<u64, mapping_error> {
-        for (index, state) in self.0.iter().enumerate() {
-            let Some(state) = state else { continue };
+        for state in self.0.iter().flatten() {
             let Some(offset) = address.checked_sub(state.base) else {
                 continue;
             };
             let page = (offset / page_size) as usize;
-            if page > index {
+            if page >= usize::from(state.original.count) {
                 continue;
             }
-            let original = state.original[page];
+            let original = state.original.leaf(page);
             if planned & writable == 0 || original & !(accessed | dirty) != planned {
                 return Err(mapping_error::entry_mismatch);
             }
@@ -101,6 +157,20 @@ impl staged_mapping {
         unsafe { self.observe_region(base, memory) }
     }
 
+    /// Read the complete Android RELRO span at its pinned image address.
+    ///
+    /// # Safety
+    /// As for observe_caller_readonly. Retain the entire composed tree.
+    #[cfg(any(test, feature = "android_linker_test"))]
+    pub(in crate::arch::x86_64) unsafe fn observe_android_readonly(
+        &self,
+        base: u64,
+        memory: &mut impl mapping_memory,
+    ) -> Result<[[u64; 4]; 10], mapping_error> {
+        // SAFETY: The caller and privileged alias stay independently owned.
+        unsafe { self.observe_region(base, memory) }
+    }
+
     unsafe fn observe_region<const PAGES: usize>(
         &self,
         base: u64,
@@ -136,18 +206,23 @@ impl staged_mapping {
             .ok_or(mapping_error::invalid_plan)?;
         let state = self.caller_readonly.0[slot::<PAGES>()];
         let permissions = region.permissions();
-        if region.extent().page_count() != PAGES as u64
+        if (PAGES == 10 && base != android_base)
+            || region.extent().page_count() != PAGES as u64
             || !permissions.user
             || !permissions.writable
             || permissions.executable
-            || state.is_some_and(|state| state.base != base)
+            || state.is_some_and(|state| {
+                state.base != base || usize::from(state.original.count) != prefix::<PAGES>()
+            })
         {
             return Err(mapping_error::invalid_plan);
         }
         let data = self.data_range(index).ok_or(mapping_error::invalid_lease)?;
         if PAGES == 4 && !self.caller_readonly.is_none() {
             let main = self.caller_readonly.0[0]
-                .filter(|prior| matches!(prior.phase, progress::admitted))
+                .filter(|prior| {
+                    prior.original.count == 1 && matches!(prior.phase, progress::admitted)
+                })
                 .ok_or(mapping_error::not_ready)?;
             // SAFETY: The exact two-page plan region is disjoint by construction.
             // Recheck both of its paths even during interpreter withdrawal.
@@ -175,8 +250,8 @@ impl staged_mapping {
             // Only admitted use allows any hardware additions to the prefix.
             if let Some(state) = state
                 && !matches!(state.phase, progress::admitted)
-                && page < PAGES / 2
-                && path[3] | writable != state.original[page]
+                && page < prefix::<PAGES>()
+                && path[3] | writable != state.original.leaf(page)
             {
                 return Err(mapping_error::entry_mismatch);
             }
@@ -213,6 +288,20 @@ impl staged_mapping {
         unsafe { self.protect_region(base, memory) }
     }
 
+    /// Clear W on exactly the Android interpreter's ten RELRO leaves.
+    ///
+    /// # Safety
+    /// As for protect_caller_readonly. Keep all anonymous grafts pinned.
+    #[cfg(any(test, feature = "android_linker_test"))]
+    pub(in crate::arch::x86_64) unsafe fn protect_android_readonly(
+        &mut self,
+        base: u64,
+        memory: &mut impl mapping_memory,
+    ) -> Result<[[u64; 4]; 10], mapping_error> {
+        // SAFETY: The prepared reply excludes every table consumer.
+        unsafe { self.protect_region(base, memory) }
+    }
+
     unsafe fn protect_region<const PAGES: usize>(
         &mut self,
         base: u64,
@@ -228,11 +317,11 @@ impl staged_mapping {
         let paths = unsafe { self.observe_region::<PAGES>(base, memory) }?;
         self.caller_readonly.0[index] = Some(reduction {
             base,
-            original: [paths[0][3], paths[1][3]],
+            original: originals::capture(&paths[..prefix::<PAGES>()])?,
             protected: 0,
             phase: progress::changing,
         });
-        // SAFETY: Every destination and both original words were authenticated.
+        // SAFETY: Every destination and all original words were authenticated.
         unsafe { self.change_prefix(paths, memory, false) }
     }
 
@@ -264,6 +353,19 @@ impl staged_mapping {
         unsafe { self.withdraw_region(base, memory) }
     }
 
+    /// # Safety
+    /// As for withdraw_caller_readonly. Restore all ten leaves before
+    /// releasing any part of the composed tree.
+    #[cfg(any(test, feature = "android_linker_test"))]
+    pub(in crate::arch::x86_64) unsafe fn withdraw_android_readonly(
+        &mut self,
+        base: u64,
+        memory: &mut impl mapping_memory,
+    ) -> Result<[[u64; 4]; 10], mapping_error> {
+        // SAFETY: The caller is permanently fenced and leases remain held.
+        unsafe { self.withdraw_region(base, memory) }
+    }
+
     unsafe fn withdraw_region<const PAGES: usize>(
         &mut self,
         base: u64,
@@ -271,7 +373,9 @@ impl staged_mapping {
     ) -> Result<[[u64; 4]; PAGES], mapping_error> {
         let index = slot::<PAGES>();
         let state = self.caller_readonly.0[index]
-            .filter(|state| state.base == base)
+            .filter(|state| {
+                state.base == base && usize::from(state.original.count) == prefix::<PAGES>()
+            })
             .ok_or(mapping_error::not_ready)?;
         // SAFETY: The caller is permanently fenced. Only the one interrupted
         // store may have either outcome; no other leaf is reinterpreted.
@@ -282,9 +386,7 @@ impl staged_mapping {
         let paths = unsafe { self.caller_region::<PAGES>(base, memory) }?;
         let state = self.caller_readonly.0[index].as_mut().unwrap();
         // Include any A acquired during admitted use in both retry outcomes.
-        for (saved, path) in state.original.iter_mut().zip(&paths[..PAGES / 2]) {
-            *saved = path[3] | writable;
-        }
+        state.original = originals::capture(&paths[..prefix::<PAGES>()])?;
         state.phase = progress::changing;
         // SAFETY: The owner is retained until the entire original tree returns.
         unsafe { self.change_prefix(paths, memory, true) }
@@ -313,7 +415,7 @@ impl staged_mapping {
         // SAFETY: Derive the exact failed location solely from retained leases.
         let actual = unsafe { memory.read_entry(table, paging::indexes(address).table) }
             .ok_or(mapping_error::read_failed)?;
-        let original = state.original[usize::from(page)];
+        let original = state.original.leaf(usize::from(page));
         let protected = if actual == original {
             page
         } else if actual == original & !writable {
@@ -338,7 +440,11 @@ impl staged_mapping {
         let index = slot::<PAGES>();
         let state = self.caller_readonly.0[index].as_mut().unwrap();
         let base = state.base;
-        let target = if restoring { 0 } else { (PAGES / 2) as u8 };
+        let target = if restoring {
+            0
+        } else {
+            prefix::<PAGES>() as u8
+        };
         while state.protected != target {
             let page = if restoring {
                 state.protected - 1

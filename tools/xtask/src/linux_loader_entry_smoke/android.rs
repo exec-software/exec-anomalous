@@ -1,4 +1,4 @@
-//! Verify all fifteen Android linker lifetimes with the existing Rust xtask
+//! Verify all sixteen Android linker lifetimes with the existing Rust xtask
 //! oracle so both profiles use identical boot, SYSCALL and saved-frame checks.
 use super::*;
 use anomalous_veil_protocol::invocation;
@@ -19,6 +19,7 @@ const stack_mapping_reply: &str = "kernel.android_linker_test.stack_mapping_repl
 const stack_guard_reply: &str = "kernel.android_linker_test.stack_guard_reply";
 const altstack_reply: &str = "kernel.android_linker_test.altstack_reply";
 const stack_name_reply: &str = "kernel.android_linker_test.stack_name_reply";
+const relro_reply: &str = "kernel.android_linker_test.relro_reply";
 const passed: &str = "kernel.android_linker_test.passed";
 
 // Properties of the pinned image and stack. Offset 0xd8 locates Bionic's
@@ -35,6 +36,11 @@ const altstack_name_address: u64 = 0x6000_89c6;
 const altstack_name: &[u8] = b"thread signal stack\0";
 const relro_base: u64 = 0x6018_0000;
 const relro_bytes: u64 = 0xa000;
+const data_base: u64 = 0x6018_c000;
+const bss_base: u64 = data_base + memory_frame_size;
+const bss_bytes: u64 = 0x1c000;
+const bss_name_address: u64 = 0x6000_d478;
+const bss_name: &[u8] = b".bss\0";
 const state_name_address: u64 = 0x6000_1789;
 const state_name: &[u8] = b"arc4random data\0";
 const tid_address: u64 = 0x6019_d098;
@@ -124,6 +130,7 @@ pub(super) fn verify(
         (12, 13, 67),
         (13, 14, 71),
         (14, 15, 74),
+        (15, 16, 77),
     ] {
         let launch = next(ready)?;
         let cpu = verify_launch(&launch, scenario, plan)?;
@@ -154,6 +161,7 @@ pub(super) fn verify(
                 13 => stack_guard_reply,
                 14 => altstack_reply,
                 15 => stack_name_reply,
+                16 => relro_reply,
                 _ => return Err("unexpected Android linker reply".into()),
             };
             verify_call(call, &next(event)?, event, scenario, sequence, plan, source)?;
@@ -423,13 +431,23 @@ fn verify_call(
             [0; 6],
         ),
         // The same mprotect stub now requests PROT_READ over the
-        // interpreter's ten RELRO pages. This request stays unanswered.
+        // interpreter's ten RELRO pages, leaving the next PT_LOAD writable.
         16 => (
             10,
             0x600b_c095,
             0x206,
             entry_rsp - 0x1648,
             [relro_base, relro_bytes, 1, 0, 0, 0],
+            [0; 6],
+        ),
+        // The linker names the 28 zero-fill pages following the one
+        // initialized data page. Do not publish the scratch value in R9.
+        17 => (
+            157,
+            0x600b_be18,
+            0x246,
+            entry_rsp - 0x15f8,
+            [0x5356_4d41, 0, bss_base, bss_bytes, bss_name_address, 0],
             [0; 6],
         ),
         _ => return Err("unexpected Android linker call".into()),
@@ -472,6 +490,9 @@ fn verify_call(
         &[],
     )?;
     verify_boundary_hardware(call, plan, source)?;
+    if sequence == 16 {
+        verify_relro_mapping(plan)?;
+    }
     if committed {
         if event == fs_reply {
             verify_fs_reply(evidence, scenario)?;
@@ -493,6 +514,8 @@ fn verify_call(
             verify_altstack_reply(evidence, scenario)?;
         } else if event == stack_name_reply {
             verify_stack_name_reply(evidence, scenario, plan, source)?;
+        } else if event == relro_reply {
+            verify_relro_reply(evidence, scenario)?;
         } else if event == vma_name_reply {
             verify_vma_name_reply(evidence, scenario, plan, source)?;
         } else if event == scheduler_reply {
@@ -551,15 +574,15 @@ fn verify_call(
         let argument_count = match sequence {
             11 => 1,
             12 => 6,
-            13 => 3,
+            13 | 16 => 3,
             14 => 2,
             15 => {
                 verify_retained_name(plan, source, altstack_name_address, altstack_name)?;
                 5
             }
-            16 => {
-                verify_relro_mapping(plan)?;
-                3
+            17 => {
+                verify_retained_name(plan, source, bss_name_address, bss_name)?;
+                5
             }
             _ => return Err("unexpected projected Android request".into()),
         };
@@ -706,7 +729,7 @@ fn verify_mapping_reply(reply: &structured_record, scenario: u64) -> Result<(), 
 
 fn verify_tid_reply(reply: &structured_record, scenario: u64) -> Result<(), String> {
     let retired_sequence = match scenario {
-        4..=14 => scenario + 2,
+        4..=15 => scenario + 2,
         _ => return Err("unexpected Android TID registration".into()),
     };
     fields(
@@ -989,7 +1012,7 @@ fn verify_stack_name_reply(
             ("name_bytes", altstack_name.len() as u64),
             ("rejected_result", 1),
             ("completion_rejections", 1),
-            ("retired_sequence", 16),
+            ("retired_sequence", scenario + 2),
             ("fs_base", tcb),
             ("argument_count", 5),
         ],
@@ -1017,21 +1040,82 @@ fn verify_stack_name_reply(
     require_string(reply, stack_name_reply, "name_hex", &name)
 }
 
-// The retained plan is rebuilt from the pinned ELF pair. Region six is the
-// linker's writable, non-executable PT_LOAD covering its entire GNU_RELRO.
-// Check the requested extent against that initial owner, before any reply.
+fn verify_relro_reply(reply: &structured_record, scenario: u64) -> Result<(), String> {
+    fields(
+        reply,
+        relro_reply,
+        &[
+            ("scenario", scenario),
+            ("sequence", 16),
+            ("result_bits", 0),
+            ("address", relro_base),
+            ("byte_length", relro_bytes),
+            ("protection", 1),
+            ("protected_pages", 10),
+            ("rejected_result", 1),
+            ("completion_rejections", 1),
+            ("retired_sequence", 17),
+            ("fs_base", tcb),
+            ("argument_count", 3),
+        ],
+        &[
+            ("frame_projected", true),
+            ("pending_preserved", true),
+            ("owner_verified", true),
+            ("contents_preserved", true),
+            ("write_denied", true),
+            ("adjacent_writable", true),
+            ("names_preserved", true),
+            ("registration_preserved", true),
+            ("guard_preserved", true),
+            ("permissions_restored", true),
+            ("resources_restored", true),
+        ],
+        reply_witness,
+    )
+}
+
+// The plan was rebuilt from the pinned ELF pair. The first RW/NX
+// interpreter segment covers GNU_RELRO. The next has one initialized
+// page followed by precisely the zero-fill suffix named by Bionic.
 fn verify_relro_mapping(plan: &[u64; plan_word_count]) -> Result<(), String> {
-    if plan[34..37] != [relro_base, relro_bytes / memory_frame_size, 3] {
-        return Err("Android RELRO request differs from the initial RW/NX mapping".into());
-    }
-    for (index, region) in plan[16..43].chunks_exact(3).enumerate() {
-        let end = region[1]
-            .checked_mul(memory_frame_size)
-            .and_then(|bytes| region[0].checked_add(bytes))
-            .ok_or("Android RELRO mapping extent overflow")?;
-        if index != 6 && region[1] != 0 && region[0] < relro_base + relro_bytes && relro_base < end
-        {
-            return Err("Android RELRO request has overlapping mappings".into());
+    for (owner, base, limit, initialized) in [
+        (6, relro_base, relro_base + relro_bytes, 0x97b8),
+        (7, data_base, bss_base + bss_bytes, memory_frame_size),
+    ] {
+        for (index, region) in plan[16..43].chunks_exact(3).enumerate() {
+            let end = region[1]
+                .checked_mul(memory_frame_size)
+                .and_then(|bytes| region[0].checked_add(bytes))
+                .ok_or("Android RELRO mapping extent overflow")?;
+            if index == owner {
+                if region[0] != base || end != limit || region[2] != 3 {
+                    return Err(
+                        "Android RELRO or data mapping differs from the initial RW/NX owner".into(),
+                    );
+                }
+            } else if region[1] != 0 && region[0] < limit && base < end {
+                return Err("Android RELRO or data mapping has overlapping owners".into());
+            }
+        }
+        for (index, span) in plan[43..70].chunks_exact(3).enumerate() {
+            let end = span[0]
+                .checked_add(span[2])
+                .ok_or("Android initialized extent overflow")?;
+            if index == owner {
+                if span[0] != base
+                    || span[2] != initialized
+                    || span[1]
+                        .checked_add(span[2])
+                        .is_none_or(|offset| offset > plan[2])
+                {
+                    return Err(
+                        "Android RELRO or data segment has different initialized bytes".into(),
+                    );
+                }
+            } else if span[2] != 0 && span[0] < limit && base < end {
+                return Err("Android RELRO or data segment has overlapping source spans".into());
+            }
         }
     }
     Ok(())
@@ -1299,6 +1383,14 @@ mod tests {
                 [1612185600, 40960, 1, 0, 0, 0],
                 [0; 6],
             ),
+            17 => (
+                157,
+                0x600b_be1a,
+                0x246,
+                0x7fff_0000_e908,
+                [1398164801, 0, 1612238848, 114688, 1610667128, 0],
+                [0; 6],
+            ),
             _ => unreachable!(),
         };
         let [rbx, rbp, r12, r13, r14, r15] = saved;
@@ -1310,22 +1402,25 @@ mod tests {
     }
 
     fn fixture() -> (String, [u64; plan_word_count], Vec<u8>) {
-        // The three adjacent stubs at 0x600bd395, 0x600bd455 and
-        // 0x600bd4d5 share one initialized span in the nine-slot plan.
         let mut source = vec![0x90; 338];
-        for offset in [0, 9, 12, 15, 207, 335] {
-            source[offset..offset + 2].copy_from_slice(&[0x0f, 0x05]);
-        }
+        source[0..2].copy_from_slice(&[0x0f, 0x05]); // gettid
         source.extend_from_slice(b"arc4random data\0");
         source.extend_from_slice(b":/dev/urandom\0");
-        source.extend_from_slice(&[0x0f, 0x05, 0x90]); // sched_getscheduler
+        source.extend_from_slice(&[0x90; 3]);
         source.extend_from_slice(b"thread signal stack\0");
-        // One executable span covers prctl, sigaltstack, getpid and
-        // mprotect. Preserve their exact displacements in the test image.
-        source.resize(391 + 0x280, 0x90);
-        for offset in [0, 0x5d, 0x1fd, 0x27d] {
-            source[391 + offset..393 + offset].copy_from_slice(&[0x0f, 0x05]);
+        source.extend_from_slice(b".bss\0");
+        // Consolidate the other ten stubs into one initialized span so
+        // the fixture can model both interpreter data segments as well.
+        let code = source.len();
+        source.resize(code + 0x16c0, 0x90);
+        for offset in [
+            0, 0x5d, 0x1fd, 0x27d, 0x63d, 0x860, 0x10dd, 0x157d, 0x163d, 0x16bd,
+        ] {
+            source[code + offset..code + offset + 2].copy_from_slice(&[0x0f, 0x05]);
         }
+        let relro = source.len() as u64;
+        let data = relro + 0xc000;
+        source.resize(data as usize + 4096, 0);
         let source_bytes = source.len() as u64;
         let hash = linux_loader_entry_artifact::fnv64(&source);
         let mut plan = [0; plan_word_count];
@@ -1333,7 +1428,8 @@ mod tests {
         plan[12..16].copy_from_slice(&[0x4000_4600, 0x4000_0040, 0x6000_0000, 0x4000_d000]);
         plan[16..22].copy_from_slice(&[0x6000_a000, 1, 1, 0x6000_1000, 1, 1]);
         plan[22..25].copy_from_slice(&[0x6000_8000, 1, 1]);
-        plan[34..37].copy_from_slice(&[0x6018_0000, 10, 3]);
+        plan[25..28].copy_from_slice(&[0x6000_d000, 1, 1]);
+        plan[34..40].copy_from_slice(&[0x6018_0000, 10, 3, 0x6018_c000, 29, 3]);
         plan[43..70].copy_from_slice(&[
             0x6000_ab25,
             354,
@@ -1348,20 +1444,20 @@ mod tests {
             371,
             20,
             0x600b_be18,
+            code as u64,
+            0x16c0,
+            0x6000_d478,
             391,
-            0x280,
-            0x600b_c455,
-            9,
-            3,
-            0x600b_c678,
-            12,
-            3,
-            0x600b_cef5,
-            368,
-            3,
-            0x600b_d395,
-            15,
-            323,
+            5,
+            0x6018_0000,
+            relro,
+            0x97b8,
+            0x6018_c000,
+            data,
+            4096,
+            0,
+            0,
+            0,
         ]);
         plan[72..74].copy_from_slice(&[0x600a_39c6, 0x600b_d4d8]);
         let mut lines = linux_fixture()
@@ -1386,6 +1482,7 @@ mod tests {
             (12, 13, 14, 67),
             (13, 14, 15, 71),
             (14, 15, 16, 74),
+            (15, 16, 17, 77),
         ] {
             let returns = raw - 1;
             lines.push(format!(
@@ -1440,7 +1537,7 @@ mod tests {
                         12 => r#","argument_count":6,"frame_projected":true"#,
                         13 | 16 => r#","argument_count":3,"frame_projected":true"#,
                         14 => r#","argument_count":2,"frame_projected":true"#,
-                        15 => r#","argument_count":5,"frame_projected":true"#,
+                        15 | 17 => r#","argument_count":5,"frame_projected":true"#,
                         _ => "",
                     };
                     evidence.push(format!(
@@ -1464,6 +1561,7 @@ mod tests {
                     13 => [25, 26, 27, 28],
                     14 => [27, 28, 29, 30],
                     15 => [29, 30, 31, 32],
+                    16 => [31, 32, 33, 34],
                     _ => unreachable!(),
                 };
                 let tickets = format!(
@@ -1518,7 +1616,11 @@ mod tests {
                     ));
                 } else if seq == 15 {
                     evidence.push(format!(
-                        r#"{{"schema":1,"event":"{stack_name_reply}","level":"info","scenario":{scenario},"sequence":15,"result_bits":0,"address":6442467328,"byte_length":32768,"name_address":1610648006,"name_bytes":20,"name_hex":"746872656164207369676e616c20737461636b00","rejected_result":1,"completion_rejections":1,"retired_sequence":16,"fs_base":140733193453096,{witness},{tickets},"argument_count":5,"frame_projected":true,"pending_preserved":true,"owner_verified":true,"name_revalidated":true,"name_retired":true,"guard_preserved":true,"registration_preserved":true,"state_name_preserved":true,"resources_restored":true}}"#
+                        r#"{{"schema":1,"event":"{stack_name_reply}","level":"info","scenario":{scenario},"sequence":15,"result_bits":0,"address":6442467328,"byte_length":32768,"name_address":1610648006,"name_bytes":20,"name_hex":"746872656164207369676e616c20737461636b00","rejected_result":1,"completion_rejections":1,"retired_sequence":{raw},"fs_base":140733193453096,{witness},{tickets},"argument_count":5,"frame_projected":true,"pending_preserved":true,"owner_verified":true,"name_revalidated":true,"name_retired":true,"guard_preserved":true,"registration_preserved":true,"state_name_preserved":true,"resources_restored":true}}"#
+                    ));
+                } else if seq == 16 {
+                    evidence.push(format!(
+                        r#"{{"schema":1,"event":"{relro_reply}","level":"info","scenario":{scenario},"sequence":16,"result_bits":0,"address":1612185600,"byte_length":40960,"protection":1,"protected_pages":10,"rejected_result":1,"completion_rejections":1,"retired_sequence":17,"fs_base":140733193453096,{witness},{tickets},"argument_count":3,"frame_projected":true,"pending_preserved":true,"owner_verified":true,"contents_preserved":true,"write_denied":true,"adjacent_writable":true,"names_preserved":true,"registration_preserved":true,"guard_preserved":true,"permissions_restored":true,"resources_restored":true}}"#
                     ));
                 } else {
                     let (rejected, refusals) = match seq {
@@ -1568,9 +1670,9 @@ mod tests {
         let (log, plan, source) = fixture();
         verify(&log, &plan, &source).unwrap();
         let lines = log.lines().collect::<Vec<_>>();
-        assert_eq!(lines.len(), 304);
+        assert_eq!(lines.len(), 340);
         for end in [
-            12, 18, 28, 40, 54, 70, 88, 108, 130, 154, 180, 208, 238, 270,
+            12, 18, 28, 40, 54, 70, 88, 108, 130, 154, 180, 208, 238, 270, 304,
         ] {
             assert!(verify(&lines[..end].join("\n"), &plan, &source).is_err());
         }
@@ -1591,7 +1693,7 @@ mod tests {
     }
 
     #[test]
-    fn all_fifteen_launches_fit_the_transcript_and_record_limits() {
+    fn all_sixteen_launches_fit_the_transcript_and_record_limits() {
         let (log, plan, source) = fixture();
         let crlf = log.replace('\n', "\r\n");
         verify(&crlf, &plan, &source).unwrap();
@@ -1680,8 +1782,8 @@ mod tests {
                 r#""frame_after_hex":"0100000000000000"#,
                 r#""frame_after_hex":"0700000000000000"#,
             );
-        assert_eq!(wrong_id.matches(r#""result_bits":7"#).count(), 94);
-        assert_eq!(wrong_id.matches(r#""frame_after_hex":"07"#).count(), 47);
+        assert_eq!(wrong_id.matches(r#""result_bits":7"#).count(), 102);
+        assert_eq!(wrong_id.matches(r#""frame_after_hex":"07"#).count(), 51);
         assert!(verify(&wrong_id, &plan, &source).is_err());
 
         // Both sides of the same transition must name the new incarnation,
@@ -1724,6 +1826,9 @@ mod tests {
             (15, 27, 28, 2),
             (15, 29, 30, 2),
             (15, 31, 32, 1),
+            (16, 29, 30, 2),
+            (16, 31, 32, 2),
+            (16, 33, 34, 1),
         ] {
             let ticket = words(&[incarnation, 0, a, b]);
             assert_eq!(log.matches(&ticket).count(), count);
@@ -1773,6 +1878,7 @@ mod tests {
             (213, 227),
             (243, 258),
             (275, 291),
+            (309, 326),
         ] {
             for address in [0x6019_d09c, 0x1_0000_0000] {
                 let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
@@ -1937,13 +2043,15 @@ mod tests {
             (263, 0, 1),
             (296, 0, 157),
             (296, 0, 1),
+            (331, 0, 157),
+            (331, 0, 1),
         ] {
             let mut altered = lines[index].to_owned();
             change_word(&mut altered, "frame_after_hex", 0, old, new);
             assert!(verify(&log.replace(lines[index], &altered), &plan, &source).is_err());
         }
         let label = "6172633472616e646f6d206461746100";
-        assert_eq!(log.matches(label).count(), 6);
+        assert_eq!(log.matches(label).count(), 7);
         for bad in [label[..30].to_owned(), format!("{label}00")] {
             assert!(verify(&log.replace(label, &bad), &plan, &source).is_err());
         }
@@ -1976,6 +2084,13 @@ mod tests {
             (300, 2),
             (301, 5),
             (302, 3),
+            (332, 1),
+            (333, 6),
+            (334, 3),
+            (335, 2),
+            (336, 5),
+            (337, 3),
+            (338, 5),
         ] {
             let projection = format!(r#","argument_count":{count},"frame_projected":true"#);
             assert!(lines[index].contains(&projection));
@@ -2022,6 +2137,7 @@ mod tests {
             (219, 233),
             (249, 264),
             (281, 297),
+            (315, 332),
         ] {
             for arg in 0..6 {
                 let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
@@ -2048,7 +2164,14 @@ mod tests {
         let (log, plan, source) = fixture();
         // The three mmap calls share one syscall site. Do not confuse
         // their sizes, discard the fd or accept its sign-extended form.
-        for (call, evidence) in [(166, 178), (192, 205), (220, 234), (250, 265), (282, 298)] {
+        for (call, evidence) in [
+            (166, 178),
+            (192, 205),
+            (220, 234),
+            (250, 265),
+            (282, 298),
+            (316, 333),
+        ] {
             for (arg, old, new) in [
                 (0, 0, 0x1_0000_0000),
                 (1, 49152, 12288),
@@ -2069,7 +2192,7 @@ mod tests {
     #[test]
     fn stack_mapping_cannot_alias_or_relocate_even_if_protection_tracks_it() {
         let (log, plan, source) = fixture();
-        for (call, reply) in [(192, 205), (220, 234), (250, 265), (282, 298)] {
+        for (call, reply) in [(192, 205), (220, 234), (250, 265), (282, 298), (316, 333)] {
             for base in [0x1_0000_0000, 0x1_4000_0000, 0x1_8000_1000] {
                 let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
                 for index in [call, reply] {
@@ -2091,7 +2214,7 @@ mod tests {
     #[test]
     fn held_and_committed_protection_cover_only_the_prefix_and_omit_scratch_words() {
         let (log, plan, source) = fixture();
-        for (call, evidence) in [(193, 206), (221, 235), (251, 266), (283, 299)] {
+        for (call, evidence) in [(193, 206), (221, 235), (251, 266), (283, 299), (317, 334)] {
             for (arg, old, new) in [
                 (0, 6442450944, 6442450944 + 16384),
                 (1, 16384, 4096),
@@ -2122,7 +2245,13 @@ mod tests {
         let (log, plan, source) = fixture();
         // Both boundaries publish zero result bits. Only an accepted
         // mprotect may replace syscall 10 with zero in the saved RAX.
-        for (index, old, new) in [(206, 10, 0), (235, 0, 10), (266, 0, 10), (299, 0, 10)] {
+        for (index, old, new) in [
+            (206, 10, 0),
+            (235, 0, 10),
+            (266, 0, 10),
+            (299, 0, 10),
+            (334, 0, 10),
+        ] {
             let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
             change_word(&mut lines[index], "frame_after_hex", 0, old, new);
             assert!(verify(&lines.join("\n"), &plan, &source).is_err());
@@ -2143,7 +2272,7 @@ mod tests {
         let (log, plan, source) = fixture();
         // Both the held call and its later completion must identify the
         // descriptor on the caller stack, even if every public copy agrees.
-        for (call, evidence) in [(222, 236), (252, 267), (284, 300)] {
+        for (call, evidence) in [(222, 236), (252, 267), (284, 300), (318, 335)] {
             for (arg, old, new) in [
                 (0, 0x7fff_0000_e930, 0x7fff_0000_e938),
                 (0, 0x7fff_0000_e930, 0x1_8000_4000),
@@ -2169,7 +2298,7 @@ mod tests {
     #[test]
     fn sigaltstack_preserves_the_held_frame_then_returns_zero() {
         let (log, plan, source) = fixture();
-        for (index, old, new) in [(236, 131, 0), (267, 0, 131), (300, 0, 131)] {
+        for (index, old, new) in [(236, 131, 0), (267, 0, 131), (300, 0, 131), (335, 0, 131)] {
             let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
             change_word(&mut lines[index], "frame_after_hex", 0, old, new);
             assert!(verify(&lines.join("\n"), &plan, &source).is_err());
@@ -2197,7 +2326,7 @@ mod tests {
         let (log, plan, source) = fixture();
         // Keep the registration, naming receipt, wire request, boundary
         // and both projected frames consistent for both prctl outcomes.
-        for (call, evidence) in [(253, 268), (285, 301)] {
+        for (call, evidence) in [(253, 268), (285, 301), (319, 336)] {
             for (arg, old, new) in [
                 (0, 0x5356_4d41, 0),
                 (1, 0, 1),
@@ -2230,9 +2359,9 @@ mod tests {
     }
 
     #[test]
-    fn only_the_last_launch_returns_from_naming_and_holds_relro_protection() {
+    fn stack_naming_preserves_the_held_frame_then_returns_zero() {
         let (log, plan, source) = fixture();
-        for (index, old, new) in [(268, 157, 0), (301, 0, 157), (302, 10, 0)] {
+        for (index, old, new) in [(268, 157, 0), (301, 0, 157), (336, 0, 157)] {
             let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
             change_word(&mut lines[index], "frame_after_hex", 0, old, new);
             assert!(verify(&lines.join("\n"), &plan, &source).is_err());
@@ -2249,37 +2378,147 @@ mod tests {
     }
 
     #[test]
-    fn held_mprotect_requires_exact_relro_pages_and_prot_read() {
+    fn held_and_committed_mprotect_require_exact_relro_pages_and_prot_read() {
         let (log, plan, source) = fixture();
-        for (arg, old, new) in [
-            (0, 0x6018_0000, 0x6018_1000),
-            (0, 0x6018_0000, 0x1_8000_0000),
-            (1, 40960, 0x97b8), // initialized bytes omit the last part of the mapping
-            (1, 40960, 45056),
-            (2, 1, 0),
-            (2, 1, 3),
-            (3, 0, 1),
-            (4, 0, 1),
-            (5, 0, 1),
-        ] {
-            let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
-            change_argument(&mut lines, 286, 302, arg, old, new);
-            assert!(verify(&lines.join("\n"), &plan, &source).is_err());
+        for (call, evidence) in [(286, 302), (320, 337)] {
+            for (arg, old, new) in [
+                (0, 0x6018_0000, 0x6018_1000),
+                (0, 0x6018_0000, 0x1_8000_0000),
+                (1, 40960, 0x97b8), // file bytes omit the last part of the mapping
+                (1, 40960, 45056),
+                (2, 1, 0),
+                (2, 1, 3),
+                (3, 0, 1),
+                (4, 0, 1),
+                (5, 0, 1),
+            ] {
+                let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
+                change_argument(&mut lines, call, evidence, arg, old, new);
+                if lines[evidence].contains(relro_reply) && arg < 3 {
+                    let key = ["address", "byte_length", "protection"][arg];
+                    let prior = format!(r#""{key}":{old}"#);
+                    assert!(lines[evidence].contains(&prior));
+                    lines[evidence] = lines[evidence].replace(&prior, &format!(r#""{key}":{new}"#));
+                }
+                assert!(verify(&lines.join("\n"), &plan, &source).is_err());
+            }
         }
-        for (index, value) in [(34, 0x6018_1000), (35, 9), (35, 11), (36, 1), (36, 7)] {
+    }
+
+    #[test]
+    fn both_data_segments_require_their_original_mapping_and_initialized_extent() {
+        let (log, plan, source) = fixture();
+        for (index, value) in [
+            (34, 0x6018_1000),
+            (35, 9),
+            (35, 11),
+            (36, 1),
+            (36, 7),
+            (37, 0x6018_d000),
+            (38, 28),
+            (38, 30),
+            (39, 1),
+            (39, 7),
+            (61, 0x6018_1000),
+            (62, u64::MAX),
+            (63, 0xa000),
+            (64, 0x6018_d000),
+            (65, plan[2] - 4095),
+            (66, 4095),
+            (66, 4097),
+        ] {
             let mut altered = plan;
             altered[index] = value;
-            assert!(verify(&log, &altered, &source).is_err());
+            assert!(
+                verify(&log, &altered, &source).is_err(),
+                "plan[{index}]={value}"
+            );
         }
         for alias in [
             [0x6018_9000, 1, 3],
             [0x6017_f000, 2, 1],
             [0x6018_0000, 10, 3],
+            [0x6018_d000, 28, 3],
+            [0x601a_8000, 1, 1],
             [u64::MAX - 4095, 1, 3],
             [0, u64::MAX, 3],
         ] {
             let mut altered = plan;
-            altered[37..40].copy_from_slice(&alias);
+            altered[28..31].copy_from_slice(&alias);
+            assert!(verify(&log, &altered, &source).is_err());
+        }
+        // Even one byte initialized by a second source invalidates
+        // ownership or the interpretation as a zero-fill suffix.
+        for address in [
+            0x6018_0000,
+            0x6018_9fff,
+            0x6018_c000,
+            0x6018_d000,
+            0x601a_8fff,
+        ] {
+            let mut altered = plan;
+            altered[67..70].copy_from_slice(&[address, 0, 1]);
+            assert!(verify(&log, &altered, &source).is_err());
+        }
+    }
+
+    #[test]
+    fn only_the_final_launch_returns_from_relro_and_holds_the_bss_request() {
+        let (log, plan, source) = fixture();
+        for (index, old, new) in [(302, 10, 0), (337, 0, 10), (338, 157, 0)] {
+            let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
+            change_word(&mut lines[index], "frame_after_hex", 0, old, new);
+            assert!(verify(&lines.join("\n"), &plan, &source).is_err());
+        }
+        let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
+        for index in [320, 337] {
+            assert!(lines[index].contains(r#""result_bits":0"#));
+            lines[index] = lines[index].replace(r#""result_bits":0"#, r#""result_bits":1"#);
+        }
+        change_word(&mut lines[337], "frame_after_hex", 0, 0, 1);
+        assert!(verify(&lines.join("\n"), &plan, &source).is_err());
+
+        // The witness may attest to contents, never expose their bytes.
+        for extra in ["page_hex", "before_hex", "after_hex"] {
+            let changed = log.replace(
+                r#""contents_preserved":true"#,
+                &format!(r#""contents_preserved":true,"{extra}":"00""#),
+            );
+            assert!(verify(&changed, &plan, &source).is_err());
+        }
+    }
+
+    #[test]
+    fn held_bss_name_requires_exact_zero_fill_pages_and_initialized_read_only_label() {
+        let (log, plan, source) = fixture();
+        for (arg, old, new) in [
+            (0, 0x5356_4d41, 0),
+            (1, 0, 1),
+            (2, 0x6018_d000, 0x6018_c000),
+            (2, 0x6018_d000, 0x6018_0000),
+            (3, 114688, 118784),
+            (3, 114688, 114687),
+            (4, 0x6000_d478, 0x6000_89c6),
+            (5, 0, 1),
+        ] {
+            let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
+            change_argument(&mut lines, 321, 338, arg, old, new);
+            assert!(verify(&lines.join("\n"), &plan, &source).is_err());
+        }
+        for offset in 391..396 {
+            let mut changed = source.clone();
+            changed[offset] ^= 1;
+            let mut altered = plan;
+            altered[3] = linux_loader_entry_artifact::fnv64(&changed);
+            let updated = log.replace(&plan[3].to_string(), &altered[3].to_string());
+            assert!(
+                verify(&updated, &altered, &changed).is_err(),
+                "label byte {offset}"
+            );
+        }
+        for (index, value) in [(27, 3), (27, 5), (60, 4)] {
+            let mut altered = plan;
+            altered[index] = value;
             assert!(verify(&log, &altered, &source).is_err());
         }
     }
@@ -2288,7 +2527,7 @@ mod tests {
     fn signal_stack_name_requires_one_initialized_read_only_label_including_nul() {
         let (log, plan, source) = fixture();
         let label = "746872656164207369676e616c20737461636b00";
-        assert_eq!(log.matches(label).count(), 1);
+        assert_eq!(log.matches(label).count(), 2);
         for bad in [
             &label[..38],
             &format!("{label}00"),
@@ -2369,14 +2608,14 @@ mod tests {
     fn entropy_receipt_permits_only_metadata_and_the_full_return() {
         let (log, plan, source) = fixture();
         let provider = r#""provider":"rdrand""#;
-        assert_eq!(log.matches(provider).count(), 8);
+        assert_eq!(log.matches(provider).count(), 9);
         for field in ["payload", "digest"] {
             let extra = log.replace(provider, &format!(r#"{provider},"{field}":"""#));
             assert!(verify(&extra, &plan, &source).is_err());
         }
         // The next launch may attest to the guard check, never its value.
         let guard = r#""stack_guard_verified":true"#;
-        assert_eq!(log.matches(guard).count(), 6);
+        assert_eq!(log.matches(guard).count(), 7);
         let extra = log.replace(guard, &format!(r#"{guard},"stack_guard_hex":"00""#));
         assert!(verify(&extra, &plan, &source).is_err());
         // Even a consistent short result in the boundary, receipt and
@@ -2390,6 +2629,7 @@ mod tests {
             (216, 230),
             (246, 261),
             (278, 294),
+            (312, 329),
         ] {
             let mut lines = log.lines().map(str::to_owned).collect::<Vec<_>>();
             for index in [call, reply] {
@@ -2412,14 +2652,14 @@ mod tests {
             .map(|line| json_parser::new(line).parse_record().unwrap())
             .collect::<Vec<_>>();
         for (field, bytes, count) in [
-            ("request_hex", 80, 133),
-            ("frame_before_hex", 176, 133),
-            ("frame_after_hex", 176, 133),
-            ("correlation_hex", 32, 118),
-            ("next_correlation_hex", 32, 118),
-            ("stack_hex", 72, 14),
-            ("path_hex", 13, 9),
-            ("name_hex", 16, 7),
+            ("request_hex", 80, 150),
+            ("frame_before_hex", 176, 150),
+            ("frame_after_hex", 176, 150),
+            ("correlation_hex", 32, 134),
+            ("next_correlation_hex", 32, 134),
+            ("stack_hex", 72, 15),
+            ("path_hex", 13, 10),
+            ("name_hex", 16, 9),
         ] {
             let prefix = format!(r#""{field}":""#);
             assert_eq!(log.matches(&prefix).count(), count);
@@ -2465,18 +2705,19 @@ mod tests {
 
     #[test]
     fn all_syscall_sites_require_real_initialized_instructions() {
+        // The fixture places gettid at offset 0 and the merged span at 396.
         for offset in [
             1,
-            10,
-            13,
-            16,
-            208,
-            336,
-            369,
-            392,
-            392 + 0x5d,
-            392 + 0x1fd,
-            392 + 0x27d,
+            397,
+            397 + 0x5d,
+            397 + 0x1fd,
+            397 + 0x27d,
+            397 + 0x63d,
+            397 + 0x860,
+            397 + 0x10dd,
+            397 + 0x157d,
+            397 + 0x163d,
+            397 + 0x16bd,
         ] {
             let (log, mut plan, mut source) = fixture();
             let prior = plan[3].to_string();

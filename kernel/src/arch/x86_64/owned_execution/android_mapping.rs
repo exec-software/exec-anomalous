@@ -4,6 +4,8 @@
 use super::*;
 #[path = "android_name.rs"]
 mod name;
+#[path = "android_relro.rs"]
+pub(in crate::arch::x86_64) mod relro;
 use crate::arch::x86_64::dispatcher_runtime::fail;
 use crate::arch::x86_64::interrupts;
 use crate::arch::x86_64::owned_mapping::pdpt_graft::anonymous::{anonymous_graft, owners};
@@ -47,6 +49,7 @@ pub(super) struct retained {
     fingerprint: u64,
     state: Option<sibling>,
     stack: Option<sibling>,
+    relro_ticket: Option<[u64; 4]>,
     live: frame_accounting,
     committed: bool,
 }
@@ -298,14 +301,15 @@ impl owned_execution_group<3> {
         (state, checked)
     }
 
-    // The successful name reply and its held successor each advance both
-    // names under one transition. The suffix has no independent copy rights.
+    // Check both names before applying any permission change. The prepared
+    // transition holds the caller inactive until every readback succeeds.
     pub(in crate::arch::x86_64) fn commit_android_stack_name(
         &mut self,
         prepared: prepared_scheduler_call_reply<'_>,
         fresh: [u8; name::width],
         request: Option<[u64; 2]>,
         label: [u8; name::stack_width],
+        before_commit: impl FnOnce(&mut Self, &prepared_scheduler_call_reply<'_>),
     ) {
         let call = prepared.authorization();
         let ticket = call.correlation_words();
@@ -314,8 +318,7 @@ impl owned_execution_group<3> {
             .unwrap_or_else(|| fail("android_stack_name_span"));
         let (_, checked) = self.next_android_name(&prepared, fresh);
         let slot = self.android_mapping.as_mut().unwrap();
-        let state = slot.state.as_mut().unwrap();
-        let stack = slot.stack.as_mut().unwrap();
+        let stack = slot.stack.as_ref().unwrap();
         let named = match (stack.stack_name, request) {
             (None, Some(range)) => {
                 name::stack_binding::prepare(span, range, stack.proposal.correlation, ticket, label)
@@ -324,6 +327,10 @@ impl owned_execution_group<3> {
             _ => None,
         }
         .unwrap_or_else(|| fail("android_stack_name_transition"));
+        before_commit(self, &prepared);
+        let slot = self.android_mapping.as_mut().unwrap();
+        let state = slot.state.as_mut().unwrap();
+        let stack = slot.stack.as_mut().unwrap();
         prepared.commit();
         state.name = Some(checked);
         stack.stack_name = Some(named);
@@ -600,6 +607,7 @@ impl owned_execution_group<3> {
             fingerprint,
             state: None,
             stack: None,
+            relro_ticket: None,
             live: staged.before,
             committed: false,
         });
@@ -684,6 +692,9 @@ impl owned_execution_group<3> {
         allocator: &mut frame_allocator<'_>,
         circles: &mut circle_table,
     ) {
+        // SAFETY: Restore the launch before detaching any of its live grafts.
+        // Bootstrap exclusion covers the complete reverse transition.
+        unsafe { self.restore_android_relro(allocator) };
         let slot = self.android_mapping.as_mut().unwrap();
         if !self.access.is_current()
             || interrupts::interrupts_enabled()
