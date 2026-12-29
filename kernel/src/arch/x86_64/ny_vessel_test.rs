@@ -696,7 +696,15 @@ struct peer_handoff {
     privilege_stack_top: u64,
 }
 
+struct task_delivery<'a> {
+    rx: &'a [u8],
+    #[cfg(feature = "ny_console_loader_test")]
+    input: Option<&'a [u8]>,
+}
+
 struct task_space {
+    #[cfg(feature = "ny_console_loader_test")]
+    input_length: Option<usize>,
     root: address_space,
     code_page: u64,
     writable_base: u64,
@@ -1203,12 +1211,18 @@ unsafe fn write_mode_cell(
     if !(cell as usize).is_multiple_of(mem::align_of::<u64>()) {
         return Err("ny_vessel_mode_cell_misaligned");
     }
-    // SAFETY: The caller supplies the exclusive lease and the offset was
-    // bounded inside its first page above.
-    unsafe { ptr::write_volatile(cell, mode.cell_value()) };
+    let value = mode.cell_value();
+    #[cfg(feature = "ny_console_loader_test")]
+    let value = match space.input_length {
+        Some(length) if mode == vessel_mode::console => loader::input_tag | length as u64,
+        Some(_) => return Err("console_input_unexpected_mode"),
+        None => value,
+    };
+    // SAFETY: The cell is aligned inside the exclusive state page.
+    unsafe { ptr::write_volatile(cell, value) };
     compiler_fence(Ordering::SeqCst);
     // SAFETY: The same cell, read back through the same alias.
-    if unsafe { ptr::read_volatile(cell) } != mode.cell_value() {
+    if unsafe { ptr::read_volatile(cell) } != value {
         return Err("ny_vessel_mode_cell_not_retained");
     }
     Ok(())
@@ -1571,12 +1585,16 @@ fn prepare_task_space(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
     image: &task_image<'_>,
-    delivery: Option<&[u8]>,
+    delivery: Option<task_delivery<'_>>,
 ) -> Result<task_space, &'static str> {
     let header = image.header;
-    // Only the planner needs extra NX pages. Every root retains a full
-    // guard immediately below the stack and the original three mappings.
+    // Optional input extends the private NX extent after the mailbox.
+    // Every root retains a full guard below the stack and three mappings.
     let writable_pages = image.writable_pages();
+    #[cfg(feature = "ny_console_loader_test")]
+    let input = delivery.as_ref().and_then(|file| file.input);
+    #[cfg(feature = "ny_console_loader_test")]
+    let writable_pages = writable_pages + loader::extra_pages(input);
     let stack_address = writable_address + (writable_pages + 1) * page_size;
     let stack_top = stack_address + page_size;
     let code = allocate_pages(
@@ -1613,7 +1631,7 @@ fn prepare_task_space(
         return Err("ny_vessel_private_frames_not_distinct_and_clear");
     }
     let payload_start = match delivery {
-        Some(bytes) if bytes.len() as u64 == header.image_length => bytes.as_ptr(),
+        Some(file) if file.rx.len() as u64 == header.image_length => file.rx.as_ptr(),
         Some(_) => return Err("ny_vessel_delivery_extent_invalid"),
         None if cfg!(feature = "ny_console_loader_test") => {
             return Err("ny_vessel_delivery_missing");
@@ -1629,6 +1647,13 @@ fn prepare_task_space(
             code_range,
         )?
     };
+
+    #[cfg(feature = "ny_console_loader_test")]
+    if let Some(bytes) = input {
+        // SAFETY: The exclusive, clear writable lease is still unmapped
+        // and the source remains in a disjoint supervisor receive lease.
+        unsafe { loader::populate(bytes, writable_range)? };
+    }
 
     #[cfg(feature = "ny_planned_peer_test")]
     // SAFETY: Both exclusive leases are clear apart from the template
@@ -1730,6 +1755,8 @@ fn prepare_task_space(
         return Err("ny_vessel_payload_copy_mismatch");
     }
     Ok(task_space {
+        #[cfg(feature = "ny_console_loader_test")]
+        input_length: input.map(<[u8]>::len),
         root,
         code_page: code_range.base,
         writable_base: writable_range.base,

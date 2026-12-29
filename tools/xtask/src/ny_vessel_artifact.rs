@@ -669,6 +669,7 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         expected_first_message,
         b"kernel.ny_vessel.",
         b"kernel.console_loader.",
+        b"console_input_recipient",
         b"kernel.console_vessel.",
         b"ny_plan_policy_mismatch",
     ] {
@@ -715,6 +716,7 @@ mod tests {
             expected_first_message,
             b"kernel.ny_vessel.image.prepared",
             b"kernel.console_loader.accepted",
+            b"console_input_recipient",
             b"kernel.console_vessel.exited",
             b"ny_plan_policy_mismatch",
             b"xxSetConsoleMode\0yyGetStdHandle\0zzKERNEL32.dll\0",

@@ -210,6 +210,10 @@ writes `build/console-loader-test.img`. The disk contains the approved
 identities and layout metadata. Dimension's `vessel-launch` command sends
 the selected ELF files after the kernel requests them. The same program
 can run more than once. Each launch has a new user address space.
+Put `--input FILE` immediately before an ELF in Dimension to supply that
+launch with a [private snapshot](docs/adr/0274-bind-a-snapshot-to-one-console-launch.md)
+of up to 64 KiB. Other launches receive no copy. An application can read
+the snapshot through `fopen("input", "rb")` with the Dimension library.
 
 The [source units](docs/source-units.md) include independently versioned
 vessels, Rust libraries, frame references, tooling, Oculus and Eidolon.

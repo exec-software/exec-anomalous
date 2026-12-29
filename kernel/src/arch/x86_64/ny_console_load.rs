@@ -14,6 +14,7 @@ pub(super) struct approved<'a> {
     pub(super) digest: [u8; 32],
     pub(super) file_bytes: usize,
     pub(super) rx: &'a [u8],
+    pub(super) requests_input: bool,
 }
 
 fn metadata(record: &[u8; record_bytes]) -> (u64, [u64; 14]) {
@@ -45,20 +46,19 @@ pub(super) fn validate_catalog(catalog: &[u8]) -> Result<usize, &'static str> {
 
 fn prefix(
     mut read: impl FnMut(&mut [u8]) -> Result<(), &'static str>,
-    magic: &[u8; 4],
-) -> Result<usize, &'static str> {
+) -> Result<([u8; 4], usize), &'static str> {
     let mut fields = [[0; 4]; 2];
     read(fields.as_flattened_mut())?;
-    if &fields[0] != magic {
-        return Err("console_loader_frame");
-    }
-    Ok(u32::from_le_bytes(fields[1]) as usize)
+    Ok((fields[0], u32::from_le_bytes(fields[1]) as usize))
 }
 
 pub(super) fn receive_count(
     read: impl FnMut(&mut [u8]) -> Result<(), &'static str>,
 ) -> Result<usize, &'static str> {
-    let count = prefix(read, b"NYC1")?;
+    let (magic, count) = prefix(read)?;
+    if &magic != b"NYC1" {
+        return Err("console_loader_frame");
+    }
     if !(1..=max_entries).contains(&count) {
         return Err("console_loader_count");
     }
@@ -71,7 +71,12 @@ pub(super) fn receive<'a>(
     mut read: impl FnMut(&mut [u8]) -> Result<(), &'static str>,
 ) -> Result<approved<'a>, &'static str> {
     validate_catalog(catalog)?;
-    let file_bytes = prefix(&mut read, b"ELF1")?;
+    let (magic, file_bytes) = prefix(&mut read)?;
+    let requests_input = match &magic {
+        b"ELF1" => false,
+        b"ELF2" => true,
+        _ => return Err("console_loader_frame"),
+    };
     if !(rx_offset + 1..=max_file_bytes).contains(&file_bytes) || file_bytes > buffer.len() {
         return Err("console_loader_length");
     }
@@ -101,7 +106,50 @@ pub(super) fn receive<'a>(
         digest,
         file_bytes,
         rx: &file[rx_offset..rx_offset + words[1] as usize],
+        requests_input,
     })
+}
+
+/// Data is an opaque, private copy for exactly this occurrence of an
+/// already approved file. No path or host handle travels to the kernel.
+pub(super) struct snapshot<'a> {
+    pub(super) bytes: &'a [u8],
+    pub(super) digest: [u8; 32],
+}
+
+pub(super) fn receive_input<'a>(
+    index: usize,
+    recipient: &[u8; 32],
+    buffer: &'a mut [u8],
+    mut read: impl FnMut(&mut [u8]) -> Result<(), &'static str>,
+) -> Result<snapshot<'a>, &'static str> {
+    let (magic, length) = prefix(&mut read)?;
+    if &magic != b"INP1" {
+        return Err("console_input_frame");
+    }
+    if length > max_file_bytes || length > buffer.len() {
+        return Err("console_input_length");
+    }
+    let mut binding = [0; 36];
+    read(&mut binding)?;
+    if binding[..4] != (index as u32).to_le_bytes() || binding[4..] != *recipient {
+        return Err("console_input_recipient");
+    }
+    let mut digest = [0; 32];
+    read(&mut digest)?;
+    let bytes = &mut buffer[..length];
+    if !bytes.is_empty() {
+        read(bytes)?;
+    }
+    let mut trailer = [0; 4];
+    read(&mut trailer)?;
+    if &trailer != b"END1" {
+        return Err("console_input_trailer");
+    }
+    if <[u8; 32]>::from(Sha256::digest(&*bytes)) != digest {
+        return Err("console_input_digest");
+    }
+    Ok(snapshot { bytes, digest })
 }
 
 #[cfg(test)]
@@ -157,6 +205,7 @@ mod tests {
                 read(&mut input, dest)
             })
             .unwrap();
+            assert!(!image.requests_input);
             assert_eq!(image.file_bytes, file_size);
             assert_eq!(image.digest, entry[..32]);
             assert_eq!(image.words[13], u64::from(fill));
@@ -287,5 +336,87 @@ mod tests {
         }
         entry[32..40].copy_from_slice(&(file_size as u64 + 1).to_le_bytes());
         assert_eq!(rejection(&entry, &bytes), Some("console_loader_unapproved"));
+    }
+
+    fn input_frame(data: &[u8], output: &mut [u8]) {
+        output[..4].copy_from_slice(b"INP1");
+        output[4..8].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        output[8..12].copy_from_slice(&2u32.to_le_bytes());
+        output[12..44].fill(0xa1);
+        output[44..76].copy_from_slice(&Sha256::digest(data));
+        output[76..76 + data.len()].copy_from_slice(data);
+        output[76 + data.len()..80 + data.len()].copy_from_slice(b"END1");
+    }
+
+    #[test]
+    fn requests_input_only_for_a_complete_approved_second_format() {
+        let mut frame = frame(17);
+        let catalog = record(&frame);
+        frame[..4].copy_from_slice(b"ELF2");
+        let mut buffer = [0; file_size];
+        let mut src = frame.as_slice();
+        let file = receive(&catalog, &mut buffer, |part| read(&mut src, part)).unwrap();
+        assert!(file.requests_input && src.is_empty());
+        frame[8] ^= 1;
+        let mut src = frame.as_slice();
+        assert_eq!(
+            receive(&catalog, &mut buffer, |part| read(&mut src, part)).err(),
+            Some("console_loader_unapproved")
+        );
+    }
+
+    #[test]
+    fn input_accepts_empty_binary_and_exact_capacity_without_consuming_another_frame() {
+        let full = [0x5a; max_file_bytes];
+        let mut framed = [0; max_file_bytes + 81];
+        let mut buffer = [0; max_file_bytes + 1];
+        for data in [b"".as_slice(), b"\x00\xffEND1\n", full.as_slice()] {
+            buffer.fill(0xb2);
+            input_frame(data, &mut framed);
+            let mut src = &framed[..data.len() + 81];
+            let input =
+                receive_input(2, &[0xa1; 32], &mut buffer, |part| read(&mut src, part)).unwrap();
+            assert_eq!(input.bytes, data);
+            assert_eq!(input.digest, <[u8; 32]>::from(Sha256::digest(data)));
+            assert_eq!(buffer[data.len()], 0xb2);
+            assert_eq!(src.len(), 1);
+        }
+    }
+
+    #[test]
+    fn input_rejects_truncation_excess_bad_recipient_body_and_trailer() {
+        let mut frame = [0; 84];
+        input_frame(b"test", &mut frame);
+        let mut buffer = [0; 4];
+        let mut reject = |mut src: &[u8]| {
+            receive_input(2, &[0xa1; 32], &mut buffer, |part| read(&mut src, part)).err()
+        };
+        for end in 0..frame.len() {
+            assert_eq!(reject(&frame[..end]), Some("short_read"));
+        }
+        for (byte, reason) in [
+            (0, "console_input_frame"),
+            (4, "console_input_length"),
+            (8, "console_input_recipient"),
+            (43, "console_input_recipient"),
+            (60, "console_input_digest"),
+            (79, "console_input_digest"),
+            (83, "console_input_trailer"),
+        ] {
+            frame[byte] ^= 1;
+            assert_eq!(reject(&frame), Some(reason));
+            frame[byte] ^= 1;
+        }
+        for length in [65537u32, u32::MAX] {
+            frame[4..8].copy_from_slice(&length.to_le_bytes());
+            let mut src = &frame[..8];
+            assert_eq!(
+                receive_input(2, &[0xa1; 32], &mut [0; max_file_bytes + 1], |part| read(
+                    &mut src, part
+                ))
+                .err(),
+                Some("console_input_length")
+            );
+        }
     }
 }

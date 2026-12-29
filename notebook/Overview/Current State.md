@@ -23,6 +23,12 @@ example in a single QEMU boot. All five returned 0 and restored the original
 free-frame count. Separate runs rejected changes inside and outside RX,
 a broken trailer and a file length of 65,537 before entering a second task.
 
+With [per-launch input](../../docs/adr/0274-bind-a-snapshot-to-one-console-launch.md),
+the same HAG Info source and an alternate provider consumed a six-byte
+record captured from Linux sysfs. The guest reported one AMD render node.
+All 283 output bytes matched the hosted reference. The test read device
+metadata without opening the render node.
+
 ## Windows x64 checkpoint — GetKey
 
 The publisher's x64 `getkey.exe` now runs as a separate user task.

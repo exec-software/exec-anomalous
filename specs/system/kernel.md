@@ -50,6 +50,37 @@ Restore the original boot accounting and kernel root before the next
 request. One `kernel.console_loader.passed` ends a successful boot.
 A refused transfer ends the session before entry of that program.
 
+### Per-launch input
+
+[ADR 0274](../../docs/adr/0274-bind-a-snapshot-to-one-console-launch.md)
+adds an optional frame. Replace only the `ELF1` magic with `ELF2` for
+the selected launch. After verifying this ELF, emit
+`kernel.console_loader.input_requested` with the one-based index, maximum
+length and recipient ELF digest. The host must check all three before
+sending the following fields, in order.
+
+| Field | Size in bytes |
+| --- | ---: |
+| `INP1` | 4 |
+| Little-endian input length, 0 through 65536 | 4 |
+| Little-endian launch index | 4 |
+| Raw recipient ELF SHA-256 | 32 |
+| Raw snapshot SHA-256 | 32 |
+| Opaque bytes | Input length |
+| `END1` | 4 |
+
+Reject a mismatch before task entry. Copy the verified input to the
+private RW/NX extent starting at `0x600000006000`, directly after the
+mailbox. Extend that extent by the whole pages needed, at least one for
+a present empty snapshot. Move the guard and stack together. Set the
+mode cell to `0x31504e4900000000 | length`. An ordinary `ELF1` console
+task retains zero mode and no extra pages. After both supervisor buffers
+are released, follow `kernel.console_loader.accepted` with one
+`kernel.console_loader.input_ready` record giving the index, byte count,
+digest and source release. Do not log input content. The program can
+choose to include it in console output. Retire and clear the complete
+private extent before receiving another program.
+
 ## Retained workspace admission
 
 Proposed [ADR 0067](../../docs/adr/0067-qualify-retained-native-workspace-admission.md)

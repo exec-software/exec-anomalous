@@ -271,6 +271,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0265 — Assemble the public workspace during setup](0265-assemble-the-public-workspace-during-setup.md) — Pin each vessel, library, tool suite and frame package and preserve the original source history.
 - [0272 — Run reviewed console vessels](0272-run-reviewed-console-vessels.md) — Boot one Dimension ELF with console write and task exit rights in a dedicated test image.
 - [0273 — Deliver reviewed console programs after boot](0273-deliver-reviewed-console-programs-after-boot.md) — Receive one to eight files in sequence using an approved catalog.
+- [0274 — Bind a snapshot to one console launch](0274-bind-a-snapshot-to-one-console-launch.md) — Deliver bounded input to an approved task without host file or device authority.
 
 
 ### Decision numbers in earlier branches
