@@ -755,10 +755,13 @@ mod virtio_device;
 #[cfg_attr(not(test), allow(dead_code))]
 mod device_region;
 
+// How this architecture reaches the bus: the selector and data ports.
+#[cfg_attr(not(test), allow(dead_code))]
+mod configuration_ports;
+
 // Where the pieces have to agree: locating a virtio network function and
 // checking its claims against its measured regions. Compiled for its host
 // tests here.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 // The probe calls part of this; the rest answers to the host tests.
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtio_network;
@@ -830,6 +833,56 @@ mod virtio_network_probe;
 #[cfg(all(feature = "virtio_network_probe", not(test)))]
 #[allow(unused_imports)]
 pub use virtio_network_probe::{probe as probe_virtio_network, virtio_network_report};
+
+/// What a plain kernel saw when it brought a network device up.
+///
+/// Built only where something opens a device: a probe build stands the plain
+/// opener down, because the probe owns the device in that build, and a report
+/// nobody fills is a type pretending there is something to read.
+///
+/// Flat and `Copy`, like every other record this architecture reports: a
+/// caller writes one line from it and does not have to reach into a device to
+/// do it.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+#[derive(Clone, Copy)]
+pub struct network_device_report {
+    /// Whether a device was opened and can be spoken to.
+    pub opened: bool,
+    /// Empty when it opened, and otherwise the step that refused.
+    pub refusal: &'static str,
+    /// The address the device published for itself, when it opened.
+    pub mac: [u8; 6],
+    /// How many buffers it was given to receive into.
+    pub buffers: u16,
+}
+
+/// Bring up the network device, if the bus has one.
+///
+/// The first thing in this kernel outside a proof to take frames from the
+/// published allocator, which is what ADR 0327 made possible. A plain build
+/// calls this; nothing has to be turned on for it.
+///
+/// The bus is read under ADR 0288's conditions -- one processor, interrupts
+/// masked -- and the selector is read first and put back last, so this leaves
+/// the latch as it found it.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn open_network_device() -> network_device_report {
+    use configuration_ports::{ports, restore_selector, selector};
+    use network_device::published_frames;
+
+    let before = selector();
+    let came = virtio_network::bring_up(&mut ports, &mut published_frames);
+    // SAFETY: `before` is what the latch held on entry, read above.
+    unsafe { restore_selector(before) };
+
+    let seen = came.seen;
+    network_device_report {
+        opened: came.device.is_some(),
+        refusal: came.refusal,
+        mac: came.device.map_or([0; 6], |device| device.mac()),
+        buffers: seen.map_or(0, |seen| seen.buffers_offered),
+    }
+}
 
 #[cfg(test)]
 mod workspace_mailbox;

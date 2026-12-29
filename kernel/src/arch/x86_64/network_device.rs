@@ -682,6 +682,16 @@ pub(super) fn open(
 /// filled from zero, so this leaves most of the table empty and says so.
 pub(super) const offered_buffers: usize = 4;
 
+/// The feature that says the device publishes its own address.
+///
+/// Asked for and not required: a device that does not offer it still
+/// negotiates. But a device that does not offer it cannot be *sent* from --
+/// a frame needs a source, and this is where the source comes from -- so
+/// anything that means to transmit asks for it. The probe's note that
+/// "nothing here needs a MAC address" was true of the probe's first brick and
+/// has not been true since it sent a frame.
+pub(super) const network_mac: u64 = 1 << 5;
+
 /// Give the device somewhere to put a packet.
 ///
 /// The descriptors and the ring are written, but `DRIVER_OK` is still unset,
@@ -843,5 +853,51 @@ mod tests {
         // And the device's own header counts against a buffer's length, so a
         // frame that would exactly fill a buffer does not fit.
         assert!(header_bytes > 0);
+    }
+}
+
+/// Frames from this kernel's published allocator.
+///
+/// The default source: whatever this kernel's boot handed its allocator. It
+/// lived in the probe while the allocator was a proof's to hold, and moved
+/// here when it stopped being one.
+///
+/// Still not what [`open`] takes. A device asks a source for frames, and this
+/// is one source; a caller with memory of its own is another, and a test is a
+/// third. What matters is that the device does not know which it was given.
+#[cfg(not(test))]
+pub(super) struct published_frames;
+
+#[cfg(not(test))]
+impl frame_source for published_frames {
+    fn take_cleared(&mut self, frames: usize) -> Result<(u64, u32), frame_refusal> {
+        use crate::memory::{self, physical::frame_purpose, physical::frame_size};
+
+        let taken = memory::with_frame_allocator(|allocator| {
+            // SAFETY: the extent is handed to the clearing callback alone,
+            // which clears it completely and verifies the clear by reading it
+            // back.
+            unsafe {
+                allocator.allocate_with(frames, 1, frame_purpose::data, |range| {
+                    memory::clear_and_verify(range)
+                })
+            }
+        });
+        // The lease is dropped here and the frames stay owned for the kernel's
+        // life, which is what makes handing them to a device sound: nothing
+        // can give them to anybody else while a device is writing into them.
+        let lease = match taken {
+            Ok(Ok(lease)) => lease,
+            Ok(Err(_)) => return Err(frame_refusal::refused),
+            Err(_) => return Err(frame_refusal::unavailable),
+        };
+        let range = lease.range().ok_or(frame_refusal::refused)?;
+        let Ok(length) = u32::try_from(range.length) else {
+            return Err(frame_refusal::refused);
+        };
+        // Not the length asked for: the source reports what it handed over,
+        // and a caller that assumed frames times frame size would be guessing.
+        let _ = frame_size;
+        Ok((range.base, length))
     }
 }

@@ -8,7 +8,11 @@
 //! The report is flat and owns no pointer, so the caller can write it out
 //! without reaching back into anything described here.
 
+#[cfg(not(test))]
+use super::configuration_ports::ports;
 use super::device_memory::device_window;
+#[cfg(not(test))]
+use super::network_device::network_mac;
 use super::virtio_common::{handshake_bytes, handshake_named, mapped_common};
 use super::virtio_device::common_configuration;
 use super::virtio_network::{prepare_error, prepare_named};
@@ -23,8 +27,8 @@ use super::virtio_pci::structure_kind;
 use super::device_region::{bus_master, configuration_access};
 #[cfg(not(test))]
 use super::network_device::{
-    brought_up, found, frame_refusal, frame_source, network_device, offered_buffers, open,
-    receive_named, send_named,
+    brought_up, found, network_device, offered_buffers, open, published_frames, receive_named,
+    send_named,
 };
 #[cfg(not(test))]
 use super::virtio_common::{queue_query_bytes, queue_select, queue_size};
@@ -40,11 +44,6 @@ use super::virtqueue_used::{entry, published, used_named};
 // Only the tests name the refusals, the running kernel only reports them.
 #[cfg(test)]
 use super::virtio_device::virtio_error;
-
-/// The one optional feature asked for, so that reading the upper half of the
-/// feature set is proved by something other than bit 32 alone. A device that
-/// does not offer it still negotiates; nothing here needs a MAC address.
-const network_mac: u64 = 1 << 5;
 
 /// The command register bit that lets a device answer for its memory regions.
 /// Without it every read of those registers returns all ones.
@@ -483,37 +482,6 @@ fn reported(
                 file_port: 0,
                 file_polls: 0,
             }
-        }
-    }
-}
-
-#[cfg(not(test))]
-struct ports;
-
-#[cfg(not(test))]
-impl configuration_access for ports {
-    fn read(&mut self, address: u32) -> u32 {
-        use core::arch::asm;
-        // SAFETY: the caller runs on the single bootstrap processor with
-        // interrupts masked and no competing user of the selector, as
-        // ADR 0288 requires. Only the address latch is written here and the
-        // data port is read.
-        unsafe {
-            let value: u32;
-            asm!("out dx, eax", in("dx") 0xcf8u16, in("eax") address, options(nostack, preserves_flags));
-            asm!("in eax, dx", in("dx") 0xcfcu16, out("eax") value, options(nostack, preserves_flags));
-            value
-        }
-    }
-
-    fn write(&mut self, address: u32, value: u32) {
-        use core::arch::asm;
-        // SAFETY: as above. The measurement writes only registers it has just
-        // read and restores each one, and it never enables decoding or bus
-        // mastering; see ADR 0288.
-        unsafe {
-            asm!("out dx, eax", in("dx") 0xcf8u16, in("eax") address, options(nostack, preserves_flags));
-            asm!("out dx, eax", in("dx") 0xcfcu16, in("eax") value, options(nostack, preserves_flags));
         }
     }
 }
@@ -1731,52 +1699,5 @@ mod tests {
         ] {
             assert!(!named(kind).is_empty(), "{kind:?} has no name");
         }
-    }
-}
-
-/// Frames from this kernel's published allocator.
-///
-/// Gated with the probe because the allocator itself is: `with_frame_allocator`
-/// is lent to one feature-only proof at a time, and the probe's feature is one
-/// of the few that may ask for it. A plain build has no such accessor, which
-/// is why [`network_device::open`] asks for frames instead of taking them --
-/// and why this adapter, the one part that genuinely needs the feature, is the
-/// only part left behind it.
-///
-/// [`network_device::open`]: super::network_device::open
-#[cfg(not(test))]
-pub(super) struct published_frames;
-
-#[cfg(not(test))]
-impl frame_source for published_frames {
-    fn take_cleared(&mut self, frames: usize) -> Result<(u64, u32), frame_refusal> {
-        use crate::memory::{self, physical::frame_purpose, physical::frame_size};
-
-        let taken = memory::with_frame_allocator(|allocator| {
-            // SAFETY: the extent is handed to the clearing callback alone,
-            // which clears it completely and verifies the clear by reading it
-            // back.
-            unsafe {
-                allocator.allocate_with(frames, 1, frame_purpose::data, |range| {
-                    memory::clear_and_verify(range)
-                })
-            }
-        });
-        // The lease is dropped here and the frames stay owned for the kernel's
-        // life, which is what makes handing them to a device sound: nothing
-        // can give them to anybody else while a device is writing into them.
-        let lease = match taken {
-            Ok(Ok(lease)) => lease,
-            Ok(Err(_)) => return Err(frame_refusal::refused),
-            Err(_) => return Err(frame_refusal::unavailable),
-        };
-        let range = lease.range().ok_or(frame_refusal::refused)?;
-        let Ok(length) = u32::try_from(range.length) else {
-            return Err(frame_refusal::refused);
-        };
-        // Not the length asked for: the source reports what it handed over,
-        // and a caller that assumed frames times frame size would be guessing.
-        let _ = frame_size;
-        Ok((range.base, length))
     }
 }

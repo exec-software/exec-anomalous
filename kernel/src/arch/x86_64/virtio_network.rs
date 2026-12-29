@@ -561,9 +561,18 @@ pub(super) fn bring_up(
     };
     let mut configuration = mapped_common { window };
 
-    // Version 1 is required; nothing else is asked for. A device that offers
-    // more is not refused for offering it.
-    let agreed = match negotiate(version_1, version_1, &mut configuration) {
+    // Version 1 is required. The address feature is asked for and not
+    // required, because a device that will not publish its address can still
+    // be brought up -- it just cannot be sent from, and the record says so
+    // when the time comes. Asking for only version 1 is what the first version
+    // of this did, and the device then refused at `mac_unknown`: bring-up
+    // stopped one step from the end because it had not asked for the one
+    // thing a sender needs.
+    let agreed = match negotiate(
+        version_1 | super::network_device::network_mac,
+        version_1,
+        &mut configuration,
+    ) {
         Ok(agreed) => agreed,
         Err(error) => return stopped(handshake_named(error)),
     };
@@ -596,8 +605,35 @@ pub(super) fn bring_up(
     };
     let (device, seen) = open(access, memory, &about);
     outcome {
-        refusal: if device.is_some() { "" } else { "not_opened" },
+        // The step that refused, and not the word "not_opened": bringing a
+        // device up observes which stage stopped, and the first version of
+        // this reported only that one had. That told a reader a device did not
+        // open, which they already knew from the absence of a device.
+        refusal: if device.is_some() {
+            ""
+        } else {
+            stage_refusal(&seen)
+        },
         device,
         seen: Some(seen),
     }
+}
+
+/// The first stage of bring-up that refused.
+///
+/// In the order they run, so the answer is the step that stopped rather than
+/// the last one left empty. A record with none of them set and no device is
+/// `unknown`, which would be a defect in the record and says so.
+fn stage_refusal(seen: &super::network_device::brought_up) -> &'static str {
+    for refusal in [
+        seen.install_refusal,
+        seen.offer_refusal,
+        seen.transmit_refusal,
+        seen.ready_refusal,
+    ] {
+        if !refusal.is_empty() {
+            return refusal;
+        }
+    }
+    "unknown"
 }

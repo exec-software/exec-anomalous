@@ -212,11 +212,43 @@ pub unsafe extern "C" fn kernel_main(
         memory.accounting.table_owned
     );
 
-    // The probe runs here rather than earlier because installing a queue needs
-    // frames, and the allocator has only just been published. Interrupts are
-    // still masked and this is still the only processor: ordinary IRQ
-    // initialization has not begun, so the device cannot interrupt anything it
-    // is about to be allowed to write to.
+    // Bringing the network device up runs here rather than earlier because
+    // installing a queue needs frames, and the allocator has only just been
+    // published. Interrupts are still masked and this is still the only
+    // processor: ordinary IRQ initialization has not begun, so the device
+    // cannot interrupt anything it is about to be allowed to write to.
+    //
+    // Behind no feature of its own. A kernel with a network device on its bus
+    // brings it up; one without reports that there was none. Nothing
+    // downstream of here uses it yet, which is why what it reports is one line
+    // and not a transcript -- but the device is opened by the kernel proper,
+    // with the kernel's own memory, and that is the thing the probe could
+    // never say.
+    //
+    // Stood down when the probe is built, because the probe brings the same
+    // device up itself. Two drivers for one device is not something this
+    // kernel can do: the second would reset a device the first had running,
+    // and the frames the first took are never released.
+    #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+    {
+        let network = arch::open_network_device();
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.network_device","level":"info","opened":{},"refusal":"{}","mac":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","buffers":{}}}"#,
+            network.opened,
+            network.refusal,
+            network.mac[0],
+            network.mac[1],
+            network.mac[2],
+            network.mac[3],
+            network.mac[4],
+            network.mac[5],
+            network.buffers
+        );
+    }
+
+    // The probe, in its own build, brings the device up itself and reports
+    // every step of it.
     #[cfg(all(feature = "virtio_network_probe", not(test)))]
     {
         let report = arch::probe_virtio_network();

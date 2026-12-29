@@ -1,0 +1,197 @@
+//! Boot a plain kernel next to a network device and read what it says.
+//!
+//! Not the probe. The probe is built with a feature, brings a device up
+//! itself, and reports every step of it; this boots the image this repository
+//! ships, with nothing turned on, and checks the one line the kernel writes
+//! about the device it opened with its own memory.
+//!
+//! That distinction is the whole point of the check. "The kernel can open a
+//! device" and "a build with the probe's feature can open a device" are
+//! different claims, and only the second was ever measured before.
+
+use crate::json_parser;
+
+/// The record a plain kernel writes about its network device.
+pub(super) const event: &str = "kernel.network_device";
+
+/// Check the line, and say what it proves.
+pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            // A plain boot writes lines this check has no opinion about, and
+            // one of them failing to parse is not this check's business.
+            continue;
+        };
+        let Some(found) = crate::record_string(&record, "event") else {
+            continue;
+        };
+        if found != event {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!(
+            "the kernel never reported `{event}`. A plain build brings the \
+             device up outside any feature, so the absence of this line means \
+             the call was compiled out, not that no device was found"
+        ));
+    };
+
+    let refusal = crate::record_string(&record, "refusal").unwrap_or_default();
+    let opened = crate::record_bool(&record, "opened")
+        .ok_or_else(|| format!("`{event}` carried no `opened`, so nothing it says can be read"))?;
+    if !opened {
+        return Err(format!(
+            "the kernel did not open the network device: it refused with \
+             `{refusal}`. When this run attaches one, a refusal is the \
+             kernel's answer about a device that is there"
+        ));
+    }
+    if !refusal.is_empty() {
+        return Err(format!(
+            "the kernel reported a device *and* the refusal `{refusal}`, \
+             which cannot both be true of one attempt"
+        ));
+    }
+
+    let mac = crate::record_string(&record, "mac").unwrap_or_default();
+    if mac.len() != 17 || mac.split(':').count() != 6 {
+        return Err(format!("`mac` is not six octets: {mac:?}"));
+    }
+    if mac == "00:00:00:00:00:00" {
+        return Err(
+            "the device published no address. An opened device that names \
+             itself as nothing was not read, it was assumed"
+                .to_string(),
+        );
+    }
+    // The device chooses its own address and this check does not know which,
+    // so what is asserted is that one was read: the first octet of a unicast
+    // address has its low bit clear, and a device that handed back zeroes or
+    // a multicast address was not read correctly.
+    let first = u8::from_str_radix(&mac[..2], 16)
+        .map_err(|_| format!("`mac` does not begin with an octet: {mac:?}"))?;
+    if first & 1 != 0 {
+        return Err(format!(
+            "the device's address {mac} is a multicast address, which no \
+             device has: the bytes were read wrong"
+        ));
+    }
+
+    let buffers = crate::record_u64(&record, "buffers")
+        .ok_or_else(|| format!("`{event}` carried no `buffers`"))?;
+    if buffers == 0 {
+        return Err(
+            "the device was opened with no buffers to receive into, which is \
+             an open device that cannot be spoken to"
+                .to_string(),
+        );
+    }
+
+    println!(
+        "A plain kernel opened the network device at {mac} with {} receive \
+         buffer(s), taking frames from its own published allocator. The only \
+         feature built in is the exit harness that lets the kernel stop so this \
+         transcript can be read; the network path is the shipped one.",
+        buffers
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A transcript a passing run produces, with the surrounding boot lines a
+    /// plain kernel actually writes: the check has to find its one line in
+    /// amongst them, and ignore the rest rather than trip over them.
+    fn good() -> String {
+        format!(
+            "{}\n{}\n{}\n",
+            r#"{"schema":1,"event":"boot.ready","level":"info","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":true,"refusal":"","mac":"52:54:00:12:34:56","buffers":4}"#,
+            r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info"}"#,
+        )
+    }
+
+    #[test]
+    fn a_run_that_opened_the_device_passes() {
+        assert_eq!(verify_transcript(&good()), Ok(()));
+    }
+
+    #[test]
+    fn a_transcript_without_the_line_is_refused() {
+        let without = good()
+            .lines()
+            .filter(|line| !line.contains(event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&without).unwrap_err();
+        // Named for the likeliest cause, which is that the call was compiled
+        // out: the line is written by a plain build, so its absence says more
+        // about the build than about the bus.
+        assert!(error.contains("compiled out"), "{error}");
+    }
+
+    #[test]
+    fn a_refusal_is_reported_with_the_word_the_kernel_used() {
+        let refused = good().replace(
+            r#""opened":true,"refusal":"","mac":"52:54:00:12:34:56""#,
+            r#""opened":false,"refusal":"mac_unknown","mac":"00:00:00:00:00:00""#,
+        );
+        let error = verify_transcript(&refused).unwrap_err();
+        // The word itself, not a summary of it: `mac_unknown` is what the
+        // kernel reported the first time this ran for real, and reading it is
+        // what said which step to fix.
+        assert!(error.contains("mac_unknown"), "{error}");
+    }
+
+    #[test]
+    fn an_opened_device_with_no_address_is_refused() {
+        let silent = good().replace("52:54:00:12:34:56", "00:00:00:00:00:00");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("published no address"), "{error}");
+    }
+
+    #[test]
+    fn an_address_no_device_could_have_is_refused() {
+        // The low bit of the first octet set, which marks a multicast address.
+        // No device has one, so reading one back means the bytes were read
+        // wrong -- and the six-octet shape alone would not have noticed.
+        let wrong = good().replace("52:54:00", "53:54:00");
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("multicast"), "{error}");
+    }
+
+    #[test]
+    fn an_opened_device_with_nothing_to_receive_into_is_refused() {
+        let empty = good().replace(r#""buffers":4"#, r#""buffers":0"#);
+        let error = verify_transcript(&empty).unwrap_err();
+        assert!(error.contains("cannot be spoken to"), "{error}");
+    }
+
+    #[test]
+    fn a_device_reported_twice_is_refused() {
+        let twice = format!("{}{}", good(), good());
+        let error = verify_transcript(&twice).unwrap_err();
+        assert!(error.contains("more than once"), "{error}");
+    }
+
+    #[test]
+    fn a_device_and_a_refusal_together_are_refused() {
+        // Both cannot be true of one attempt, and a record saying so is a
+        // record that has stopped tracking what happened.
+        let both = good().replace(r#""refusal":"""#, r#""refusal":"mac_unknown""#);
+        let error = verify_transcript(&both).unwrap_err();
+        assert!(error.contains("cannot both be true"), "{error}");
+    }
+}
