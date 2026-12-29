@@ -93,7 +93,7 @@ and leave flags alone, so the existing completion already serves them. The two
 classes are deliberately modelled as different reply shapes rather than one
 shape with an unused flag.
 
-[ADR 0272](0272-run-a-static-darwin-program-through-a-ny-veil.md) implements
+[ADR 0308](0308-run-a-static-darwin-program-through-a-ny-veil.md) implements
 this comparison for the first successful guest write. Host tests exercise
 setting carry, clearing it again and refusing non-bit values. A failing
 call in the guest remains open.

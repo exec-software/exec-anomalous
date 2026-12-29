@@ -2,7 +2,7 @@
 
 ## Darwin x86-64 image discovery (2026-12-28)
 
-The opt-in profile from [ADR 0278](../../docs/adr/0278-discover-darwin-images-at-boot.md)
+The opt-in profile from [ADR 0314](../../docs/adr/0314-discover-darwin-images-at-boot.md)
 requires one copy of each startup dylib and no embedded client.
 `opt/anomalous-darwin-info` is an eight-byte little-endian file length
 and 32 raw SHA-256 bytes. `opt/anomalous-darwin-client` must contain
@@ -44,7 +44,7 @@ Reject a swapped program, a stale placement or any missing or extra field.
 
 The opt-in `darwin_startup_test` profile admits the complete 8,568-byte
 executable, 8,632-byte bindings library and 8,584-byte reply library
-from [ADR 0277](../../docs/adr/0277-initialize-darwin-library-dependencies.md).
+from [ADR 0313](../../docs/adr/0313-initialize-darwin-library-dependencies.md).
 The executable starts at `0x1000003f8`. Each image contributes one RX page
 followed by one read-only NX page. The kernel copies the original pages
 and applies the following fixups before activating the caller.
@@ -108,7 +108,7 @@ resume at `0x100003225` inside the dylib. The exit trap saves
 `0x10000043e` and `0x10000046f` with the same signed results and errno
 sequence as the static C test. Exit never resumes the caller. The
 `runtime` record identifies `c11-dynamic`. All leases must be released.
-[ADR 0276](../../docs/adr/0276-bind-the-darwin-c-client-to-a-dylib.md)
+[ADR 0312](../../docs/adr/0312-bind-the-darwin-c-client-to-a-dylib.md)
 limits admission to this pair and grants no further calls.
 
 ## Darwin x86-64 C consumer (2026-12-28)
@@ -133,7 +133,7 @@ RBP minus 24 and guard. A return from the client traps. A successful
 trace includes `"caller":"c11"` on the runtime record and reports one
 non-returning exit with all resources restored. This proves one C
 consumer with fixed compiler output. Dynamic loading and multi-threaded
-errno storage remain open. See [ADR 0275](../../docs/adr/0275-run-the-darwin-dimension-c-consumer.md).
+errno storage remain open. See [ADR 0311](../../docs/adr/0311-run-the-darwin-dimension-c-consumer.md).
 
 ## Darwin x86-64 static runtime (2026-12-28)
 
@@ -157,7 +157,7 @@ report the observed results and errors between exit and successful
 restoration. The raw transcript must omit that record. This proves one
 thread with one fixed stack. The [public C declaration](https://github.com/exec-software/exec-anomalous-dimension/blob/99369ad68112ac3aaf28549eae61a2432e28a16b/code/interop/darwin/open.h)
 is exercised separately above. This profile uses assembly. See
-[ADR 0274](../../docs/adr/0274-link-an-independent-darwin-runtime.md).
+[ADR 0310](../../docs/adr/0310-link-an-independent-darwin-runtime.md).
 
 ## Static Darwin x86-64 guest (2026-12-28)
 
@@ -181,14 +181,14 @@ no bytes.
 The exit call retires both tasks without returning to userspace. Successful
 completion requires restoration of the bootstrap page tree, CPU state,
 frame counts, leases, scheduler and task ownership. The normal kernel
-excludes this test. [ADR 0272](../../docs/adr/0272-run-a-static-darwin-program-through-a-ny-veil.md)
-defines the guest boundary and [ADR 0273](../../docs/adr/0273-check-darwin-bsd-replies-in-the-caller.md)
+excludes this test. [ADR 0308](../../docs/adr/0308-run-a-static-darwin-program-through-a-ny-veil.md)
+defines the guest boundary and [ADR 0309](../../docs/adr/0309-check-darwin-bsd-replies-in-the-caller.md)
 defines the two replies. General descriptor handling, external program
 loading and dynamic linking remain open.
 
-## Android 16 linker alternate signal stack (2026-12-28)
+## Android 16 linker BSS name (2026-12-28)
 
-The pinned x86-64 `linker64` runs fourteen times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs seventeen times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -263,6 +263,44 @@ Bionic requests `prctl` with five arguments to name the same range
 the page permissions before retiring the thread. The name request
 remains pending. Signal delivery, replacement and disabling remain open.
 
+The fifteenth launch refuses result 1 on the naming request and then
+returns zero. The supervisor reads all 20 bytes at `0x600089c6` under
+the prepared reply, including the NUL. Only the registered suffix
+receives the label. The guard and the original random-state label
+remain in place. The next call revalidates the thread, both names and
+the guarded allocation. Bionic requests
+`mprotect(0x60180000, 40960, PROT_READ)` on its RELRO range. Three
+inputs are visible. This call remains pending until retirement.
+
+The sixteenth launch refuses result 1 on the protection request and
+accepts zero for the same pending call. The supervisor verifies the
+complete segment and compares the 40,960 relocated bytes before and
+after removing write permission. All ten pages remain readable. Write
+preflight fails on every page. The following writable load begins at
+`0x6018c000` after a two-page gap. Its first and last pages still
+accept write preflight.
+
+Bionic calls `prctl` at sequence 17 to name the 114,688 bytes starting
+at `0x6018d000` as `.bss`. This range excludes the initialized first
+page. The observer holds all five arguments. The supervisor verifies
+the protected contents, both earlier names, the registered stack and
+the guard again. It restores the original write permissions after
+retirement and before releasing any mapping.
+
+The seventeenth launch refuses result 1 for the BSS name and then
+returns zero on the same pending ticket. The supervisor derives the
+28-page tail from the initialized source span and the writable load.
+It verifies the five bytes at `0x6000d478`, including the terminating
+zero. All 29 pages of that load must match the live snapshot taken
+during refusal. Naming leaves the page permissions unchanged.
+
+At sequence 18 Bionic requests `mprotect(0x60198000, 16384, PROT_READ)`
+for `__dl___libc_globals`. The observer receives three inputs and holds
+the request. The supervisor rechecks all three labels, the registered
+word, alternate stack, guard and protected RELRO contents. All 29
+data pages still accept write preflight. Retirement removes the BSS
+name before restoring the earlier RELRO permissions.
+
 From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
@@ -288,8 +326,11 @@ loading, APKs and framework services remain open.
 [ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
 [ADR 0267](../../docs/adr/0267-protect-the-android-linker-stack-prefix.md) ·
 [ADR 0270](../../docs/adr/0270-register-the-android-linker-signal-stack.md) ·
-[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/317280ca446f224c0a0a29f25936c910e876bc07/README.md) ·
-[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Signal%20Stack.md)
+[ADR 0272](../../docs/adr/0272-name-the-android-linker-signal-stack.md) ·
+[ADR 0277](../../docs/adr/0277-protect-the-android-linker-relro-pages.md) ·
+[ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/07d955be9f6b02e77925b11c25dabd9ea0e8d0ed/README.md) ·
+[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20BSS.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

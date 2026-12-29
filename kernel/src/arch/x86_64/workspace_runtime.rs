@@ -287,7 +287,9 @@ fn run_owned(
             queue = workspace_queue::attach(&root, framebuffer, state == 1 && id == 0x1111_1234);
             if let Some(link) = &queue {
                 let provider = link.provider;
-                context.register_8 |= u64::from(provider) << 32;
+                // Private selectors 5 and 6 enable logical and guarded
+                // copies respectively. Both keep the Radeon provider.
+                context.register_8 |= u64::from(link.selector()) << 32;
                 let _ = writeln!(
                     serial_port::com1(),
                     r#"{{"schema":1,"event":"workspace.queue_ready","level":"info","provider":{provider}}}"#
@@ -658,10 +660,9 @@ unsafe extern "C" fn x86_64_workspace_rite_dispatch(
 fn queue_chunk(
     link: &mut workspace_queue::queue<'_>,
     stage: &mut rgb8_frame_stage<'_>,
-    scratch: &mut [u8; 4096],
-    size: usize,
+    commands: &[u8],
 ) -> Result<(), &'static str> {
-    if !link.push(&scratch[..size])? {
+    if !link.push(commands)? {
         return Ok(());
     }
     // A blocked host cannot hold the workspace indefinitely. Only a complete
@@ -670,24 +671,34 @@ fn queue_chunk(
     // do not enter the workspace while its user gate is active.
     let start = unsafe { crate::time::now_if_disabled() }.tick();
     let mut cause = "timeout";
-    link.wait(|| unsafe {
-        // Keep half of each 64-entry queue available for new input while
-        // the workspace replays its pending frame and resumes draining.
-        if interrupts::pointer::pressure() || crate::input::ps2_delivery_pressure_if_disabled() {
-            cause = "input_backlog";
-            return false;
+    let (sequence, chunks) = link
+        .receive(stage, || unsafe {
+            // Keep half of each 64-entry queue available for new input while
+            // the workspace replays its pending frame and resumes draining.
+            if interrupts::pointer::pressure() || crate::input::ps2_delivery_pressure_if_disabled()
+            {
+                cause = "input_backlog";
+                return false;
+            }
+            asm!("sti", "hlt", "cli", options(nostack));
+            crate::time::now_if_disabled().tick().wrapping_sub(start) < 100
+        })
+        .map_err(|error| if error == "timeout" { cause } else { error })?;
+    if let Some(mode) = link.sdma {
+        let slot = (sequence - 1) & 1;
+        if let Some(ib) = mode.command_page(slot) {
+            let _ = writeln!(
+                serial_port::com1(),
+                r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"sdma_slot":{slot},"sdma_ib":{ib}}}"#
+            );
+            return Ok(());
         }
-        asm!("sti", "hlt", "cli", options(nostack));
-        crate::time::now_if_disabled().tick().wrapping_sub(start) < 100
-    })
-    .map_err(|error| if error == "timeout" { cause } else { error })?;
-    for row in 0..crate::display::rgb8_frame_height {
-        link.row(row, scratch);
-        stage
-            .stage_row(row, &scratch[..crate::display::rgb8_frame_row_bytes])
-            .map_err(|_| "workspace_queue_row")?;
+        let _ = writeln!(
+            serial_port::com1(),
+            r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"sdma_slot":{slot}}}"#
+        );
+        return Ok(());
     }
-    let (sequence, chunks) = link.finish()?;
     let _ = writeln!(
         serial_port::com1(),
         r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks}}}"#
@@ -752,7 +763,7 @@ fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
                 if stage.rows_staged() != 0 {
                     Some(rite_status::bad_payload)
                 } else if let Some(link) = state.queue.as_mut() {
-                    match queue_chunk(link, stage, &mut state.scratch, size as usize) {
+                    match queue_chunk(link, stage, &state.scratch[..size as usize]) {
                         Ok(()) => None,
                         Err(reason) => {
                             // A changed completion during the private copy must
@@ -804,14 +815,20 @@ fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
         } else {
             let stage = state.stage.as_mut().ok_or("workspace_stage_missing")?;
             if stage.is_complete() {
-                if !state
+                let prepared = state
                     .presenter
                     .prepare_complete_rgb8_frame(
                         stage.completion().map_err(|_| "workspace_stage_complete")?,
                     )
-                    .map_err(|_| "workspace_present_preflight")?
-                    .commit_and_verify()
-                {
+                    .map_err(|_| "workspace_present_preflight")?;
+                let verified = match patch.version() {
+                    // Only a successful Q35 queue submission reaches this arm.
+                    // Local rows, withdrawal and CPU replay use the generic presenter.
+                    #[cfg(feature = "workspace_gpu_queue")]
+                    2 if state.queue.is_some() => prepared.commit_and_verify_queue(),
+                    _ => prepared.commit_and_verify(),
+                };
+                if !verified {
                     return Err("workspace_frame_readback");
                 }
                 state.frames = state

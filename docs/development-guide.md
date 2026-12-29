@@ -653,6 +653,13 @@ Choose the targets relevant to your change. Some need additional inputs.
 ./djinn run -- uniscreen-queue-run # boot with Vesper on a host Radeon
 ./djinn run -- uniscreen-queue-smoke # check scanout, renderer loss and CPU replay
 ./djinn run -- uniscreen-queue-reference # run the queue checks on Mesa software
+./djinn run -- vesper-sdma-policy-smoke # test packet encoding, guarded memory and Ny transfer sequencing
+./djinn run -- vesper-sdma-memory-smoke # simulate GPU and CPU mapping, rollback and revocation
+./djinn run -- uniscreen-sdma-guest-smoke # reject a wrong slot and command page in QEMU without a GPU
+./djinn run -- uniscreen-sdma-run # direct 8060S readback from the Q35 guest
+./djinn run -- uniscreen-sdma-smoke # check transfer, scanout and CPU recovery
+./djinn run -- uniscreen-sdma-va-run # boot with guest-translated 8060S commands
+./djinn run -- uniscreen-sdma-va-smoke # verify GPU addresses, recovery and scanout
 ./djinn run -- uniscreen-radeon-run # run the same desktop on a Linux Radeon context
 ./djinn run -- uniscreen-radeon-smoke # compare Radeon compute results against CPU rows
 ./djinn run -- uniscreen-radeon-reference # run the compute checks through Mesa software

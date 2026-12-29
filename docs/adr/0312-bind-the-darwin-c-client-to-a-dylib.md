@@ -1,8 +1,8 @@
-# ADR 0276 — Bind the Darwin C client to a dylib
+# ADR 0312 — Bind the Darwin C client to a dylib
 
 - Status — Proposed
 - Date — 2026-12-28
-- Related decisions — [0177](0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md), [0240](0240-implement-restricted-foreign-abis-ourselves.md), [0274](0274-link-an-independent-darwin-runtime.md) and [0275](0275-run-the-darwin-dimension-c-consumer.md)
+- Related decisions — [0177](0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md), [0240](0240-implement-restricted-foreign-abis-ourselves.md), [0274](0310-link-an-independent-darwin-runtime.md) and [0275](0311-run-the-darwin-dimension-c-consumer.md)
 
 ## Context
 

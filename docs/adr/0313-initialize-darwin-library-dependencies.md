@@ -1,8 +1,8 @@
-# ADR 0277 — Initialize Darwin library dependencies
+# ADR 0313 — Initialize Darwin library dependencies
 
 - Status — Proposed
 - Date — 2026-12-28
-- Related decisions — [0177](0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md), [0240](0240-implement-restricted-foreign-abis-ourselves.md), [0275](0275-run-the-darwin-dimension-c-consumer.md) and [0276](0276-bind-the-darwin-c-client-to-a-dylib.md)
+- Related decisions — [0177](0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md), [0240](0240-implement-restricted-foreign-abis-ourselves.md), [0275](0311-run-the-darwin-dimension-c-consumer.md) and [0276](0312-bind-the-darwin-c-client-to-a-dylib.md)
 
 ## Context
 

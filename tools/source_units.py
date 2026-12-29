@@ -28,6 +28,11 @@ class unit(NamedTuple):
     # exec-anomalous-<area>-<project> identity. A guest unit is an independent
     # Execute Starter Kit project and declares its bare project name.
     own: bool
+    # The repository a unit is pinned from, when it is not the one unit_url()
+    # derives from the mount path. A guest project that was published before
+    # the gigarepo naming scheme keeps the name its consumers already use, so
+    # the deviation is recorded here instead of being inferred from the path.
+    repo: str | None = None
 
 
 UNITS = {
@@ -36,7 +41,7 @@ UNITS = {
     "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
     "oculus": unit("e342b65be6199bb135db89a8538a6086b6b059e3", "v1-rc.1", True),
     "vessels/cleanup": unit("aca96c4455038b35df35363b25922cae7e92fce1", "v1-rc.1", False),
-    "vesper/radeon": unit("b1f00d373690ccb72d4123a0931d0f209252ea4f", "v1-rc.3", False),
+    "vesper/radeon": unit("63564c6f4fd8489300f4b27ad60824aeced293b6", "v1-rc.9", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
     "rite/covenant-plan": unit("5564a8fc3f5db22d84c20db6a4c220ff3efa2808", "v1-rc.1", False),
@@ -65,7 +70,7 @@ UNITS = {
     "vessels/darwin-veil": unit("321999e9ec04a32c478c12a4feb7c7ff2a7a5ba8", "v1-rc.3", True),
     "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
     "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
-    "vessels/linux-veil": unit("a49df7f49d10554923bc6b3b7301e7a39cd6ff96", "v1-rc.3", True),
+    "vessels/linux-veil": unit("c8f07f40e845fbb09fa5d63dca22dee135d67361", "v1-rc.6", True),
     "vessels/native-client": unit("3d269dfcba391c6c1f457d717ffc4c48b6d11f31", "v1-rc.1", True),
     "vessels/native-document-client": unit(
         "b3e4ebcc8545f3c0490c1f6f687d93109ef0bd19", "v1-rc.1", True
@@ -99,16 +104,27 @@ UNITS = {
     "vessels/supervised-renderer": unit(
         "6135e962d78fdaaa4399513ec016b2d71e2e82de", "v1-rc.1", True
     ),
-    "vessels/workspace-service": unit("624055facf97b5ce983b301f67e68ac588767ec2", "v1-rc.3", True),
+    "vessels/workspace-service": unit("cdcad5e71f6188657f491a7b8ef2a38121e534cb", "v1-rc.5", True),
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),
-    "tools/android-ndk": unit("317280ca446f224c0a0a29f25936c910e876bc07", "v1-rc.3", True),
+    # Each shared pin takes the higher rolling version of the two sides:
+    # main advanced the NDK to v1-rc.6, this branch advanced Darwin to v1-rc.4.
+    "tools/android-ndk": unit("07d955be9f6b02e77925b11c25dabd9ea0e8d0ed", "v1-rc.6", True),
     "tools/darwin": unit("6185e6610318c714295665de7a0156e5f7b68fb4", "v1-rc.4", True),
     "tools/windows-x64": unit("a811d4984623d6525d254be8de529d333e757a55", "v1-rc.1", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
     "grimoire/darwin": unit("93e2377574ffc3664dea39d24b6873d5b6e8182c", "v1-rc.6", True),
+    # Guest projects that predate the gigarepo naming scheme. Both are pinned
+    # from the repositories their consumers already reference, so `repo` names
+    # each one rather than deriving it from the mount path. See ADR 0284.
+    "grimoire/hag": unit(
+        "93c464c6c6256b142bb0cef3bae3f3eb03b63326", "v4", False, repo="exec-hag"
+    ),
+    "vessels/beholdd": unit(
+        "acd1a7b4a129d28fe6f8891eb4c7cff2a9e0173e", "v6", False, repo="exec-beholdd"
+    ),
 }
 PINNED_GITLINKS = {name: entry.pin for name, entry in UNITS.items()}
 # This repository's own units, which the integrated checks mount.
@@ -142,7 +158,8 @@ def git(root: Path, *args: str) -> bytes:
 
 def unit_url(name: str) -> str:
     """The one repository a unit is pinned from, as .gitmodules records it."""
-    return f"https://github.com/exec-software/exec-{package(name)}.git"
+    repository = UNITS[name].repo or f"exec-{package(name)}"
+    return f"https://github.com/exec-software/{repository}.git"
 
 
 def inventory(root: Path) -> None:
@@ -235,8 +252,16 @@ def verify_checkout(root: Path, name: str) -> None:
     # unit is an independent project, so only its declared name is checked.
     project = package(name) if UNITS[name].own else Path(name).name
     manifest = path / f"djinn.{project}.nildata"
-    version = path / "version"
-    if any(p.is_symlink() or not p.is_file() for p in (version, manifest)):
+    if manifest.is_symlink() or not manifest.is_file():
+        raise ValueError(f"missing project metadata in {name}")
+    declared = manifest.read_text().splitlines()
+    # Read the version from the file the manifest declares, which is the one
+    # Djinn and Covenant read. Assuming a fixed lowercase `version` silently
+    # excluded every guest project that ships `VERSION`, so a unit could be
+    # correctly packaged and still fail this check for its spelling.
+    names = [line.strip() for line in declared if line.strip().startswith('versionFile is "')]
+    version = path / (names[0].split('"')[1] if names else "version")
+    if version.is_symlink() or not version.is_file():
         raise ValueError(f"missing project metadata in {name}")
     fields = {
         '  schema is "djinn.project.v1"',
@@ -245,9 +270,7 @@ def verify_checkout(root: Path, name: str) -> None:
     }
     if UNITS[name].own:
         fields.add('    driver is "project-unit"')
-    if version.read_text().strip() != unit_version(name) or not fields.issubset(
-        manifest.read_text().splitlines()
-    ):
+    if version.read_text().strip() != unit_version(name) or not fields.issubset(declared):
         raise ValueError(f"unexpected package identity or version in {name}")
 
 

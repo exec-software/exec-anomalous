@@ -27,6 +27,10 @@ ny_vessel_test = ["smoke_test"]
 ny_serial_peer_test = ["ny_vessel_test"]
 # A one-shot Ny planner supplies checked spans for the serial peer.
 ny_planned_peer_test = ["ny_serial_peer_test", "dep:sha2"]
+# Locate one virtio network function and report what it describes. Reads
+# configuration space and measures its regions; maps nothing, runs no
+# handshake, and never enables decoding or bus mastering (ADR 0288).
+virtio_network_probe = ["smoke_test"]
 memory_test = ["smoke_test"]
 interrupt_test = ["smoke_test"]
 scheduler_test = ["smoke_test"]

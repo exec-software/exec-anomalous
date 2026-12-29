@@ -78,12 +78,17 @@ impl registration {
             .then_some(Self::active(thread, ticket))
     }
 
-    pub(super) fn retire(&self, thread: owner, ticket: [u64; 4], named: [u64; 2]) -> Option<Self> {
+    pub(super) fn advance(&self, thread: owner, ticket: [u64; 4], named: [u64; 2]) -> Option<Self> {
         let Self::active(original, previous) = *self else {
             return None;
         };
         (thread == original && follows_mapping(previous, ticket, 1) && named == original.span)
-            .then_some(Self::retired(original.span))
+            .then_some(Self::active(original, ticket))
+    }
+
+    pub(super) fn retire(&self, thread: owner, ticket: [u64; 4], named: [u64; 2]) -> Option<Self> {
+        self.advance(thread, ticket, named)?;
+        Some(Self::retired(thread.span))
     }
 }
 

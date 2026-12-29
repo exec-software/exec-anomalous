@@ -1,8 +1,8 @@
-# ADR 0273 — Check Darwin BSD replies in the caller
+# ADR 0309 — Check Darwin BSD replies in the caller
 
 - Status — Proposed
 - Date — 2026-12-28
-- Related decisions — [0242](0242-widen-the-caller-return-to-carry-a-darwin-failure.md), [0259](0259-run-darwin-as-a-sibling-personality.md) and [0272](0272-run-a-static-darwin-program-through-a-ny-veil.md)
+- Related decisions — [0242](0242-widen-the-caller-return-to-carry-a-darwin-failure.md), [0259](0259-run-darwin-as-a-sibling-personality.md) and [0272](0308-run-a-static-darwin-program-through-a-ny-veil.md)
 
 ## Context
 

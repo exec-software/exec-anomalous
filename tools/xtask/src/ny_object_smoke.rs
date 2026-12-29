@@ -62,6 +62,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "source_mapping_execute_test"
                     | "source_mapping_write_test"
                     | "source_mapping_zero_test"
+                    | "virtio_network_probe"
                     | "circle_test"
                     | "control_test"
                     | "rite_test"

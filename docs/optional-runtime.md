@@ -87,7 +87,7 @@ builds `build/darwin-runtime/fixture.macho` and embeds it in
 The host and the kernel each check the 408 resolved bytes against
 `30682c437f0df18f7d120d3206ef4ebf8a838bf319e2b33c677f1847c316b33b`.
 An SDK or linker producing different bytes needs review before use.
-The [design record](adr/0274-link-an-independent-darwin-runtime.md)
+The [design record](adr/0310-link-an-independent-darwin-runtime.md)
 describes the expected results and single-thread limit.
 
 ## Darwin C consumer
@@ -123,7 +123,7 @@ Mach-O archive `libanomalous_darwin_macho.a`, the private linker output
 `linked.macho` and the final guest `fixture.macho`. Only the final file
 is embedded in `build/darwin-c-test.img`. The build verifies the source,
 object and link digests and stops on a mismatch. The guest checks the
-payload independently. See [ADR 0275](adr/0275-run-the-darwin-dimension-c-consumer.md)
+payload independently. See [ADR 0311](adr/0311-run-the-darwin-dimension-c-consumer.md)
 for the required frame and symbol layout.
 
 ## Darwin dynamic linking
@@ -156,7 +156,7 @@ installed, run this command from the same Anomalous checkout.
 ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-dynamic-guest
 ```
 
-The [loader decision](adr/0276-bind-the-darwin-c-client-to-a-dylib.md)
+The [loader decision](adr/0312-bind-the-darwin-c-client-to-a-dylib.md)
 covers one fixed pair. No Apple SDK, shared cache or dyld binary is
 required. Changes to either file require review of both the independent
 digest checks and the mapped layout.
@@ -208,7 +208,7 @@ DARWIN_STARTUP_DIR="$PWD/build/darwin-startup" \
 cargo test --locked -p anomalous-macho-adapter --features darwin_startup --test linked -- --ignored
 ```
 
-[ADR 0277](adr/0277-initialize-darwin-library-dependencies.md) describes
+[ADR 0313](adr/0313-initialize-darwin-library-dependencies.md) describes
 the private startup convention and the limits of this two-library graph.
 
 ## Darwin image discovery
@@ -263,7 +263,7 @@ The run command builds the same catalog profile and supplies the raw
 program at boot. The demo uses the project's entry shim, a ten-byte
 constant, a failed write to descriptor -1, a retry to stdout and
 `_exit(0)`. Use only test inputs you intend to execute in the guest.
-[ADR 0278](adr/0278-discover-darwin-images-at-boot.md) explains the
+[ADR 0314](adr/0314-discover-darwin-images-at-boot.md) explains the
 bounded loader and the distinction between file identity and trust.
 
 ## Uniscreen guest
@@ -344,7 +344,7 @@ done
 ## Booted Uniscreen renderer
 
 Use the [hosted renderer prerequisites](#hosted-radeon-renderer) plus
-Linux memfd support, Python 3, QEMU x86-64 with Q35 and ivshmem-plain,
+GNU objcopy, Linux memfd support, Python 3, QEMU x86-64 with Q35 and ivshmem-plain,
 and a GTK display for interactive use. Headless checks need no GTK session.
 Use a trusted host and checkout. The renderer receives drawing commands
 and can see the desktop pixels.
@@ -366,9 +366,25 @@ QEMU** alongside **QEMU standard VGA** and **Threshold framebuffer**.
 Press **Esc** then **Q** to return to the guest shell. Close the QEMU
 window to release both processes. Restart the VM to obtain a fresh queue.
 
+Look for `Vesper queue final paint packs RGB8` in the renderer log.
+The [last paint pass](adr/0280-use-gpu-packed-rgb-for-uniscreen.md)
+packs RGB8 directly in guest row order. The host keeps the alpha bytes
+private. The linked renderer and intermediate blur passes keep RGBA.
+
+The guest [copies the complete payload directly into private memory](adr/0293-stage-queued-rgb8-directly.md).
+It checks the receipt on both sides of the copy. A changed receipt
+discards the frame before the first display write.
+
+On a matching 24-bit Q35 display, the guest
+[groups four pixels into three aligned writes](adr/0281-present-queued-rgb8-in-aligned-words.md).
+It then reads back the entire frame before reporting
+`workspace_service.frame_presented`. CPU replay and other framebuffer
+layouts retain the ordinary presenter.
+
 The headless commands boot the same image first without the device,
 then with the requested renderer. They compare every rendered frame
-with CPU rows on the host and check complete guest scanouts, including
+with CPU rows on the host, check for opaque alpha and compare complete
+guest scanouts, including
 the renderer label, free-card resizing and the palette. A stopped
 renderer forces the guest to replay the pending scene. The test then
 resumes the renderer, observes its late reply and checks further input,
@@ -380,6 +396,99 @@ directory to keep the QMP captures.
 fixed machine and the private protocol. Linux retains the physical
 adapter and monitor. The guest still stages and presents a 1024 × 768
 RGB8 frame through Threshold.
+
+## Radeon SDMA readback
+
+The [booted workspace](adr/0274-direct-radeon-readback-from-the-guest.md)
+chooses one of two logical copy destinations per scene. Vesper validates
+that choice and submits a matching private command. Keep the OS, workspace
+service and Vesper Radeon at the pinned revisions. The launcher requires
+the selected profile and the supervisor checks the receipt before presentation.
+
+Start with the checks that need no physical GPU or libdrm.
+
+```sh
+./djinn run -- vesper-sdma-policy-smoke
+./djinn run -- uniscreen-sdma-guest-smoke
+```
+
+The packet check uses the NIL SDK, a C compiler and binutils. It exercises
+the strict VM, native adapter, transfer ordering and guest entry. The guest check also needs
+the Uniscreen build tools, GNU objcopy, Linux memfd, Python 3 and QEMU
+with Q35 and ivshmem-plain. It boots a CPU reference, then reads the
+actual requests from two queued boots. It replies with the wrong SDM1
+destination and, separately, the wrong SDM2 command page with a correct
+slot. Both guests must retire the queue with `sdma_receipt` and match the
+reference desk and following tab change byte for byte.
+
+With libdrm and libdrm_amdgpu development headers and pkg-config, check
+the [mapping lifecycle](adr/0275-scope-sdma-mappings-to-one-copy.md)
+without a GPU, render node, display server or QEMU.
+
+```sh
+./djinn run -- vesper-sdma-memory-smoke
+```
+
+This links the same freestanding Ny policy and host adapter to a simulated
+DRM device. It changes each of the 36 layout and command words, tests
+failures during setup and rollback, and interrupts the transfer at each
+step. The [Ny transfer policy](adr/0278-require-cpu-release-before-presentation.md)
+runs in the hosted Vesper renderer. It allows a temporary CPU mapping of
+the active destination only after the last GPU unmap. A missing address
+or an unconfirmed CPU release prevents publication.
+
+On the reference Radeon 8060S with SDMA 6.1.1, use the [QEMU setup](#booted-uniscreen-renderer)
+above plus the libdrm and libdrm_amdgpu development packages. Mesa must
+expose the EGL device's render node, `GL_EXT_memory_object` and
+`GL_EXT_memory_object_fd`. Run as a normal user with access to that
+render node and the PCI identification words in sysfs.
+
+```sh
+./djinn run -- uniscreen-sdma-smoke
+./djinn run -- uniscreen-sdma-run
+```
+
+The hardware check starts with the simulated memory tests. Three separate
+test renderers then withhold the successful fence, final GPU unmap and
+CPU unmap results in turn. Each expected error must preserve the previous
+receipt and pixels and be followed by five matching CPU scanouts. The
+unmap tests check mapping permissions, ranges and the order of real
+driver calls. The regular renderer checks alternating `sdma_slot` values in
+`workspace.queue_complete` events and the guest's handling of a late reply.
+Use `ANOMALOUS_QEMU_ACCEL=kvm` and `ANOMALOUS_QEMU_ACCEL=tcg` to repeat
+the boots with each guest CPU backend.
+
+Look for `Vesper SDMA Ny lifecycle, per-copy CPU mappings enabled`, then
+`Vesper SDMA 6.1.1 ready, two full copies verified` in the host terminal.
+**Settings → Display** still shows **Vesper / Radeon via QEMU**.
+The change affects readback after the compute shader. Unsupported hardware
+or software GL fails startup. Use the standard queue or CPU launcher on
+other machines. Close QEMU and check the copy count and teardown message.
+See [ADR 0273](adr/0273-use-radeon-sdma-for-queued-readback.md) for the
+ownership and recovery boundaries.
+
+### Guest GPU addresses
+
+To run the [guest-translated profile](adr/0276-verify-guest-gpu-addresses.md)
+on the same 8060S, use these targets.
+
+```sh
+./djinn run -- uniscreen-sdma-va-smoke
+./djinn run -- uniscreen-sdma-va-run
+```
+
+The booted Ny driver resolves source, destination and command ranges.
+The renderer must announce `Vesper SDMA guest VA reserved, relocation disabled`.
+If the exact 0x908000-byte reservation at GPU virtual address 0x200000000
+is unavailable, use `uniscreen-sdma-run` for host-selected addresses.
+The launcher refuses an unexpected profile.
+
+In the serial log, `workspace.queue_complete` reports `sdma_ib` as an
+integer. Expect 0x200904000 for slot 0 and 0x200906000 for slot 1.
+The smoke run checks each address, all three failure paths, the late reply
+and CPU scanout. Use the same KVM and TCG options as for SDM1.
+Physical GPU ownership, shader execution and display scanout stay
+unchanged.
 
 ## Refresh the shared runtime
 

@@ -184,9 +184,17 @@ class djinn_cli_tests(unittest.TestCase):
             "uniscreen-queue-run",
             "uniscreen-queue-smoke",
             "uniscreen-queue-reference",
+            "uniscreen-sdma-run",
+            "uniscreen-sdma-va-run",
+            "uniscreen-sdma-va-smoke",
+            "uniscreen-sdma-smoke",
+            "uniscreen-sdma-guest-smoke",
             "uniscreen-queue-image",
         ):
             self.invoke(launcher, "run", "--", target, status=41)
+        self.env["EXPECTED_UNITS"] = "vesper/radeon"
+        for part in ("policy", "memory"):
+            self.invoke(launcher, "run", "--", f"vesper-sdma-{part}-smoke", status=41)
         self.env["EXPECTED_UNITS"] = "oculus vessels/atoma"
         for part in ("card", "drawer", "palette", "shortcut", "tooltip"):
             self.invoke(bundle, "run", "--", f"uniscreen-{part}-smoke", status=41)

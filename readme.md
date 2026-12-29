@@ -141,9 +141,26 @@ shell checks](docs/development-guide.md#uniscreen-desktop).
 
 On a Linux development host, follow the [QEMU setup](docs/optional-runtime.md#booted-uniscreen-renderer)
 and run `./djinn run -- uniscreen-queue-run`. Anomalous boots in QEMU
-and sends each scene to Vesper on the host Radeon. **Settings → Display**
-shows the renderer alongside the guest adapter and Threshold scanout.
+and sends each scene to Vesper on the host Radeon. The final paint shader
+[packs RGB8 for the guest](docs/adr/0280-use-gpu-packed-rgb-for-uniscreen.md).
+Anomalous [copies it once into private memory](docs/adr/0293-stage-queued-rgb8-directly.md)
+and rechecks the receipt. On compatible Q35 displays, it
+[writes four pixels at a time](docs/adr/0281-present-queued-rgb8-in-aligned-words.md)
+and verifies the full frame. **Settings → Display** shows the renderer
+alongside the guest adapter and Threshold scanout.
 If the renderer stops responding, the guest replays the frame on CPU.
+
+On the reference 8060S, use `./djinn run -- uniscreen-sdma-run` to try
+[Vesper's SDMA readback](docs/optional-runtime.md#radeon-sdma-readback).
+The guest selects a logical copy for each frame. Vesper maps only the
+three buffers that copy needs and removes the GPU mappings before CPU
+readback. Its [Ny transfer policy](docs/adr/0278-require-cpu-release-before-presentation.md)
+requires a successful CPU unmap before publishing the frame.
+Use `./djinn run -- uniscreen-sdma-va-run` to let the
+[guest resolve the GPU addresses](docs/optional-runtime.md#guest-gpu-addresses)
+and verify which command page the renderer submitted.
+Without a GPU, run `./djinn run -- vesper-sdma-memory-smoke` to check the
+adapter and `./djinn run -- uniscreen-sdma-guest-smoke` to test guest recovery.
 
 For a [standalone host preview](docs/optional-runtime.md#hosted-radeon-renderer),
 use `./djinn run -- uniscreen-radeon-run`. Linux owns the physical GPU
@@ -191,14 +208,16 @@ it. Searches and changes to the view preserve the file's identity and history.
   exits successfully, [`echo`](docs/adr/0210-capture-linux-echo-output-and-exit.md)
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
-- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/317280ca446f224c0a0a29f25936c910e876bc07/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0270-register-the-android-linker-signal-stack.md)
+- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/07d955be9f6b02e77925b11c25dabd9ea0e8d0ed/README.md) runs x86-64 startup code
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0279-name-the-android-linker-bss.md)
   sets up the initial thread, supplies 40 bytes from guest RDRAND and
   names the page used for Bionic's random state. The linker receives
   48 KiB for additional stacks. The guest protects the first 16 KiB
   and registers the remaining 32 KiB as the thread's alternate signal stack.
-  Bionic's request to name that range stays pending. The dynamic program
-  has yet to reach its entry point. Anomalous cannot launch APKs.
+  Bionic names that stack, makes 40 KiB of relocated data read-only
+  and names the next segment's 112 KiB zero-fill range `.bss`. The
+  guest stops at the request to protect 16 KiB of libc globals.
+  The dynamic program has yet to enter. Anomalous cannot launch APKs.
 - Five x86-64 Mach-O tests exercise Darwin calls from user
   space. The [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
   checks BSD registers. An assembly program and the public

@@ -1,8 +1,8 @@
-# ADR 0275 — Run the Darwin dimension C consumer
+# ADR 0311 — Run the Darwin dimension C consumer
 
 - Status — Proposed
 - Date — 2026-12-28
-- Related decisions — [0177](0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md), [0240](0240-implement-restricted-foreign-abis-ourselves.md), [0273](0273-check-darwin-bsd-replies-in-the-caller.md) and [0274](0274-link-an-independent-darwin-runtime.md)
+- Related decisions — [0177](0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md), [0240](0240-implement-restricted-foreign-abis-ourselves.md), [0273](0309-check-darwin-bsd-replies-in-the-caller.md) and [0274](0310-link-an-independent-darwin-runtime.md)
 
 ## Context
 

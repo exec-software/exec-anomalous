@@ -22,6 +22,10 @@ class SourceUnitTests(unittest.TestCase):
 
     def test_setup_selection_excludes_private_units(self):
         private = {"grimoire/effigy", "grimoire/matrix"}
+        # Guest units, which --components adds and plain setup leaves out.
+        # Listed rather than derived from `own` on purpose: a new unit should
+        # not become part of the default checkout without someone saying so
+        # here, which is the check vessels/cleanup went missing from.
         optional = {
             "vessels/cleanup",
             "vessels/atoma",
@@ -29,6 +33,8 @@ class SourceUnitTests(unittest.TestCase):
             "vesper/edid",
             "rite/covenant-plan",
             "vessels/covenant",
+            "grimoire/hag",
+            "vessels/beholdd",
         }
         public = set(units.UNITS) - private
         for action in ("init", "verify"):

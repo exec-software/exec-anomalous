@@ -568,6 +568,20 @@ The [fourteenth launch](../../docs/adr/0270-register-the-android-linker-signal-s
 registers those eight pages on the calling thread. The observer holds
 the request to name that range `thread signal stack`. The supervisor
 verifies the binding and retires it before releasing the mapping.
+The [fifteenth launch](../../docs/adr/0272-name-the-android-linker-signal-stack.md)
+names the registered suffix and checks both names at the next call.
+Bionic requests read-only protection for the interpreter's ten RELRO
+pages. The guest retires without changing those permissions.
+The [sixteenth launch](../../docs/adr/0277-protect-the-android-linker-relro-pages.md)
+makes all ten pages read-only and verifies their contents through
+the next request. The adjacent segment stays writable. Bionic asks
+to name its zero-fill range `.bss`. The guest leaves this request
+pending and restores the page permissions after the caller retires.
+The [seventeenth launch](../../docs/adr/0279-name-the-android-linker-bss.md)
+names the 28 pages after the initialized data page. It preserves the
+live bytes and verifies the registered thread word on the next call.
+The observer holds Bionic's request to make four pages of libc globals
+read-only. The earlier RELRO protection stays in force.
 
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,

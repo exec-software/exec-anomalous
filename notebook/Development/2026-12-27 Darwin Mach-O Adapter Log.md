@@ -462,13 +462,13 @@ online and offline setup for 21 units, and its 16 freestanding runtime
 checks passed against the installed guest SDK.
 
 At this checkpoint the caller had yet to branch on a live failure. The
-[guest design](../../docs/adr/0272-run-a-static-darwin-program-through-a-ny-veil.md)
+[guest design](../../docs/adr/0308-run-a-static-darwin-program-through-a-ny-veil.md)
 keeps this program fixed and the [run guide](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/5601f48409804957a52a29b979b703dd69673153/README.md)
 documents the build and replay commands.
 
 ## The caller checks both BSD replies (2026-12-28)
 
-[ADR 0273](../../docs/adr/0273-check-darwin-bsd-replies-in-the-caller.md)
+[ADR 0309](../../docs/adr/0309-check-darwin-bsd-replies-in-the-caller.md)
 extends the fixture to 446 bytes. Its SHA-256 is
 `e417c10b326f8d88a9a75be9b41a1368a11c53e8ca1c85c63008feddac246e03`.
 The GNU assembler reference matched the 76 bytes of code and ten bytes
@@ -565,7 +565,7 @@ compared its own C object with the one used by the OS, replayed both
 guest logs and checked the executable digest. The kit records proven
 reach for `write`, `__error` and `_exit` in this one call sequence.
 
-[ADR 0275](../../docs/adr/0275-run-the-darwin-dimension-c-consumer.md)
+[ADR 0311](../../docs/adr/0311-run-the-darwin-dimension-c-consumer.md)
 records the build and admission rules. A second thread needs an
 independent errno lifetime. Loading a program with imports left to
 resolve needs a separate loader design.
@@ -609,7 +609,7 @@ Changing the guard at exit produced `runtime_stack_shape`.
 Changing a link-edit byte in either embedded file on a copy of the
 disk triggered Threshold's kernel-load refusal on the VGA console
 before serial initialization. That experiment exercises the outer
-disk check. The [loader decision](../../docs/adr/0276-bind-the-darwin-c-client-to-a-dylib.md)
+disk check. The [loader decision](../../docs/adr/0312-bind-the-darwin-c-client-to-a-dylib.md)
 separately describes the kernel's checks on both complete files.
 
 The [Dimension proof](https://github.com/exec-software/exec-anomalous-dimension/commit/1d86054e55f182c33f3d5103c272b205e089686a)
@@ -661,7 +661,7 @@ TCG and KVM both showed 24,154 free frames at 96 MiB and 81,498 at
 320 MiB. The nine application records matched across all four boots.
 The client observed -1 and errno 9, wrote ten bytes, preserved errno
 and exited with status zero. Both roots and all leases were released.
-[ADR 0277](../../docs/adr/0277-initialize-darwin-library-dependencies.md)
+[ADR 0313](../../docs/adr/0313-initialize-darwin-library-dependencies.md)
 records the bounds of the private startup convention.
 
 The [Dimension kit](https://github.com/exec-software/exec-anomalous-dimension/commit/e46fcbec022bf158c0943f943f8989ae846f7bda)
@@ -716,6 +716,6 @@ before readiness, including incorrect sizes, a digest mismatch and
 two inconsistent bind chains supplied with matching digests. Threshold
 rejected each separately damaged provider before entering the kernel.
 
-The [discovery decision](../../docs/adr/0278-discover-darwin-images-at-boot.md)
+The [discovery decision](../../docs/adr/0314-discover-darwin-images-at-boot.md)
 records the remaining dependencies on a private C shim, the two
 pinned libraries and a fixed call sequence.

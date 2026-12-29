@@ -721,6 +721,63 @@ mod workspace_runtime;
 #[cfg(test)]
 mod display_pci;
 
+// Read-only base address and capability decode for one identified device
+// function. Compiled for its host tests here; a driver selects it by feature.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+// The probe calls part of this; the rest answers to the host tests.
+#[cfg_attr(not(test), allow(dead_code))]
+mod device_pci;
+
+// Where a virtio function keeps its configuration structures, decoded from its
+// vendor capabilities. Compiled for its host tests here.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+// The probe calls part of this; the rest answers to the host tests.
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtio_pci;
+
+// The virtio device initialization handshake, driven over injected register
+// access. Compiled for its host tests here.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+// The probe calls part of this; the rest answers to the host tests.
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtio_device;
+
+// Measuring a region's extent, which writes to configuration space. Compiled
+// for its host tests here.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+// The probe calls part of this; the rest answers to the host tests.
+#[cfg_attr(not(test), allow(dead_code))]
+mod device_region;
+
+// Where the pieces have to agree: locating a virtio network function and
+// checking its claims against its measured regions. Compiled for its host
+// tests here.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+// The probe calls part of this; the rest answers to the host tests.
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtio_network;
+
+// Reaching a device's registers through the identity map, bounded and
+// volatile. Compiled for its host tests here.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod device_memory;
+
+// What a split virtqueue occupies: sizes and alignments, away from any
+// allocation. Compiled for its host tests here.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtqueue;
+
+// The one place in this sequence that touches a device: port I/O for the
+// preparation above, and a flat report the caller can write out.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+mod virtio_network_probe;
+
+#[cfg(all(feature = "virtio_network_probe", not(test)))]
+#[allow(unused_imports)]
+pub use virtio_network_probe::{probe as probe_virtio_network, virtio_network_report};
+
 #[cfg(test)]
 mod workspace_mailbox;
 

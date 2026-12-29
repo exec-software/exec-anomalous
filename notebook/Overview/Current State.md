@@ -21,25 +21,26 @@ The host sends it after boot, and the guest checks its digest before
 accepting a key. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
 still check the console call and refusal paths.
 
-## Current Android checkpoint — Bionic registers an alternate signal stack
+## Current Android checkpoint — Bionic names the linker's BSS
 
-`./djinn run -- android-linker-smoke` runs fourteen launches. The
-thirteenth installs a 16 KiB guard and holds `sigaltstack`. The
-fourteenth checks the descriptor, registers 32 KiB at `0x180004000`
-for the calling thread and returns zero.
+`./djinn run -- android-linker-smoke` runs seventeen launches. Launch
+sixteen protects the linker's RELRO pages. Launch seventeen names the
+112 KiB zero-fill suffix of the following writable load `.bss`. Its
+initialized first page stays outside the name. The registered thread
+word and all other live data survive the naming call.
 
-Bionic then asks to name that range `thread signal stack`. The
-supervisor verifies the active binding and retires it without completing
-the naming request. No signal has been delivered. The dynamic API 35
-program has only printed its 21 bytes on the stock emulator.
+The guest holds `mprotect(0x60198000, 16384, PROT_READ)` for the
+linker's libc globals. All four pages remain writable. No signal has
+been delivered. The dynamic API 35 program has only printed its 21
+bytes on the stock emulator.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0270](../../docs/adr/0270-register-the-android-linker-signal-stack.md) ·
-[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/317280ca446f224c0a0a29f25936c910e876bc07/README.md) ·
-[Linker measurements](../Development/2026-12-28%20Android%20Linker%20Signal%20Stack.md)
+[ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/07d955be9f6b02e77925b11c25dabd9ea0e8d0ed/README.md) ·
+[Linker measurements](../Development/2026-12-28%20Android%20Linker%20BSS.md)
 
 Keep Linux as a regression while Android work continues. The Windows
 console experiment runs independently of Android and the Apple work.
@@ -64,7 +65,7 @@ expects a failed write, a ten-byte retry and a clean exit. Open work
 includes a general process entry stack, variable-length output and
 additional runtime services.
 [Build and run](../../docs/optional-runtime.md#darwin-image-discovery) ·
-[ADR 0278](../../docs/adr/0278-discover-darwin-images-at-boot.md)
+[ADR 0314](../../docs/adr/0314-discover-darwin-images-at-boot.md)
 
 ### Two-library startup regression
 
@@ -82,7 +83,7 @@ separate Ny veil and releases every lease. This profile admits one
 fixed graph. Library search, general process startup, other dependency
 graphs and thread-local errno remain open.
 [Build and run](../../docs/optional-runtime.md#darwin-library-startup) ·
-[ADR 0277](../../docs/adr/0277-initialize-darwin-library-dependencies.md)
+[ADR 0313](../../docs/adr/0313-initialize-darwin-library-dependencies.md)
 
 ### Single-library regression
 
@@ -95,7 +96,7 @@ pointer table and followed all six calls into the library. TCG and KVM
 passed at both memory sizes with the same signed results, errno and exit
 status as the static C client. Both files remain pinned in this profile.
 [Build and run](../../docs/optional-runtime.md#darwin-dynamic-linking) ·
-[ADR 0276](../../docs/adr/0276-bind-the-darwin-c-client-to-a-dylib.md)
+[ADR 0312](../../docs/adr/0312-bind-the-darwin-c-client-to-a-dylib.md)
 
 ### Static C11 regression
 
@@ -109,7 +110,7 @@ errno pointer before it calls `_exit(0)`. TCG and KVM passed at both
 96 and 320 MiB. This profile admits only the reviewed single-threaded
 program. Dynamic loading and per-thread errno remain open.
 [Build and run](../../docs/optional-runtime.md#darwin-c-consumer) ·
-[ADR 0275](../../docs/adr/0275-run-the-darwin-dimension-c-consumer.md)
+[ADR 0311](../../docs/adr/0311-run-the-darwin-dimension-c-consumer.md)
 
 ### Assembly caller regression
 
@@ -121,7 +122,7 @@ thread and a private stack slot. Both sizes passed on TCG and KVM.
 The [additional assembler](../../docs/optional-runtime.md#darwin-runtime)
 provides a standalone Ny function with a full-width result. The installed
 guest SDK and the service protocol stay unchanged.
-[ADR 0274](../../docs/adr/0274-link-an-independent-darwin-runtime.md)
+[ADR 0310](../../docs/adr/0310-link-an-independent-darwin-runtime.md)
 records the boundary.
 
 ### Raw syscall regression
@@ -144,8 +145,8 @@ independent assembly and can compare both segments with `llvm-readobj`.
 Supplied files stay on the host. The test needs no Apple binary. External
 programs, dynamic linking, Mach IPC and arm64 remain open.
 
-[ADR 0272](../../docs/adr/0272-run-a-static-darwin-program-through-a-ny-veil.md) ·
-[ADR 0273](../../docs/adr/0273-check-darwin-bsd-replies-in-the-caller.md) ·
+[ADR 0308](../../docs/adr/0308-run-a-static-darwin-program-through-a-ny-veil.md) ·
+[ADR 0309](../../docs/adr/0309-check-darwin-bsd-replies-in-the-caller.md) ·
 [Run the checks](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md) ·
 [Adapter log](../Development/2026-12-27%20Darwin%20Mach-O%20Adapter%20Log.md)
 
