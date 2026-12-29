@@ -660,10 +660,9 @@ unsafe extern "C" fn x86_64_workspace_rite_dispatch(
 fn queue_chunk(
     link: &mut workspace_queue::queue<'_>,
     stage: &mut rgb8_frame_stage<'_>,
-    scratch: &mut [u8; 4096],
-    size: usize,
+    commands: &[u8],
 ) -> Result<(), &'static str> {
-    if !link.push(&scratch[..size])? {
+    if !link.push(commands)? {
         return Ok(());
     }
     // A blocked host cannot hold the workspace indefinitely. Only a complete
@@ -672,24 +671,19 @@ fn queue_chunk(
     // do not enter the workspace while its user gate is active.
     let start = unsafe { crate::time::now_if_disabled() }.tick();
     let mut cause = "timeout";
-    link.wait(|| unsafe {
-        // Keep half of each 64-entry queue available for new input while
-        // the workspace replays its pending frame and resumes draining.
-        if interrupts::pointer::pressure() || crate::input::ps2_delivery_pressure_if_disabled() {
-            cause = "input_backlog";
-            return false;
-        }
-        asm!("sti", "hlt", "cli", options(nostack));
-        crate::time::now_if_disabled().tick().wrapping_sub(start) < 100
-    })
-    .map_err(|error| if error == "timeout" { cause } else { error })?;
-    for row in 0..crate::display::rgb8_frame_height {
-        link.row(row, scratch);
-        stage
-            .stage_row(row, &scratch[..crate::display::rgb8_frame_row_bytes])
-            .map_err(|_| "workspace_queue_row")?;
-    }
-    let (sequence, chunks) = link.finish()?;
+    let (sequence, chunks) = link
+        .receive(stage, || unsafe {
+            // Keep half of each 64-entry queue available for new input while
+            // the workspace replays its pending frame and resumes draining.
+            if interrupts::pointer::pressure() || crate::input::ps2_delivery_pressure_if_disabled()
+            {
+                cause = "input_backlog";
+                return false;
+            }
+            asm!("sti", "hlt", "cli", options(nostack));
+            crate::time::now_if_disabled().tick().wrapping_sub(start) < 100
+        })
+        .map_err(|error| if error == "timeout" { cause } else { error })?;
     if let Some(mode) = link.sdma {
         let slot = (sequence - 1) & 1;
         if let Some(ib) = mode.command_page(slot) {
@@ -769,7 +763,7 @@ fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
                 if stage.rows_staged() != 0 {
                     Some(rite_status::bad_payload)
                 } else if let Some(link) = state.queue.as_mut() {
-                    match queue_chunk(link, stage, &mut state.scratch, size as usize) {
+                    match queue_chunk(link, stage, &state.scratch[..size as usize]) {
                         Ok(()) => None,
                         Err(reason) => {
                             // A changed completion during the private copy must

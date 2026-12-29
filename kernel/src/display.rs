@@ -32,6 +32,8 @@ pub(crate) const rgb8_frame_byte_length: usize = rgb8_frame_row_bytes * rgb8_fra
 pub(crate) enum frame_stage_error {
     invalid_storage,
     invalid_row,
+    #[cfg(any(test, feature = "workspace_gpu_queue"))]
+    invalid_queue_frame,
     incomplete,
     completion_already_issued,
 }
@@ -41,7 +43,8 @@ pub(crate) enum frame_stage_error {
 /// The caller supplies and continues to own the backing allocation. While the
 /// stage is live, its unique borrow prevents any other safe reader or writer
 /// from observing or mutating a partially admitted frame. Rows are accepted in
-/// strict top-to-bottom order so completion has one unambiguous meaning.
+/// strict top-to-bottom order. A queued frame admits all rows in one pass
+/// and cannot be combined with individually staged rows.
 #[must_use = "a live frame stage must be completed or securely cleared"]
 pub(crate) struct rgb8_frame_stage<'storage> {
     storage: &'storage mut [u8],
@@ -80,6 +83,28 @@ impl<'storage> rgb8_frame_stage<'storage> {
         let end = start + rgb8_frame_row_bytes;
         self.storage[start..end].copy_from_slice(pixels);
         self.next_row += 1;
+        Ok(())
+    }
+
+    /// Snapshot a complete, already acquired queue payload into private RAM.
+    /// Reject mixed generations and wrong lengths before reading any pixels.
+    #[cfg(any(test, feature = "workspace_gpu_queue"))]
+    pub(crate) fn stage_queue_frame(
+        &mut self,
+        words: &[core::sync::atomic::AtomicU32],
+    ) -> Result<(), frame_stage_error> {
+        const _: () = assert!(rgb8_frame_row_bytes.is_multiple_of(4));
+        if self.next_row != 0 || words.len() != rgb8_frame_byte_length / 4 {
+            return Err(frame_stage_error::invalid_queue_frame);
+        }
+        // Match the producer's atomic width. The private destination can be
+        // byte aligned. No shared slice survives this copy.
+        for (dst, src) in self.storage.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+            *dst = src
+                .load(core::sync::atomic::Ordering::Relaxed)
+                .to_le_bytes();
+        }
+        self.next_row = rgb8_frame_height;
         Ok(())
     }
 
@@ -1097,6 +1122,65 @@ mod tests {
             guarded[prefix + rgb8_frame_byte_length..]
                 .iter()
                 .all(|byte| *byte == guard)
+        );
+    }
+
+    #[test]
+    fn queue_frame_is_one_private_snapshot_with_exact_bounds() {
+        use core::sync::atomic::{AtomicU32, Ordering};
+
+        let count = rgb8_frame_byte_length / 4;
+        let words: std::vec::Vec<_> = (0..=count)
+            .map(|i| AtomicU32::new((i as u32).wrapping_mul(0x0102_0305)))
+            .collect();
+        let mut bytes = vec![0xa5; rgb8_frame_byte_length + 8];
+        let start = bytes.as_ptr().align_offset(4) + 1;
+        let end = start + rgb8_frame_byte_length;
+        bytes[start..end].fill(0);
+        let mut stage = rgb8_frame_stage::try_new(&mut bytes[start..end]).unwrap();
+        for length in [0, count - 1, count + 1] {
+            assert_eq!(
+                stage.stage_queue_frame(&words[..length]),
+                Err(frame_stage_error::invalid_queue_frame)
+            );
+            assert_eq!(stage.rows_staged(), 0);
+            assert!(stage.storage.iter().all(|&v| v == 0));
+        }
+        let payload = &words[..count];
+        stage.stage_queue_frame(payload).unwrap();
+        assert_eq!(stage.rows_staged(), rgb8_frame_height);
+        for word in payload {
+            word.store(u32::MAX, Ordering::Relaxed);
+        }
+        assert_eq!(
+            stage.stage_queue_frame(payload),
+            Err(frame_stage_error::invalid_queue_frame)
+        );
+        let frame = stage.completion().unwrap();
+        for (i, bytes) in frame.pixels.chunks_exact(4).enumerate() {
+            assert_eq!(bytes, (i as u32).wrapping_mul(0x0102_0305).to_le_bytes());
+        }
+        assert_eq!(
+            stage.completion().err(),
+            Some(frame_stage_error::completion_already_issued)
+        );
+
+        let mut next = stage.recycle().unwrap();
+        let row = [0x25; rgb8_frame_row_bytes];
+        next.stage_row(0, &row).unwrap();
+        assert_eq!(
+            next.stage_queue_frame(payload),
+            Err(frame_stage_error::invalid_queue_frame)
+        );
+        assert_eq!(next.rows_staged(), 1);
+        assert_eq!(&next.storage[..row.len()], &row);
+        assert!(next.storage[row.len()..].iter().all(|&v| v == 0));
+        assert!(next.clear_and_verify());
+        assert!(
+            bytes[..start]
+                .iter()
+                .chain(&bytes[end..])
+                .all(|&v| v == 0xa5)
         );
     }
 
