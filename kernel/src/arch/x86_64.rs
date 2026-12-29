@@ -807,6 +807,10 @@ mod address_resolution;
 #[cfg_attr(not(test), allow(dead_code))]
 mod neighbours;
 
+// How a function on the bus can be made to interrupt, if it can.
+#[cfg_attr(not(test), allow(dead_code))]
+mod device_interrupts;
+
 // Handing an arriving frame to whoever asked for that protocol.
 #[cfg_attr(not(test), allow(dead_code))]
 mod deliveries;
@@ -1182,6 +1186,74 @@ pub struct network_recall_report {
     pub unsolicited_refusal: &'static str,
 }
 
+/// How the device could be made to interrupt, if anything were listening.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_interrupt_report {
+    pub found: bool,
+    /// 1 to 4 for INTA# to INTD#, 0 for a function with no pin at all.
+    pub pin: u8,
+    /// The controller input firmware wired that pin to, or 255 for none.
+    pub line: u8,
+    pub pin_disabled: bool,
+    pub pin_asserted: bool,
+    pub message_signalled: bool,
+    pub message_signalled_extended: bool,
+    /// Whether legacy wired delivery is available, and whether **anything**
+    /// is. These are the two answers the next brick depends on.
+    pub wired: bool,
+    pub possible: bool,
+}
+
+/// Ask the device how it could interrupt.
+///
+/// Reads configuration space and writes nothing. Delivery needs a mechanism --
+/// a vector, an entry, a controller input unmasked -- and **which of those
+/// applies is not a choice this kernel gets to make.** It is a property of the
+/// function, and a different one for each of the three ways PCI delivers an
+/// interrupt. Building the wrong one is work spent on a mechanism the device
+/// does not have.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn ask_how_the_device_interrupts() -> network_interrupt_report {
+    use device_pci::{locate, located};
+    use virtio_pci::{network_device as network_function, vendor};
+
+    let mut report = network_interrupt_report {
+        found: false,
+        pin: 0,
+        line: device_interrupts::line_unassigned,
+        pin_disabled: false,
+        pin_asserted: false,
+        message_signalled: false,
+        message_signalled_extended: false,
+        wired: false,
+        possible: false,
+    };
+
+    // The selector latch is one shared resource for the whole bus. Reading it
+    // is sound only under the conditions ADR 0288 sets out -- one processor,
+    // interrupts masked, nobody else using the latch -- which hold here for
+    // the same reason they hold for every other reader in this file: this runs
+    // during bring-up, before interrupts are armed. Nothing is written.
+    use device_region::configuration_access;
+    let mut access = configuration_ports::ports;
+    let address = match locate(vendor, network_function, |at| access.read(at)) {
+        located::one(address) => address,
+        _ => return report,
+    };
+    let seen = device_interrupts::read(address, |at| access.read(at));
+
+    report.found = true;
+    report.pin = seen.pin;
+    report.line = seen.line;
+    report.pin_disabled = seen.pin_disabled;
+    report.pin_asserted = seen.pin_asserted;
+    report.message_signalled = seen.message_signalled;
+    report.message_signalled_extended = seen.message_signalled_extended;
+    report.wired = seen.wired();
+    report.possible = seen.possible();
+    report
+}
+
 /// What the device has been signalling while nobody listened.
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub struct network_signal_report {
@@ -1204,6 +1276,16 @@ pub struct network_signal_report {
     /// it a lie about when the signal happened.
     pub again: u8,
     pub frames: u32,
+    /// Whether the function's interrupt pin is still asserted once the status
+    /// byte has been read down to zero.
+    ///
+    /// This is the acknowledgement question, and a handler cannot be written
+    /// without its answer: **if reading the byte is what lowers the line**,
+    /// then a handler must read it or the device will re-interrupt forever on
+    /// a level-triggered input. If the line stayed up, something else would
+    /// have to lower it.
+    pub pin_asserted_afterwards: bool,
+    pub pin_checked_afterwards: bool,
 }
 
 /// Ask the device whether it has been signalling.
@@ -1227,6 +1309,8 @@ pub fn ask_what_the_device_signals() -> network_signal_report {
         after_read: false,
         again: 0,
         frames: 0,
+        pin_asserted_afterwards: false,
+        pin_checked_afterwards: false,
     };
 
     let Ok(mac) = with_network_device(|device| device.mac()) else {
@@ -1280,6 +1364,13 @@ pub fn ask_what_the_device_signals() -> network_signal_report {
             report.again = bits;
         }
     });
+
+    // The status byte now reads zero. Ask the bus whether the pin followed it
+    // down. Done outside the device borrow, because this reaches the bus and
+    // not the device's own registers.
+    let how = ask_how_the_device_interrupts();
+    report.pin_checked_afterwards = how.found;
+    report.pin_asserted_afterwards = how.pin_asserted;
     report
 }
 

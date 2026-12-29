@@ -125,6 +125,92 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 /// This is the line the brick exists for. Opening a device and keeping it are
 /// different claims, and the difference only shows when a later call borrows
 /// it and the segment answers.
+/// The kernel's own event name for how the device could interrupt.
+const interrupt_event: &str = "kernel.network_device.interrupts";
+
+/// How the device could be made to interrupt, if anything listened.
+///
+/// Delivery needs a mechanism, and **which mechanism is not a choice this
+/// kernel gets to make**: it is a property of the function, different for each
+/// of the three ways PCI delivers an interrupt. Building the wrong one is work
+/// spent on a mechanism the device does not have.
+fn verify_interrupts(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(interrupt_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{interrupt_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{interrupt_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    if !yes("found") {
+        return Err(
+            "the device was not on the bus when it was asked how it could \
+             interrupt, though the rest of this transcript drove it"
+                .to_string(),
+        );
+    }
+    if !yes("possible") {
+        return Err(
+            "the device has no pin and no message-signalled capability, so \
+             nothing can deliver an interrupt from it however its own status \
+             byte reads. A vector allocated for it would go unused"
+                .to_string(),
+        );
+    }
+
+    // A pin with no line is a pin nothing is listening to, and the two are
+    // read from different halves of one word -- so a reader that took them
+    // the wrong way round would report a function on INTA# wired to line 11
+    // as a function on pin 11, which is not a pin at all.
+    let pin = count("pin");
+    let line = count("line");
+    if yes("wired") && (pin == 0 || pin > 4 || line == 0xff) {
+        return Err(format!(
+            "wired delivery was claimed with pin {pin} and line {line}. A pin \
+             is 1 to 4 and a line of 255 is one firmware did not assign"
+        ));
+    }
+    if yes("pin_disabled") && yes("wired") {
+        return Err(
+            "the function is wired and forbidden from using its pin, so the \
+             line it is wired to will never be asserted"
+                .to_string(),
+        );
+    }
+
+    let how = if yes("wired") && yes("message_signalled_extended") {
+        "both a wired pin and message signalling"
+    } else if yes("wired") {
+        "a wired pin and no message signalling"
+    } else {
+        "message signalling and no usable pin"
+    };
+    println!(
+        "The device offers {how}: pin {pin}, line {line}, \
+         message-signalled {}, extended {}. This decides which mechanism a \
+         handler would be built on; nothing here builds one.",
+        yes("message_signalled"),
+        yes("message_signalled_extended"),
+    );
+    Ok(())
+}
+
 /// The kernel's own event name for what the device signals.
 const signal_event: &str = "kernel.network_device.signals";
 
@@ -207,6 +293,21 @@ fn verify_signals(transcript: &str) -> Result<(), String> {
              that still shows a signal means it does not -- and every reading \
              of it would be a lie about when the signal happened"
         ));
+    }
+
+    // The acknowledgement question, which a handler cannot be written without.
+    // Measured: with every status read suppressed the pin stays asserted, and
+    // with them in place it goes down. So reading the byte is what lowers the
+    // line -- and on a level-triggered input a handler that does not read it
+    // will re-interrupt forever.
+    if yes("pin_checked_afterwards") && yes("pin_asserted_afterwards") {
+        return Err(
+            "the status byte was read down to zero and the interrupt pin is \
+             still asserted. Then reading the byte is not what acknowledges \
+             the interrupt, and a handler built on the assumption that it is \
+             would leave the line up and re-enter forever"
+                .to_string(),
+        );
     }
 
     let frames = count("frames");
@@ -810,6 +911,7 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          receive queue has buffers, so buffers were returned to the device \
          and filled again. Nothing that opened the device was involved."
     );
+    verify_interrupts(transcript)?;
     verify_signals(transcript)?;
     verify_delivery(transcript)?;
     verify_address(transcript)?;
@@ -836,7 +938,8 @@ mod tests {
 {"schema":1,"event":"kernel.network_device.addressed","level":"info","unknown_refusal":"address_unknown","sent":true,"sent_bytes":42,"sent_refusal":"","asked_after_refusal":"10.0.2.77","answered":true,"answered_fiction":true}
 {"schema":1,"event":"kernel.network_device.address","level":"info","held_before":false,"discovered":true,"discover_refusal":"","offered":"10.0.2.15","offer_refusal":"","claimed":true,"claim_refusal":"","granted":"10.0.2.15","granted_by":"10.0.2.2","held_after":true,"polls":2}
 {"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"internet_seen":0,"handler_reached_device":true}
-{"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1}"#,
+{"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1,"pin_asserted_afterwards":false,"pin_checked_afterwards":true}
+{"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}"#,
         )
     }
 
@@ -1408,5 +1511,83 @@ mod tests {
         let nothing = good().replace(r#""again":0,"frames":1"#, r#""again":0,"frames":0"#);
         let error = verify_transcript(&nothing).unwrap_err();
         assert!(error.contains("cannot be attributed"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_interrupt_reading_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(interrupt_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn a_device_absent_from_the_bus_is_refused() {
+        let gone = good().replace(r#""found":true,"pin":1"#, r#""found":false,"pin":1"#);
+        let error = verify_transcript(&gone).unwrap_err();
+        assert!(
+            error.contains("the rest of this transcript drove it"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_device_that_cannot_deliver_an_interrupt_at_all_is_refused() {
+        let hopeless = good().replace(r#""possible":true"#, r#""possible":false"#);
+        let error = verify_transcript(&hopeless).unwrap_err();
+        assert!(error.contains("would go unused"), "{error}");
+    }
+
+    #[test]
+    fn a_pin_and_line_read_from_the_wrong_halves_are_refused() {
+        // Measured live: pin 1 on line 11. Read the halves the wrong way round
+        // and that becomes pin 11, which is not a pin at all.
+        let swapped = good().replace(r#""pin":1,"line":11"#, r#""pin":11,"line":1"#);
+        let error = verify_transcript(&swapped).unwrap_err();
+        assert!(error.contains("A pin is 1 to 4"), "{error}");
+
+        let unassigned = good().replace(r#""pin":1,"line":11"#, r#""pin":1,"line":255"#);
+        let error = verify_transcript(&unassigned).unwrap_err();
+        assert!(error.contains("firmware did not assign"), "{error}");
+    }
+
+    #[test]
+    fn a_wired_function_forbidden_from_using_its_pin_is_refused() {
+        let muzzled = good().replace(r#""pin_disabled":false"#, r#""pin_disabled":true"#);
+        let error = verify_transcript(&muzzled).unwrap_err();
+        assert!(error.contains("will never be asserted"), "{error}");
+    }
+
+    #[test]
+    fn a_pin_still_asserted_after_the_status_byte_was_read_is_refused() {
+        // THE control: with every status read suppressed the pin stays up, and
+        // with them in place it goes down. So reading the byte is what lowers
+        // the line, and this guard is what notices if that stops being true.
+        let stuck = good().replace(
+            r#""pin_asserted_afterwards":false"#,
+            r#""pin_asserted_afterwards":true"#,
+        );
+        let error = verify_transcript(&stuck).unwrap_err();
+        assert!(error.contains("re-enter forever"), "{error}");
+    }
+
+    #[test]
+    fn a_pin_not_checked_afterwards_does_not_fail_the_acknowledgement_guard() {
+        // The guard asks a question about the pin. If the pin could not be
+        // read at all there is no answer, and inventing one -- in either
+        // direction -- would be worse than having none.
+        let unchecked = good()
+            .replace(
+                r#""pin_asserted_afterwards":false"#,
+                r#""pin_asserted_afterwards":true"#,
+            )
+            .replace(
+                r#""pin_checked_afterwards":true"#,
+                r#""pin_checked_afterwards":false"#,
+            );
+        assert!(verify_transcript(&unchecked).is_ok());
     }
 }

@@ -320,18 +320,36 @@ pub unsafe extern "C" fn kernel_main(
                 addressed.answered_fiction
             );
 
+            // And ask how it could be made to interrupt, if anything listened.
+            let how = arch::ask_how_the_device_interrupts();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":{},"pin":{},"line":{},"pin_disabled":{},"pin_asserted":{},"message_signalled":{},"message_signalled_extended":{},"wired":{},"possible":{}}}"#,
+                how.found,
+                how.pin,
+                how.line,
+                how.pin_disabled,
+                how.pin_asserted,
+                how.message_signalled,
+                how.message_signalled_extended,
+                how.wired,
+                how.possible
+            );
+
             // And ask whether the device has been signalling all along.
             let signals = arch::ask_what_the_device_signals();
             let _ = writeln!(
                 serial,
-                r#"{{"schema":1,"event":"kernel.network_device.signals","level":"info","described":{},"before":{},"before_read":{},"after":{},"after_read":{},"again":{},"frames":{}}}"#,
+                r#"{{"schema":1,"event":"kernel.network_device.signals","level":"info","described":{},"before":{},"before_read":{},"after":{},"after_read":{},"again":{},"frames":{},"pin_asserted_afterwards":{},"pin_checked_afterwards":{}}}"#,
                 signals.described,
                 signals.before,
                 signals.before_read,
                 signals.after,
                 signals.after_read,
                 signals.again,
-                signals.frames
+                signals.frames,
+                signals.pin_asserted_afterwards,
+                signals.pin_checked_afterwards
             );
 
             // And finally, the first receive that does not know what it is

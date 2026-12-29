@@ -343,6 +343,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0335 — Whatever arrives goes somewhere](0335-whatever-arrives-goes-somewhere.md) — Accepted a registration table that hands an arriving frame to whoever asked for its protocol, dispatching outside the device borrow after a control showed a handler inside one still runs and still counts while silently losing the device.
 - [0336 — A device with no manners](0336-a-device-with-no-manners.md) — Accepted an in-process device double, reached by handing the driver its buffer extent as one window instead of building one per frame, which closed four of the five properties the polite live segment made unmeasurable.
 - [0337 — The device was telling us](0337-the-device-was-telling-us.md) — Accepted mapping and reading the interrupt-status byte, whose capability had been decoded and discarded since the driver was written, and measured that the device has signalled every queue advance since bring-up with nothing listening.
+- [0338 — Which way it would arrive](0338-which-way-it-would-arrive.md) — Accepted reading how the function can be made to interrupt before building anything that depends on it, finding INTA# on line 11 asserted with nothing servicing it, MSI-X also available, and that reading the status byte is what lowers the pin.
 
 ### Decision numbers in earlier branches
 
