@@ -140,13 +140,15 @@ pub(super) fn run(guard: workspace_lock) -> Result<(), String> {
 }
 
 pub(super) fn build_uniscreen() -> Result<built_image, String> {
-    let image = build_image_for_service(&[feature], None, service::uniscreen, None)?;
+    let image = build_image_for_service(&[feature], None, service::uniscreen, None, None)?;
     println!("Uniscreen guest image inspected: {}", image.path.display());
     Ok(image)
 }
 
 pub(super) fn build_uniscreen_queue() -> Result<built_image, String> {
-    let image = build_image_for_service(&[feature], None, service::uniscreen_queue, None)?;
+    // main gave this function a console attachment after the branch was cut.
+    // The queue image takes none, exactly as the plain Uniscreen image above.
+    let image = build_image_for_service(&[feature], None, service::uniscreen_queue, None, None)?;
     println!("Uniscreen queue image inspected: {}", image.path.display());
     Ok(image)
 }

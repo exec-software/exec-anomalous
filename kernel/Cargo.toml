@@ -23,6 +23,10 @@ control_test = ["smoke_test"]
 rite_test = ["smoke_test"]
 # A Ny vessel on the rite ABI: toolchain-produced code, not assembled here.
 ny_vessel_test = ["smoke_test"]
+# Run one reviewed Dimension ELF with console and terminal exit rights only.
+ny_console_vessel_test = ["ny_vessel_test"]
+# Receive reviewed console programs after boot, one complete ELF at a time.
+ny_console_loader_test = ["ny_console_vessel_test", "dep:sha2"]
 # Give the parked vessel's independent peer one serial input delivery.
 ny_serial_peer_test = ["ny_vessel_test"]
 # A one-shot Ny planner supplies checked spans for the serial peer.
@@ -131,5 +135,6 @@ anomalous-abi.workspace = true
 anomalous-desktop-transport = { workspace = true, optional = true }
 
 [dev-dependencies]
+sha2 = { version = "=0.10.9", default-features = false, features = ["force-soft"] }
 anomalous-desktop-transport.workspace = true
 anomalous-session = { path = "../crates/session", features = ["kernel_conformance_test_support"] }

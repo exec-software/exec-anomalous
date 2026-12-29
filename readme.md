@@ -251,6 +251,33 @@ Start with [Anomalous Dimension](https://github.com/exec-software/exec-anomalous
 the public application development kit. Each interface has a manifest that
 distinguishes tested operations from declarations.
 
+For small freestanding C and C++ programs, the opt-in
+[console profile](docs/adr/0294-run-reviewed-console-vessels.md) builds a
+Threshold disk from one reviewed Dimension ELF. Run
+`cargo xtask console-vessel-inspect "$ELF" "$SHA256"` to check the file
+or `cargo xtask console-vessel-image "$ELF" "$SHA256"` to also build
+`build/console-vessel-test.img`. Supply the approved lowercase digest of
+the complete file. Dimension's `vessel-run` command boots it in QEMU and
+verifies the transcript before returning the program's output and status.
+This development image grants only console write and exit.
+
+To run several reviewed programs in one boot, use the
+[post-boot console loader](docs/adr/0295-deliver-reviewed-console-programs-after-boot.md).
+`cargo xtask console-loader-image "$ELF1" "$HASH1" "$ELF2" "$HASH2"`
+writes `build/console-loader-test.img`. The disk contains the approved
+identities and layout metadata. Dimension's `vessel-launch` command sends
+the selected ELF files after the kernel requests them. The same program
+can run more than once. Each launch has a new user address space.
+Programs linked with Dimension's `--large` can share a catalog with
+compact programs. The [large map](docs/adr/0297-select-a-console-memory-layout-per-program.md)
+provides 32 KiB for code and constants, 8 KiB of zeroed state and a
+16 KiB arena. Only the post-boot loader accepts this option.
+
+Put `--input FILE` immediately before an ELF in Dimension to supply that
+launch with a [private snapshot](docs/adr/0296-bind-a-snapshot-to-one-console-launch.md)
+of up to 64 KiB. Other launches receive no copy. An application can read
+the snapshot through `fopen("input", "rb")` with the Dimension library.
+
 The [source units](docs/source-units.md) include independently versioned
 vessels, Rust libraries, frame references, tooling, Oculus and Eidolon.
 From the Anomalous root, fetch all public units and test
