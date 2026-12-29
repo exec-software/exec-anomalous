@@ -1,8 +1,8 @@
-# ADR 0274 — Bind a snapshot to one console launch
+# ADR 0296 — Bind a snapshot to one console launch
 
 - Status — Accepted for the x86-64 development loader
 - Date — 2026-12-28
-- Related decisions — [0184](0184-one-root-and-tagged-files.md) and [0273](0273-deliver-reviewed-console-programs-after-boot.md)
+- Related decisions — [0184](0184-one-root-and-tagged-files.md) and [0273](0295-deliver-reviewed-console-programs-after-boot.md)
 
 ## Context
 

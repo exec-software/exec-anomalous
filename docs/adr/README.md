@@ -265,15 +265,43 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0257 — Deliver a Windows image after boot](0257-deliver-a-windows-image-after-boot.md) — Accepted a separate GetKey file over COM1 with a bounded transfer and a guest identity check.
 - [0258 — Exercise Windows x64 console imports](0258-exercise-windows-x64-console-imports.md) — Accepted a two-import, user-mode console experiment with a Wine reference and two memory sizes.
 - [0259 — Run Darwin as a sibling personality](0259-run-darwin-as-a-sibling-personality.md) — Proposed feature-exclusive Darwin personality beside the Linux one, sharing the personality-neutral SYSCALL entry and owner model while splitting the decode, so the Linux proofs need no widening.
+- [0260 — Build hosted tools from the split NIL framework](0260-build-hosted-tools-from-the-split-nil-framework.md) — Accepted separate SDK selection for hosted tools and verification of each guest target’s source units.
 - [0261 — Name the Android linker's random state](0261-name-the-android-linker-random-state.md) — Bind the complete label to the live allocation, verify the new stack guard and hold the scheduler query.
 - [0262 — Return the Android linker's scheduling policy](0262-return-the-android-linker-scheduling-policy.md) — Return the ordinary policy for the pinned thread, recheck its named allocation and hold the 48 KiB stack request.
 - [0263 — Map the Android linker's additional stacks](0263-map-the-android-linker-additional-stacks.md) — Supply twelve zeroed pages alongside both existing allocations and hold the request to protect the first four.
+- [0264 — Preview Covenant generations](0264-preview-covenant-generations.md) — Accepted for the hosted Linux preview. Verify component sets before switching and roll back through a retained selection.
 - [0265 — Assemble the public workspace during setup](0265-assemble-the-public-workspace-during-setup.md) — Pin each vessel, library, tool suite and frame package and preserve the original source history.
-- [0272 — Run reviewed console vessels](0272-run-reviewed-console-vessels.md) — Boot one Dimension ELF with console write and task exit rights in a dedicated test image.
-- [0273 — Deliver reviewed console programs after boot](0273-deliver-reviewed-console-programs-after-boot.md) — Receive one to eight files in sequence using an approved catalog.
-- [0274 — Bind a snapshot to one console launch](0274-bind-a-snapshot-to-one-console-launch.md) — Deliver bounded input to an approved task without host file or device authority.
-- [0275 — Select a console memory layout per program](0275-select-a-console-memory-layout-per-program.md) — Admit compact and large tasks in one reviewed catalog.
-
+- [0266 — Resize Uniscreen splits](0266-resize-uniscreen-splits.md) — Keep one adjustable divider per staged desk and preserve the free cards across Home.
+- [0267 — Protect the Android linker's stack prefix](0267-protect-the-android-linker-stack-prefix.md) — Make four pages inaccessible, retain eight writable pages and hold Bionic's alternate signal stack request.
+- [0268 — Fit guest card motion in the workspace](0268-fit-guest-card-motion-in-the-workspace.md) — Settle layouts through the row compositor and optimize the pinned assembler’s IR within the existing executable allocation.
+- [0269 — Render the Uniscreen guest on a hosted Radeon](0269-render-the-uniscreen-guest-on-a-hosted-radeon.md) — Compare the checked desktop object on a Linux GPU with the native CPU renderer.
+- [0270 — Register the Android linker's alternate signal stack](0270-register-the-android-linker-signal-stack.md) — Bind the guarded suffix to the initial thread and verify the next naming request.
+- [0271 — Queue booted Uniscreen scenes for a host GPU](0271-queue-booted-uniscreen-scenes.md) — Render the guest scene on Linux and recover through the guest CPU after renderer loss.
+- [0272 — Name the Android linker's signal stack](0272-name-the-android-linker-signal-stack.md) — Name only the registered suffix and verify Bionic's pending RELRO request.
+- [0273 — Use Radeon SDMA for queued readback](0273-use-radeon-sdma-for-queued-readback.md) — Verify Vesper copy commands on the 8060S with Linux-managed GPU resources.
+- [0274 — Direct Radeon readback from the guest](0274-direct-radeon-readback-from-the-guest.md) — Check each logical copy request and receipt across the workspace, supervisor and renderer.
+- [0275 — Scope SDMA mappings to one copy](0275-scope-sdma-mappings-to-one-copy.md) — Require confirmed removal of the active mappings before reading or publishing pixels.
+- [0276 — Verify guest GPU addresses before presentation](0276-verify-guest-gpu-addresses.md) — Bind each checked readback to the submitted Radeon command page.
+- [0277 — Protect the Android linker's RELRO pages](0277-protect-the-android-linker-relro-pages.md) — Remove write access from the relocated segment and verify the next BSS naming request.
+- [0278 — Require CPU release before Radeon presentation](0278-require-cpu-release-before-presentation.md) — Publish a staged frame only after releasing its temporary CPU mapping.
+- [0279 — Name the Android linker's BSS](0279-name-the-android-linker-bss.md) — Bind a label to the zero-fill suffix and verify the request to protect libc globals.
+- [0280 — Use GPU-packed RGB for Uniscreen](0280-use-gpu-packed-rgb-for-uniscreen.md) — Pack the queue payload during the final paint pass and retain independent alpha checks.
+- [0281 — Present queued RGB8 frames in aligned words](0281-present-queued-rgb8-in-aligned-words.md) — Group Q35 VGA transfers and verify the complete frame before acknowledging it.
+- [0282 — Name the inference vessel Augur](0282-name-the-inference-vessel-augur.md) — Name the vessel kind that serves model inference and keep it distinct from an oracle, a familiar and an agent.
+- [0283 — Require Djinn management for every part repository](0283-require-djinn-management-for-every-part-repository.md) — Require the manifest and declared version Covenant reads, and choose the packaging route by toolchain.
+- [0284 — Mount HAG and Beholdd in the gigarepo](0284-mount-hag-and-beholdd-in-the-gigarepo.md) — Pin both as guest units at their area paths without creating a source dependency.
+- [0285 — Read device base addresses and capabilities](0285-read-device-base-addresses-and-capabilities.md)
+- [0286 — Decode virtio configuration structures](0286-decode-virtio-configuration-structures.md)
+- [0287 — Drive the virtio initialization handshake](0287-drive-the-virtio-initialization-handshake.md)
+- [0288 — Measure a device region by writing to it](0288-measure-a-device-region-by-writing-to-it.md)
+- [0289 — Prepare a virtio network function](0289-prepare-a-virtio-network-function.md)
+- [0290 — Probe a virtio network function in a booted kernel](0290-probe-a-virtio-network-function-in-a-booted-kernel.md)
+- [0291 — Agree a feature set with a real device](0291-agree-a-feature-set-with-a-real-device.md)
+- [0292 — Lay out a split virtqueue](0292-lay-out-a-split-virtqueue.md)
+- [0294 — Run reviewed console vessels](0294-run-reviewed-console-vessels.md) — Boot one Dimension ELF with console write and task exit rights in a dedicated test image.
+- [0295 — Deliver reviewed console programs after boot](0295-deliver-reviewed-console-programs-after-boot.md) — Receive one to eight files in sequence using an approved catalog.
+- [0296 — Bind a snapshot to one console launch](0296-bind-a-snapshot-to-one-console-launch.md) — Deliver bounded input to an approved task without host file or device authority.
+- [0297 — Select a console memory layout per program](0297-select-a-console-memory-layout-per-program.md) — Admit compact and large tasks in one reviewed catalog.
 
 ### Decision numbers in earlier branches
 
@@ -299,3 +327,9 @@ accepted decision has ever carried them.
 The Android mapping name and scheduler records were 0255 and 0256
 on their original review branches. They are now 0261 and 0262. The
 Windows utility and image planner keep 0255 and 0256.
+
+The four console-vessel records were written as 0272 through 0275 on their
+review branch while 0272 through 0275 were being taken on the mainline by the
+Android linker and Radeon readback decisions. They are now 0294 through 0297,
+in the same order. No accepted decision ever carried them under the old
+numbers.

@@ -10,20 +10,20 @@ domain: foundations
 
 ## Native console checkpoint
 
-The [console vessel profile](../../docs/adr/0272-run-reviewed-console-vessels.md)
+The [console vessel profile](../../docs/adr/0294-run-reviewed-console-vessels.md)
 ran the archived HAG Info C entry in QEMU with a no-device provider. Its
 6,622 executable bytes produced four writes totalling 172 bytes and exit 0.
 The same profile ran C++ output, a silent C storage test and a C program
 returning −37 after fifteen writes. A sixteenth write failed the run.
 No application-specific comparison is built into this kernel profile.
 
-The [post-boot loader](../../docs/adr/0273-deliver-reviewed-console-programs-after-boot.md)
+The [post-boot loader](../../docs/adr/0295-deliver-reviewed-console-programs-after-boot.md)
 ran C hello, C++ hello, HAG Info, the C storage test and a GNU C++ algorithm
 example in a single QEMU boot. All five returned 0 and restored the original
 free-frame count. Separate runs rejected changes inside and outside RX,
 a broken trailer and a file length of 65,537 before entering a second task.
 
-With [per-launch input](../../docs/adr/0274-bind-a-snapshot-to-one-console-launch.md),
+With [per-launch input](../../docs/adr/0296-bind-a-snapshot-to-one-console-launch.md),
 the same HAG Info source and an alternate provider consumed a six-byte
 record captured from Linux sysfs. The guest reported one AMD render node.
 All 283 output bytes matched the hosted reference. The test read device
@@ -42,26 +42,26 @@ The host sends it after boot, and the guest checks its digest before
 accepting a key. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
 still check the console call and refusal paths.
 
-## Current Android checkpoint — Bionic requests a stack guard region
+## Current Android checkpoint — Bionic names the linker's BSS
 
-`./djinn run -- android-linker-smoke` runs twelve launches. The eleventh
-holds the 48 KiB allocation request. In the twelfth, Bionic receives
-`0x180000000` while the 12 KiB thread allocation and named random state
-remain live. It asks to remove access to the first 16 KiB with
-`mprotect(0x180000000, 16384, PROT_NONE)`. The guest holds this call
-and retires all three allocations in reverse order.
+`./djinn run -- android-linker-smoke` runs seventeen launches. Launch
+sixteen protects the linker's RELRO pages. Launch seventeen names the
+112 KiB zero-fill suffix of the following writable load `.bss`. Its
+initialized first page stays outside the name. The registered thread
+word and all other live data survive the naming call.
 
-Next, protect just those four pages, verify that the remaining eight
-stay writable and observe the next call. The dynamic API 35 program
-has only printed its 21 bytes on the stock emulator.
+The guest holds `mprotect(0x60198000, 16384, PROT_READ)` for the
+linker's libc globals. All four pages remain writable. No signal has
+been delivered. The dynamic API 35 program has only printed its 21
+bytes on the stock emulator.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
-[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
-[Linker measurements](../Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
+[ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/07d955be9f6b02e77925b11c25dabd9ea0e8d0ed/README.md) ·
+[Linker measurements](../Development/2026-12-28%20Android%20Linker%20BSS.md)
 
 Keep Linux as a regression while Android work continues. The Windows
 console experiment runs independently of Android and the Apple work.

@@ -15,6 +15,16 @@ the native reader and editable conversation replay. Use those workloads
 for comparisons as Linux support grows. Full workspace integration remains
 open.
 
+### Android linker
+
+[The Android linker](adr/0279-name-the-android-linker-bss.md) now names the 112 KiB
+zero-fill range `.bss`. Next, make the four pages occupied by
+`__dl___libc_globals` read-only. Bionic's reference trace then requests
+write access and restores read-only protection. Verify each transition
+against the same owner. Keep the thread word and neighboring pages
+writable, and preserve the earlier RELRO protection throughout.
+Signal delivery and application entry remain separate milestones.
+
 ### Desktop and file model
 
 The [Lambda desktop](../specs/system/lambda-desktop.md) has one root canvas, the Uniscreen. Tabs select desks on that
@@ -28,6 +38,38 @@ stable ID across renames and tag changes, and validate its declared canon.
 Check that a single file can appear in several virtual folders, that sorting
 changes only the view, and that showing hidden files preserves every access
 check. Host builds and foreign adapters keep their own naming conventions.
+
+### Uniscreen graphics
+
+The [hosted Radeon renderer](adr/0269-render-the-uniscreen-guest-on-a-hosted-radeon.md)
+runs the guest's Ny and Matrix presenter on Linux. Vesper paints the
+desktop with GPU compute shaders and compares the result with the
+workspace CPU rasterizer. The [QEMU queue](adr/0271-queue-booted-uniscreen-scenes.md)
+extends this to the booted guest with firmware scanout, bounded waiting
+and local replay. [Vesper SDMA](adr/0273-use-radeon-sdma-for-queued-readback.md)
+submits a Ny-built copy to the reference 8060S through Linux amdgpu.
+The [booted workspace](adr/0274-direct-radeon-readback-from-the-guest.md)
+selects alternating readback slots and the supervisor checks each receipt.
+The [guarded memory layout](adr/0275-scope-sdma-mappings-to-one-copy.md)
+limits SDMA mappings to the active copy. The adapter checks revocation
+before CPU readback. The [guest address profile](adr/0276-verify-guest-gpu-addresses.md)
+submits the Ny packet without relocation and verifies the command page
+before presentation. [Ny transfer sequencing](adr/0278-require-cpu-release-before-presentation.md)
+now restricts CPU mapping to the selected result and requires successful
+release before the renderer publishes a frame. The final paint shader
+[packs RGB8 for the queue](adr/0280-use-gpu-packed-rgb-for-uniscreen.md)
+so the host can publish directly from private staging. On Q35, the
+[guest presenter](adr/0281-present-queued-rgb8-in-aligned-words.md)
+groups aligned 24-bit VGA transfers and verifies the entire frame.
+
+Measure the cost of copying the shared payload into private staging
+separately from presentation. Preserve receipt checks on both sides of
+the copy and compare complete scanouts after recovery.
+
+For the first native offscreen frame, qualify memory isolation, completion
+and recovery on a dedicated adapter. Compare readback against the same
+scenes. Keep display takeover separate until a verified controller,
+surface and connector can survive a failed mode change.
 
 ### Linux ELF loader
 
@@ -856,6 +898,10 @@ Gate: the same state-changing rite yields the same plan digest, sigil decision,
 trace, and result regardless of which client initiates it.
 
 ## Milestone 4 — Reliquary and Covenant
+
+The [hosted preview](../specs/system/package-management.md#hosted-linux-preview)
+checks local component updates and operator rollback on Linux. The following
+milestone covers the native OS.
 
 - Specify and test the native Reliquary executable/package format.
 - Build a constrained parser and loader vessel with fuzzed boundaries.

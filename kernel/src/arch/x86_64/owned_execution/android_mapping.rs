@@ -4,10 +4,13 @@
 use super::*;
 #[path = "android_name.rs"]
 mod name;
+#[path = "android_relro.rs"]
+pub(in crate::arch::x86_64) mod relro;
 use crate::arch::x86_64::dispatcher_runtime::fail;
 use crate::arch::x86_64::interrupts;
+use crate::arch::x86_64::linux_loader_plan::android_bss_span;
 use crate::arch::x86_64::owned_mapping::pdpt_graft::anonymous::{anonymous_graft, owners};
-use crate::arch::x86_64::owned_mapping::pdpt_graft::pdpt_graft;
+use crate::arch::x86_64::owned_mapping::pdpt_graft::{graft_phase, pdpt_graft};
 use crate::arch::x86_64::owned_source::source_memory;
 use crate::arch::x86_64::runtime_mapping::{
     publication_result, runtime_budget, runtime_mapping, runtime_phase, runtime_plan,
@@ -21,6 +24,7 @@ const start: u64 = 1 << 32;
 pub(in crate::arch::x86_64) const state_length: u64 = 1104;
 const state_start: u64 = 5 << 30;
 pub(in crate::arch::x86_64) const stack_length: u64 = 12 * page_size;
+pub(in crate::arch::x86_64) const stack_guard_length: u64 = 4 * page_size;
 const stack_start: u64 = 6 << 30;
 const budget: runtime_budget = runtime_budget {
     virtual_pages: 3,
@@ -39,6 +43,13 @@ pub(in crate::arch::x86_64) struct proposal {
     pub(in crate::arch::x86_64) requested: u64,
 }
 
+// This label belongs to the original load, not to any anonymous sibling.
+pub(in crate::arch::x86_64) struct bss_update {
+    pub(in crate::arch::x86_64) tail: android_bss_span,
+    pub(in crate::arch::x86_64) request: Option<[u64; 2]>,
+    pub(in crate::arch::x86_64) label: [u8; 5],
+}
+
 pub(super) struct retained {
     pub(super) proposal: proposal,
     owner: runtime_mapping<()>,
@@ -46,12 +57,15 @@ pub(super) struct retained {
     fingerprint: u64,
     state: Option<sibling>,
     stack: Option<sibling>,
+    relro_ticket: Option<[u64; 4]>,
+    bss_name: Option<name::bss_binding>,
     live: frame_accounting,
     committed: bool,
 }
 
 struct sibling {
     name: Option<name::binding>,
+    stack_name: Option<name::stack_binding>,
     proposal: proposal,
     owner: runtime_mapping<()>,
     graft: Option<anonymous_graft>,
@@ -60,6 +74,18 @@ struct sibling {
 }
 
 impl sibling {
+    fn guarded_span(&self) -> Option<[u64; 2]> {
+        let (graft, _) = self.admitted().ok()?;
+        (self.proposal.address == stack_start
+            && self.proposal.requested == stack_length
+            && graft.phase() == graft_phase::published
+            && graft.guard_length() == stack_guard_length)
+            .then_some([
+                stack_start + stack_guard_length,
+                stack_length - stack_guard_length,
+            ])
+    }
+
     fn attached(&self, parent: proposal, before: frame_accounting) -> bool {
         self.committed
             && self.proposal.caller == parent.caller
@@ -142,9 +168,13 @@ impl retained {
                 None => self.stack.is_none(),
                 Some(state) => {
                     state.attached(self.proposal, self.live)
+                        && state.stack_name.is_none()
                         && self.stack.as_ref().is_none_or(|stack| {
                             state.name.is_some()
                                 && stack.name.is_none()
+                                && stack
+                                    .stack_name
+                                    .is_none_or(|name| stack.guarded_span() == Some(name.span))
                                 && stack.attached(self.proposal, state.live)
                         })
                 }
@@ -179,6 +209,38 @@ impl owned_execution_group<3> {
         self.android_mapping
             .as_ref()
             .is_some_and(retained::has_stack)
+    }
+
+    pub(in crate::arch::x86_64) fn has_android_stack_guard(&self) -> bool {
+        self.android_mapping
+            .as_ref()
+            .and_then(|slot| slot.stack.as_ref())
+            .and_then(|stack| stack.admitted().ok())
+            .is_some_and(|(graft, _)| {
+                graft.phase() == graft_phase::published
+                    && graft.guard_length() == stack_guard_length
+            })
+    }
+
+    // Derive the registerable range from the retained publication. Caller
+    // bytes can never select a different sibling or include a guard page.
+    pub(in crate::arch::x86_64) fn android_guarded_span(
+        &self,
+        call: &scheduler_call_authorization,
+    ) -> Option<[u64; 2]> {
+        let slot = self.android_mapping.as_ref()?;
+        let stack = slot.stack.as_ref()?;
+        if !slot.attached(call.caller(), 0, self.root(0).ok()?) || !slot.successor(call) {
+            return None;
+        }
+        stack.guarded_span()
+    }
+
+    pub(in crate::arch::x86_64) fn android_stack_named(&self) -> bool {
+        self.android_mapping
+            .as_ref()
+            .and_then(|slot| slot.stack.as_ref())
+            .is_some_and(|stack| stack.stack_name.is_some())
     }
 
     pub(in crate::arch::x86_64) fn android_state_named(&self) -> bool {
@@ -248,6 +310,91 @@ impl owned_execution_group<3> {
         (state, checked)
     }
 
+    pub(in crate::arch::x86_64) fn android_bss_named(&self) -> bool {
+        self.android_mapping
+            .as_ref()
+            .is_some_and(|slot| slot.bss_name.is_some())
+    }
+
+    fn next_bss_name(
+        &self,
+        call: &scheduler_call_authorization,
+        update: Option<bss_update>,
+    ) -> Option<name::bss_binding> {
+        let slot = self.android_mapping.as_ref().unwrap();
+        let Some(update) = update else {
+            if slot.bss_name.is_some() {
+                fail("android_bss_name_required");
+            }
+            return None;
+        };
+        // Bind the plan-derived suffix to the same retained load and
+        // backing as the exit word. Its own preflight checks the live word.
+        let (region, backing) = self
+            .android_thread_region(call)
+            .unwrap_or_else(|| fail("android_bss_owner"));
+        let extent = region.extent();
+        let flags = region.permissions();
+        if !update.tail.matches_load([extent.start(), extent.end()])
+            || backing.length != extent.end() - extent.start()
+            || !flags.user
+            || !flags.writable
+            || flags.executable
+        {
+            fail("android_bss_load");
+        }
+        let relro = slot
+            .relro_ticket
+            .unwrap_or_else(|| fail("android_bss_relro"));
+        let ticket = call.correlation_words();
+        let checked = match (slot.bss_name, update.request) {
+            (None, Some(range)) => {
+                name::bss_binding::prepare(update.tail, range, relro, ticket, update.label)
+            }
+            (Some(binding), None) => binding.successor(update.tail.range(), ticket, update.label),
+            _ => None,
+        };
+        Some(checked.unwrap_or_else(|| fail("android_bss_name_transition")))
+    }
+
+    // Validate all live names under one suspended ticket. Publish the
+    // metadata only after every permission and contents check has passed.
+    pub(in crate::arch::x86_64) fn commit_android_names(
+        &mut self,
+        prepared: prepared_scheduler_call_reply<'_>,
+        fresh: [u8; name::width],
+        request: Option<[u64; 2]>,
+        label: [u8; name::stack_width],
+        bss: Option<bss_update>,
+        before_commit: impl FnOnce(&mut Self, &prepared_scheduler_call_reply<'_>),
+    ) {
+        let call = prepared.authorization();
+        let ticket = call.correlation_words();
+        let span = self
+            .android_guarded_span(call)
+            .unwrap_or_else(|| fail("android_stack_name_span"));
+        let bss_name = self.next_bss_name(call, bss);
+        let (_, checked) = self.next_android_name(&prepared, fresh);
+        let slot = self.android_mapping.as_mut().unwrap();
+        let stack = slot.stack.as_ref().unwrap();
+        let named = match (stack.stack_name, request) {
+            (None, Some(range)) => {
+                name::stack_binding::prepare(span, range, stack.proposal.correlation, ticket, label)
+            }
+            (Some(binding), None) => binding.successor(span, ticket, label),
+            _ => None,
+        }
+        .unwrap_or_else(|| fail("android_stack_name_transition"));
+        before_commit(self, &prepared);
+        let slot = self.android_mapping.as_mut().unwrap();
+        let state = slot.state.as_mut().unwrap();
+        let stack = slot.stack.as_mut().unwrap();
+        prepared.commit();
+        state.name = Some(checked);
+        stack.stack_name = Some(named);
+        slot.bss_name = bss_name;
+    }
+
     // Consume the next ticket only at commit. A refused result must leave
     // the live name anchored to the preceding publication.
     pub(in crate::arch::x86_64) fn commit_android_named_successor(
@@ -255,6 +402,9 @@ impl owned_execution_group<3> {
         prepared: prepared_scheduler_call_reply<'_>,
         fresh: [u8; name::width],
     ) {
+        if self.android_stack_named() {
+            fail("android_stack_name_required");
+        }
         let (state, checked) = self.next_android_name(&prepared, fresh);
         prepared.commit();
         state.name = Some(checked);
@@ -415,6 +565,74 @@ impl owned_execution_group<3> {
         stack.committed = true;
     }
 
+    /// Remove access to the exact stack prefix under the next prepared
+    /// reply. No task can observe the changed leaves before the name and
+    /// scheduler transition advance together.
+    #[inline(never)]
+    pub(in crate::arch::x86_64) fn commit_android_stack_guard(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &circle_table,
+        prepared: prepared_scheduler_call_reply<'_>,
+        requested: [u64; 2],
+        fresh: [u8; name::width],
+    ) {
+        let (caller, current) = self
+            .suspended_caller_index(
+                prepared.tasks(),
+                circles,
+                prepared.scheduler(),
+                prepared.authorization(),
+            )
+            .unwrap_or_else(|_| fail("android_stack_guard_caller"));
+        let (_, checked) = self.next_android_name(&prepared, fresh);
+        let slot = self.android_mapping.as_mut().unwrap();
+        let state = slot.state.as_mut().unwrap();
+        let stack = slot
+            .stack
+            .as_mut()
+            .unwrap_or_else(|| fail("android_stack_guard_owner"));
+        if caller != 0
+            || requested != [stack.proposal.address, stack_guard_length]
+            || stack.proposal.address != stack_start
+            || stack.proposal.requested != stack_length
+            || stack.live != allocator.accounting()
+            || !crate::arch::x86_64::linux_loader_reply::follows_mapping(
+                stack.proposal.correlation,
+                prepared.authorization().correlation_words(),
+                1,
+            )
+        {
+            fail("android_stack_guard_binding");
+        }
+        let view = owners {
+            caller: self.launches[0].as_ref().unwrap().mapping(),
+            primary: slot.graft.as_ref().unwrap(),
+            primary_mapping: slot.owner.mapping(),
+            anonymous: stack.owner.mapping(),
+            older: Some((state.graft.as_ref().unwrap(), state.owner.mapping())),
+        };
+        let graft = stack.graft.as_mut().unwrap();
+        // SAFETY: The prepared reply holds the inactive caller under sole-BSP
+        // dispatch exclusion. Reload the live veil root to flush non-global
+        // translations. An ambiguous update halts with every owner retained.
+        unsafe {
+            graft.guard_prefix(view, allocator, &mut self.access, requested, |access| {
+                if paging::read_cr3() != current {
+                    return false;
+                }
+                paging::write_cr3(current);
+                paging::read_cr3() == current && access.is_current()
+            })
+        }
+        .unwrap_or_else(|_| fail("android_stack_guard_install"));
+        if graft.guard_length() != stack_guard_length || allocator.accounting() != stack.live {
+            fail("android_stack_guard_accounting");
+        }
+        prepared.commit();
+        state.name = Some(checked);
+    }
+
     /// Consume the exact prepared transition here, before dispatch can resume.
     #[inline(never)]
     pub(in crate::arch::x86_64) fn commit_android_mapping(
@@ -448,6 +666,8 @@ impl owned_execution_group<3> {
             fingerprint,
             state: None,
             stack: None,
+            relro_ticket: None,
+            bss_name: None,
             live: staged.before,
             committed: false,
         });
@@ -532,6 +752,11 @@ impl owned_execution_group<3> {
         allocator: &mut frame_allocator<'_>,
         circles: &mut circle_table,
     ) {
+        // No label may outlive the original writable load or its RELRO owner.
+        self.android_mapping.as_mut().unwrap().bss_name = None;
+        // SAFETY: Restore the launch before detaching any of its live grafts.
+        // Bootstrap exclusion covers the complete reverse transition.
+        unsafe { self.restore_android_relro(allocator) };
         let slot = self.android_mapping.as_mut().unwrap();
         if !self.access.is_current()
             || interrupts::interrupts_enabled()
@@ -665,6 +890,7 @@ impl retained {
         let primary_mapping = self.owner.mapping();
         let entry = target.insert(sibling {
             name: None,
+            stack_name: None,
             proposal: staged,
             owner: runtime_mapping::new(plan, ()),
             graft: None,

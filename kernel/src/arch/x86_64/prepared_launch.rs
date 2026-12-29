@@ -330,7 +330,8 @@ impl prepared_launch {
     /// this mapping through every active root/continuation, and restore and
     /// withdraw them before ending that borrow. It may validate or activate the
     /// mapping. The loader may also reduce the executable and interpreter
-    /// prefixes under distinct exclusive replies. Restore them in reverse
+    /// prefixes under distinct exclusive replies, or the pinned Android
+    /// interpreter's complete RELRO segment. Restore changes in reverse
     /// order only after irrevocable caller retirement. Every change requires
     /// an independent active root, authenticated leases and
     /// translation invalidation. No replacement, rebuild, cleanup or payload

@@ -2,7 +2,7 @@
 
 ## Reviewed console vessels
 
-The optional [ADR 0272](../../docs/adr/0272-run-reviewed-console-vessels.md)
+The optional [ADR 0294](../../docs/adr/0294-run-reviewed-console-vessels.md)
 image admits one Dimension program at `0x600000001000` under the Ny vessel
 ABI. Its 1–8192 executable bytes are mapped user RX. State, arena, mailbox
 and stack retain the Ny profile's separate writable, non-executable storage
@@ -27,7 +27,7 @@ accounting. Ordinary boot and the fixed Ny proof remain separate.
 
 ## Post-boot console programs
 
-The optional [ADR 0273](../../docs/adr/0273-deliver-reviewed-console-programs-after-boot.md)
+The optional [ADR 0295](../../docs/adr/0295-deliver-reviewed-console-programs-after-boot.md)
 profile uses the same rights and per-task console bounds. It
 excludes both peer profiles and the embedded program. All integers below
 are little-endian. A read-only catalog contains one to eight consecutive
@@ -52,7 +52,7 @@ A refused transfer ends the session before entry of that program.
 
 ### Console memory layouts
 
-[ADR 0275](../../docs/adr/0275-select-a-console-memory-layout-per-program.md)
+[ADR 0297](../../docs/adr/0297-select-a-console-memory-layout-per-program.md)
 allows either of two maps per reviewed post-boot program. Header word 0
 selects the map. The sender supplies no layout fields. All addresses in
 this table are hexadecimal offsets from `0x600000000000`.
@@ -79,7 +79,7 @@ The original compact receipt and the serial framing remain unchanged.
 
 ### Per-launch input
 
-[ADR 0274](../../docs/adr/0274-bind-a-snapshot-to-one-console-launch.md)
+[ADR 0296](../../docs/adr/0296-bind-a-snapshot-to-one-console-launch.md)
 adds an optional frame. Replace only the `ELF1` magic with `ELF2` for
 the selected launch. After verifying this ELF, emit
 `kernel.console_loader.input_requested` with the one-based index, maximum

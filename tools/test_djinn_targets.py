@@ -69,6 +69,17 @@ class target_tests(unittest.TestCase):
             "workspace-virtualbox",
             "uniscreen-smoke",
             "uniscreen-render-smoke",
+            "uniscreen-radeon-run",
+            "uniscreen-radeon-smoke",
+            "uniscreen-radeon-reference",
+            "uniscreen-queue-run",
+            "uniscreen-queue-smoke",
+            "uniscreen-queue-reference",
+            "uniscreen-sdma-run",
+            "uniscreen-sdma-va-run",
+            "uniscreen-sdma-va-smoke",
+            "uniscreen-sdma-smoke",
+            "uniscreen-sdma-guest-smoke",
             "uniscreen-drawer-smoke",
             "uniscreen-tooltip-smoke",
             "uniscreen-palette-smoke",
@@ -78,6 +89,8 @@ class target_tests(unittest.TestCase):
             "vesper-smoke",
             "vesper-edid-probe",
             "vesper-edid-smoke",
+            "vesper-sdma-policy-smoke",
+            "vesper-sdma-memory-smoke",
             "branches",
             "pins",
         }
@@ -149,6 +162,16 @@ class target_tests(unittest.TestCase):
             ("virtualbox", ["extra"]),
             ("uniscreen-drawer-smoke", ["extra"]),
             ("vesper-edid-probe", ["extra"]),
+            ("vesper-sdma-policy-smoke", ["extra"]),
+            ("vesper-sdma-policy-probe", []),
+            ("vesper-sdma-memory-smoke", ["extra"]),
+            ("vesper-sdma-memory-probe", []),
+            ("uniscreen-sdma-run", ["extra"]),
+            ("uniscreen-sdma-va-run", ["extra"]),
+            ("uniscreen-sdma-va-smoke", ["extra"]),
+            ("uniscreen-sdma-va-reference", []),
+            ("uniscreen-sdma-guest-smoke", ["extra"]),
+            ("uniscreen-sdma-reference", []),
         ):
             self.assertEqual(self.invoke(name, *args), 2)
         self.process.assert_not_called()
@@ -332,6 +355,80 @@ class target_tests(unittest.TestCase):
         self.process.reset_mock()
         self.assertEqual(self.invoke("uniscreen-render-smoke"), 0)
         self.assertEqual(self.commands(), [compile, execute])
+
+    def test_radeon_uses_checked_guest_and_separates_hardware_from_software(self):
+        for target, mode in (("run", "run"), ("smoke", "check"), ("reference", "reference")):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(f"uniscreen-radeon-{target}"), 0)
+            self.assertEqual(
+                self.commands(),
+                [(*xtask, "uniscreen-image"), ("vesper/radeon/scripts/uniscreen.sh", mode)],
+            )
+        self.process.reset_mock()
+        self.process.side_effect = subprocess.CalledProcessError(19, "cargo")
+        self.assertEqual(self.invoke("uniscreen-radeon-run"), 19)
+        self.assertEqual(self.commands(), [(*xtask, "uniscreen-image")])
+
+    def test_queue_uses_a_separate_image_and_requires_a_successful_build(self):
+        for mode in (
+            "queue-run",
+            "queue-smoke",
+            "queue-reference",
+            "sdma-run",
+            "sdma-smoke",
+            "sdma-va-run",
+            "sdma-va-smoke",
+        ):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(f"uniscreen-{mode}"), 0)
+            self.assertEqual(
+                self.commands(),
+                [
+                    (*xtask, "uniscreen-queue-image"),
+                    ("vesper/radeon/scripts/uniscreen.sh", mode),
+                ],
+            )
+        self.process.side_effect = subprocess.CalledProcessError(19, "cargo")
+        for target in (
+            "uniscreen-queue-run",
+            "uniscreen-sdma-run",
+            "uniscreen-sdma-smoke",
+            "uniscreen-sdma-va-run",
+            "uniscreen-sdma-va-smoke",
+        ):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(target), 19)
+            self.assertEqual(self.commands(), [(*xtask, "uniscreen-queue-image")])
+
+    def test_sdma_guest_checks_the_booted_image_without_a_linux_gpu_helper(self):
+        self.assertEqual(self.invoke("uniscreen-sdma-guest-smoke"), 0)
+        self.assertEqual(
+            self.commands(),
+            [
+                (*xtask, "uniscreen-queue-image"),
+                ("python3", "-B", "scripts/uniscreen-queue.py", "guest-check"),
+            ],
+        )
+        self.process.reset_mock()
+        self.process.side_effect = subprocess.CalledProcessError(19, "cargo")
+        self.assertEqual(self.invoke("uniscreen-sdma-guest-smoke"), 19)
+        self.assertEqual(self.commands(), [(*xtask, "uniscreen-queue-image")])
+
+    def test_sdma_checks_use_only_the_driver_and_selected_sdk(self):
+        for check, file in (("policy", "sdma-policy.sh"), ("memory", "sdma-test.sh")):
+            with self.subTest(check=check):
+                self.process.reset_mock()
+                target = f"vesper-sdma-{check}-smoke"
+                script = f"vesper/radeon/scripts/{file}"
+                self.assertEqual(self.invoke(target), 1)
+                self.process.assert_not_called()
+                entry = self.root / script
+                entry.parent.mkdir(parents=True, exist_ok=True)
+                entry.touch(mode=0o755)
+                with patch.dict(os.environ, NIL_SDK="/custom sdk"):
+                    self.assertEqual(self.invoke(target), 0)
+                self.assertEqual(self.commands(), [(script, "smoke")])
+                self.assertEqual(self.process.call_args.kwargs["env"]["NIL_SDK"], "/custom sdk")
 
     def test_guest_proofs_use_strict_vm_and_clean_private_artifacts(self):
         sdk = "/sdk with spaces"

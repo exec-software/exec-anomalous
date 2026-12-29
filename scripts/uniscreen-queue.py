@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+# Copyright (C) MMVIII - MMXXVI Execute Software.  All rights reserved.
+# SPDX-License-Identifier: MIT
+"""Run the QEMU-only Uniscreen renderer and compare it with native CPU scanout."""
+import argparse
+from contextlib import contextmanager
+import fcntl
+from hashlib import sha256
+import importlib.util
+import json
+import os
+from pathlib import Path
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+
+spec = importlib.util.spec_from_file_location(
+    "uniscreen", Path(__file__).with_name("uniscreen-smoke.py"))
+uniscreen = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(uniscreen)
+image = Path("build/uniscreen-queue-dev.img")
+queue_bytes = 4 * 1024 * 1024
+queue_signature = 0x31515256
+sdma_tag = b"SDM1"
+sdma_va_tag = b"SDM2"
+# Thresholded Settings → Display glyphs over the resized desk in this trace.
+renderer_labels = {
+    # Oculus / CPU vectors
+    "cpu": "d94f98ac814f9eb1d8b3c9f9523607226c815f2c6afb484f840907456bd483d1",
+    # Vesper / Radeon via QEMU
+    "radeon": "82400626e8b93f0d054bdc7129e3f7728a4e01e28c50afd6fc30d213c9af0a78",
+    # Vesper / Mesa reference via QEMU
+    "reference": "dc4960462804d37b47c53d626b234687af6bf3e913009f395e1dd328a0b07b5a",
+}
+
+
+@contextmanager
+def exec_anomalous_uniscreen_queue_memory():
+    # Both children see only this session's fixed-size object. No disk pathname
+    # is shared with the renderer and it gets no access to guest RAM or QMP.
+    fd = os.memfd_create("uniscreen", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    try:
+        os.ftruncate(fd, queue_bytes)
+        fcntl.fcntl(fd, fcntl.F_ADD_SEALS,
+                    fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def exec_anomalous_uniscreen_queue_renderer(binary, mode):
+    with exec_anomalous_uniscreen_queue_memory() as fd:
+        env = dict(os.environ)
+        reference = mode == "reference"
+        if reference:
+            env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+        if mode != "run":
+            env["ANOMALOUS_RADEON_QUEUE_VERIFY"] = "1"
+        else:
+            env.pop("ANOMALOUS_RADEON_QUEUE_VERIFY", None)
+        process = subprocess.Popen(
+            [binary.resolve(), "queue-reference" if reference else "queue", str(fd)],
+            pass_fds=(fd,), stdin=subprocess.DEVNULL, env=env)
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                if process.poll() is not None:
+                    raise RuntimeError(f"renderer exited during startup ({process.returncode})")
+                magic, version, size, provider = struct.unpack("<4I", os.pread(fd, 16, 0))
+                if magic == queue_signature:
+                    if (version, size) != (1, queue_bytes):
+                        raise RuntimeError(f"unexpected queue version {version} or extent {size}")
+                    if provider != (4 if reference else 3):
+                        raise RuntimeError(f"wrong queue provider {provider}")
+                    tag = os.pread(fd, 4, 28)
+                    if tag != bytes(4) and (reference or tag not in (sdma_tag, sdma_va_tag)):
+                        raise RuntimeError("incompatible transfer profile")
+                    break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("renderer did not announce a queue")
+                time.sleep(0.02)
+            yield process, fd, provider
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+def exec_anomalous_uniscreen_queue_boot(fd, interactive=False):
+    return uniscreen.boot(
+        image, "-object",
+        f"memory-backend-file,id=scene,mem-path=/proc/self/fd/{fd},size={queue_bytes},share=on",
+        "-device", "ivshmem-plain,memdev=scene,addr=08.0", pass_fds=(fd,),
+        display="gtk" if interactive else "none")
+
+
+@contextmanager
+def exec_anomalous_uniscreen_queue_renderer_pause(process):
+    # Stop before sending the key. A pending completion after resumption must
+    # never replace the CPU's frame or re-enable the retired queue.
+    process.send_signal(signal.SIGSTOP)
+    try:
+        deadline = time.monotonic() + 5
+        while not os.waitid(os.P_PID, process.pid, os.WSTOPPED | os.WNOHANG):
+            if process.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("renderer did not stop")
+            time.sleep(0.01)
+        yield
+    finally:
+        process.send_signal(signal.SIGCONT)
+
+
+def exec_anomalous_uniscreen_queue_late_reply(fd, completed):
+    # A successful late reply must actually exist before testing subsequent
+    # input. Otherwise the test could pass with a renderer that never resumed.
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        request, response, status = struct.unpack("<3I", os.pread(fd, 12, 16))
+        if (request, response, status) == (completed + 1, completed + 1, 1):
+            return
+        time.sleep(0.01)
+    raise RuntimeError(f"missing late response {completed + 1}")
+
+
+def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
+    def capture(name, *marks):
+        pixels = vm.screen(f"queue-{source}-{name}", *marks)
+        if name in ("display", "retired-display"):
+            label = source if name == "display" else "cpu"
+            mask = bytes(pixels[(y * 1024 + x) * 3] >= 160
+                         for y in range(379, 406) for x in range(373, 709))
+            if sha256(mask).hexdigest() != renderer_labels[label]:
+                raise RuntimeError(f"expected {label} renderer in {name}")
+        if queue is None:
+            cpu[name] = pixels
+            return
+        expected = cpu[name]
+        if name == "display":
+            # Only the renderer value should change. Adapter and monitor
+            # still belong to the guest, even when the host draws the scene.
+            expected = bytearray(expected)
+            for y in range(379, 406):
+                start = (y * 1024 + 373) * 3
+                end = (y * 1024 + 709) * 3
+                expected[start:end] = pixels[start:end]
+        if pixels != expected:
+            raise RuntimeError(f"{name} scanout differs from CPU")
+
+    def display(name):
+        for key in ("s", "down", "down", "ret"):
+            vm.key(key)
+        capture(name, (224, 185, 0xB94B38), (213, 548, 0xBC4C38))
+        vm.key("esc")
+
+    vm.frame()
+    capture("desktop", uniscreen.first_card, uniscreen.workspace_tab)
+    vm.key("ret", frames=uniscreen.card_frames)
+    capture("stage", (50, 94, 0x8A3D2F), (977, 694, 0x863C2E))
+    vm.key("h", frames=uniscreen.card_frames)
+    capture("free", uniscreen.first_card, (491, 589, 0xB74B39))
+    move, _ = uniscreen.exec_anomalous_uniscreen_pointer(vm)
+    move(480, 581)
+    vm.button(True)
+    move(370, 493)
+    capture("drag", (381, 501, 0xB84C39), (370, 493, 0xD0CDC9))
+    vm.button(False)
+    move(512, 340)  # Keep the pointer clear of the renderer label.
+    capture("resize", (381, 501, 0xB74B39))
+    vm.key("s")
+    capture("blur", (213, 184, 0xB74A37), (228, 184, 0x33312E))
+    vm.key("esc")
+    display("display")
+    vm.key("ctrl", "k", frames=2)
+    capture("palette", uniscreen.palette_edge, uniscreen.palette_selection)
+    vm.key("esc")
+    completed = vm.count
+    if queue is not None:
+        process, fd, _ = queue
+        vm.wait('"event":"workspace.queue_complete"', completed)
+        with exec_anomalous_uniscreen_queue_renderer_pause(process):
+            vm.key("tab")
+            vm.wait('"event":"workspace.queue_retired"')
+        exec_anomalous_uniscreen_queue_late_reply(fd, completed)
+    else:
+        vm.key("tab")
+    capture("recovered", (518, 31, 0xAA4635))
+    vm.key("tab")
+    capture("retained", (381, 501, 0xB74B39))
+    display("retired-display")
+    vm.key("q", frames=0)
+    vm.wait('"reason":"task_exit"')
+    vm.wait('"resources_restored":true')
+    # A new desktop must never inherit the retired mapping or the prior
+    # task's resized layout. Keep the old renderer alive across relaunch.
+    vm.wait("bootstrap_shell.prompt")
+    for key in "desktop":
+        vm.key(key, frames=0)
+    vm.key("ret")
+    vm.wait('"kind":"desktop","status":"ok"')
+    capture("restarted", uniscreen.workspace_tab, uniscreen.first_card)
+    if cpu["restarted"] != cpu["desktop"]:
+        raise RuntimeError("fresh desktop differed from initial scanout")
+    vm.key("q", frames=0)
+    vm.wait('"reason":"task_exit"', 2)
+    vm.wait('"resources_restored":true', 2)
+    return completed
+
+
+def exec_anomalous_uniscreen_queue_sdma_request(sequence, va):
+    slot = (sequence - 1) & 1
+    if va:
+        dst = 0x302000 + slot * 0x301000
+        ib = 0x904000 + slot * 0x2000
+        packet = (sequence, slot, 1, 0x2fffff, 0, 0x1000, 2, dst, 2, 0)
+        mappings = (0x1000, 2, 0x300000, 1, dst, 2, 0x300000, 2, ib, 2, 4096, 1)
+        return packet, mappings
+    return (sequence, slot, 1, 0x2fffff, 0, 0x10000000, 0,
+            0x20000000 + slot * 0x400000, 0, 0), ()
+
+
+def exec_anomalous_uniscreen_queue_check(vm, source, cpu, queue=None):
+    completed = exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue)
+    frame = "workspace_service.frame_presented"
+    events = [json.loads(line) for line in vm.log.read_text().splitlines()
+              if '"event":"workspace.queue_' in line or frame in line]
+    expected = [frame] * vm.count
+    if queue is not None:
+        expected[:completed] = (["workspace.queue_ready"]
+                                + ["workspace.queue_complete", frame] * completed
+                                + ["workspace.queue_retired"])
+    if [item["event"] for item in events] != expected:
+        raise RuntimeError(f"unexpected queue lifecycle {events[:2]} ... {events[-2:]}")
+    if queue is None:
+        return
+    process, fd, provider = queue
+    tag = os.pread(fd, 4, 28)
+    va = tag == sdma_va_tag
+    sdma = va or tag == sdma_tag
+    if process.poll() is not None:
+        raise RuntimeError("renderer died during withdrawal test")
+    lifecycle = [item for item in events if item["event"] != frame]
+    if lifecycle[0]["provider"] != provider or lifecycle[-1]["reason"] != "timeout":
+        raise RuntimeError(f"unexpected queue endpoints {lifecycle[0]} ... {lifecycle[-1]}")
+    for index, item in enumerate(lifecycle[1:-1], 1):
+        if item["sequence"] != index or not 1 <= item["chunks"] <= 6:
+            raise RuntimeError(f"unexpected queue completion {index} {item}")
+        slot = (index - 1) & 1 if sdma else None
+        if item.get("sdma_slot") != slot:
+            raise RuntimeError(f"wrong readback slot at {index}")
+        ib = 0x200904000 + slot * 0x2000 if va else None
+        if item.get("sdma_ib") != ib:
+            raise RuntimeError(f"wrong command page at {index}")
+    if sdma:
+        # The renderer finishes the paused request, but that receipt may
+        # neither reactivate the queue nor reach a new desktop session.
+        sequence = completed + 1
+        slot = completed & 1
+        packet, mappings = exec_anomalous_uniscreen_queue_sdma_request(sequence, va)
+        if struct.unpack("<12I", os.pread(fd, 48, 48)) != packet + (sequence, slot + 1):
+            raise RuntimeError("unexpected final transfer or receipt")
+        if va:
+            if struct.unpack("<14I", os.pread(fd, 56, 96)) != mappings + mappings[8:10]:
+                raise RuntimeError("unexpected final GPU mapping or command page")
+            print(f"Verified {completed} guest GPU command addresses and the late reply")
+        print(f"Guest selected alternating SDMA slots for {completed} frames")
+    print(f"{source} completed {completed} frames, ignored a late reply "
+          f"and matched {len(cpu) - 1} full CPU scanouts")
+
+
+def exec_anomalous_uniscreen_queue_guest_check():
+    # Use a real boot and the display rite. A packet-only fixture cannot
+    # detect a mismatch in the workspace image, mailbox or call admission.
+    def scanouts(vm, label):
+        vm.frame()
+        first = vm.screen(label + "-desk", uniscreen.first_card, uniscreen.workspace_tab)
+        vm.key("tab")
+        second = vm.screen(label + "-tab", (518, 31, 0xAA4635))
+        vm.key("q", frames=0)
+        vm.wait('"reason":"task_exit"')
+        vm.wait('"resources_restored":true')
+        return first, second
+
+    with uniscreen.boot(image) as vm:
+        expected = scanouts(vm, "cpu")
+    def refuse(fd, va):
+        tag = sdma_va_tag if va else sdma_tag
+        label = "wrong-page" if va else "wrong-slot"
+        # Claim success with a bad receipt. Fill the reply with
+        # conspicuous pixels so any partial presentation changes the scanout.
+        os.pwrite(fd, bytes([0xa5]) * (1024 * 768 * 3), 32768)
+        os.pwrite(fd, tag, 28)
+        os.pwrite(fd, struct.pack("<4I", queue_signature, 1, queue_bytes, 3), 0)
+        with exec_anomalous_uniscreen_queue_boot(fd) as vm:
+            deadline = time.monotonic() + 40
+            while os.pread(fd, 4, 16) == bytes(4):
+                if vm.process.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError("missing guest SDMA request")
+                time.sleep(0.001)
+            packet, mappings = exec_anomalous_uniscreen_queue_sdma_request(1, va)
+            if (os.pread(fd, 4, 16) != struct.pack("<I", 1)
+                    or struct.unpack("<10I", os.pread(fd, 40, 48)) != packet):
+                raise RuntimeError("unexpected first guest SDMA request")
+            # SDM2 has a correct generation and slot but returns the other
+            # command page. A slot-only check would accept the bogus pixels.
+            if va:
+                if struct.unpack("<12I", os.pread(fd, 48, 96)) != mappings:
+                    raise RuntimeError("unexpected guest GPU mappings")
+                os.pwrite(fd, struct.pack("<Q", 0x200906000), 144)
+            os.pwrite(fd, struct.pack("<2I", 1, 1 if va else 2), 88)
+            os.pwrite(fd, struct.pack("<I", 1), 24)
+            os.pwrite(fd, struct.pack("<I", 1), 20)
+            actual = scanouts(vm, label)
+            events = [json.loads(line) for line in vm.log.read_text().splitlines()
+                      if '"event":"workspace.queue_' in line]
+            if ([item["event"] for item in events] != ["workspace.queue_ready",
+                                                       "workspace.queue_retired"]
+                    or events[-1]["reason"] != "sdma_receipt"
+                    or os.pread(fd, 4, 16) != struct.pack("<I", 1)):
+                raise RuntimeError(f"incorrect SDMA withdrawal {events}")
+            if actual != expected:
+                raise RuntimeError(f"{label} replay differs from CPU scanout")
+
+    for va in (False, True):
+        with exec_anomalous_uniscreen_queue_memory() as fd:
+            refuse(fd, va)
+    print("Guest SDMA requests verified, wrong slot and wrong command page rejected, CPU scans matched")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("run", "smoke", "reference", "guest-check"),
+                        help="open GTK, test Radeon or Mesa, or check the guest without a GPU")
+    parser.add_argument("binary", type=Path, nargs="?", help="path to the Linux Vesper Radeon queue-host")
+    required = parser.add_mutually_exclusive_group()
+    required.add_argument("--require-sdma", action="store_true",
+                          help="require the logical SDM1 copy profile")
+    required.add_argument("--require-sdma-va", action="store_true",
+                          help="require SDM2 with guest GPU addresses")
+    args = parser.parse_args()
+    if not image.is_file():
+        parser.error(f"missing guest image {image}")
+    if args.mode == "guest-check":
+        if args.binary or args.require_sdma or args.require_sdma_va:
+            parser.error("guest-check takes no renderer or options")
+        exec_anomalous_uniscreen_queue_guest_check()
+        return 0
+    if not args.binary:
+        parser.error("a queue-host binary is required")
+    with exec_anomalous_uniscreen_queue_renderer(args.binary, args.mode) as queue:
+        _, fd, provider = queue
+        if args.require_sdma and os.pread(fd, 4, 28) != sdma_tag:
+            raise RuntimeError("the renderer did not offer guest-directed Radeon copies")
+        if args.require_sdma_va and os.pread(fd, 4, 28) != sdma_va_tag:
+            raise RuntimeError("the renderer did not offer guest GPU addresses")
+        if args.mode == "run":
+            print("Close the QEMU window to stop. The guest keeps its CPU renderer if the queue retires.",
+                  flush=True)
+            with exec_anomalous_uniscreen_queue_boot(fd, interactive=True) as vm:
+                return vm.process.wait()
+        cpu = {}
+        with uniscreen.boot(image) as vm:
+            exec_anomalous_uniscreen_queue_check(vm, "cpu", cpu)
+        with exec_anomalous_uniscreen_queue_boot(fd) as vm:
+            source = "radeon" if provider == 3 else "reference"
+            exec_anomalous_uniscreen_queue_check(vm, source, cpu, queue)
+    return 0
+
+
+if __name__ == "__main__":
+    def stop(signum, _frame):
+        sys.exit(128 + signum)
+
+    signal.signal(signal.SIGHUP, stop)
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (OSError, RuntimeError, ValueError) as error:
+        sys.exit(f"Uniscreen queue failed ({error})")

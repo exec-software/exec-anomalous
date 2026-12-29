@@ -1,8 +1,8 @@
-# ADR 0275 — Select a console memory layout per program
+# ADR 0297 — Select a console memory layout per program
 
 - Status — Accepted for the x86-64 development loader
 - Date — 2026-12-28
-- Related decisions — [0273](0273-deliver-reviewed-console-programs-after-boot.md) and [0274](0274-bind-a-snapshot-to-one-console-launch.md)
+- Related decisions — [0273](0295-deliver-reviewed-console-programs-after-boot.md) and [0274](0296-bind-a-snapshot-to-one-console-launch.md)
 
 ## Context
 

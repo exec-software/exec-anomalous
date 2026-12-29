@@ -68,6 +68,10 @@ pub(in crate::arch::x86_64) struct anonymous_graft {
     edge: directory_edge,
     phase: graft_phase,
     admitted: bool,
+    // The plan and its complete data lease stay intact. Only this prefix of
+    // the newest window is unavailable to hardware and checked copies.
+    #[cfg(any(test, feature = "android_linker_test"))]
+    guard_pages: u16,
 }
 
 impl anonymous_graft {
@@ -109,6 +113,8 @@ impl anonymous_graft {
             edge,
             phase: graft_phase::prepared,
             admitted: false,
+            #[cfg(any(test, feature = "android_linker_test"))]
+            guard_pages: 0,
         };
         // SAFETY: All inactive retained mapping owners are authenticated.
         unsafe { graft.verify_tables(owners, memory, false) }?;
@@ -282,6 +288,16 @@ impl anonymous_graft {
                 .map_err(graft_error::mapping)?;
             for (slot, baseline) in candidate.expected_table(index).enumerate() {
                 let expected = baseline.map_err(graft_error::mapping)?;
+                #[cfg(any(test, feature = "android_linker_test"))]
+                let expected = if self.guard_pages != 0
+                    && node.level() == table_level::leaf
+                    && self.guarded((node.prefix() << 21) | (slot as u64 * page_size))
+                {
+                    // An absent entry must be exactly zero, including A/D.
+                    0
+                } else {
+                    expected
+                };
                 let allowed = if self.admitted && expected & present != 0 {
                     match node.level() {
                         table_level::directory => accessed,
@@ -364,6 +380,83 @@ impl anonymous_graft {
         unsafe { self.verify_tables(owners, memory, true) }
     }
 
+    #[cfg(any(test, feature = "android_linker_test"))]
+    pub(in crate::arch::x86_64) fn guard_length(&self) -> u64 {
+        u64::from(self.guard_pages) * page_size
+    }
+
+    #[cfg(any(test, feature = "android_linker_test"))]
+    fn guarded(&self, address: u64) -> bool {
+        address >= self.window.start && address - self.window.start < self.guard_length()
+    }
+
+    /// Remove a page-aligned prefix of the newest allocation from its one
+    /// leaf table. Keep every lease and the original data offsets. A failed
+    /// store or flush fences the caller, even if the word was already cleared.
+    ///
+    /// # Safety
+    /// The caller and every consumer are stopped under dispatch exclusion.
+    /// The invalidator must flush all cached translations on the sole BSP
+    /// and preserve the independent privileged alias and current root.
+    #[cfg(any(test, feature = "android_linker_test"))]
+    pub(in crate::arch::x86_64) unsafe fn guard_prefix<M: mapping_memory>(
+        &mut self,
+        owners: owners<'_>,
+        allocator: &frame_allocator<'_>,
+        memory: &mut M,
+        [address, bytes]: [u64; 2],
+        invalidate: impl FnOnce(&mut M) -> bool,
+    ) -> Result<(), graft_error> {
+        if self.guard_pages != 0 || self.phase != graft_phase::published || !self.admitted {
+            return Err(graft_error::invalid_state);
+        }
+        // This operation is only admitted on the final sibling of an
+        // anonymous primary. It cannot overlap a file permission change.
+        if owners.primary.kind != graft_kind::anonymous
+            || owners.older.is_none()
+            || address != self.window.start
+            || bytes == 0
+            || !bytes.is_multiple_of(page_size)
+            || bytes >= self.window.end - self.window.start
+            || address >> 21 != (address + bytes - 1) >> 21
+        {
+            return Err(graft_error::invalid_geometry);
+        }
+        owners.verify_leases(allocator)?;
+        // SAFETY: The whole inactive tree is pinned until after invalidation.
+        unsafe { self.verify_selection(owners, memory) }?;
+        let node = table_index(owners.anonymous, table_level::leaf, address >> 21)?;
+        let table = owners
+            .anonymous
+            .table_address(node)
+            .map_err(graft_error::mapping)?;
+        let first = paging::indexes(address).table;
+        let pages = (bytes / page_size) as usize;
+        self.phase = graft_phase::uncertain;
+        for slot in first..first + pages {
+            // SAFETY: The preflight proves each slot belongs to this owner.
+            // All selected pages reside in the same verified leaf table.
+            if !unsafe { memory.write_entry(table, slot, 0) } {
+                // Preserve the exact cleared prefix for terminal withdrawal
+                // if a reported failure nevertheless stored the zero.
+                if unsafe { memory.read_entry(table, slot) } == Some(0) {
+                    self.guard_pages += 1;
+                }
+                return Err(graft_error::publication_unknown);
+            }
+            self.guard_pages += 1;
+        }
+        if !invalidate(memory) {
+            return Err(graft_error::publication_unknown);
+        }
+        owners.independent_root(memory)?;
+        // SAFETY: Every owner survives the flush. Check every absent guard
+        // leaf and all remaining mappings before lifting the selection fence.
+        unsafe { self.verify_tables(owners, memory, true) }?;
+        self.phase = graft_phase::published;
+        Ok(())
+    }
+
     /// # Safety
     /// All owner bindings and inactive roots remain held under the same
     /// exclusion interval as `verify_selection` or terminal withdrawal.
@@ -389,6 +482,10 @@ impl anonymous_graft {
         alignment: u64,
     ) -> Option<u64> {
         if length == 0 || !alignment.is_power_of_two() || !address.is_multiple_of(alignment) {
+            return None;
+        }
+        #[cfg(any(test, feature = "android_linker_test"))]
+        if self.guarded(address) {
             return None;
         }
         let offset = address.checked_sub(self.window.start)?;
@@ -597,8 +694,12 @@ impl anonymous_graft {
                     .filter(|older| older.window.contains(&cursor))
             };
             let range = if let Some(graft) = anonymous {
-                // The independent full walk proved an exact, bounded RW/NX
-                // path to every planned private data page, with no other PTEs.
+                #[cfg(any(test, feature = "android_linker_test"))]
+                if graft.guarded(cursor) {
+                    return Err(user_copy_error::permission_denied);
+                }
+                // The full walk proved the planned RW/NX path to this page.
+                // Guarding a prefix never renumbers physical data offsets.
                 physical_range::new(
                     graft.data.base + (cursor - graft.window.start),
                     count as u64,

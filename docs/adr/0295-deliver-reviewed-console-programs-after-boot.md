@@ -1,8 +1,8 @@
-# ADR 0273 — Deliver reviewed console programs after boot
+# ADR 0295 — Deliver reviewed console programs after boot
 
 - Status — Accepted for x86-64 development images
 - Date — 2026-12-28
-- Related decisions — [0257](0257-deliver-a-windows-image-after-boot.md) and [0272](0272-run-reviewed-console-vessels.md)
+- Related decisions — [0257](0257-deliver-a-windows-image-after-boot.md) and [0272](0294-run-reviewed-console-vessels.md)
 
 ## Context
 
