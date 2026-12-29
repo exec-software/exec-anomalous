@@ -675,6 +675,11 @@ mod device_pci;
 #[cfg(test)]
 mod virtio_pci;
 
+// The virtio device initialization handshake, driven over injected register
+// access. Compiled for its host tests here.
+#[cfg(test)]
+mod virtio_device;
+
 #[cfg(test)]
 mod workspace_mailbox;
 

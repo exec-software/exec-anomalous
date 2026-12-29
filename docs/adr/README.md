@@ -314,3 +314,4 @@ on their original review branches. They are now 0261 and 0262. The
 Windows utility and image planner keep 0255 and 0256.
 - [0285 — Read device base addresses and capabilities](0285-read-device-base-addresses-and-capabilities.md)
 - [0286 — Decode virtio configuration structures](0286-decode-virtio-configuration-structures.md)
+- [0287 — Drive the virtio initialization handshake](0287-drive-the-virtio-initialization-handshake.md)
