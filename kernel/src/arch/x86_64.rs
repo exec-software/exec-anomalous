@@ -807,6 +807,14 @@ mod address_resolution;
 #[cfg_attr(not(test), allow(dead_code))]
 mod neighbours;
 
+// The one table of packets waiting for an address.
+#[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
+mod published_waiting_packets;
+
+// Packets held back until this kernel knows where to send them.
+#[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
+mod waiting_packets;
+
 // Answering a ping. The probe does not deliver what arrives, so nothing in
 // here is reached in that build.
 #[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
@@ -1510,6 +1518,20 @@ pub struct network_delivery_report {
     /// Whether a ping built here -- not one that arrived -- was accepted by the
     /// dispatcher. Nothing on this segment pings us either.
     pub ping_put_to_us: bool,
+    /// How many packets were waiting for an address when it was learned, how
+    /// many then went out, and how many still could not be sent.
+    pub waited_for_an_address: u32,
+    pub sent_after_waiting: u32,
+    pub unsent_after_waiting: u32,
+    /// Whether a packet to a host this kernel had never heard of was held back
+    /// rather than dropped, and how many destinations were waiting at that
+    /// moment.
+    pub held_for_a_stranger: bool,
+    pub waiting_now: u32,
+    /// Whether an answer naming that stranger as the holder of its address was
+    /// accepted by the dispatcher. Nothing on this segment answers for an
+    /// address nobody holds, so without it the release path never runs.
+    pub answer_put_to_us: bool,
     pub resolution_answers: u32,
     pub resolution_answers_refused: u32,
     pub resolution_answers_declined: u32,
@@ -1546,6 +1568,14 @@ static echo_answers: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU
 static echo_answers_refused: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 static echo_answers_declined: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// How many packets were waiting for an address when it was learned, how many
+/// then went out, and how many still could not be sent.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static waited_for_an_address: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static sent_after_waiting: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static unsent_after_waiting: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 static internet_arrivals: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
@@ -1568,6 +1598,24 @@ fn resolution_arrived(seen: &ethernet_arrival::arrival, frame: &[u8]) {
     }
     if let Ok(said) = address_resolution::read(frame, seen) {
         let _ = published_neighbours::with_neighbours(|known| known.learn(&said));
+
+        // An address just learned may be one a packet is waiting for. Taken
+        // out from under the table's borrow and sent after it is released:
+        // `send_to` takes the neighbour table and then the device, and holding
+        // a third lock across that would be a second ordering to get right.
+        let mut waiting = [0u8; waiting_packets::most_body_bytes];
+        let taken = published_waiting_packets::with_waiting_packets(|packets| {
+            packets.take_for(said.sender_protocol, &mut waiting)
+        });
+        if let Ok(Some((carrying, bytes))) = taken {
+            waited_for_an_address.fetch_add(1, Ordering::Relaxed);
+            if send_to_neighbour::send_to(said.sender_protocol, carrying, &waiting[..bytes]).is_ok()
+            {
+                sent_after_waiting.fetch_add(1, Ordering::Relaxed);
+            } else {
+                unsent_after_waiting.fetch_add(1, Ordering::Relaxed);
+            }
+        }
 
         // And answer, if it was a question about us. Asking is how this kernel
         // reaches others; answering is how others reach it, and until now only
@@ -1676,6 +1724,12 @@ pub fn deliver_what_arrives() -> network_delivery_report {
         echo_answers_refused: 0,
         echo_answers_declined: 0,
         ping_put_to_us: false,
+        waited_for_an_address: 0,
+        sent_after_waiting: 0,
+        unsent_after_waiting: 0,
+        held_for_a_stranger: false,
+        waiting_now: 0,
+        answer_put_to_us: false,
         resolution_answers: 0,
         resolution_answers_refused: 0,
         resolution_answers_declined: 0,
@@ -1820,6 +1874,48 @@ pub fn deliver_what_arrives() -> network_delivery_report {
     report.echo_answers = echo_answers.load(Ordering::Relaxed);
     report.echo_answers_refused = echo_answers_refused.load(Ordering::Relaxed);
     report.echo_answers_declined = echo_answers_declined.load(Ordering::Relaxed);
+
+    // And the gap ADR 0341 named, closed: speak to a host this kernel has
+    // never heard of, and see whether the packet is held instead of dropped.
+    // The address is chosen to be one nothing will ever answer, so the packet
+    // stays held and the hold itself is what is observed -- an answer would
+    // take it out again and leave nothing to see.
+    let stranger = [10, 0, 2, 123];
+    let held_before = send_to_neighbour::send_to(stranger, ethernet_arrival::internet, b"waiting");
+    report.held_for_a_stranger =
+        matches!(held_before, Err(send_to_neighbour::unsent::address_unknown))
+            && published_waiting_packets::with_waiting_packets(|packets| {
+                packets.waiting_for(stranger)
+            }) == Ok(true);
+    report.waiting_now =
+        published_waiting_packets::with_waiting_packets(|packets| packets.held_count() as u32)
+            .unwrap_or_default();
+    // Holding is half of it. The other half -- the packet going out when the
+    // answer arrives -- needs the answer, and nothing on this segment answers
+    // for an address nobody holds. So the answer is built and handed to the
+    // same dispatcher, as the question and the ping above are, and it names
+    // the stranger as the holder of its own address.
+    //
+    // Without this the release path would read as working and never have run:
+    // measured, `waited_for_an_address` was 0 with the hold in place.
+    let mut answer = [0u8; 42];
+    answer[0..6].copy_from_slice(&mac);
+    answer[6..12].copy_from_slice(&asker);
+    answer[12..14].copy_from_slice(&carries_resolution.to_be_bytes());
+    answer[14..16].copy_from_slice(&[0, 1]);
+    answer[16..18].copy_from_slice(&[0x08, 0x00]);
+    answer[18] = 6;
+    answer[19] = 4;
+    answer[20..22].copy_from_slice(&2u16.to_be_bytes());
+    answer[22..28].copy_from_slice(&asker);
+    answer[28..32].copy_from_slice(&stranger);
+    answer[32..38].copy_from_slice(&mac);
+    answer[38..42].copy_from_slice(&ours);
+    report.answer_put_to_us = matches!(table.deliver(&answer, mac), delivery::delivered(_));
+
+    report.waited_for_an_address = waited_for_an_address.load(Ordering::Relaxed);
+    report.sent_after_waiting = sent_after_waiting.load(Ordering::Relaxed);
+    report.unsent_after_waiting = unsent_after_waiting.load(Ordering::Relaxed);
     report.handler_reached_device = handler_borrowed_device.load(Ordering::Relaxed);
     report
 }
