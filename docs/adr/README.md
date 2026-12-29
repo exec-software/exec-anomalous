@@ -346,6 +346,8 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0338 — Which way it would arrive](0338-which-way-it-would-arrive.md) — Accepted reading how the function can be made to interrupt before building anything that depends on it, finding INTA# on line 11 asserted with nothing servicing it, MSI-X also available, and that reading the status byte is what lowers the pin.
 - [0339 — The first thing we did not ask for](0339-the-first-thing-we-did-not-ask-for.md) — Accepted arming the network device's interrupt, with the handler reading its status byte outside the device's borrow lease so it cannot deadlock against the main path, and delivered and serviced one.
 - [0340 — Answering when asked](0340-answering-when-asked.md) — Accepted answering address-resolution questions about this kernel's own address, so that other hosts can find it and not only it them, after establishing that MSI-X is unreachable without a local APIC this kernel does not have.
+- [0341 — Being pinged](0341-being-pinged.md) — Accepted answering an echo request addressed to this kernel, refusing one whose own checksum is wrong under a sound header, and named the gap that a packet is never queued behind an address this kernel has yet to ask about.
+- [0342 — A first word to a stranger](0342-a-first-word-to-a-stranger.md) — Accepted holding a packet's payload until the answer naming its destination arrives, closing the gap that every first word to a host this kernel had not already heard from was built and then dropped.
 
 ### Decision numbers in earlier branches
 

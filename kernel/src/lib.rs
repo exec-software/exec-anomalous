@@ -357,7 +357,7 @@ pub unsafe extern "C" fn kernel_main(
             let delivered = arch::deliver_what_arrives();
             let _ = writeln!(
                 serial,
-                r#"{{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":{},"duplicate_refusal":"{}","read":{},"delivered":{},"unclaimed":{},"not_for_us":{},"unreadable":{},"resolution_seen":{},"resolution_questions":{},"question_put_to_us":{},"resolution_answers":{},"resolution_answers_refused":{},"resolution_answers_declined":{},"internet_seen":{},"handler_reached_device":{}}}"#,
+                r#"{{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":{},"duplicate_refusal":"{}","read":{},"delivered":{},"unclaimed":{},"not_for_us":{},"unreadable":{},"resolution_seen":{},"resolution_questions":{},"question_put_to_us":{},"resolution_answers":{},"resolution_answers_refused":{},"resolution_answers_declined":{},"echo_questions":{},"ping_put_to_us":{},"echo_answers":{},"echo_answers_refused":{},"echo_answers_declined":{},"held_for_a_stranger":{},"waiting_now":{},"answer_put_to_us":{},"waited_for_an_address":{},"sent_after_waiting":{},"unsent_after_waiting":{},"internet_seen":{},"handler_reached_device":{}}}"#,
                 delivered.registered,
                 delivered.duplicate_refusal,
                 delivered.read,
@@ -371,6 +371,17 @@ pub unsafe extern "C" fn kernel_main(
                 delivered.resolution_answers,
                 delivered.resolution_answers_refused,
                 delivered.resolution_answers_declined,
+                delivered.echo_questions,
+                delivered.ping_put_to_us,
+                delivered.echo_answers,
+                delivered.echo_answers_refused,
+                delivered.echo_answers_declined,
+                delivered.held_for_a_stranger,
+                delivered.waiting_now,
+                delivered.answer_put_to_us,
+                delivered.waited_for_an_address,
+                delivered.sent_after_waiting,
+                delivered.unsent_after_waiting,
                 delivered.internet_seen,
                 delivered.handler_reached_device
             );

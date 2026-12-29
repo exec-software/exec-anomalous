@@ -577,6 +577,102 @@ fn verify_delivery(transcript: &str) -> Result<(), String> {
         ));
     }
 
+    // Being pinged. The same asymmetry one layer up: this kernel could ask to
+    // be echoed and read the answer to its own question, and nothing could
+    // answer somebody else's. Being pinged is the first thing anybody does to a
+    // machine on a network, and the first end-to-end proof that every layer
+    // under it works.
+    //
+    // Nothing on this segment pings us either, so a ping is built and handed to
+    // the same dispatcher, exactly as the question above is.
+    if !crate::record_bool(&record, "ping_put_to_us").unwrap_or(false) {
+        return Err(
+            "the dispatcher did not accept a ping put to this kernel, so the \
+             answering path had nothing to answer"
+                .to_string(),
+        );
+    }
+    let pings = tally("echo_questions");
+    let echoes = tally("echo_answers");
+    let echoes_refused = tally("echo_answers_refused");
+    let echoes_declined = tally("echo_answers_declined");
+    if pings == 0 {
+        return Err(
+            "a ping was put to this kernel and nothing counted it, so whatever \
+             the dispatcher accepted was not read as one"
+                .to_string(),
+        );
+    }
+    if echoes == 0 {
+        return Err(format!(
+            "{pings} ping(s) addressed to this kernel and no answer went out: \
+             {echoes_refused} the send refused and {echoes_declined} this \
+             kernel declined to make. The machine does not answer a ping"
+        ));
+    }
+    if echoes_refused != 0 {
+        return Err(format!(
+            "{echoes_refused} answer(s) were built and could not be sent. \
+             Measured: that is what a ping from a host this kernel has never \
+             heard of produces, because there is nowhere to send the answer -- \
+             it does not queue a packet behind a question it has yet to ask"
+        ));
+    }
+    if echoes_declined != 0 {
+        return Err(format!(
+            "{echoes_declined} ping(s) were declined. Measured: a body whose \
+             own sum is wrong under a perfectly good header, and a packet \
+             addressed to another host, both land here -- correct in both \
+             cases, and a fault for a sound ping addressed to us"
+        ));
+    }
+
+    // Speaking to a stranger. A packet addressed to a host whose hardware
+    // address is unknown used to be built and then dropped, so this kernel
+    // could only ever talk to a host it had already heard from and every
+    // *first* word to a stranger was lost.
+    if !crate::record_bool(&record, "held_for_a_stranger").unwrap_or(false) {
+        return Err(
+            "a packet to a host this kernel has never heard of was not held \
+             back. Measured with the hold removed: nothing waits, the answer \
+             arrives, and there is nothing left to send -- which is the \
+             behaviour this is meant to replace"
+                .to_string(),
+        );
+    }
+    if !crate::record_bool(&record, "answer_put_to_us").unwrap_or(false) {
+        return Err(
+            "no answer naming that host was accepted by the dispatcher. \
+             Nothing on this segment answers for an address nobody holds, so \
+             without it the release path never runs and would read as working"
+                .to_string(),
+        );
+    }
+    let waited = tally("waited_for_an_address");
+    let went = tally("sent_after_waiting");
+    let stuck = tally("unsent_after_waiting");
+    if waited == 0 {
+        return Err(
+            "an address was learned and no packet was waiting for it. The hold \
+             and the release are separate halves, and this is the half that \
+             takes the packet back out"
+                .to_string(),
+        );
+    }
+    if went == 0 {
+        return Err(format!(
+            "{waited} packet(s) came out of the table and none went out, \
+             {stuck} refused. A packet is taken once, so one taken and not \
+             sent is one lost -- the honest outcome, and still a loss"
+        ));
+    }
+    if stuck != 0 {
+        return Err(format!(
+            "{stuck} packet(s) were taken out and could not be sent. The \
+             address had just been learned, so the send had everything it needed"
+        ));
+    }
+
     // The design claim. A handler called from inside the device borrow still
     // runs and still counts -- only its attempt to use the device fails, and
     // it fails silently. Nothing but this field distinguishes the two shapes.
@@ -890,11 +986,22 @@ fn verify_recall(transcript: &str, learned: &str) -> Result<(), String> {
     }
     let known = crate::record_u64(&record, "known")
         .ok_or_else(|| format!("`{recall_event}` carried no `known`"))?;
-    if known != 1 {
+    // Two, and exactly two: the gateway, which answered on the wire, and the
+    // stranger that an answer was put to this kernel about, to exercise the
+    // release of a held packet. Delivery runs before this, so both are known
+    // by now.
+    //
+    // Kept exact rather than loosened. `learn` refuses an answer about an
+    // address nothing asked after, so the table can only hold hosts this
+    // kernel asked about -- and a count above two would mean that refusal
+    // stopped working, which is the fault this guard was written for.
+    const asked_after: u64 = 2;
+    if known != asked_after {
         return Err(format!(
-            "{known} host(s) are known, having asked about one and been \
-             answered once. More than one means something was believed that \
-             was never asked about"
+            "{known} host(s) are known, having asked after {asked_after}: the \
+             gateway, which answered on the wire, and the one an answer was \
+             put to this kernel about. More than that means something was \
+             believed that was never asked about"
         ));
     }
     // The address was volunteered back to the table with no question
@@ -1097,10 +1204,10 @@ mod tests {
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info"}"#,
             r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":true,"refusal":"","mac":"52:54:00:12:34:56","buffers":4,"kept":true}"#,
             r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":64,"received":64,"waited":2285,"sent_again":true,"bytes":64,"polls":777281,"learned":"52:55:0a:00:02:02","answered":true}
-{"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":"","known":1,"recalled":"52:55:0a:00:02:02","found":true,"unsolicited_refusal":"not_asked_for"}
+{"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":"","known":2,"recalled":"52:55:0a:00:02:02","found":true,"unsolicited_refusal":"not_asked_for"}
 {"schema":1,"event":"kernel.network_device.addressed","level":"info","unknown_refusal":"address_unknown","sent":true,"sent_bytes":42,"sent_refusal":"","asked_after_refusal":"10.0.2.77","answered":true,"answered_fiction":true}
 {"schema":1,"event":"kernel.network_device.address","level":"info","held_before":false,"discovered":true,"discover_refusal":"","offered":"10.0.2.15","offer_refusal":"","claimed":true,"claim_refusal":"","granted":"10.0.2.15","granted_by":"10.0.2.2","held_after":true,"polls":2}
-{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"resolution_questions":1,"question_put_to_us":true,"resolution_answers":1,"resolution_answers_refused":0,"resolution_answers_declined":0,"internet_seen":0,"handler_reached_device":true}
+{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"resolution_questions":1,"question_put_to_us":true,"resolution_answers":1,"resolution_answers_refused":0,"resolution_answers_declined":0,"echo_questions":1,"ping_put_to_us":true,"echo_answers":1,"echo_answers_refused":0,"echo_answers_declined":0,"held_for_a_stranger":true,"waiting_now":2,"answer_put_to_us":true,"waited_for_an_address":1,"sent_after_waiting":1,"unsent_after_waiting":0,"internet_seen":0,"handler_reached_device":true}
 {"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1,"pin_asserted_afterwards":false,"pin_checked_afterwards":true}
 {"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}
 {"schema":1,"event":"kernel.network_device.armed","level":"info","published":true,"line":11,"unmasked":true,"serviced":1,"unreadable":0,"last_signal":1,"pin_asserted":false,"still_unmasked":true}"#,
@@ -1328,7 +1435,7 @@ mod tests {
         // The failure this whole brick is about: the answer arrived, was read,
         // and was gone by the time anybody asked.
         let forgotten = good().replace(
-            r#""known":1,"recalled":"52:55:0a:00:02:02","found":true"#,
+            r#""known":2,"recalled":"52:55:0a:00:02:02","found":true"#,
             r#""known":0,"recalled":"00:00:00:00:00:00","found":false"#,
         );
         let error = verify_transcript(&forgotten).unwrap_err();
@@ -1347,9 +1454,10 @@ mod tests {
 
     #[test]
     fn knowing_more_hosts_than_were_asked_about_is_refused() {
-        // One question, one answer. A second host in the table is one that was
-        // believed without being asked about.
-        let extra = good().replace(r#""known":1"#, r#""known":2"#);
+        // Two questions were asked after and two hosts answered. A third in the
+        // table is one that was believed without being asked about, which is
+        // `learn`'s `not_asked_for` refusal having stopped working.
+        let extra = good().replace(r#""known":2"#, r#""known":3"#);
         let error = verify_transcript(&extra).unwrap_err();
         assert!(error.contains("never asked about"), "{error}");
     }
@@ -1880,5 +1988,100 @@ mod tests {
         );
         let error = verify_transcript(&declined).unwrap_err();
         assert!(error.contains("refusing to claim an address"), "{error}");
+    }
+
+    #[test]
+    fn a_ping_the_dispatcher_never_accepted_is_refused() {
+        let ignored = good().replace(r#""ping_put_to_us":true"#, r#""ping_put_to_us":false"#);
+        let error = verify_transcript(&ignored).unwrap_err();
+        assert!(error.contains("had nothing to answer"), "{error}");
+    }
+
+    #[test]
+    fn a_ping_not_read_as_one_is_refused() {
+        let unread = good().replace(r#""echo_questions":1"#, r#""echo_questions":0"#);
+        let error = verify_transcript(&unread).unwrap_err();
+        assert!(error.contains("was not read as one"), "{error}");
+    }
+
+    #[test]
+    fn a_ping_that_went_unanswered_is_refused() {
+        let silent = good().replace(r#""echo_answers":1"#, r#""echo_answers":0"#);
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("does not answer a ping"), "{error}");
+    }
+
+    #[test]
+    fn an_echo_that_could_not_be_sent_is_refused() {
+        // Measured: this is what a ping from a host the kernel has never heard
+        // of produces -- the answer is built and there is nowhere to send it.
+        let stuck = good().replace(r#""echo_answers_refused":0"#, r#""echo_answers_refused":1"#);
+        let error = verify_transcript(&stuck).unwrap_err();
+        assert!(error.contains("has yet to ask"), "{error}");
+    }
+
+    #[test]
+    fn a_ping_that_was_declined_is_refused() {
+        // Measured: a corrupt body under a good header, and a packet addressed
+        // elsewhere, both land here. Correct in both cases -- and a fault for a
+        // sound ping addressed to us, which is what this transcript holds.
+        let declined = good().replace(
+            r#""echo_answers_declined":0"#,
+            r#""echo_answers_declined":1"#,
+        );
+        let error = verify_transcript(&declined).unwrap_err();
+        assert!(error.contains("own sum is wrong"), "{error}");
+    }
+
+    #[test]
+    fn a_packet_to_a_stranger_that_was_not_held_is_refused() {
+        // Controlled live: remove the hold and this is what the transcript
+        // says -- the answer still arrives and nothing is left to send.
+        let dropped = good().replace(
+            r#""held_for_a_stranger":true"#,
+            r#""held_for_a_stranger":false"#,
+        );
+        let error = verify_transcript(&dropped).unwrap_err();
+        assert!(
+            error.contains("behaviour this is meant to replace"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_release_path_with_no_answer_to_trigger_it_is_refused() {
+        let unanswered =
+            good().replace(r#""answer_put_to_us":true"#, r#""answer_put_to_us":false"#);
+        let error = verify_transcript(&unanswered).unwrap_err();
+        assert!(error.contains("would read as working"), "{error}");
+    }
+
+    #[test]
+    fn an_address_learned_with_nothing_waiting_for_it_is_refused() {
+        // Measured before the answer was injected: the hold worked and this
+        // was 0, because holding and releasing are separate halves.
+        let nothing = good().replace(
+            r#""waited_for_an_address":1"#,
+            r#""waited_for_an_address":0"#,
+        );
+        let error = verify_transcript(&nothing).unwrap_err();
+        assert!(error.contains("takes the packet back out"), "{error}");
+    }
+
+    #[test]
+    fn a_packet_taken_out_and_never_sent_is_refused() {
+        let lost = good().replace(r#""sent_after_waiting":1"#, r#""sent_after_waiting":0"#);
+        let error = verify_transcript(&lost).unwrap_err();
+        assert!(
+            error.contains("one taken and not sent is one lost"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_packet_refused_after_its_address_was_learned_is_refused() {
+        let stuck = good().replace(r#""unsent_after_waiting":0"#, r#""unsent_after_waiting":1"#);
+        let error = verify_transcript(&stuck).unwrap_err();
+        assert!(error.contains("everything it needed"), "{error}");
     }
 }
