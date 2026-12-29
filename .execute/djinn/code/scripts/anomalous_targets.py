@@ -164,7 +164,8 @@ _uniscreen_radeon = {
     "uniscreen-radeon-reference": "reference",
 }
 _uniscreen_queue = {
-    f"uniscreen-queue-{mode}": f"queue-{mode}" for mode in ("run", "smoke", "reference")
+    f"uniscreen-{mode}": mode
+    for mode in ("queue-run", "queue-smoke", "queue-reference", "sdma-run", "sdma-smoke")
 }
 _uniscreen_proofs = {
     f"uniscreen-{part}-smoke": part for part in ("drawer", "tooltip", "palette", "shortcut", "card")
@@ -172,6 +173,7 @@ _uniscreen_proofs = {
 _vesper = {
     "vesper": "vesper/radeon/scripts/amd-display.sh",
     "vesper-edid": "vesper/edid/scripts/edid.sh",
+    "vesper-sdma-policy": "vesper/radeon/scripts/sdma-policy.sh",
 }
 _virtualbox = {
     "virtualbox": "image",
@@ -200,6 +202,8 @@ def targets() -> dict[str, str]:
         "uniscreen-queue-run": "Boot Uniscreen with a shared-memory Radeon renderer",
         "uniscreen-queue-smoke": "Check QEMU scanout and recovery with Radeon",
         "uniscreen-queue-reference": "Check QEMU scanout and recovery with software Mesa",
+        "uniscreen-sdma-run": "Boot Uniscreen with Radeon SDMA readback",
+        "uniscreen-sdma-smoke": "Check Radeon SDMA readback and recovery in QEMU",
         "uniscreen-render-smoke": "Run the guest rasterizer tests on the host",
         "uniscreen-smoke": "Test the renderer and exercise the Uniscreen guest in QEMU",
         **{
@@ -239,6 +243,9 @@ def targets() -> dict[str, str]:
         "proof": "Run the {} proof",
     }
     for name, script in _vesper.items():
+        if name == "vesper-sdma-policy":
+            descriptions[f"{name}-smoke"] = "Test Radeon SDMA packet policy without a GPU"
+            continue
         driver = Path(script).parts[1]
         descriptions[f"{name}-smoke"] = f"Test the Vesper {driver} driver with fixtures"
         descriptions[f"{name}-probe"] = f"Run the read-only Vesper {driver} host probe"

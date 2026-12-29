@@ -145,6 +145,10 @@ and sends each scene to Vesper on the host Radeon. **Settings → Display**
 shows the renderer alongside the guest adapter and Threshold scanout.
 If the renderer stops responding, the guest replays the frame on CPU.
 
+On the reference 8060S, use `./djinn run -- uniscreen-sdma-run` to try
+[Vesper's SDMA readback](docs/optional-runtime.md#radeon-sdma-readback).
+The same guest boots with a host renderer that submits its own copy commands.
+
 For a [standalone host preview](docs/optional-runtime.md#hosted-radeon-renderer),
 use `./djinn run -- uniscreen-radeon-run`. Linux owns the physical GPU
 and monitor in both modes.

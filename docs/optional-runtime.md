@@ -159,6 +159,37 @@ fixed machine and the private protocol. Linux retains the physical
 adapter and monitor. The guest still stages and presents a 1024 × 768
 RGB8 frame through Threshold.
 
+## Radeon SDMA readback
+
+On the reference Radeon 8060S with SDMA 6.1.1, use the [QEMU setup](#booted-uniscreen-renderer)
+above plus the libdrm and libdrm_amdgpu development packages. Mesa must
+expose the EGL device's render node, `GL_EXT_memory_object` and
+`GL_EXT_memory_object_fd`. Run as a normal user with access to that
+render node and the PCI identification words in sysfs.
+
+```sh
+./djinn run -- vesper-sdma-policy-smoke
+./djinn run -- uniscreen-sdma-smoke
+./djinn run -- uniscreen-sdma-run
+```
+
+The first command needs the NIL SDK, a C compiler and binutils. It checks
+the Ny packet policy in the strict VM and in a native executable without
+a GPU or libdrm. The second checks simulated allocation and fence failures
+before starting the hardware tests. A separate test renderer then reports
+a missing completion after GPU work finishes. Its expected fence error
+must be followed by five matching CPU scanouts. The regular renderer
+runs the late-response test separately. Use `ANOMALOUS_QEMU_ACCEL=kvm` and
+`ANOMALOUS_QEMU_ACCEL=tcg` to repeat them with each guest CPU backend.
+
+Look for `Vesper SDMA 6.1.1 ready, two full copies verified` in the host
+terminal. **Settings → Display** still shows **Vesper / Radeon via QEMU**.
+The change affects readback after the compute shader. Unsupported hardware
+or software GL fails startup. Use the standard queue or CPU launcher on
+other machines. Close QEMU and check the copy count and teardown message.
+See [ADR 0273](adr/0273-use-radeon-sdma-for-queued-readback.md) for the
+ownership and recovery boundaries.
+
 ## Refresh the shared runtime
 
 If you already have a compatible SDK, use the directory override above.
