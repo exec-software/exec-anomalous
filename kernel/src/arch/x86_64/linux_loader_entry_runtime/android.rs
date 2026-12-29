@@ -16,7 +16,8 @@
 //! Launch fourteen registers the usable suffix for one thread and holds
 //! the next naming request. Launch fifteen names that suffix and holds
 //! the interpreter's read-only protection request. Launch sixteen protects
-//! its RELRO pages and holds the BSS label request. Userspace selects policy.
+//! its RELRO pages and holds the BSS label request. Launch seventeen names
+//! the zero-fill suffix and holds a protection request inside that range.
 use super::*;
 #[path = "android_access.rs"]
 mod access;
@@ -24,6 +25,8 @@ mod access;
 mod altstack;
 #[path = "android_altstack_binding.rs"]
 mod binding;
+#[path = "android_bss.rs"]
+mod bss;
 pub(super) use altstack::read_descriptor;
 #[path = "android_entropy.rs"]
 mod entropy;
@@ -54,7 +57,7 @@ use anomalous_veil_protocol::{
 };
 pub(super) use mapping::stage_mapping;
 
-pub(super) const last_launch: u64 = 15;
+pub(super) const last_launch: u64 = 16;
 
 #[derive(Default)]
 pub(super) struct observation {
@@ -77,6 +80,8 @@ pub(super) struct observation {
     name: naming::event,
     stack_name: naming::event<20>,
     relro: protection::event,
+    bss: Option<crate::arch::x86_64::linux_loader_plan::android_bss_span>,
+    bss_name: naming::event<5>,
     refused_policy: Option<[u64; 4]>,
 }
 
@@ -98,6 +103,7 @@ pub(super) fn terminal_sequence(scenario: u64) -> u64 {
         13 => 15,
         14 => 16,
         15 => 17,
+        16 => 18,
         _ => fail("android_scenario"),
     }
 }
@@ -204,11 +210,16 @@ pub(super) fn check_operation(state: &runtime, value: scheduler_frame) {
             state.authenticated_request(15) && args == [15, value.source_index, 0, 0, 0, 0]
         }
         (2, 14..=last_launch, 71, request_operation) => state.authenticated_request(16),
-        (2, 15, 72 | 73, complete_operation) => {
+        (2, 15..=last_launch, 72 | 73, complete_operation) => {
             state.authenticated_request(16) && args == [16, value.source_index, 0, 0, 0, 0]
         }
-        (2, 15, 74, request_operation) => state.authenticated_request(17),
-        (2, 15, 75, complete_operation)
+        (2, 15..=last_launch, 74, request_operation) => state.authenticated_request(17),
+        (2, 16, 75 | 76, complete_operation) => {
+            state.authenticated_request(17) && args == [17, value.source_index, 0, 0, 0, 0]
+        }
+        (2, 16, 77, request_operation) => state.authenticated_request(18),
+        (2, 16, 78, complete_operation)
+        | (2, 15, 75, complete_operation)
         | (2, 14, 72, complete_operation)
         | (2, 13, 69, complete_operation)
         | (2, 12, 65, complete_operation)
@@ -492,7 +503,10 @@ pub(super) fn reject_completion(
         (14..=last_launch, 69, 15, 0) if current == stack.base => {
             naming::reject_stack(state, value.source_index)
         }
-        (15, 72, 16, 0) if current == stack.base => protection::reject(state, value.source_index),
+        (15..=last_launch, 72, 16, 0) if current == stack.base => {
+            protection::reject(state, value.source_index)
+        }
+        (16, 75, 17, 0) if current == stack.base => bss::reject(state, value.source_index),
         _ => fail("android_rejection_phase"),
     }
     // SAFETY: Only the authenticated observer's private return frame changes.
@@ -521,11 +535,18 @@ pub(super) fn complete(
     let publishing_stack = resume && sequence == 12 && state.scenario >= 11;
     let protecting = resume && sequence == 13 && state.scenario >= 12;
     let installing_stack = resume && sequence == 14 && state.scenario >= 13;
+    let naming_bss = resume && sequence == 17 && state.scenario >= 16;
     let reducing = resume && sequence == 16 && state.scenario >= 15;
     let naming_stack = resume && sequence == 15 && state.scenario >= 14;
     let naming = resume && sequence == 10 && state.scenario >= 9;
     let policy = resume && sequence == 11 && state.scenario >= 10;
-    if (naming || policy || protecting || installing_stack || naming_stack || reducing)
+    if (naming
+        || policy
+        || protecting
+        || installing_stack
+        || naming_stack
+        || reducing
+        || naming_bss)
         && value.source_index != 0
     {
         return reject_completion(state, frame, value);
@@ -568,6 +589,15 @@ pub(super) fn complete(
             && state.android.stack_mapping.ready()
             && state.fs.update.storage_is_cleared()
             && value.register_10 == sequence
+    } else if naming_bss {
+        state.calls == 76
+            && state
+                .android
+                .bss_name
+                .ready(state.reply_correlations[index])
+            && !state.execution.android_bss_named()
+            && state.fs.update.storage_is_cleared()
+            && value.register_10 == 0
     } else if reducing {
         state.calls == 73
             && state.android.relro.ready(state)
@@ -862,27 +892,43 @@ pub(super) fn complete(
         if !naming_stack {
             state.android.stack_name.checked(label, sequence, 15);
         }
-        state.execution.commit_android_stack_name(
+        let mut check = protection::inspection {
+            images: &mut state.readonly_images,
+            scratch: &mut state.mapping_readback,
+            circles: &state.circles,
+            terminal: !resume,
+        };
+        let bss = (state.scenario >= 16 && sequence >= 17).then(|| {
+            state.android.prepare_bss(
+                &mut state.execution,
+                &prepared,
+                &mut check,
+                state.boundaries[16].arguments,
+                sequence,
+            )
+        });
+        let bss_label = bss.as_ref().map(|update| update.label);
+        state.execution.commit_android_names(
             prepared,
             fresh,
             naming_stack.then_some([args[2], args[3]]),
             label,
+            bss,
             |execution, prepared| {
                 if state.scenario >= 15 && sequence >= 16 {
                     let args = state.boundaries[15].arguments;
                     state.android.relro.apply(
                         execution,
                         prepared,
-                        protection::inspection {
-                            images: &mut state.readonly_images,
-                            scratch: &mut state.mapping_readback,
-                            circles: &state.circles,
-                        },
+                        check,
                         reducing.then_some([args[0], args[1], args[2]]),
                     );
                 }
             },
         );
+        if naming_bss {
+            state.android.bss_name.committed(bss_label.unwrap());
+        }
         if naming_stack {
             state.android.stack_name.committed(label);
         }
@@ -967,6 +1013,7 @@ pub(super) fn capture_fault(state: &mut runtime, observer_fault: bool) {
     state.android.entropy = entropy::event::default();
     state.android.name = naming::event::default();
     state.android.stack_name = naming::event::default();
+    state.android.bss_name = naming::event::default();
     protection::clear(&mut state.readonly_images);
     state.android.relro = protection::event::empty;
 }
@@ -994,6 +1041,7 @@ pub(super) fn qualified(state: &runtime) -> bool {
                     | (13, 71)
                     | (14, 74)
                     | (15, 77)
+                    | (16, 80)
             ) && state
                 .android
                 .stack
@@ -1195,7 +1243,7 @@ pub(super) fn emit(
         mapping::emit_state(state, serial);
     }
     if state.scenario >= 9 {
-        naming::emit(state, serial, false);
+        naming::emit(state, serial, naming::kind::random_state);
     }
     if state.scenario >= 10 {
         emit_policy(state, serial);
@@ -1210,10 +1258,13 @@ pub(super) fn emit(
         altstack::emit(state, serial);
     }
     if state.scenario >= 14 {
-        naming::emit(state, serial, true);
+        naming::emit(state, serial, naming::kind::stack);
     }
     if state.scenario >= 15 {
         protection::emit(state, serial);
+    }
+    if state.scenario >= 16 {
+        naming::emit(state, serial, naming::kind::bss);
     }
     let held = &state.boundaries[state.raw_calls as usize - 1];
     let _ = write!(

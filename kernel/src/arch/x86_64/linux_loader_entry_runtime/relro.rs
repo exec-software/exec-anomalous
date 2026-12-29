@@ -28,6 +28,11 @@ pub(super) struct images {
     private: [u8; target::private.image_bytes()],
     executable: [u8; target::executable.image_bytes()],
     interpreter: [u8; target::interpreter.image_bytes()],
+    // Test-only journal for the writable interpreter load, including the
+    // initialized page. The runtime zeros this in place, off the kernel stack.
+    #[cfg(feature = "android_linker_test")]
+    pub(super) android_data:
+        [[u8; 4096]; crate::arch::x86_64::linux_loader_plan::android_bss_span::pages],
 }
 
 #[cfg(feature = "android_linker_test")]
@@ -46,6 +51,7 @@ impl images {
         self.private
             .iter()
             .chain(&self.interpreter)
+            .chain(self.android_data.iter().flatten())
             .all(|byte| *byte == 0)
     }
 }

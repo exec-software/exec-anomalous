@@ -28,6 +28,10 @@ pub(in crate::arch::x86_64) fn arguments(sequence: u64, raw: [u64; 6]) -> Option
         17 if matches!(raw, [0x5356_4d41, 0, 0x6018_d000, 0x1c000, 0x6000_d478, _]) => {
             Some([raw[0], raw[1], raw[2], raw[3], raw[4], 0])
         }
+        // Bionic asks for read-only access to four pages within its BSS.
+        18 if matches!(raw, [0x6019_8000, 0x4000, 1, ..]) => {
+            Some([raw[0], raw[1], raw[2], 0, 0, 0])
+        }
         _ => None,
     }
 }
@@ -36,7 +40,7 @@ pub(super) fn argument_count(sequence: u64) -> u64 {
     match sequence {
         11 => 1,
         12 => 6,
-        13 | 16 => 3,
+        13 | 16 | 18 => 3,
         14 => 2,
         15 | 17 => 5,
         _ => unreachable!(),
@@ -173,6 +177,22 @@ mod tests {
         assert_eq!(arguments(18, input), None);
         let words = core::array::from_fn(|i| i as u64 + 1);
         assert_eq!(frame(&words, 17), frame(&words, 15));
+    }
+
+    #[test]
+    fn held_bss_protection_is_distinct_from_relro_and_hides_scratch() {
+        let raw = [0x6019_8000, 0x4000, 1, 9, 8, 7];
+        assert_eq!(arguments(18, raw), Some([raw[0], raw[1], 1, 0, 0, 0]));
+        assert_eq!(arguments(16, raw), None);
+        for i in 0..3 {
+            for bit in 0..64 {
+                let mut changed = raw;
+                changed[i] ^= 1 << bit;
+                assert_eq!(arguments(18, changed), None);
+            }
+        }
+        let original = core::array::from_fn(|i| i as u64 + 1);
+        assert_eq!(frame(&original, 18), frame(&original, 16));
     }
 
     #[test]

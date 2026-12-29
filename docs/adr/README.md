@@ -284,6 +284,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0276 — Verify guest GPU addresses before presentation](0276-verify-guest-gpu-addresses.md) — Bind each checked readback to the submitted Radeon command page.
 - [0277 — Protect the Android linker's RELRO pages](0277-protect-the-android-linker-relro-pages.md) — Remove write access from the relocated segment and verify the next BSS naming request.
 - [0278 — Require CPU release before Radeon presentation](0278-require-cpu-release-before-presentation.md) — Publish a staged frame only after releasing its temporary CPU mapping.
+- [0279 — Name the Android linker's BSS](0279-name-the-android-linker-bss.md) — Bind a label to the zero-fill suffix and verify the request to protect libc globals.
 - [0280 — Use GPU-packed RGB for Uniscreen](0280-use-gpu-packed-rgb-for-uniscreen.md) — Pack the queue payload during the final paint pass and retain independent alpha checks.
 
 ### Decision numbers in earlier branches
