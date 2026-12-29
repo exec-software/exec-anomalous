@@ -804,6 +804,15 @@ mod file_transfer;
 #[cfg_attr(not(test), allow(dead_code))]
 mod address_resolution;
 
+// Who is where on this segment: the first thing above the device that keeps
+// anything.
+#[cfg_attr(not(test), allow(dead_code))]
+mod neighbours;
+
+// Where the one neighbour table lives.
+#[cfg_attr(not(test), allow(dead_code))]
+mod published_neighbours;
+
 // What an arriving frame says it is: the first thing above the device.
 #[cfg_attr(not(test), allow(dead_code))]
 mod ethernet_arrival;
@@ -1018,6 +1027,10 @@ pub fn speak_to_network_device() -> network_speech_report {
     let spoken = with_network_device(|device: &mut network_device| {
         let mut asking = [0u8; transmit_bytes];
         let asking_after = [10, 0, 2, 2];
+        // Record the question before it goes out. An answer to a question that
+        // was never asked is refused, so this has to happen first -- and the
+        // ordering is the guard, not a formality.
+        let _ = published_neighbours::with_neighbours(|known| known.ask(asking_after));
         let Ok(length) = build(&mut asking, device.mac(), [10, 0, 2, 15], asking_after) else {
             return (false, false, 0, 0, 0, 0, None);
         };
@@ -1056,6 +1069,14 @@ pub fn speak_to_network_device() -> network_speech_report {
                     if seen == 0 {
                         first = read;
                         learned = answers(&frame[..read], device.mac(), asking_after);
+                        // Hand the answer to the table, which decides for
+                        // itself whether to believe it.
+                        if let Ok(seen) = ethernet_arrival::read(&frame[..read], device.mac())
+                            && let Ok(said) = address_resolution::read(&frame[..read], &seen)
+                        {
+                            let _ =
+                                published_neighbours::with_neighbours(|known| known.learn(&said));
+                        }
                     }
                     seen += 1;
                     quiet = 0;
@@ -1132,6 +1153,71 @@ fn answers(frame: &[u8], mac: [u8; 6], asked_about: [u8; 4]) -> Option<[u8; 6]> 
     }
     // The answer itself: where to send to, for the host that was asked about.
     Some(said.sender_hardware)
+}
+
+/// What the kernel still knows once the call that learned it has returned.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_recall_report {
+    pub borrowed: bool,
+    pub refusal: &'static str,
+    /// How many hosts are known, and the one that was asked about.
+    pub known: usize,
+    pub recalled: [u8; 6],
+    pub found: bool,
+    /// What happens when the same answer arrives unsolicited: the table is
+    /// asked to believe it with no question outstanding. Reported because a
+    /// refusal nothing observes is a refusal nobody knows is there.
+    pub unsolicited_refusal: &'static str,
+}
+
+/// Ask the table what it knows, with no device and no frame involved.
+///
+/// The whole of this brick in one call. It borrows neither the device nor a
+/// buffer, sends nothing and reads nothing from the segment: if an address
+/// comes back out of here, the kernel kept it, because there is nowhere else
+/// it could have come from.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn recall_network_neighbour(protocol: [u8; 4]) -> network_recall_report {
+    use address_resolution::{reply, resolution};
+    use neighbours::learning_named;
+    use published_neighbours::{busy_named, with_neighbours};
+
+    match with_neighbours(|known| {
+        let recalled = known.look_up(protocol);
+        // And, with nothing outstanding, offer the table the very answer it
+        // already believes. It must still refuse: believing a host because it
+        // is already believed is how a cache is talked into keeping a lie
+        // after the host it learned from has gone.
+        let volunteered = resolution {
+            operation: reply,
+            sender_hardware: recalled.unwrap_or([1; 6]),
+            sender_protocol: protocol,
+            target_hardware: [0; 6],
+            target_protocol: [0; 4],
+        };
+        let refusal = match known.learn(&volunteered) {
+            Ok(_) => "",
+            Err(error) => learning_named(error),
+        };
+        (known.known(), recalled, refusal)
+    }) {
+        Ok((count, recalled, unsolicited_refusal)) => network_recall_report {
+            borrowed: true,
+            refusal: "",
+            known: count,
+            recalled: recalled.unwrap_or([0; 6]),
+            found: recalled.is_some(),
+            unsolicited_refusal,
+        },
+        Err(error) => network_recall_report {
+            borrowed: false,
+            refusal: busy_named(error),
+            known: 0,
+            recalled: [0; 6],
+            found: false,
+            unsolicited_refusal: "",
+        },
+    }
 }
 
 #[cfg(test)]
