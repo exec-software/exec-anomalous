@@ -143,7 +143,8 @@ On a Linux development host, follow the [QEMU setup](docs/optional-runtime.md#bo
 and run `./djinn run -- uniscreen-queue-run`. Anomalous boots in QEMU
 and sends each scene to Vesper on the host Radeon. The final paint shader
 [packs RGB8 for the guest](docs/adr/0280-use-gpu-packed-rgb-for-uniscreen.md).
-On compatible Q35 displays, Anomalous
+Anomalous [copies it once into private memory](docs/adr/0293-stage-queued-rgb8-directly.md)
+and rechecks the receipt. On compatible Q35 displays, it
 [writes four pixels at a time](docs/adr/0281-present-queued-rgb8-in-aligned-words.md)
 and verifies the full frame. **Settings → Display** shows the renderer
 alongside the guest adapter and Threshold scanout.

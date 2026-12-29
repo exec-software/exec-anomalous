@@ -290,6 +290,15 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0282 — Name the inference vessel Augur](0282-name-the-inference-vessel-augur.md) — Name the vessel kind that serves model inference and keep it distinct from an oracle, a familiar and an agent.
 - [0283 — Require Djinn management for every part repository](0283-require-djinn-management-for-every-part-repository.md) — Require the manifest and declared version Covenant reads, and choose the packaging route by toolchain.
 - [0284 — Mount HAG and Beholdd in the gigarepo](0284-mount-hag-and-beholdd-in-the-gigarepo.md) — Pin both as guest units at their area paths without creating a source dependency.
+- [0285 — Read device base addresses and capabilities](0285-read-device-base-addresses-and-capabilities.md)
+- [0286 — Decode virtio configuration structures](0286-decode-virtio-configuration-structures.md)
+- [0287 — Drive the virtio initialization handshake](0287-drive-the-virtio-initialization-handshake.md)
+- [0288 — Measure a device region by writing to it](0288-measure-a-device-region-by-writing-to-it.md)
+- [0289 — Prepare a virtio network function](0289-prepare-a-virtio-network-function.md)
+- [0290 — Probe a virtio network function in a booted kernel](0290-probe-a-virtio-network-function-in-a-booted-kernel.md)
+- [0291 — Agree a feature set with a real device](0291-agree-a-feature-set-with-a-real-device.md)
+- [0292 — Lay out a split virtqueue](0292-lay-out-a-split-virtqueue.md)
+- [0293 — Stage queued RGB8 directly in private memory](0293-stage-queued-rgb8-directly.md) — Copy the atomic payload once and recheck the receipt before presentation.
 
 ### Decision numbers in earlier branches
 
@@ -312,11 +321,7 @@ accepted decision has ever carried them.
 The Android mapping name and scheduler records were 0255 and 0256
 on their original review branches. They are now 0261 and 0262. The
 Windows utility and image planner keep 0255 and 0256.
-- [0285 — Read device base addresses and capabilities](0285-read-device-base-addresses-and-capabilities.md)
-- [0286 — Decode virtio configuration structures](0286-decode-virtio-configuration-structures.md)
-- [0287 — Drive the virtio initialization handshake](0287-drive-the-virtio-initialization-handshake.md)
-- [0288 — Measure a device region by writing to it](0288-measure-a-device-region-by-writing-to-it.md)
-- [0289 — Prepare a virtio network function](0289-prepare-a-virtio-network-function.md)
-- [0290 — Probe a virtio network function in a booted kernel](0290-probe-a-virtio-network-function-in-a-booted-kernel.md)
-- [0291 — Agree a feature set with a real device](0291-agree-a-feature-set-with-a-real-device.md)
-- [0292 — Lay out a split virtqueue](0292-lay-out-a-split-virtqueue.md)
+
+The Uniscreen queued-frame record was written as 0282 on its review branch
+while 0282 through 0284 were being taken on the mainline. It is now 0293.
+The number was never carried by an accepted decision under the old value.

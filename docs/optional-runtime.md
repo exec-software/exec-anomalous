@@ -149,6 +149,10 @@ The [last paint pass](adr/0280-use-gpu-packed-rgb-for-uniscreen.md)
 packs RGB8 directly in guest row order. The host keeps the alpha bytes
 private. The linked renderer and intermediate blur passes keep RGBA.
 
+The guest [copies the complete payload directly into private memory](adr/0293-stage-queued-rgb8-directly.md).
+It checks the receipt on both sides of the copy. A changed receipt
+discards the frame before the first display write.
+
 On a matching 24-bit Q35 display, the guest
 [groups four pixels into three aligned writes](adr/0281-present-queued-rgb8-in-aligned-words.md).
 It then reads back the entire frame before reporting
