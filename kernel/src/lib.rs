@@ -273,6 +273,24 @@ pub unsafe extern "C" fn kernel_main(
                 spoken.answered
             );
 
+            // Then send to that host by its protocol address alone, with no
+            // hardware address named anywhere in the call.
+            let addressed = arch::send_to_network_neighbour();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.addressed","level":"info","unknown_refusal":"{}","sent":{},"sent_bytes":{},"sent_refusal":"{}","asked_after_refusal":"{}.{}.{}.{}","answered":{},"answered_fiction":{}}}"#,
+                addressed.unknown_refusal,
+                addressed.sent,
+                addressed.sent_bytes,
+                addressed.sent_refusal,
+                addressed.asked_after_refusal[0],
+                addressed.asked_after_refusal[1],
+                addressed.asked_after_refusal[2],
+                addressed.asked_after_refusal[3],
+                addressed.answered,
+                addressed.answered_fiction
+            );
+
             // And then, with the speech finished and nothing borrowed, ask
             // the kernel what it still knows. No device, no frame: an address
             // that comes back here is one the kernel kept.

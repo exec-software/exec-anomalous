@@ -125,6 +125,134 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 /// This is the line the brick exists for. Opening a device and keeping it are
 /// different claims, and the difference only shows when a later call borrows
 /// it and the segment answers.
+/// The kernel's own event name for sending by protocol address.
+const addressed_event: &str = "kernel.network_device.addressed";
+
+/// Sending to a host named only by its protocol address.
+///
+/// What this can and cannot establish is worth stating plainly, because one
+/// of its two findings is about the segment and not the kernel.
+///
+/// **Established:** sending to a host whose hardware address was never learned
+/// refuses with `address_unknown`, by lookup, before any device is borrowed;
+/// and sending to the host that answered earlier succeeds with nothing in the
+/// call naming a hardware address.
+///
+/// **Not established here:** that the learned address is what reached the
+/// host. The same frame sent to a hardware address no host holds is *also*
+/// answered by this backend -- measured, three runs of three, with the real
+/// send removed entirely so that a leftover reply could not explain it. The
+/// destination field is therefore not what gets a frame delivered on this
+/// segment, and no live run against it can tell a correctly addressed frame
+/// from a misaddressed one. That the destination holds the learned address is
+/// established by the seven host tests that read the bytes.
+fn verify_addressed(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(addressed_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{addressed_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{addressed_event}`"));
+    };
+
+    // The refusal, which is this brick's actual claim: a caller that asks to
+    // send to a host nobody has heard of is told so, rather than having a
+    // frame go out to whatever six bytes happened to be lying around.
+    let unknown = crate::record_string(&record, "unknown_refusal").unwrap_or_default();
+    if unknown != "address_unknown" {
+        return Err(format!(
+            "sending to a host that was never learned gave {unknown:?}, where \
+             `address_unknown` was expected. An empty refusal means a frame \
+             went out to an address this kernel does not have"
+        ));
+    }
+
+    // The refusal says "ask again later". This is what says there will be
+    // something to ask about: the refused send recorded the question on its
+    // way out, so an answer to it can be believed when it arrives.
+    let outstanding = crate::record_string(&record, "asked_after_refusal").unwrap_or_default();
+    if outstanding != "10.0.2.77" {
+        return Err(format!(
+            "after refusing to send to 10.0.2.77 the table has {outstanding:?} \
+             outstanding. The refusal tells a caller to try again once the \
+             address is known, and nothing will ever learn it if the question \
+             was not recorded -- so the advice would be a dead end"
+        ));
+    }
+
+    if !crate::record_bool(&record, "sent").unwrap_or(false) {
+        let refusal = crate::record_string(&record, "sent_refusal").unwrap_or_default();
+        return Err(format!(
+            "sending to the host that answered earlier, by its protocol \
+             address, refused with {refusal:?}. Its hardware address is in \
+             the table -- the recall says so -- so the lookup is what failed"
+        ));
+    }
+    let bytes = crate::record_u64(&record, "sent_bytes").unwrap_or_default();
+    // Fourteen of header and twenty-eight of body. Pinned exactly, because a
+    // frame reported as longer than it is has the device transmitting whatever
+    // followed the body.
+    const expected_bytes: u64 = 14 + 28;
+    if bytes != expected_bytes {
+        return Err(format!(
+            "{bytes} bytes were reported sent, where {expected_bytes} is a \
+             header and the body that was handed over. A frame longer than \
+             its contents is one with somebody else's bytes on the end"
+        ));
+    }
+    if !crate::record_bool(&record, "answered").unwrap_or(false) {
+        return Err(
+            "the frame addressed by lookup went out and nothing came back. \
+             The segment answers this question when it is broadcast, so a \
+             silence here is the frame"
+                .to_string(),
+        );
+    }
+
+    // A tripwire, not an assertion about the kernel. This backend answers a
+    // frame addressed to a host that does not exist, so the control cannot
+    // discriminate; if it ever stops doing so, the control becomes meaningful
+    // and this check should start requiring it to be false.
+    let fiction = crate::record_bool(&record, "answered_fiction").unwrap_or(false);
+    if !fiction {
+        return Err(
+            "a frame addressed to a hardware address no host holds was NOT \
+             answered. That is the better outcome, and it means this \
+             backend has begun honouring the destination field -- so the \
+             control can now tell a correctly addressed frame from a \
+             misaddressed one, and this check should require it. Change the \
+             check; do not change the kernel"
+                .to_string(),
+        );
+    }
+
+    println!(
+        "A host that was never learned refused with address_unknown, by \
+         lookup, before any device was borrowed, leaving {outstanding} \
+         outstanding so a later attempt has something to go on. The host that answered \
+         earlier was then sent {bytes} bytes addressed by lookup alone -- no \
+         hardware address named anywhere in the call -- and answered. The \
+         same frame to a host that does not exist is answered too, so this \
+         segment does not honour the destination field: that the learned \
+         address is in the frame is established by host tests reading the \
+         bytes, not by this run."
+    );
+    Ok(())
+}
+
 /// The kernel's own event name for what it still knows.
 const recall_event: &str = "kernel.network_device.recall";
 
@@ -367,6 +495,7 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          receive queue has buffers, so buffers were returned to the device \
          and filled again. Nothing that opened the device was involved."
     );
+    verify_addressed(transcript)?;
     verify_recall(transcript, learned)?;
     Ok(())
 }
@@ -385,7 +514,8 @@ mod tests {
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info"}"#,
             r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":true,"refusal":"","mac":"52:54:00:12:34:56","buffers":4,"kept":true}"#,
             r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":64,"received":64,"waited":2285,"sent_again":true,"bytes":64,"polls":777281,"learned":"52:55:0a:00:02:02","answered":true}
-{"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":"","known":1,"recalled":"52:55:0a:00:02:02","found":true,"unsolicited_refusal":"not_asked_for"}"#,
+{"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":"","known":1,"recalled":"52:55:0a:00:02:02","found":true,"unsolicited_refusal":"not_asked_for"}
+{"schema":1,"event":"kernel.network_device.addressed","level":"info","unknown_refusal":"address_unknown","sent":true,"sent_bytes":42,"sent_refusal":"","asked_after_refusal":"10.0.2.77","answered":true,"answered_fiction":true}"#,
         )
     }
 
@@ -656,5 +786,100 @@ mod tests {
         );
         let error = verify_transcript(&held).unwrap_err();
         assert!(error.contains("not contention"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_addressed_send_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(addressed_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn sending_to_a_host_that_was_never_learned_must_refuse() {
+        // The failure this brick exists to prevent: a frame going out to
+        // whatever six bytes happened to be lying around.
+        let credulous = good().replace(
+            r#""unknown_refusal":"address_unknown""#,
+            r#""unknown_refusal":"""#,
+        );
+        let error = verify_transcript(&credulous).unwrap_err();
+        assert!(error.contains("does not have"), "{error}");
+    }
+
+    #[test]
+    fn refusing_for_the_wrong_reason_is_refused() {
+        // `no_device` would mean the device was borrowed and refused, which
+        // is not the same claim as the address not being known.
+        let wrong = good().replace(
+            r#""unknown_refusal":"address_unknown""#,
+            r#""unknown_refusal":"no_device""#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(
+            error.contains("where `address_unknown` was expected"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_lookup_that_fails_for_a_host_in_the_table_is_refused() {
+        let unsent = good().replace(
+            r#""sent":true,"sent_bytes":42,"sent_refusal":""#,
+            r#""sent":false,"sent_bytes":0,"sent_refusal":"address_unknown"#,
+        );
+        let error = verify_transcript(&unsent).unwrap_err();
+        assert!(error.contains("the lookup is what failed"), "{error}");
+    }
+
+    #[test]
+    fn a_frame_reported_longer_than_its_contents_is_refused() {
+        for length in ["64", "1522", "41"] {
+            let padded = good().replace(r#""sent_bytes":42"#, &format!(r#""sent_bytes":{length}"#));
+            let error = verify_transcript(&padded).unwrap_err();
+            assert!(error.contains("somebody else's bytes"), "{length}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_frame_addressed_by_lookup_that_goes_unanswered_is_refused() {
+        let quiet = good().replace(
+            r#""answered":true,"answered_fiction":true"#,
+            r#""answered":false,"answered_fiction":true"#,
+        );
+        let error = verify_transcript(&quiet).unwrap_err();
+        assert!(error.contains("a silence here is the frame"), "{error}");
+    }
+
+    #[test]
+    fn the_control_becoming_meaningful_asks_for_the_check_to_change() {
+        // Not a kernel failure: it is the better outcome, and the message says
+        // so. Pinned so that nobody reads the resulting red as a regression.
+        let honouring = good().replace(r#""answered_fiction":true"#, r#""answered_fiction":false"#);
+        let error = verify_transcript(&honouring).unwrap_err();
+        assert!(error.contains("do not change the kernel"), "{error}");
+        assert!(error.contains("better outcome"), "{error}");
+    }
+
+    #[test]
+    fn a_refusal_that_records_no_question_is_refused() {
+        // Removing the line that records it changed no live result until the
+        // transcript carried this field. The check is the only thing that
+        // makes that line load-bearing.
+        for left in ["0.0.0.0", "10.0.2.2"] {
+            let dead_end = good().replace(
+                r#""asked_after_refusal":"10.0.2.77""#,
+                &format!(r#""asked_after_refusal":"{left}""#),
+            );
+            let error = verify_transcript(&dead_end).unwrap_err();
+            assert!(
+                error.contains("the advice would be a dead end"),
+                "{left}: {error}"
+            );
+        }
     }
 }

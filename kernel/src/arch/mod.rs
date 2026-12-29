@@ -12,8 +12,9 @@ pub use x86_64::{probe_virtio_network, virtio_network_report};
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 #[allow(unused_imports)]
 pub use x86_64::{
-    network_device_report, network_recall_report, network_speech_report, open_network_device,
-    recall_network_neighbour, speak_to_network_device,
+    network_addressed_report, network_device_report, network_recall_report, network_speech_report,
+    open_network_device, recall_network_neighbour, send_to_network_neighbour,
+    speak_to_network_device,
 };
 
 #[allow(unused_imports)]

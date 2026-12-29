@@ -809,6 +809,10 @@ mod address_resolution;
 #[cfg_attr(not(test), allow(dead_code))]
 mod neighbours;
 
+// Sending to a host by its protocol address.
+#[cfg_attr(not(test), allow(dead_code))]
+mod send_to_neighbour;
+
 // Where the one neighbour table lives.
 #[cfg_attr(not(test), allow(dead_code))]
 mod published_neighbours;
@@ -1168,6 +1172,156 @@ pub struct network_recall_report {
     /// asked to believe it with no question outstanding. Reported because a
     /// refusal nothing observes is a refusal nobody knows is there.
     pub unsolicited_refusal: &'static str,
+}
+
+/// What came of sending to a host by its protocol address.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_addressed_report {
+    /// Sending to a host whose address was never learned. Must refuse, and
+    /// must refuse **without touching the device**.
+    pub unknown_refusal: &'static str,
+    /// Sending to the host that answered earlier, by its protocol address
+    /// alone. Nothing in this call names a hardware address.
+    pub sent: bool,
+    pub sent_bytes: usize,
+    pub sent_refusal: &'static str,
+    /// Whether the segment answered the frame that was addressed by lookup.
+    pub answered: bool,
+    /// What the table has outstanding once the refused send has returned.
+    ///
+    /// The refusal says to ask again later; this is what says there will be
+    /// anything to ask about. Without it, "records the question on the way
+    /// out" is a claim nothing observes -- removing the line that does it
+    /// changed no live result until this field existed.
+    pub asked_after_refusal: [u8; 4],
+    /// And whether it answered one addressed to a host that does not exist,
+    /// which is the control: if this is true as well, the destination field
+    /// is not what got the first frame delivered.
+    pub answered_fiction: bool,
+}
+
+/// Send to a host by its protocol address, and see whether that is enough.
+///
+/// The question this answers is not "does a frame go out" -- that was settled
+/// four bricks ago -- but whether a caller can now send to 10.0.2.2 **without
+/// naming six bytes of hardware address anywhere**.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn send_to_network_neighbour() -> network_addressed_report {
+    use published_network_device::with_network_device;
+    use send_to_neighbour::{send_to, unsent_named};
+
+    // An ARP request for this kernel's own address, as the body. Any host
+    // answering it proves the frame reached it; what is being tested is how
+    // the frame was addressed, not what it asked.
+    let mut body = [0u8; 28];
+    body[0..2].copy_from_slice(&[0, 1]);
+    body[2..4].copy_from_slice(&[0x08, 0x00]);
+    body[4] = 6;
+    body[5] = 4;
+    body[6..8].copy_from_slice(&1u16.to_be_bytes());
+    body[14..18].copy_from_slice(&[10, 0, 2, 15]);
+    body[24..28].copy_from_slice(&[10, 0, 2, 2]);
+
+    let mut report = network_addressed_report {
+        unknown_refusal: "",
+        sent: false,
+        sent_bytes: 0,
+        sent_refusal: "",
+        asked_after_refusal: [0; 4],
+        answered: false,
+        answered_fiction: false,
+    };
+
+    // A host nothing has ever asked about. This must refuse by lookup, before
+    // any device is borrowed.
+    if let Some(mac) = with_network_device(|device| device.mac()).ok()
+        && mac != [0; 6]
+    {
+        report.unknown_refusal = match send_to([10, 0, 2, 77], 0x0806, &body) {
+            Ok(_) => "",
+            Err(error) => unsent_named(error),
+        };
+        // What the refused send left behind for a later attempt to use.
+        if let Ok(Some(outstanding)) =
+            published_neighbours::with_neighbours(|known| known.asked_about())
+        {
+            report.asked_after_refusal = outstanding;
+        }
+    }
+
+    // Fill the device's own address into the body now that it is known.
+    let Ok(mac) = with_network_device(|device| device.mac()) else {
+        return report;
+    };
+    body[8..14].copy_from_slice(&mac);
+
+    match send_to([10, 0, 2, 2], 0x0806, &body) {
+        Ok(bytes) => {
+            report.sent = true;
+            report.sent_bytes = bytes;
+        }
+        Err(error) => {
+            report.sent_refusal = unsent_named(error);
+            return report;
+        }
+    }
+    report.answered = awaits_answer(mac);
+
+    // The control. The same frame to a hardware address no host holds: if the
+    // segment answers this too, then the destination field is not what
+    // delivered the first one and the lookup proved nothing.
+    let fiction = [0x02, 0x00, 0x00, 0x0d, 0xea, 0xd1];
+    let _ = with_network_device(|device| {
+        let mut frame = [0u8; send_to_neighbour::most_frame_bytes];
+        if let Ok(length) =
+            send_to_neighbour::frame_to(&mut frame, fiction, device.mac(), 0x0806, &body)
+        {
+            let _ = device.send(&frame[..length]);
+        }
+    });
+    report.answered_fiction = awaits_answer(mac);
+    report
+}
+
+/// Read until an ARP reply addressed to this interface arrives, or the segment
+/// stays quiet.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn awaits_answer(mac: [u8; 6]) -> bool {
+    use address_resolution::{read as read_resolution, reply};
+    use ethernet_arrival::{
+        address_resolution as carries_resolution, addressed, read as read_arrival,
+    };
+    use published_network_device::with_network_device;
+
+    // Long enough that a quiet result means quiet. Measured on this backend:
+    // an answer arrives either on the first read or after some fourteen to
+    // seventeen thousand.
+    const most_polls: u32 = 1 << 21;
+
+    with_network_device(|device| {
+        let mut frame = [0u8; 1522];
+        for _ in 0..most_polls {
+            match device.receive(&mut frame) {
+                Ok(Some(read)) => {
+                    let Ok(seen) = read_arrival(&frame[..read], mac) else {
+                        continue;
+                    };
+                    if seen.to != addressed::to_us || seen.carrying != carries_resolution {
+                        continue;
+                    }
+                    if read_resolution(&frame[..read], &seen)
+                        .is_ok_and(|said| said.operation == reply)
+                    {
+                        return true;
+                    }
+                }
+                Ok(None) => continue,
+                Err(_) => return false,
+            }
+        }
+        false
+    })
+    .unwrap_or(false)
 }
 
 /// Ask the table what it knows, with no device and no frame involved.
