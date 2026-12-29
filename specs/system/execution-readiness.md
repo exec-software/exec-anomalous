@@ -1,8 +1,8 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker signal stack name (2026-12-28)
+## Android 16 linker RELRO (2026-12-28)
 
-The pinned x86-64 `linker64` runs fifteen times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs sixteen times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -86,6 +86,21 @@ the guarded allocation. Bionic requests
 `mprotect(0x60180000, 40960, PROT_READ)` on its RELRO range. Three
 inputs are visible. This call remains pending until retirement.
 
+The sixteenth launch refuses result 1 on the protection request and
+accepts zero for the same pending call. The supervisor verifies the
+complete segment and compares the 40,960 relocated bytes before and
+after removing write permission. All ten pages remain readable. Write
+preflight fails on every page. The following writable load begins at
+`0x6018c000` after a two-page gap. Its first and last pages still
+accept write preflight.
+
+Bionic calls `prctl` at sequence 17 to name the 114,688 bytes starting
+at `0x6018d000` as `.bss`. This range excludes the initialized first
+page. The observer holds all five arguments. The supervisor verifies
+the protected contents, both earlier names, the registered stack and
+the guard again. It restores the original write permissions after
+retirement and before releasing any mapping.
+
 From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
@@ -112,8 +127,9 @@ loading, APKs and framework services remain open.
 [ADR 0267](../../docs/adr/0267-protect-the-android-linker-stack-prefix.md) ·
 [ADR 0270](../../docs/adr/0270-register-the-android-linker-signal-stack.md) ·
 [ADR 0272](../../docs/adr/0272-name-the-android-linker-signal-stack.md) ·
-[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a417407d5d580c2526723fc1e23ec9632fc12200/README.md) ·
-[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Signal%20Stack%20Name.md)
+[ADR 0276](../../docs/adr/0276-protect-the-android-linker-relro-pages.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/440c326dbfdb6ccc9175ee7ef0b9a6d8c343c0fb/README.md) ·
+[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20RELRO.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

@@ -572,6 +572,11 @@ The [fifteenth launch](../../docs/adr/0272-name-the-android-linker-signal-stack.
 names the registered suffix and checks both names at the next call.
 Bionic requests read-only protection for the interpreter's ten RELRO
 pages. The guest retires without changing those permissions.
+The [sixteenth launch](../../docs/adr/0276-protect-the-android-linker-relro-pages.md)
+makes all ten pages read-only and verifies their contents through
+the next request. The adjacent segment stays writable. Bionic asks
+to name its zero-fill range `.bss`. The guest leaves this request
+pending and restores the page permissions after the caller retires.
 
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
