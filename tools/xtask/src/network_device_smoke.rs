@@ -125,6 +125,111 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 /// This is the line the brick exists for. Opening a device and keeping it are
 /// different claims, and the difference only shows when a later call borrows
 /// it and the segment answers.
+/// The kernel's own event name for what the device signals.
+const signal_event: &str = "kernel.network_device.signals";
+
+/// What the device has been signalling while nobody listened.
+///
+/// No interrupt is taken and none is configured. The narrower question, which
+/// has to be settled first: **is the device telling anybody?** A driver that
+/// polls cannot tell a device that signals from one that does not, and the
+/// case for wiring an interrupt rests on there being something to deliver.
+fn verify_signals(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(signal_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{signal_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{signal_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    if !yes("described") {
+        return Err(
+            "the device describes no interrupt-status byte. The capability \
+             that names one has been decoded since this driver was written and \
+             was never mapped, so its absence here would mean the decoding was \
+             of something that is not there"
+                .to_string(),
+        );
+    }
+    if !yes("before_read") || !yes("after_read") {
+        return Err(
+            "the interrupt-status byte is described and could not be read. A \
+             window was admitted over it at bring-up, so a read that fails is \
+             the region and not the device"
+                .to_string(),
+        );
+    }
+
+    // The finding. Bit zero is a queue the device advanced.
+    const queue_signalled: u64 = 1;
+    let before = count("before");
+    let after = count("after");
+    if after & queue_signalled == 0 {
+        return Err(format!(
+            "a frame was sent and read and the device signalled {after}. Bit \
+             zero is a queue it advanced, and it advanced one -- so either it \
+             does not signal, or something else read the byte first and \
+             cleared it"
+        ));
+    }
+    if before & queue_signalled == 0 {
+        return Err(format!(
+            "the device signalled {before} before anything was asked of it, \
+             where bit zero was expected. Bring-up advances both queues, so \
+             this is where the evidence is that the device has been signalling \
+             all along and nothing has ever read it"
+        ));
+    }
+
+    // Read-to-clear, which is what makes every reading of this register a
+    // statement about the past rather than the present.
+    let again = count("again");
+    if again != 0 {
+        return Err(format!(
+            "reading the interrupt-status byte twice in a row reported \
+             {again} the second time. It clears on read, so a second read \
+             that still shows a signal means it does not -- and every reading \
+             of it would be a lie about when the signal happened"
+        ));
+    }
+
+    let frames = count("frames");
+    if frames == 0 {
+        return Err(
+            "nothing was received, so the signal this reports cannot be \
+             attributed to a queue advancing"
+                .to_string(),
+        );
+    }
+
+    println!(
+        "The device describes an interrupt-status byte, and it has been using \
+         it: {before} was already set before anything was asked of it, and \
+         {after} after {frames} frame(s) moved -- bit zero, a queue it \
+         advanced. Read twice in a row the second read reports {again}, so it \
+         clears on read. Nothing in this kernel has ever listened to it, and \
+         nothing here listens yet: what is established is that there is \
+         something to deliver."
+    );
+    Ok(())
+}
+
 /// The kernel's own event name for dispatching what arrives.
 const delivery_event: &str = "kernel.network_device.delivery";
 
@@ -705,6 +810,7 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          receive queue has buffers, so buffers were returned to the device \
          and filled again. Nothing that opened the device was involved."
     );
+    verify_signals(transcript)?;
     verify_delivery(transcript)?;
     verify_address(transcript)?;
     verify_addressed(transcript)?;
@@ -729,7 +835,8 @@ mod tests {
 {"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":"","known":1,"recalled":"52:55:0a:00:02:02","found":true,"unsolicited_refusal":"not_asked_for"}
 {"schema":1,"event":"kernel.network_device.addressed","level":"info","unknown_refusal":"address_unknown","sent":true,"sent_bytes":42,"sent_refusal":"","asked_after_refusal":"10.0.2.77","answered":true,"answered_fiction":true}
 {"schema":1,"event":"kernel.network_device.address","level":"info","held_before":false,"discovered":true,"discover_refusal":"","offered":"10.0.2.15","offer_refusal":"","claimed":true,"claim_refusal":"","granted":"10.0.2.15","granted_by":"10.0.2.2","held_after":true,"polls":2}
-{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"internet_seen":0,"handler_reached_device":true}"#,
+{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"internet_seen":0,"handler_reached_device":true}
+{"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1}"#,
         )
     }
 
@@ -1233,5 +1340,73 @@ mod tests {
         let short = good().replace(r#""registered":2"#, r#""registered":1"#);
         let error = verify_transcript(&short).unwrap_err();
         assert!(error.contains("where two were registered"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_signal_reading_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(signal_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn a_device_describing_no_status_byte_is_refused() {
+        let absent = good().replace(r#""described":true"#, r#""described":false"#);
+        let error = verify_transcript(&absent).unwrap_err();
+        assert!(
+            error.contains("decoding was of something that is not there"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_status_byte_that_cannot_be_read_is_refused() {
+        for field in [r#""before_read":true"#, r#""after_read":true"#] {
+            let unreadable = good().replace(field, &field.replace("true", "false"));
+            let error = verify_transcript(&unreadable).unwrap_err();
+            assert!(
+                error.contains("the region and not the device"),
+                "{field}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_queue_advancing_without_a_signal_is_refused() {
+        // Measured: with nothing sent and nothing received, `after` is 0. So
+        // a zero here alongside a frame means the device stopped signalling.
+        let quiet = good().replace(r#""after":1"#, r#""after":0"#);
+        let error = verify_transcript(&quiet).unwrap_err();
+        assert!(error.contains("either it does not signal"), "{error}");
+    }
+
+    #[test]
+    fn no_signal_before_anything_was_asked_is_refused() {
+        // This is where the evidence lives that the device has been signalling
+        // all along and nothing ever read it.
+        let fresh = good().replace(r#""before":1"#, r#""before":0"#);
+        let error = verify_transcript(&fresh).unwrap_err();
+        assert!(error.contains("signalling all along"), "{error}");
+    }
+
+    #[test]
+    fn a_status_byte_that_does_not_clear_on_read_is_refused() {
+        let sticky = good().replace(r#""again":0"#, r#""again":1"#);
+        let error = verify_transcript(&sticky).unwrap_err();
+        assert!(
+            error.contains("a lie about when the signal happened"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_signal_with_no_frame_to_attribute_it_to_is_refused() {
+        let nothing = good().replace(r#""again":0,"frames":1"#, r#""again":0,"frames":0"#);
+        let error = verify_transcript(&nothing).unwrap_err();
+        assert!(error.contains("cannot be attributed"), "{error}");
     }
 }

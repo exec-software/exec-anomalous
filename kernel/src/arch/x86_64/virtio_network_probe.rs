@@ -575,6 +575,12 @@ fn gate(report: &mut virtio_network_report, access: &mut ports) {
         notify_multiplier: report.notify_multiplier,
         device_base: report.device_base,
         device_length: report.device_length,
+        // The probe discovers and reports the interrupt-status structure but
+        // does not place it, so it has no address to hand over. Zero means
+        // the device described none, which leaves the driver polling -- which
+        // is what the probe was doing already.
+        interrupt_base: 0,
+        interrupt_length: 0,
         agreed_features: report.agreed_features,
         queue_size: report.queue_size,
         queue_total_length: report.queue_total_length,
@@ -1633,6 +1639,7 @@ mod tests {
                 base: 0x1_0000_4000,
                 length: 0x20,
             }),
+            interrupts: None,
         }));
         assert!(report.found);
         assert_eq!(report.refusal, "");

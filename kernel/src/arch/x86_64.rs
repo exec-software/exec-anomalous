@@ -1182,6 +1182,107 @@ pub struct network_recall_report {
     pub unsolicited_refusal: &'static str,
 }
 
+/// What the device has been signalling while nobody listened.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_signal_report {
+    /// Whether the device describes an interrupt-status byte at all. The
+    /// capability has been decoded since the beginning and never mapped, so
+    /// this was unknown rather than absent.
+    pub described: bool,
+    /// What it held before anything was asked of the device. Read-to-clear,
+    /// so this also arms the measurement: whatever it reports was signalled
+    /// before now, and the next read reports only what came after.
+    pub before: u8,
+    pub before_read: bool,
+    /// What it held after a frame was sent and an answer read. Bit 0 is a
+    /// queue the device advanced.
+    pub after: u8,
+    pub after_read: bool,
+    /// And immediately again, with nothing in between. Must be nothing: the
+    /// register clears on read, and a second read that still reports a signal
+    /// is a register that does not clear -- which would make every reading of
+    /// it a lie about when the signal happened.
+    pub again: u8,
+    pub frames: u32,
+}
+
+/// Ask the device whether it has been signalling.
+///
+/// No interrupt is taken here and none is configured. The question is narrower
+/// and has to be settled first: **is the device telling anybody?** A driver
+/// that polls cannot tell the difference between a device that signals and one
+/// that does not, and the whole case for wiring an interrupt rests on there
+/// being something to deliver.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn ask_what_the_device_signals() -> network_signal_report {
+    use published_network_device::with_network_device;
+
+    const most_polls: u32 = 1 << 19;
+
+    let mut report = network_signal_report {
+        described: false,
+        before: 0,
+        before_read: false,
+        after: 0,
+        after_read: false,
+        again: 0,
+        frames: 0,
+    };
+
+    let Ok(mac) = with_network_device(|device| device.mac()) else {
+        return report;
+    };
+
+    // Arm it: read once, so that anything reported afterwards was signalled
+    // after this point and not at some time during bring-up.
+    let _ = with_network_device(|device| {
+        report.described = device.signals();
+        if let Some(bits) = device.signalled() {
+            report.before = bits;
+            report.before_read = true;
+        }
+    });
+    if !report.described {
+        return report;
+    }
+
+    // Give the device something to signal about.
+    let gateway = [10, 0, 2, 2];
+    let mut body = [0u8; 28];
+    body[0..2].copy_from_slice(&[0, 1]);
+    body[2..4].copy_from_slice(&[0x08, 0x00]);
+    body[4] = 6;
+    body[5] = 4;
+    body[6..8].copy_from_slice(&1u16.to_be_bytes());
+    body[8..14].copy_from_slice(&mac);
+    body[14..18].copy_from_slice(&own_address::address_or_unassigned());
+    body[24..28].copy_from_slice(&gateway);
+    let _ = send_to_neighbour::send_to(gateway, ethernet_arrival::address_resolution, &body);
+
+    let mut frame = [0u8; 1522];
+    let mut polls = 0;
+    while report.frames == 0 && polls < most_polls {
+        polls += 1;
+        match with_network_device(|device| device.receive(&mut frame)) {
+            Ok(Ok(Some(_))) => report.frames += 1,
+            Ok(Ok(None)) => continue,
+            _ => break,
+        }
+    }
+
+    let _ = with_network_device(|device| {
+        if let Some(bits) = device.signalled() {
+            report.after = bits;
+            report.after_read = true;
+        }
+        // And at once again, with nothing done in between.
+        if let Some(bits) = device.signalled() {
+            report.again = bits;
+        }
+    });
+    report
+}
+
 /// What came of letting whatever arrived go to whoever wanted it.
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub struct network_delivery_report {

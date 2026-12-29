@@ -320,6 +320,20 @@ pub unsafe extern "C" fn kernel_main(
                 addressed.answered_fiction
             );
 
+            // And ask whether the device has been signalling all along.
+            let signals = arch::ask_what_the_device_signals();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.signals","level":"info","described":{},"before":{},"before_read":{},"after":{},"after_read":{},"again":{},"frames":{}}}"#,
+                signals.described,
+                signals.before,
+                signals.before_read,
+                signals.after,
+                signals.after_read,
+                signals.again,
+                signals.frames
+            );
+
             // And finally, the first receive that does not know what it is
             // waiting for: whatever arrives goes to whoever registered for it.
             let delivered = arch::deliver_what_arrives();

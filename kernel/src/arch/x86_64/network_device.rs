@@ -63,6 +63,11 @@ pub(super) struct found {
     pub(super) notify_multiplier: u32,
     pub(super) device_base: u64,
     pub(super) device_length: u32,
+    /// Where the interrupt-status byte is, or zero if the device describes
+    /// none. Zero means absent rather than address zero, which is not a
+    /// reachable device address here.
+    pub(super) interrupt_base: u64,
+    pub(super) interrupt_length: u32,
     pub(super) agreed_features: u64,
     /// The receive queue's size, and the bytes its three structures need.
     pub(super) queue_size: u16,
@@ -218,6 +223,13 @@ pub(super) struct network_device {
     pub(super) frame_address: u64,
     /// This interface's hardware address, as the device reported it.
     pub(super) mac: [u8; 6],
+    /// The interrupt-status byte, when the device describes one.
+    ///
+    /// **Read-to-clear**: reading it returns the bits set since the last read
+    /// and clears them. So a reader learns "something was signalled since I
+    /// last looked" and never "something is signalled now", and two readers
+    /// would take each other's answers. There is one reader.
+    pub(super) interrupts: Option<device_window>,
     /// How many completions have been taken off the receive queue. The used
     /// index counts every completion the device has ever made, so this is
     /// what says which of them this driver has looked at.
@@ -259,6 +271,24 @@ impl network_device {
     /// This interface's hardware address.
     pub(super) fn mac(&self) -> [u8; 6] {
         self.mac
+    }
+
+    /// Whether the device describes an interrupt-status byte at all.
+    pub(super) fn signals(&self) -> bool {
+        self.interrupts.is_some()
+    }
+
+    /// What the device has signalled since this was last called.
+    ///
+    /// `None` when the device describes no status byte or it cannot be read.
+    /// Otherwise bit 0 is a queue the device advanced and bit 1 is its
+    /// configuration changing.
+    ///
+    /// Reading clears, so calling this twice in a row reports the second time
+    /// as nothing signalled -- which is correct and is the thing most likely
+    /// to be mistaken for a device that went quiet.
+    pub(super) fn signalled(&self) -> Option<u8> {
+        self.interrupts.as_ref().and_then(|window| window.read8(0))
     }
 
     /// How many polls `send` will spend waiting for a slot before giving up.
@@ -874,6 +904,16 @@ fn offer(
 ) -> Option<network_device> {
     use crate::memory::physical::frame_size;
 
+    // The interrupt-status byte, if the device described one. Not a refusal
+    // when it did not, and not a refusal when the window will not admit it: a
+    // driver that polls needs nothing from this, and a bring-up that failed
+    // over a byte nobody reads would be a worse outcome than not reading it.
+    let interrupt_window = if about.interrupt_length == 0 {
+        None
+    } else {
+        device_window::new(about.interrupt_base, about.interrupt_length)
+    };
+
     // Each buffer is one frame: more than a packet needs, and the smallest
     // extent a source hands out, so the two agree without arithmetic.
     let (buffers_base, _) = match memory.take_cleared(offered_buffers) {
@@ -960,6 +1000,7 @@ fn offer(
         transmit_doorbell,
         first_buffer_address: seen.first_buffer_address,
         buffers: buffers_window,
+        interrupts: interrupt_window,
         buffer_length: seen.buffer_length,
         frame_address: seen.frame_address,
         mac: seen.mac,
@@ -1121,6 +1162,7 @@ mod receives_from_a_rude_device {
         ring: vec::Vec<u32>,
         buffers: vec::Vec<u32>,
         doorbells: vec::Vec<u32>,
+        status: vec::Vec<u32>,
         laid: queue_layout,
     }
 
@@ -1132,6 +1174,7 @@ mod receives_from_a_rude_device {
                 // One frame per buffer, as bring-up gives out.
                 buffers: vec![0u32; (buffers_in_the_queue as usize * frame_size as usize) / 4],
                 doorbells: vec![0u32; 64],
+                status: vec![0u32; 4],
                 laid,
             }
         }
@@ -1154,6 +1197,11 @@ mod receives_from_a_rude_device {
                 buffer_length: frame_size as u32,
                 frame_address: 0,
                 mac: us,
+                // The rude device gets one too, so that the status byte can
+                // be driven here as well -- including the case the live one
+                // cannot show, which is a device that describes the byte and
+                // never sets it.
+                interrupts: Some(device_window::over(&mut self.status, 4)),
                 taken: 0,
                 last_descriptor: 0,
                 sends_issued: 0,
@@ -1459,6 +1507,46 @@ mod receives_from_a_rude_device {
             table.deliver(&into[..60], us),
             super::super::deliveries::delivery::not_for_us
         );
+    }
+
+    #[test]
+    fn a_device_that_describes_a_status_byte_and_never_sets_it_reads_as_nothing() {
+        // The live device sets it, so a device that describes the byte and
+        // leaves it alone is only reachable here. It matters because the
+        // difference between "no signal" and "no status byte" is the
+        // difference between polling by choice and polling by necessity.
+        let mut piece = segment::new();
+        let mut driver = piece.driver();
+        assert!(driver.signals(), "the byte is described");
+        assert_eq!(
+            driver.signalled(),
+            Some(0),
+            "and nothing has been signalled"
+        );
+    }
+
+    #[test]
+    fn the_status_byte_reports_what_the_device_put_there() {
+        let mut piece = segment::new();
+        {
+            let window = device_window::over(&mut piece.status, 4);
+            // Bit zero: a queue the device advanced.
+            assert!(window.write8(0, 1));
+        }
+        let mut driver = piece.driver();
+        assert_eq!(driver.signalled(), Some(1));
+    }
+
+    #[test]
+    fn a_device_describing_no_status_byte_signals_nothing_rather_than_zero() {
+        // Told apart on purpose: `None` is "there is nothing to read" and
+        // `Some(0)` is "nothing was signalled". A driver that collapsed them
+        // could not tell a device with no status byte from a quiet one.
+        let mut piece = segment::new();
+        let mut driver = piece.driver();
+        driver.interrupts = None;
+        assert!(!driver.signals());
+        assert_eq!(driver.signalled(), None);
     }
 
     #[test]
