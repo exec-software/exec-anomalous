@@ -225,6 +225,138 @@ fn verify_clock(transcript: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The kernel's own event name for what the idle loop's attention has done.
+const attention_event: &str = "kernel.network_device.attention";
+
+/// What the idle loop's periodic attention amounted to.
+///
+/// A separate transcript from the plain smoke's, because it comes from a
+/// separate image: every other smoke image stops at `qemu_exit_success` well
+/// before `shell::run`, so **no smoke run has ever reached the kernel's idle
+/// loop**. This one does.
+pub fn verify_idle_transcript(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(attention_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{attention_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!(
+            "the transcript carried no `{attention_event}`, so boot never \
+             reached the shell's idle loop -- which is the one thing this \
+             image exists to show"
+        ));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+
+    let passes = count("passes");
+    let rounds = count("rounds");
+    let declined = count("declined");
+    let unreadable = count("unreadable");
+    let interval = count("interval");
+
+    if passes == 0 {
+        return Err("the idle loop never went round".to_string());
+    }
+    if interval == 0 {
+        return Err(
+            "attention is set to run every 0 ticks, so it runs on every wake \
+             and the interval decides nothing"
+                .to_string(),
+        );
+    }
+    if rounds == 0 {
+        return Err(format!(
+            "the loop went round {passes} time(s) and attention never ran once \
+             ({unreadable} pass(es) found no clock). Nothing periodic happens \
+             in the kernel's only steady state"
+        ));
+    }
+
+    // The interval, checked rather than trusted. Attention must decline far
+    // more often than it runs: a loop waking about a hundred times a second
+    // against an interval of {interval} ticks cannot honestly run every time.
+    if declined == 0 {
+        return Err(format!(
+            "attention ran on all {passes} pass(es) and declined none, against \
+             an interval of {interval} tick(s). Either the interval is not \
+             being applied or the clock is not advancing -- measured with the \
+             interval check removed: this is exactly what that looks like"
+        ));
+    }
+    if rounds > passes {
+        return Err(format!(
+            "attention ran {rounds} time(s) in {passes} pass(es)"
+        ));
+    }
+    if rounds + declined + unreadable != passes {
+        return Err(format!(
+            "{passes} pass(es) but {rounds} ran, {declined} declined and \
+             {unreadable} found no clock: a pass went unaccounted for"
+        ));
+    }
+
+    // And whether the periodic sweep actually swept. A loop that runs on time
+    // and does nothing is not a demonstration -- measured: with the probe
+    // stopped at three rounds it ran on time and gave up on nothing, because
+    // the third round sits exactly on the boundary and the boundary is `>`.
+    if !crate::record_bool(&record, "held_for_the_loop").unwrap_or(false) {
+        return Err(
+            "nothing was held for the idle loop to find, so a sweep that gave \
+             up on nothing cannot be told from one that does not work"
+                .to_string(),
+        );
+    }
+    let given_up_on = count("given_up_on");
+    if given_up_on == 0 {
+        return Err(format!(
+            "attention ran {rounds} time(s) over {} tick(s) of interval and gave \
+             up on nothing, though a packet was held for it with a measurable \
+             age. The loop runs on time and does no work",
+            rounds * interval
+        ));
+    }
+
+    // The packet held before the timer was armed must still be there. The
+    // periodic path is a second way into `expire`, and it must honour the same
+    // rule: nothing is dropped for an age nobody read.
+    if count("waiting_now") == 0 {
+        return Err(
+            "nothing is waiting any more, but the packet held before the timer \
+             was armed has an age nobody can measure and must survive every \
+             sweep. The periodic path is a second way into `expire` and it has \
+             to honour the same rule"
+                .to_string(),
+        );
+    }
+
+    println!(
+        "The kernel's idle loop is doing periodic work: {passes} pass(es) \
+         through `shell::run_session`, of which attention ran {rounds} time(s) \
+         and declined {declined} against an interval of {interval} tick(s) \
+         (about {} ms), finding no clock on {unreadable}. It gave up on {} \
+         packet(s) that had waited past answering, with {} still waiting. This \
+         is the first smoke image to get past `qemu_exit_success` into the loop \
+         the shipped kernel actually sits in.",
+        interval * 10,
+        count("given_up_on"),
+        count("waiting_now")
+    );
+    Ok(())
+}
+
 /// The kernel's own event name for giving up on packets that waited too long.
 const expiry_event: &str = "kernel.network_device.expiry";
 
@@ -2534,5 +2666,112 @@ mod tests {
         let lying = good().replace(r#""unknown_time_before":1"#, r#""unknown_time_before":0"#);
         let error = verify_transcript(&lying).unwrap_err();
         assert!(error.contains("before the timer is armed"), "{error}");
+    }
+
+    /// A transcript of the idle probe, as the live run writes it.
+    fn good_idle() -> String {
+        concat!(
+            r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1"}"#,
+            "\n",
+            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":250,"rounds":5,"declined":245,"unreadable":0,"given_up_on":1,"interval":50,"waiting_now":1,"held_for_the_loop":true}"#,
+        )
+        .to_string()
+    }
+
+    #[test]
+    fn the_idle_transcript_is_accepted() {
+        verify_idle_transcript(&good_idle()).expect("the live transcript");
+    }
+
+    #[test]
+    fn an_idle_transcript_with_no_attention_is_refused() {
+        // Controlled live by removing the call from the shell's loop: the run
+        // then ends at the prompt with no record at all, which is how the work
+        // is known to come from that loop and nowhere else.
+        let silent: String = good_idle()
+            .lines()
+            .filter(|line| !line.contains(attention_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_idle_transcript(&silent).unwrap_err();
+        assert!(
+            error.contains("never reached the shell's idle loop"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_idle_loop_that_never_went_round_is_refused() {
+        let still = good_idle().replace(r#""passes":250"#, r#""passes":0"#);
+        let error = verify_idle_transcript(&still).unwrap_err();
+        assert!(error.contains("never went round"), "{error}");
+    }
+
+    #[test]
+    fn an_interval_of_zero_is_refused() {
+        // Otherwise "periodic" means "on every wake", which is what the
+        // interval exists to prevent.
+        let always = good_idle().replace(r#""interval":50"#, r#""interval":0"#);
+        let error = verify_idle_transcript(&always).unwrap_err();
+        assert!(error.contains("interval decides nothing"), "{error}");
+    }
+
+    #[test]
+    fn attention_that_never_ran_is_refused() {
+        let never = good_idle()
+            .replace(r#""rounds":5"#, r#""rounds":0"#)
+            .replace(r#""declined":245"#, r#""declined":250"#);
+        let error = verify_idle_transcript(&never).unwrap_err();
+        assert!(error.contains("Nothing periodic happens"), "{error}");
+    }
+
+    #[test]
+    fn attention_that_declined_nothing_is_refused() {
+        // Controlled live by removing the interval check: rounds then equals
+        // passes exactly, 250 of each.
+        let eager = good_idle()
+            .replace(r#""rounds":5"#, r#""rounds":250"#)
+            .replace(r#""declined":245"#, r#""declined":0"#);
+        let error = verify_idle_transcript(&eager).unwrap_err();
+        assert!(error.contains("interval is not being applied"), "{error}");
+    }
+
+    #[test]
+    fn passes_that_do_not_add_up_are_refused() {
+        let lost = good_idle().replace(r#""declined":245"#, r#""declined":100"#);
+        let error = verify_idle_transcript(&lost).unwrap_err();
+        assert!(error.contains("went unaccounted for"), "{error}");
+    }
+
+    #[test]
+    fn an_idle_sweep_with_nothing_held_for_it_is_refused() {
+        let nothing = good_idle().replace(
+            r#""held_for_the_loop":true"#,
+            r#""held_for_the_loop":false"#,
+        );
+        let error = verify_idle_transcript(&nothing).unwrap_err();
+        assert!(
+            error.contains("cannot be told from one that does not work"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_loop_that_runs_on_time_and_sweeps_nothing_is_refused() {
+        // Measured: with the probe stopped at three rounds this is exactly
+        // what came back, because the third round sits on the boundary and the
+        // boundary is `>`.
+        let idle = good_idle().replace(r#""given_up_on":1"#, r#""given_up_on":0"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("runs on time and does no work"), "{error}");
+    }
+
+    #[test]
+    fn a_periodic_sweep_that_took_the_unmeasurable_packet_is_refused() {
+        // The periodic path is a second way into `expire` and has to honour
+        // the same rule: nothing is dropped for an age nobody read.
+        let greedy = good_idle().replace(r#""waiting_now":1"#, r#""waiting_now":0"#);
+        let error = verify_idle_transcript(&greedy).unwrap_err();
+        assert!(error.contains("age nobody can measure"), "{error}");
     }
 }

@@ -960,10 +960,15 @@ pub unsafe extern "C" fn kernel_main(
 
         // QEMU terminates here for smoke images. In normal images this is a no-op,
         // and the same built kernel enters the interactive environment.
+        //
+        // The idle probe is the one smoke image that does NOT stop here. It is
+        // measuring the shell's idle loop, which is past this line, and which
+        // no smoke run has ever reached.
         #[cfg(all(
             not(feature = "input_wait_test"),
             not(feature = "supervised_renderer_test"),
-            not(feature = "semantic_surface_transport_test")
+            not(feature = "semantic_surface_transport_test"),
+            not(feature = "network_idle_probe")
         ))]
         arch::qemu_exit_success();
         #[cfg(all(

@@ -39,6 +39,11 @@ ny_selectable_peer_test = ["ny_filter_peer_test"]
 # configuration space and measures its regions; maps nothing, runs no
 # handshake, and never enables decoding or bus mastering (ADR 0288).
 virtio_network_probe = ["smoke_test"]
+# Let boot reach the shell's idle loop -- the kernel's real steady state -- and
+# report what periodic attention does there before exiting. Every other smoke
+# image stops at `qemu_exit_success` well before `shell::run`, so without this
+# nothing has ever observed that loop running.
+network_idle_probe = ["smoke_test"]
 memory_test = ["smoke_test"]
 interrupt_test = ["smoke_test"]
 scheduler_test = ["smoke_test"]

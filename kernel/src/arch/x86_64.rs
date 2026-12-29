@@ -807,6 +807,15 @@ mod address_resolution;
 #[cfg_attr(not(test), allow(dead_code))]
 mod neighbours;
 
+// Work the network needs doing again later, done from the idle loop.
+//
+// Out of the test build entirely: it reaches for the one packet table, whose
+// accessor exists only outside tests, and there is nothing here that a host
+// test could exercise without one.
+#[cfg(not(test))]
+#[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
+mod periodic_attention;
+
 // Reading something the timer interrupt is allowed to change.
 #[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
 mod quiet_moment;
@@ -1287,6 +1296,104 @@ pub fn ask_whether_a_clock_is_running() -> network_clock_report {
         reads,
         ticks_a_second: interrupts::ticks_a_second(),
     }
+}
+
+/// One pass of the idle loop's attention to the network.
+///
+/// Called from the shell's idle loop, which wakes on every timer tick. Cheap,
+/// and usually declines: the cost of a pass that does nothing is one clock
+/// reading. Returns whether a round of work actually ran.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn attend_to_the_network() -> bool {
+    periodic_attention::attend()
+}
+
+/// What the idle loop's attention has amounted to.
+///
+/// Only the idle probe reads this. The counting behind it is unconditional, so
+/// that the shipped image and the probe image run the same loop doing the same
+/// work -- only the reporting is gated.
+#[cfg(feature = "network_idle_probe")]
+pub struct network_attention_report {
+    pub rounds: u32,
+    pub declined: u32,
+    pub unreadable: u32,
+    pub given_up_on: u32,
+    pub interval: u64,
+}
+
+/// What the idle loop's attention has amounted to so far.
+#[cfg(feature = "network_idle_probe")]
+pub fn what_attention_has_done() -> network_attention_report {
+    network_attention_report {
+        rounds: periodic_attention::rounds_run(),
+        declined: periodic_attention::passes_declined(),
+        unreadable: periodic_attention::passes_unreadable(),
+        given_up_on: periodic_attention::packets_given_up_on(),
+        interval: periodic_attention::interval(),
+    }
+}
+
+/// Hold one packet for a stranger, with a readable clock, for the idle loop to
+/// find.
+///
+/// Without this the probe shows a loop that runs on time and does nothing: the
+/// boot-time sweep has already taken the only packet with a measurable age, and
+/// the one left over has none by design. **A periodic sweep that never sweeps
+/// anything is not a demonstration**, so this leaves it something to find.
+///
+/// It goes through the ordinary `send_to`: the address is unknown, so the
+/// payload is held, and the tick it is held at is real.
+#[cfg(feature = "network_idle_probe")]
+pub fn hold_one_for_the_idle_loop() -> bool {
+    let stranger = [10, 0, 2, 202];
+    let offered = send_to_neighbour::send_to(stranger, 0x0800, b"for the idle loop to give up on");
+    matches!(offered, Err(send_to_neighbour::unsent::address_unknown))
+}
+
+/// Whether the idle probe has watched the loop for long enough.
+///
+/// Long enough means **several intervals**, not several passes: a probe that
+/// stopped after a fixed number of wakes could pass with the interval set to
+/// anything at all, including zero.
+#[cfg(feature = "network_idle_probe")]
+pub fn idle_probe_is_over(passes: u32) -> bool {
+    // Long enough for a packet held when the loop started to pass the span it
+    // is given to wait, and then some.
+    //
+    // The interval is half that span, so a round at the third interval sits
+    // exactly **on** the boundary -- and the boundary is `>`, not `>=`. Three
+    // rounds measured a loop running on time and sweeping nothing, which is
+    // not a demonstration. Five rounds clears it with an interval to spare.
+    const enough_rounds: u32 = 5;
+    const enough_passes: u32 = enough_rounds * 50;
+    passes >= enough_passes && periodic_attention::rounds_run() >= enough_rounds
+}
+
+/// Say what the idle loop's attention has amounted to, from inside the loop.
+#[cfg(feature = "network_idle_probe")]
+pub fn report_what_attention_has_done(
+    serial: &mut crate::console::serial_port,
+    passes: u32,
+    held_for_the_loop: bool,
+) {
+    use core::fmt::Write;
+
+    let done = what_attention_has_done();
+    let waiting = published_waiting_packets::with_waiting_packets(|packets| packets.held_count())
+        .unwrap_or_default();
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{}}}"#,
+        passes,
+        done.rounds,
+        done.declined,
+        done.unreadable,
+        done.given_up_on,
+        done.interval,
+        waiting,
+        held_for_the_loop
+    );
 }
 
 /// What came of giving up on packets that waited past answering.

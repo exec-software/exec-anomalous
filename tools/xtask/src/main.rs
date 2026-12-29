@@ -2602,6 +2602,21 @@ fn run() -> Result<(), String> {
             let image = build_image(&["smoke_test"])?;
             run_qemu_network_device_smoke(&image)
         }
+        Some("network-idle-smoke") => {
+            reject_extra_arguments(arguments)?;
+            // `network_idle_probe` implies `smoke_test` for the exit harness,
+            // and additionally suppresses the early exit so boot reaches
+            // `shell::run`. The loop under test is the one the shipped image
+            // runs; only where the machine stops is different.
+            let image = build_image(&["network_idle_probe"])?;
+            run_qemu_network_idle_smoke(&image)
+        }
+        Some("network-idle-image") => {
+            reject_extra_arguments(arguments)?;
+            let image = build_image(&["network_idle_probe"])?;
+            println!("idle probe image: {}", image.display());
+            Ok(())
+        }
         Some("image") => {
             reject_extra_arguments(arguments)?;
             let image = build_image(&[])?;
@@ -8843,6 +8858,36 @@ fn verify_network_device_smoke_output(status: ExitStatus, transcript: &str) -> R
         ));
     }
     network_device_smoke::verify_transcript(transcript)
+}
+
+fn run_qemu_network_idle_smoke(image: &Path) -> Result<(), String> {
+    // The same restricted backend the plain smoke uses: nothing listens on the
+    // host and nothing is forwarded into the guest. What differs is only where
+    // the kernel stops -- this image runs on into the shell's idle loop, which
+    // no other smoke image has ever reached.
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04")
+        .arg("-netdev")
+        .arg("user,id=idle0,restrict=on")
+        .arg("-device")
+        .arg("virtio-net-pci,netdev=idle0,disable-legacy=on,disable-modern=off");
+    run_qemu_with_transcript(command, smoke_timeout, verify_network_idle_smoke_output)
+}
+
+fn verify_network_idle_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report success for the idle image (process status: {:?})",
+            status.code()
+        ));
+    }
+    network_device_smoke::verify_idle_transcript(transcript)
 }
 
 fn run_qemu_virtio_network_probe_smoke(image: &Path) -> Result<(), String> {
