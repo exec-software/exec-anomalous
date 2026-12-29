@@ -17,13 +17,13 @@ open.
 
 ### Android linker
 
-[The Android linker](adr/0277-protect-the-android-linker-relro-pages.md) now makes its ten
-RELRO pages read-only. Next, handle Bionic's request to name the
-112 KiB zero-fill portion of the following data segment `.bss`.
-Verify the initialized first page stays outside the label, keep the
-registered thread word writable and check that RELRO remains in effect
-through the next call. Signal delivery and application entry remain
-separate milestones.
+[The Android linker](adr/0279-name-the-android-linker-bss.md) now names the 112 KiB
+zero-fill range `.bss`. Next, make the four pages occupied by
+`__dl___libc_globals` read-only. Bionic's reference trace then requests
+write access and restores read-only protection. Verify each transition
+against the same owner. Keep the thread word and neighboring pages
+writable, and preserve the earlier RELRO protection throughout.
+Signal delivery and application entry remain separate milestones.
 
 ### Desktop and file model
 

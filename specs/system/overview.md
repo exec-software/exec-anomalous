@@ -577,6 +577,11 @@ makes all ten pages read-only and verifies their contents through
 the next request. The adjacent segment stays writable. Bionic asks
 to name its zero-fill range `.bss`. The guest leaves this request
 pending and restores the page permissions after the caller retires.
+The [seventeenth launch](../../docs/adr/0279-name-the-android-linker-bss.md)
+names the 28 pages after the initialized data page. It preserves the
+live bytes and verifies the registered thread word on the next call.
+The observer holds Bionic's request to make four pages of libc globals
+read-only. The earlier RELRO protection stays in force.
 
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,

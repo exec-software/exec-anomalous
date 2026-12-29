@@ -279,6 +279,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0271 — Queue booted Uniscreen scenes for a host GPU](0271-queue-booted-uniscreen-scenes.md) — Render the guest scene on Linux and recover through the guest CPU after renderer loss.
 - [0272 — Name the Android linker's signal stack](0272-name-the-android-linker-signal-stack.md) — Name only the registered suffix and verify Bionic's pending RELRO request.
 - [0277 — Protect the Android linker's RELRO pages](0277-protect-the-android-linker-relro-pages.md) — Remove write access from the relocated segment and verify the next BSS naming request.
+- [0279 — Name the Android linker's BSS](0279-name-the-android-linker-bss.md) — Bind a label to the zero-fill suffix and verify the request to protect libc globals.
 
 ### Decision numbers in earlier branches
 
