@@ -1398,6 +1398,32 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
             }
             acknowledge(acknowledgement);
         }
+        // The network device, on whichever line configuration space named.
+        // Guarded rather than a literal, because the line is firmware's choice
+        // and this kernel has no business assuming it.
+        //
+        // The handler reads the device's interrupt-status byte and nothing
+        // else. ADR 0338 measured that this is what lowers its pin; on a
+        // level-triggered input a handler that skipped it would re-enter here
+        // immediately and forever. It takes no lock to do so, deliberately:
+        // see `network_interrupt` for why a handler must not take the
+        // device's borrow flag.
+        ours if super::network_interrupt::is_ours(ours) => {
+            if !pic_source_is_unmasked(
+                irq,
+                master_mask.load(Ordering::Relaxed),
+                slave_mask.load(Ordering::Relaxed),
+            ) {
+                interrupt_fatal(interrupt_fatal_reason::source_not_armed);
+            }
+            super::network_interrupt::service();
+            let in_service = read_pic_in_service(pic_slave_command_port);
+            let acknowledgement = acknowledgement_for(irq, in_service);
+            if acknowledgement == interrupt_acknowledgement::none {
+                interrupt_fatal(interrupt_fatal_reason::unexpected_source);
+            }
+            acknowledge(acknowledgement);
+        }
         _ => {
             interrupt_fatal(interrupt_fatal_reason::unexpected_source);
         }
@@ -1997,6 +2023,55 @@ fn unmask_keyboard_line() {
 fn mask_all_pic_lines() {
     write_master_mask(pic_all_masked);
     write_slave_mask(pic_all_masked);
+}
+
+/// Unmask the line the network device was found on.
+///
+/// **Call this last.** The device's pin is already asserted -- measured, not
+/// assumed -- so the interrupt arrives on the first instruction after the
+/// unmask. There is no quiet window afterwards in which to install a handler,
+/// and an unhandled vector is a triple fault rather than a wrong number.
+///
+/// Existing masks are preserved rather than replaced: the timer and keyboard
+/// are a policy `restrict_to_*` owns, and writing a whole mask byte here would
+/// silently revoke whichever of them was armed.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+pub(super) fn unmask_network_line(line: u8) -> bool {
+    use super::device_interrupts::placement_for;
+
+    let Some(placed) = placement_for(line, pic_master_vector) else {
+        return false;
+    };
+    let clear = |mask: u8, bit: u8| mask & !(1u8 << bit);
+
+    if placed.on_slave {
+        // The second controller reaches the processor only through the first,
+        // so unmasking the line alone would arm a source whose path is still
+        // closed -- indistinguishable from a device that never interrupts.
+        write_master_mask(clear(master_mask.load(Ordering::Relaxed), 2));
+        write_slave_mask(clear(slave_mask.load(Ordering::Relaxed), placed.bit));
+    } else {
+        write_master_mask(clear(master_mask.load(Ordering::Relaxed), placed.bit));
+    }
+
+    pic_source_is_unmasked(
+        line,
+        master_mask.load(Ordering::Relaxed),
+        slave_mask.load(Ordering::Relaxed),
+    )
+}
+
+/// Whether the network line is unmasked right now.
+///
+/// Read back rather than remembered, so that a `restrict_to_*` call undoing
+/// the unmask is visible instead of assumed away.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+pub(super) fn network_line_is_unmasked(line: u8) -> bool {
+    pic_source_is_unmasked(
+        line,
+        master_mask.load(Ordering::Relaxed),
+        slave_mask.load(Ordering::Relaxed),
+    )
 }
 
 fn write_master_mask(mask: u8) {

@@ -273,6 +273,14 @@ impl network_device {
         self.mac
     }
 
+    /// Where the interrupt-status byte is, for a reader that cannot take this
+    /// device's borrow -- an interrupt handler. Returns `None` when the device
+    /// describes none.
+    #[cfg_attr(test, allow(dead_code))]
+    pub(super) fn interrupt_status_region(&self) -> Option<(u64, u32)> {
+        self.interrupts.as_ref().map(|window| window.extent())
+    }
+
     /// Whether the device describes an interrupt-status byte at all.
     pub(super) fn signals(&self) -> bool {
         self.interrupts.is_some()
@@ -1516,7 +1524,7 @@ mod receives_from_a_rude_device {
         // difference between "no signal" and "no status byte" is the
         // difference between polling by choice and polling by necessity.
         let mut piece = segment::new();
-        let mut driver = piece.driver();
+        let driver = piece.driver();
         assert!(driver.signals(), "the byte is described");
         assert_eq!(
             driver.signalled(),
@@ -1533,7 +1541,7 @@ mod receives_from_a_rude_device {
             // Bit zero: a queue the device advanced.
             assert!(window.write8(0, 1));
         }
-        let mut driver = piece.driver();
+        let driver = piece.driver();
         assert_eq!(driver.signalled(), Some(1));
     }
 

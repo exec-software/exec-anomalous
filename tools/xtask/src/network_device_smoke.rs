@@ -125,6 +125,118 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 /// This is the line the brick exists for. Opening a device and keeping it are
 /// different claims, and the difference only shows when a later call borrows
 /// it and the segment answers.
+/// The kernel's own event name for arming the device's interrupt.
+const armed_event: &str = "kernel.network_device.armed";
+
+/// Whether an interrupt was actually delivered and serviced.
+///
+/// This is the first thing in this driver that the hardware caused rather than
+/// the kernel asked for. Everything before it was polled.
+fn verify_armed(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(armed_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{armed_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{armed_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    if !yes("published") {
+        return Err(
+            "the handler was never given what it needs to service the device, \
+             so no line should have been unmasked and none was"
+                .to_string(),
+        );
+    }
+    if !yes("unmasked") {
+        return Err(format!(
+            "line {} was not unmasked. The controllers are read back rather \
+             than trusted, so this is the write not having taken effect -- on \
+             a line past the first controller, most likely the cascade left \
+             closed, which arms a source whose path to the processor is shut",
+            count("line")
+        ));
+    }
+
+    // Everything below is only measured once the line was opened. On an early
+    // return these fields keep the value they were initialised with, and a
+    // guard that did not check `unmasked` first would pass on them vacuously.
+    let serviced = count("serviced");
+    if serviced == 0 {
+        return Err(
+            "the line was unmasked, the device's pin was already asserted, \
+             and no handler ran. Nothing was delivered"
+                .to_string(),
+        );
+    }
+    let unreadable = count("unreadable");
+    if unreadable != 0 {
+        return Err(format!(
+            "{unreadable} of {serviced} services could not read the device's \
+             status byte. Reading it is what lowers the pin, so a service that \
+             cannot read it has not acknowledged anything"
+        ));
+    }
+
+    // Bit zero is a queue the device advanced: evidence the handler saw a real
+    // signal rather than merely ran.
+    const queue_signalled: u64 = 1;
+    let last = count("last_signal");
+    if last & queue_signalled == 0 {
+        return Err(format!(
+            "a handler ran {serviced} time(s) and the last signal it read was \
+             {last}. Bit zero is a queue the device advanced, so this handler \
+             ran without the device having asked for it"
+        ));
+    }
+
+    // Measured: with the status read removed the kernel never gets past the
+    // interrupt and the run dies on its deadline. With it in place the pin is
+    // down by the time this is read.
+    if yes("pin_asserted") {
+        return Err(
+            "a handler ran and the device's pin is still asserted. On a \
+             level-triggered line that re-enters forever, and the only reason \
+             this transcript exists is that it has not yet"
+                .to_string(),
+        );
+    }
+    if !yes("still_unmasked") {
+        return Err(
+            "the line was unmasked and is masked again. The mask policy owns \
+             these registers, so something wrote a whole mask byte and revoked \
+             this line along with it"
+                .to_string(),
+        );
+    }
+
+    println!(
+        "An interrupt was delivered and serviced: line {}, {serviced} \
+         service(s), none unreadable, last signal {last} -- bit zero, a queue \
+         the device advanced. The pin is down, lowered by the handler reading \
+         the status byte, and the line is still unmasked. This is the first \
+         thing in this driver the hardware caused rather than the kernel \
+         asked for.",
+        count("line")
+    );
+    Ok(())
+}
+
 /// The kernel's own event name for how the device could interrupt.
 const interrupt_event: &str = "kernel.network_device.interrupts";
 
@@ -911,6 +1023,7 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          receive queue has buffers, so buffers were returned to the device \
          and filled again. Nothing that opened the device was involved."
     );
+    verify_armed(transcript)?;
     verify_interrupts(transcript)?;
     verify_signals(transcript)?;
     verify_delivery(transcript)?;
@@ -939,7 +1052,8 @@ mod tests {
 {"schema":1,"event":"kernel.network_device.address","level":"info","held_before":false,"discovered":true,"discover_refusal":"","offered":"10.0.2.15","offer_refusal":"","claimed":true,"claim_refusal":"","granted":"10.0.2.15","granted_by":"10.0.2.2","held_after":true,"polls":2}
 {"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"internet_seen":0,"handler_reached_device":true}
 {"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1,"pin_asserted_afterwards":false,"pin_checked_afterwards":true}
-{"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}"#,
+{"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}
+{"schema":1,"event":"kernel.network_device.armed","level":"info","published":true,"line":11,"unmasked":true,"serviced":1,"unreadable":0,"last_signal":1,"pin_asserted":false,"still_unmasked":true}"#,
         )
     }
 
@@ -1589,5 +1703,82 @@ mod tests {
                 r#""pin_checked_afterwards":false"#,
             );
         assert!(verify_transcript(&unchecked).is_ok());
+    }
+
+    #[test]
+    fn a_transcript_with_no_arming_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(armed_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn a_handler_never_given_what_it_needs_is_refused() {
+        let unpublished = good().replace(
+            r#""published":true,"line":11"#,
+            r#""published":false,"line":11"#,
+        );
+        let error = verify_transcript(&unpublished).unwrap_err();
+        assert!(
+            error.contains("no line should have been unmasked"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_line_that_did_not_actually_open_is_refused() {
+        // Controlled live: unmask the slave bit and leave the cascade closed,
+        // and the read-back catches it before anything runs.
+        let shut = good().replace(r#""unmasked":true"#, r#""unmasked":false"#);
+        let error = verify_transcript(&shut).unwrap_err();
+        assert!(error.contains("cascade left"), "{error}");
+    }
+
+    #[test]
+    fn an_unmasked_line_that_delivered_nothing_is_refused() {
+        // Controlled live: publish but never unmask, and serviced stays 0 with
+        // the pin still asserted. So a 0 here with the line open is a failure
+        // of delivery, not of arming.
+        let quiet = good().replace(r#""serviced":1"#, r#""serviced":0"#);
+        let error = verify_transcript(&quiet).unwrap_err();
+        assert!(error.contains("Nothing was delivered"), "{error}");
+    }
+
+    #[test]
+    fn a_service_that_could_not_read_the_status_byte_is_refused() {
+        let blind = good().replace(r#""unreadable":0"#, r#""unreadable":1"#);
+        let error = verify_transcript(&blind).unwrap_err();
+        assert!(error.contains("has not acknowledged anything"), "{error}");
+    }
+
+    #[test]
+    fn a_handler_that_ran_without_the_device_asking_is_refused() {
+        let unasked = good().replace(r#""last_signal":1"#, r#""last_signal":0"#);
+        let error = verify_transcript(&unasked).unwrap_err();
+        assert!(error.contains("without the device having asked"), "{error}");
+    }
+
+    #[test]
+    fn a_pin_left_asserted_by_the_handler_is_refused() {
+        // THE control of this commit: with the status read removed the kernel
+        // never gets past the interrupt and the run dies on its deadline. This
+        // guard is what notices if that protection is ever lost.
+        let stuck = good().replace(
+            r#""pin_asserted":false,"still_unmasked":true"#,
+            r#""pin_asserted":true,"still_unmasked":true"#,
+        );
+        let error = verify_transcript(&stuck).unwrap_err();
+        assert!(error.contains("re-enters forever"), "{error}");
+    }
+
+    #[test]
+    fn a_line_masked_again_afterwards_is_refused() {
+        let revoked = good().replace(r#""still_unmasked":true"#, r#""still_unmasked":false"#);
+        let error = verify_transcript(&revoked).unwrap_err();
+        assert!(error.contains("revoked this line"), "{error}");
     }
 }

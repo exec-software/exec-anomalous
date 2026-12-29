@@ -807,8 +807,14 @@ mod address_resolution;
 #[cfg_attr(not(test), allow(dead_code))]
 mod neighbours;
 
+// What an interrupt handler needs to service the network device.
+// The probe does not arm interrupts, so nothing in here is reached in that build.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+mod network_interrupt;
+
 // How a function on the bus can be made to interrupt, if it can.
-#[cfg_attr(not(test), allow(dead_code))]
+// As above: the probe reports the capability without acting on it.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
 mod device_interrupts;
 
 // Handing an arriving frame to whoever asked for that protocol.
@@ -1184,6 +1190,94 @@ pub struct network_recall_report {
     /// asked to believe it with no question outstanding. Reported because a
     /// refusal nothing observes is a refusal nobody knows is there.
     pub unsolicited_refusal: &'static str,
+}
+
+/// What came of actually arming the device's interrupt.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_armed_report {
+    /// Whether the handler was given what it needs to service the device.
+    pub published: bool,
+    pub line: u8,
+    /// Whether the line was unmasked, read back from the controllers rather
+    /// than assumed from the write having been issued.
+    pub unmasked: bool,
+    /// How many times a handler serviced the device, and how many of those
+    /// could not read its status byte. The second must be zero: a service that
+    /// cannot read the byte cannot lower the pin.
+    pub serviced: u32,
+    pub unreadable: u32,
+    /// What the last service read out of the byte. Bit zero is a queue the
+    /// device advanced -- evidence the handler saw a real signal rather than
+    /// merely ran.
+    pub last_signal: u8,
+    /// Whether the pin is still asserted now. If a handler ran and the pin is
+    /// down, the handler is what lowered it.
+    pub pin_asserted: bool,
+    /// Whether the line survived the mask policy being applied afterwards.
+    pub still_unmasked: bool,
+}
+
+/// Arm the device's interrupt, and see whether one arrives.
+///
+/// **Order matters and is the mitigation, not a check.** The handler is given
+/// what it needs *before* the line is unmasked, because the pin is already
+/// asserted and the interrupt arrives on the first instruction after the
+/// unmask. There is no window afterwards, and an unhandled vector is a triple
+/// fault rather than a wrong number.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn arm_the_device_interrupt() -> network_armed_report {
+    let mut report = network_armed_report {
+        published: false,
+        line: device_interrupts::line_unassigned,
+        unmasked: false,
+        serviced: 0,
+        unreadable: 0,
+        last_signal: 0,
+        pin_asserted: false,
+        still_unmasked: false,
+    };
+
+    let how = ask_how_the_device_interrupts();
+    if !how.found || !how.wired {
+        return report;
+    }
+    report.line = how.line;
+
+    // Where the status byte is. Read from the device rather than kept by this
+    // function, so that the handler and the driver cannot disagree about it.
+    let Ok(Some((base, length))) =
+        published_network_device::with_network_device(|device| device.interrupt_status_region())
+    else {
+        return report;
+    };
+
+    // First: make servicing possible.
+    report.published = network_interrupt::publish(base, length, how.line);
+    if !report.published {
+        return report;
+    }
+
+    // Only then: open the path.
+    report.unmasked = interrupts::unmask_network_line(how.line);
+    if !report.unmasked {
+        return report;
+    }
+
+    // The pin was asserted before this ran, so an interrupt is already due.
+    // Give it somewhere to land: a short window with interrupts enabled.
+    for _ in 0..(1u32 << 12) {
+        if network_interrupt::serviced_count() > 0 {
+            break;
+        }
+        core::hint::spin_loop();
+    }
+
+    report.serviced = network_interrupt::serviced_count();
+    report.unreadable = network_interrupt::unreadable_count();
+    report.last_signal = network_interrupt::last_signal_seen();
+    report.pin_asserted = ask_how_the_device_interrupts().pin_asserted;
+    report.still_unmasked = interrupts::network_line_is_unmasked(how.line);
+    report
 }
 
 /// How the device could be made to interrupt, if anything were listening.

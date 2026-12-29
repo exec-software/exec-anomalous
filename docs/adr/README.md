@@ -344,6 +344,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0336 — A device with no manners](0336-a-device-with-no-manners.md) — Accepted an in-process device double, reached by handing the driver its buffer extent as one window instead of building one per frame, which closed four of the five properties the polite live segment made unmeasurable.
 - [0337 — The device was telling us](0337-the-device-was-telling-us.md) — Accepted mapping and reading the interrupt-status byte, whose capability had been decoded and discarded since the driver was written, and measured that the device has signalled every queue advance since bring-up with nothing listening.
 - [0338 — Which way it would arrive](0338-which-way-it-would-arrive.md) — Accepted reading how the function can be made to interrupt before building anything that depends on it, finding INTA# on line 11 asserted with nothing servicing it, MSI-X also available, and that reading the status byte is what lowers the pin.
+- [0339 — The first thing we did not ask for](0339-the-first-thing-we-did-not-ask-for.md) — Accepted arming the network device's interrupt, with the handler reading its status byte outside the device's borrow lease so it cannot deadlock against the main path, and delivered and serviced one.
 
 ### Decision numbers in earlier branches
 
