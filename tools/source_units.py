@@ -36,7 +36,7 @@ UNITS = {
     "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
     "oculus": unit("e342b65be6199bb135db89a8538a6086b6b059e3", "v1-rc.1", True),
     "vessels/cleanup": unit("aca96c4455038b35df35363b25922cae7e92fce1", "v1-rc.1", False),
-    "vesper/radeon": unit("032ba3a86eb8621505b849a65f8b267791f6f8e7", "v1-rc.4", False),
+    "vesper/radeon": unit("2c690c84f138aa74b5e3cf0b710b2b1172f96920", "v1-rc.5", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
     "rite/covenant-plan": unit("5564a8fc3f5db22d84c20db6a4c220ff3efa2808", "v1-rc.1", False),
@@ -99,7 +99,7 @@ UNITS = {
     "vessels/supervised-renderer": unit(
         "6135e962d78fdaaa4399513ec016b2d71e2e82de", "v1-rc.1", True
     ),
-    "vessels/workspace-service": unit("624055facf97b5ce983b301f67e68ac588767ec2", "v1-rc.3", True),
+    "vessels/workspace-service": unit("4b659e36f6f4d3087cabcdf6a4dae44b138671d3", "v1-rc.4", True),
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),

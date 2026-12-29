@@ -16,6 +16,31 @@ const stride: usize = 1024 * 3;
 const rows: usize = 768;
 const per_chunk: usize = 334;
 const record: usize = 12;
+const sdma_tag: u32 = u32::from_le_bytes(*b"SDM1");
+const sdma_header: usize = 76;
+const sdma_per_chunk: usize = 331;
+// The existing display rite admits a 40-byte base plus whole RGB triples.
+const _: () =
+    assert!((sdma_header - 40).is_multiple_of(3) && sdma_header + sdma_per_chunk * record <= 4056);
+
+// A logical readback role has no relation to a guest or host address.
+// Accept only a full-frame COPY_LINEAR to the next alternating slot.
+// The host checks the packet again and owns all physical relocation.
+fn sdma_request(sequence: u32) -> [u32; 10] {
+    let slot = (sequence - 1) & 1;
+    [
+        sequence,
+        slot,
+        1,
+        0x2f_ffff,
+        0,
+        0x1000_0000,
+        0,
+        0x2000_0000 + slot * 0x40_0000,
+        0,
+        0,
+    ]
+}
 const _: () = assert!(records + (1792 + 24) * record <= output && output + rows * stride <= extent);
 
 // A fixed virtual function in the development machine contract. Never use a
@@ -88,6 +113,7 @@ struct scene {
 pub(super) struct queue<'a> {
     words: &'a [AtomicU32],
     pub(super) provider: u32,
+    pub(super) sdma: bool,
     sequence: u32,
     partial: Option<scene>,
     next: usize,
@@ -102,14 +128,17 @@ impl<'a> queue<'a> {
         let link = Self {
             words,
             provider,
+            sdma: words[7].load(Ordering::Relaxed) == sdma_tag,
             sequence: 0,
             partial: None,
             next: 0,
         };
         (matches!(provider, 3 | 4)
             && link.live()
-            && link.words[4..8]
+            && (!link.sdma || provider == 3)
+            && link.words[4..7]
                 .iter()
+                .chain(&link.words[8..24])
                 .all(|w| w.load(Ordering::Acquire) == 0))
         .then_some(link)
     }
@@ -119,7 +148,7 @@ impl<'a> queue<'a> {
             && self.words[1].load(Ordering::Relaxed) == 1
             && self.words[2].load(Ordering::Relaxed) == extent as u32
             && self.words[3].load(Ordering::Relaxed) == self.provider
-            && self.words[7].load(Ordering::Relaxed) == 0
+            && self.words[7].load(Ordering::Relaxed) == if self.sdma { sdma_tag } else { 0 }
     }
 
     pub(super) fn assembling(&self) -> bool {
@@ -129,15 +158,35 @@ impl<'a> queue<'a> {
     // The incoming bytes are the exact copied body of an admitted display
     // update. Only publish once the final contiguous record has been copied.
     pub(super) fn push(&mut self, bytes: &[u8]) -> Result<bool, &'static str> {
-        if bytes.len() < 40
-            || bytes[..4] != [40, 0, 2, 0]
-            || bytes[4..8] != *b"VRQ1"
-            || bytes[28..40] != [0; 12]
+        let (header, limit) = if self.sdma {
+            (sdma_header, sdma_per_chunk)
+        } else {
+            (40, per_chunk)
+        };
+        if bytes.len() < header || bytes[..4] != [header as u8, 0, 2, 0] || bytes[4..8] != *b"VRQ1"
         {
             return Err("header");
         }
         let field =
             |i| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]) as usize;
+        let sequence = self.sequence.checked_add(1).ok_or("exhausted")?;
+        if self.sdma {
+            // Validate every chunk, including the last one used for publication.
+            let expected = sdma_request(sequence);
+            if field(28) != sequence as usize
+                || field(32) != expected[1] as usize
+                || bytes[36..40] != *b"SDM1"
+                || bytes[72..76] != [0; 4]
+                || expected[2..]
+                    .iter()
+                    .enumerate()
+                    .any(|(i, &word)| field(40 + 4 * i) != word as usize)
+            {
+                return Err("sdma_packet");
+            }
+        } else if bytes[28..40] != [0; 12] {
+            return Err("header");
+        }
         let shape = scene {
             ops: field(8),
             layers: field(12),
@@ -155,8 +204,8 @@ impl<'a> queue<'a> {
         }
         let total = shape.ops + shape.layers;
         if offset >= total
-            || count != per_chunk.min(total - offset)
-            || bytes.len() != 40 + count * record
+            || count != limit.min(total - offset)
+            || bytes.len() != header + count * record
         {
             return Err("length");
         }
@@ -167,7 +216,7 @@ impl<'a> queue<'a> {
             return Err("generation");
         }
         let start = (records + offset * record) / 4;
-        for (i, word) in bytes[40..].chunks_exact(4).enumerate() {
+        for (i, word) in bytes[header..].chunks_exact(4).enumerate() {
             self.words[start + i].store(
                 u32::from_le_bytes([word[0], word[1], word[2], word[3]]),
                 Ordering::Relaxed,
@@ -178,7 +227,14 @@ impl<'a> queue<'a> {
         if self.next != total {
             return Ok(false);
         }
-        self.sequence = self.sequence.checked_add(1).ok_or("exhausted")?;
+        if self.sdma {
+            self.words[12].store(sequence, Ordering::Relaxed);
+            self.words[13].store(field(32) as u32, Ordering::Relaxed);
+            for (i, dst) in self.words[14..22].iter().enumerate() {
+                dst.store(field(40 + 4 * i) as u32, Ordering::Relaxed);
+            }
+        }
+        self.sequence = sequence;
         for (i, value) in [shape.ops, shape.layers, shape.blur, total * record]
             .into_iter()
             .enumerate()
@@ -207,11 +263,22 @@ impl<'a> queue<'a> {
             }
             let done = self.words[5].load(Ordering::Acquire);
             if done == self.sequence {
-                return if self.words[6].load(Ordering::Relaxed) == 1 {
-                    Ok(())
-                } else {
-                    Err("refused")
-                };
+                if self.words[6].load(Ordering::Relaxed) != 1 {
+                    return Err("refused");
+                }
+                if self.sdma {
+                    let expected = sdma_request(self.sequence);
+                    if self.words[22].load(Ordering::Relaxed) != self.sequence
+                        || self.words[23].load(Ordering::Relaxed) != expected[1] + 1
+                        || self.words[12..22]
+                            .iter()
+                            .zip(expected)
+                            .any(|(w, value)| w.load(Ordering::Relaxed) != value)
+                    {
+                        return Err("sdma_receipt");
+                    }
+                }
+                return Ok(());
             }
             if done.checked_add(1) != Some(self.sequence) {
                 return Err("stale");
@@ -236,7 +303,9 @@ impl<'a> queue<'a> {
 
     pub(super) fn finish(&mut self) -> Result<(u32, usize), &'static str> {
         self.wait(|| false)?;
-        let chunks = self.next.div_ceil(per_chunk);
+        let chunks = self
+            .next
+            .div_ceil(if self.sdma { sdma_per_chunk } else { per_chunk });
         self.partial = None;
         self.next = 0;
         Ok((self.sequence, chunks))
@@ -415,5 +484,92 @@ mod tests {
         words[3].store(4, Ordering::Release);
         assert_eq!(q.finish(), Err("withdrawn"));
         assert!(q.assembling());
+    }
+
+    fn sdma_body(sequence: u32, ops: usize, offset: usize) -> Vec<u8> {
+        let packet = sdma_request(sequence);
+        let count = sdma_per_chunk.min(ops - offset);
+        let mut bytes = std::vec![0; 76 + count * record];
+        bytes[..8].copy_from_slice(&[76, 0, 2, 0, b'V', b'R', b'Q', b'1']);
+        for (i, field) in [(8, ops), (20, offset), (24, count)] {
+            bytes[i..i + 4].copy_from_slice(&(field as u32).to_le_bytes());
+        }
+        bytes[28..32].copy_from_slice(&sequence.to_le_bytes());
+        bytes[32..36].copy_from_slice(&packet[1].to_le_bytes());
+        bytes[36..40].copy_from_slice(b"SDM1");
+        for (dst, word) in bytes[40..72].chunks_exact_mut(4).zip(&packet[2..]) {
+            dst.copy_from_slice(&word.to_le_bytes());
+        }
+        bytes[76..].fill(0x3e);
+        bytes
+    }
+
+    #[test]
+    fn sdma_requires_a_fresh_radeon_peer_and_exact_logical_packet() {
+        let words = region();
+        let mut ordinary = queue::start(&words).unwrap();
+        assert!(ordinary.push(&sdma_body(1, 1, 0)).is_err());
+        words[7].store(sdma_tag, Ordering::Release);
+        words[3].store(4, Ordering::Release);
+        assert!(queue::start(&words).is_none());
+        words[3].store(3, Ordering::Release);
+        for word in &words[8..24] {
+            word.store(1, Ordering::Release);
+            assert!(queue::start(&words).is_none());
+            word.store(0, Ordering::Release);
+        }
+        let mut q = queue::start(&words).unwrap();
+        assert!(q.push(&body(1, 0, 0)).is_err());
+        let valid = sdma_body(1, 332, 0);
+        for offset in 28..76 {
+            let mut invalid = valid.clone();
+            invalid[offset] ^= 1;
+            assert_eq!(q.push(&invalid), Err("sdma_packet"));
+            assert!(!q.assembling());
+        }
+        assert_eq!(q.push(&valid), Ok(false));
+        let mut wrong = sdma_body(1, 332, 331);
+        wrong[60] ^= 1;
+        assert_eq!(q.push(&wrong), Err("sdma_packet"));
+        assert_eq!(words[4].load(Ordering::Acquire), 0);
+        assert_eq!(words[12].load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn sdma_alternates_only_after_a_matching_receipt_and_rechecks_after_staging() {
+        let words = region();
+        words[7].store(sdma_tag, Ordering::Release);
+        let mut q = queue::start(&words).unwrap();
+        for sequence in 1..=4 {
+            for offset in (0..1792).step_by(sdma_per_chunk) {
+                assert_eq!(
+                    q.push(&sdma_body(sequence, 1792, offset)),
+                    Ok(offset == 1655)
+                );
+            }
+            assert_eq!(words[4].load(Ordering::Acquire), sequence);
+            let slot = (sequence - 1) & 1;
+            assert_eq!(words[13].load(Ordering::Relaxed), slot);
+            assert_eq!(
+                words[19].load(Ordering::Relaxed),
+                0x2000_0000 + slot * 0x0040_0000
+            );
+            assert_eq!(words[records / 4].load(Ordering::Relaxed), 0x3e3e_3e3e);
+            words[6].store(1, Ordering::Relaxed);
+            words[5].store(sequence, Ordering::Release);
+            assert_eq!(q.wait(|| false), Err("sdma_receipt"));
+            words[22].store(sequence, Ordering::Relaxed);
+            words[23].store(slot + 1, Ordering::Relaxed);
+            assert_eq!(q.wait(|| false), Ok(()));
+            for word in &words[12..24] {
+                word.fetch_xor(1, Ordering::Relaxed);
+                assert_eq!(q.finish(), Err("sdma_receipt"));
+                word.fetch_xor(1, Ordering::Relaxed);
+            }
+            assert_eq!(q.finish(), Ok((sequence, 6)));
+            assert_eq!(q.push(&sdma_body(sequence, 1, 0)), Err("sdma_packet"));
+        }
+        q.sequence = u32::MAX;
+        assert_eq!(q.push(&sdma_body(1, 1, 0)), Err("exhausted"));
     }
 }

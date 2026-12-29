@@ -47,7 +47,9 @@ desktop with GPU compute shaders and compares the result with the
 workspace CPU rasterizer. The [QEMU queue](adr/0271-queue-booted-uniscreen-scenes.md)
 extends this to the booted guest with firmware scanout, bounded waiting
 and local replay. [Vesper SDMA](adr/0273-use-radeon-sdma-for-queued-readback.md)
-now submits a Ny-built copy to the reference 8060S through Linux amdgpu.
+submits a Ny-built copy to the reference 8060S through Linux amdgpu.
+The [booted workspace](adr/0274-direct-radeon-readback-from-the-guest.md)
+selects alternating readback slots and the supervisor checks each receipt.
 Measure readback, staging and input latency separately
 before selecting a new presentation strategy.
 

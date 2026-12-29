@@ -278,6 +278,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0270 — Register the Android linker's alternate signal stack](0270-register-the-android-linker-signal-stack.md) — Bind the guarded suffix to the initial thread and verify the next naming request.
 - [0271 — Queue booted Uniscreen scenes for a host GPU](0271-queue-booted-uniscreen-scenes.md) — Render the guest scene on Linux and recover through the guest CPU after renderer loss.
 - [0273 — Use Radeon SDMA for queued readback](0273-use-radeon-sdma-for-queued-readback.md) — Verify Vesper copy commands on the 8060S with Linux-managed GPU resources.
+- [0274 — Direct Radeon readback from the guest](0274-direct-radeon-readback-from-the-guest.md) — Check each logical copy request and receipt across the workspace, supervisor and renderer.
 
 ### Decision numbers in earlier branches
 

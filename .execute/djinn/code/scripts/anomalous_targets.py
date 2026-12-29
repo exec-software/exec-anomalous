@@ -203,6 +203,7 @@ def targets() -> dict[str, str]:
         "uniscreen-queue-smoke": "Check QEMU scanout and recovery with Radeon",
         "uniscreen-queue-reference": "Check QEMU scanout and recovery with software Mesa",
         "uniscreen-sdma-run": "Boot Uniscreen with Radeon SDMA readback",
+        "uniscreen-sdma-guest-smoke": "Check guest SDMA commands and CPU replay in QEMU without a GPU",
         "uniscreen-sdma-smoke": "Check Radeon SDMA readback and recovery in QEMU",
         "uniscreen-render-smoke": "Run the guest rasterizer tests on the host",
         "uniscreen-smoke": "Test the renderer and exercise the Uniscreen guest in QEMU",
@@ -983,6 +984,9 @@ def run(root: Path, name: str, args: list[str]) -> int:
             # first so a failed import check can never reuse a stale image.
             work.xtask("uniscreen-image")
             work.command("vesper/radeon/scripts/uniscreen.sh", _uniscreen_radeon[name])
+        elif name == "uniscreen-sdma-guest-smoke":
+            work.xtask("uniscreen-queue-image")
+            work.command("python3", "-B", "scripts/uniscreen-queue.py", "guest-check")
         elif name in _uniscreen_queue:
             work.xtask("uniscreen-queue-image")
             work.command("vesper/radeon/scripts/uniscreen.sh", _uniscreen_queue[name])
