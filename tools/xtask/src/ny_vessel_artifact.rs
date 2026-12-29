@@ -47,9 +47,6 @@ pub(super) const image_base: u64 = user_window + 0x1000;
 /// failure path; the kernel maps the pair as one extent, so this costs no
 /// mapping against the three a circle admits.
 pub(super) const image_pages: u64 = 2;
-pub(super) const state_base: u64 = user_window + 0x3000;
-pub(super) const arena_base: u64 = user_window + 0x4000;
-pub(super) const mailbox_base: u64 = user_window + 0x5000;
 pub(super) const page_size: u64 = 0x1000;
 
 /// What the vessel is expected to produce, stated once. The vessel writes
@@ -97,9 +94,31 @@ const expected_object_imports: [&str; 17] = [
     "nyrt_str_length",
 ];
 
-/// Identifies the header the kernel parses, so a payload from some other
-/// stage cannot be mistaken for this one.
-pub(super) const header_magic: u64 = 0x4e59_5f56_4553_5331;
+/// The code, state and arena are adjacent. Derive their bounds from the
+/// fixed addresses, so approval and header emission use the same profile.
+#[derive(Clone, Copy)]
+struct vessel_layout {
+    magic: u64,
+    state: u64,
+    arena: u64,
+    mailbox: u64,
+}
+
+const native_layout: vessel_layout = vessel_layout {
+    magic: 0x4e59_5f56_4553_5331,
+    state: image_base + image_pages * page_size,
+    arena: user_window + 0x4000,
+    mailbox: user_window + 0x5000,
+};
+
+/// Only a post-boot console catalog may select this layout.
+const expanded_layout: vessel_layout = vessel_layout {
+    magic: 0x4e59_5f56_4553_5332,
+    state: user_window + 0x9000,
+    arena: user_window + 0xb000,
+    mailbox: user_window + 0xf000,
+};
+
 /// magic, image length, entry, peer entry, console return, input return,
 /// yield return, exit return, failure, mode cell, fill return, declare return,
 /// send return, receive return. Append new addresses at the end so existing
@@ -107,6 +126,7 @@ pub(super) const header_magic: u64 = 0x4e59_5f56_4553_5331;
 pub(super) const header_bytes: usize = 14 * 8;
 
 pub(super) struct artifact {
+    layout: vessel_layout,
     /// The relocation-free wrapper the kernel link consumes.
     pub(super) object: PathBuf,
     /// The vessel's RX bytes, as they must appear in its code extent.
@@ -284,20 +304,26 @@ pub(super) fn package_image(
     } else {
         "anomalous_ny_vessel_peer_entry"
     };
-    let artifact = checked_artifact(wrapper, image_bytes(root, &elf)?, peer_symbol, |name| {
-        symbol_u64_from_listing(&symbols, name)
-    })?;
+    let artifact = checked_artifact(
+        native_layout,
+        wrapper,
+        image_bytes(root, &elf)?,
+        peer_symbol,
+        |name| symbol_u64_from_listing(&symbols, name),
+    )?;
     write_wrapper(root, &output, &artifact)?;
     Ok(artifact)
 }
 
 fn checked_artifact(
+    layout: vessel_layout,
     wrapper: PathBuf,
     image: Vec<u8>,
     peer_symbol: &str,
     symbol: impl Fn(&str) -> Result<u64, String>,
 ) -> Result<artifact, String> {
     let artifact = artifact {
+        layout,
         object: wrapper,
         image,
         entry: symbol("anomalous_ny_vessel_entry")?,
@@ -414,10 +440,11 @@ fn check_layout(
     artifact: &artifact,
     symbol: impl Fn(&str) -> Result<u64, String>,
 ) -> Result<(), String> {
+    let layout = artifact.layout;
     if artifact.entry != image_base {
         return Err("Ny vessel entry is not at the base of its code page".into());
     }
-    if artifact.image.is_empty() || artifact.image.len() as u64 > image_pages * page_size {
+    if artifact.image.is_empty() || artifact.image.len() as u64 > layout.state - image_base {
         return Err("Ny vessel RX image does not fit its code extent".into());
     }
     for (name, address) in [
@@ -437,9 +464,9 @@ fn check_layout(
         }
     }
     // The mode cell is the one header address that is not code. It has to be
-    // inside the vessel's own state page, because the host writes it and must
-    // not be able to reach the region or the mailbox through this header.
-    if !(state_base..state_base + page_size).contains(&artifact.mode_cell)
+    // inside the first state page for either layout. The host writes it and
+    // must not be able to reach the arena or mailbox through this header.
+    if !(layout.state..layout.state + page_size).contains(&artifact.mode_cell)
         || !artifact.mode_cell.is_multiple_of(8)
     {
         return Err("Ny vessel mode cell lies outside its state page".into());
@@ -447,13 +474,8 @@ fn check_layout(
     let state = symbol("anomalous_ny_vessel_state_start")?;
     let arena = symbol("anomalous_ny_vessel_arena_start")?;
     let arena_end = symbol("anomalous_ny_vessel_arena_end")?;
-    if state != state_base || arena != arena_base || arena_end != arena_base + page_size {
+    if state != layout.state || arena != layout.arena || arena_end != layout.mailbox {
         return Err("Ny vessel writable layout differs from the mapped profile".into());
-    }
-    // The vessel allocates through the runtime, so the region must not reach
-    // the mailbox the kernel owns.
-    if arena_end > mailbox_base {
-        return Err("Ny vessel region overlaps the kernel-owned mailbox".into());
     }
     Ok(())
 }
@@ -513,7 +535,7 @@ fn header_words(artifact: &artifact) -> [u64; header_bytes / 8] {
     // The array's length is `header_bytes`, so the words written here and the
     // extent the kernel requires are one statement rather than two.
     [
-        header_magic,
+        artifact.layout.magic,
         artifact.image.len() as u64,
         artifact.entry,
         artifact.peer_entry,
@@ -665,7 +687,8 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         return Err("normal kernel contains a Ny vessel test symbol".into());
     }
     for marker in [
-        &header_magic.to_le_bytes()[..],
+        &native_layout.magic.to_le_bytes()[..],
+        &expanded_layout.magic.to_le_bytes()[..],
         expected_first_message,
         b"kernel.ny_vessel.",
         b"kernel.console_loader.",
@@ -712,7 +735,8 @@ mod tests {
             assert!(verify_absent(&format!("{symbol} R 120000 8\n"), b"").is_err());
         }
         for marker in [
-            &header_magic.to_le_bytes()[..],
+            &native_layout.magic.to_le_bytes()[..],
+            &expanded_layout.magic.to_le_bytes()[..],
             expected_first_message,
             b"kernel.ny_vessel.image.prepared",
             b"kernel.console_loader.accepted",

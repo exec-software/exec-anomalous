@@ -64,7 +64,7 @@ fn approved_input(path: &Path, digest: &str, limit: usize) -> Result<(Vec<u8>, [
 pub(crate) fn package_image(root: &Path, path: &Path, digest: &str) -> Result<artifact, String> {
     let (bytes, _) = approved_input(path, digest, input_budget)?;
     let output = root.join("build/console-vessel");
-    let payload = inspect(&bytes, output.join("payload.o"))?;
+    let payload = inspect(&bytes, delivery::embedded(output.join("payload.o")))?;
     fs::create_dir_all(&output).map_err(|e| format!("create console vessel directory: {e}"))?;
     write_wrapper(root, &output, &payload)?;
     println!(
@@ -153,7 +153,12 @@ fn verify_linked(kernel: &[u8], symbols: &str, payload: &artifact) -> Result<(),
     Ok(())
 }
 
-fn inspect(bytes: &[u8], wrapper: PathBuf) -> Result<artifact, String> {
+enum delivery {
+    embedded(PathBuf),
+    post_boot,
+}
+
+fn inspect(bytes: &[u8], destination: delivery) -> Result<artifact, String> {
     // Bound both tables before allocating or reading names. Dimension links
     // through the vessel script with two LOADs and retains its static symbols.
     if elf_u16(bytes, 56)? != 2 || elf_u16(bytes, 60)? != 8 || elf_u16(bytes, 62)? != 7 {
@@ -167,13 +172,25 @@ fn inspect(bytes: &[u8], wrapper: PathBuf) -> Result<artifact, String> {
     }
     let rx = elf.program_headers[0];
     let rw = elf.program_headers[1];
+    // A small program can still require the larger state and arena. Select
+    // by the linked RW address and check every other boundary against it.
+    let layout = if rw.virtual_address == native_layout.state {
+        native_layout
+    } else if rw.virtual_address == expanded_layout.state {
+        if !matches!(destination, delivery::post_boot) {
+            return Err("expanded console vessels require the post-boot loader".into());
+        }
+        expanded_layout
+    } else {
+        return Err("unknown console vessel writable base".into());
+    };
     if rx.kind != 1
         || rx.flags != 5
         || rx.offset != page_size
         || rx.virtual_address != image_base
         || rx.physical_address != image_base
         || rx.alignment != page_size
-        || !(1..=image_pages * page_size).contains(&rx.file_size)
+        || !(1..=layout.state - image_base).contains(&rx.file_size)
         || rx.file_size != rx.memory_size
     {
         return Err("invalid console vessel RX load".into());
@@ -181,11 +198,10 @@ fn inspect(bytes: &[u8], wrapper: PathBuf) -> Result<artifact, String> {
     if rw.kind != 1
         || rw.flags != 6
         || rw.offset != 0
-        || rw.virtual_address != state_base
-        || rw.physical_address != state_base
+        || rw.physical_address != layout.state
         || rw.alignment != page_size
         || rw.file_size != 0
-        || rw.memory_size != mailbox_base - state_base
+        || rw.memory_size != layout.mailbox - layout.state
     {
         return Err("expected zero-filled console vessel state and arena pages".into());
     }
@@ -227,15 +243,21 @@ fn inspect(bytes: &[u8], wrapper: PathBuf) -> Result<artifact, String> {
         || rodata.offset < text.offset + text.size
         || rodata.offset + rodata.size != rx.offset + rx.file_size
         || rodata.address != image_base + (rodata.offset - rx.offset)
-        || state.address != state_base
-        || !(8..=page_size).contains(&state.size)
-        || arena.address != arena_base
-        || arena.size != page_size
+        || state.address != layout.state
+        || !(8..=layout.arena - layout.state).contains(&state.size)
+        || arena.address != layout.arena
+        || arena.size != layout.mailbox - layout.arena
     {
         return Err("console vessel sections disagree with the load map".into());
     }
 
     let symbols = defined_symbols(bytes, sections)?;
+    // The binding is assembled with absolute mailbox and heap addresses.
+    // Require the matching global ABS marker even for a tiny RX segment.
+    let marker = (layout.magic == expanded_layout.magic).then_some((0xfff1, 1));
+    if symbols.get("anomalous_ny_vessel_large").copied() != marker {
+        return Err("console vessel binding disagrees with the load map".into());
+    }
     let lookup = |name: &str| {
         let &(section, address) = symbols
             .get(name)
@@ -243,7 +265,7 @@ fn inspect(bytes: &[u8], wrapper: PathBuf) -> Result<artifact, String> {
         let valid = match name {
             "anomalous_ny_vessel_arena_start" | "anomalous_ny_vessel_arena_end" => section == 4,
             "anomalous_ny_vessel_state_start" => section == 3,
-            "anomalous_ny_vessel_mode" => section == 3 && address <= state_base + state.size - 8,
+            "anomalous_ny_vessel_mode" => section == 3 && address <= layout.state + state.size - 8,
             _ => section == 1 && (image_base..image_base + text.size).contains(&address),
         };
         if !valid {
@@ -254,7 +276,17 @@ fn inspect(bytes: &[u8], wrapper: PathBuf) -> Result<artifact, String> {
     lookup("__ny_entry")?;
     lookup("anomalous_main")?;
     let image = elf_virtual_bytes(bytes, rx, image_base, rx.file_size as usize)?.to_vec();
-    let payload = checked_artifact(wrapper, image, "anomalous_ny_vessel_peer_entry", lookup)?;
+    let wrapper = match destination {
+        delivery::embedded(path) => path,
+        delivery::post_boot => PathBuf::new(),
+    };
+    let payload = checked_artifact(
+        layout,
+        wrapper,
+        image,
+        "anomalous_ny_vessel_peer_entry",
+        lookup,
+    )?;
     // The dispatcher chooses between these two continuations. Each must
     // follow the binding's INT 0xf3 and identify a different instruction.
     let follows_gate = |address: u64| {
@@ -299,12 +331,15 @@ fn defined_symbols<'a>(
         if !matches!(section, 1..=4 | 0xfff1) {
             return Err("console vessel has an undefined, common or invalid symbol".into());
         }
-        if entry[4] >> 4 != 1 {
-            continue;
-        }
         let suffix = strings
             .get(elf_u32(entry, 0)? as usize..)
             .ok_or("invalid console vessel symbol name")?;
+        if entry[4] >> 4 != 1 {
+            if suffix.starts_with(b"anomalous_ny_vessel_large\0") {
+                return Err("console vessel layout marker must be global".into());
+            }
+            continue;
+        }
         // Only global ABI labels can supply the wrapper. Avoid scanning a
         // potentially long unrelated C++ symbol for every record.
         if !suffix.starts_with(b"anomalous_ny_vessel_")

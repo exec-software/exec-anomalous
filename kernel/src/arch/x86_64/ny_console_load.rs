@@ -2,6 +2,7 @@
 //! catalog supplies the Ny header and executable extent.
 #![forbid(unsafe_code)]
 
+use super::ny_vessel_layout::{page_size, vessel_layout};
 use sha2::{Digest, Sha256};
 
 pub(super) const max_file_bytes: usize = 65_536;
@@ -31,7 +32,8 @@ pub(super) fn validate_catalog(catalog: &[u8]) -> Result<usize, &'static str> {
     }
     for (i, record) in records.iter().enumerate() {
         let (file_bytes, words) = metadata(record);
-        if !(1..=8192).contains(&words[1])
+        let layout = vessel_layout::from_magic(words[0])?;
+        if !(1..=layout.code_pages * page_size).contains(&words[1])
             || file_bytes > max_file_bytes as u64
             || file_bytes < rx_offset as u64 + words[1]
         {
@@ -176,6 +178,7 @@ mod tests {
         let mut entry = [0; record_bytes];
         entry[..32].copy_from_slice(&Sha256::digest(file));
         entry[32..40].copy_from_slice(&(file.len() as u64).to_le_bytes());
+        entry[40..48].copy_from_slice(&0x4e59_5f56_4553_5331u64.to_le_bytes());
         entry[48..56].copy_from_slice(&rx_bytes.to_le_bytes());
         entry[144..].copy_from_slice(&u64::from(file[0]).to_le_bytes());
         entry
@@ -233,6 +236,28 @@ mod tests {
     }
 
     #[test]
+    fn catalog_binds_the_code_budget_to_each_header() {
+        let mut compact = record(&frame(17));
+        compact[32..40].copy_from_slice(&65_536u64.to_le_bytes());
+        let mut large = record(&frame(42));
+        large[32..40].copy_from_slice(&65_536u64.to_le_bytes());
+        large[40..48].copy_from_slice(&0x4e59_5f56_4553_5332u64.to_le_bytes());
+        for size in [1u64, 8192, 8193, 32768] {
+            large[48..56].copy_from_slice(&size.to_le_bytes());
+            assert_eq!(validate_catalog([compact, large].as_flattened()), Ok(2));
+        }
+        compact[48..56].copy_from_slice(&8193u64.to_le_bytes());
+        assert_eq!(validate_catalog(&compact), Err("console_loader_extent"));
+        large[48..56].copy_from_slice(&32769u64.to_le_bytes());
+        assert_eq!(validate_catalog(&large), Err("console_loader_extent"));
+        large[40..48].fill(0);
+        assert_eq!(
+            validate_catalog(&large),
+            Err("ny_vessel_header_magic_invalid")
+        );
+    }
+
+    #[test]
     fn refuses_partial_duplicate_and_out_of_range_records() {
         let mut entries = core::array::from_fn::<_, 9, _>(|i| record(&frame(i as u8)));
         let catalog = entries.as_flattened();
@@ -244,7 +269,7 @@ mod tests {
             );
         }
         entries[7] = entries[0];
-        entries[7][40] ^= 1;
+        entries[7][144] ^= 1;
         assert_eq!(
             validate_catalog(entries[..8].as_flattened()),
             Err("console_loader_duplicate")

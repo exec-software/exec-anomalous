@@ -84,7 +84,7 @@ UNITS = {
         "0f3c378689a6c57c35558df549af2d7d44f646f1", "v1-rc.1", True
     ),
     "vessels/ny-probe": unit("afb3c58decf8d1e297b2774e51fcf168cbaafa6d", "v1-rc.1", True),
-    "vessels/ny-vessel": unit("4da68551cbde87b44cc6324ad62cbeb1157cbd07", "v1-rc.1", True),
+    "vessels/ny-vessel": unit("5c64ec041aa8e7bae878f9b207f40f59a0f746a3", "v1-rc.1", True),
     "vessels/semantic-surface-consumer": unit(
         "2532af3aab953b96bd264a86a95b3622eef9e762", "v1-rc.1", True
     ),

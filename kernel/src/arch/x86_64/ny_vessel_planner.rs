@@ -40,7 +40,7 @@ fn artifact(start: *const u8, end: *const u8, limit: u64) -> Result<&'static [u8
 }
 
 fn input_base(writable: u64) -> u64 {
-    writable + native_writable_pages * page_size
+    writable + vessel_layout::compact.writable_pages() * page_size
 }
 
 /// The caller owns both inactive, exclusive extents. They are not yet mapped
@@ -54,7 +54,8 @@ pub(super) unsafe fn populate(
     match image {
         source::native => Ok(()),
         source::planner { input, .. } => {
-            if writable.length != (native_writable_pages + input_pages) * page_size
+            if writable.length
+                != (vessel_layout::compact.writable_pages() + input_pages) * page_size
                 || input.len() as u64 > input_pages * page_size
             {
                 return Err("ny_plan_input_extent");
@@ -90,7 +91,7 @@ fn prepare<'a>(
     let code = artifact(
         ptr::addr_of!(x86_64_ny_plan_code_start),
         ptr::addr_of!(x86_64_ny_plan_code_end),
-        code_pages * page_size,
+        vessel_layout::compact.code_pages * page_size,
     )?;
     let template = artifact(
         ptr::addr_of!(x86_64_ny_vessel_payload_start),

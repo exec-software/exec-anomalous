@@ -507,6 +507,8 @@ mod ny_console_load;
 #[cfg(any(test, feature = "ny_planned_peer_test"))]
 mod ny_peer_plan;
 #[cfg(any(test, feature = "ny_vessel_test"))]
+mod ny_vessel_layout;
+#[cfg(any(test, feature = "ny_vessel_test"))]
 #[path = "x86_64/ny_vessel_links.rs"]
 mod ny_vessel_links;
 #[cfg(all(feature = "ny_vessel_test", not(test)))]

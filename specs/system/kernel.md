@@ -28,7 +28,7 @@ accounting. Ordinary boot and the fixed Ny proof remain separate.
 ## Post-boot console programs
 
 The optional [ADR 0273](../../docs/adr/0273-deliver-reviewed-console-programs-after-boot.md)
-profile uses the same rights, user layout and per-task console bounds. It
+profile uses the same rights and per-task console bounds. It
 excludes both peer profiles and the embedded program. All integers below
 are little-endian. A read-only catalog contains one to eight consecutive
 152-byte records. Each contains a 32-byte whole-file SHA-256, a 64-bit
@@ -50,6 +50,33 @@ Restore the original boot accounting and kernel root before the next
 request. One `kernel.console_loader.passed` ends a successful boot.
 A refused transfer ends the session before entry of that program.
 
+### Console memory layouts
+
+[ADR 0275](../../docs/adr/0275-select-a-console-memory-layout-per-program.md)
+allows either of two maps per reviewed post-boot program. Header word 0
+selects the map. The sender supplies no layout fields. All addresses in
+this table are hexadecimal offsets from `0x600000000000`.
+
+| Field | Compact | Large |
+| --- | ---: | ---: |
+| Header word 0 | `0x4e595f5645535331` | `0x4e595f5645535332` |
+| RX start and entry | `1000` | `1000` |
+| RX capacity | 8 KiB | 32 KiB |
+| Zero-filled state | `3000`, 4 KiB | `9000`, 8 KiB |
+| Shared arena | `4000`, 4 KiB | `b000`, 16 KiB |
+| Mailbox | `5000` | `f000` |
+| Optional snapshot | `6000` | `10000` |
+
+Require a global absolute `anomalous_ny_vessel_large` equal to one for
+large programs and absent for compact programs. The RW load describes
+exactly state and arena with no file data. Require the aligned eight-byte
+mode cell in the first state page. All code continuations must lie within
+the carried RX bytes. The kernel maps the code extent RX, the contiguous
+state through snapshot RW/NX, and a separate RW/NX stack page after an
+unmapped guard. Check each mapping and wipe every page on retirement.
+Only a large task adds `"layout":"large"` to its console ready record.
+The original compact receipt and the serial framing remain unchanged.
+
 ### Per-launch input
 
 [ADR 0274](../../docs/adr/0274-bind-a-snapshot-to-one-console-launch.md)
@@ -70,8 +97,7 @@ sending the following fields, in order.
 | `END1` | 4 |
 
 Reject a mismatch before task entry. Copy the verified input to the
-private RW/NX extent starting at `0x600000006000`, directly after the
-mailbox. Extend that extent by the whole pages needed, at least one for
+private RW/NX extent directly after the selected layout's mailbox. Extend that extent by the whole pages needed, at least one for
 a present empty snapshot. Move the guard and stack together. Set the
 mode cell to `0x31504e4900000000 | length`. An ordinary `ELF1` console
 task retains zero mode and no extra pages. After both supervisor buffers

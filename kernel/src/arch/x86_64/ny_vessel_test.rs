@@ -38,6 +38,7 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 
 use super::address_space::{address_space, mapping_evidence};
+use super::ny_vessel_layout::{code_address, page_size, user_window_address, vessel_layout};
 use super::ny_vessel_links::link_session;
 use super::rite_transport::{
     call_size, clear_and_verify_bytes, copy_admitted_body, decode_display_patch,
@@ -58,26 +59,6 @@ use crate::memory::physical::{
 use crate::rite::{rite_admission, rite_channel, rite_decision};
 use crate::task::{synthetic_origin_metadata, task_binding, task_bounds, task_state, task_table};
 
-const page_size: u64 = 4096;
-
-/// The vessel's memory map, in the same user window the rite fixtures use. It
-/// has to be above the 512 GiB boundary, because the first page-table entry is
-/// this kernel's own branch and `address_space` refuses a user mapping there.
-/// Reaching it is why the object is emitted for the large code model: the
-/// small model materializes every address as a 32-bit absolute and cannot be
-/// linked this high at all. The linker script in
-/// `vessels/ny-vessel` states the same addresses, and the payload
-/// stage refuses an image that disagrees.
-const user_window_address: u64 = 0x0000_6000_0000_0000;
-const code_address: u64 = user_window_address + 0x1000;
-/// Two pages of code, mapped as one extent. One page held the vessel until it
-/// gained a failure path, and the extent keeps the mapping count at the three
-/// a circle admits rather than spending a second one on the pair.
-const code_pages: u64 = 2;
-const writable_address: u64 = user_window_address + 0x3000;
-const native_writable_pages: u64 = 3;
-const arena_address: u64 = user_window_address + 0x4000;
-const mailbox_address: u64 = user_window_address + 0x5000;
 #[cfg(feature = "ny_console_loader_test")]
 #[path = "ny_vessel_loader.rs"]
 mod loader;
@@ -103,9 +84,9 @@ impl<'a> task_image<'a> {
     fn writable_pages(&self) -> u64 {
         #[cfg(feature = "ny_planned_peer_test")]
         if matches!(self.source, planner::source::planner { .. }) {
-            return native_writable_pages + planner::input_pages;
+            return self.header.layout.writable_pages() + planner::input_pages;
         }
-        native_writable_pages
+        self.header.layout.writable_pages()
     }
 
     fn payload_start(&self) -> *const u8 {
@@ -390,7 +371,6 @@ const input_trace_word: u64 = 0x4e59_5645_5353_4c33;
 const yield_trace_word: u64 = 0x4e59_5645_5353_4c34;
 
 /// The payload header the build stage writes ahead of the image.
-const header_magic: u64 = 0x4e59_5f56_4553_5331;
 const header_words: usize = 14;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -574,6 +554,7 @@ fn phase_from_index(mode: vessel_mode, index: usize) -> Option<gate_phase> {
 /// described by this kernel's linker symbols.
 #[derive(Clone, Copy)]
 struct vessel_header {
+    layout: vessel_layout,
     image_length: u64,
     entry: u64,
     /// The door the second task is entered at, in the same code extent.
@@ -703,6 +684,7 @@ struct task_delivery<'a> {
 }
 
 struct task_space {
+    layout: vessel_layout,
     #[cfg(feature = "ny_console_loader_test")]
     input_length: Option<usize>,
     root: address_space,
@@ -714,14 +696,13 @@ struct task_space {
 }
 
 impl task_space {
-    /// The mailbox is the third page of the vessel's writable extent, so its
-    /// physical alias is that extent's base plus two pages.
+    /// The mailbox follows state and arena, before any optional input.
     const fn mailbox_alias(&self) -> u64 {
-        self.writable_base + 2 * page_size
+        self.writable_base + (self.layout.writable_pages() - 1) * page_size
     }
 
     const fn arena_alias(&self) -> u64 {
-        self.writable_base + page_size
+        self.writable_base + self.layout.state_pages * page_size
     }
 }
 
@@ -754,15 +735,11 @@ struct rite_gate_frame {
 
 const _: () = {
     assert!(code_address == user_window_address + page_size);
-    assert!(writable_address == code_address + code_pages * page_size);
-    assert!(
-        writable_address + (native_writable_pages + 1) * page_size == user_window_address + 0x7000
-    );
+    assert!(vessel_layout::compact.writable_address() == user_window_address + 0x3000);
+    assert!(vessel_layout::compact.mailbox_address() == user_window_address + 0x5000);
     assert!(call_size == 40);
     assert!(reply_size == 40);
     assert!(mem::size_of::<rite_gate_frame>() == 22 * mem::size_of::<u64>());
-    assert!(arena_address == writable_address + page_size);
-    assert!(mailbox_address == writable_address + 2 * page_size);
     assert!(expected_first_text.len() < transport_payload_limit as usize);
     assert!(expected_second_text.len() <= console_capacity);
     assert!(expected_third_text.len() <= console_capacity);
@@ -945,9 +922,16 @@ fn console_ready(serial: &mut serial_port, header: &vessel_header) -> Result<(),
     if header.console_return == header.exit_return {
         return Err("console_vessel_profile_invalid");
     }
+    // The compact receipt stays byte-for-byte compatible. A small RX
+    // image can also use the large map, so report it explicitly.
+    let layout = if header.layout == vessel_layout::compact {
+        ""
+    } else {
+        r#","layout":"large""#
+    };
     writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.console_vessel.ready","level":"info","arch":"x86_64","vector":243,"grant":{},"image_bytes":{},"entry":{},"max_writes":{},"max_bytes":{}}}"#,
+        r#"{{"schema":1,"event":"kernel.console_vessel.ready","level":"info","arch":"x86_64","vector":243,"grant":{},"image_bytes":{},"entry":{},"max_writes":{},"max_bytes":{}{layout}}}"#,
         vessel_mode::console.grant(), header.image_length, header.entry, max_call_count - 1, console_capacity
     ).map_err(|_| "console_vessel_report_failed")
 }
@@ -1200,7 +1184,7 @@ unsafe fn write_mode_cell(
 ) -> Result<(), &'static str> {
     let offset = header
         .mode_cell
-        .checked_sub(writable_address)
+        .checked_sub(space.layout.writable_address())
         .filter(|offset| *offset + mem::size_of::<u64>() as u64 <= page_size)
         .ok_or("ny_vessel_mode_cell_outside_state_page")?;
     let alias = space
@@ -1495,10 +1479,9 @@ fn checked_header(
     words: [u64; header_words],
     carried: usize,
 ) -> Result<vessel_header, &'static str> {
-    if words[0] != header_magic {
-        return Err("ny_vessel_header_magic_invalid");
-    }
+    let layout = vessel_layout::from_magic(words[0])?;
     let header = vessel_header {
+        layout,
         image_length: words[1],
         entry: words[2],
         peer_entry: words[3],
@@ -1517,7 +1500,7 @@ fn checked_header(
         .checked_add(header.image_length)
         .ok_or("ny_vessel_image_extent_invalid")?;
     if header.image_length == 0
-        || header.image_length > code_pages * page_size
+        || header.image_length > layout.code_pages * page_size
         || carried as u64 != header.image_length
         || header.entry != code_address
         || ![
@@ -1534,10 +1517,7 @@ fn checked_header(
         ]
         .iter()
         .all(|address| (code_address..code_end).contains(address))
-        || !(writable_address..writable_address + page_size).contains(&header.mode_cell)
-        || !header
-            .mode_cell
-            .is_multiple_of(mem::size_of::<u64>() as u64)
+        || !layout.valid_mode_cell(header.mode_cell)
     {
         return Err("ny_vessel_header_addresses_invalid");
     }
@@ -1556,7 +1536,7 @@ fn create_task(
         u64::try_from(space.payload_length).map_err(|_| "ny_vessel_code_length_invalid")?;
     let code_end = code_address
         .checked_add(code_length)
-        .filter(|end| *end <= code_address + code_pages * page_size)
+        .filter(|end| *end <= space.layout.writable_address())
         .ok_or("ny_vessel_code_length_invalid")?;
     let bounds = task_bounds::new(
         code_address,
@@ -1590,6 +1570,9 @@ fn prepare_task_space(
     let header = image.header;
     // Optional input extends the private NX extent after the mailbox.
     // Every root retains a full guard below the stack and three mappings.
+    let layout = header.layout;
+    let code_pages = layout.code_pages;
+    let writable_address = layout.writable_address();
     let writable_pages = image.writable_pages();
     #[cfg(feature = "ny_console_loader_test")]
     let input = delivery.as_ref().and_then(|file| file.input);
@@ -1645,6 +1628,7 @@ fn prepare_task_space(
             payload_start,
             usize::try_from(header.image_length).map_err(|_| "ny_vessel_image_extent_invalid")?,
             code_range,
+            layout,
         )?
     };
 
@@ -1652,7 +1636,7 @@ fn prepare_task_space(
     if let Some(bytes) = input {
         // SAFETY: The exclusive, clear writable lease is still unmapped
         // and the source remains in a disjoint supervisor receive lease.
-        unsafe { loader::populate(bytes, writable_range)? };
+        unsafe { loader::populate(bytes, writable_range, layout)? };
     }
 
     #[cfg(feature = "ny_planned_peer_test")]
@@ -1755,6 +1739,7 @@ fn prepare_task_space(
         return Err("ny_vessel_payload_copy_mismatch");
     }
     Ok(task_space {
+        layout,
         #[cfg(feature = "ny_console_loader_test")]
         input_length: input.map(<[u8]>::len),
         root,
@@ -1802,7 +1787,9 @@ unsafe fn copy_payload(
     start: *const u8,
     length: usize,
     destination: physical_range,
+    layout: vessel_layout,
 ) -> Result<usize, &'static str> {
+    let code_pages = layout.code_pages;
     if length == 0
         || length > (code_pages * page_size) as usize
         || destination.length != code_pages * page_size
@@ -1811,7 +1798,7 @@ unsafe fn copy_payload(
     }
     let destination = usize::try_from(destination.base)
         .map_err(|_| "ny_vessel_payload_destination_invalid")? as *mut u8;
-    // SAFETY: The caller supplies an exclusive page and the header-checked
+    // SAFETY: The caller supplies an exclusive extent and the header-checked
     // immutable payload range fits without overlap.
     unsafe { ptr::copy_nonoverlapping(start, destination, length) };
     compiler_fence(Ordering::SeqCst);
@@ -2561,7 +2548,7 @@ fn release_task_space(
         .map_err(|_| "ny_vessel_code_mapping_withdrawal_failed")?;
     let mut writable = space
         .root
-        .unmap_owned(allocator, writable_address)
+        .unmap_owned(allocator, space.layout.writable_address())
         .map_err(|_| "ny_vessel_writable_mapping_withdrawal_failed")?;
     let mut stack = space
         .root
@@ -2737,7 +2724,7 @@ fn valid_gate_frame(context: &vessel_context, frame: &rite_gate_frame) -> bool {
         && frame.register_12 == 0
         && frame.register_13 == 0
         && frame.register_14 == 0
-        && frame.register_15 == mailbox_address
+        && frame.register_15 == context.header.layout.mailbox_address()
         && context.mailbox_alias != 0
         && context.mailbox_alias & (page_size - 1) == 0
         && context
@@ -2851,7 +2838,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                         unsafe {
                             copy_admitted_body(
                                 context.mailbox_alias,
-                                mailbox_address,
+                                context.header.layout.mailbox_address(),
                                 admission.payload_size(),
                                 &mut context.scratch,
                                 &mut context.body_copy_count,
@@ -2924,6 +2911,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                 // live reference while the commit runs.
                 unsafe { &mut *context.screen },
                 context.mailbox_alias,
+                context.header.layout.mailbox_address(),
                 &mut context.scratch,
                 &mut context.console_copy,
                 &mut context.console_copy_length,
@@ -3035,6 +3023,7 @@ fn complete_admitted(
     tasks: &mut task_table,
     screen: &mut screen_console,
     mailbox: u64,
+    mailbox_address: u64,
     scratch: &mut rite_scratch,
     console_copy: &mut [u8; console_capacity],
     console_copy_length: &mut usize,

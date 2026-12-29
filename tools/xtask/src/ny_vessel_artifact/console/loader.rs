@@ -35,7 +35,7 @@ pub(crate) fn package_catalog(
             return Err("duplicate console loader SHA-256".into());
         }
         // Reuse the fixed-offset ELF inspector but never write a payload wrapper.
-        let payload = inspect(&bytes, PathBuf::new())?;
+        let payload = inspect(&bytes, delivery::post_boot)?;
         records.extend_from_slice(&hash);
         records.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
         records.extend(

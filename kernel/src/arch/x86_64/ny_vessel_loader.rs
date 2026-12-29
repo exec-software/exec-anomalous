@@ -71,7 +71,10 @@ pub(super) fn run(
 }
 
 pub(super) const input_tag: u64 = 0x3150_4e49_0000_0000;
-const _: () = assert!(writable_address + native_writable_pages * page_size == 0x6000_0000_6000);
+const _: () = {
+    assert!(vessel_layout::compact.mailbox_address() + page_size == 0x6000_0000_6000);
+    assert!(vessel_layout::large.mailbox_address() + page_size == 0x6000_0001_0000);
+};
 
 pub(super) fn extra_pages(input: Option<&[u8]>) -> u64 {
     // Map at least one valid page for an explicitly empty snapshot.
@@ -80,8 +83,12 @@ pub(super) fn extra_pages(input: Option<&[u8]>) -> u64 {
 
 /// The caller holds a fresh, unmapped RW/NX extent disjoint from the
 /// supervisor's input. Only the tail beyond the mailbox may be written.
-pub(super) unsafe fn populate(data: &[u8], writable: physical_range) -> Result<(), &'static str> {
-    let start = native_writable_pages * page_size;
+pub(super) unsafe fn populate(
+    data: &[u8],
+    writable: physical_range,
+    layout: vessel_layout,
+) -> Result<(), &'static str> {
+    let start = layout.writable_pages() * page_size;
     if data.len() > max_file_bytes || writable.length != start + extra_pages(Some(data)) * page_size
     {
         return Err("console_input_extent");

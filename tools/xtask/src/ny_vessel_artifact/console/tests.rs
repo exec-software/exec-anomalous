@@ -65,6 +65,10 @@ mod linked {
     }
 
     fn link(label: &str) -> fixture {
+        link_with(label, false, "")
+    }
+
+    fn link_with(label: &str, large: bool, extra: &str) -> fixture {
         let source = repository_root().unwrap().join("vessels/ny-vessel");
         let path =
             env::temp_dir().join(format!("anomalous-console-{label}-{}", std::process::id()));
@@ -73,7 +77,8 @@ mod linked {
         let root = &directory.0;
         fs::write(
             root.join("stub.S"),
-            r#"
+            format!(
+                r#"
             .text
             .global nyrt_heap_init, nyrt_str_length, nyrt_mem_copy, __ny_entry, anomalous_main
             nyrt_heap_init: ret
@@ -81,11 +86,17 @@ mod linked {
             nyrt_mem_copy: ret
             __ny_entry: ret
             anomalous_main: ret
+            {extra}
             .section .note.GNU-stack,"",@progbits
-        "#,
+        "#
+            ),
         )
         .unwrap();
-        let assembled = Command::new("as")
+        let mut assembler = Command::new("as");
+        if large {
+            assembler.args(["--defsym", "anomalous_console_large=1"]);
+        }
+        let assembled = assembler
             .current_dir(root)
             .args(["--64", "-o", "binding.o"])
             .arg(source.join("entry.S"))
@@ -203,6 +214,118 @@ mod linked {
     }
 
     #[test]
+    fn catalog_distinguishes_layouts_even_when_both_images_fit_two_pages() {
+        let compact = link("compact");
+        let large = link_with("large", true, "");
+        let root = &large.0;
+        let first = fs::read(compact.0.join("vessel.elf")).unwrap();
+        let second = fs::read(root.join("vessel.elf")).unwrap();
+        let pairs = approved_pair(root, "compact.elf", &first)
+            .into_iter()
+            .chain(approved_pair(root, "large.elf", &second));
+        package_catalog(root, pairs).unwrap();
+        let records = fs::read(root.join("build/console-loader/catalog.bin")).unwrap();
+        assert_eq!(records.len(), 2 * 152);
+        for (record, magic) in records
+            .chunks_exact(152)
+            .zip([0x4e59_5f56_4553_5331, 0x4e59_5f56_4553_5332])
+        {
+            assert_eq!(elf_u64(record, 40).unwrap(), magic);
+            assert!(elf_u64(record, 48).unwrap() <= 8192);
+        }
+        let digest = program_manifest::hex(&anomalous_program_manifest::sha256(&second));
+        assert!(
+            matches!(package_image(root, &root.join("large.elf"), &digest),
+            Err(reason) if reason.contains("post-boot loader"))
+        );
+        assert!(!root.join("build/console-vessel").exists());
+
+        // A reserved large-binding marker is invalid even at the compact addresses.
+        let mut wrong = first;
+        let marker = symbol(&wrong, b"anomalous_ny_vessel_image_start\0");
+        let table = &parse_elf64(&wrong).unwrap().section_headers[6];
+        let start = table.offset as usize + elf_u32(&wrong, marker).unwrap() as usize;
+        let name = b"anomalous_ny_vessel_large\0";
+        wrong[start..start + name.len()].copy_from_slice(name);
+        assert!(
+            matches!(inspect(&wrong, delivery::post_boot), Err(reason) if reason.contains("binding"))
+        );
+    }
+
+    #[test]
+    fn expanded_layout_accepts_exact_limits_and_refuses_mixed_extents() {
+        let small = link_with("baseline", true, "");
+        let original = fs::read(small.0.join("vessel.elf")).unwrap();
+        let info = parse_elf64(&original).unwrap();
+        let extra = format!(
+            ".section .rodata.pad,\"a\",@progbits\n.zero {}\n.bss\n.zero {}",
+            32768 - info.program_headers[0].file_size,
+            8192 - info.section_headers[3].size,
+        );
+        let full = link_with("full", true, &extra);
+        let bytes = fs::read(full.0.join("vessel.elf")).unwrap();
+        let payload = inspect(&bytes, delivery::post_boot).unwrap();
+        assert_eq!(payload.image.len(), 32768);
+        assert_eq!(parse_elf64(&bytes).unwrap().section_headers[3].size, 8192);
+        let sh = elf_u64(&bytes, 40).unwrap() as usize;
+        let rx = 64;
+        let rw = rx + 56;
+        let marker = symbol(&bytes, b"anomalous_ny_vessel_large\0");
+        let mode = symbol(&bytes, b"anomalous_ny_vessel_mode\0");
+        let arena_end = symbol(&bytes, b"anomalous_ny_vessel_arena_end\0");
+        for (offset, value, reason) in [
+            (rw + 16, native_layout.state, "compact RW base"),
+            (rw + 16, user_window + 0xa000, "unknown RW base"),
+            (rw + 24, native_layout.state, "compact physical address"),
+            (rw + 32, 1, "initialized state"),
+            (rw + 40, 0x7000, "RW covers mailbox"),
+            (sh + 3 * 64 + 32, 8193, "oversized state"),
+            (
+                sh + 4 * 64 + 16,
+                native_layout.arena,
+                "compact arena address",
+            ),
+            (sh + 4 * 64 + 32, 4096, "compact arena size"),
+            (marker + 8, 0, "wrong binding marker"),
+            (
+                mode + 8,
+                expanded_layout.state + page_size,
+                "mode on second state page",
+            ),
+            (
+                arena_end + 8,
+                expanded_layout.mailbox + 8,
+                "arena symbol in mailbox",
+            ),
+        ] {
+            let mut changed = bytes.clone();
+            changed[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+            assert!(
+                inspect(&changed, delivery::post_boot).is_err(),
+                "accepted {reason}"
+            );
+        }
+        let mut changed = bytes.clone();
+        changed[marker..marker + 4].fill(0);
+        assert!(inspect(&changed, delivery::post_boot).is_err());
+        let mut changed = bytes.clone();
+        changed[marker + 4] = 0;
+        assert!(inspect(&changed, delivery::post_boot).is_err());
+        let mut changed = bytes.clone();
+        changed[marker + 6..marker + 8].copy_from_slice(&1u16.to_le_bytes());
+        assert!(inspect(&changed, delivery::post_boot).is_err());
+        // Keep both segment sizes and the last RX section consistent.
+        let mut changed = bytes.clone();
+        for offset in [rx + 32, rx + 40, sh + 2 * 64 + 32] {
+            let value = elf_u64(&bytes, offset).unwrap() + 1;
+            changed[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        assert!(
+            matches!(inspect(&changed, delivery::post_boot), Err(reason) if reason.contains("RX load"))
+        );
+    }
+
+    #[test]
     fn loader_links_only_the_catalog_and_checks_it_against_the_final_disk() {
         let directory = link("loader-disk");
         let root = &directory.0;
@@ -212,7 +335,7 @@ mod linked {
         let output = root.join("build/console-loader");
         assert!(!output.join("vessel_rx.bin").exists());
         assert!(!root.join("build/console-vessel").exists());
-        let payload = inspect(&bytes, PathBuf::new()).unwrap();
+        let payload = inspect(&bytes, delivery::post_boot).unwrap();
         let mut record = anomalous_program_manifest::sha256(&bytes).to_vec();
         record.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
         record.extend(
@@ -272,7 +395,7 @@ mod linked {
     fn disk_ranges_must_match_the_approved_header_and_payload() {
         let directory = link("disk");
         let bytes = fs::read(directory.0.join("vessel.elf")).unwrap();
-        let payload = inspect(&bytes, PathBuf::new()).unwrap();
+        let payload = inspect(&bytes, delivery::embedded(PathBuf::new())).unwrap();
         let mut kernel = vec![0u8; 16];
         kernel.extend(
             header_words(&payload)
@@ -303,33 +426,34 @@ mod linked {
         assert!(verify_linked(&kernel, &symbols, &payload).is_err());
     }
 
+    fn symbol(bytes: &[u8], name: &[u8]) -> usize {
+        let elf = parse_elf64(bytes).unwrap();
+        let sym = &elf.section_headers[5];
+        let strings = &elf.section_headers[6];
+        (sym.offset as usize..(sym.offset + sym.size) as usize)
+            .step_by(24)
+            .find(|&offset| {
+                let start = strings.offset as usize + elf_u32(bytes, offset).unwrap() as usize;
+                bytes[start..].starts_with(name)
+            })
+            .unwrap()
+    }
+
     #[test]
     fn rejects_foreign_loads_relocations_unresolved_imports_and_bad_cells() {
         let directory = link("layout");
         let bytes = fs::read(directory.0.join("vessel.elf")).unwrap();
-        let elf = parse_elf64(&bytes).unwrap();
         let sh = elf_u64(&bytes, 40).unwrap() as usize;
-        let sym = &elf.section_headers[5];
-        let strings = &elf.section_headers[6];
-        let symbol = |name: &[u8]| {
-            (sym.offset as usize..(sym.offset + sym.size) as usize)
-                .step_by(24)
-                .find(|&offset| {
-                    let start = strings.offset as usize + elf_u32(&bytes, offset).unwrap() as usize;
-                    bytes[start..].starts_with(name)
-                })
-                .unwrap()
-        };
-        let mode = symbol(b"anomalous_ny_vessel_mode\0");
-        let console = symbol(b"anomalous_ny_vessel_console_return\0") + 8;
-        let exit = symbol(b"anomalous_ny_vessel_exit_return\0") + 8;
+        let mode = symbol(&bytes, b"anomalous_ny_vessel_mode\0");
+        let console = symbol(&bytes, b"anomalous_ny_vessel_console_return\0") + 8;
+        let exit = symbol(&bytes, b"anomalous_ny_vessel_exit_return\0") + 8;
         let mut duplicate = bytes.clone();
         duplicate[console..console + 8].copy_from_slice(&bytes[exit..exit + 8]);
-        assert!(inspect(&duplicate, PathBuf::new()).is_err());
+        assert!(inspect(&duplicate, delivery::post_boot).is_err());
         let gate = (elf_u64(&bytes, console).unwrap() - image_base + page_size - 2) as usize;
         let rx = 64;
         let rw = rx + 56;
-        assert!(inspect(&bytes, PathBuf::new()).is_ok());
+        assert!(inspect(&bytes, delivery::post_boot).is_ok());
         for (offset, value, reason) in [
             (gate, 0, "missing INT instruction"),
             (gate + 1, 0, "wrong interrupt vector"),
@@ -353,16 +477,16 @@ mod linked {
             let mut changed = bytes.clone();
             changed[offset] = value;
             assert!(
-                inspect(&changed, PathBuf::new()).is_err(),
+                inspect(&changed, delivery::post_boot).is_err(),
                 "accepted {reason}"
             );
         }
         // A defined symbol at the right address still needs its ABI name.
         let mut unnamed = bytes.clone();
         unnamed[mode..mode + 4].fill(0);
-        assert!(inspect(&unnamed, PathBuf::new()).is_err());
+        assert!(inspect(&unnamed, delivery::post_boot).is_err());
         for length in [0, 63, rx + 8, sh, bytes.len() - 1] {
-            assert!(inspect(&bytes[..length], PathBuf::new()).is_err());
+            assert!(inspect(&bytes[..length], delivery::post_boot).is_err());
         }
     }
 }
