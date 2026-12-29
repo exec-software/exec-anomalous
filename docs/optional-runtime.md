@@ -122,7 +122,7 @@ done
 ## Booted Uniscreen renderer
 
 Use the [hosted renderer prerequisites](#hosted-radeon-renderer) plus
-Linux memfd support, Python 3, QEMU x86-64 with Q35 and ivshmem-plain,
+GNU objcopy, Linux memfd support, Python 3, QEMU x86-64 with Q35 and ivshmem-plain,
 and a GTK display for interactive use. Headless checks need no GTK session.
 Use a trusted host and checkout. The renderer receives drawing commands
 and can see the desktop pixels.
@@ -144,9 +144,15 @@ QEMU** alongside **QEMU standard VGA** and **Threshold framebuffer**.
 Press **Esc** then **Q** to return to the guest shell. Close the QEMU
 window to release both processes. Restart the VM to obtain a fresh queue.
 
+Look for `Vesper queue final paint packs RGB8` in the renderer log.
+The [last paint pass](adr/0280-use-gpu-packed-rgb-for-uniscreen.md)
+packs RGB8 directly in guest row order. The host keeps the alpha bytes
+private. The linked renderer and intermediate blur passes keep RGBA.
+
 The headless commands boot the same image first without the device,
 then with the requested renderer. They compare every rendered frame
-with CPU rows on the host and check complete guest scanouts, including
+with CPU rows on the host, check for opaque alpha and compare complete
+guest scanouts, including
 the renderer label, free-card resizing and the palette. A stopped
 renderer forces the guest to replay the pending scene. The test then
 resumes the renderer, observes its late reply and checks further input,
@@ -158,6 +164,99 @@ directory to keep the QMP captures.
 fixed machine and the private protocol. Linux retains the physical
 adapter and monitor. The guest still stages and presents a 1024 × 768
 RGB8 frame through Threshold.
+
+## Radeon SDMA readback
+
+The [booted workspace](adr/0274-direct-radeon-readback-from-the-guest.md)
+chooses one of two logical copy destinations per scene. Vesper validates
+that choice and submits a matching private command. Keep the OS, workspace
+service and Vesper Radeon at the pinned revisions. The launcher requires
+the selected profile and the supervisor checks the receipt before presentation.
+
+Start with the checks that need no physical GPU or libdrm.
+
+```sh
+./djinn run -- vesper-sdma-policy-smoke
+./djinn run -- uniscreen-sdma-guest-smoke
+```
+
+The packet check uses the NIL SDK, a C compiler and binutils. It exercises
+the strict VM, native adapter, transfer ordering and guest entry. The guest check also needs
+the Uniscreen build tools, GNU objcopy, Linux memfd, Python 3 and QEMU
+with Q35 and ivshmem-plain. It boots a CPU reference, then reads the
+actual requests from two queued boots. It replies with the wrong SDM1
+destination and, separately, the wrong SDM2 command page with a correct
+slot. Both guests must retire the queue with `sdma_receipt` and match the
+reference desk and following tab change byte for byte.
+
+With libdrm and libdrm_amdgpu development headers and pkg-config, check
+the [mapping lifecycle](adr/0275-scope-sdma-mappings-to-one-copy.md)
+without a GPU, render node, display server or QEMU.
+
+```sh
+./djinn run -- vesper-sdma-memory-smoke
+```
+
+This links the same freestanding Ny policy and host adapter to a simulated
+DRM device. It changes each of the 36 layout and command words, tests
+failures during setup and rollback, and interrupts the transfer at each
+step. The [Ny transfer policy](adr/0278-require-cpu-release-before-presentation.md)
+runs in the hosted Vesper renderer. It allows a temporary CPU mapping of
+the active destination only after the last GPU unmap. A missing address
+or an unconfirmed CPU release prevents publication.
+
+On the reference Radeon 8060S with SDMA 6.1.1, use the [QEMU setup](#booted-uniscreen-renderer)
+above plus the libdrm and libdrm_amdgpu development packages. Mesa must
+expose the EGL device's render node, `GL_EXT_memory_object` and
+`GL_EXT_memory_object_fd`. Run as a normal user with access to that
+render node and the PCI identification words in sysfs.
+
+```sh
+./djinn run -- uniscreen-sdma-smoke
+./djinn run -- uniscreen-sdma-run
+```
+
+The hardware check starts with the simulated memory tests. Three separate
+test renderers then withhold the successful fence, final GPU unmap and
+CPU unmap results in turn. Each expected error must preserve the previous
+receipt and pixels and be followed by five matching CPU scanouts. The
+unmap tests check mapping permissions, ranges and the order of real
+driver calls. The regular renderer checks alternating `sdma_slot` values in
+`workspace.queue_complete` events and the guest's handling of a late reply.
+Use `ANOMALOUS_QEMU_ACCEL=kvm` and `ANOMALOUS_QEMU_ACCEL=tcg` to repeat
+the boots with each guest CPU backend.
+
+Look for `Vesper SDMA Ny lifecycle, per-copy CPU mappings enabled`, then
+`Vesper SDMA 6.1.1 ready, two full copies verified` in the host terminal.
+**Settings → Display** still shows **Vesper / Radeon via QEMU**.
+The change affects readback after the compute shader. Unsupported hardware
+or software GL fails startup. Use the standard queue or CPU launcher on
+other machines. Close QEMU and check the copy count and teardown message.
+See [ADR 0273](adr/0273-use-radeon-sdma-for-queued-readback.md) for the
+ownership and recovery boundaries.
+
+### Guest GPU addresses
+
+To run the [guest-translated profile](adr/0276-verify-guest-gpu-addresses.md)
+on the same 8060S, use these targets.
+
+```sh
+./djinn run -- uniscreen-sdma-va-smoke
+./djinn run -- uniscreen-sdma-va-run
+```
+
+The booted Ny driver resolves source, destination and command ranges.
+The renderer must announce `Vesper SDMA guest VA reserved, relocation disabled`.
+If the exact 0x908000-byte reservation at GPU virtual address 0x200000000
+is unavailable, use `uniscreen-sdma-run` for host-selected addresses.
+The launcher refuses an unexpected profile.
+
+In the serial log, `workspace.queue_complete` reports `sdma_ib` as an
+integer. Expect 0x200904000 for slot 0 and 0x200906000 for slot 1.
+The smoke run checks each address, all three failure paths, the late reply
+and CPU scanout. Use the same KVM and TCG options as for SDM1.
+Physical GPU ownership, shader execution and display scanout stay
+unchanged.
 
 ## Refresh the shared runtime
 

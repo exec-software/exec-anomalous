@@ -176,14 +176,15 @@ pub(super) fn package_image(
         OsString::from("--no-default-features"),
     ];
     let output = build.join("uniscreen");
+    let queued = selected_service == service::uniscreen_queue;
     let build = match selected_service {
         service::workspace => {
             run_checked(root, cargo, arguments)?;
             build
         }
         service::uniscreen | service::uniscreen_queue => {
-            let inputs = uniscreen::compile(root, &output)?;
-            let profile = if selected_service == service::uniscreen_queue {
+            let inputs = uniscreen::compile(root, &output, queued)?;
+            let profile = if queued {
                 "uniscreen_queue"
             } else {
                 "uniscreen"
@@ -218,7 +219,7 @@ pub(super) fn package_image(
     let symbol =
         |suffix: &str| symbol_u64_from_listing(&listing, &format!("{symbol_prefix}_{suffix}"));
     if selected_service.is_uniscreen() {
-        uniscreen::check_linked(root, &elf, &listing, &parsed)?;
+        uniscreen::check_linked(root, &elf, &listing, &parsed, queued)?;
     }
     if symbol("entry")? != image_base
         || symbol("image_start")? != image_base

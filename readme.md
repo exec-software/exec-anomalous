@@ -141,9 +141,23 @@ shell checks](docs/development-guide.md#uniscreen-desktop).
 
 On a Linux development host, follow the [QEMU setup](docs/optional-runtime.md#booted-uniscreen-renderer)
 and run `./djinn run -- uniscreen-queue-run`. Anomalous boots in QEMU
-and sends each scene to Vesper on the host Radeon. **Settings → Display**
+and sends each scene to Vesper on the host Radeon. The final paint shader
+[packs RGB8 for the guest](docs/adr/0280-use-gpu-packed-rgb-for-uniscreen.md).
+**Settings → Display**
 shows the renderer alongside the guest adapter and Threshold scanout.
 If the renderer stops responding, the guest replays the frame on CPU.
+
+On the reference 8060S, use `./djinn run -- uniscreen-sdma-run` to try
+[Vesper's SDMA readback](docs/optional-runtime.md#radeon-sdma-readback).
+The guest selects a logical copy for each frame. Vesper maps only the
+three buffers that copy needs and removes the GPU mappings before CPU
+readback. Its [Ny transfer policy](docs/adr/0278-require-cpu-release-before-presentation.md)
+requires a successful CPU unmap before publishing the frame.
+Use `./djinn run -- uniscreen-sdma-va-run` to let the
+[guest resolve the GPU addresses](docs/optional-runtime.md#guest-gpu-addresses)
+and verify which command page the renderer submitted.
+Without a GPU, run `./djinn run -- vesper-sdma-memory-smoke` to check the
+adapter and `./djinn run -- uniscreen-sdma-guest-smoke` to test guest recovery.
 
 For a [standalone host preview](docs/optional-runtime.md#hosted-radeon-renderer),
 use `./djinn run -- uniscreen-radeon-run`. Linux owns the physical GPU

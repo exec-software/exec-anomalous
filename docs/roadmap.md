@@ -46,7 +46,21 @@ runs the guest's Ny and Matrix presenter on Linux. Vesper paints the
 desktop with GPU compute shaders and compares the result with the
 workspace CPU rasterizer. The [QEMU queue](adr/0271-queue-booted-uniscreen-scenes.md)
 extends this to the booted guest with firmware scanout, bounded waiting
-and local replay. Measure readback, staging and input latency separately
+and local replay. [Vesper SDMA](adr/0273-use-radeon-sdma-for-queued-readback.md)
+submits a Ny-built copy to the reference 8060S through Linux amdgpu.
+The [booted workspace](adr/0274-direct-radeon-readback-from-the-guest.md)
+selects alternating readback slots and the supervisor checks each receipt.
+The [guarded memory layout](adr/0275-scope-sdma-mappings-to-one-copy.md)
+limits SDMA mappings to the active copy. The adapter checks revocation
+before CPU readback. The [guest address profile](adr/0276-verify-guest-gpu-addresses.md)
+submits the Ny packet without relocation and verifies the command page
+before presentation. [Ny transfer sequencing](adr/0278-require-cpu-release-before-presentation.md)
+now restricts CPU mapping to the selected result and requires successful
+release before the renderer publishes a frame. The final paint shader
+[packs RGB8 for the queue](adr/0280-use-gpu-packed-rgb-for-uniscreen.md)
+so the host can publish directly from private staging.
+
+Measure readback, staging and input latency separately
 before selecting a new presentation strategy.
 
 For the first native offscreen frame, qualify memory isolation, completion
