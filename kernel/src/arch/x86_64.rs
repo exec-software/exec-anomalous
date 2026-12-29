@@ -778,6 +778,11 @@ mod device_memory;
 #[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue;
+// Giving a device the addresses of a queue it may then write to. The probe
+// calls part of this; the rest answers to the host tests.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtqueue_install;
 
 // The one place in this sequence that touches a device: port I/O for the
 // preparation above, and a flat report the caller can write out.

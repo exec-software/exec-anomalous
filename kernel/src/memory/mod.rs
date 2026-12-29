@@ -7,6 +7,7 @@ use crate::boot_omen::memory_region;
     not(test),
     any(
         feature = "memory_test",
+        feature = "virtio_network_probe",
         feature = "control_test",
         feature = "rite_test",
         feature = "ny_vessel_test",
@@ -75,6 +76,7 @@ pub(crate) enum memory_error {
             not(test),
             any(
                 feature = "memory_test",
+                feature = "virtio_network_probe",
                 feature = "control_test",
                 feature = "rite_test",
                 feature = "ny_vessel_test",
@@ -119,6 +121,7 @@ impl memory_error {
                     not(test),
                     any(
                         feature = "memory_test",
+                        feature = "virtio_network_probe",
                         feature = "control_test",
                         feature = "rite_test",
                         feature = "ny_vessel_test",
@@ -172,6 +175,7 @@ const allocator_ready: u8 = 2;
 #[cfg(not(test))]
 #[cfg(any(
     feature = "memory_test",
+    feature = "virtio_network_probe",
     feature = "control_test",
     feature = "rite_test",
     feature = "ny_vessel_test",
@@ -406,6 +410,8 @@ const fn ranges_overlap(left: physical_range, right: physical_range) -> bool {
         feature = "control_test",
         feature = "rite_test",
         feature = "display_vessel_test",
+        // Installing a virtio queue takes frames the device will write to.
+        feature = "virtio_network_probe",
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
@@ -469,6 +475,8 @@ pub(crate) fn with_frame_allocator<R>(
         feature = "control_test",
         feature = "rite_test",
         feature = "display_vessel_test",
+        // Installing a virtio queue takes frames the device will write to.
+        feature = "virtio_network_probe",
         any(
             feature = "scheduler_test",
             feature = "supervision_test",

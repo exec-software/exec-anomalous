@@ -14,6 +14,7 @@ use super::virtio_device::{common_configuration, negotiate, version_1, virtio_er
 use super::virtio_network::{prepare, prepare_error};
 use super::virtio_pci::structure_kind;
 use super::virtqueue::layout;
+use super::virtqueue_install::{install, install_bytes, install_named};
 
 /// Offsets within a virtio common configuration structure, which the
 /// specification fixes.
@@ -71,8 +72,25 @@ pub struct virtio_network_report {
     /// when it was not read.
     pub queue_size: u16,
     /// What one queue of that size would occupy, zero when there is no such
-    /// layout. Nothing is allocated: this is what an allocation would need.
+    /// layout.
     pub queue_total_length: u32,
+    /// Empty when a queue was installed, otherwise why it was not. Set only
+    /// once the gate runs; before that nothing has been attempted.
+    pub install_refusal: &'static str,
+    /// Frames taken for the queue, zero when none were. These are never
+    /// released: see the gate below.
+    pub queue_frames: u32,
+    /// Where the device was told its three structures are, all zero until the
+    /// device has confirmed every one of them.
+    pub descriptor_address: u64,
+    pub available_address: u64,
+    pub used_address: u64,
+    /// Whether the device confirmed the queue is enabled.
+    pub queue_enabled: bool,
+    /// Whether this kernel granted bus mastering, as opposed to finding it
+    /// already on. Reported separately from `bus_master_on` so the grant can
+    /// be attributed rather than assumed.
+    pub bus_master_granted: bool,
 }
 
 /// A virtio common configuration structure reached through the identity map.
@@ -166,6 +184,13 @@ fn reported(
             bus_master_on: false,
             queue_size: 0,
             queue_total_length: 0,
+            install_refusal: "",
+            queue_frames: 0,
+            descriptor_address: 0,
+            available_address: 0,
+            used_address: 0,
+            queue_enabled: false,
+            bus_master_granted: false,
         },
         Err(error) => {
             let (refusal, refused_structure) = refused(error);
@@ -186,6 +211,13 @@ fn reported(
                 bus_master_on: false,
                 queue_size: 0,
                 queue_total_length: 0,
+                install_refusal: "",
+                queue_frames: 0,
+                descriptor_address: 0,
+                available_address: 0,
+                used_address: 0,
+                queue_enabled: false,
+                bus_master_granted: false,
             }
         }
     }
@@ -271,12 +303,114 @@ fn agree(report: &mut virtio_network_report, access: &mut ports) {
     // which the handshake has just done. Selecting a queue and reading its
     // size tells a driver how large a region it would have to find; nothing
     // is allocated here and the device is told nothing.
-    if report.common_length >= queue_query_bytes && configuration.window.write16(queue_select, 0) {
-        if let Some(size) = configuration.window.read16(queue_size) {
-            report.queue_size = size;
-            report.queue_total_length = layout(size).map_or(0, |laid| laid.total_length);
+    if report.common_length >= queue_query_bytes
+        && configuration.window.write16(queue_select, 0)
+        && let Some(size) = configuration.window.read16(queue_size)
+    {
+        report.queue_size = size;
+        report.queue_total_length = layout(size).map_or(0, |laid| laid.total_length);
+    }
+}
+
+/// Give the device a queue and let it reach host memory.
+///
+/// This is the step the whole sequence has been leading to, and the first one
+/// that cannot be undone by putting a register back. The order is the point:
+///
+///   1. take frames, and clear them, before the device knows they exist;
+///   2. tell the device the three addresses and read every one back;
+///   3. enable the queue and confirm the device agrees it is enabled;
+///   4. only then grant bus mastering.
+///
+/// Nothing before step four lets the device write anywhere. If any step
+/// refuses, the grant does not happen, and a queue that was enabled without
+/// bus mastering is inert: the device has an address it is not permitted to
+/// use. That is the failure this ordering is chosen to leave behind.
+///
+/// The frames are never released. `frame_lease` has no `Drop` and release is
+/// explicit, so letting the lease fall out of scope leaves them owned for the
+/// life of the kernel. That is deliberate: the device may write to them
+/// whenever it likes from step four onwards, so they must never be handed to
+/// anything else. Freeing them would be the bug, not the leak.
+#[cfg(not(test))]
+fn gate(report: &mut virtio_network_report, access: &mut ports) {
+    use crate::memory::{self, physical::frame_purpose, physical::frame_size};
+
+    if report.queue_size == 0 || report.queue_total_length == 0 {
+        report.install_refusal = "no_queue_to_install";
+        return;
+    }
+    if report.common_length < install_bytes {
+        report.install_refusal = "region_too_short";
+        return;
+    }
+    let Some(window) = device_window::new(report.common_base, report.common_length) else {
+        report.install_refusal = "region_unreachable";
+        return;
+    };
+
+    let bytes = frame_size as usize;
+    let Some(rounded) = (report.queue_total_length as usize).checked_next_multiple_of(bytes) else {
+        report.install_refusal = "queue_length_overflow";
+        return;
+    };
+    let frames = rounded / bytes;
+
+    // One whole frame of alignment is more than any structure needs; the
+    // descriptor table's sixteen bytes is the strictest and a frame satisfies
+    // it, which keeps the layout's own alignment check from ever being the
+    // thing that fails here.
+    let taken = memory::with_frame_allocator(|allocator| {
+        // SAFETY: the extent is handed to the clearing callback alone, which
+        // clears it completely and verifies the clear by reading it back.
+        unsafe {
+            allocator.allocate_with(frames, 1, frame_purpose::data, |range| {
+                memory::clear_and_verify(range)
+            })
+        }
+    });
+    let lease = match taken {
+        Ok(Ok(lease)) => lease,
+        Ok(Err(_)) => {
+            report.install_refusal = "allocation_refused";
+            return;
+        }
+        Err(_) => {
+            report.install_refusal = "allocator_unavailable";
+            return;
+        }
+    };
+    let Some(range) = lease.range() else {
+        report.install_refusal = "lease_inactive";
+        return;
+    };
+    report.queue_frames = frames as u32;
+
+    let Ok(length) = u32::try_from(range.length) else {
+        report.install_refusal = "extent_too_long";
+        return;
+    };
+    match install(0, report.queue_size, range.base, length, &window) {
+        Ok(ready) => {
+            report.descriptor_address = ready.descriptor_address;
+            report.available_address = ready.available_address;
+            report.used_address = ready.used_address;
+            report.queue_enabled = true;
+        }
+        Err(error) => {
+            report.install_refusal = install_named(error);
+            return;
         }
     }
+
+    // The queue is in place and the device has confirmed it. Only now may the
+    // device be allowed to reach memory at all.
+    let current = access.read(report.address | command);
+    if current & bus_master == 0 {
+        access.write(report.address | command, current | bus_master);
+        report.bus_master_granted = true;
+    }
+    report.bus_master_on = access.read(report.address | command) & bus_master != 0;
 }
 
 #[cfg(not(test))]
@@ -292,6 +426,12 @@ pub fn probe() -> virtio_network_report {
         let mut report = reported(prepare(&mut access));
         if report.found {
             agree(&mut report, &mut access);
+            // The gate only runs on a device that finished the handshake and
+            // offered a queue. Everything up to here is readable or
+            // restorable; the gate is not.
+            if report.handshake_refusal.is_empty() {
+                gate(&mut report, &mut access);
+            }
         }
         asm!("out dx, eax", in("dx") 0xcf8u16, in("eax") before, options(nostack, preserves_flags));
         report
