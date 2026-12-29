@@ -30,6 +30,28 @@ pub(super) fn verified(data: &[u8]) -> bool {
     folded(sum_of(data)) == 0xffff
 }
 
+/// The unfolded sum of one piece of a block, for a sum taken over several.
+///
+/// UDP's checksum covers bytes that are not contiguous and not all
+/// transmitted, so it has to be accumulated piece by piece. Addition is
+/// associative and the fold is left to the end, which makes that sound — with
+/// one condition.
+///
+/// **Every piece but the last must have an even length.** The words are
+/// 16-bit, so an odd-length piece ends mid-word, and the next piece's first
+/// byte belongs in that word's low half. Summing each piece as though it
+/// started a fresh word puts every later byte in the wrong half. Nothing here
+/// can detect that, because a piece does not know whether it is last, which is
+/// why it is stated here and tested.
+pub(super) fn partial(data: &[u8]) -> u32 {
+    sum_of(data)
+}
+
+/// Fold and complement a sum accumulated from pieces.
+pub(super) fn finish(total: u32) -> u16 {
+    !folded(total)
+}
+
 /// Add `data` as 16-bit big-endian words, widely enough that no carry is lost.
 fn sum_of(data: &[u8]) -> u32 {
     let mut total: u32 = 0;
@@ -141,6 +163,44 @@ mod tests {
         // like a failure and is not.
         assert_eq!(checksum(&[]), 0xffff);
         assert_eq!(checksum(&[0x00, 0x00]), 0xffff);
+    }
+
+    #[test]
+    fn a_sum_taken_in_pieces_matches_one_taken_whole() {
+        let whole = [0x45u8, 0x00, 0x00, 0x73, 0x00, 0x11, 0xc0, 0xa8];
+        assert_eq!(
+            finish(partial(&whole[..4]) + partial(&whole[4..])),
+            checksum(&whole)
+        );
+        // Three pieces, all even, in any grouping.
+        assert_eq!(
+            finish(partial(&whole[..2]) + partial(&whole[2..6]) + partial(&whole[6..])),
+            checksum(&whole)
+        );
+        // A final odd piece is fine, because the pad belongs at the end.
+        let odd = [0x45u8, 0x00, 0x00, 0x73, 0x11];
+        assert_eq!(
+            finish(partial(&odd[..4]) + partial(&odd[4..])),
+            checksum(&odd)
+        );
+    }
+
+    #[test]
+    fn splitting_at_an_odd_boundary_gives_a_different_sum() {
+        // The condition `partial` states, demonstrated rather than asserted:
+        // an odd-length piece that is not last pads mid-block, which puts
+        // every later byte in the wrong half of its word. This is why the
+        // callers sum the pseudo-header and the datagram, both even until the
+        // payload, and never split inside them.
+        let whole = [0x45u8, 0x00, 0x00, 0x73, 0x00, 0x11, 0xc0, 0xa8];
+        assert_ne!(
+            finish(partial(&whole[..3]) + partial(&whole[3..])),
+            checksum(&whole)
+        );
+        assert_ne!(
+            finish(partial(&whole[..5]) + partial(&whole[5..])),
+            checksum(&whole)
+        );
     }
 
     #[test]

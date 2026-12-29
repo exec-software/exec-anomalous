@@ -8802,6 +8802,20 @@ fn run_qemu_circle_smoke(
 }
 
 fn run_qemu_virtio_network_probe_smoke(image: &Path) -> Result<(), String> {
+    // The file the backend serves, written where only this probe looks for
+    // it. Written from the same function the verification compares against,
+    // so the two cannot drift: if they did, the sums would disagree and the
+    // run would fail rather than pass on a file nobody checked.
+    let served = image
+        .parent()
+        .ok_or_else(|| "the probe image has no directory to serve a file from".to_string())?
+        .join("virtio-network-probe-served");
+    fs::create_dir_all(&served)
+        .map_err(|error| format!("could not make {}: {error}", served.display()))?;
+    let serving = served.join(virtio_network_probe_smoke::probe_file_name);
+    fs::write(&serving, virtio_network_probe_smoke::probe_file_bytes())
+        .map_err(|error| format!("could not write {}: {error}", serving.display()))?;
+
     let mut command = qemu_command(image)?;
     command
         .arg("-display")
@@ -8811,10 +8825,20 @@ fn run_qemu_virtio_network_probe_smoke(image: &Path) -> Result<(), String> {
         .arg("-device")
         .arg("isa-debug-exit,iobase=0xf4,iosize=0x04")
         // The backend is restricted, so nothing the guest sends could reach
-        // the host or any network. The guest has no network stack and this
-        // adds none: the device exists to be described, not spoken to.
+        // the host or any network. The guest now speaks to it -- it asks for
+        // an address, pings the gateway and reads a file -- but every one of
+        // those is answered by the backend itself, inside this process, and
+        // none of it leaves the machine.
+        //
+        // The file is served by the backend's own file server, which is why
+        // reading one needs no listening socket on the host and nothing
+        // forwarded into the guest. The directory holds exactly the one file
+        // the guest asks for.
         .arg("-netdev")
-        .arg("user,id=probe0,restrict=on")
+        .arg(format!(
+            "user,id=probe0,restrict=on,tftp={}",
+            served.display()
+        ))
         // disable-legacy forces the modern layout, which is the one the
         // decode expects; a transitional device carries a different
         // identity and would be a different proof.

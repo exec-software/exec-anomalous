@@ -326,6 +326,9 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0318 — Send a frame and read the answer](0318-send-a-frame-and-read-the-answer.md) — Accepted one ARP request on the transmit queue, described read-only, and the reply read back out of the receive buffer it landed in.
 - [0319 — Give the buffer back](0319-give-the-buffer-back.md) — Accepted advancing the available index to reclaim a returned buffer, proven by eight exchanges over four buffers and a control that stalls at five.
 - [0320 — Ask a host to echo](0320-ask-a-host-to-echo.md) — Accepted an ICMP echo request over IPv4 to the gateway learned by ARP, with both checksums confirmed by controls that produce silence.
+- [0321 — Ask the segment for an address](0321-ask-the-segment-for-an-address.md) — Accepted obtaining an address over UDP, whose pseudo-header checksum only a real server can confirm, and two surviving mutations that proved it.
+- [0322 — Claim the address, and use it](0322-claim-the-address-and-use-it.md) — Accepted completing the exchange so the address is granted rather than reserved, and sending from it, with the echo refusing to fall back to a constant.
+- [0323 — Read a file from a server](0323-read-a-file-from-a-server.md) — Accepted reading a file in blocks, the first inbound data whose checksums a server computed, with three measured surprises recorded.
 
 ### Decision numbers in earlier branches
 

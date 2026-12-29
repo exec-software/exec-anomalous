@@ -333,6 +333,39 @@ pub unsafe extern "C" fn kernel_main(
             report.echo_bytes_returned,
             report.echo_polls
         );
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.address","level":"info","address_refusal":"{}","address_asked":{},"address_offered":{},"address":"{}.{}.{}.{}","address_transaction":{},"address_polls":{},"address_server":"{}.{}.{}.{}","address_server_named":{},"address_claimed":{},"address_acknowledged":{},"echo_from_granted":{}}}"#,
+            report.address_refusal,
+            report.address_asked,
+            report.address_offered,
+            report.internet_address[0],
+            report.internet_address[1],
+            report.internet_address[2],
+            report.internet_address[3],
+            report.address_transaction,
+            report.address_polls,
+            report.address_server[0],
+            report.address_server[1],
+            report.address_server[2],
+            report.address_server[3],
+            report.address_server_named,
+            report.address_claimed,
+            report.address_acknowledged,
+            report.echo_from_granted
+        );
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.file","level":"info","file_refusal":"{}","file_asked":{},"file_complete":{},"file_bytes":{},"file_blocks":{},"file_sum":{},"file_port":{},"file_polls":{}}}"#,
+            report.file_refusal,
+            report.file_asked,
+            report.file_complete,
+            report.file_bytes,
+            report.file_blocks,
+            report.file_sum,
+            report.file_port,
+            report.file_polls
+        );
     }
 
     // SAFETY: Memory initialization accepted the optional diagnostic aperture,
