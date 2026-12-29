@@ -202,6 +202,14 @@ pub struct virtio_network_report {
     /// How many bytes of reply arrived, and how many reads it took.
     pub echo_bytes_returned: u32,
     pub echo_polls: u32,
+    /// Empty when a server offered an address, otherwise why it did not.
+    pub address_refusal: &'static str,
+    pub address_asked: bool,
+    pub address_offered: bool,
+    /// The address a server offered, which is this interface's to use.
+    pub internet_address: [u8; 4],
+    pub address_transaction: u32,
+    pub address_polls: u32,
 }
 
 /// A virtio common configuration structure reached through the identity map.
@@ -362,6 +370,12 @@ fn reported(
             echo_payload_intact: false,
             echo_bytes_returned: 0,
             echo_polls: 0,
+            address_refusal: "",
+            address_asked: false,
+            address_offered: false,
+            internet_address: [0; 4],
+            address_transaction: 0,
+            address_polls: 0,
         },
         Err(error) => {
             let (refusal, refused_structure) = refused(error);
@@ -446,6 +460,12 @@ fn reported(
                 echo_payload_intact: false,
                 echo_bytes_returned: 0,
                 echo_polls: 0,
+                address_refusal: "",
+                address_asked: false,
+                address_offered: false,
+                internet_address: [0; 4],
+                address_transaction: 0,
+                address_polls: 0,
             }
         }
     }
@@ -1197,6 +1217,22 @@ fn exchange(
     report.buffers_in_use = seen.iter().filter(|used| **used).count() as u16;
     report.exchanges_wanted = exchanges;
 
+    // Ask the segment for an address before using one. This runs before the
+    // echo because the echo should use what was offered rather than a
+    // constant, and because it is the first thing a host does.
+    if report.exchanges_completed == exchanges {
+        obtain_address(
+            report,
+            receive_window,
+            receive,
+            sending,
+            &transmit_window,
+            region,
+            transmit_doorbell,
+            received,
+        );
+    }
+
     // With the gateway's address learned, there is somebody to address a
     // packet to, which is what the exchange above was for.
     if report.exchanges_completed == exchanges {
@@ -1213,7 +1249,234 @@ fn exchange(
     }
 }
 
-/// Ask the gateway to echo a packet, and read what it sends back.
+/// Ask the segment for an address, and read what a server offers.
+///
+/// Every address used so far was a constant that happened to match what a
+/// user-mode backend hands out. This asks instead. The request goes from no
+/// address at all to the broadcast address, which is the only pair a host
+/// without an address may use, and the reply is matched to the request by its
+/// transaction identifier and this interface's hardware address.
+///
+/// It is also the first datagram this kernel sends, which makes it the first
+/// test of the UDP checksum against something that did not compute it. The
+/// host tests cannot catch a wrong pseudo-header, because they check this
+/// implementation against itself; a server that ignores the request can.
+#[cfg(not(test))]
+#[allow(clippy::too_many_arguments)]
+fn obtain_address(
+    report: &mut virtio_network_report,
+    receive_window: &device_window,
+    receive: &super::virtqueue::queue_layout,
+    sending: &super::virtqueue::queue_layout,
+    transmit_window: &device_window,
+    region: &device_window,
+    transmit_doorbell: u16,
+    already_received: u16,
+) {
+    use super::dynamic_address::{
+        address_named, client_port, discover_request, request_bytes, server_port,
+    };
+    use super::internet_header::{self, header_bytes as internet_bytes};
+    use super::internet_udp::{self, datagram_header_bytes};
+    use super::virtio_network_frame::{envelope, internet_type};
+    use super::virtqueue_rings::republish;
+    use crate::memory::physical::frame_size;
+
+    const attempts: u32 = 2_000_000;
+    /// A host with no address sends from nowhere to everyone. These are the
+    /// only two addresses the specification allows it to use.
+    const nowhere: [u8; 4] = [0, 0, 0, 0];
+    const everyone: [u8; 4] = [255, 255, 255, 255];
+    const identity: u32 = 0x4558_0001;
+
+    report.address_transaction = identity;
+
+    // The whole frame: device header, Ethernet to the broadcast address, an
+    // IPv4 header, a datagram, and the message.
+    let mut bytes = [0u8; 14 + 12 + internet_bytes + datagram_header_bytes + request_bytes];
+    let at = match envelope(
+        &mut bytes,
+        [0xff; 6],
+        report.mac,
+        internet_type,
+        internet_bytes + datagram_header_bytes + request_bytes,
+    ) {
+        Ok(at) => at,
+        Err(_) => {
+            report.address_refusal = "envelope_too_short";
+            return;
+        }
+    };
+
+    // The message first, then the datagram around it, then the header: each
+    // layer's length is the one above it plus its own, and each sum covers
+    // what is already written.
+    let mut message = [0u8; request_bytes];
+    if let Err(error) = discover_request(&mut message, report.mac, identity) {
+        report.address_refusal = address_named(error);
+        return;
+    }
+    let datagram_at = at + internet_bytes;
+    let datagram_length = match internet_udp::write(
+        &mut bytes[datagram_at..],
+        nowhere,
+        everyone,
+        client_port,
+        server_port,
+        &message,
+    ) {
+        Ok(length) => length,
+        Err(_) => {
+            report.address_refusal = "datagram_too_short";
+            return;
+        }
+    };
+    // Protocol 17 is UDP, which the pseudo-header above also carries: the two
+    // must agree or a server computes a different sum and says nothing.
+    if internet_header::write(&mut bytes[at..], nowhere, everyone, 17, datagram_length, 1).is_err()
+    {
+        report.address_refusal = "header_too_short";
+        return;
+    }
+
+    let Some(into) = device_window::new(report.frame_address, frame_size as u32) else {
+        report.address_refusal = "frame_unreachable";
+        return;
+    };
+    for (index, byte) in bytes.iter().enumerate() {
+        if !into.write8(index as u32, *byte) {
+            report.address_refusal = "frame_write_refused";
+            return;
+        }
+    }
+    if !transmit_window.write32(sending.descriptor_offset + 8, bytes.len() as u32) {
+        report.address_refusal = "descriptor_refused";
+        return;
+    }
+    if let Err(error) = republish(sending, transmit_window, 0) {
+        report.address_refusal = fill_named(error);
+        return;
+    }
+    match notify(region, transmit_doorbell, report.notify_multiplier, 1) {
+        Ok(_) => report.address_asked = true,
+        Err(error) => {
+            report.address_refusal = notify_named(error);
+            return;
+        }
+    }
+
+    // The offer. Anything that is not one is passed over: a segment carries
+    // other hosts' traffic, and this kernel's own ARP replies are still
+    // arriving behind it.
+    let mut waited = already_received;
+    for _ in 0..attempts {
+        report.address_polls = report.address_polls.wrapping_add(1);
+        let Some(index) = published(receive, receive_window) else {
+            report.address_refusal = "receive_used_unreadable";
+            return;
+        };
+        if index.wrapping_sub(waited) == 0 {
+            core::hint::spin_loop();
+            continue;
+        }
+        let done = match entry(
+            receive,
+            receive_window,
+            waited % receive.size,
+            report.buffer_length,
+        ) {
+            Ok(done) => done,
+            Err(error) => {
+                report.address_refusal = used_named(error);
+                return;
+            }
+        };
+        waited = waited.wrapping_add(1);
+
+        let found = read_datagram(report, done.descriptor, done.written, identity);
+        let _ = republish(receive, receive_window, done.descriptor);
+        let _ = notify(region, report.notify_offset, report.notify_multiplier, 0);
+        if found {
+            report.address_offered = true;
+            return;
+        }
+    }
+    report.address_refusal = "never_offered";
+}
+
+/// Read an arrived frame as an offer, if that is what it is.
+///
+/// Returns whether an offer for this interface was found. Everything that is
+/// not one -- another protocol, another port, another host's offer -- is a
+/// false rather than a refusal, because arriving is not a fault.
+#[cfg(not(test))]
+fn read_datagram(
+    report: &mut virtio_network_report,
+    descriptor: u16,
+    written: u32,
+    identity: u32,
+) -> bool {
+    use super::dynamic_address::{client_port, read_offer, reply_bytes};
+    use super::internet_header;
+    use super::internet_udp;
+    use super::virtio_network_frame::{ethernet_header_bytes, header_bytes, internet_type};
+    use crate::memory::physical::frame_size;
+
+    let at = report.first_buffer_address + u64::from(descriptor) * frame_size;
+    let start = (header_bytes + ethernet_header_bytes) as u32;
+    if written <= start {
+        return false;
+    }
+    let Some(arrived) = device_window::new(at, written) else {
+        return false;
+    };
+    let frame = header_bytes as u32;
+    if arrived.read8(frame + 12) != Some(internet_type[0])
+        || arrived.read8(frame + 13) != Some(internet_type[1])
+    {
+        return false;
+    }
+
+    // Copy the packet out before reading it: the sums cover bytes that have to
+    // be read more than once, and a window read per byte per pass is slower
+    // than one pass into memory this kernel owns.
+    let mut packet = [0u8; reply_bytes];
+    let available = (written - start) as usize;
+    let length = if available < packet.len() {
+        available
+    } else {
+        packet.len()
+    };
+    for (index, byte) in packet[..length].iter_mut().enumerate() {
+        match arrived.read8(start + index as u32) {
+            Some(read) => *byte = read,
+            None => return false,
+        }
+    }
+
+    let Ok(head) = internet_header::read(&packet[..length]) else {
+        return false;
+    };
+    if head.protocol != 17 {
+        return false;
+    }
+    let body = &packet[head.payload_at..head.payload_at + head.payload_bytes];
+    // The addresses come from the header that carried it, which is how a
+    // receiver rebuilds the pseudo-header the sender summed.
+    let Ok(datagram) = internet_udp::read(body, head.from, head.to, client_port) else {
+        return false;
+    };
+    let message = &body[datagram.payload_at..datagram.payload_at + datagram.payload_bytes];
+    match read_offer(message, report.mac, identity) {
+        Ok(offer) => {
+            report.internet_address = offer.address;
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Ask the gateway to echo a packet, and read what it sends back./// Ask the gateway to echo a packet, and read what it sends back.
 ///
 /// This is the first thing this kernel says that is not about the segment it
 /// is on. An ARP request asks a question only a neighbour can answer; an echo

@@ -18,6 +18,7 @@ pub(super) const buffers_event: &str = "kernel.virtio_network_probe.buffers";
 pub(super) const ready_event: &str = "kernel.virtio_network_probe.ready";
 pub(super) const transmit_event: &str = "kernel.virtio_network_probe.transmit";
 pub(super) const echo_event: &str = "kernel.virtio_network_probe.echo";
+pub(super) const address_event: &str = "kernel.virtio_network_probe.address";
 pub(super) const transcript_byte_limit: usize = 1 << 16;
 
 pub(super) fn build() -> Result<built_image, String> {
@@ -944,7 +945,123 @@ fn verify_transmit(
          buffers: {reused} of the replies landed in a buffer that had been used and \
          given back, which only a refilled queue can do."
     );
-    verify_echo(transcript, mac)
+    verify_echo(transcript, mac)?;
+    verify_address(transcript)
+}
+
+/// Check the record for the address a server offered.
+///
+/// This is the first datagram the kernel sent, and so the first test of UDP's
+/// checksum against something that did not compute it. That checksum covers a
+/// pseudo-header which is never transmitted -- the addresses, the protocol and
+/// the length -- so a server that answers at all has rebuilt the same
+/// pseudo-header and got the same sum. The kernel's own tests cannot establish
+/// that, because they check one implementation against itself.
+fn verify_address(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!("malformed structured record on line {}: {error}", index + 1)
+        })?;
+        if record_string(&record, "event") != Some(address_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{address_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let record = seen.ok_or_else(|| format!("the transcript has no `{address_event}`"))?;
+    require_control_header(
+        &record,
+        address_event,
+        &[
+            "address_refusal",
+            "address_asked",
+            "address_offered",
+            "address",
+            "address_transaction",
+            "address_polls",
+        ],
+    )?;
+
+    let boolean = |field: &str| -> Result<bool, String> {
+        record_bool(&record, field)
+            .ok_or_else(|| format!("event `{address_event}` has no `{field}`"))
+    };
+    let refusal = record_string(&record, "address_refusal")
+        .ok_or_else(|| format!("event `{address_event}` has no address_refusal"))?;
+    if !refusal.is_empty() {
+        return Err(format!(
+            "`{address_event}` refused to obtain an address: {refusal}"
+        ));
+    }
+    if !boolean("address_asked")? {
+        return Err(format!("`{address_event}` never asked for an address"));
+    }
+    if !boolean("address_offered")? {
+        return Err(format!(
+            "`{address_event}` reports no server offered an address"
+        ));
+    }
+
+    // The offered address, checked for being an address rather than for being
+    // any particular one: what a backend hands out is its business, and
+    // pinning it here would put a constant back in exactly the place this
+    // exchange exists to remove one from.
+    let offered = record_string(&record, "address")
+        .ok_or_else(|| format!("event `{address_event}` has no address"))?;
+    let parts: Vec<&str> = offered.split('.').collect();
+    if parts.len() != 4 {
+        return Err(format!(
+            "`{address_event}` reports `{offered}`, which is not four decimal octets"
+        ));
+    }
+    let mut octets = [0u16; 4];
+    for (slot, part) in octets.iter_mut().zip(&parts) {
+        *slot = part
+            .parse()
+            .map_err(|_| format!("`{address_event}` reports `{offered}`, which is not numeric"))?;
+        if *slot > 255 {
+            return Err(format!(
+                "`{address_event}` reports `{offered}`, which has an octet above 255"
+            ));
+        }
+    }
+    // The addresses a host may not be given: nowhere, everywhere, and the
+    // loopback range, none of which a server should offer and none of which
+    // would work on a segment.
+    if octets == [0, 0, 0, 0] {
+        return Err(format!(
+            "`{address_event}` reports an offer of {offered}, which is no address"
+        ));
+    }
+    if octets == [255, 255, 255, 255] {
+        return Err(format!(
+            "`{address_event}` reports an offer of {offered}, which is everyone"
+        ));
+    }
+    if octets[0] == 127 {
+        return Err(format!(
+            "`{address_event}` reports an offer of {offered}, which never leaves the host"
+        ));
+    }
+    if record_u64(&record, "address_polls") == Some(0) {
+        return Err(format!(
+            "`{address_event}` reports the offer was never waited for"
+        ));
+    }
+
+    println!(
+        "Address offered by a server on the segment: {offered}, asked for from 0.0.0.0 and \
+         matched by transaction. A server that answered checked the datagram's sum over a \
+         pseudo-header it rebuilt itself."
+    );
+    Ok(())
 }
 
 /// Check the record for the echo request and the answer to it.
@@ -1160,7 +1277,40 @@ mod tests {
 
     fn valid_transcript() -> String {
         format!(
-            "{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_ready(),
+            valid_transmit(),
+            valid_echo(),
+            valid_address()
+        )
+    }
+
+    fn valid_address() -> String {
+        concat!(
+            r#"{"schema":1,"event":"kernel.virtio_network_probe.address","level":"info","#,
+            r#""address_refusal":"","address_asked":true,"address_offered":true,"#,
+            r#""address":"10.0.2.15","address_transaction":1163395073,"address_polls":127}"#
+        )
+        .to_string()
+    }
+
+    /// Replace a field's value in the address record.
+    fn address_with(field: &str, value: &str) -> String {
+        let mut record = valid_address();
+        let at = record
+            .find(&format!("\"{field}\":"))
+            .unwrap_or_else(|| panic!("the valid record has no {field}"));
+        let start = at + field.len() + 3;
+        let end = record[start..]
+            .find([',', '}'])
+            .map(|offset| start + offset)
+            .unwrap();
+        record = format!("{}{value}{}", &record[..start], &record[end..]);
+        format!(
+            "{}\n{}\n{}\n{}\n{}\n{}\n{record}",
             valid_function(),
             valid_queue(),
             valid_buffers(),
@@ -1242,12 +1392,13 @@ mod tests {
             record = format!("{}{value}{}", &record[..start], &record[end..]);
         }
         format!(
-            "{}\n{}\n{}\n{}\n{record}\n{}",
+            "{}\n{}\n{}\n{}\n{record}\n{}\n{}",
             valid_function(),
             valid_queue(),
             valid_buffers(),
             valid_ready(),
-            valid_echo()
+            valid_echo(),
+            valid_address()
         )
     }
 
@@ -1264,12 +1415,13 @@ mod tests {
             .unwrap();
         record = format!("{}{value}{}", &record[..start], &record[end..]);
         format!(
-            "{}\n{}\n{}\n{record}\n{}\n{}",
+            "{}\n{}\n{}\n{record}\n{}\n{}\n{}",
             valid_function(),
             valid_queue(),
             valid_buffers(),
             valid_transmit(),
-            valid_echo()
+            valid_echo(),
+            valid_address()
         )
     }
 
@@ -1288,12 +1440,13 @@ mod tests {
             record = format!("{}{value}{}", &record[..start], &record[end..]);
         }
         format!(
-            "{}\n{}\n{record}\n{}\n{}\n{}",
+            "{}\n{}\n{record}\n{}\n{}\n{}\n{}",
             valid_function(),
             valid_queue(),
             valid_ready(),
             valid_transmit(),
-            valid_echo()
+            valid_echo(),
+            valid_address()
         )
     }
 
@@ -1463,6 +1616,70 @@ mod tests {
             &transmit_with("receive_used_refusal", "\"length_too_long\""),
             "refused to read what arrived: length_too_long",
         );
+    }
+
+    #[test]
+    fn rejects_a_run_that_never_obtained_an_address() {
+        rejected_because(&address_with("address_asked", "false"), "never asked");
+        rejected_because(
+            &address_with("address_offered", "false"),
+            "no server offered an address",
+        );
+        // What a server that discarded the datagram looks like. The pseudo-
+        // header is only checked by the server, so this is what a wrong one
+        // produces: silence.
+        rejected_because(
+            &address_with("address_refusal", "\"never_offered\""),
+            "refused to obtain an address: never_offered",
+        );
+        rejected_because(&address_with("address_polls", "0"), "never waited for");
+    }
+
+    #[test]
+    fn rejects_an_offer_that_is_not_a_usable_address() {
+        rejected_because(
+            &address_with("address", "\"0.0.0.0\""),
+            "which is no address",
+        );
+        rejected_because(
+            &address_with("address", "\"255.255.255.255\""),
+            "which is everyone",
+        );
+        // Loopback would never leave the host, which would make the whole
+        // exchange look like it worked while reaching nothing.
+        rejected_because(
+            &address_with("address", "\"127.0.0.1\""),
+            "never leaves the host",
+        );
+        rejected_because(
+            &address_with("address", "\"10.0.2\""),
+            "four decimal octets",
+        );
+        rejected_because(
+            &address_with("address", "\"10.0.2.300\""),
+            "octet above 255",
+        );
+        rejected_because(&address_with("address", "\"10.0.2.x\""), "not numeric");
+        // Any ordinary address is accepted: what a backend hands out is its
+        // business, and pinning one here would put a constant back in the
+        // place this exchange exists to remove one from.
+        verify_transcript(&address_with("address", "\"192.168.7.42\"")).unwrap();
+    }
+
+    #[test]
+    fn rejects_a_run_whose_address_record_never_arrived_or_arrived_twice() {
+        let without = format!(
+            "{}\n{}\n{}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_ready(),
+            valid_transmit(),
+            valid_echo()
+        );
+        assert!(verify_transcript(&without).is_err());
+        let doubled = format!("{}\n{}", valid_transcript(), valid_address());
+        assert!(verify_transcript(&doubled).is_err());
     }
 
     #[test]

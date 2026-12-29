@@ -333,6 +333,19 @@ pub unsafe extern "C" fn kernel_main(
             report.echo_bytes_returned,
             report.echo_polls
         );
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.address","level":"info","address_refusal":"{}","address_asked":{},"address_offered":{},"address":"{}.{}.{}.{}","address_transaction":{},"address_polls":{}}}"#,
+            report.address_refusal,
+            report.address_asked,
+            report.address_offered,
+            report.internet_address[0],
+            report.internet_address[1],
+            report.internet_address[2],
+            report.internet_address[3],
+            report.address_transaction,
+            report.address_polls
+        );
     }
 
     // SAFETY: Memory initialization accepted the optional diagnostic aperture,
