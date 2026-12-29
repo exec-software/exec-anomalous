@@ -75,6 +75,8 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
             "agreed_features",
             "status",
             "bus_master_on",
+            "queue_size",
+            "queue_total_length",
         ],
     )?;
     require_bool(&record, probe_event, "found", true)?;
@@ -181,6 +183,28 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
              never enable"
         ));
     }
+    // The queue size comes from the device, so it must be a power of two the
+    // specification allows; a zero would mean the register was never read.
+    let queue_size = numbered("queue_size")?;
+    let queue_total = numbered("queue_total_length")?;
+    if queue_size == 0 || !queue_size.is_power_of_two() || queue_size > 1 << 15 {
+        return Err(format!(
+            "`{probe_event}` reported queue_size {queue_size}, which no queue can have"
+        ));
+    }
+    // The layout the kernel derived must be the one the specification gives
+    // for that size, recomputed here rather than trusted.
+    let descriptors = queue_size * 16;
+    let available = 6 + queue_size * 2;
+    let used = 6 + queue_size * 8;
+    let used_at = (descriptors + available + 3) & !3;
+    let expected_total = used_at + used;
+    if queue_total != expected_total {
+        return Err(format!(
+            "`{probe_event}` reported queue_total_length {queue_total} for a queue of \
+             {queue_size}; the specification gives {expected_total}"
+        ));
+    }
     let enabled_here = record_bool(&record, "decode_enabled_here")
         .ok_or_else(|| format!("event `{probe_event}` has no decode_enabled_here"))?;
     println!(
@@ -190,6 +214,10 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
     println!(
         "Handshake verified: agreed {agreed:#x}, status {status:#x}, \
          decoding enabled by the probe: {enabled_here}"
+    );
+    println!(
+        "Queue verified: the device offers {queue_size} descriptors, which one queue \
+         would occupy {queue_total} bytes to hold"
     );
     Ok(())
 }
