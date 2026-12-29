@@ -897,8 +897,10 @@ important state depends only on color, depth, animation, or pixels.
   A [single disk](adr/0271-select-a-windows-program-after-boot.md)
   can now [run two programs in sequence](adr/0272-relaunch-windows-programs-in-one-boot.md).
   The second selection follows task retirement and restoration of the
-  allocator baseline. Next, contain a refused image so another valid
-  launch can proceed on that same boot after a verified rollback.
+  allocator baseline. A separate [recovery request](adr/0273-replace-a-refused-windows-image.md)
+  permits one fresh selection after a rejected image and verified cleanup.
+  Next, test whether a program that fails after admission can retire
+  cleanly enough to launch a different program in the same boot.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

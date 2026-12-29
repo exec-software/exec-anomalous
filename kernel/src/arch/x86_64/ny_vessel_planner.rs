@@ -1,6 +1,9 @@
-//! One-shot serial delivery for a planned peer. Only a digest, planner
+//! Bounded serial delivery for a planned peer. Only a digest, planner
 //! and empty native template for each supported profile travel in the boot image.
-use super::super::ny_peer_plan::{admitted, bindings, input_length, offer_bytes, receive_image};
+use super::super::ny_peer_plan::{
+    admitted, bindings, check_planner_exit, image_error, input_length, offer_bytes, receive_image,
+    refusal,
+};
 use super::*;
 use sha2::{Digest, Sha256};
 
@@ -121,7 +124,7 @@ fn prepare<'a>(
     header: &vessel_header,
     screen: *mut screen_console,
     input: &'a [u8],
-) -> Result<admitted<'a>, &'static str> {
+) -> Result<admitted<'a>, image_error> {
     let bundle = header.profile.carrier();
     let code = artifact(bundle.plan.start, bundle.plan.end, code_pages * page_size)?;
     let template = artifact(
@@ -136,7 +139,7 @@ fn prepare<'a>(
             .map_err(|_| "ny_plan_exit_slot")?,
     );
     if !(code_address..code_address + code.len() as u64).contains(&exit_return) {
-        return Err("ny_plan_exit_return");
+        return Err("ny_plan_exit_return".into());
     }
     let planner_header = vessel_header {
         image_length: code.len() as u64,
@@ -187,14 +190,9 @@ fn prepare<'a>(
         || !active_context.load(Ordering::Acquire).is_null()
         || gate_active.load(Ordering::Acquire)
     {
-        return Err("ny_plan_retirement");
+        return Err("ny_plan_retirement".into());
     }
-    if status != Some(0) {
-        return Err("ny_plan_declined");
-    }
-    if !unchanged {
-        return Err("ny_plan_input_changed");
-    }
+    check_planner_exit(status, unchanged, &offer)?;
     // All references in the offer are offsets. Only the template and
     // our original receive buffer supply bytes after planner retirement.
     admitted::check(template, code_address, header.peer_entry, input, &offer)
@@ -208,7 +206,7 @@ pub(super) fn receive_peer(
     header: &vessel_header,
     screen: *mut screen_console,
     serial: &mut serial_port,
-) -> Result<peer_handoff, &'static str> {
+) -> Result<peer_handoff, image_error> {
     let initial = allocator.accounting();
     let mut lease = allocate_pages(allocator, input_pages, "ny_plan_source_allocation")?;
     let received = (|| {
@@ -232,7 +230,7 @@ pub(super) fn receive_peer(
         let digest: [u8; 32] = Sha256::digest(&*input).into();
         let pin = header.profile.carrier().plan.digest;
         if artifact(pin, pin.wrapping_add(32), 32)? != digest {
-            return Err("ny_plan_digest_mismatch");
+            return Err(image_error::refused(refusal::digest));
         }
         write!(serial, r#"{{"schema":1,"event":"kernel.ny_vessel.image.accepted","level":"info","transport":"com1","input_bytes":{},"sha256":""#, plan.input_bytes)
             .map_err(|_| "ny_plan_report_failed")?;
@@ -264,7 +262,7 @@ pub(super) fn receive_peer(
     unsafe { allocator.release_with(&mut lease, |range| memory::clear_and_verify(range)) }
         .map_err(|_| "ny_plan_source_release")?;
     if received.is_err() && allocator.accounting() != initial {
-        return Err("ny_plan_source_accounting");
+        return Err("ny_plan_source_accounting".into());
     }
     let (peer, input_bytes, copied_bytes) = received?;
     write!(
@@ -292,7 +290,7 @@ pub(super) fn receive_peer(
     validate_mapping(code, space.code_page, false, true)?;
     validate_mapping(data, space.code_page + page_size, false, false)?;
     if !paging::protections_are_enabled() {
-        return Err("ny_plan_protection_disabled");
+        return Err("ny_plan_protection_disabled".into());
     }
     writeln!(
         serial,

@@ -9,6 +9,58 @@ const transfers: usize = bindings + 2;
 pub(super) const offer_bytes: usize = 16 * transfers;
 const address_bytes: usize = 8 * (2 + bindings);
 
+/// Only these completed, pre-admission decisions can permit a new file.
+/// An error from any other stage stays terminal even if its text matches.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum refusal {
+    declined,
+    policy,
+    digest,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum image_error {
+    refused(refusal),
+    fatal(&'static str),
+}
+
+impl From<&'static str> for image_error {
+    fn from(reason: &'static str) -> Self {
+        Self::fatal(reason)
+    }
+}
+
+impl image_error {
+    pub(super) const fn reason(self) -> &'static str {
+        match self {
+            Self::refused(refusal::declined) => "ny_plan_declined",
+            Self::refused(refusal::policy) => "ny_plan_policy_mismatch",
+            Self::refused(refusal::digest) => "ny_plan_digest_mismatch",
+            Self::fatal(reason) => reason,
+        }
+    }
+}
+
+// The Ny planner rejects headers, sections, directories or imports before
+// writing any spans (1..=5). A broken span writer (6), runtime failure
+// (70), missing exit or unexpected mutation is a terminal planner fault.
+pub(super) fn check_planner_exit(
+    status: Option<i32>,
+    unchanged: bool,
+    offer: &[u8; offer_bytes],
+) -> Result<(), image_error> {
+    if !unchanged {
+        return Err("ny_plan_input_changed".into());
+    }
+    match status {
+        Some(0) => Ok(()),
+        Some(1..=5) if offer.iter().all(|&byte| byte == 0) => {
+            Err(image_error::refused(refusal::declined))
+        }
+        _ => Err("ny_plan_planner_failed".into()),
+    }
+}
+
 #[derive(Clone, Copy)]
 struct span<'a> {
     start: usize,
@@ -28,15 +80,12 @@ impl<'a> admitted<'a> {
         peer: u64,
         input: &'a [u8],
         offer: &[u8; offer_bytes],
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, image_error> {
         let policy = template
             .get(policy_offset..)
             .filter(|bytes| bytes.len() == address_bytes + offer_bytes)
             .ok_or("ny_plan_policy_size")?;
         let (addresses, expected) = policy.split_at(address_bytes);
-        if expected != offer {
-            return Err("ny_plan_policy_mismatch");
-        }
         let word = |i: usize| u64::from_le_bytes(core::array::from_fn(|j| addresses[8 * i + j]));
         let entry = word(0);
         let data = word(1);
@@ -50,11 +99,11 @@ impl<'a> admitted<'a> {
             || data != entry + page_bytes as u64
             || data >= limit
         {
-            return Err("ny_plan_layout");
+            return Err("ny_plan_layout".into());
         }
         for i in 2..bindings + 2 {
             if !(peer..entry).contains(&word(i)) || (2..i).any(|j| word(j) == word(i)) {
-                return Err("ny_plan_target");
+                return Err("ny_plan_target".into());
             }
         }
 
@@ -78,7 +127,7 @@ impl<'a> admitted<'a> {
                 || end > policy_offset
                 || template[start..end].iter().any(|byte| *byte != 0)
             {
-                return Err("ny_plan_destination");
+                return Err("ny_plan_destination".into());
             }
             let bytes = match (i, source) {
                 (0, 0) if end <= page_bytes => input,
@@ -87,11 +136,11 @@ impl<'a> admitted<'a> {
                     if length == 8 && offset.is_multiple_of(8) && offset / 8 < bindings =>
                 {
                     if core::mem::replace(&mut used[offset / 8], true) {
-                        return Err("ny_plan_binding_reused");
+                        return Err("ny_plan_binding_reused".into());
                     }
                     &addresses[16..]
                 }
-                _ => return Err("ny_plan_source"),
+                _ => return Err("ny_plan_source".into()),
             };
             spans[i] = span {
                 start,
@@ -100,6 +149,11 @@ impl<'a> admitted<'a> {
                     .ok_or("ny_plan_source_extent")?,
             };
             cursor = if i == 0 { data_start } else { end };
+        }
+        // A broken planner must not get another attempt. Check every
+        // span before treating a different placement as an image refusal.
+        if expected != offer {
+            return Err(image_error::refused(refusal::policy));
         }
         Ok(Self {
             template,
@@ -639,6 +693,37 @@ mod tests {
     }
 
     #[test]
+    fn only_an_explicit_clean_decline_can_be_retried() {
+        let mut offer = [0; offer_bytes];
+        assert_eq!(check_planner_exit(Some(0), true, &offer), Ok(()));
+        for code in 1..=255 {
+            let error = check_planner_exit(Some(code), true, &offer).unwrap_err();
+            if code <= 5 {
+                assert_eq!(error, image_error::refused(refusal::declined));
+            } else {
+                assert!(matches!(error, image_error::fatal(_)));
+            }
+            assert!(matches!(
+                check_planner_exit(Some(code), false, &offer),
+                Err(image_error::fatal(_))
+            ));
+        }
+        assert!(matches!(
+            check_planner_exit(None, true, &offer),
+            Err(image_error::fatal(_))
+        ));
+        offer[offer_bytes - 1] = 1;
+        assert!(matches!(
+            check_planner_exit(Some(1), true, &offer),
+            Err(image_error::fatal(_))
+        ));
+        for decision in [refusal::declined, refusal::policy, refusal::digest] {
+            let error = image_error::refused(decision);
+            assert_ne!(image_error::from(error.reason()), error);
+        }
+    }
+
+    #[test]
     fn binds_by_index_and_verifies_every_byte() {
         let (template, offer) = fixture(cases);
         let plan = admitted::check(&template, base, peer, input, &offer).unwrap();
@@ -668,7 +753,10 @@ mod tests {
                 .copy_from_slice(&(base + entry).to_le_bytes());
             template[policy_offset + 8..policy_offset + 16]
                 .copy_from_slice(&(base + data).to_le_bytes());
-            assert!(admitted::check(&template, base, peer, input, &offer).is_err());
+            assert!(matches!(
+                admitted::check(&template, base, peer, input, &offer),
+                Err(image_error::fatal(_))
+            ));
         }
         let mut records = cases;
         records[0][3] = 4096 - 64;
@@ -722,12 +810,28 @@ mod tests {
     }
 
     #[test]
-    fn every_offered_byte_requires_independent_agreement() {
+    fn only_a_well_formed_alternate_placement_can_be_retried() {
         let (template, mut offer) = fixture(cases);
         for i in 0..offer_bytes {
             offer[i] ^= 1;
             assert!(admitted::check(&template, base, peer, input, &offer).is_err());
             offer[i] ^= 1;
+        }
+        let mut alternate = cases;
+        alternate[1][1] = cases[2][1];
+        alternate[2][1] = cases[1][1];
+        let (_, alternate) = fixture(alternate);
+        assert_eq!(
+            admitted::check(&template, base, peer, input, &alternate).err(),
+            Some(image_error::refused(refusal::policy))
+        );
+        for end in 0..transfers {
+            let mut partial = offer;
+            partial[end * 16..].fill(0);
+            assert!(matches!(
+                admitted::check(&template, base, peer, input, &partial),
+                Err(image_error::fatal(_))
+            ));
         }
     }
 
@@ -751,14 +855,20 @@ mod tests {
             let mut records = cases;
             records[row][field] = value;
             let (template, offer) = fixture(records);
-            assert!(admitted::check(&template, base, peer, input, &offer).is_err());
+            assert!(matches!(
+                admitted::check(&template, base, peer, input, &offer),
+                Err(image_error::fatal(_))
+            ));
         }
         let (mut template, offer) = fixture(cases);
         assert!(admitted::check(&template[..size - 1], base, peer, input, &offer).is_err());
         assert!(admitted::check(&template, base, peer, &input[..7], &offer).is_err());
         for i in [64, 4160, 4203, policy_offset + 18] {
             template[i] ^= 1;
-            assert!(admitted::check(&template, base, peer, input, &offer).is_err());
+            assert!(matches!(
+                admitted::check(&template, base, peer, input, &offer),
+                Err(image_error::fatal(_))
+            ));
             template[i] ^= 1;
         }
     }

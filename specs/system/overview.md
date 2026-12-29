@@ -620,8 +620,12 @@ not a fallback.
   the supervisor selects a complete profile before receiving each file.
   A [paired launch](../../docs/adr/0272-relaunch-windows-programs-in-one-boot.md)
   permits one further selection after both tasks retire and the original
-  allocator accounting is restored. Files cannot select their own bindings
-  or copy policy.
+  allocator accounting is restored. In a separate
+  [recovery session](../../docs/adr/0273-replace-a-refused-windows-image.md)
+  a complete file may be refused before application admission. Only
+  after planner retirement, source erasure and restoration of the boot
+  baseline may the supervisor make one replacement selection. Files
+  cannot select their own bindings or copy policy.
   General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and

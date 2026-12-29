@@ -32,13 +32,22 @@ impl layout {
 pub(super) enum selection {
     first,
     next,
+    retry,
+}
+
+#[cfg(any(test, feature = "ny_selectable_peer_test"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum session {
+    single,
+    pair,
+    recover,
 }
 
 #[cfg(any(test, feature = "ny_selectable_peer_test"))]
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct request {
     pub(super) profile: layout,
-    pub(super) paired: bool,
+    pub(super) mode: session,
 }
 
 #[cfg(any(test, feature = "ny_selectable_peer_test"))]
@@ -51,9 +60,10 @@ impl selection {
     ) -> Result<request, &'static str> {
         let mut frame = [0; 5];
         read(&mut frame)?;
-        let paired = match (self, &frame[..4]) {
-            (Self::first, b"NYS1") | (Self::next, b"NYN1") => false,
-            (Self::first, b"NYP1") => true,
+        let mode = match (self, &frame[..4]) {
+            (Self::first, b"NYS1") | (Self::next | Self::retry, b"NYN1") => session::single,
+            (Self::first, b"NYP1") => session::pair,
+            (Self::first, b"NYR1") => session::recover,
             _ => return Err("ny_plan_selection_invalid"),
         };
         let profile = match frame[4] {
@@ -61,7 +71,7 @@ impl selection {
             2 => layout::filter,
             _ => return Err("ny_plan_selection_invalid"),
         };
-        Ok(request { profile, paired })
+        Ok(request { profile, mode })
     }
 }
 
@@ -71,10 +81,12 @@ mod tests {
 
     #[test]
     fn selection_consumes_only_the_versioned_profile_record() {
-        for (phase, tag, paired) in [
-            (selection::first, b"NYS1", false),
-            (selection::first, b"NYP1", true),
-            (selection::next, b"NYN1", false),
+        for (phase, tag, mode) in [
+            (selection::first, b"NYS1", session::single),
+            (selection::first, b"NYP1", session::pair),
+            (selection::next, b"NYN1", session::single),
+            (selection::first, b"NYR1", session::recover),
+            (selection::retry, b"NYN1", session::single),
         ] {
             for id in 0..=u8::MAX {
                 let mut input = *b"NYS1\0NYI1";
@@ -90,11 +102,11 @@ mod tests {
                 let expected = match id {
                     1 => Ok(request {
                         profile: layout::standard,
-                        paired,
+                        mode,
                     }),
                     2 => Ok(request {
                         profile: layout::filter,
-                        paired,
+                        mode,
                     }),
                     _ => Err("ny_plan_selection_invalid"),
                 };
@@ -113,7 +125,7 @@ mod tests {
 
     #[test]
     fn selection_has_no_default_on_partial_or_out_of_order_frames() {
-        for phase in [selection::first, selection::next] {
+        for phase in [selection::first, selection::next, selection::retry] {
             let rejected = |bytes: &[u8; 5]| {
                 assert_eq!(
                     phase.receive(|frame| {
@@ -130,6 +142,7 @@ mod tests {
                 b"nys1\x02",
                 b"NYP2\x01",
                 b"NYN2\x02",
+                b"NYR2\x01",
             ] {
                 rejected(invalid);
             }
@@ -138,7 +151,8 @@ mod tests {
                     rejected(b"NYN1\x01");
                     b"NYP1\x01"
                 }
-                selection::next => {
+                selection::next | selection::retry => {
+                    rejected(b"NYR1\x01");
                     rejected(b"NYP1\x01");
                     rejected(b"NYS1\x02");
                     b"NYN1\x02"

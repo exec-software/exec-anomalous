@@ -277,6 +277,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0270 — Share Windows image placement](0270-share-windows-image-placement.md) — Compile one Ny implementation with the selected release's layout, unwind checks and binding name.
 - [0271 — Select a Windows program after boot](0271-select-a-windows-program-after-boot.md) — Choose GetKey or ROT13 on one disk before accepting an executable.
 - [0272 — Relaunch Windows programs in one boot](0272-relaunch-windows-programs-in-one-boot.md) — Retire the first program before accepting a second selection on the same disk and kernel.
+- [0273 — Replace a refused Windows image](0273-replace-a-refused-windows-image.md) — Permit one new selection after the planner and file buffer have been released.
 
 
 ### Decision numbers in earlier branches

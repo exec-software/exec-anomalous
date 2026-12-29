@@ -38,9 +38,11 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 
 use super::address_space::{address_space, extent_permissions, mapping_evidence};
+#[cfg(feature = "ny_selectable_peer_test")]
+use super::ny_peer_plan::{image_error, input_length};
 use super::ny_vessel_layout::layout;
 #[cfg(feature = "ny_selectable_peer_test")]
-use super::ny_vessel_layout::{request, selection};
+use super::ny_vessel_layout::{request, selection, session};
 use super::ny_vessel_links::link_session;
 use super::rite_transport::{
     call_size, clear_and_verify_bytes, copy_admitted_body, decode_display_patch,
@@ -918,11 +920,15 @@ impl layout {
 fn select_profile(serial: &mut serial_port, phase: selection) -> Result<request, &'static str> {
     match phase {
         selection::first => writeln!(serial, r#"{{"schema":1,"event":"kernel.ny_vessel.select","level":"info","protocol":"NYS1","profiles":2}}"#),
-        selection::next => {
+        selection::next | selection::retry => {
             if !serial.receive_idle() {
                 return Err("ny_plan_selection_early");
             }
-            writeln!(serial, r#"{{"schema":1,"event":"kernel.ny_vessel.next","level":"info","protocol":"NYN1","launch":2}}"#)
+            if phase == selection::retry {
+                writeln!(serial, r#"{{"schema":1,"event":"kernel.ny_vessel.retry","level":"info","protocol":"NYN1","attempt":2}}"#)
+            } else {
+                writeln!(serial, r#"{{"schema":1,"event":"kernel.ny_vessel.next","level":"info","protocol":"NYN1","launch":2}}"#)
+            }
         }
     }
     .map_err(|_| "ny_plan_report_failed")?;
@@ -1047,15 +1053,16 @@ fn run_with_allocator(
         peers: 0,
         deliveries: 0,
     };
-    let header = announce_launch(&mut serial, profile)?;
+    let mut header = announce_launch(&mut serial, profile)?;
     // A pair adds exactly one speaking run. Nothing from its request
     // determines which carrier, file or input the next peer will use.
     #[cfg(feature = "ny_selectable_peer_test")]
-    let header = if opening.paired {
+    if opening.mode == session::pair {
         let (next_screen, deliveries) = run_once(
             allocator,
             kernel_cr3,
-            &header,
+            &mut header,
+            false,
             vessel_mode::speaking,
             screen,
             &mut serial,
@@ -1070,14 +1077,13 @@ fn run_with_allocator(
             return Err("ny_vessel_handoff_state_invalid");
         }
         let next = select_profile(&mut serial, selection::next)?;
-        announce_launch(&mut serial, next.profile)?
-    } else {
-        header
-    };
+        header = announce_launch(&mut serial, next.profile)?;
+    }
 
+    #[cfg(feature = "ny_selectable_peer_test")]
+    let retry_allowed = opening.mode == session::recover;
     // Fresh state, mappings and channel on every launch, including the
     // three runs that execute exactly the same Ny linking branch.
-
     for mode in [
         vessel_mode::speaking,
         vessel_mode::failing,
@@ -1089,7 +1095,9 @@ fn run_with_allocator(
         let (next_screen, deliveries) = run_once(
             allocator,
             kernel_cr3,
-            &header,
+            &mut header,
+            #[cfg(feature = "ny_selectable_peer_test")]
+            retry_allowed,
             mode,
             screen,
             &mut serial,
@@ -1108,7 +1116,8 @@ fn run_with_allocator(
 fn run_once(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
-    header: &vessel_header,
+    header: &mut vessel_header,
+    #[cfg(feature = "ny_selectable_peer_test")] retry_allowed: bool,
     mode: vessel_mode,
     screen: screen_console,
     serial: &mut serial_port,
@@ -1124,7 +1133,32 @@ fn run_once(
     // not hold the allocator and must find the second task already standing.
     let mut peer = if mode == vessel_mode::speaking {
         #[cfg(feature = "ny_planned_peer_test")]
-        let peer = planner::receive_peer(allocator, kernel_cr3, header, screen_slot, serial)?;
+        let peer = {
+            let attempt = planner::receive_peer(allocator, kernel_cr3, header, screen_slot, serial);
+            // Only a clean refusal before application admission may spend
+            // the one retry. The second call returns directly to the normal
+            // path, so neither a second refusal nor a later fault can retry.
+            #[cfg(feature = "ny_selectable_peer_test")]
+            let attempt = match attempt {
+                Err(error @ image_error::refused(_)) if retry_allowed => {
+                    let restored = allocator.accounting();
+                    if restored != initial || !ready_for_launch(kernel_cr3) {
+                        return Err("ny_vessel_rollback_state_invalid");
+                    }
+                    writeln!(
+                        serial,
+                        r#"{{"schema":1,"event":"kernel.ny_vessel.image.refused","level":"info","reason":"{}","input_bytes":{},"planner_exits":1,"planner_released":true,"source_released":true,"free_frames":{},"initial_free_frames":{},"data_owned_frames":{},"table_owned_frames":{},"active_leases":{},"bound_leases":{},"application_started":false}}"#,
+                        error.reason(), input_length, restored.free, initial.free, restored.data_owned,
+                        restored.table_owned, restored.active_leases, restored.bound_leases
+                    ).map_err(|_| "ny_plan_report_failed")?;
+                    let next = select_profile(serial, selection::retry)?;
+                    *header = announce_launch(serial, next.profile)?;
+                    planner::receive_peer(allocator, kernel_cr3, header, screen_slot, serial)
+                }
+                other => other,
+            };
+            attempt.map_err(|error| error.reason())?
+        };
         #[cfg(not(feature = "ny_planned_peer_test"))]
         let peer = {
             #[cfg(feature = "ny_serial_peer_test")]
@@ -1143,6 +1177,35 @@ fn run_once(
     } else {
         None
     };
+    let deliveries = run_prepared(
+        allocator,
+        kernel_cr3,
+        header,
+        mode,
+        screen_slot,
+        &mut peer,
+        serial,
+        initial,
+    )?;
+    // Neither context is used past this point, so the console can move.
+    Ok((screen, deliveries))
+}
+
+// Threshold provides a 64 KiB bootstrap stack. Construct the vessel's
+// context only after the planner's stack frame has been released. Keep
+// the peer and console in their original slots for the entire dispatch.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_prepared(
+    allocator: &mut frame_allocator<'_>,
+    kernel_cr3: u64,
+    header: &vessel_header,
+    mode: vessel_mode,
+    screen_slot: *mut screen_console,
+    peer: &mut Option<peer_handoff>,
+    serial: &mut serial_port,
+    initial: frame_accounting,
+) -> Result<usize, &'static str> {
     let mut circles = circle_table::new();
     let mut tasks = task_table::new();
     let circle = circles
@@ -1314,17 +1377,14 @@ fn run_once(
     // The first write committed before the live question. A late refusal
     // closes input and lets the peer exit through the ordinary cleanup path.
     #[cfg(feature = "ny_filter_peer_test")]
-    if let Some(handoff) = &peer
+    if let Some(handoff) = peer.as_ref()
         && let vessel_mode::peering(Some(frame)) = &handoff.context.mode
     {
         frame.finish()?;
     }
-    // Neither context is used past this point, so nothing reads the slot
-    // again and the console moves out by value.
-    let deliveries = peer
+    Ok(peer
         .as_ref()
-        .map_or(0, |peer| peer.context.deliveries_published);
-    Ok((screen, deliveries))
+        .map_or(0, |peer| peer.context.deliveries_published))
 }
 
 /// Write the run selector or peer delivery count through the kernel alias.

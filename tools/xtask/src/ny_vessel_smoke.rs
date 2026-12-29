@@ -434,6 +434,64 @@ const selected_filter: &str =
 const next_prompt: &str =
     r#"{"schema":1,"event":"kernel.ny_vessel.next","level":"info","protocol":"NYN1","launch":2}"#;
 
+const retry_prompt: &str =
+    r#"{"schema":1,"event":"kernel.ny_vessel.retry","level":"info","protocol":"NYN1","attempt":2}"#;
+
+enum session_start<'a> {
+    direct,
+    selected,
+    paired(expected_peer<'a>),
+    refused {
+        confirmation: &'static str,
+        reason: &'a str,
+    },
+}
+
+// The rejected offer has no console input, application entry or exit.
+// Only a refusal after a complete transfer and a retired planner is eligible.
+pub(super) fn verify_recovery_transcript(
+    transcript: &str,
+    first_profile: &str,
+    reason: &str,
+    replacement: [&str; 3],
+) -> Result<(), String> {
+    let confirmation = match first_profile {
+        "getkey" => selected_key,
+        "rot13" => selected_filter,
+        _ => return Err("expected getkey or rot13 for the refused image".into()),
+    };
+    if !matches!(
+        reason,
+        "ny_plan_declined" | "ny_plan_policy_mismatch" | "ny_plan_digest_mismatch"
+    ) {
+        return Err("expected a recoverable Ny image refusal".into());
+    }
+    let output = filter_output(replacement);
+    let peer = paired_peer(replacement, &output)?;
+    verify_session(
+        transcript,
+        peer,
+        peer.image_records(),
+        session_start::refused {
+            confirmation,
+            reason,
+        },
+    )
+}
+
+fn filter_output([_, text, extra]: [&str; 3]) -> String {
+    text.bytes()
+        .chain(extra.bytes())
+        .map(|byte| {
+            char::from(match byte {
+                b'A'..=b'M' | b'a'..=b'm' => byte + 13,
+                b'N'..=b'Z' | b'n'..=b'z' => byte - 13,
+                _ => byte,
+            })
+        })
+        .collect()
+}
+
 // Expectations for both applications come from the requested inputs. In
 // particular a second launch of the same executable starts at delivery one.
 pub(super) fn verify_pair_transcript(
@@ -441,26 +499,14 @@ pub(super) fn verify_pair_transcript(
     first: [&str; 3],
     second: [&str; 3],
 ) -> Result<(), String> {
-    let [first_output, second_output] = [first, second].map(|[_, text, extra]| {
-        text.bytes()
-            .chain(extra.bytes())
-            .map(|byte| {
-                char::from(match byte {
-                    b'A'..=b'M' | b'a'..=b'm' => byte + 13,
-                    b'N'..=b'Z' | b'n'..=b'z' => byte - 13,
-                    _ => byte,
-                })
-            })
-            .collect::<String>()
-    });
+    let [first_output, second_output] = [first, second].map(filter_output);
     let first = paired_peer(first, &first_output)?;
     let second = paired_peer(second, &second_output)?;
     verify_session(
         transcript,
         second,
         second.image_records(),
-        true,
-        Some(first),
+        session_start::paired(first),
     )
 }
 
@@ -538,15 +584,19 @@ fn verify_records(
     image_records: &[&str],
     selected: bool,
 ) -> Result<(), String> {
-    verify_session(transcript, expected, image_records, selected, None)
+    let start = if selected {
+        session_start::selected
+    } else {
+        session_start::direct
+    };
+    verify_session(transcript, expected, image_records, start)
 }
 
 fn verify_session(
     transcript: &str,
     expected: expected_peer<'_>,
     image_records: &[&str],
-    selected: bool,
-    first: Option<expected_peer<'_>>,
+    start: session_start<'_>,
 ) -> Result<(), String> {
     let mut lines = transcript.lines().enumerate();
     let mut records = Vec::with_capacity(expected_events.len());
@@ -556,21 +606,39 @@ fn verify_session(
     validate_control_boot_records(&records)?;
     let initial_frames = required_number(&records[4], expected_events[4], "free_frames")?;
 
-    // Keep the one real boot and its allocator baseline throughout. The next
-    // prompt is legal only after the first speaking run has returned it all.
-    let mut prompt = selected.then_some(selection_prompt);
-    if let Some(peer) = first {
-        verify_speaking(
-            &mut lines,
-            &mut records,
-            peer,
-            peer.image_records(),
-            prompt,
-            initial_frames,
-        )?;
-        records.truncate(7);
-        prompt = Some(next_prompt);
-    }
+    // A pair has two speaking runs. Recovery has two selections and
+    // one speaking run. Both use the free count from the one real boot.
+    let (prompt, first) = match start {
+        session_start::direct => (None, None),
+        session_start::selected => (Some(selection_prompt), None),
+        session_start::paired(peer) => {
+            verify_speaking(
+                &mut lines,
+                &mut records,
+                peer,
+                peer.image_records(),
+                Some(selection_prompt),
+                initial_frames,
+            )?;
+            records.truncate(7);
+            (Some(next_prompt), Some(peer))
+        }
+        session_start::refused {
+            confirmation,
+            reason,
+        } => {
+            verify_selection(&mut lines, selection_prompt, confirmation)?;
+            let ready = read_record(&mut lines, expected_events[7])?;
+            verify_ready(&ready, true)?;
+            let refusal = format!(
+                r#"{{"schema":1,"event":"kernel.ny_vessel.image.refused","level":"info","reason":"{reason}","input_bytes":9864,"planner_exits":1,"planner_released":true,"source_released":true,"free_frames":{initial_frames},"initial_free_frames":{initial_frames},"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"application_started":false}}"#
+            );
+            if lines.next().map(|(_, line)| line) != Some(refusal.as_str()) {
+                return Err("expected exact image refusal with all resources returned".into());
+            }
+            (Some(retry_prompt), None)
+        }
+    };
     verify_speaking(
         &mut lines,
         &mut records,
@@ -588,6 +656,54 @@ fn verify_session(
     verify_remaining_runs(&records, initial_frames, expected, first)
 }
 
+fn verify_selection(
+    lines: &mut serial_lines<'_>,
+    prompt: &str,
+    confirmation: &str,
+) -> Result<(), String> {
+    for required in [prompt, confirmation] {
+        if lines.next().map(|(_, line)| line) != Some(required) {
+            return Err(format!("expected exact profile record: {required}"));
+        }
+    }
+    Ok(())
+}
+
+fn verify_ready(ready: &structured_record, recovery: bool) -> Result<(), String> {
+    require_control_header(
+        ready,
+        expected_events[7],
+        &[
+            "arch",
+            "vector",
+            "grant",
+            "image_bytes",
+            "entry",
+            "region_pages",
+            "operations",
+        ],
+    )?;
+    require_string(ready, expected_events[7], "arch", "x86_64")?;
+    require_number(ready, expected_events[7], "vector", 243)?;
+    require_number(ready, expected_events[7], "grant", speaking_grant)?;
+    require_number(ready, expected_events[7], "region_pages", 1)?;
+    require_number(ready, expected_events[7], "operations", 3)?;
+    require_number(ready, expected_events[7], "entry", 0x0000_6000_0000_1000)?;
+    let image_bytes = required_number(ready, expected_events[7], "image_bytes")?;
+    if image_bytes == 0
+        || image_bytes > ny_vessel_artifact::image_pages * ny_vessel_artifact::page_size
+    {
+        return Err("Ny vessel image must fit its code extent".into());
+    }
+
+    // Both reviewed selectable templates occupy 0x1fe8 bytes. Check the
+    // refused one too, since it will never report any prepared sections.
+    if recovery && image_bytes != 0x1fe8 {
+        return Err("unexpected recovery template length".into());
+    }
+    Ok(())
+}
+
 fn verify_speaking(
     lines: &mut serial_lines<'_>,
     records: &mut Vec<structured_record>,
@@ -602,11 +718,7 @@ fn verify_speaking(
             expected_peer::filter { .. } => selected_filter,
             expected_peer::native => return Err("native peer has no selectable image".into()),
         };
-        for required in [prompt, confirmation] {
-            if lines.next().map(|(_, line)| line) != Some(required) {
-                return Err(format!("expected exact profile record: {required}"));
-            }
-        }
+        verify_selection(lines, prompt, confirmation)?;
     }
     let deliveries = expected.deliveries();
     let writes = deliveries.max(1);
@@ -652,34 +764,7 @@ fn verify_speaking(
             }
         }
     }
-    // The ready record describes the first channel and the image geometry.
-    let ready = &records[7];
-    require_control_header(
-        ready,
-        expected_events[7],
-        &[
-            "arch",
-            "vector",
-            "grant",
-            "image_bytes",
-            "entry",
-            "region_pages",
-            "operations",
-        ],
-    )?;
-    require_string(ready, expected_events[7], "arch", "x86_64")?;
-    require_number(ready, expected_events[7], "vector", 243)?;
-    require_number(ready, expected_events[7], "grant", speaking_grant)?;
-    require_number(ready, expected_events[7], "region_pages", 1)?;
-    require_number(ready, expected_events[7], "operations", 3)?;
-    require_number(ready, expected_events[7], "entry", 0x0000_6000_0000_1000)?;
-    let image_bytes = required_number(ready, expected_events[7], "image_bytes")?;
-    if image_bytes == 0
-        || image_bytes > ny_vessel_artifact::image_pages * ny_vessel_artifact::page_size
-    {
-        return Err("Ny vessel image must fit its code extent".into());
-    }
-
+    verify_ready(&records[7], prompt == Some(retry_prompt))?;
     verify_entry(records, 8, "speaking", speaking_grant)?;
 
     // Three committed console writes, all issued from inside Ny. The first
@@ -1494,6 +1579,172 @@ mod tests {
         let image = [accepted_filter, prepared_filter, section_permissions];
         records.splice(8..8, image);
         records
+    }
+
+    #[test]
+    fn recovery_requires_complete_rollback_before_one_fresh_selection() {
+        let mut key = serial_fixture();
+        key.splice(
+            8..8,
+            [accepted_stream, prepared_stream, section_permissions],
+        );
+        let ready = key[7].replace("6726", "8168");
+        let refusal = r#"{"schema":1,"event":"kernel.ny_vessel.image.refused","level":"info","reason":"ny_plan_declined","input_bytes":9864,"planner_exits":1,"planner_released":true,"source_released":true,"free_frames":65111,"initial_free_frames":65111,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"application_started":false}"#;
+        let mut rows = key[..7].to_vec();
+        rows.extend([
+            selection_prompt,
+            selected_filter,
+            &ready,
+            refusal,
+            retry_prompt,
+            selected_key,
+            &ready,
+        ]);
+        rows.extend_from_slice(&key[8..]);
+        let input = ["getkey", "A", ""];
+        let verify =
+            |text: &str| verify_recovery_transcript(text, "rot13", "ny_plan_declined", input);
+        let transcript = rows.join("\r\n");
+        verify(&transcript).unwrap();
+        assert!(verify_sectioned_peer_transcript(&transcript, 65, 97, true).is_err());
+        assert!(verify_pair_transcript(&transcript, ["rot13", "A", ""], input).is_err());
+        for (profile, reason, replacement) in [
+            ("getkey", "ny_plan_declined", input),
+            ("rot13", "ny_plan_digest_mismatch", input),
+            ("rot13", "ny_plan_declined", ["getkey", "B", ""]),
+            ("rot13", "ny_plan_declined", ["rot13", "A", ""]),
+            ("rot13", "ny_plan_declined", ["getkey", "A", "A"]),
+        ] {
+            assert!(verify_recovery_transcript(&transcript, profile, reason, replacement).is_err());
+        }
+        for reason in [
+            "ny_plan_transfer_failed",
+            "ny_plan_retirement",
+            "ny_plan_source_release",
+            "ny_plan_trailer_invalid",
+        ] {
+            let changed = transcript.replace("ny_plan_declined", reason);
+            assert!(verify_recovery_transcript(&changed, "rot13", reason, input).is_err());
+        }
+        for (from, to) in [
+            ("NYN1", "NYP1"),
+            (r#""attempt":2"#, r#""attempt":3"#),
+            (r#""input_bytes":9864"#, r#""input_bytes":9863"#),
+            (r#""planner_exits":1"#, r#""planner_exits":0"#),
+            (r#""planner_released":true"#, r#""planner_released":false"#),
+            (r#""source_released":true"#, r#""source_released":false"#),
+            (
+                r#""free_frames":65111,"initial"#,
+                r#""free_frames":65110,"initial"#,
+            ),
+            (
+                r#""initial_free_frames":65111"#,
+                r#""initial_free_frames":65110"#,
+            ),
+            (
+                r#""data_owned_frames":0,"table_owned_frames":0,"active_leases""#,
+                r#""data_owned_frames":1,"table_owned_frames":0,"active_leases""#,
+            ),
+            (
+                r#""table_owned_frames":0,"active_leases""#,
+                r#""table_owned_frames":1,"active_leases""#,
+            ),
+            (r#""active_leases":0"#, r#""active_leases":1"#),
+            (r#""bound_leases":0"#, r#""bound_leases":1"#),
+            (
+                r#""application_started":false"#,
+                r#""application_started":true"#,
+            ),
+            (r#""peer_tasks":1"#, r#""peer_tasks":2"#),
+            (r#""code":97"#, r#""code":0"#),
+        ] {
+            let changed = transcript.replacen(from, to, 1);
+            assert_ne!(changed, transcript);
+            assert!(verify(&changed).is_err(), "accepted {to}");
+        }
+        for index in [9, 13] {
+            let mut changed = rows.clone();
+            changed[index] = key[7];
+            assert!(
+                verify(&changed.join("\n")).is_err(),
+                "template size {index}"
+            );
+        }
+        for index in 7..=14 {
+            let mut changed = rows.clone();
+            changed.remove(index);
+            assert!(verify(&changed.join("\n")).is_err(), "missing {index}");
+            let mut changed = rows.clone();
+            changed.insert(index, rows[index]);
+            assert!(verify(&changed.join("\n")).is_err(), "duplicate {index}");
+            let mut changed = rows.clone();
+            changed.swap(index, index + 1);
+            assert!(verify(&changed.join("\n")).is_err(), "displaced {index}");
+        }
+        for unexpected in [
+            accepted_filter,
+            prepared_filter,
+            rows[17],
+            next_prompt,
+            rows[0],
+        ] {
+            let mut changed = rows.clone();
+            changed.insert(10, unexpected);
+            assert!(verify(&changed.join("\n")).is_err());
+        }
+        let mut rebooted = rows.clone();
+        rebooted.splice(11..11, key[..7].iter().copied());
+        assert!(verify(&rebooted.join("\n")).is_err());
+        assert!(verify(&format!("{transcript}\n{retry_prompt}")).is_err());
+    }
+
+    #[test]
+    fn recovery_checks_buffered_and_live_replacements_across_both_profiles() {
+        let first = filter_write(2, 1, 0, 2);
+        let second = filter_write(4, 2, 2, 3);
+        for (profile, confirmation, reason, mode, extra) in [
+            (
+                "getkey",
+                selected_key,
+                "ny_plan_policy_mismatch",
+                "rot13",
+                "",
+            ),
+            (
+                "rot13",
+                selected_filter,
+                "ny_plan_digest_mismatch",
+                "live",
+                "C",
+            ),
+        ] {
+            let mut records = filter_fixture(&first, (mode == "live").then_some(second.as_str()));
+            if mode == "live" {
+                records.insert(12, r#"{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":2,"output_hex":"4e4f"}"#);
+            }
+            let ready = records[7].replace("6726", "8168");
+            let refusal = format!(
+                r#"{{"schema":1,"event":"kernel.ny_vessel.image.refused","level":"info","reason":"{reason}","input_bytes":9864,"planner_exits":1,"planner_released":true,"source_released":true,"free_frames":65111,"initial_free_frames":65111,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"application_started":false}}"#
+            );
+            records.splice(
+                7..8,
+                [
+                    selection_prompt,
+                    confirmation,
+                    &ready,
+                    &refusal,
+                    retry_prompt,
+                    selected_filter,
+                    &ready,
+                ],
+            );
+            let transcript = records.join("\n");
+            verify_recovery_transcript(&transcript, profile, reason, [mode, "AB", extra]).unwrap();
+            assert!(
+                verify_recovery_transcript(&transcript, profile, reason, [mode, "AB", "D"])
+                    .is_err()
+            );
+        }
     }
 
     #[test]
