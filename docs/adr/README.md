@@ -312,3 +312,4 @@ Windows utility and image planner keep 0255 and 0256.
 - [0285 — Read device base addresses and capabilities](0285-read-device-base-addresses-and-capabilities.md)
 - [0286 — Decode virtio configuration structures](0286-decode-virtio-configuration-structures.md)
 - [0287 — Drive the virtio initialization handshake](0287-drive-the-virtio-initialization-handshake.md)
+- [0288 — Measure a device region by writing to it](0288-measure-a-device-region-by-writing-to-it.md)
