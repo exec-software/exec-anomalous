@@ -153,7 +153,7 @@ pub unsafe extern "C" fn kernel_main(
         let report = arch::probe_virtio_network();
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.virtio_network_probe.function","level":"info","found":{},"refusal":"{}","refused_structure":"{}","address":{},"common_base":{},"common_length":{},"notify_base":{},"notify_length":{},"notify_multiplier":{},"decode_enabled_here":{},"handshake_refusal":"{}","agreed_features":{},"status":{},"bus_master_on":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.function","level":"info","found":{},"refusal":"{}","refused_structure":"{}","address":{},"common_base":{},"common_length":{},"notify_base":{},"notify_length":{},"notify_multiplier":{},"decode_enabled_here":{},"handshake_refusal":"{}","agreed_features":{},"status":{},"bus_master_on":{},"queue_size":{},"queue_total_length":{}}}"#,
             report.found,
             report.refusal,
             report.refused_structure,
@@ -167,7 +167,9 @@ pub unsafe extern "C" fn kernel_main(
             report.handshake_refusal,
             report.agreed_features,
             report.status,
-            report.bus_master_on
+            report.bus_master_on,
+            report.queue_size,
+            report.queue_total_length
         );
     }
 

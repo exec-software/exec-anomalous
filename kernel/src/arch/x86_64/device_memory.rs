@@ -89,6 +89,23 @@ impl device_window {
         Some(unsafe { core::ptr::read_volatile(address as *const u8) })
     }
 
+    pub(super) fn read16(&self, offset: u32) -> Option<u16> {
+        let address = self.at(offset, 2)?;
+        // SAFETY: as read8.
+        Some(unsafe { core::ptr::read_volatile(address as *const u16) })
+    }
+
+    pub(super) fn write16(&self, offset: u32, value: u16) -> bool {
+        match self.at(offset, 2) {
+            // SAFETY: as write8.
+            Some(address) => {
+                unsafe { core::ptr::write_volatile(address as *mut u16, value) };
+                true
+            }
+            None => false,
+        }
+    }
+
     pub(super) fn read32(&self, offset: u32) -> Option<u32> {
         let address = self.at(offset, 4)?;
         // SAFETY: as read8.
@@ -144,6 +161,11 @@ mod tests {
         let window = device_window::over(&mut backing, 32);
         assert!(window.write32(0, 0xdead_beef));
         assert!(window.write8(20, 0x0f));
+        assert!(window.write16(22, 0x1234));
+        assert_eq!(window.read16(22), Some(0x1234));
+        // A sixteen-bit access at an odd address straddles, so it is refused.
+        assert!(!window.write16(21, 1));
+        assert_eq!(window.read16(21), None);
         assert_eq!(window.read32(0), Some(0xdead_beef));
         assert_eq!(window.read8(20), Some(0x0f));
         // And the bounds still hold over host memory.

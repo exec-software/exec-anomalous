@@ -707,6 +707,12 @@ mod virtio_network;
 #[cfg_attr(not(test), allow(dead_code))]
 mod device_memory;
 
+// What a split virtqueue occupies: sizes and alignments, away from any
+// allocation. Compiled for its host tests here.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtqueue;
+
 // The one place in this sequence that touches a device: port I/O for the
 // preparation above, and a flat report the caller can write out.
 #[cfg(any(test, feature = "virtio_network_probe"))]
