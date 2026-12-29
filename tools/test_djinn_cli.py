@@ -191,7 +191,8 @@ class djinn_cli_tests(unittest.TestCase):
         ):
             self.invoke(launcher, "run", "--", target, status=41)
         self.env["EXPECTED_UNITS"] = "vesper/radeon"
-        self.invoke(launcher, "run", "--", "vesper-sdma-policy-smoke", status=41)
+        for part in ("policy", "memory"):
+            self.invoke(launcher, "run", "--", f"vesper-sdma-{part}-smoke", status=41)
         self.env["EXPECTED_UNITS"] = "oculus vessels/atoma"
         for part in ("card", "drawer", "palette", "shortcut", "tooltip"):
             self.invoke(bundle, "run", "--", f"uniscreen-{part}-smoke", status=41)

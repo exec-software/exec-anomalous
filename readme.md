@@ -147,9 +147,10 @@ If the renderer stops responding, the guest replays the frame on CPU.
 
 On the reference 8060S, use `./djinn run -- uniscreen-sdma-run` to try
 [Vesper's SDMA readback](docs/optional-runtime.md#radeon-sdma-readback).
-The guest selects a logical copy for each frame. Vesper checks and
-submits it using host-owned memory. To test guest recovery in QEMU
-without a GPU, run `./djinn run -- uniscreen-sdma-guest-smoke`.
+The guest selects a logical copy for each frame. Vesper maps only the
+three buffers that copy needs and removes the mappings before CPU readback.
+Without a GPU, run `./djinn run -- vesper-sdma-memory-smoke` to check the
+adapter and `./djinn run -- uniscreen-sdma-guest-smoke` to test guest recovery.
 
 For a [standalone host preview](docs/optional-runtime.md#hosted-radeon-renderer),
 use `./djinn run -- uniscreen-radeon-run`. Linux owns the physical GPU
