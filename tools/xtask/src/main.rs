@@ -876,6 +876,7 @@ const all_kernel_features: &[&str] = &[
     darwin_application_smoke::feature,
     darwin_application_smoke::runtime_feature,
     darwin_application_smoke::c_feature,
+    darwin_application_smoke::dynamic_feature,
     linux_application_smoke::feature,
     veil_application_smoke::feature,
     shared_veil_smoke::feature,
@@ -2362,10 +2363,12 @@ fn run() -> Result<(), String> {
             command @ ("verify-darwin-application-log"
             | "verify-darwin-application"
             | "verify-darwin-runtime-log"
-            | "verify-darwin-c-log"),
+            | "verify-darwin-c-log"
+            | "verify-darwin-dynamic-log"),
         ) => {
             let kind = match command {
                 "verify-darwin-c-log" => darwin_profile::c,
+                "verify-darwin-dynamic-log" => darwin_profile::dynamic,
                 "verify-darwin-runtime-log" => darwin_profile::runtime,
                 _ => darwin_profile::application,
             };
@@ -3192,6 +3195,14 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             darwin_application_smoke::smoke(darwin_profile::c)
         }
+        Some("darwin-dynamic-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::dynamic).map(|_| ())
+        }
+        Some("darwin-dynamic-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke(darwin_profile::dynamic)
+        }
         Some("linux-application-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3936,6 +3947,10 @@ fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     // callers supply only the most specific feature.
     for (child, parent) in [
         (
+            darwin_application_smoke::dynamic_feature,
+            darwin_application_smoke::c_feature,
+        ),
+        (
             darwin_application_smoke::c_feature,
             darwin_application_smoke::runtime_feature,
         ),
@@ -4619,6 +4634,7 @@ fn build_image_for_service(
             darwin_profile::application => "darwin-application-test.img",
             darwin_profile::runtime => "darwin-runtime-test.img",
             darwin_profile::c => "darwin-c-test.img",
+            darwin_profile::dynamic => "darwin-dynamic-test.img",
         }
     } else if source_zero_smoke::selected(kernel_features) {
         "source-mapping-zero-test.img"
@@ -17296,6 +17312,9 @@ Usage:\n\
   cargo xtask darwin-c-image build the freestanding Darwin C consumer\n\
   cargo xtask darwin-c-smoke verify the static C caller at 96M and 320M\n\
   cargo xtask verify-darwin-c-log LOG replay the Darwin C guest evidence\n\
+  cargo xtask darwin-dynamic-image build an unresolved PIE and separate Ny dylib\n\
+  cargo xtask darwin-dynamic-smoke verify guest binding at 96M and 320M\n\
+  cargo xtask verify-darwin-dynamic-log LOG replay the dynamic Darwin guest evidence\n\
   cargo xtask darwin-image-inspect PROGRAM inspect one thin x86-64 Mach-O image\n\
   cargo xtask android-process-inspect PROGRAM LINKER64 LIBC LIBDL RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan Bionic startup without execution\n\
   cargo xtask linux-image-inspect PATH BIAS executable|shared-object inspect an unchanged Linux ELF\n\
@@ -21548,6 +21567,7 @@ mod tests {
             darwin_application_smoke::feature,
             darwin_application_smoke::runtime_feature,
             darwin_application_smoke::c_feature,
+            darwin_application_smoke::dynamic_feature,
             linux_application_smoke::feature,
             veil_application_smoke::feature,
             shared_veil_smoke::feature,

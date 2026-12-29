@@ -199,14 +199,17 @@ it. Searches and changes to the view preserve the file's identity and history.
   and registers the remaining 32 KiB as the thread's alternate signal stack.
   Bionic's request to name that range stays pending. The dynamic program
   has yet to reach its entry point. Anomalous cannot launch APKs.
-- Three static x86-64 Mach-O tests exercise Darwin calls from user
+- Four x86-64 Mach-O tests exercise Darwin calls from user
   space. The [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
   checks BSD registers. An assembly program and the public
   [Dimension C11 client](https://github.com/exec-software/exec-anomalous-dimension/blob/fa3b8a3516798589b028517a5456bce19b7d67cb/code/tests/darwin.c)
-  link the [Ny runtime](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/2d4863490fe1eeb621b160d92345fd521767e207).
-  Both check that an invalid write returns -1 and sets errno to `EBADF`,
+  link the [Ny runtime](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/5a062b502aa3633b2e9c6766bca8ebba06235e3a)
+  statically. A [fourth test](docs/optional-runtime.md#darwin-dynamic-linking)
+  runs the same C client with a separate dylib. Anomalous resolves its
+  three imports at load time and seals the pointer table.
+  All three library callers check that an invalid write returns -1 and sets errno to `EBADF`,
   retry on stdout, write ten bytes and exit with status zero. A separate
-  Ny service handles the traps. Each test admits one project-built image.
+  Ny service handles the traps. Each test admits fixed project-built inputs.
   General macOS applications remain unsupported.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
@@ -319,7 +322,8 @@ run `./djinn run -- darwin-application-smoke` to boot the Mach-O test at
 [additional assembler setup](docs/optional-runtime.md#darwin-runtime)
 and run `./djinn run -- darwin-runtime-smoke`. To compile and boot the
 public header consumer, follow the [C11 setup](docs/optional-runtime.md#darwin-c-consumer)
-and run `./djinn run -- darwin-c-smoke`. The separate
+and run `./djinn run -- darwin-c-smoke`. With the same inputs, run
+`./djinn run -- darwin-dynamic-smoke` to test guest binding. The separate
 `./djinn run -- darwin-image-inspect` command
 checks the file format without an SDK or a guest boot.
 

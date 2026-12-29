@@ -2586,6 +2586,7 @@ mod tests {
     fn darwin_user_text_and_stack_preserve_the_supervisor_only_low_branch() {
         use super::super::darwin_mapping::{darwin_stack_top, plan};
         use super::super::prepared_launch::prepared_launch;
+        #[cfg(not(feature = "darwin_dynamic_test"))]
         use super::super::user_entry_plan::user_entry_plan;
         use crate::circle::circle_table;
         use crate::task::task_table;
@@ -2606,40 +2607,60 @@ mod tests {
             9,
         )
         .unwrap();
-        let entry = 0x1_0000_0168;
-        let admission = user_entry_plan::new(&user, 0, 400, entry, 1, darwin_stack_top).unwrap();
+        #[cfg(not(feature = "darwin_dynamic_test"))]
+        let admission =
+            user_entry_plan::new(&user, 0, 400, 0x1_0000_0168, 1, darwin_stack_top).unwrap();
+        #[cfg(feature = "darwin_dynamic_test")]
+        let admission = super::super::darwin_dynamic_fixture::admission(&user).unwrap();
+        let entry = admission.bounds().entry();
         let mapping = staged_mapping::new_resident(user, resident).unwrap();
         let mut launch = prepared_launch::new_darwin(mapping, admission);
         let mut ledger = [0; frame_count / 4];
         let mut allocator = allocator(&mut ledger);
         let baseline = allocator.accounting();
         let mut memory = fake_memory::new();
+        #[cfg(not(feature = "darwin_dynamic_test"))]
         let mut circles = circle_table::new();
-        // SAFETY: Only the isolated vector backs this inactive launch. The
-        // synthetic 400-byte prefix is written and verified before admission.
+        #[cfg(feature = "darwin_dynamic_test")]
+        let mut circles = circle_table::new_darwin_dynamic();
+        // SAFETY: Only the isolated vector backs this inactive launch.
+        // No synthetic page will be executed.
         unsafe {
             launch.prepare(
                 &mut allocator,
                 &mut memory,
                 &mut circles,
                 |mapping, memory| {
-                    let words = memory.bounds(mapping.data_range(0).unwrap()).unwrap();
-                    let prefix = &mut memory.words[words][..50];
-                    prefix.fill(0x9090_9090_9090_9090);
-                    prefix.iter().all(|word| *word == 0x9090_9090_9090_9090)
+                    mapping
+                        .plan()
+                        .regions()
+                        .enumerate()
+                        .filter(|(_, region)| region.permissions().executable)
+                        .all(|(index, _)| {
+                            let words = memory.bounds(mapping.data_range(index).unwrap()).unwrap();
+                            memory.words[words.clone()].fill(0x9090_9090_9090_9090);
+                            memory.words[words]
+                                .iter()
+                                .all(|word| *word == 0x9090_9090_9090_9090)
+                        })
                 },
             )
         }
         .unwrap();
         assert!(launch.is_darwin_caller());
-        assert_eq!(launch.stack_region(), 1);
+        let count = super::super::darwin_mapping::region_count;
+        assert_eq!(launch.stack_region(), usize::from(count) - 1);
         assert_eq!(allocator.accounting().table_owned, 9);
-        assert_eq!(allocator.accounting().data_owned, 3);
-        assert_eq!(circles.accounting().mappings, 2);
+        assert_eq!(allocator.accounting().data_owned, usize::from(count) + 1);
+        assert_eq!(circles.accounting().mappings, usize::from(count));
         let root = launch.mapping().root_address().unwrap();
         for (address, user, can_write, executable) in [
             (0x100000, false, false, true),
             (entry, true, false, true),
+            #[cfg(feature = "darwin_dynamic_test")]
+            (0x1_0000_1000, true, false, false),
+            #[cfg(feature = "darwin_dynamic_test")]
+            (0x1_0000_3210, true, false, true),
             (darwin_stack_top - 2 * page_size, true, true, false),
             (darwin_stack_top - 1, true, true, false),
         ] {
@@ -2659,7 +2680,10 @@ mod tests {
             0x400000,
             0x800000,
             0xffff_ffff,
+            #[cfg(not(feature = "darwin_dynamic_test"))]
             0x1_0000_1000,
+            0x1_0000_2000,
+            0x1_0000_4000,
             darwin_stack_top - 2 * page_size - 1,
             darwin_stack_top,
         ] {

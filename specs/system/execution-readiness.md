@@ -1,5 +1,35 @@
 # Native execution and compatibility readiness
 
+## Darwin x86-64 dynamic linking (2026-12-28)
+
+The opt-in `darwin_dynamic_test` profile admits one 8,568-byte
+`MH_EXECUTE` and one 4,424-byte `MH_DYLIB`. The binding plan must
+match the executable's `LC_MAIN` entry at `0x1000003c0`, one dependency
+and three eager chained imports. The kernel places the dylib at
+`0x100003000` and resolves targets from its export trie.
+
+| Import | Read-only slot | Function address |
+| --- | --- | --- |
+| `__exit` | `0x100001000` | `0x10000323f` |
+| `___error` | `0x100001008` | `0x100003257` |
+| `_write` | `0x100001010` | `0x100003210` |
+
+The caller owns two separate RX pages, one read-only NX page for the
+GOT and two writable NX stack pages. Its return intervals are
+`[0x1000003c0, 0x10000046f)`, `[0x100000470, 0x100000482)` and
+`[0x100003210, 0x1000032a6)`. The client and veil together account for
+25 data frames, 18 table frames and 11 bound leases while active.
+
+The `bound` record follows `ready`. Each syscall must see the same
+three live pointers. The message starts at `0x100000482`. Both writes
+resume at `0x100003225` inside the dylib. The exit trap saves
+`0x100003255`. The C frame records continuations at `0x10000040e`,
+`0x10000043e` and `0x10000046f` with the same signed results and errno
+sequence as the static C test. Exit never resumes the caller. The
+`runtime` record identifies `c11-dynamic`. All leases must be released.
+[ADR 0276](../../docs/adr/0276-bind-the-darwin-c-client-to-a-dylib.md)
+limits admission to this pair and grants no further calls.
+
 ## Darwin x86-64 C consumer (2026-12-28)
 
 The `darwin_c_test` profile admits one 1,025-byte static Mach-O. Clang

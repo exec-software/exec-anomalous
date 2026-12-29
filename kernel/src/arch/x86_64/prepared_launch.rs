@@ -237,7 +237,7 @@ impl prepared_launch {
     fn mapping_count(&self) -> u16 {
         #[cfg(feature = "darwin_application_test")]
         if self.darwin_caller {
-            return 2;
+            return super::darwin_mapping::region_count;
         }
         #[cfg(any(test, feature = "owned_multi_region_test"))]
         if let Some(profile) = &self.multi_region {
@@ -557,12 +557,30 @@ impl prepared_launch {
         // guards, before any allocation. The common admission check below
         // still proves the entry belongs to the initialized RX prefix.
         #[cfg(feature = "darwin_application_test")]
-        if self.darwin_caller
-            && (self.admission.bounds().initial_stack_pointer()
+        if self.darwin_caller {
+            #[cfg(feature = "darwin_dynamic_test")]
+            {
+                // Rebuild both executable intervals independently. The generic
+                // single-prefix check would admit the gap or lose the dylib.
+                let plan = self.mapping.plan();
+                return if self.mapping.residency().is_some()
+                    && self.expected_code_pages == 1
+                    && super::darwin_mapping::plan().as_ref() == Ok(plan)
+                    && super::darwin_dynamic_fixture::admission(plan).as_ref()
+                        == Ok(&self.admission)
+                {
+                    Ok(())
+                } else {
+                    Err(launch_error::invalid_profile)
+                };
+            }
+            #[cfg(not(feature = "darwin_dynamic_test"))]
+            if self.admission.bounds().initial_stack_pointer()
                 != super::darwin_mapping::darwin_stack_top
-                || super::darwin_mapping::plan().as_ref() != Ok(self.mapping.plan()))
-        {
-            return Err(launch_error::invalid_profile);
+                || super::darwin_mapping::plan().as_ref() != Ok(self.mapping.plan())
+            {
+                return Err(launch_error::invalid_profile);
+            }
         }
         #[cfg(any(test, feature = "owned_multi_region_test"))]
         if let Some(profile) = &self.multi_region {
@@ -1431,9 +1449,9 @@ mod tests {
         let admission = user_entry_plan::new(
             &user,
             0,
-            fixture_size as u64,
+            (fixture_size as u64).min(page_size),
             entry_rip,
-            1,
+            user.regions().count() - 1,
             darwin_stack_top - 16,
         )
         .unwrap();

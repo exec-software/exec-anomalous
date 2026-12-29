@@ -13,10 +13,36 @@ pub(super) const darwin_stack_top: u64 = 0x7ffe_fff0_0000;
 pub(super) const darwin_stack_bytes: u64 = 2 * page_size;
 const stack_base: u64 = darwin_stack_top - darwin_stack_bytes;
 
+pub(super) const region_count: u16 = if cfg!(feature = "darwin_dynamic_test") {
+    4
+} else {
+    2
+};
+
 pub(super) fn plan() -> Result<mapping_plan, plan_error> {
     let regions = [
         mapping_request {
             virtual_address: pagezero_limit,
+            page_count: 1,
+            permissions: page_permissions {
+                user: true,
+                writable: false,
+                executable: true,
+            },
+        },
+        #[cfg(feature = "darwin_dynamic_test")]
+        mapping_request {
+            virtual_address: super::darwin_dynamic_fixture::got,
+            page_count: 1,
+            permissions: page_permissions {
+                user: true,
+                writable: false,
+                executable: false,
+            },
+        },
+        #[cfg(feature = "darwin_dynamic_test")]
+        mapping_request {
+            virtual_address: super::darwin_dynamic_fixture::library_base,
             page_count: 1,
             permissions: page_permissions {
                 user: true,
@@ -47,8 +73,8 @@ pub(super) fn plan() -> Result<mapping_plan, plan_error> {
         &regions,
         &reserved,
         mapping_budget {
-            data_pages: 3,
-            // One root and a distinct PDPT, directory and PT for each region.
+            data_pages: u64::from(region_count) + 1,
+            // One root and two branches. All linked pages share a PT.
             table_frames: 7,
         },
     )
@@ -57,16 +83,17 @@ pub(super) fn plan() -> Result<mapping_plan, plan_error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arch::x86_64::darwin_application_fixture::{
-        entry_rip, fixture_size, message, message_address,
-    };
+    #[cfg(not(feature = "darwin_dynamic_test"))]
+    use crate::arch::x86_64::darwin_application_fixture::{entry_rip, fixture_size};
+    use crate::arch::x86_64::darwin_application_fixture::{message, message_address};
     use crate::arch::x86_64::user_copy::{copy_direction, copy_plan, user_copy_error};
+    #[cfg(not(feature = "darwin_dynamic_test"))]
     use crate::arch::x86_64::user_entry_plan::{user_entry_error, user_entry_plan};
 
     #[test]
-    fn only_the_absolute_text_and_guarded_stack_are_user_accessible() {
+    fn caller_pages_respect_permissions_reservations_and_guards() {
         let plan = plan().unwrap();
-        assert_eq!(plan.data_pages(), 3);
+        assert_eq!(plan.data_pages(), u64::from(region_count) + 1);
         assert_eq!(plan.tables().len(), 7);
         let mut regions = plan.regions();
         let text = regions.next().unwrap();
@@ -74,6 +101,27 @@ mod tests {
         assert_eq!(text.extent().page_count(), 1);
         assert!(text.permissions().user && text.permissions().executable);
         assert!(!text.permissions().writable);
+        #[cfg(feature = "darwin_dynamic_test")]
+        {
+            let got = regions.next().unwrap();
+            assert_eq!(got.extent().start(), 0x1_0000_1000);
+            assert!(
+                got.permissions().user
+                    && !got.permissions().executable
+                    && !got.permissions().writable
+            );
+            let library = regions.next().unwrap();
+            assert_eq!(library.extent().start(), 0x1_0000_3000);
+            assert!(
+                library.permissions().user
+                    && library.permissions().executable
+                    && !library.permissions().writable
+            );
+            assert_eq!(
+                copy_plan::new(&plan, copy_direction::to_user, got.extent().start(), 8),
+                Err(user_copy_error::permission_denied)
+            );
+        }
         let stack = regions.next().unwrap();
         assert_eq!(stack.extent().start(), 0x7ffe_ffef_e000);
         assert_eq!(stack.extent().end(), 0x7ffe_fff0_0000);
@@ -114,7 +162,7 @@ mod tests {
             0,
             0x400000,
             pagezero_limit - 1,
-            pagezero_limit + page_size - 1,
+            pagezero_limit + (u64::from(region_count) / 2) * page_size - 1,
             stack_base - 1,
             darwin_stack_top - 1,
         ] {
@@ -126,6 +174,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "darwin_dynamic_test"))]
     fn entry_and_returns_must_stay_within_the_file_backed_prefix() {
         let plan = plan().unwrap();
         let bytes = fixture_size as u64;

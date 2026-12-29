@@ -5,6 +5,8 @@ use super::application_cpu::{
     cpu_session, x86_64_application_enter, x86_64_application_resume_kernel,
 };
 use super::darwin_application_fixture::{self as fixture, write_site};
+#[cfg(feature = "darwin_dynamic_test")]
+use super::darwin_dynamic_fixture as dynamic;
 use super::darwin_mapping::darwin_stack_top;
 use super::owned_execution::{owned_execution, tls_bases_are_zero, user_code_base, user_data_base};
 use super::scheduler_test::{scheduler_frame, user_return_fields_are_valid_within_stack};
@@ -33,6 +35,8 @@ const completion_status: u64 = 0x4441;
 const gate_vector: u64 = 0xf4;
 unsafe extern "C" {
     fn x86_64_native_application_gate_entry();
+    #[cfg(feature = "darwin_dynamic_test")]
+    static anomalous_darwin_library: [u8; dynamic::library_size];
     static anomalous_darwin_fixture: [u8; fixture::fixture_size];
     static anomalous_darwin_veil_info: [u64; 4];
     static anomalous_darwin_veil: u8;
@@ -52,6 +56,8 @@ struct write_completion {
 use super::darwin_runtime_fixture as library;
 
 struct runtime {
+    #[cfg(feature = "darwin_dynamic_test")]
+    targets: [u64; 3],
     #[cfg(feature = "darwin_runtime_test")]
     observations: [Option<library::observation>; 3],
     circles: circle_table,
@@ -307,6 +313,30 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
     if opcode != [0x0f, 0x05] {
         fail("trap_opcode");
     }
+    #[cfg(feature = "darwin_dynamic_test")]
+    {
+        // Read the actual table under the selected caller root before each
+        // handoff, independently of the supervisor's preparation alias.
+        let mut table = [0; 24];
+        state
+            .execution
+            .copy_from_user(
+                &state.tasks,
+                &state.circles,
+                &state.scheduler,
+                client,
+                dynamic::got,
+                &mut table,
+            )
+            .unwrap_or_else(|_| fail("dynamic_table_copy"));
+        if table
+            .chunks_exact(8)
+            .zip(state.targets)
+            .any(|(word, target)| word != target.to_le_bytes())
+        {
+            fail("dynamic_table_changed");
+        }
+    }
     let expected_context = match state.calls {
         // Forward all seven register words to Ny. The first call has no
         // output buffer in the controller and never reads the message.
@@ -546,14 +576,27 @@ pub(super) fn resume_kernel_after_fault() -> ! {
 #[inline(never)]
 fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
     let (image, native, sites) = payloads();
+    #[cfg(not(feature = "darwin_dynamic_test"))]
     let entry = checked(fixture::admit_fixture(image));
+    #[cfg(feature = "darwin_dynamic_test")]
+    // SAFETY: The linker wrapper contributes this exact, immutable array.
+    // The host compares the whole read-only symbol with the input dylib.
+    let link = checked(dynamic::admit(image, unsafe { &anomalous_darwin_library }));
+    #[cfg(feature = "darwin_dynamic_test")]
+    let (image, entry) = (&image[..paging::page_size as usize], fixture::entry_rip);
     let pointer = storage.0.get().cast::<runtime>();
     memory::with_frame_allocator(|allocator| {
         let initial = allocator.accounting();
         // SAFETY: The boot latch owns uninitialized BSS exclusively. Do not
         // form a whole-runtime reference before both identities are written.
         let state = unsafe {
+            #[cfg(not(feature = "darwin_dynamic_test"))]
             ptr::addr_of_mut!((*pointer).circles).write(circle_table::new());
+            #[cfg(feature = "darwin_dynamic_test")]
+            {
+                ptr::addr_of_mut!((*pointer).circles).write(circle_table::new_darwin_dynamic());
+                ptr::addr_of_mut!((*pointer).targets).write(link.targets);
+            }
             ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
             ptr::addr_of_mut!((*pointer).scheduler)
                 .write(scheduler_table::new(2).unwrap_or_else(|_| fail("scheduler")));
@@ -579,9 +622,16 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
             let execution = &mut *ptr::addr_of_mut!((*pointer).execution);
             let circles = &mut *ptr::addr_of_mut!((*pointer).circles);
             let tasks = &mut *ptr::addr_of_mut!((*pointer).tasks);
-            checked(execution.prepare_darwin(allocator, circles, image, entry, native));
-            // The caller has no writable data segment. Its second region is
-            // the stack and must never be visible through native data access.
+            checked(execution.prepare_darwin(
+                allocator,
+                circles,
+                image,
+                entry,
+                native,
+                #[cfg(feature = "darwin_dynamic_test")]
+                &link,
+            ));
+            // Neither the stack nor the sealed GOT is native writable data.
             if execution.read_data(caller, 0).is_some()
                 || execution.write_data(caller, 0, 1) != Err("owned_data_extent")
                 || execution.read_stack(caller, 0) != Some(0)
@@ -619,11 +669,14 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
         // SAFETY: All mappings, stacks and aliases remain retained until finish.
         checked(unsafe { state.execution.activate(allocator) });
         let live = allocator.accounting();
-        if live.free.checked_add(41) != Some(initial.free)
-            || live.data_owned != 23
+        // The GOT and dylib each add a data frame and a lease, sharing
+        // the existing client PT. The veil and both transition stacks stay fixed.
+        let extra = usize::from(super::darwin_mapping::region_count) - 2;
+        if live.free.checked_add(41 + extra) != Some(initial.free)
+            || live.data_owned != 23 + extra
             || live.table_owned != 18
-            || live.active_leases != 9
-            || live.bound_leases != 9
+            || live.active_leases != 9 + extra
+            || live.bound_leases != 9 + extra
             || checked(state.execution.root(caller)) == checked(state.execution.root(veil))
             || checked(state.execution.transition_stack_top(caller))
                 == checked(state.execution.transition_stack_top(veil))
@@ -657,6 +710,17 @@ pub(super) fn run() -> ! {
     let frame = {
         // SAFETY: Sole unpublished, initialized owner. Its address stays fixed.
         let state = unsafe { &mut *pointer };
+        #[cfg(feature = "darwin_dynamic_test")]
+        {
+            let [exit, error, write] = state.targets;
+            let _ = writeln!(
+                serial_port::com1(),
+                r#"{{"schema":1,"event":"kernel.darwin_application_test.bound","level":"info","library_base":"{:#x}","library_bytes":{},"got":"{:#x}","__exit":"{exit:#x}","___error":"{error:#x}","_write":"{write:#x}"}}"#,
+                dynamic::library_base,
+                dynamic::library_size,
+                dynamic::got
+            );
+        }
         checked(unsafe { state.cpu.prepare_linux() });
         let first = state
             .scheduler
@@ -793,7 +857,9 @@ fn report(state: &runtime) {
     );
     #[cfg(feature = "darwin_runtime_test")]
     {
-        let caller_field = if cfg!(feature = "darwin_c_test") {
+        let caller_field = if cfg!(feature = "darwin_dynamic_test") {
+            r#","caller":"c11-dynamic""#
+        } else if cfg!(feature = "darwin_c_test") {
             r#","caller":"c11""#
         } else {
             ""

@@ -1,17 +1,43 @@
-//! Static library proof from ADR 0274. Both writes enter the same stub.
+//! Library callers from ADRs 0274–0276. Both writes enter the same stub.
 //! The saved return PC and caller-owned words distinguish the call sites.
 #![forbid(unsafe_code)]
 
 use super::scheduler_test::scheduler_frame;
 use super::{darwin_application_fixture::pagezero_limit, darwin_mapping::darwin_stack_top};
+#[cfg(not(feature = "darwin_dynamic_test"))]
 use sha2::{Digest, Sha256};
 
 const c_caller: bool = cfg!(feature = "darwin_c_test");
+const dynamic: bool = cfg!(feature = "darwin_dynamic_test");
+#[cfg(feature = "darwin_dynamic_test")]
+pub(super) use super::darwin_dynamic_fixture::fixture_size;
+#[cfg(not(feature = "darwin_dynamic_test"))]
 pub(super) const fixture_size: usize = if c_caller { 1025 } else { 768 };
-pub(super) const message_address: u64 = pagezero_limit + if c_caller { 0x3f6 } else { 0x230 };
+pub(super) const message_address: u64 = pagezero_limit
+    + if dynamic {
+        0x482
+    } else if c_caller {
+        0x3f6
+    } else {
+        0x230
+    };
 pub(super) const refused_return: u64 = write_return;
-pub(super) const write_return: u64 = pagezero_limit + if c_caller { 0x374 } else { 0x255 };
-pub(super) const exit_return: u64 = pagezero_limit + if c_caller { 0x3a4 } else { 0x286 };
+pub(super) const write_return: u64 = pagezero_limit
+    + if dynamic {
+        0x3225
+    } else if c_caller {
+        0x374
+    } else {
+        0x255
+    };
+pub(super) const exit_return: u64 = pagezero_limit
+    + if dynamic {
+        0x3255
+    } else if c_caller {
+        0x3a4
+    } else {
+        0x286
+    };
 pub(super) const exit_source: u64 = 0;
 pub(super) const frame_bytes: usize = if c_caller { 88 } else { 40 };
 pub(super) const trap_stack: u64 = darwin_stack_top - frame_bytes as u64;
@@ -19,7 +45,7 @@ const errno_address: u64 = darwin_stack_top - 16;
 
 // Independent of the host build. Covers caller, message, bindings, Ny
 // machine code and every byte between the entry and the end of __TEXT.
-#[cfg(feature = "darwin_c_test")]
+#[cfg(all(feature = "darwin_c_test", not(feature = "darwin_dynamic_test")))]
 const payload_sha256: [u8; 32] = [
     0x90, 0x02, 0xee, 0x7c, 0xde, 0x95, 0xdf, 0x1e, 0xdd, 0xd0, 0x5b, 0x84, 0xac, 0xe5, 0xb2, 0x71,
     0x85, 0x4f, 0x66, 0xf8, 0x92, 0x6a, 0xb5, 0x9c, 0x4c, 0x93, 0xa0, 0xcd, 0x7a, 0xb9, 0xbf, 0x16,
@@ -30,6 +56,7 @@ const payload_sha256: [u8; 32] = [
     0x8a, 0x83, 0x8b, 0xf3, 0x19, 0xe2, 0xb3, 0x3c, 0x67, 0x7f, 0x18, 0x47, 0xc3, 0x16, 0xb3, 0x3b,
 ];
 
+#[cfg(not(feature = "darwin_dynamic_test"))]
 pub(super) fn matches_payload(code: &[u8]) -> bool {
     code.len() == fixture_size - 0x168 && <[u8; 32]>::from(Sha256::digest(code)) == payload_sha256
 }
@@ -47,9 +74,39 @@ pub(super) fn observe(
     _registers: &scheduler_frame,
 ) -> Option<observation> {
     let (pc, prior, errno) = match call {
-        0 => (if c_caller { 0x2fe } else { 0x19a }, 0, 0),
-        1 => (if c_caller { 0x32e } else { 0x1cc }, u64::MAX, 9),
-        2 => (if c_caller { 0x35f } else { 0x1f8 }, 10, 9),
+        0 => (
+            if dynamic {
+                0x40e
+            } else if c_caller {
+                0x2fe
+            } else {
+                0x19a
+            },
+            0,
+            0,
+        ),
+        1 => (
+            if dynamic {
+                0x43e
+            } else if c_caller {
+                0x32e
+            } else {
+                0x1cc
+            },
+            u64::MAX,
+            9,
+        ),
+        2 => (
+            if dynamic {
+                0x46f
+            } else if c_caller {
+                0x35f
+            } else {
+                0x1f8
+            },
+            10,
+            9,
+        ),
         _ => return None,
     };
     let mut words = [0; frame_bytes / 8];
@@ -70,7 +127,7 @@ pub(super) fn observe(
             0,
             0,
             0,
-            0x1_0000_02c1,
+            continuation,
             0,
             0,
             guarded,
@@ -79,7 +136,9 @@ pub(super) fn observe(
         else {
             return None;
         };
-        if _registers.frame_pointer != darwin_stack_top - 48 {
+        if _registers.frame_pointer != darwin_stack_top - 48
+            || continuation != super::darwin_application_fixture::entry_rip + 17
+        {
             return None;
         }
         (resume, result, _registers.register_14, guarded, spare)
@@ -106,6 +165,7 @@ mod tests {
         let mut regs = scheduler_frame::initial(write_return);
         regs.frame_pointer = darwin_stack_top - 48;
         regs.register_14 = errno_address;
+        let delta = if dynamic { 0x110 } else { 0 };
         for (call, resume, result, errno) in [
             (0, 0x1_0000_02fe_u64, 0, 0),
             (1, 0x1_0000_032e, u64::MAX, 9),
@@ -113,13 +173,13 @@ mod tests {
         ] {
             let mut frame = [0; frame_bytes];
             let words = [
-                resume,
+                resume + delta,
                 0,
                 result,
                 0,
                 0,
                 0,
-                0x1_0000_02c1,
+                0x1_0000_02c1 + delta,
                 0,
                 0,
                 0x1357_9bdf_0000_0000 | errno,

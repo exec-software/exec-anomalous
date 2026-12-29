@@ -133,8 +133,8 @@ pub(super) fn validate_copy_binding(
     validate_profile_copy_binding::<3>(retained, bounds, tasks, circles, scheduler, identity)
 }
 
-/// A Darwin caller owns only its text and stack. Only a retained caller
-/// launch selects this check. Its native veil still owns three mappings.
+/// A Darwin caller owns text and stack, plus a GOT and dylib when linked.
+/// Only that retained caller uses this check. The veil owns three mappings.
 #[cfg(feature = "darwin_application_test")]
 pub(super) fn validate_darwin_copy_binding(
     retained: task_identity,
@@ -144,7 +144,9 @@ pub(super) fn validate_darwin_copy_binding(
     scheduler: &scheduler_table,
     identity: task_identity,
 ) -> Result<(), user_copy_error> {
-    validate_profile_copy_binding::<2>(retained, bounds, tasks, circles, scheduler, identity)
+    validate_profile_copy_binding::<{ super::darwin_mapping::region_count }>(
+        retained, bounds, tasks, circles, scheduler, identity,
+    )
 }
 
 /// Explicit controller-selected nine-region profile; an observed circle count
@@ -714,13 +716,22 @@ mod tests {
     #[cfg(feature = "darwin_application_test")]
     #[test]
     fn darwin_copy_binding_keeps_the_native_veil_on_its_own_profile() {
+        #[cfg(not(feature = "darwin_dynamic_test"))]
         let (tasks, mut circles, scheduler, [current, peer], bounds) = live_pair();
+        #[cfg(feature = "darwin_dynamic_test")]
+        let (tasks, mut circles, scheduler, [current, peer], bounds) =
+            live_group_with_circles(circle_table::new_darwin_dynamic());
         assert_eq!(
             validate_darwin_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
             Err(user_copy_error::circle_binding)
         );
+        #[cfg(not(feature = "darwin_dynamic_test"))]
         circles
             .detach_child(current.circle(), circle_child_kind::mapping)
+            .unwrap();
+        #[cfg(feature = "darwin_dynamic_test")]
+        circles
+            .attach_child(current.circle(), circle_child_kind::mapping)
             .unwrap();
         assert_eq!(
             validate_darwin_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),

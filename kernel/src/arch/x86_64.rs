@@ -112,6 +112,8 @@ mod control_test;
 compile_error!("select either the Darwin or the Linux application personality");
 #[cfg(feature = "darwin_application_test")]
 mod darwin_application_fixture;
+#[cfg(feature = "darwin_dynamic_test")]
+mod darwin_dynamic_fixture;
 #[cfg(feature = "darwin_application_test")]
 mod darwin_mapping;
 #[cfg(feature = "darwin_runtime_test")]

@@ -1,4 +1,4 @@
-//! Host-side static link for the opt-in Darwin C ABI proof (ADR 0274).
+//! Build pinned Darwin executables and the optional dylib (ADRs 0274–0276).
 //! Only the Ny leaf needs a second assembler. Leave the vessel SDK intact.
 
 use super::{darwin_process, ny_vessel_artifact, remove_optional_file};
@@ -54,6 +54,42 @@ pub(super) fn c_fixture(root: &Path, build: &Path) -> Result<Vec<u8>, String> {
     )?)
 }
 
+pub(super) const dylib: &str = "libanomalous_darwin.dylib";
+pub(super) fn dynamic_pair(root: &Path, build: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let kit = env::var_os(dimension_var)
+        .ok_or_else(|| format!("set {dimension_var} to the Dimension kit root (ADR 0276)"))?;
+    let kit = fs::canonicalize(kit).map_err(|e| format!("resolve {dimension_var}: {e}"))?;
+    let out = build.join("darwin-dynamic");
+    let library = out.join(dylib);
+    remove_optional_file(&library)?;
+    let client = link(root, &out, "check-dynamic", "consumer.macho", Some(&kit))?;
+    let library = fs::read(library).map_err(|e| format!("read Darwin dylib: {e}"))?;
+    check_dynamic_file(&client, executable_pin)?;
+    check_dynamic_file(&library, library_pin)?;
+    Ok((client, library))
+}
+
+type file_pin = (&'static str, usize, &'static str);
+const executable_pin: file_pin = (
+    "executable",
+    8568,
+    "c646455e3e36e84df81a4e7a3d81946018757e198a6f27454fc0c6f47a8e9fa3",
+);
+const library_pin: file_pin = (
+    "dylib",
+    4424,
+    "818ea0ea83e0ecf70d2eab4abe28a6626a61146fd90b88b192cb83efc07d22cf",
+);
+
+fn check_dynamic_file(bytes: &[u8], (name, size, digest): file_pin) -> Result<(), String> {
+    if bytes.len() != size || darwin_process::sha256(bytes)? != digest {
+        return Err(format!(
+            "Darwin dynamic {name} differs from the reviewed file"
+        ));
+    }
+    Ok(())
+}
+
 fn link(
     root: &Path,
     output: &Path,
@@ -94,6 +130,17 @@ fn link(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_pair_rejects_substitution_and_incomplete_inputs() {
+        for pin in [executable_pin, library_pin] {
+            let (name, size, _) = pin;
+            for length in [0, size - 1, size, size + 1] {
+                let err = check_dynamic_file(&vec![0; length], pin).unwrap_err();
+                assert!(err.contains(name));
+            }
+        }
+    }
 
     #[test]
     fn darwin_c_rejects_truncation_extra_bytes_and_unreviewed_link_metadata() {

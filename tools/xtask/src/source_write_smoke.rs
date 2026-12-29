@@ -44,6 +44,7 @@ pub(super) fn higher_priority(features: &[&str]) -> bool {
                 | darwin_application_smoke::feature
                 | darwin_application_smoke::runtime_feature
                 | darwin_application_smoke::c_feature
+                | darwin_application_smoke::dynamic_feature
                 | "circle_test"
                 | "control_test"
                 | "rite_test"

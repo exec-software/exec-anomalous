@@ -2274,9 +2274,18 @@ impl owned_execution_group<2> {
         image: &'static [u8],
         entry: u64,
         veil: &'static [u8],
+        #[cfg(feature = "darwin_dynamic_test")] link: &super::darwin_dynamic_fixture::linked_image,
     ) -> Result<(), &'static str> {
         use super::darwin_mapping::{darwin_stack_top, plan};
-        for (bytes, limit) in [(image, page_size), (veil, 2 * page_size)] {
+        for (bytes, limit) in [
+            (image, page_size),
+            (veil, 2 * page_size),
+            #[cfg(feature = "darwin_dynamic_test")]
+            (
+                link.library,
+                super::darwin_dynamic_fixture::library_size as u64,
+            ),
+        ] {
             let source = bytes.as_ptr() as u64;
             if bytes.is_empty()
                 || bytes.len() as u64 > limit
@@ -2308,15 +2317,25 @@ impl owned_execution_group<2> {
                 )
             };
             let length = bytes.len() as u64;
-            let admission = user_entry_plan::new(
-                mapping.plan(),
-                0,
-                length,
-                rip,
-                mapping.plan().regions().count() - 1,
-                rsp,
-            )
-            .map_err(|_| "darwin_entry_plan")?;
+            let admit_prefix = || {
+                user_entry_plan::new(
+                    mapping.plan(),
+                    0,
+                    length,
+                    rip,
+                    mapping.plan().regions().count() - 1,
+                    rsp,
+                )
+            };
+            #[cfg(not(feature = "darwin_dynamic_test"))]
+            let admission = admit_prefix();
+            #[cfg(feature = "darwin_dynamic_test")]
+            let admission = if index == 0 {
+                super::darwin_dynamic_fixture::admission(mapping.plan())
+            } else {
+                admit_prefix()
+            };
+            let admission = admission.map_err(|_| "darwin_entry_plan")?;
             self.launches[index] = Some(if index == 0 {
                 prepared_launch::new_darwin(mapping, admission)
             } else {
@@ -2330,6 +2349,33 @@ impl owned_execution_group<2> {
             // tail, data (veil only) and stack through the supervisor alias.
             unsafe {
                 launch.prepare(allocator, &mut self.access, circles, |mapping, access| {
+                    #[cfg(feature = "darwin_dynamic_test")]
+                    if index == 0 {
+                        // Only the RX pages come from the files. The immutable
+                        // GOT starts zeroed with three guest-resolved pointers.
+                        // No writable user alias exists, even during binding.
+                        let Some(table) = mapping.data_range(1) else {
+                            return false;
+                        };
+                        return length == page_size
+                            && table.length == page_size
+                            && populate(mapping, access, 0, bytes.as_ptr() as u64, page_size)
+                            && populate(mapping, access, 1, 0, 0)
+                            && populate(
+                                mapping,
+                                access,
+                                2,
+                                link.library.as_ptr() as u64,
+                                page_size,
+                            )
+                            && populate(mapping, access, 3, 0, 0)
+                            && link.targets.iter().enumerate().all(|(i, &target)| {
+                                // Three aligned words in the verified inactive lease.
+                                let address = table.base + (i as u64) * 8;
+                                access.write_word(address, target)
+                                    && access.read_word(address) == Some(target)
+                            });
+                    }
                     populate(mapping, access, 0, bytes.as_ptr() as u64, length)
                         && (1..mapping.plan().regions().count())
                             .all(|region| populate(mapping, access, region, 0, 0))

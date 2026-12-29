@@ -1,6 +1,9 @@
 //! Bounded Mach-O admission, observed trap shapes and the expected BSD return.
 //! The Ny veil decides what to do with each invocation (ADR 0259).
 #![forbid(unsafe_code)]
+// The static image parser remains under test when the dynamic controller
+// uses the additional link plan instead.
+#![cfg_attr(feature = "darwin_dynamic_test", allow(dead_code))]
 
 use anomalous_macho_adapter::{
     darwin_trap::{self, trap, trap_class, unix_number},
@@ -165,14 +168,19 @@ pub(super) fn held_trap(selector: u64, arguments: [u64; 6]) -> Option<trap> {
     .then_some(call)
 }
 
-use super::darwin_mapping::{darwin_stack_bytes, darwin_stack_top};
+#[cfg(not(feature = "darwin_dynamic_test"))]
+use super::darwin_mapping::darwin_stack_bytes;
+#[cfg(any(test, not(feature = "darwin_dynamic_test")))]
+use super::darwin_mapping::darwin_stack_top;
 use super::scheduler_test::scheduler_frame;
 
-// All three profiles have the same 360-byte static header. The C link
+// The three static profiles have the same 360-byte static header. The C link
 // preserves the native section addresses chosen by LLD (ADR 0275).
 const header_bytes: usize = 0x168;
 pub(super) const entry_rip: u64 = pagezero_limit
-    + if cfg!(feature = "darwin_c_test") {
+    + if cfg!(feature = "darwin_dynamic_test") {
+        0x3c0
+    } else if cfg!(feature = "darwin_c_test") {
         0x2b0
     } else {
         header_bytes as u64
@@ -239,13 +247,12 @@ mod program {
     }
 }
 
-use program::{
-    exit_return, exit_source, matches_payload, refused_return, trap_stack, write_return,
-};
+use program::{exit_return, exit_source, refused_return, trap_stack, write_return};
 pub(super) use program::{fixture_size, message_address};
 
 /// Only the project-generated static fixture may enter this controller.
 /// The general image inspector also accepts layouts needing dyld or a slide.
+#[cfg(not(feature = "darwin_dynamic_test"))]
 pub(super) fn admit_fixture(bytes: &[u8]) -> Result<u64, &'static str> {
     use anomalous_macho_adapter as macho;
     let plan = macho::inspect(bytes).map_err(|_| "macho_format")?;
@@ -277,7 +284,7 @@ pub(super) fn admit_fixture(bytes: &[u8]) -> Result<u64, &'static str> {
     {
         return Err("macho_profile");
     }
-    if !matches_payload(&bytes[header_bytes..]) {
+    if !program::matches_payload(&bytes[header_bytes..]) {
         return Err("macho_payload");
     }
     entry_for(

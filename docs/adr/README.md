@@ -281,6 +281,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0273 — Check Darwin BSD replies in the caller](0273-check-darwin-bsd-replies-in-the-caller.md) — Proposed testing carry and both return registers in a static Mach-O that recovers from EBADF and retries on stdout.
 - [0274 — Link an independent Darwin runtime](0274-link-an-independent-darwin-runtime.md) — Proposed a separate Ny dimension and static Mach-O caller that translate a BSD failure into -1 and errno, then retry through the same library entry.
 - [0275 — Run the Darwin dimension C consumer](0275-run-the-darwin-dimension-c-consumer.md) — Proposed running the public C11 client with a native Mach-O archive built from Ny and x86-64 bindings.
+- [0276 — Bind the Darwin C client to a dylib](0276-bind-the-darwin-c-client-to-a-dylib.md) — Proposed eager resolution of three imports from one independently built Mach-O library.
 
 ### Decision numbers in earlier branches
 

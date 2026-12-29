@@ -19,24 +19,40 @@ pub(crate) use crate::identity::task_identity;
 
 pub(crate) const task_capacity: usize = 16;
 
-/// An operation budget for the opt-in owned multi-region proof, not an ABI or
+/// An operation budget for the opt-in multi-region profiles, not an ABI or
 /// path limit. Every interval retains its exact initialized-byte boundaries.
-#[cfg(any(test, feature = "owned_multi_region_test"))]
+#[cfg(any(
+    test,
+    feature = "owned_multi_region_test",
+    feature = "darwin_dynamic_test"
+))]
 pub(crate) const executable_interval_capacity: usize = 16;
 
-#[cfg(any(test, feature = "owned_multi_region_test"))]
+#[cfg(any(
+    test,
+    feature = "owned_multi_region_test",
+    feature = "darwin_dynamic_test"
+))]
 const executable_address_limit: u64 = 1 << 47;
 
 /// Raw declared initialized executable bytes. Validation establishes geometry,
 /// not copied contents, page permissions, mapping ownership or entry authority.
-#[cfg(any(test, feature = "owned_multi_region_test"))]
+#[cfg(any(
+    test,
+    feature = "owned_multi_region_test",
+    feature = "darwin_dynamic_test"
+))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct executable_interval {
     pub(crate) start: u64,
     pub(crate) end: u64,
 }
 
-#[cfg(any(test, feature = "owned_multi_region_test"))]
+#[cfg(any(
+    test,
+    feature = "owned_multi_region_test",
+    feature = "darwin_dynamic_test"
+))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum executable_interval_error {
     empty,
@@ -46,14 +62,22 @@ pub(crate) enum executable_interval_error {
 }
 
 /// Owned canonical disjoint intervals; unused slots cannot admit addresses.
-#[cfg(any(test, feature = "owned_multi_region_test"))]
+#[cfg(any(
+    test,
+    feature = "owned_multi_region_test",
+    feature = "darwin_dynamic_test"
+))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct executable_interval_set {
     intervals: [executable_interval; executable_interval_capacity],
     count: usize,
 }
 
-#[cfg(any(test, feature = "owned_multi_region_test"))]
+#[cfg(any(
+    test,
+    feature = "owned_multi_region_test",
+    feature = "darwin_dynamic_test"
+))]
 impl executable_interval_set {
     pub(crate) fn new(
         intervals: &[executable_interval],
@@ -162,7 +186,11 @@ pub(crate) struct task_bounds {
     stack_start: u64,
     stack_end: u64,
     initial_stack_pointer: u64,
-    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    #[cfg(any(
+        test,
+        feature = "owned_multi_region_test",
+        feature = "darwin_dynamic_test"
+    ))]
     executable_intervals: Option<executable_interval_set>,
 }
 
@@ -192,7 +220,11 @@ impl task_bounds {
             stack_start,
             stack_end,
             initial_stack_pointer,
-            #[cfg(any(test, feature = "owned_multi_region_test"))]
+            #[cfg(any(
+                test,
+                feature = "owned_multi_region_test",
+                feature = "darwin_dynamic_test"
+            ))]
             executable_intervals: None,
         })
     }
@@ -200,7 +232,11 @@ impl task_bounds {
     /// Opt-in exact initialized executable membership. The legacy code getters
     /// describe only the entry-containing interval, never a hull across gaps.
     /// Mapping permissions and copied-byte provenance need separate admission.
-    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    #[cfg(any(
+        test,
+        feature = "owned_multi_region_test",
+        feature = "darwin_dynamic_test"
+    ))]
     pub(crate) const fn with_executable_intervals(
         intervals: executable_interval_set,
         entry: u64,
@@ -273,7 +309,11 @@ impl task_bounds {
     }
 
     pub(crate) const fn contains_code(self, address: u64) -> bool {
-        #[cfg(any(test, feature = "owned_multi_region_test"))]
+        #[cfg(any(
+            test,
+            feature = "owned_multi_region_test",
+            feature = "darwin_dynamic_test"
+        ))]
         if let Some(intervals) = self.executable_intervals {
             return intervals.contains(address);
         }
@@ -281,7 +321,11 @@ impl task_bounds {
     }
 
     pub(crate) const fn contains_stack_pointer(self, address: u64) -> bool {
-        #[cfg(any(test, feature = "owned_multi_region_test"))]
+        #[cfg(any(
+            test,
+            feature = "owned_multi_region_test",
+            feature = "darwin_dynamic_test"
+        ))]
         if self.executable_intervals.is_some() && address >= executable_address_limit {
             return false;
         }

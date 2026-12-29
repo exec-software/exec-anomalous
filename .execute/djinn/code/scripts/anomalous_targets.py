@@ -24,6 +24,7 @@ def _xtask_commands() -> dict[str, str]:
         "normal-exclusion": "normal-exclusion",
         "verify-darwin-runtime-log": "verify-darwin-runtime-log",
         "verify-darwin-c-log": "verify-darwin-c-log",
+        "verify-darwin-dynamic-log": "verify-darwin-dynamic-log",
         "display-demo": "display-demo",
         "supervised-renderer-demo": "supervised-renderer-demo",
         "native-renderer-replies-smoke": "smoke-native-renderer-replies",
@@ -62,6 +63,7 @@ def _xtask_commands() -> dict[str, str]:
             "darwin-application",
             "darwin-runtime",
             "darwin-c",
+            "darwin-dynamic",
             "owned-dispatcher",
             "owned-multi-region",
         ),
@@ -223,6 +225,7 @@ def targets() -> dict[str, str]:
         "android-ndk-inspect": "Test the Android NDK artifact inspector",
         "verify-darwin-runtime-log": "Replay the retained Darwin runtime transcript",
         "verify-darwin-c-log": "Replay the retained Darwin C consumer transcript",
+        "verify-darwin-dynamic-log": "Replay the retained dynamically linked Darwin C consumer transcript",
         "darwin-image-inspect": "Test the self-built Mach-O fixture and its inert plan",
         "darwin-veil-policy": "Check the Darwin veil's Ny call policy and vessel imports",
         "branches": "Report local branches holding commits that reach no remote",
@@ -463,6 +466,7 @@ _kernel_tests = (
     "darwin_application_test",
     "darwin_runtime_test",
     "darwin_c_test",
+    "darwin_dynamic_test",
     "linux_application_test",
     *_loader_features,
     "shared_veil_test",
@@ -529,6 +533,7 @@ _kernel_lints = (
     "darwin_application_test",
     "darwin_runtime_test",
     "darwin_c_test",
+    "darwin_dynamic_test",
     "linux_application_test",
     "linux_application_test,workspace_dev",
     *_loader_features,
@@ -556,6 +561,7 @@ def _quick_tests(work: _workspace):
     work.tests("anomalous-abi")
     work.tests("anomalous-elf-adapter")
     work.tests("anomalous-macho-adapter", "darwin_trap")
+    work.tests("anomalous-macho-adapter", "darwin_link")
     # The kernel opts out of implicit testing. --lib explicitly enables its tests.
     work.tests("kernel", library=True)
     # The Darwin personality is feature-exclusive (ADR 0259), so its host
@@ -563,6 +569,7 @@ def _quick_tests(work: _workspace):
     work.tests("kernel", "darwin_application_test", library=True)
     work.tests("kernel", "darwin_runtime_test", library=True)
     work.tests("kernel", "darwin_c_test", library=True)
+    work.tests("kernel", "darwin_dynamic_test", library=True)
     work.tests("xtask")
 
 
@@ -597,7 +604,7 @@ def _host_tests(work: _workspace):
         work.command("python3", f"scripts/program_{proof}_proof.py", "--self-test")
     work.tests("anomalous-document-protocol", None, "remote_workspace")
     work.tests("anomalous-elf-adapter", None, "linux_image", "android_image")
-    work.tests("anomalous-macho-adapter", None, "darwin_trap")
+    work.tests("anomalous-macho-adapter", None, "darwin_trap", "darwin_link", "darwin_trap,darwin_link")
     work.tests(
         "anomalous-veil-protocol",
         None,
@@ -684,7 +691,7 @@ def _lint(work: _workspace):
     for feature in (None, "linux_image", "android_image"):
         work.lint_host("anomalous-elf-adapter", feature)
         work.lint_guest("anomalous-elf-adapter", feature)
-    for feature in (None, "darwin_trap"):
+    for feature in (None, "darwin_trap", "darwin_link", "darwin_trap,darwin_link"):
         work.lint_host("anomalous-macho-adapter", feature)
         work.lint_guest("anomalous-macho-adapter", feature)
 

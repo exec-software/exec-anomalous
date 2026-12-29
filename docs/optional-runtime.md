@@ -126,6 +126,33 @@ object and link digests and stops on a mismatch. The guest checks the
 payload independently. See [ADR 0275](adr/0275-run-the-darwin-dimension-c-consumer.md)
 for the required frame and symbol layout.
 
+## Darwin dynamic linking
+
+Use the same compiler, separate NIL assembler, LLVM tools and Dimension
+checkout as the [static C test](#darwin-c-consumer). From the Anomalous
+root, build and boot the two files with the following commands.
+
+```sh
+./djinn run -- darwin-dynamic-smoke
+./djinn run -- verify-darwin-dynamic-log build/qemu_darwin_dynamic_96M.log
+./djinn run -- verify-darwin-dynamic-log build/qemu_darwin_dynamic_320M.log
+"$LLVM_BIN/llvm-objdump" --macho --dyld-info build/darwin-dynamic/consumer.macho
+"$LLVM_BIN/llvm-objdump" --macho --exports-trie build/darwin-dynamic/libanomalous_darwin.dylib
+```
+
+Use `./djinn run -- darwin-dynamic-image` for a build without QEMU.
+The disk is `build/darwin-dynamic-test.img`. The two original files
+under `build/darwin-dynamic/` are embedded intact. The executable still
+has three binds on disk. The guest's `bound` event gives their resolved
+addresses before the C client runs. The later `runtime` event must
+identify the caller as `c11-dynamic`. The static and dynamic transcript
+verifiers reject each other's records.
+
+The [loader decision](adr/0276-bind-the-darwin-c-client-to-a-dylib.md)
+covers one fixed pair. No Apple SDK, shared cache or dyld binary is
+required. Changes to either file require review of both the independent
+digest checks and the mapped layout.
+
 ## Uniscreen guest
 
 Run `./setup.sh --components` to initialize the workspace with the
