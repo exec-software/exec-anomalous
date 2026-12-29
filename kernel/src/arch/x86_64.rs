@@ -807,6 +807,10 @@ mod address_resolution;
 #[cfg_attr(not(test), allow(dead_code))]
 mod neighbours;
 
+// Handing an arriving frame to whoever asked for that protocol.
+#[cfg_attr(not(test), allow(dead_code))]
+mod deliveries;
+
 // The address this kernel was granted, rather than the one it assumed.
 #[cfg_attr(not(test), allow(dead_code))]
 mod own_address;
@@ -1176,6 +1180,156 @@ pub struct network_recall_report {
     /// asked to believe it with no question outstanding. Reported because a
     /// refusal nothing observes is a refusal nobody knows is there.
     pub unsolicited_refusal: &'static str,
+}
+
+/// What came of letting whatever arrived go to whoever wanted it.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_delivery_report {
+    pub registered: usize,
+    /// Registering a second handler for a protocol that already has one.
+    /// Refused, rather than silently ordered.
+    pub duplicate_refusal: &'static str,
+    /// How many frames were read, and what became of each.
+    pub read: u32,
+    pub delivered: u32,
+    pub unclaimed: u32,
+    pub not_for_us: u32,
+    pub unreadable: u32,
+    /// What the handlers themselves saw. A count the dispatcher keeps is a
+    /// count of what it *decided*; these are kept by the handlers, and are
+    /// the only evidence that a decision turned into a call.
+    pub resolution_seen: u32,
+    pub internet_seen: u32,
+    /// Whether a handler could borrow the device while it ran. The whole
+    /// reason dispatch happens outside the borrow: a handler called from
+    /// inside one would be refused by its own dispatcher.
+    pub handler_reached_device: bool,
+}
+
+/// What the ARP handler counted.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static resolution_arrivals: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static internet_arrivals: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static handler_borrowed_device: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// Handle an arriving ARP message by learning from it.
+///
+/// What the bespoke loop in `speak_to_network_device` does by hand, as a
+/// handler that is given the frame rather than going looking for one.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn resolution_arrived(seen: &ethernet_arrival::arrival, frame: &[u8]) {
+    use core::sync::atomic::Ordering;
+
+    resolution_arrivals.fetch_add(1, Ordering::Relaxed);
+    // And prove, from inside a handler, that the device is reachable: a
+    // handler called while the dispatcher held it would be refused here.
+    if published_network_device::with_network_device(|device| device.mac()).is_ok() {
+        handler_borrowed_device.store(true, Ordering::Relaxed);
+    }
+    if let Ok(said) = address_resolution::read(frame, seen) {
+        let _ = published_neighbours::with_neighbours(|known| known.learn(&said));
+    }
+}
+
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn internet_arrived(_: &ethernet_arrival::arrival, _: &[u8]) {
+    internet_arrivals.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Ask a question, then let whatever arrives go where it belongs.
+///
+/// The first receive in this kernel that does not know what it is waiting for.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn deliver_what_arrives() -> network_delivery_report {
+    use core::sync::atomic::Ordering;
+    use deliveries::{deliveries as delivery_table, delivery, registration_named};
+    use ethernet_arrival::{address_resolution as carries_resolution, internet};
+    use published_network_device::with_network_device;
+
+    const most_polls: u32 = 1 << 19;
+    const frames_wanted: u32 = 8;
+
+    let mut table = delivery_table::new();
+    let mut report = network_delivery_report {
+        registered: 0,
+        duplicate_refusal: "",
+        read: 0,
+        delivered: 0,
+        unclaimed: 0,
+        not_for_us: 0,
+        unreadable: 0,
+        resolution_seen: 0,
+        internet_seen: 0,
+        handler_reached_device: false,
+    };
+
+    if table
+        .register(carries_resolution, resolution_arrived)
+        .is_err()
+        || table.register(internet, internet_arrived).is_err()
+    {
+        report.duplicate_refusal = "registration_failed";
+        return report;
+    }
+    // A second handler for a protocol that already has one. Reported, because
+    // a refusal nothing observes is a refusal nobody knows is there.
+    report.duplicate_refusal = match table.register(carries_resolution, internet_arrived) {
+        Ok(()) => "",
+        Err(error) => registration_named(error),
+    };
+    report.registered = table.registered();
+
+    let Ok(mac) = with_network_device(|device| device.mac()) else {
+        return report;
+    };
+
+    // Ask something, so that there is something to arrive. What is sent is
+    // deliberately not what is waited for: nothing below waits at all.
+    let gateway = [10, 0, 2, 2];
+    let mut body = [0u8; 28];
+    body[0..2].copy_from_slice(&[0, 1]);
+    body[2..4].copy_from_slice(&[0x08, 0x00]);
+    body[4] = 6;
+    body[5] = 4;
+    body[6..8].copy_from_slice(&1u16.to_be_bytes());
+    body[8..14].copy_from_slice(&mac);
+    body[14..18].copy_from_slice(&own_address::address_or_unassigned());
+    body[24..28].copy_from_slice(&gateway);
+    for _ in 0..frames_wanted {
+        let _ = send_to_neighbour::send_to(gateway, carries_resolution, &body);
+    }
+
+    // Read under the borrow; dispatch outside it. The frame is copied out of
+    // the device's buffer by `receive`, so there is nothing left to hold.
+    let mut frame = [0u8; 1522];
+    let mut polls = 0;
+    while report.read < frames_wanted && polls < most_polls {
+        polls += 1;
+        let read = match with_network_device(|device| device.receive(&mut frame)) {
+            Ok(Ok(Some(read))) => read,
+            Ok(Ok(None)) => continue,
+            _ => break,
+        };
+        report.read += 1;
+        match table.deliver(&frame[..read], mac) {
+            delivery::delivered(_)
+            | delivery::unclaimed(_)
+            | delivery::not_for_us
+            | delivery::unreadable => {}
+        }
+    }
+
+    report.delivered = table.delivered();
+    report.unclaimed = table.unclaimed();
+    report.not_for_us = table.not_for_us();
+    report.unreadable = table.unreadable();
+    report.resolution_seen = resolution_arrivals.load(Ordering::Relaxed);
+    report.internet_seen = internet_arrivals.load(Ordering::Relaxed);
+    report.handler_reached_device = handler_borrowed_device.load(Ordering::Relaxed);
+    report
 }
 
 /// What came of asking the segment for an address.

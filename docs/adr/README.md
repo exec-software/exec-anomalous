@@ -340,6 +340,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0332 — Only what was asked for](0332-only-what-was-asked-for.md) — Accepted a neighbour table that remembers an answer only if it answers an outstanding question, with no expiry because the network work runs 330 lines before interrupts are armed, and fixed a send budget its own measurements contradicted.
 - [0333 — Send to an address, not a wire](0333-send-to-an-address-not-a-wire.md) — Accepted sending by protocol address with the hardware address found by lookup, refusing rather than queueing, after a control showed this backend answers a frame addressed to a host that does not exist.
 - [0334 — An address of its own](0334-an-address-of-its-own.md) — Accepted asking the segment for an address in the plain kernel instead of assuming the constant 10.0.2.15, keeping the grant but not a lease there is no clock to measure, after a panic from reading a header length as a packet length.
+- [0335 — Whatever arrives goes somewhere](0335-whatever-arrives-goes-somewhere.md) — Accepted a registration table that hands an arriving frame to whoever asked for its protocol, dispatching outside the device borrow after a control showed a handler inside one still runs and still counts while silently losing the device.
 
 ### Decision numbers in earlier branches
 

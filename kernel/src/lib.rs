@@ -320,6 +320,24 @@ pub unsafe extern "C" fn kernel_main(
                 addressed.answered_fiction
             );
 
+            // And finally, the first receive that does not know what it is
+            // waiting for: whatever arrives goes to whoever registered for it.
+            let delivered = arch::deliver_what_arrives();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":{},"duplicate_refusal":"{}","read":{},"delivered":{},"unclaimed":{},"not_for_us":{},"unreadable":{},"resolution_seen":{},"internet_seen":{},"handler_reached_device":{}}}"#,
+                delivered.registered,
+                delivered.duplicate_refusal,
+                delivered.read,
+                delivered.delivered,
+                delivered.unclaimed,
+                delivered.not_for_us,
+                delivered.unreadable,
+                delivered.resolution_seen,
+                delivered.internet_seen,
+                delivered.handler_reached_device
+            );
+
             // And then, with the speech finished and nothing borrowed, ask
             // the kernel what it still knows. No device, no frame: an address
             // that comes back here is one the kernel kept.

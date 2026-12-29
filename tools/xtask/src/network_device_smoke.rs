@@ -125,6 +125,117 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 /// This is the line the brick exists for. Opening a device and keeping it are
 /// different claims, and the difference only shows when a later call borrows
 /// it and the segment answers.
+/// The kernel's own event name for dispatching what arrives.
+const delivery_event: &str = "kernel.network_device.delivery";
+
+/// Whatever arrives going to whoever registered for it.
+fn verify_delivery(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(delivery_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{delivery_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{delivery_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+
+    let registered = count("registered");
+    if registered != 2 {
+        return Err(format!(
+            "{registered} protocol(s) are handled, where two were registered"
+        ));
+    }
+    // Two handlers for one protocol is a question about which runs, and
+    // answering it silently either way is worse than refusing.
+    let duplicate = crate::record_string(&record, "duplicate_refusal").unwrap_or_default();
+    if duplicate != "already_handled" {
+        return Err(format!(
+            "registering a second handler for a protocol that already has one \
+             gave {duplicate:?}, where `already_handled` was expected. An \
+             empty refusal means two handlers are registered for one protocol \
+             and which of them runs is whatever the table's order happens to be"
+        ));
+    }
+
+    let read = count("read");
+    if read == 0 {
+        return Err("nothing was read, so nothing was dispatched".to_string());
+    }
+    let delivered = count("delivered");
+    let unclaimed = count("unclaimed");
+    let not_for_us = count("not_for_us");
+    let unreadable = count("unreadable");
+    let accounted = delivered + unclaimed + not_for_us + unreadable;
+    if accounted != read {
+        return Err(format!(
+            "{read} frame(s) were read and {accounted} accounted for \
+             ({delivered} delivered, {unclaimed} unclaimed, {not_for_us} for \
+             another host, {unreadable} unreadable). A frame that is read and \
+             not counted anywhere is one that was dropped quietly"
+        ));
+    }
+
+    // What the dispatcher decided against what the handler saw. The first is
+    // a count of decisions; only the second is evidence that a decision
+    // became a call.
+    let resolution_seen = count("resolution_seen");
+    if resolution_seen != delivered {
+        return Err(format!(
+            "the dispatcher counted {delivered} delivery(ies) and the handler \
+             counted {resolution_seen} call(s). The first is what was \
+             decided and the second is what happened, so they disagreeing \
+             means a frame was recorded as delivered and never handed over"
+        ));
+    }
+    if delivered == 0 {
+        return Err(
+            "frames were read and none reached a handler. Something was asked \
+             of the segment, and the answer carries a protocol that is \
+             registered"
+                .to_string(),
+        );
+    }
+
+    // The design claim. A handler called from inside the device borrow still
+    // runs and still counts -- only its attempt to use the device fails, and
+    // it fails silently. Nothing but this field distinguishes the two shapes.
+    if !crate::record_bool(&record, "handler_reached_device").unwrap_or(false) {
+        return Err(
+            "a handler could not borrow the device while it ran. That is what \
+             happens when dispatch is done from inside the borrow instead of \
+             after it: the handler is still called and still counted, so \
+             every other number here looks right, and a handler that wanted \
+             to answer the frame it was given would be refused by its own \
+             dispatcher"
+                .to_string(),
+        );
+    }
+
+    println!(
+        "Two protocols were registered, a third registration for one of them \
+         refused as already_handled, and {read} frame(s) read without knowing \
+         what would arrive: {delivered} delivered, {unclaimed} unclaimed, \
+         {not_for_us} for another host, {unreadable} unreadable -- every one \
+         accounted for. The handler itself counted {resolution_seen}, and \
+         borrowed the device from inside its own call, which only works \
+         because dispatch happens after the borrow is released."
+    );
+    Ok(())
+}
+
 /// The kernel's own event name for asking the segment for an address.
 const address_event: &str = "kernel.network_device.address";
 
@@ -594,6 +705,7 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          receive queue has buffers, so buffers were returned to the device \
          and filled again. Nothing that opened the device was involved."
     );
+    verify_delivery(transcript)?;
     verify_address(transcript)?;
     verify_addressed(transcript)?;
     verify_recall(transcript, learned)?;
@@ -616,7 +728,8 @@ mod tests {
             r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":64,"received":64,"waited":2285,"sent_again":true,"bytes":64,"polls":777281,"learned":"52:55:0a:00:02:02","answered":true}
 {"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":"","known":1,"recalled":"52:55:0a:00:02:02","found":true,"unsolicited_refusal":"not_asked_for"}
 {"schema":1,"event":"kernel.network_device.addressed","level":"info","unknown_refusal":"address_unknown","sent":true,"sent_bytes":42,"sent_refusal":"","asked_after_refusal":"10.0.2.77","answered":true,"answered_fiction":true}
-{"schema":1,"event":"kernel.network_device.address","level":"info","held_before":false,"discovered":true,"discover_refusal":"","offered":"10.0.2.15","offer_refusal":"","claimed":true,"claim_refusal":"","granted":"10.0.2.15","granted_by":"10.0.2.2","held_after":true,"polls":2}"#,
+{"schema":1,"event":"kernel.network_device.address","level":"info","held_before":false,"discovered":true,"discover_refusal":"","offered":"10.0.2.15","offer_refusal":"","claimed":true,"claim_refusal":"","granted":"10.0.2.15","granted_by":"10.0.2.2","held_after":true,"polls":2}
+{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"internet_seen":0,"handler_reached_device":true}"#,
         )
     }
 
@@ -1046,5 +1159,79 @@ mod tests {
         );
         let error = verify_transcript(&quiet).unwrap_err();
         assert!(error.contains("nothing_offered"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_dispatch_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(delivery_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn two_handlers_for_one_protocol_must_be_refused() {
+        let ambiguous = good().replace(
+            r#""duplicate_refusal":"already_handled""#,
+            r#""duplicate_refusal":"""#,
+        );
+        let error = verify_transcript(&ambiguous).unwrap_err();
+        assert!(error.contains("whatever the table's order"), "{error}");
+    }
+
+    #[test]
+    fn a_frame_read_and_counted_nowhere_is_refused() {
+        // Dropped quietly is the failure: the frame arrived, nothing happened
+        // to it, and no count moved.
+        let lost = good().replace(r#""read":8,"delivered":8"#, r#""read":8,"delivered":6"#);
+        let error = verify_transcript(&lost).unwrap_err();
+        assert!(error.contains("dropped quietly"), "{error}");
+    }
+
+    #[test]
+    fn the_dispatchers_count_disagreeing_with_the_handlers_is_refused() {
+        // One is what was decided, the other is what happened.
+        let phantom = good().replace(r#""resolution_seen":8"#, r#""resolution_seen":7"#);
+        let error = verify_transcript(&phantom).unwrap_err();
+        assert!(
+            error.contains("recorded as delivered and never handed over"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn frames_read_that_reach_no_handler_are_refused() {
+        let none = good().replace(
+            r#""delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8"#,
+            r#""delivered":0,"unclaimed":8,"not_for_us":0,"unreadable":0,"resolution_seen":0"#,
+        );
+        let error = verify_transcript(&none).unwrap_err();
+        assert!(error.contains("none reached a handler"), "{error}");
+    }
+
+    #[test]
+    fn a_handler_that_cannot_borrow_the_device_is_refused() {
+        // The control that fired: dispatching inside the borrow leaves every
+        // other number looking right.
+        let nested = good().replace(
+            r#""handler_reached_device":true"#,
+            r#""handler_reached_device":false"#,
+        );
+        let error = verify_transcript(&nested).unwrap_err();
+        assert!(error.contains("refused by its own dispatcher"), "{error}");
+        assert!(
+            error.contains("every other number here looks right"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn registering_fewer_protocols_than_were_asked_for_is_refused() {
+        let short = good().replace(r#""registered":2"#, r#""registered":1"#);
+        let error = verify_transcript(&short).unwrap_err();
+        assert!(error.contains("where two were registered"), "{error}");
     }
 }
