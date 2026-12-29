@@ -920,6 +920,22 @@ pub struct network_speech_report {
     pub refusal: &'static str,
     /// Whether a frame was handed to the device to send.
     pub sent: bool,
+    /// How many frames were handed over back to back.
+    pub sends: u32,
+    /// How many reads of the used index those sends spent waiting for the
+    /// frame buffer to come back.
+    ///
+    /// The guard's own account of itself. Zero means the device kept up and
+    /// the wait cost nothing; anything else is a frame that would have been
+    /// overwritten while the device was still reading it.
+    pub waited: u32,
+    /// Whether a *second* frame was, after the first had been answered.
+    ///
+    /// The second send is the one that exercises waiting for the device to
+    /// give the frame buffer back, because the first never has to: there is
+    /// nothing outstanding before it. A driver that sent once would leave that
+    /// wait unexercised and call it supported.
+    pub sent_again: bool,
     /// How many bytes came back, and from how many polls.
     pub received: usize,
     pub polls: u32,
@@ -949,36 +965,60 @@ pub fn speak_to_network_device() -> network_speech_report {
     use published_network_device::{borrow_named, with_network_device};
     use virtio_network_frame::{build, transmit_bytes};
 
-    /// Long enough for the gateway to answer on a backend that answers at
-    /// once, and short enough that a kernel with nobody listening gets on
-    /// with booting.
-    const most_polls: u32 = 4096;
+    /// How long to wait for an answer.
+    ///
+    /// Measured, not guessed. This backend answers either on the first read of
+    /// the used index or after some fourteen to eighteen thousand of them --
+    /// bimodal, with nothing in between, across twenty runs. A budget of 4096
+    /// looked generous and failed about a third of the time, always by running
+    /// out rather than by being slow. This is three orders of magnitude above
+    /// the worst observed.
+    const most_polls: u32 = 1 << 24;
 
     let spoken = with_network_device(|device: &mut network_device| {
         let mut asking = [0u8; transmit_bytes];
         let Ok(length) = build(&mut asking, device.mac(), [10, 0, 2, 15], [10, 0, 2, 2]) else {
-            return (false, 0, 0, false);
+            return (false, false, 0, 0, 0, false);
         };
         if device.send(&asking[..length]).is_err() {
-            return (false, 0, 0, false);
+            return (false, false, 0, 0, 0, false);
+        }
+        // Asked again at once, with nothing in between. This is the send that
+        // has to wait for the frame buffer back, and the measured case: eight
+        // back-to-back sends found the device holding every frame outstanding.
+        // A receive poll between the two would hide it, by giving the device
+        // all the time it needs without anybody having asked for it.
+        let mut again = true;
+        // Eight more, back to back. One send cannot exercise the wait -- there
+        // is nothing outstanding before it -- and two found the device always
+        // finished. This is the shape the hazard was measured in.
+        for _ in 0..8 {
+            if device.send(&asking[..length]).is_err() {
+                again = false;
+                break;
+            }
         }
         let mut frame = [0u8; 1522];
         for poll in 0..most_polls {
             match device.receive(&mut frame) {
                 Ok(Some(read)) => {
-                    return (true, read, poll + 1, answers(&frame[..read], device.mac()));
+                    let answered = answers(&frame[..read], device.mac());
+                    return (true, again, device.waited(), read, poll + 1, answered);
                 }
                 Ok(None) => continue,
-                Err(_) => return (true, 0, poll + 1, false),
+                Err(_) => return (true, again, device.waited(), 0, poll + 1, false),
             }
         }
-        (true, 0, most_polls, false)
+        (true, again, device.waited(), 0, most_polls, false)
     });
     match spoken {
-        Ok((sent, received, polls, answered)) => network_speech_report {
+        Ok((sent, sent_again, waited, received, polls, answered)) => network_speech_report {
             borrowed: true,
             refusal: "",
             sent,
+            sends: 9,
+            waited,
+            sent_again,
             received,
             polls,
             answered,
@@ -987,6 +1027,9 @@ pub fn speak_to_network_device() -> network_speech_report {
             borrowed: false,
             refusal: borrow_named(error),
             sent: false,
+            sends: 0,
+            waited: 0,
+            sent_again: false,
             received: 0,
             polls: 0,
             answered: false,

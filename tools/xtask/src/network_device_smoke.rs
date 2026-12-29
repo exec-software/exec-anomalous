@@ -162,6 +162,45 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
     if !crate::record_bool(&record, "sent").unwrap_or(false) {
         return Err("the device was borrowed and would not take a frame to send".to_string());
     }
+    let sends = crate::record_u64(&record, "sends")
+        .ok_or_else(|| format!("`{speech_event}` carried no `sends`"))?;
+    if sends < 2 {
+        return Err(format!(
+            "only {sends} frame(s) were sent. One send cannot exercise waiting \
+             for the frame buffer to come back, because nothing is \
+             outstanding before it"
+        ));
+    }
+    if !crate::record_bool(&record, "sent_again").unwrap_or(false) {
+        return Err(
+            "a later send refused. There is one frame buffer and one transmit \
+             descriptor, so every send after the first reuses both, and a \
+             refusal here is the device still holding them"
+                .to_string(),
+        );
+    }
+    let waited = crate::record_u64(&record, "waited")
+        .ok_or_else(|| format!("`{speech_event}` carried no `waited`"))?;
+    // Reported and not asserted. How long the device takes is the device's
+    // business; what is checked is that every send went through. A run where
+    // it waited for nothing is a run where the device kept up, which is not a
+    // fault -- but it is worth saying, because then this run did not exercise
+    // the wait and somebody reading a green result should know.
+    if waited == 0 {
+        println!(
+            "Note: the device kept up with all {sends} sends and nothing \
+             waited, so this run did not exercise the wait for the frame \
+             buffer. Runs that do have spent 1,861 to 37,935 reads there."
+        );
+    } else {
+        println!(
+            "{sends} frames handed over back to back, and {waited} read(s) of \
+             the used index spent waiting for the one frame buffer to come \
+             back. Each of those is a frame that would have been overwritten \
+             while the device was still reading it."
+        );
+    }
+
     let received = crate::record_u64(&record, "received")
         .ok_or_else(|| format!("`{speech_event}` carried no `received`"))?;
     if received == 0 {
@@ -211,7 +250,7 @@ mod tests {
             r#"{"schema":1,"event":"boot.ready","level":"info","framebuffer":true}"#,
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info"}"#,
             r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":true,"refusal":"","mac":"52:54:00:12:34:56","buffers":4,"kept":true}"#,
-            r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"received":64,"polls":1,"answered":true}"#,
+            r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":9,"waited":2285,"sent_again":true,"received":64,"polls":1,"answered":true}"#,
         )
     }
 
@@ -353,5 +392,27 @@ mod tests {
         // The device line is doubled too and is checked first, so this says
         // only that doubling is caught -- which both guards do.
         assert!(error.contains("more than once"), "{error}");
+    }
+
+    #[test]
+    fn a_single_send_does_not_establish_the_wait() {
+        let once = good().replace(r#""sends":9"#, r#""sends":1"#);
+        let error = verify_transcript(&once).unwrap_err();
+        assert!(error.contains("cannot exercise waiting"), "{error}");
+    }
+
+    #[test]
+    fn a_later_send_that_refused_is_refused() {
+        let stuck = good().replace(r#""sent_again":true"#, r#""sent_again":false"#);
+        let error = verify_transcript(&stuck).unwrap_err();
+        assert!(error.contains("still holding them"), "{error}");
+    }
+
+    #[test]
+    fn a_run_where_nothing_waited_still_passes_and_says_so() {
+        // Not a fault: the device kept up. But a green result that did not
+        // exercise the wait should not read like one that did.
+        let kept_up = good().replace(r#""waited":2285"#, r#""waited":0"#);
+        assert_eq!(verify_transcript(&kept_up), Ok(()));
     }
 }

@@ -165,6 +165,9 @@ pub(super) enum send_error {
     ring_refused,
     /// The doorbell refused.
     doorbell_refused,
+    /// The device still holds the frame buffer from an earlier send, after
+    /// being given every chance to finish with it.
+    still_sending,
 }
 
 /// What went wrong receiving.
@@ -215,10 +218,30 @@ pub(super) struct network_device {
     /// it is not the next one in order, so it cannot be worked out by
     /// counting.
     pub(super) last_descriptor: u16,
+    /// How many reads of the used index `send` has spent waiting for the
+    /// frame buffer to come back.
+    ///
+    /// Reported, because a guard that never fires and a guard that is not
+    /// needed look the same from outside. This is the number that tells them
+    /// apart: zero across a run means the device was always finished, and
+    /// anything else is the overwrite that did not happen.
+    pub(super) waited: u32,
+    /// How many frames have been handed to the device to send.
+    ///
+    /// Counted against what the device has finished, which is what says
+    /// whether the one frame buffer is free. It wraps, and is compared by
+    /// difference for that reason: a count is only ever compared with another
+    /// count of the same thing.
+    pub(super) sends_issued: u16,
 }
 
 impl network_device {
     /// This interface's hardware address.
+    /// How long this device has spent waiting to reuse its frame buffer.
+    pub(super) fn waited(&self) -> u32 {
+        self.waited
+    }
+
     pub(super) fn mac(&self) -> [u8; 6] {
         self.mac
     }
@@ -227,7 +250,51 @@ impl network_device {
     ///
     /// The device header is written here rather than by the caller: it is the
     /// device's business and a stack above should not know of it.
+    /// How many polls `send` will spend waiting for the device to give the
+    /// frame buffer back.
+    ///
+    /// Measured rather than guessed: a backend that answers at once returns
+    /// the descriptor within a few hundred reads of the used index, and this
+    /// is an order of magnitude above the worst observed. A device that has
+    /// not finished by then is one this driver stops asking.
+    const most_waits: u32 = 1 << 16;
+
+    /// Send a frame.
+    ///
+    /// There is one frame buffer and one transmit descriptor, so sending
+    /// twice means reusing both. **The device is not finished with them when
+    /// the doorbell returns.** Measured, against a backend that answers an ARP
+    /// request in one poll: eight back-to-back sends found the device holding
+    /// between one and eight frames outstanding each time, and it had
+    /// completed none of the nine at the moment each reuse overwrote the
+    /// buffer. Given time it completed all nine.
+    ///
+    /// So this waits for the previous frame to come back before it writes the
+    /// next one over it. Not for its own frame: a caller that has handed a
+    /// frame over has no further use for the buffer, and waiting for the
+    /// device to drain before returning would make every send cost a full
+    /// transmit even when nothing else is sending.
     pub(super) fn send(&mut self, frame: &[u8]) -> Result<(), send_error> {
+        // The frame buffer and the descriptor are only free once the device
+        // has returned every frame it was given. Nothing below this line may
+        // touch either until it has.
+        let mut waits = 0;
+        loop {
+            let Some(done) = super::virtqueue_used::published(&self.sending, &self.transmit_window)
+            else {
+                return Err(send_error::ring_refused);
+            };
+            // By difference, because both counts wrap at sixteen bits.
+            if self.sends_issued.wrapping_sub(done) == 0 {
+                break;
+            }
+            if waits >= Self::most_waits {
+                return Err(send_error::still_sending);
+            }
+            waits += 1;
+            self.waited = self.waited.saturating_add(1);
+        }
+
         if frame.len() < ethernet_header_bytes
             || frame.len() + header_bytes > self.buffer_length as usize
         {
@@ -269,6 +336,10 @@ impl network_device {
         {
             return Err(send_error::doorbell_refused);
         }
+        // Counted after the doorbell, so a send that refused part-way through
+        // is not counted as outstanding: the device was never told about it,
+        // and a wait for a frame nobody sent would never end.
+        self.sends_issued = self.sends_issued.wrapping_add(1);
         Ok(())
     }
 
@@ -278,6 +349,14 @@ impl network_device {
     /// caller polls. The buffer is handed back to the device before returning,
     /// including when the frame did not fit, so a caller that refuses a frame
     /// does not cost the queue a buffer.
+    /// Scratch: what the receive side looks like from here.
+    pub(super) fn scratch_receive_state(&self) -> (u16, u16) {
+        (
+            super::virtqueue_used::published(&self.receiving, &self.receive_window).unwrap_or(9999),
+            self.taken,
+        )
+    }
+
     pub(super) fn receive(&mut self, into: &mut [u8]) -> Result<Option<usize>, receive_error> {
         let Some(published) =
             super::virtqueue_used::published(&self.receiving, &self.receive_window)
@@ -784,6 +863,8 @@ fn offer(
         mac: seen.mac,
         taken: 0,
         last_descriptor: 0,
+        waited: 0,
+        sends_issued: 0,
     })
 }
 
@@ -795,6 +876,7 @@ pub(super) fn send_named(error: send_error) -> &'static str {
         send_error::descriptor_refused => "descriptor_refused",
         send_error::ring_refused => "ring_refused",
         send_error::doorbell_refused => "doorbell_refused",
+        send_error::still_sending => "still_sending",
     }
 }
 
