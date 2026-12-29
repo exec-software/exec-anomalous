@@ -1217,9 +1217,17 @@ pub struct network_recall_report {
 /// Whether a clock is running where the network stack can see it.
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub struct network_clock_report {
-    /// Whether interrupts were on when this was asked -- which is what makes
-    /// the question necessary, since the clock's own accessor requires them off.
-    pub interrupts_were_on: bool,
+    /// Whether a reading could be taken at all, and whether one taken during
+    /// network bring-up -- before the timer was armed -- was correctly
+    /// refused. The second is the control: a reader that always answers cannot
+    /// tell "the clock stands at zero" from "there is no clock".
+    pub reading_available: bool,
+    pub refused_before_arming: bool,
+    /// How many readings were refused and granted over the whole run. Counted
+    /// rather than inferred: a refusal during bring-up is how the refusal path
+    /// is known to be reachable rather than merely written.
+    pub refusals: u32,
+    pub grants: u32,
     /// The tick before and after waiting, and whether it moved.
     pub before: u64,
     pub after: u64,
@@ -1227,12 +1235,7 @@ pub struct network_clock_report {
     /// How many times the tick was read while waiting for it to move. A large
     /// number next to a small advance is the clock being coarse, not stopped.
     pub reads: u32,
-    /// Whether interrupts were actually off **inside** the quiet moment, and
-    /// back on after it. The clock's contract is met by the first; the second
-    /// is what stops this from being a one-line way to leave the processor
-    /// with interrupts masked for the rest of boot.
-    pub enabled_inside: bool,
-    pub enabled_after: bool,
+
     /// How many ticks the timer is meant to deliver a second, from the divisor
     /// the kernel programmed. A tick is this coarse and no finer.
     pub ticks_a_second: u32,
@@ -1253,27 +1256,35 @@ pub fn ask_whether_a_clock_is_running() -> network_clock_report {
     // spent finding that out, and it has to fit inside the run's deadline.
     const most_reads: u32 = 1 << 22;
 
-    let before = quiet_moment::tick_now();
+    let Some(before) = quiet_moment::tick_now() else {
+        return network_clock_report {
+            reading_available: false,
+            refused_before_arming: quiet_moment::refusals() > 0,
+            refusals: quiet_moment::refusals(),
+            grants: quiet_moment::grants(),
+            before: 0,
+            after: 0,
+            advanced: false,
+            reads: 0,
+            ticks_a_second: interrupts::ticks_a_second(),
+        };
+    };
     let mut after = before;
     let mut reads = 0;
     while after == before && reads < most_reads {
         reads += 1;
-        after = quiet_moment::tick_now();
+        after = quiet_moment::tick_now().unwrap_or(after);
         core::hint::spin_loop();
     }
-    // Verified, not assumed: ask from inside the moment whether it is quiet.
-    // The assembly either masks interrupts or it does not, and reading the
-    // flag is the only way to tell from here.
-    let enabled_inside = quiet_moment::in_a_quiet_moment(quiet_moment::interrupts_are_enabled);
-
     network_clock_report {
-        interrupts_were_on: quiet_moment::interrupts_are_enabled(),
+        reading_available: true,
+        refused_before_arming: quiet_moment::refusals() > 0,
+        refusals: quiet_moment::refusals(),
+        grants: quiet_moment::grants(),
         before,
         after,
         advanced: after > before,
         reads,
-        enabled_inside,
-        enabled_after: quiet_moment::interrupts_are_enabled(),
         ticks_a_second: interrupts::ticks_a_second(),
     }
 }
@@ -1281,9 +1292,20 @@ pub fn ask_whether_a_clock_is_running() -> network_clock_report {
 /// What came of giving up on packets that waited past answering.
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub struct network_expiry_report {
+    /// Whether a clock reading could be taken at all. Without one there is no
+    /// expiry, and saying so is better than sweeping against a guess.
+    pub reading_available: bool,
+    /// Whether a packet was held for a stranger with the clock readable, so
+    /// that there is something with a measurable age to give up on at all.
+    pub held_with_a_time: bool,
     /// What was waiting, and how long the oldest had waited, before any of
     /// this. These are the packets the stranger run left behind.
     pub waiting_before: usize,
+    /// How many of those were held when the clock could not be read, and so
+    /// have an age nobody can measure. Expiry cannot reach these, by design:
+    /// guessing an age is how a packet held moments ago gets dropped as
+    /// ancient.
+    pub unknown_time_before: usize,
     pub longest_wait_before: u64,
     /// A sweep taken **before** anything had waited long enough. This must
     /// free nothing: a sweep that empties the table whatever the clock says is
@@ -1315,26 +1337,57 @@ pub fn give_up_on_what_waited_too_long() -> network_expiry_report {
     // measured cost of one tick, with room to spare.
     const most_reads: u32 = 1 << 26;
 
-    let began = quiet_moment::tick_now();
+    // No clock, no expiry. Refusing is the honest answer: without a reading
+    // there is no way to tell what has waited too long, and the alternative is
+    // to drop packets against a number nobody measured.
+    let Some(began) = quiet_moment::tick_now() else {
+        return network_expiry_report {
+            reading_available: false,
+            held_with_a_time: false,
+            waiting_before: 0,
+            unknown_time_before: 0,
+            longest_wait_before: 0,
+            swept_early: 0,
+            waited_ticks: 0,
+            reads: 0,
+            swept: 0,
+            waiting_after: 0,
+            longest_wait_after: 0,
+            waits_for,
+        };
+    };
+
+    // Hold one packet for a stranger **now**, with a clock that can be read.
+    //
+    // The packets the delivery run left behind were held at `lib.rs:357`,
+    // before the timer was armed at 681, so their age is unknown and expiry
+    // cannot reach them -- which is the whole point of the `None` above, and is
+    // why this cannot be measured on those alone. This goes through the same
+    // `send_to` as everything else: the address is unknown, so the payload is
+    // held, and this time the tick it was held at is real.
+    let stranger = [10, 0, 2, 201];
+    let offered = send_to_neighbour::send_to(stranger, 0x0800, b"a packet with a knowable age");
+    let held_with_a_time = matches!(offered, Err(send_to_neighbour::unsent::address_unknown));
 
     // Read what is waiting, and take the early sweep, under one borrow. The
     // spin below takes none: holding the table while waiting a whole second
     // would shut out the handler that is the only thing able to empty it.
-    let (waiting_before, longest_wait_before, swept_early) =
+    let (waiting_before, unknown_time_before, longest_wait_before, swept_early) =
         published_waiting_packets::with_waiting_packets(|packets| {
             (
                 packets.held_count(),
+                packets.held_at_an_unknown_time(),
                 packets.longest_wait(began).unwrap_or_default(),
                 packets.expire(began, waits_for),
             )
         })
-        .unwrap_or((0, 0, 0));
+        .unwrap_or((0, 0, 0, 0));
 
     let mut reads = 0;
     let mut now = began;
     while now.saturating_sub(began) <= waits_for && reads < most_reads {
         reads += 1;
-        now = quiet_moment::tick_now();
+        now = quiet_moment::tick_now().unwrap_or(now);
         core::hint::spin_loop();
     }
 
@@ -1350,7 +1403,10 @@ pub fn give_up_on_what_waited_too_long() -> network_expiry_report {
         .unwrap_or((0, 0, 0));
 
     network_expiry_report {
+        reading_available: true,
+        held_with_a_time,
         waiting_before,
+        unknown_time_before,
         longest_wait_before,
         swept_early,
         waited_ticks: now.saturating_sub(began),

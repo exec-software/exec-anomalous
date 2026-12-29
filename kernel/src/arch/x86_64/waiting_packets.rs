@@ -70,12 +70,19 @@ struct slot {
     to: Option<[u8; 4]>,
     carrying: u16,
     bytes: usize,
-    /// The tick this was held at, for working out how long it has waited.
+    /// The tick this was held at, or `None` if there was no clock to read
+    /// when it was held.
+    ///
+    /// `None` is not zero. A slot held before the timer was delivering has an
+    /// **unknown** age, and guessing zero would make it look ancient the
+    /// moment a real clock started -- so such a slot never expires by age. It
+    /// can still be taken or replaced, so it is not immortal; it is only never
+    /// given up on for a reason nobody can measure.
     ///
     /// Held, not computed: a slot cannot age itself, and nothing here reads a
     /// clock. Every caller passes the time in, so this table can be tested
     /// against a clock that does exactly what a test says.
-    since: u64,
+    since: Option<u64>,
     body: [u8; most_body_bytes],
 }
 
@@ -85,7 +92,7 @@ impl slot {
             to: None,
             carrying: 0,
             bytes: 0,
-            since: 0,
+            since: None,
             body: [0; most_body_bytes],
         }
     }
@@ -109,7 +116,7 @@ impl packets {
         to: [u8; 4],
         carrying: u16,
         body: &[u8],
-        now: u64,
+        now: Option<u64>,
     ) -> Result<held, unheld> {
         if body.len() > most_body_bytes {
             return Err(unheld::too_large);
@@ -137,7 +144,12 @@ impl packets {
         // pressure for it appears and not a moment before. A table that is
         // never full is never swept, and that is the right trade while there
         // is nothing to run a sweep from.
-        let freed = self.expire(now, waits_for);
+        // A full table with no clock to read cannot tell what has waited too
+        // long, so it refuses rather than guessing which packet to drop.
+        let freed = match now {
+            Some(now) => self.expire(now, waits_for),
+            None => 0,
+        };
         if freed == 0 {
             return Err(unheld::no_room);
         }
@@ -164,7 +176,11 @@ impl packets {
             if slot.to.is_none() {
                 continue;
             }
-            if now.saturating_sub(slot.since) > waits {
+            // A slot whose age nobody can measure is not given up on for it.
+            let Some(since) = slot.since else {
+                continue;
+            };
+            if now.saturating_sub(since) > waits {
                 slot.to = None;
                 slot.bytes = 0;
                 freed += 1;
@@ -178,11 +194,12 @@ impl packets {
         self.slots
             .iter()
             .filter(|slot| slot.to.is_some())
-            .map(|slot| now.saturating_sub(slot.since))
+            .filter_map(|slot| slot.since)
+            .map(|since| now.saturating_sub(since))
             .max()
     }
 
-    fn fill(&mut self, index: usize, to: [u8; 4], carrying: u16, body: &[u8], now: u64) {
+    fn fill(&mut self, index: usize, to: [u8; 4], carrying: u16, body: &[u8], now: Option<u64>) {
         let slot = &mut self.slots[index];
         slot.to = Some(to);
         slot.carrying = carrying;
@@ -213,6 +230,18 @@ impl packets {
         None
     }
 
+    /// How many slots hold something whose age nobody can measure.
+    ///
+    /// Reported rather than hidden: these are the packets expiry cannot reach,
+    /// and a number above zero says the clock was unreadable when they were
+    /// held.
+    pub(super) fn held_at_an_unknown_time(&self) -> usize {
+        self.slots
+            .iter()
+            .filter(|slot| slot.to.is_some() && slot.since.is_none())
+            .count()
+    }
+
     /// How many destinations are waiting.
     pub(super) fn held_count(&self) -> usize {
         self.slots.iter().filter(|slot| slot.to.is_some()).count()
@@ -235,7 +264,7 @@ mod tests {
     fn a_held_packet_comes_back_whole() {
         let mut table = packets::new();
         assert_eq!(
-            table.hold(first, 0x0800, b"a payload", 0),
+            table.hold(first, 0x0800, b"a payload", Some(0)),
             Ok(held::waiting)
         );
         assert!(table.waiting_for(first));
@@ -251,7 +280,7 @@ mod tests {
     fn a_packet_is_taken_once() {
         // Otherwise a second answer for the same address sends it twice.
         let mut table = packets::new();
-        table.hold(first, 1, b"once", 0).expect("held");
+        table.hold(first, 1, b"once", Some(0)).expect("held");
         let mut into = [0u8; 64];
         assert!(table.take_for(first, &mut into).is_some());
         assert_eq!(table.take_for(first, &mut into), None, "already taken");
@@ -260,7 +289,7 @@ mod tests {
     #[test]
     fn nothing_comes_back_for_an_address_that_is_not_waiting() {
         let mut table = packets::new();
-        table.hold(first, 1, b"for first", 0).expect("held");
+        table.hold(first, 1, b"for first", Some(0)).expect("held");
         let mut into = [0u8; 64];
         assert_eq!(table.take_for(second, &mut into), None);
         assert!(table.waiting_for(first), "and the other is still waiting");
@@ -272,8 +301,8 @@ mod tests {
         // Were it to take a free slot instead, one unanswered question would
         // fill the table on its own.
         let mut table = packets::new();
-        assert_eq!(table.hold(first, 1, b"older", 0), Ok(held::waiting));
-        assert_eq!(table.hold(first, 2, b"newer", 0), Ok(held::replaced));
+        assert_eq!(table.hold(first, 1, b"older", Some(0)), Ok(held::waiting));
+        assert_eq!(table.hold(first, 2, b"newer", Some(0)), Ok(held::replaced));
         assert_eq!(table.held_count(), 1);
 
         let mut into = [0u8; 64];
@@ -287,7 +316,7 @@ mod tests {
         for index in 0..waiting {
             let to = [10, 0, 2, index as u8];
             assert_eq!(
-                table.hold(to, 1, b"body", 0),
+                table.hold(to, 1, b"body", Some(0)),
                 Ok(held::waiting),
                 "slot {index}"
             );
@@ -303,11 +332,11 @@ mod tests {
         let mut table = packets::new();
         for index in 0..waiting {
             table
-                .hold([10, 0, 2, index as u8], 1, b"body", 0)
+                .hold([10, 0, 2, index as u8], 1, b"body", Some(0))
                 .expect("held");
         }
         assert_eq!(
-            table.hold([10, 0, 2, 200], 1, b"late", 0),
+            table.hold([10, 0, 2, 200], 1, b"late", Some(0)),
             Err(unheld::no_room)
         );
         for index in 0..waiting {
@@ -323,13 +352,13 @@ mod tests {
         let mut table = packets::new();
         for index in 0..waiting {
             table
-                .hold([10, 0, 2, index as u8], 1, b"body", 0)
+                .hold([10, 0, 2, index as u8], 1, b"body", Some(0))
                 .expect("held");
         }
         let mut into = [0u8; 64];
         table.take_for([10, 0, 2, 1], &mut into).expect("taken");
         assert_eq!(
-            table.hold([10, 0, 2, 200], 1, b"late", 0),
+            table.hold([10, 0, 2, 200], 1, b"late", Some(0)),
             Ok(held::waiting)
         );
     }
@@ -338,11 +367,11 @@ mod tests {
     fn a_body_too_large_is_refused_rather_than_truncated() {
         let mut table = packets::new();
         let big = [0u8; most_body_bytes + 1];
-        assert_eq!(table.hold(first, 1, &big, 0), Err(unheld::too_large));
+        assert_eq!(table.hold(first, 1, &big, Some(0)), Err(unheld::too_large));
         assert_eq!(table.held_count(), 0);
 
         let exact = [0u8; most_body_bytes];
-        assert_eq!(table.hold(first, 1, &exact, 0), Ok(held::waiting));
+        assert_eq!(table.hold(first, 1, &exact, Some(0)), Ok(held::waiting));
     }
 
     #[test]
@@ -351,7 +380,7 @@ mod tests {
         // may have room later, and taking the packet out into nowhere would
         // lose it.
         let mut table = packets::new();
-        table.hold(first, 1, b"a payload", 0).expect("held");
+        table.hold(first, 1, b"a payload", Some(0)).expect("held");
         let mut tiny = [0u8; 4];
         assert_eq!(table.take_for(first, &mut tiny), None);
         assert!(table.waiting_for(first), "still waiting, not thrown away");
@@ -365,7 +394,10 @@ mod tests {
         // `None` marks a free slot, not a zero address -- so holding for
         // 0.0.0.0 does not read as an empty slot and lose the packet.
         let mut table = packets::new();
-        assert_eq!(table.hold([0, 0, 0, 0], 1, b"zero", 0), Ok(held::waiting));
+        assert_eq!(
+            table.hold([0, 0, 0, 0], 1, b"zero", Some(0)),
+            Ok(held::waiting)
+        );
         assert_eq!(table.held_count(), 1);
         let mut into = [0u8; 64];
         assert_eq!(table.take_for([0, 0, 0, 0], &mut into), Some((1, 4)));
@@ -374,7 +406,7 @@ mod tests {
     #[test]
     fn an_empty_body_is_held_and_comes_back_empty() {
         let mut table = packets::new();
-        assert_eq!(table.hold(first, 9, b"", 0), Ok(held::waiting));
+        assert_eq!(table.hold(first, 9, b"", Some(0)), Ok(held::waiting));
         let mut into = [0u8; 64];
         assert_eq!(table.take_for(first, &mut into), Some((9, 0)));
     }
@@ -382,7 +414,7 @@ mod tests {
     #[test]
     fn a_packet_younger_than_the_wait_is_kept() {
         let mut table = packets::new();
-        table.hold(first, 1, b"young", 1000).expect("held");
+        table.hold(first, 1, b"young", Some(1000)).expect("held");
         assert_eq!(table.expire(1000 + waits_for, waits_for), 0);
         assert!(table.waiting_for(first), "still waiting");
     }
@@ -390,7 +422,7 @@ mod tests {
     #[test]
     fn a_packet_older_than_the_wait_is_given_up_on() {
         let mut table = packets::new();
-        table.hold(first, 1, b"old", 1000).expect("held");
+        table.hold(first, 1, b"old", Some(1000)).expect("held");
         assert_eq!(table.expire(1000 + waits_for + 1, waits_for), 1);
         assert!(!table.waiting_for(first));
         assert_eq!(table.held_count(), 0);
@@ -403,7 +435,7 @@ mod tests {
         // ten milliseconds apiece is the difference the boundary is about.
         for (age, expected) in [(waits_for - 1, 0), (waits_for, 0), (waits_for + 1, 1)] {
             let mut table = packets::new();
-            table.hold(first, 1, b"body", 500).expect("held");
+            table.hold(first, 1, b"body", Some(500)).expect("held");
             assert_eq!(table.expire(500 + age, waits_for), expected, "age {age}");
         }
     }
@@ -414,7 +446,7 @@ mod tests {
         // enormous one. The alternative empties the whole table on one odd
         // reading.
         let mut table = packets::new();
-        table.hold(first, 1, b"body", 5000).expect("held");
+        table.hold(first, 1, b"body", Some(5000)).expect("held");
         assert_eq!(table.expire(0, waits_for), 0);
         assert_eq!(table.expire(4999, waits_for), 0);
         assert!(table.waiting_for(first));
@@ -425,13 +457,13 @@ mod tests {
         let mut table = packets::new();
         for index in 0..waiting {
             table
-                .hold([10, 0, 2, index as u8], 1, b"body", 100)
+                .hold([10, 0, 2, index as u8], 1, b"body", Some(100))
                 .expect("held");
         }
         // Every one of them has now waited past answering.
         let late = 100 + waits_for + 1;
         assert_eq!(
-            table.hold([10, 0, 2, 200], 1, b"late", late),
+            table.hold([10, 0, 2, 200], 1, b"late", Some(late)),
             Ok(held::waiting_after_expiry(waiting))
         );
         assert!(table.waiting_for([10, 0, 2, 200]));
@@ -445,11 +477,11 @@ mod tests {
         let mut table = packets::new();
         for index in 0..waiting {
             table
-                .hold([10, 0, 2, index as u8], 1, b"body", 100)
+                .hold([10, 0, 2, index as u8], 1, b"body", Some(100))
                 .expect("held");
         }
         assert_eq!(
-            table.hold([10, 0, 2, 200], 1, b"late", 100 + waits_for),
+            table.hold([10, 0, 2, 200], 1, b"late", Some(100 + waits_for)),
             Err(unheld::no_room)
         );
         assert_eq!(table.held_count(), waiting, "nobody was evicted");
@@ -458,9 +490,9 @@ mod tests {
     #[test]
     fn only_the_waited_out_are_given_up_on() {
         let mut table = packets::new();
-        table.hold(first, 1, b"old", 100).expect("held");
+        table.hold(first, 1, b"old", Some(100)).expect("held");
         table
-            .hold(second, 1, b"new", 100 + waits_for)
+            .hold(second, 1, b"new", Some(100 + waits_for))
             .expect("held");
         assert_eq!(table.expire(100 + waits_for + 1, waits_for), 1);
         assert!(!table.waiting_for(first), "the old one is gone");
@@ -471,8 +503,8 @@ mod tests {
     fn the_longest_wait_is_the_oldest_still_waiting() {
         let mut table = packets::new();
         assert_eq!(table.longest_wait(500), None, "nothing waiting");
-        table.hold(first, 1, b"older", 100).expect("held");
-        table.hold(second, 1, b"newer", 400).expect("held");
+        table.hold(first, 1, b"older", Some(100)).expect("held");
+        table.hold(second, 1, b"newer", Some(400)).expect("held");
         assert_eq!(table.longest_wait(500), Some(400));
 
         let mut into = [0u8; 64];
@@ -485,13 +517,98 @@ mod tests {
         // Otherwise a destination that keeps being written to would be given
         // up on at the age of its first packet, however fresh the latest is.
         let mut table = packets::new();
-        table.hold(first, 1, b"older", 100).expect("held");
-        table.hold(first, 2, b"newer", 1000).expect("replaced");
+        table.hold(first, 1, b"older", Some(100)).expect("held");
+        table
+            .hold(first, 2, b"newer", Some(1000))
+            .expect("replaced");
         assert_eq!(table.longest_wait(1000), Some(0), "as new as its newest");
         assert_eq!(
             table.expire(1000 + waits_for, waits_for),
             0,
             "not waited out"
         );
+    }
+
+    #[test]
+    fn a_packet_held_with_no_clock_is_never_given_up_on_for_its_age() {
+        // The bug this is written against was real and measured: the delivery
+        // run holds packets before the timer is armed, and recording `0` for
+        // the time made them look ancient the moment a clock started. Expiry
+        // then dropped a packet whose age had never been read.
+        let mut table = packets::new();
+        table.hold(first, 1, b"ageless", None).expect("held");
+        assert_eq!(table.expire(0, waits_for), 0);
+        assert_eq!(table.expire(waits_for + 1, waits_for), 0);
+        assert_eq!(
+            table.expire(u64::MAX, waits_for),
+            0,
+            "not even at the end of time"
+        );
+        assert!(table.waiting_for(first));
+        assert_eq!(table.held_at_an_unknown_time(), 1);
+    }
+
+    #[test]
+    fn a_packet_held_with_no_clock_can_still_be_taken() {
+        // Unreachable by expiry is not the same as immortal: the answer it was
+        // waiting for still releases it.
+        let mut table = packets::new();
+        table.hold(first, 1, b"ageless", None).expect("held");
+        let mut into = [0u8; 64];
+        let (carrying, bytes) = table.take_for(first, &mut into).expect("taken");
+        assert_eq!(carrying, 1);
+        assert_eq!(&into[..bytes], b"ageless");
+        assert_eq!(table.held_at_an_unknown_time(), 0);
+    }
+
+    #[test]
+    fn a_packet_held_with_no_clock_can_still_be_replaced() {
+        let mut table = packets::new();
+        table.hold(first, 1, b"ageless", None).expect("held");
+        assert_eq!(
+            table.hold(first, 2, b"dated", Some(500)),
+            Ok(held::replaced)
+        );
+        assert_eq!(table.held_at_an_unknown_time(), 0, "it has a time now");
+        assert_eq!(table.expire(500 + waits_for + 1, waits_for), 1);
+    }
+
+    #[test]
+    fn only_the_measurable_are_given_up_on() {
+        // Both in one table and one sweep, which is how the live run shows it:
+        // the knowable one goes and the unknowable one stays.
+        let mut table = packets::new();
+        table.hold(first, 1, b"ageless", None).expect("held");
+        table.hold(second, 1, b"dated", Some(100)).expect("held");
+        assert_eq!(table.expire(100 + waits_for + 1, waits_for), 1);
+        assert!(table.waiting_for(first), "unknown age, kept");
+        assert!(!table.waiting_for(second), "knowable age, gone");
+    }
+
+    #[test]
+    fn the_longest_wait_ignores_what_cannot_be_measured() {
+        let mut table = packets::new();
+        table.hold(first, 1, b"ageless", None).expect("held");
+        assert_eq!(table.longest_wait(5000), None, "nothing measurable waiting");
+        table.hold(second, 1, b"dated", Some(4000)).expect("held");
+        assert_eq!(table.longest_wait(5000), Some(1000));
+    }
+
+    #[test]
+    fn a_full_table_with_no_clock_refuses_rather_than_guessing() {
+        // Without a reading there is no way to tell what has waited too long,
+        // and dropping somebody's packet against a guess is worse than saying
+        // no.
+        let mut table = packets::new();
+        for index in 0..waiting {
+            table
+                .hold([10, 0, 2, index as u8], 1, b"body", Some(100))
+                .expect("held");
+        }
+        assert_eq!(
+            table.hold([10, 0, 2, 200], 1, b"late", None),
+            Err(unheld::no_room)
+        );
+        assert_eq!(table.held_count(), waiting, "nobody was evicted");
     }
 }

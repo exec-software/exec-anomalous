@@ -730,14 +730,15 @@ pub unsafe extern "C" fn kernel_main(
         #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.network_device.clock","level":"info","interrupts_were_on":{},"before":{},"after":{},"advanced":{},"reads":{},"enabled_inside":{},"enabled_after":{},"ticks_a_second":{}}}"#,
-            clock.interrupts_were_on,
+            r#"{{"schema":1,"event":"kernel.network_device.clock","level":"info","reading_available":{},"refused_before_arming":{},"refusals":{},"grants":{},"before":{},"after":{},"advanced":{},"reads":{},"ticks_a_second":{}}}"#,
+            clock.reading_available,
+            clock.refused_before_arming,
+            clock.refusals,
+            clock.grants,
             clock.before,
             clock.after,
             clock.advanced,
             clock.reads,
-            clock.enabled_inside,
-            clock.enabled_after,
             clock.ticks_a_second
         );
 
@@ -749,8 +750,11 @@ pub unsafe extern "C" fn kernel_main(
         #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.network_device.expiry","level":"info","waiting_before":{},"longest_wait_before":{},"swept_early":{},"waited_ticks":{},"reads":{},"swept":{},"waiting_after":{},"longest_wait_after":{},"waits_for":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.network_device.expiry","level":"info","reading_available":{},"held_with_a_time":{},"waiting_before":{},"unknown_time_before":{},"longest_wait_before":{},"swept_early":{},"waited_ticks":{},"reads":{},"swept":{},"waiting_after":{},"longest_wait_after":{},"waits_for":{}}}"#,
+            expiry.reading_available,
+            expiry.held_with_a_time,
             expiry.waiting_before,
+            expiry.unknown_time_before,
             expiry.longest_wait_before,
             expiry.swept_early,
             expiry.waited_ticks,
