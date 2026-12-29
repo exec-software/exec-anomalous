@@ -175,6 +175,18 @@ pub struct virtio_network_report {
     pub receive_addressed_to_us: bool,
     pub receive_ethertype: u16,
     pub receive_arp_operation: u16,
+    /// How many exchanges were wanted and how many finished. Fewer finished
+    /// than wanted means the datapath stalled, and where it stalled is in one
+    /// of the refusals above.
+    pub exchanges_wanted: u16,
+    pub exchanges_completed: u16,
+    /// How many of those drew an ARP reply.
+    pub replies_received: u16,
+    /// How many distinct receive buffers the device filled, and how many times
+    /// it filled one it had filled before. With more exchanges than buffers, a
+    /// reuse count of zero would mean the buffers were never given back.
+    pub buffers_in_use: u16,
+    pub descriptors_reused: u16,
 }
 
 /// A virtio common configuration structure reached through the identity map.
@@ -320,6 +332,11 @@ fn reported(
             receive_addressed_to_us: false,
             receive_ethertype: 0,
             receive_arp_operation: 0,
+            exchanges_wanted: 0,
+            exchanges_completed: 0,
+            replies_received: 0,
+            buffers_in_use: 0,
+            descriptors_reused: 0,
         },
         Err(error) => {
             let (refusal, refused_structure) = refused(error);
@@ -389,6 +406,11 @@ fn reported(
                 receive_addressed_to_us: false,
                 receive_ethertype: 0,
                 receive_arp_operation: 0,
+                exchanges_wanted: 0,
+                exchanges_completed: 0,
+                replies_received: 0,
+                buffers_in_use: 0,
+                descriptors_reused: 0,
             }
         }
     }
@@ -937,87 +959,21 @@ fn declare_ready(
         None => false,
     };
 
-    // The transmit queue is announced separately: its doorbell is its own
-    // offset times the same multiplier, and a device is not obliged to notice
-    // entries in a queue it was never told about.
+    // Everything from here is an exchange: send, wait, read what came back,
+    // and offer the buffer again. It is run more times than there are receive
+    // buffers, which is the only way to tell a queue that works from a queue
+    // that works once.
     if let Some((sending, base, length)) = sending {
-        if configuration.window.write16(queue_select, 1)
-            && let Some(offset) = configuration.window.read16(queue_notify_off)
-        {
-            report.transmit_notify_offset = offset;
-            match notify(&region, offset, report.notify_multiplier, 1) {
-                Ok(at) => report.transmit_notify_written_at = at,
-                Err(error) => {
-                    report.transmit_used_refusal = notify_named(error);
-                    return;
-                }
-            }
-        } else {
-            report.transmit_used_refusal = "transmit_notify_offset_unreadable";
-            return;
-        }
-
-        // Wait for the device to answer. A completion is the device's doing
-        // and takes as long as it takes, so this reads the used index until it
-        // moves or the attempts run out, and reports how many it took either
-        // way. A bounded wait that reports its own count cannot be mistaken
-        // for an instant answer.
-        const attempts: u32 = 1_000_000;
-        let Some(queue_window) = device_window::new(base, length) else {
-            report.transmit_used_refusal = "transmit_queue_unreachable";
-            return;
-        };
-        for attempt in 0..attempts {
-            report.transmit_polls = attempt + 1;
-            match published(&sending, &queue_window) {
-                Some(0) => core::hint::spin_loop(),
-                Some(index) => {
-                    report.transmit_used_index = index;
-                    break;
-                }
-                None => {
-                    report.transmit_used_refusal = "transmit_used_unreadable";
-                    return;
-                }
-            }
-        }
-
-        if report.transmit_used_index == 0 {
-            report.transmit_used_refusal = "transmit_never_completed";
-        } else {
-            // The device's own account of which descriptor it finished with
-            // and how much it wrote. For a frame the device only read, the
-            // length should be zero.
-            match entry(&sending, &queue_window, 0, report.frame_length) {
-                Ok(done) => {
-                    report.transmit_descriptor_returned = done.descriptor;
-                    report.transmit_bytes_written = done.written;
-                    report.transmit_completed = true;
-                }
-                Err(error) => report.transmit_used_refusal = used_named(error),
-            }
-        }
-    }
-
-    // What arrived. Transmitting gave the segment something to answer, so a
-    // packet here is no longer unexplained: it is the consequence of the frame
-    // above, and the only way to tell a reply from a stray write is to read
-    // what is in the buffer.
-    match published(laid, queue) {
-        Some(0) => {}
-        Some(index) => {
-            report.used_index = index;
-            match entry(laid, queue, 0, report.buffer_length) {
-                Ok(done) => {
-                    report.receive_descriptor = done.descriptor;
-                    report.receive_written = done.written;
-                    report.receive_completed = true;
-                    read_arrival(report, done.descriptor, done.written);
-                }
-                Err(error) => report.receive_used_refusal = used_named(error),
-            }
-        }
-        None => report.receive_used_refusal = "receive_used_unreadable",
+        exchange(
+            report,
+            queue,
+            laid,
+            &sending,
+            base,
+            length,
+            configuration,
+            &region,
+        );
     }
 
     // Whether the device has complained. A device that rejects a queue raises
@@ -1054,6 +1010,190 @@ pub fn probe() -> virtio_network_report {
         asm!("out dx, eax", in("dx") 0xcf8u16, in("eax") before, options(nostack, preserves_flags));
         report
     }
+}
+
+/// Send, wait, read the reply, and offer the buffer again -- repeatedly.
+///
+/// The number of exchanges is deliberately larger than the number of receive
+/// buffers. With four buffers and eight exchanges, the last four replies can
+/// only land if the buffers the first four used were offered again, so the
+/// count is itself the evidence that refilling works. A queue that only worked
+/// once would stall partway through and report how far it got.
+///
+/// Each wait is bounded and every poll is counted, because a completion is the
+/// device's doing and a wait that reports its own length cannot be mistaken
+/// for an instant answer.
+#[cfg(not(test))]
+#[allow(clippy::too_many_arguments)]
+fn exchange(
+    report: &mut virtio_network_report,
+    receive_window: &device_window,
+    receive: &super::virtqueue::queue_layout,
+    sending: &super::virtqueue::queue_layout,
+    base: u64,
+    length: u32,
+    configuration: &mut mapped_common,
+    region: &device_window,
+) {
+    use super::virtqueue_rings::republish;
+
+    /// More exchanges than there are receive buffers, so the later replies
+    /// cannot land without the earlier buffers coming back.
+    const exchanges: u16 = 8;
+    /// A bounded wait. The device answered within one read on most runs and
+    /// within about a thousand on others, so this leaves generous room while
+    /// still ending.
+    const attempts: u32 = 2_000_000;
+
+    let Some(transmit_window) = device_window::new(base, length) else {
+        report.transmit_used_refusal = "transmit_queue_unreachable";
+        return;
+    };
+
+    // Each queue's doorbell, read once with its own queue selected. Reading
+    // without selecting reports whichever queue was selected last, which is a
+    // mistake this probe has already made once.
+    let Some(transmit_doorbell) = doorbell_of(configuration, 1) else {
+        report.transmit_used_refusal = "transmit_notify_offset_unreadable";
+        return;
+    };
+    report.transmit_notify_offset = transmit_doorbell;
+
+    let mut sent = 0u16;
+    let mut received = 0u16;
+    let mut seen = [false; offered_buffers];
+    for round in 0..exchanges {
+        // After the first, the transmit descriptor has to be offered again:
+        // the device returned it, and the index is what makes it new.
+        if round > 0
+            && let Err(error) = republish(sending, &transmit_window, 0)
+        {
+            report.transmit_used_refusal = fill_named(error);
+            break;
+        }
+        match notify(region, transmit_doorbell, report.notify_multiplier, 1) {
+            Ok(at) => report.transmit_notify_written_at = at,
+            Err(error) => {
+                report.transmit_used_refusal = notify_named(error);
+                break;
+            }
+        }
+
+        // The frame's completion. `sent` is how many this kernel has already
+        // accounted for, so the wait is for the device to pass it.
+        let Some(index) = wait_past(sending, &transmit_window, sent, attempts, report) else {
+            report.transmit_used_refusal = "transmit_never_completed";
+            break;
+        };
+        report.transmit_used_index = index;
+        match entry(
+            sending,
+            &transmit_window,
+            sent % sending.size,
+            report.frame_length,
+        ) {
+            Ok(done) => {
+                report.transmit_descriptor_returned = done.descriptor;
+                report.transmit_bytes_written = done.written;
+                report.transmit_completed = true;
+            }
+            Err(error) => {
+                report.transmit_used_refusal = used_named(error);
+                break;
+            }
+        }
+        sent = sent.wrapping_add(1);
+        report.exchanges_completed = sent;
+
+        // The reply. Nothing here waits on a particular buffer: the device
+        // chooses which of the offered descriptors to fill, and which one it
+        // chose is the thing worth reporting.
+        let Some(index) = wait_past(receive, receive_window, received, attempts, report) else {
+            report.receive_used_refusal = "receive_never_arrived";
+            break;
+        };
+        report.used_index = index;
+        let done = match entry(
+            receive,
+            receive_window,
+            received % receive.size,
+            report.buffer_length,
+        ) {
+            Ok(done) => done,
+            Err(error) => {
+                report.receive_used_refusal = used_named(error);
+                break;
+            }
+        };
+        report.receive_descriptor = done.descriptor;
+        report.receive_written = done.written;
+        report.receive_completed = true;
+        read_arrival(report, done.descriptor, done.written);
+        if !report.receive_used_refusal.is_empty() {
+            break;
+        }
+        if report.receive_arp_operation == 2 {
+            report.replies_received = report.replies_received.wrapping_add(1);
+        }
+        // Which buffers have been used, and how often one came round again.
+        // With more exchanges than buffers, a reuse count of zero would mean
+        // the device was answering into buffers this kernel never re-offered.
+        if let Some(slot) = seen.get_mut(done.descriptor as usize) {
+            if *slot {
+                report.descriptors_reused = report.descriptors_reused.wrapping_add(1);
+            }
+            *slot = true;
+        }
+
+        // Give the buffer back, so there is somewhere for the next reply.
+        if let Err(error) = republish(receive, receive_window, done.descriptor) {
+            report.receive_used_refusal = fill_named(error);
+            break;
+        }
+        match notify(region, report.notify_offset, report.notify_multiplier, 0) {
+            Ok(_) => {}
+            Err(error) => {
+                report.receive_used_refusal = notify_named(error);
+                break;
+            }
+        }
+        received = received.wrapping_add(1);
+    }
+    report.buffers_in_use = seen.iter().filter(|used| **used).count() as u16;
+    report.exchanges_wanted = exchanges;
+}
+
+/// A queue's notification offset, read with that queue selected.
+#[cfg(not(test))]
+fn doorbell_of(configuration: &mut mapped_common, index: u16) -> Option<u16> {
+    if !configuration.window.write16(queue_select, index) {
+        return None;
+    }
+    configuration.window.read16(queue_notify_off)
+}
+
+/// Read a used index until it passes `already`, counting every read.
+///
+/// Returns the index once it has moved, or nothing if the attempts ran out.
+/// The comparison is a wrapping difference, so an index that has wrapped past
+/// sixty-five thousand entries still reads as having moved on.
+#[cfg(not(test))]
+fn wait_past(
+    laid: &super::virtqueue::queue_layout,
+    window: &device_window,
+    already: u16,
+    attempts: u32,
+    report: &mut virtio_network_report,
+) -> Option<u16> {
+    for _ in 0..attempts {
+        report.transmit_polls = report.transmit_polls.wrapping_add(1);
+        let index = published(laid, window)?;
+        if index.wrapping_sub(already) > 0 {
+            return Some(index);
+        }
+        core::hint::spin_loop();
+    }
+    None
 }
 
 /// Read the frame the device wrote, from the buffer it said it wrote into.

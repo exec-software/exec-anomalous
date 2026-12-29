@@ -278,7 +278,7 @@ pub unsafe extern "C" fn kernel_main(
         );
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.virtio_network_probe.transmit","level":"info","transmit_refusal":"{}","mac_known":{},"mac":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","transmit_queue_size":{},"transmit_queue_enabled":{},"transmit_descriptor_address":{},"transmit_used_address":{},"frame_address":{},"frame_length":{},"transmit_notify_offset":{},"transmit_notify_written_at":{},"transmit_used_index":{},"transmit_completed":{},"transmit_descriptor_returned":{},"transmit_bytes_written":{},"transmit_used_refusal":"{}","transmit_polls":{},"receive_completed":{},"receive_descriptor":{},"receive_written":{},"receive_used_refusal":"{}","receive_addressed_to_us":{},"receive_ethertype":{},"receive_arp_operation":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.transmit","level":"info","transmit_refusal":"{}","mac_known":{},"mac":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","transmit_queue_size":{},"transmit_queue_enabled":{},"transmit_descriptor_address":{},"transmit_used_address":{},"frame_address":{},"frame_length":{},"transmit_notify_offset":{},"transmit_notify_written_at":{},"transmit_used_index":{},"transmit_completed":{},"transmit_descriptor_returned":{},"transmit_bytes_written":{},"transmit_used_refusal":"{}","transmit_polls":{},"receive_completed":{},"receive_descriptor":{},"receive_written":{},"receive_used_refusal":"{}","receive_addressed_to_us":{},"receive_ethertype":{},"receive_arp_operation":{},"exchanges_wanted":{},"exchanges_completed":{},"replies_received":{},"buffers_in_use":{},"descriptors_reused":{}}}"#,
             report.transmit_refusal,
             report.mac_known,
             report.mac[0],
@@ -307,7 +307,12 @@ pub unsafe extern "C" fn kernel_main(
             report.receive_used_refusal,
             report.receive_addressed_to_us,
             report.receive_ethertype,
-            report.receive_arp_operation
+            report.receive_arp_operation,
+            report.exchanges_wanted,
+            report.exchanges_completed,
+            report.replies_received,
+            report.buffers_in_use,
+            report.descriptors_reused
         );
     }
 

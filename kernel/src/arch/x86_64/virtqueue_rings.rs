@@ -49,6 +49,8 @@ const descriptor_stride: u32 = 16;
 const available_flags: u32 = 0;
 const available_index: u32 = 2;
 const available_ring: u32 = 4;
+/// Each available-ring entry is one 16-bit descriptor index.
+const available_entry_bytes: u32 = 2;
 
 /// The descriptor is one the device may write into. Without it a buffer is
 /// read-only to the device, which is what a transmit descriptor wants and the
@@ -153,7 +155,7 @@ pub(super) fn fill(
         return Err(fill_error::ring_refused);
     }
     for index in 0..count {
-        let at = laid.available_offset + available_ring + index as u32 * 2;
+        let at = laid.available_offset + available_ring + index as u32 * available_entry_bytes;
         if !window.write16(at, index) {
             return Err(fill_error::ring_refused);
         }
@@ -172,6 +174,51 @@ pub(super) fn fill(
         descriptors: count,
         available_index: count,
     })
+}
+
+/// Offer a descriptor again, after the device has finished with it.
+///
+/// This is the difference between a queue that works once and a queue that
+/// keeps working. `fill` publishes a queue's first batch by setting the index;
+/// this appends one descriptor and advances it, which is what a driver does
+/// with a buffer the device has returned.
+///
+/// The descriptor itself is not rewritten. A receive buffer the device filled
+/// still names the same memory with the same length and the same write flag,
+/// so re-offering it is a ring entry and an index, and nothing else.
+///
+/// Returns the index after advancing, which is what the device compares
+/// against to find the new entry.
+pub(super) fn republish(
+    laid: &queue_layout,
+    window: &device_window,
+    descriptor: u16,
+) -> Result<u16, fill_error> {
+    if descriptor >= laid.size {
+        return Err(fill_error::too_many_buffers);
+    }
+    let Some(index) = window.read16(laid.available_offset + available_index) else {
+        return Err(fill_error::ring_refused);
+    };
+    // The index counts every entry ever offered and wraps at sixteen bits,
+    // while the ring holds `size` slots. The specification requires a
+    // power-of-two size, which is what makes the slot a plain remainder: 65536
+    // is a whole number of rings, so the mapping does not shift when the index
+    // wraps.
+    let slot = index % laid.size;
+    let at = laid.available_offset + available_ring + u32::from(slot) * available_entry_bytes;
+    if !window.write16(at, descriptor) {
+        return Err(fill_error::ring_refused);
+    }
+    // The entry has to be in place before the index admits it, for the same
+    // reason `fill` fences: a device reading the index must not be sent to a
+    // slot that still holds the last thing in it.
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    let next = index.wrapping_add(1);
+    if !window.write16(laid.available_offset + available_index, next) {
+        return Err(fill_error::index_refused);
+    }
+    Ok(next)
 }
 
 /// How a refusal is named in the record the kernel writes.
@@ -203,6 +250,107 @@ mod tests {
     fn queue_memory(laid: &queue_layout) -> (Vec<u32>, u32) {
         let words = laid.total_length.div_ceil(4) as usize;
         (vec![0u32; words], words as u32 * 4)
+    }
+
+    #[test]
+    fn republishing_appends_and_advances_rather_than_resetting() {
+        let mut backing = vec![0u32; 2048];
+        let window = device_window::over(&mut backing, 8192);
+        let laid = layout(4).unwrap();
+        let offered: [buffer; 4] = core::array::from_fn(|n| buffer {
+            address: 0x20_0000 + n as u64 * 4096,
+            length: 4096,
+            writable: true,
+        });
+        assert_eq!(
+            fill(&laid, &offered, &window),
+            Ok(published {
+                descriptors: 4,
+                available_index: 4,
+            })
+        );
+
+        let slot = |n: u32| {
+            window.read16(laid.available_offset + available_ring + n * available_entry_bytes)
+        };
+        assert_eq!(
+            (slot(0), slot(1), slot(2), slot(3)),
+            (Some(0), Some(1), Some(2), Some(3))
+        );
+
+        // The device finished with descriptor 1. Offering it again writes the
+        // next slot and moves the index on by one. Index 4 is slot 0, because
+        // the ring holds four, so that slot is reused -- which is correct: the
+        // device consumed the entry there before returning the descriptor, and
+        // the index is what tells it the slot is new again.
+        assert_eq!(republish(&laid, &window, 1), Ok(5));
+        assert_eq!(
+            (slot(0), slot(1), slot(2), slot(3)),
+            (Some(1), Some(1), Some(2), Some(3))
+        );
+        // The next goes in slot 1, in step with the index and not with the
+        // descriptor it carries.
+        assert_eq!(republish(&laid, &window, 2), Ok(6));
+        assert_eq!((slot(0), slot(1)), (Some(1), Some(2)));
+        // The descriptor itself was never rewritten: the buffer it names and
+        // the write flag it carries are the ones `fill` wrote.
+        let at = laid.descriptor_offset + descriptor_stride;
+        assert_eq!(window.read64(at), Some(0x20_1000));
+        assert_eq!(window.read16(at + descriptor_flags), Some(device_writable));
+    }
+
+    #[test]
+    fn the_slot_mapping_survives_the_index_wrapping() {
+        // The index counts every entry ever offered and wraps at sixteen bits,
+        // while the ring holds `size` slots. This only works because the size
+        // is a power of two and divides 65536: were it not, the slot would
+        // jump when the index wrapped and the device would be sent to the
+        // wrong entry exactly once per wrap.
+        let mut backing = vec![0u32; 2048];
+        let window = device_window::over(&mut backing, 8192);
+        let laid = layout(4).unwrap();
+        // Set the index one short of wrapping, as a long-running queue would.
+        assert!(window.write16(laid.available_offset + available_index, u16::MAX));
+        assert_eq!(republish(&laid, &window, 3), Ok(0));
+        // 65535 % 4 is 3, so the last entry before the wrap is the last slot.
+        assert_eq!(
+            window.read16(laid.available_offset + available_ring + 3 * available_entry_bytes),
+            Some(3)
+        );
+        // And the entry after the wrap is slot 0, continuing in step.
+        assert_eq!(republish(&laid, &window, 1), Ok(1));
+        assert_eq!(
+            window.read16(laid.available_offset + available_ring),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_descriptor_this_queue_does_not_have_is_not_offered() {
+        let mut backing = vec![0u32; 2048];
+        let window = device_window::over(&mut backing, 8192);
+        let laid = layout(4).unwrap();
+        // The last descriptor exists; one past it does not. Offering it would
+        // send the device to a descriptor outside the table.
+        assert!(republish(&laid, &window, 3).is_ok());
+        assert_eq!(
+            republish(&laid, &window, 4),
+            Err(fill_error::too_many_buffers)
+        );
+        assert_eq!(
+            republish(&laid, &window, u16::MAX),
+            Err(fill_error::too_many_buffers)
+        );
+    }
+
+    #[test]
+    fn a_ring_the_window_does_not_reach_refuses_rather_than_advancing() {
+        let mut backing = vec![0u32; 2048];
+        let laid = layout(4).unwrap();
+        // A window stopping before the available ring: the index cannot be
+        // read, so nothing is written and nothing is advanced.
+        let short = device_window::over(&mut backing, laid.available_offset);
+        assert_eq!(republish(&laid, &short, 0), Err(fill_error::ring_refused));
     }
 
     #[test]

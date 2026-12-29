@@ -621,13 +621,12 @@ fn verify_ready(
     // Nothing reaches this guest, so the device should have taken nothing and
     // written nothing. Both are the device's doing, not the kernel's, which is
     // why they are reported rather than asserted in the kernel.
+    // The used index counts every completion the device has ever published,
+    // not the buffers outstanding, so over several exchanges it passes the
+    // number of buffers and that is not an error. What it must equal is the
+    // number of exchanges, which is checked against the transmit record below,
+    // where that count is.
     let used = numbered("used_index")?;
-    if used > offered {
-        return Err(format!(
-            "`{ready_event}` reports the device used {used} of {offered} buffers, which \
-             is more than it was given"
-        ));
-    }
     // A reply is expected, because this kernel now transmits. What arrived is
     // checked in the transmit record, where the frame's own fields are; here
     // only the count is bounded. `first_buffer_clear` is no longer evidence of
@@ -649,7 +648,7 @@ fn verify_ready(
     }
 
     println!("Driver ready: status {status:#x}, queue announced at doorbell {written_at}.");
-    verify_transmit(transcript, offered, buffer_base, buffer_end)
+    verify_transmit(transcript, offered, buffer_base, buffer_end, used)
 }
 
 /// Check the record for the frame this kernel sent and the reply it drew.
@@ -662,6 +661,7 @@ fn verify_transmit(
     offered: u64,
     buffer_base: u64,
     buffer_end: u64,
+    receive_used: u64,
 ) -> Result<(), String> {
     let mut seen = None;
     for (index, line) in transcript.lines().enumerate() {
@@ -709,6 +709,11 @@ fn verify_transmit(
             "receive_addressed_to_us",
             "receive_ethertype",
             "receive_arp_operation",
+            "exchanges_wanted",
+            "exchanges_completed",
+            "replies_received",
+            "buffers_in_use",
+            "descriptors_reused",
         ],
     )?;
 
@@ -792,12 +797,16 @@ fn verify_transmit(
             "`{transmit_event}` reports the device never finished with the frame"
         ));
     }
+    // One completion per frame sent, counted by the device. This is checked
+    // against the exchange count below, once that has been read.
     let used = numbered("transmit_used_index")?;
-    if used != 1 {
+    if used == 0 {
         return Err(format!(
-            "`{transmit_event}` reports {used} completions for one frame"
+            "`{transmit_event}` reports the device never finished a frame"
         ));
     }
+    // One descriptor is offered on the transmit queue and offered again each
+    // round, so every completion must name it and no other.
     let returned = numbered("transmit_descriptor_returned")?;
     if returned != 0 {
         return Err(format!(
@@ -867,9 +876,72 @@ fn verify_transmit(
         "Frame sent: {frame_length} bytes from {mac} at {frame_at:#x}, which the device \
          finished with after {polls} read(s) of the used ring, writing nothing into it."
     );
+    // The exchanges. This is where a queue that works once is told apart from
+    // a queue that keeps working, so the shape of the test is checked before
+    // its result: more exchanges than buffers, or the result proves nothing.
+    let wanted = numbered("exchanges_wanted")?;
+    let completed = numbered("exchanges_completed")?;
+    let replies = numbered("replies_received")?;
+    let in_use = numbered("buffers_in_use")?;
+    let reused = numbered("descriptors_reused")?;
+
+    if wanted <= offered {
+        return Err(format!(
+            "`{transmit_event}` ran {wanted} exchanges over {offered} buffers; with no \
+             more exchanges than buffers, finishing them proves nothing about refilling"
+        ));
+    }
+    if completed != wanted {
+        return Err(format!(
+            "`{transmit_event}` finished {completed} of {wanted} exchanges, so the \
+             datapath stalled"
+        ));
+    }
+    if replies != completed {
+        return Err(format!(
+            "`{transmit_event}` reports {replies} replies to {completed} exchanges"
+        ));
+    }
+    // The device's own count of receive completions, from the other record,
+    // against this kernel's count of exchanges. They are written by different
+    // parties about the same events, so disagreement means one of them is
+    // miscounting.
+    if used != u64::from(completed as u32) {
+        return Err(format!(
+            "the device published {used} transmit completions but this kernel finished \
+             {completed} exchanges"
+        ));
+    }
+    if receive_used != completed {
+        return Err(format!(
+            "the device published {receive_used} receive completions but this kernel \
+             finished {completed} exchanges"
+        ));
+    }
+    if in_use != offered {
+        return Err(format!(
+            "`{transmit_event}` reports the device filled {in_use} of {offered} buffers; \
+             over {wanted} exchanges it should have come round to all of them"
+        ));
+    }
+    // Every exchange past the first pass through the buffers had to land in a
+    // buffer that was given back, so this is the count refilling is worth.
+    let expected_reuse = wanted - offered;
+    if reused != expected_reuse {
+        return Err(format!(
+            "`{transmit_event}` reports {reused} buffers refilled and reused; \
+             {wanted} exchanges over {offered} buffers needs {expected_reuse}"
+        ));
+    }
+
     println!(
         "Reply received: {arrived} bytes into descriptor {descriptor}, an ARP reply \
          addressed to this interface. The device read what this kernel wrote."
+    );
+    println!(
+        "{completed} of {wanted} exchanges completed, all answered, over {offered} \
+         buffers: {reused} of the replies landed in a buffer that had been used and \
+         given back, which only a refilled queue can do."
     );
     Ok(())
 }
@@ -936,7 +1008,7 @@ mod tests {
         concat!(
             r#"{"schema":1,"event":"kernel.virtio_network_probe.ready","level":"info","#,
             r#""ready_refusal":"","driver_ok":true,"status":15,"notify_offset":0,"#,
-            r#""notify_written_at":0,"queue_announced":true,"used_index":0,"#,
+            r#""notify_written_at":0,"queue_announced":true,"used_index":8,"#,
             r#""first_buffer_clear":true,"status_after_notify":15,"#,
             r#""device_rejected_queue":false}"#
         )
@@ -961,28 +1033,37 @@ mod tests {
             r#""transmit_queue_size":256,"transmit_queue_enabled":true,"#,
             r#""transmit_descriptor_address":1617920,"transmit_used_address":1622536,"#,
             r#""frame_address":1626112,"frame_length":54,"transmit_notify_offset":1,"#,
-            r#""transmit_notify_written_at":4,"transmit_used_index":1,"#,
-            r#""transmit_completed":true,"transmit_descriptor_returned":0,"#,
-            r#""transmit_bytes_written":0,"transmit_used_refusal":"","transmit_polls":1,"#,
+            r#""transmit_notify_written_at":4,"transmit_completed":true,"#,
+            r#""transmit_descriptor_returned":0,"#,
+            r#""transmit_bytes_written":0,"transmit_used_refusal":"","transmit_used_index":8,"#,
+            r#""transmit_polls":394,"#,
             r#""receive_completed":true,"receive_descriptor":0,"receive_written":76,"#,
             r#""receive_used_refusal":"","receive_addressed_to_us":true,"#,
-            r#""receive_ethertype":2054,"receive_arp_operation":2}"#
+            r#""receive_ethertype":2054,"receive_arp_operation":2,"exchanges_wanted":8,"#,
+            r#""exchanges_completed":8,"replies_received":8,"buffers_in_use":4,"#,
+            r#""descriptors_reused":4}"#
         )
         .to_string()
     }
 
-    /// Replace a field's value in the transmit record.
     fn transmit_with(field: &str, value: &str) -> String {
+        transmit_fields(&[(field, value)])
+    }
+
+    /// Replace fields' values in the transmit record.
+    fn transmit_fields(changes: &[(&str, &str)]) -> String {
         let mut record = valid_transmit();
-        let at = record
-            .find(&format!("\"{field}\":"))
-            .unwrap_or_else(|| panic!("the valid record has no {field}"));
-        let start = at + field.len() + 3;
-        let end = record[start..]
-            .find([',', '}'])
-            .map(|offset| start + offset)
-            .unwrap();
-        record = format!("{}{value}{}", &record[..start], &record[end..]);
+        for (field, value) in changes {
+            let at = record
+                .find(&format!("\"{field}\":"))
+                .unwrap_or_else(|| panic!("the valid record has no {field}"));
+            let start = at + field.len() + 3;
+            let end = record[start..]
+                .find([',', '}'])
+                .map(|offset| start + offset)
+                .unwrap();
+            record = format!("{}{value}{}", &record[..start], &record[end..]);
+        }
         format!(
             "{}\n{}\n{}\n{}\n{record}",
             valid_function(),
@@ -1088,8 +1169,16 @@ mod tests {
             &transmit_with("transmit_completed", "false"),
             "never finished with the frame",
         );
-        rejected_because(&transmit_with("transmit_used_index", "0"), "0 completions");
-        rejected_because(&transmit_with("transmit_used_index", "2"), "2 completions");
+        rejected_because(
+            &transmit_with("transmit_used_index", "0"),
+            "never finished a frame",
+        );
+        // The device's count of transmit completions against this kernel's
+        // count of exchanges: one frame goes out per exchange.
+        rejected_because(
+            &transmit_with("transmit_used_index", "7"),
+            "published 7 transmit completions but this kernel finished 8 exchanges",
+        );
         rejected_because(
             &transmit_with("transmit_descriptor_returned", "1"),
             "finished descriptor 1",
@@ -1197,6 +1286,66 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_datapath_that_stalled_partway_through() {
+        // Finishing fewer exchanges than were wanted is what a queue that
+        // works once looks like: it runs until the buffers are gone.
+        rejected_because(
+            &transmit_with("exchanges_completed", "5"),
+            "finished 5 of 8 exchanges, so the datapath stalled",
+        );
+        rejected_because(
+            &transmit_with("exchanges_completed", "0"),
+            "finished 0 of 8 exchanges",
+        );
+        rejected_because(
+            &transmit_with("receive_used_refusal", "\"receive_never_arrived\""),
+            "receive_never_arrived",
+        );
+    }
+
+    #[test]
+    fn rejects_a_test_too_small_to_prove_refilling() {
+        // The shape of the test before its result: with no more exchanges than
+        // buffers, every reply fits in a buffer that was never given back, so
+        // finishing them all would say nothing about refilling. This refuses
+        // the measurement, not the device.
+        for wanted in ["4", "3", "1"] {
+            rejected_because(
+                &transmit_fields(&[
+                    ("exchanges_wanted", wanted),
+                    ("exchanges_completed", wanted),
+                    ("replies_received", wanted),
+                ]),
+                "proves nothing about refilling",
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_counts_that_do_not_add_up_to_a_refilled_queue() {
+        // Eight exchanges over four buffers needs four reuses; fewer means
+        // replies landed somewhere other than a buffer that came back.
+        rejected_because(
+            &transmit_with("descriptors_reused", "0"),
+            "0 buffers refilled and reused; 8 exchanges over 4 buffers needs 4",
+        );
+        rejected_because(
+            &transmit_with("descriptors_reused", "3"),
+            "3 buffers refilled and reused",
+        );
+        // And over eight exchanges the device should have come round to every
+        // buffer, not favoured a few.
+        rejected_because(
+            &transmit_with("buffers_in_use", "2"),
+            "filled 2 of 4 buffers",
+        );
+        rejected_because(
+            &transmit_with("replies_received", "7"),
+            "reports 7 replies to 8 exchanges",
+        );
+    }
+
+    #[test]
     fn rejects_a_run_whose_transmit_record_never_arrived_or_arrived_twice() {
         let without = format!(
             "{}\n{}\n{}\n{}",
@@ -1258,11 +1407,19 @@ mod tests {
     fn rejects_a_device_that_touched_what_it_was_not_given() {
         // More used entries than buffers offered: the device reporting work on
         // a descriptor that was never published.
-        rejected_because(&ready_with("used_index", "5"), "more than it was given");
-        // One is now expected, not refused: this kernel transmits, so the
-        // segment has something to answer, and what came back is checked in
-        // the transmit record where the frame's own fields are.
-        verify_transcript(&ready_with("used_index", "1")).unwrap();
+        // The used index counts completions, not outstanding buffers, so it
+        // passes the buffer count over several exchanges. What it must match is
+        // this kernel's own count of exchanges, written in the other record.
+        rejected_because(
+            &ready_with("used_index", "5"),
+            "published 5 receive completions but this kernel finished 8 exchanges",
+        );
+        // Any count that is not the exchange count is a disagreement between
+        // the device and this kernel about the same events.
+        rejected_because(
+            &ready_with("used_index", "9"),
+            "published 9 receive completions but this kernel finished 8 exchanges",
+        );
         // The first buffer's head is no longer evidence either way: a received
         // frame begins with twelve zero bytes of device header, so a buffer
         // holding a packet still reads as cleared at its head.
