@@ -25,13 +25,19 @@ const symbol_prefix: &str = "anomalous_workspace_service";
 pub(super) enum service {
     workspace,
     uniscreen,
+    uniscreen_queue,
 }
 
 impl service {
+    pub(super) fn is_uniscreen(self) -> bool {
+        matches!(self, Self::uniscreen | Self::uniscreen_queue)
+    }
+
     pub(super) fn image_name(self) -> &'static str {
         match self {
             Self::workspace => "workspace-dev.img",
             Self::uniscreen => "uniscreen-dev.img",
+            Self::uniscreen_queue => "uniscreen-queue-dev.img",
         }
     }
 }
@@ -84,6 +90,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "source_mapping_execute_test"
                     | "source_mapping_write_test"
                     | "source_mapping_zero_test"
+                    | "virtio_network_probe"
                     | "application_profile_test"
                     | "circle_test"
                     | "control_test"
@@ -132,6 +139,12 @@ pub(super) fn build_uniscreen() -> Result<built_image, String> {
     Ok(image)
 }
 
+pub(super) fn build_uniscreen_queue() -> Result<built_image, String> {
+    let image = build_image_for_service(&[feature], None, service::uniscreen_queue, None)?;
+    println!("Uniscreen queue image inspected: {}", image.path.display());
+    Ok(image)
+}
+
 pub(super) fn run_uniscreen(guard: workspace_lock) -> Result<(), String> {
     let image = build_uniscreen()?;
     desktop_dev::launch_image(
@@ -164,14 +177,20 @@ pub(super) fn package_image(
         OsString::from("--no-default-features"),
     ];
     let output = build.join("uniscreen");
+    let queued = selected_service == service::uniscreen_queue;
     let build = match selected_service {
         service::workspace => {
             run_checked(root, cargo, arguments)?;
             build
         }
-        service::uniscreen => {
-            let inputs = uniscreen::compile(root, &output)?;
-            arguments.extend(["--features".into(), "uniscreen".into()]);
+        service::uniscreen | service::uniscreen_queue => {
+            let inputs = uniscreen::compile(root, &output, queued)?;
+            let profile = if queued {
+                "uniscreen_queue"
+            } else {
+                "uniscreen"
+            };
+            arguments.extend(["--features".into(), profile.into()]);
             run_checked_with_environments(root, cargo, arguments, &inputs)?;
             output.as_path()
         }
@@ -200,8 +219,8 @@ pub(super) fn package_image(
     }
     let symbol =
         |suffix: &str| symbol_u64_from_listing(&listing, &format!("{symbol_prefix}_{suffix}"));
-    if selected_service == service::uniscreen {
-        uniscreen::check_linked(root, &elf, &listing, &parsed)?;
+    if selected_service.is_uniscreen() {
+        uniscreen::check_linked(root, &elf, &listing, &parsed, queued)?;
     }
     if symbol("entry")? != image_base
         || symbol("image_start")? != image_base

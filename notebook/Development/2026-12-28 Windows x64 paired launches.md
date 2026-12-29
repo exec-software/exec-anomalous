@@ -8,7 +8,7 @@ status: measured
 # Two Windows x64 launches in one Anomalous boot
 
 The [shared disk](2026-12-28%20Windows%20x64%20shared%20disk.md)
-previously needed a reboot between programs. With [ADR 0272](../../docs/adr/0272-relaunch-windows-programs-in-one-boot.md),
+previously needed a reboot between programs. With [ADR 0305](../../docs/adr/0305-relaunch-windows-programs-in-one-boot.md),
 GetKey exited with status 97 and ROT13 then ran on the same kernel.
 Both received their original LTR Data files after boot. All runs below
 used the same 16 MiB disk with SHA-256

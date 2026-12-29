@@ -15,6 +15,16 @@ the native reader and editable conversation replay. Use those workloads
 for comparisons as Linux support grows. Full workspace integration remains
 open.
 
+### Android linker
+
+[The Android linker](adr/0279-name-the-android-linker-bss.md) now names the 112 KiB
+zero-fill range `.bss`. Next, make the four pages occupied by
+`__dl___libc_globals` read-only. Bionic's reference trace then requests
+write access and restores read-only protection. Verify each transition
+against the same owner. Keep the thread word and neighboring pages
+writable, and preserve the earlier RELRO protection throughout.
+Signal delivery and application entry remain separate milestones.
+
 ### Desktop and file model
 
 The [Lambda desktop](../specs/system/lambda-desktop.md) has one root canvas, the Uniscreen. Tabs select desks on that
@@ -28,6 +38,39 @@ stable ID across renames and tag changes, and validate its declared canon.
 Check that a single file can appear in several virtual folders, that sorting
 changes only the view, and that showing hidden files preserves every access
 check. Host builds and foreign adapters keep their own naming conventions.
+
+### Uniscreen graphics
+
+The [hosted Radeon renderer](adr/0269-render-the-uniscreen-guest-on-a-hosted-radeon.md)
+runs the guest's Ny and Matrix presenter on Linux. Vesper paints the
+desktop with GPU compute shaders and compares the result with the
+workspace CPU rasterizer. The [QEMU queue](adr/0271-queue-booted-uniscreen-scenes.md)
+extends this to the booted guest with firmware scanout, bounded waiting
+and local replay. [Vesper SDMA](adr/0273-use-radeon-sdma-for-queued-readback.md)
+submits a Ny-built copy to the reference 8060S through Linux amdgpu.
+The [booted workspace](adr/0274-direct-radeon-readback-from-the-guest.md)
+selects alternating readback slots and the supervisor checks each receipt.
+The [guarded memory layout](adr/0275-scope-sdma-mappings-to-one-copy.md)
+limits SDMA mappings to the active copy. The adapter checks revocation
+before CPU readback. The [guest address profile](adr/0276-verify-guest-gpu-addresses.md)
+submits the Ny packet without relocation and verifies the command page
+before presentation. [Ny transfer sequencing](adr/0278-require-cpu-release-before-presentation.md)
+now restricts CPU mapping to the selected result and requires successful
+release before the renderer publishes a frame. The final paint shader
+[packs RGB8 for the queue](adr/0280-use-gpu-packed-rgb-for-uniscreen.md)
+so the host can publish directly from private staging. On Q35, the
+[guest presenter](adr/0281-present-queued-rgb8-in-aligned-words.md)
+groups aligned 24-bit VGA transfers and verifies the entire frame.
+
+The [private stage](adr/0293-stage-queued-rgb8-directly.md) takes one
+snapshot directly from the atomic payload. Measure interrupt wake-up,
+serial reporting and framebuffer verification separately when tuning
+desktop response.
+
+For the first native offscreen frame, qualify memory isolation, completion
+and recovery on a dedicated adapter. Compare readback against the same
+scenes. Keep display takeover separate until a verified controller,
+surface and connector can survive a failed mode change.
 
 ### Linux ELF loader
 
@@ -857,6 +900,10 @@ trace, and result regardless of which client initiates it.
 
 ## Milestone 4 — Reliquary and Covenant
 
+The [hosted preview](../specs/system/package-management.md#hosted-linux-preview)
+checks local component updates and operator rollback on Linux. The following
+milestone covers the native OS.
+
 - Specify and test the native Reliquary executable/package format.
 - Build a constrained parser and loader vessel with fuzzed boundaries.
 - Add signatures, provenance, SBOMs, governed context, and resource intent.
@@ -886,20 +933,20 @@ important state depends only on color, depth, animation, or pixels.
   and resolves five imports. Only the application receives the loaded
   image. The [loader](adr/0257-deliver-a-windows-image-after-boot.md)
   receives the file after boot and checks the whole-file digest.
-  [Separate code and import permissions](adr/0264-separate-windows-code-and-imports.md)
-  and [a bounded text filter](adr/0266-run-a-windows-text-filter.md)
+  [Separate code and import permissions](adr/0298-separate-windows-code-and-imports.md)
+  and [a bounded text filter](adr/0299-run-a-windows-text-filter.md)
   cover two released programs. ROT13 now handles
-  [two deliveries](adr/0267-repeat-windows-console-input.md) from one frame
-  or [a live follow-up](adr/0268-accept-windows-input-after-a-write.md)
-  after displaying the first write. [Separate console clients](adr/0269-close-windows-console-handles-independently.md)
+  [two deliveries](adr/0300-repeat-windows-console-input.md) from one frame
+  or [a live follow-up](adr/0301-accept-windows-input-after-a-write.md)
+  after displaying the first write. [Separate console clients](adr/0302-close-windows-console-handles-independently.md)
   can close stdout and stderr independently and report stale handles.
-  Both released images now use the [same placement checks](adr/0270-share-windows-image-placement.md).
-  A [single disk](adr/0271-select-a-windows-program-after-boot.md)
-  can now [run two programs in sequence](adr/0272-relaunch-windows-programs-in-one-boot.md).
+  Both released images now use the [same placement checks](adr/0303-share-windows-image-placement.md).
+  A [single disk](adr/0304-select-a-windows-program-after-boot.md)
+  can now [run two programs in sequence](adr/0305-relaunch-windows-programs-in-one-boot.md).
   The second selection follows task retirement and restoration of the
-  allocator baseline. A separate [recovery request](adr/0273-replace-a-refused-windows-image.md)
+  allocator baseline. A separate [recovery request](adr/0306-replace-a-refused-windows-image.md)
   permits one fresh selection after a rejected image and verified cleanup.
-  A [supervised pair](adr/0274-relaunch-after-a-windows-read-failure.md)
+  A [supervised pair](adr/0307-relaunch-after-a-windows-read-failure.md)
   can now launch another program after ROT13 handles a failed read
   and exits 1. Next, exercise an output device error and distinguish
   a failed write from a committed one before relaunch.

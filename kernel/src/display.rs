@@ -32,6 +32,8 @@ pub(crate) const rgb8_frame_byte_length: usize = rgb8_frame_row_bytes * rgb8_fra
 pub(crate) enum frame_stage_error {
     invalid_storage,
     invalid_row,
+    #[cfg(any(test, feature = "workspace_gpu_queue"))]
+    invalid_queue_frame,
     incomplete,
     completion_already_issued,
 }
@@ -41,7 +43,8 @@ pub(crate) enum frame_stage_error {
 /// The caller supplies and continues to own the backing allocation. While the
 /// stage is live, its unique borrow prevents any other safe reader or writer
 /// from observing or mutating a partially admitted frame. Rows are accepted in
-/// strict top-to-bottom order so completion has one unambiguous meaning.
+/// strict top-to-bottom order. A queued frame admits all rows in one pass
+/// and cannot be combined with individually staged rows.
 #[must_use = "a live frame stage must be completed or securely cleared"]
 pub(crate) struct rgb8_frame_stage<'storage> {
     storage: &'storage mut [u8],
@@ -80,6 +83,28 @@ impl<'storage> rgb8_frame_stage<'storage> {
         let end = start + rgb8_frame_row_bytes;
         self.storage[start..end].copy_from_slice(pixels);
         self.next_row += 1;
+        Ok(())
+    }
+
+    /// Snapshot a complete, already acquired queue payload into private RAM.
+    /// Reject mixed generations and wrong lengths before reading any pixels.
+    #[cfg(any(test, feature = "workspace_gpu_queue"))]
+    pub(crate) fn stage_queue_frame(
+        &mut self,
+        words: &[core::sync::atomic::AtomicU32],
+    ) -> Result<(), frame_stage_error> {
+        const _: () = assert!(rgb8_frame_row_bytes.is_multiple_of(4));
+        if self.next_row != 0 || words.len() != rgb8_frame_byte_length / 4 {
+            return Err(frame_stage_error::invalid_queue_frame);
+        }
+        // Match the producer's atomic width. The private destination can be
+        // byte aligned. No shared slice survives this copy.
+        for (dst, src) in self.storage.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+            *dst = src
+                .load(core::sync::atomic::Ordering::Relaxed)
+                .to_le_bytes();
+        }
+        self.next_row = rgb8_frame_height;
         Ok(())
     }
 
@@ -440,6 +465,76 @@ impl prepared_framebuffer_patch<'_, '_> {
         }
     }
 
+    /// Final publication for the fixed Q35 queue and its linear VGA surface.
+    /// Keep the complete write and the subsequent readback as separate passes.
+    #[cfg(any(test, feature = "workspace_gpu_queue"))]
+    pub(crate) fn commit_and_verify_queue(mut self) -> bool {
+        match self.queue_rgb8_words::<false>() {
+            None => self.commit_and_verify(),
+            Some(_) => self.queue_rgb8_words::<true>() == Some(true),
+        }
+    }
+
+    /// Four 24-bit pixels occupy exactly three aligned words. Reuse the same
+    /// conversion for readback. All layout checks precede the first access.
+    #[cfg(any(test, feature = "workspace_gpu_queue"))]
+    fn queue_rgb8_words<const verify: bool>(&mut self) -> Option<bool> {
+        let output = &self.presenter;
+        if self.x != 0
+            || self.y != 0
+            || self.width != rgb8_frame_width
+            || self.height != rgb8_frame_height
+            || output.width != self.width
+            || output.height != self.height
+            || output.bytes_per_pixel != 3
+            || !output.aperture.as_ptr().cast::<u32>().is_aligned()
+            || !output.pitch.is_multiple_of(align_of::<u32>())
+            || (output.red.size, output.green.size, output.blue.size) != (8, 8, 8)
+        {
+            return None;
+        }
+        let bgr = match (
+            output.red.position,
+            output.green.position,
+            output.blue.position,
+        ) {
+            (0, 8, 16) => false,
+            (16, 8, 0) => true,
+            _ => return None,
+        };
+        const _: () = assert!(rgb8_frame_row_bytes.is_multiple_of(12));
+        for (y, row) in self.pixels.chunks_exact(rgb8_frame_row_bytes).enumerate() {
+            for (group, pixels) in row.as_chunks::<12>().0.iter().enumerate() {
+                let mut bytes = *pixels;
+                if bgr {
+                    for pixel in bytes.as_chunks_mut::<3>().0 {
+                        pixel.swap(0, 2);
+                    }
+                }
+                for (i, word) in bytes.as_chunks::<4>().0.iter().enumerate() {
+                    let offset = y * output.pitch + 12 * group + 4 * i;
+                    let value = u32::from_ne_bytes(*word);
+                    // SAFETY: Preflight bounded every row of this full frame.
+                    // Pitch and base are word aligned. These three accesses
+                    // stop at the last pixel, before any padding. The single
+                    // presenter borrow owns the linear VGA aperture throughout.
+                    // This device mapping can lie outside any Rust allocation.
+                    unsafe {
+                        let address = output.aperture.as_ptr().wrapping_add(offset).cast::<u32>();
+                        if verify {
+                            if ptr::read_volatile(address) != value {
+                                return Some(false);
+                            }
+                        } else {
+                            ptr::write_volatile(address, value);
+                        }
+                    }
+                }
+            }
+        }
+        Some(true)
+    }
+
     /// Copy and compare through the same borrow-scoped source and aperture
     /// owners. This verifies software readback, not hardware scanout timing.
     #[cfg(any(test, feature = "workspace_dev", feature = "native_application_test"))]
@@ -666,6 +761,125 @@ mod tests {
         // SAFETY: Each test passes one live uniquely borrowed byte slice whose
         // exact pitch-by-height extent outlives the returned local presenter.
         unsafe { framebuffer_presenter::try_new(info) }.expect("valid test framebuffer")
+    }
+
+    #[test]
+    fn queue_rgb8_words_preserve_channel_order_padding_and_guards() {
+        let (width, height) = (rgb8_frame_width, rgb8_frame_height);
+        let mut source = vec![0; rgb8_frame_byte_length + 1];
+        // Only the destination has an alignment requirement.
+        let pixels = &mut source[1..];
+        for (y, row) in pixels.chunks_exact_mut(rgb8_frame_row_bytes).enumerate() {
+            fill_patterned_row(row, y);
+        }
+        let rgb = [red_low, green_middle, blue_high];
+        let bgr = [blue_high, green_middle, red_low];
+        let red_seven = color_channel { size: 7, ..red_low };
+        for (channels, bytes, padding, skew, grouped) in [
+            (rgb, 3, 0, 0, true),
+            (bgr, 3, 12, 0, true),
+            (rgb, 3, 4, 1, false),
+            (bgr, 3, 1, 0, false),
+            ([red_seven, green_middle, blue_high], 3, 4, 0, false),
+            ([red_low, blue_high, green_middle], 3, 4, 0, false),
+            (rgb, 4, 4, 0, false),
+        ] {
+            let pitch = width * bytes + padding;
+            let mut guarded = vec![0xd3; pitch * height + 16];
+            let prefix = 4 + guarded.as_ptr().align_offset(4) + skew;
+            let mut expected = guarded.clone();
+            let [red, green, blue] = channels;
+            let mut info = info_for(
+                &mut guarded[prefix..prefix + pitch * height],
+                width,
+                height,
+                pitch,
+                red,
+                green,
+                blue,
+            );
+            info.bits_per_pixel = (bytes * 8) as u8;
+            // SAFETY: The guarded allocation outlives its one aperture owner.
+            let mut presenter = unsafe { presenter_for(info) };
+            let mut patch = presenter
+                .prepare_rgb8_region(0, 0, width, height, pixels)
+                .unwrap();
+            assert_eq!(patch.queue_rgb8_words::<true>(), grouped.then_some(false));
+            assert_eq!(guarded, expected);
+            assert_eq!(patch.queue_rgb8_words::<false>(), grouped.then_some(true));
+            if !grouped {
+                assert_eq!(guarded, expected, "unsupported layouts must not write");
+            }
+
+            // Independent byte oracle, including the unused byte of 32-bit pixels.
+            for (i, pixel) in pixels.chunks_exact(3).enumerate() {
+                let start = prefix + (i / width) * pitch + (i % width) * bytes;
+                expected[start..start + bytes].fill(0);
+                for (value, channel) in pixel.iter().zip(channels) {
+                    expected[start + usize::from(channel.position / 8)] = if channel.size == 7 {
+                        ((u16::from(*value) * 127 + 127) / 255) as u8
+                    } else {
+                        *value
+                    };
+                }
+            }
+            if grouped {
+                assert_eq!(guarded, expected);
+                assert_eq!(patch.queue_rgb8_words::<true>(), Some(true));
+                // Flip only the last visible byte, beyond all earlier matching words.
+                let mut last = [0; 3];
+                last.copy_from_slice(&pixels[pixels.len() - 3..]);
+                last[if red.position == 16 { 0 } else { 2 }] ^= 1;
+                patch
+                    .presenter
+                    .write_pixel(width - 1, height - 1, last[0], last[1], last[2]);
+                let end = prefix + (height - 1) * pitch + rgb8_frame_row_bytes;
+                expected[end - 1] ^= 1;
+                assert_eq!(patch.queue_rgb8_words::<true>(), Some(false));
+                assert_eq!(guarded, expected, "comparison must not repair the frame");
+                expected[end - 1] ^= 1;
+            }
+            assert!(patch.commit_and_verify_queue());
+            drop(presenter);
+            assert_eq!(
+                guarded, expected,
+                "all visible bytes, padding and both guards"
+            );
+        }
+    }
+
+    #[test]
+    fn queue_rgb8_words_decline_partial_and_offset_regions_before_writing() {
+        let (width, height) = (rgb8_frame_width, rgb8_frame_height);
+        let pitch = rgb8_frame_row_bytes + 4;
+        let mut bytes = vec![0x6d; pitch * (height + 1) + 4];
+        let start = bytes.as_ptr().align_offset(4);
+        let info = info_for(
+            &mut bytes[start..start + pitch * (height + 1)],
+            width + 1,
+            height + 1,
+            pitch,
+            red_low,
+            green_middle,
+            blue_high,
+        );
+        // SAFETY: The exact aperture is uniquely owned for the entire test.
+        let mut presenter = unsafe { presenter_for(info) };
+        let pixels = vec![0x1e; rgb8_frame_byte_length];
+        for (x, y, w, h) in [
+            (1, 0, width, height),
+            (0, 1, width, height),
+            (0, 0, width - 4, height),
+            (0, 0, width, height - 1),
+        ] {
+            let mut patch = presenter
+                .prepare_rgb8_region(x, y, w, h, &pixels[..w * h * 3])
+                .unwrap();
+            assert_eq!(patch.queue_rgb8_words::<true>(), None);
+            assert_eq!(patch.queue_rgb8_words::<false>(), None);
+        }
+        drop(presenter);
+        assert!(bytes.iter().all(|byte| *byte == 0x6d));
     }
 
     fn fill_patterned_row(row: &mut [u8], y: usize) {
@@ -908,6 +1122,65 @@ mod tests {
             guarded[prefix + rgb8_frame_byte_length..]
                 .iter()
                 .all(|byte| *byte == guard)
+        );
+    }
+
+    #[test]
+    fn queue_frame_is_one_private_snapshot_with_exact_bounds() {
+        use core::sync::atomic::{AtomicU32, Ordering};
+
+        let count = rgb8_frame_byte_length / 4;
+        let words: std::vec::Vec<_> = (0..=count)
+            .map(|i| AtomicU32::new((i as u32).wrapping_mul(0x0102_0305)))
+            .collect();
+        let mut bytes = vec![0xa5; rgb8_frame_byte_length + 8];
+        let start = bytes.as_ptr().align_offset(4) + 1;
+        let end = start + rgb8_frame_byte_length;
+        bytes[start..end].fill(0);
+        let mut stage = rgb8_frame_stage::try_new(&mut bytes[start..end]).unwrap();
+        for length in [0, count - 1, count + 1] {
+            assert_eq!(
+                stage.stage_queue_frame(&words[..length]),
+                Err(frame_stage_error::invalid_queue_frame)
+            );
+            assert_eq!(stage.rows_staged(), 0);
+            assert!(stage.storage.iter().all(|&v| v == 0));
+        }
+        let payload = &words[..count];
+        stage.stage_queue_frame(payload).unwrap();
+        assert_eq!(stage.rows_staged(), rgb8_frame_height);
+        for word in payload {
+            word.store(u32::MAX, Ordering::Relaxed);
+        }
+        assert_eq!(
+            stage.stage_queue_frame(payload),
+            Err(frame_stage_error::invalid_queue_frame)
+        );
+        let frame = stage.completion().unwrap();
+        for (i, bytes) in frame.pixels.chunks_exact(4).enumerate() {
+            assert_eq!(bytes, (i as u32).wrapping_mul(0x0102_0305).to_le_bytes());
+        }
+        assert_eq!(
+            stage.completion().err(),
+            Some(frame_stage_error::completion_already_issued)
+        );
+
+        let mut next = stage.recycle().unwrap();
+        let row = [0x25; rgb8_frame_row_bytes];
+        next.stage_row(0, &row).unwrap();
+        assert_eq!(
+            next.stage_queue_frame(payload),
+            Err(frame_stage_error::invalid_queue_frame)
+        );
+        assert_eq!(next.rows_staged(), 1);
+        assert_eq!(&next.storage[..row.len()], &row);
+        assert!(next.storage[row.len()..].iter().all(|&v| v == 0));
+        assert!(next.clear_and_verify());
+        assert!(
+            bytes[..start]
+                .iter()
+                .chain(&bytes[end..])
+                .all(|&v| v == 0xa5)
         );
     }
 

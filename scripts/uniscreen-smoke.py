@@ -12,6 +12,10 @@ import tempfile
 import time
 
 
+# One presentation on the command, then five bounded idle steps.
+card_frames = 6
+
+
 class guest:
     def __init__(self, process, directory, qmp):
         self.process = process
@@ -100,8 +104,13 @@ class guest:
 
 
 @contextmanager
-def boot(image, *devices):
-    with tempfile.TemporaryDirectory(prefix="uniscreen-") as tmp:
+def boot(image, *devices, pass_fds=(), display="none"):
+    # A deep build or kit directory can exceed the Unix QMP socket path
+    # limit. Keep the session private even when using the short fallback.
+    parent = tempfile.gettempdir()
+    if len(os.fsencode(parent)) > 78 and Path("/tmp").is_dir():
+        parent = "/tmp"
+    with tempfile.TemporaryDirectory(prefix="uniscreen-", dir=parent) as tmp:
         root = Path(tmp)
         server = root / "qmp"
         accel = os.environ.get("ANOMALOUS_QEMU_ACCEL", "auto")
@@ -112,9 +121,10 @@ def boot(image, *devices):
         process = subprocess.Popen([
             "qemu-system-x86_64", "-machine", f"q35,accel={accel}", "-m", "256M",
             "-drive", f"format=raw,snapshot=on,file={image.resolve()}",
-            "-vga", "std", *devices, "-display", "none", "-nic", "none", "-no-reboot", "-no-shutdown",
+            "-vga", "std", *devices, "-display", display, "-nic", "none", "-no-reboot",
+            *(["-no-shutdown"] if display == "none" else []),
             "-serial", f"file:{root / 'serial.log'}", "-monitor", "none",
-            "-qmp", f"unix:{server},server=on,wait=off"])
+            "-qmp", f"unix:{server},server=on,wait=off"], pass_fds=pass_fds)
         try:
             with socket.socket(socket.AF_UNIX) as client:
                 client.settimeout(10)
@@ -135,7 +145,11 @@ def boot(image, *devices):
                     yield vm
         finally:
             process.terminate()
-            process.wait(timeout=10)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 # Fixed points in the 1x scanout, after layer opacity and the edge vignette.
@@ -327,14 +341,14 @@ def exec_anomalous_uniscreen_check_session(vm):
     for key in "down":
         vm.key(key)
     vm.screen("filtered", palette_edge, palette_selection, (304, 141, 0xB94B38))
-    vm.key("ret")
+    vm.key("ret", frames=card_frames)
     vm.screen("split", (50, 74, 0x873C2E), (50, 398, 0x3A3936), (259, 11, 0x9B4132))
-    vm.key("h")
+    vm.key("h", frames=card_frames)
     vm.screen("home", first_card, (96, 11, 0x8B3C2F))
-    vm.key("h")
+    vm.key("h", frames=card_frames)
     vm.screen("held", (50, 74, 0x873C2E), (50, 398, 0x3A3936))
     vm.key("right")
-    vm.key("ret")
+    vm.key("ret", frames=card_frames)
     vm.screen("stage", (50, 94, 0x8A3D2F), (311, 11, 0x9F4333))
     vm.key("tab")
     vm.screen("independent", moved_card)
@@ -385,6 +399,7 @@ def exec_anomalous_uniscreen_check_session(vm):
     vm.motion(-26, 0)
     vm.button(True)
     vm.button(False)
+    vm.frame(card_frames - 1)
     vm.screen("across", (233, 11, 0x994131), (490, 74, 0xAA4735), (532, 74, 0x3D3A37))
     exec_anomalous_uniscreen_check_display(vm)
     vm.key("esc")
@@ -416,6 +431,59 @@ def exec_anomalous_uniscreen_check_quiet(vm, state):
 def exec_anomalous_uniscreen_event_count(pixels):
     return bytes(pixels[(y * 1024 + x) * 3] >= 128
                  for y in range(371, 418) for x in range(698, 799))
+
+
+def exec_anomalous_uniscreen_check_card_motion(vm):
+    # No field animation or hovering tool. Only the layout can add frames.
+    vm.frame()
+    stage = ((50, 94, 0x8A3D2F), (977, 694, 0x863C2E))
+    enabled = ((770, 446, 0xC44E3A), (788, 446, 0x2A2826))
+    disabled = ((770, 446, 0x2A2826), (788, 446, 0x413F3C))
+
+    def settled(name, *marks):
+        expected = vm.count
+        pixels = vm.screen(name, *marks, quiet=True)
+        if vm.count != expected:
+            raise RuntimeError(f"{name} expected {expected} presentations, got {vm.count}")
+        return pixels
+
+    vm.key("ret", frames=card_frames)
+    staged = settled("cards-stage", *stage)
+    # Queue both Home commands before the next idle opportunity. The
+    # interrupted move contributes just its first frame. The reverse
+    # gets its own complete run and must recover the very same pixels.
+    vm.command("input-send-event", events=[
+        {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": "h"}}}
+        for down in (True, False, True, False)])
+    vm.frame(1 + card_frames)
+    if settled("cards-reverse", *stage) != staged:
+        raise RuntimeError("reversing Home left a stale card or changed the active stage")
+    vm.key("h", frames=card_frames)
+    settled("cards-free", first_card, (533, 195, 0x403D3A))
+
+    vm.key("c")
+    vm.screen("cards-enabled", *enabled)
+    vm.key("up")
+    vm.key("ret")
+    vm.screen("cards-disabled", *disabled, (213, 440, 0xC44E3A))
+    vm.key("esc")
+    vm.key("h")
+    settled("cards-still", *stage)
+    vm.key("tab")
+    vm.key("ret")
+    settled("cards-other-desk", *stage, (518, 31, 0xAA4635))
+
+    vm.key("tab")
+    vm.key("ctrl", "k", frames=2)
+    for key in "card motion":
+        vm.key("spc" if key == " " else key)
+    vm.screen("cards-command", palette_edge, palette_selection)
+    vm.key("ret")
+    vm.key("c")
+    vm.screen("cards-restored", *enabled)
+    vm.key("esc")
+    vm.key("h", frames=card_frames)
+    settled("cards-settled", first_card, (533, 195, 0x403D3A))
 
 
 def exec_anomalous_uniscreen_check_motion(vm):
@@ -496,11 +564,11 @@ def exec_anomalous_uniscreen_check_palette(vm):
     vm.key("slash")
     vm.screen("find-settings", settings, palette_selection)
     vm.key("shift", "tab", frames=2)
-    vm.screen("find-wrap", settings, (318, 303, 0x494643))
+    vm.screen("find-wrap", settings, (318, 350, 0x494643))
     vm.key("tab")
     vm.screen("find-wrap-back", settings, palette_selection, (318, 585, 0x494643))
     vm.key("right")
-    vm.screen("find-last-page", settings, (318, 303, 0x494643))
+    vm.screen("find-last-page", settings, (318, 350, 0x494643))
     vm.key("left")
     # The 25th letter must be ignored. Cross both query banks on delete.
     type_words("screen resolution outputq")
@@ -644,10 +712,10 @@ def exec_anomalous_uniscreen_check_resize(vm):
     vm.screen("resize-peer-undo", wider, (961, 589, 0x383633))
     vm.key("ctrl", "y", frames=2)
     vm.screen("resize-peer-redo", minimum)
-    vm.key("ret")
+    vm.key("ret", frames=card_frames)
     vm.key("shift", "left", frames=2)
     vm.screen("resize-stage", (49, 94, 0x8A3D2F), (977, 694, 0x863C2E))
-    vm.key("h")
+    vm.key("h", frames=card_frames)
     vm.screen("resize-home", minimum)
     move(755, 412)
     vm.button(True)
@@ -657,8 +725,8 @@ def exec_anomalous_uniscreen_check_resize(vm):
     move(*centre)
     limit = (1015, 708, 0x803A2D)
     vm.screen("resize-limit", limit)
-    vm.key("h")
-    vm.key("esc")
+    vm.key("h", frames=card_frames)
+    vm.key("esc", frames=card_frames)
     vm.screen("resize-released", limit)
     # A late release after switching desks must affect neither desk.
     move(1004, 700)
@@ -670,6 +738,82 @@ def exec_anomalous_uniscreen_check_resize(vm):
     vm.screen("resize-switch", (518, 31, 0xAA4635), minimum)
     vm.key("tab")
     vm.screen("resize-switch-back", workspace_tab, limit)
+
+
+def exec_anomalous_uniscreen_check_divider(vm):
+    vm.frame()
+    move, click = exec_anomalous_uniscreen_pointer(vm)
+    # Sample the two facing corners, clear of the pointer and live values.
+    # The selected corner uses the accent, the other uses the quieter rule.
+    across = ((495, 78, 0xAB4735), (528, 78, 0x3D3A37))
+    wider = ((559, 78, 0xAA4736), (592, 78, 0x3D3A37))
+    stepped = ((569, 78, 0xAA4736), (602, 78, 0x3D3A37))
+    down = ((50, 377, 0xA14434), (50, 398, 0x3A3936))
+    limit = ((50, 451, 0x9F4434), (50, 472, 0x3A3836))
+
+    click(239, 16)
+    vm.frame(card_frames - 1)
+    move(517, 398)
+    vm.screen("divider-across", *across, (512, 365, 0xC44E3A), (525, 398, 0xE8E5E0))
+    # Start five pixels off centre. Only the horizontal displacement counts.
+    vm.button(True)
+    move(581, 441)
+    vm.screen("divider-preview", *wider, (576, 365, 0xC44E3A))
+    vm.button(False)
+    vm.screen("divider-drop", *wider)
+    vm.key("h", frames=card_frames)
+    vm.screen("divider-home", first_card, (491, 589, 0xB74B39))
+    vm.key("h", frames=card_frames)
+    vm.screen("divider-restored", *wider)
+    # A stationary grab must leave the last resize available for undo.
+    click(581, 441)
+    vm.key("ctrl", "z", frames=2)
+    vm.screen("divider-undo", *across)
+    vm.key("ctrl", "y", frames=2)
+    vm.screen("divider-redo", *wider)
+    vm.key("shift", "right", frames=2)
+    vm.key("shift", "down", frames=2)
+    vm.screen("divider-step", *stepped)
+    vm.button(True)
+    move(470, 441)
+    vm.key("tab")
+    vm.button(False)
+    vm.screen("divider-switch", (518, 31, 0xAA4635), first_card)
+    vm.key("tab")
+    vm.screen("divider-switch-back", workspace_tab, *stepped, (586, 392, 0x96928C))
+
+    click(265, 16)
+    vm.frame(card_frames - 1)
+    move(512, 392)
+    vm.screen("divider-down", *down, (490, 388, 0xC44E3A), (512, 400, 0xE8E5E0))
+    vm.button(True)
+    move(531, 502)
+    vm.screen("divider-limit", *limit, (512, 462, 0xC44E3A))
+    vm.key("esc")
+    vm.button(False)
+    vm.screen("divider-cancel", *down)
+    move(512, 392)
+    vm.button(True)
+    move(512, 435)
+    # Queue the last 67 pixels and release in a single QMP request.
+    # The guest can acknowledge them in one or two frames.
+    vm.command("input-send-event", events=[
+        {"type": "rel", "data": {"axis": "y", "value": 67}},
+        {"type": "btn", "data": {"button": "left", "down": False}}])
+    vm.frame()
+    vm.screen("divider-outside-release", *limit, (512, 462, 0x96928C), quiet=True)
+    vm.key("shift", "up", frames=2)
+    raised = ((50, 441, 0xA04534), (50, 462, 0x3A3836))
+    vm.screen("divider-up", *raised)
+    # Choosing the current orientation again centres both panes. It is
+    # a stage edit, so undo restores the keyboard-adjusted split.
+    vm.motion(0, -67)  # Return to the position tracked by move() before the raw packet.
+    click(265, 16)
+    vm.screen("divider-centred", *down)
+    vm.key("ctrl", "z", frames=2)
+    vm.screen("divider-before-centre", *raised)
+    vm.key("esc", frames=card_frames)
+    vm.screen("divider-closed", first_card, (491, 589, 0xB74B39))
 
 
 def exec_anomalous_uniscreen_check_shortcuts(vm):
@@ -704,7 +848,7 @@ def exec_anomalous_uniscreen_check_shortcuts(vm):
     # Give D to motion. Resetting Drawer may not displace that owner.
     keys("esc", "up", "ret", "d", "down")
     vm.key("ctrl", "backspace", frames=2)
-    vm.screen("keys-blocked", unbound, conflict_ink, (404, 671, 0xD5D2CD), (786, 550, 0xD6D3CF))
+    vm.screen("keys-blocked", unbound, conflict_ink, (416, 671, 0xD5D2CD), (450, 671, 0xD7D4CF), (786, 550, 0xD6D3CF))
     # Repeated Enter cannot commit. Escape and Cancel preserve both edits.
     keys("down", "ret", "ret")
     vm.screen("keys-confirm", confirm, unbound)
@@ -785,8 +929,8 @@ def exec_anomalous_uniscreen_check_palette_pointer(vm):
     click(648, 93)
     vm.screen("find-click", (649, 169, 0xC44E3A), palette_selection)
     click(749, 570)
-    vm.screen("find-click-next", (318, 303, 0x494643))
-    click(661, 288)
+    vm.screen("find-click-next", (318, 350, 0x494643))
+    click(661, 335)
     vm.screen("find-click-previous", palette_selection, (318, 585, 0x494643))
     click(599, 146)
     for key in "drawer":
@@ -1015,6 +1159,8 @@ if __name__ == "__main__":
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_resize(machine)
     with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_divider(machine)
+    with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_shortcut_capacity(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_explore(machine)
@@ -1024,6 +1170,8 @@ if __name__ == "__main__":
         exec_anomalous_uniscreen_check_drawer(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_motion(machine)
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_card_motion(machine)
     with boot(Path(sys.argv[1]), *exec_anomalous_uniscreen_panel(1280, 800)) as machine:
         exec_anomalous_uniscreen_check_session(machine)
     with boot(Path(sys.argv[1]), "-device", "secondary-vga") as machine:

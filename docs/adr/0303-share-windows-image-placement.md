@@ -1,8 +1,8 @@
-# ADR 0270 — Share Windows image placement
+# ADR 0303 — Share Windows image placement
 
 - Status — Accepted for the GetKey and ROT13 images
 - Date — 2026-12-28
-- Related decisions — [0256](0256-plan-a-windows-image-in-a-ny-user-task.md), [0257](0257-deliver-a-windows-image-after-boot.md), [0264](0264-separate-windows-code-and-imports.md) and [0266](0266-run-a-windows-text-filter.md)
+- Related decisions — [0256](0256-plan-a-windows-image-in-a-ny-user-task.md), [0257](0257-deliver-a-windows-image-after-boot.md), [0264](0298-separate-windows-code-and-imports.md) and [0266](0299-run-a-windows-text-filter.md)
 
 ## Context
 

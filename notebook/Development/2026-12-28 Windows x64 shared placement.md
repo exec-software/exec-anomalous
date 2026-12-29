@@ -7,7 +7,7 @@ status: measured
 
 # Windows x64 shared image placement
 
-[ADR 0270](../../docs/adr/0270-share-windows-image-placement.md)
+[ADR 0303](../../docs/adr/0303-share-windows-image-placement.md)
 describes how each image selects one profile when compiling the shared
 Ny source. This comparison used the same two published files as the
 [GetKey](2026-12-27%20GetKey%20external%20image.md) and

@@ -65,6 +65,7 @@ def _xtask_commands() -> dict[str, str]:
     )
     register(("desktop", "workspace"), "image", "run", "smoke")
     register(("uniscreen",), "image", "run")
+    register(("uniscreen-queue",), "image")
     register(
         (
             "source-mapping-write",
@@ -157,12 +158,31 @@ def _xtask_commands() -> dict[str, str]:
 
 
 _xtasks = _xtask_commands()
+_uniscreen_radeon = {
+    "uniscreen-radeon-run": "run",
+    "uniscreen-radeon-smoke": "check",
+    "uniscreen-radeon-reference": "reference",
+}
+_uniscreen_queue = {
+    f"uniscreen-{mode}": mode
+    for mode in (
+        "queue-run",
+        "queue-smoke",
+        "queue-reference",
+        "sdma-run",
+        "sdma-smoke",
+        "sdma-va-run",
+        "sdma-va-smoke",
+    )
+}
 _uniscreen_proofs = {
     f"uniscreen-{part}-smoke": part for part in ("drawer", "tooltip", "palette", "shortcut", "card")
 }
 _vesper = {
     "vesper": "vesper/radeon/scripts/amd-display.sh",
     "vesper-edid": "vesper/edid/scripts/edid.sh",
+    "vesper-sdma-policy": "vesper/radeon/scripts/sdma-policy.sh",
+    "vesper-sdma-memory": "vesper/radeon/scripts/sdma-test.sh",
 }
 _virtualbox = {
     "virtualbox": "image",
@@ -185,6 +205,17 @@ def targets() -> dict[str, str]:
         "frame-assets-check": "Compare the versioned desktop frame references with their exporter",
         "clean": "Clean Cargo output and top-level image and capture files in build/",
         "threshold-stream-smoke": "Check sector streaming with the normal boot image",
+        "uniscreen-radeon-run": "Run the Ny guest desktop on a hosted Radeon GPU",
+        "uniscreen-radeon-smoke": "Compare Radeon output with guest CPU rows on Linux",
+        "uniscreen-radeon-reference": "Compare Mesa software shaders with guest CPU rows",
+        "uniscreen-queue-run": "Boot Uniscreen with a shared-memory Radeon renderer",
+        "uniscreen-queue-smoke": "Check QEMU scanout and recovery with Radeon",
+        "uniscreen-queue-reference": "Check QEMU scanout and recovery with software Mesa",
+        "uniscreen-sdma-va-run": "Boot Uniscreen with guest-translated Radeon copy packets",
+        "uniscreen-sdma-va-smoke": "Verify guest GPU addresses, submission and CPU replay on Radeon",
+        "uniscreen-sdma-run": "Boot Uniscreen with Radeon SDMA readback",
+        "uniscreen-sdma-guest-smoke": "Check guest SDMA commands and CPU replay in QEMU without a GPU",
+        "uniscreen-sdma-smoke": "Check Radeon SDMA readback and recovery in QEMU",
         "uniscreen-render-smoke": "Run the guest rasterizer tests on the host",
         "uniscreen-smoke": "Test the renderer and exercise the Uniscreen guest in QEMU",
         **{
@@ -221,7 +252,7 @@ def targets() -> dict[str, str]:
         "darwin-image-inspect": "Test the self-built Mach-O fixture and its inert plan",
         "darwin-veil-policy": "Check the Darwin veil's Ny call policy and vessel imports",
         "branches": "Report local branches holding commits that reach no remote",
-        "pins": "Report pinned units whose repository has moved past the pin (contacts remotes)",
+        "pins": "Compare pins with published default branches (contacts remotes)",
         "android-ndk-guest-smoke": "Exercise the Android NDK client in the guest",
         "native-renderer-comparison-smoke": "Compare native renderer reader and replay receipts",
         "virtualbox": "Build the normal image and launch VirtualBox",
@@ -241,6 +272,13 @@ def targets() -> dict[str, str]:
         "proof": "Run the {} proof",
     }
     for name, script in _vesper.items():
+        if name in ("vesper-sdma-policy", "vesper-sdma-memory"):
+            descriptions[f"{name}-smoke"] = (
+                "Test Radeon SDMA packets and address layout without a GPU"
+                if name == "vesper-sdma-policy"
+                else "Check Radeon mapping, rollback and revocation with simulated DRM"
+            )
+            continue
         driver = Path(script).parts[1]
         descriptions[f"{name}-smoke"] = f"Test the Vesper {driver} driver with fixtures"
         descriptions[f"{name}-probe"] = f"Run the read-only Vesper {driver} host probe"
@@ -477,12 +515,14 @@ _kernel_tests = (
     "semantic_surface_presentation_test",
     "desktop_dev",
     "workspace_dev",
+    "workspace_gpu_queue",
     "owned_workspace_test",
     "owned_workspace_cpu_test",
 )
 _kernel_lints = (
     "desktop_dev",
     "workspace_dev",
+    "workspace_gpu_queue",
     "owned_workspace_test",
     "owned_workspace_cpu_test",
     "owned_workspace_cpu_test,owned_dispatcher_test",
@@ -1043,6 +1083,17 @@ def run(root: Path, name: str, args: list[str]) -> int:
         elif name == "threshold-stream-smoke":
             work.xtask("image")
             work.command("python3", "-B", "scripts/test_threshold_stream.py", "build/anomalous.img")
+        elif name in _uniscreen_radeon:
+            # Link the same checked Ny object. Every launch rebuilds the guest
+            # first so a failed import check can never reuse a stale image.
+            work.xtask("uniscreen-image")
+            work.command("vesper/radeon/scripts/uniscreen.sh", _uniscreen_radeon[name])
+        elif name == "uniscreen-sdma-guest-smoke":
+            work.xtask("uniscreen-queue-image")
+            work.command("python3", "-B", "scripts/uniscreen-queue.py", "guest-check")
+        elif name in _uniscreen_queue:
+            work.xtask("uniscreen-queue-image")
+            work.command("vesper/radeon/scripts/uniscreen.sh", _uniscreen_queue[name])
         elif name == "uniscreen-smoke":
             work.xtask("uniscreen-image")
             _uniscreen_render(work)

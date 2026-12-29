@@ -80,6 +80,53 @@ impl android_read_window {
     }
 }
 
+/// The anonymous suffix of the last writable interpreter load. The
+/// original initialized extent determines eligibility, never the live bytes.
+#[cfg(any(test, feature = "android_linker_test"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct android_bss_span([u64; 2]);
+
+#[cfg(any(test, feature = "android_linker_test"))]
+impl android_bss_span {
+    pub(super) const load: u64 = 0x6018_c000;
+    pub(super) const pages: usize = 29;
+
+    pub(super) fn from_plan(plan: &native_plan) -> Option<Self> {
+        use super::paging::page_size;
+        let region = plan.regions[7];
+        let first = plan.spans[7];
+        let end = Self::load + Self::pages as u64 * page_size;
+        if plan.profile != source_launch_profile::android_linker
+            || plan.reported_interpreter_bias != 0x6000_0000
+            || region.virtual_address != Self::load
+            || region.page_count != Self::pages as u64
+            || !region.permissions.user
+            || !region.permissions.writable
+            || region.permissions.executable
+            || first.destination != Self::load
+            || first.length != page_size
+            || first.source_offset.checked_add(first.length)? > plan.source_length
+        {
+            return None;
+        }
+        let start = first.destination + first.length;
+        for span in plan.spans {
+            if span.destination < end && span.destination.checked_add(span.length)? > start {
+                return None;
+            }
+        }
+        Some(Self([start, end - start]))
+    }
+
+    pub(super) fn range(self) -> [u64; 2] {
+        self.0
+    }
+
+    pub(super) fn matches_load(self, [start, end]: [u64; 2]) -> bool {
+        start == Self::load && end == self.0[0] + self.0[1]
+    }
+}
+
 impl native_plan {
     pub(super) fn decode(bytes: &[u8]) -> Result<Self, plan_error> {
         Self::decode_for(bytes, source_launch_profile::multi_region, source_limit)
@@ -343,6 +390,35 @@ mod tests {
         let mut bytes = encoded();
         bytes[index * 8..index * 8 + 8].copy_from_slice(&value.to_le_bytes());
         bytes
+    }
+
+    #[test]
+    fn bss_uses_only_the_uninitialized_tail_of_the_last_android_load() {
+        let plan = || native_plan::decode_android(&android_fixture()).unwrap();
+        let tail = android_bss_span::from_plan(&plan()).unwrap();
+        assert_eq!(tail.range(), [0x6018_d000, 114688]);
+        assert!(tail.matches_load([0x6018_c000, 0x601a_9000]));
+        assert!(!tail.matches_load([0x6018_d000, 0x601a_9000]));
+        assert!(!tail.matches_load([0x6018_c000, 0x601a_8000]));
+        for change in [
+            |p: &mut native_plan| p.regions[7].virtual_address += 4096,
+            |p: &mut native_plan| p.regions[7].page_count -= 1,
+            |p: &mut native_plan| p.regions[7].permissions.user = false,
+            |p: &mut native_plan| p.regions[7].permissions.writable = false,
+            |p: &mut native_plan| p.regions[7].permissions.executable = true,
+            |p: &mut native_plan| p.spans[7].length -= 1,
+            |p: &mut native_plan| p.spans[7].length += 1,
+            |p: &mut native_plan| p.spans[7].destination += 1,
+            |p: &mut native_plan| p.spans[7].source_offset = u64::MAX,
+            |p: &mut native_plan| p.spans[8].destination = 0x6018_cfff,
+            |p: &mut native_plan| p.spans[8].destination = 0x601a_8fff,
+            |p: &mut native_plan| p.reported_interpreter_bias += 4096,
+            |p: &mut native_plan| p.profile = source_launch_profile::multi_region,
+        ] {
+            let mut invalid = plan();
+            change(&mut invalid);
+            assert!(android_bss_span::from_plan(&invalid).is_none());
+        }
     }
 
     #[test]

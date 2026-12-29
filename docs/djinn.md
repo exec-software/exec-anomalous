@@ -53,7 +53,8 @@ Keep these images on virtual disks.
 | `./djinn check` | Rust formatting, host tests, freestanding configurations, artifact and image checks, Clippy, script tests and standalone Oculus proofs. |
 | `./djinn ci` | Scan, format check, project inspection, audit tests, manual build and verification, provider tests, `test`, `check`, the normal image and the QEMU boot smoke test, stopping at the first failure. |
 
-Run `./setup.sh --components` to add the Vesper drivers, Atoma and Cleanup.
+Run `./setup.sh --components` to add the Vesper drivers, Atoma, Cleanup
+and the [Covenant units](source-units.md#covenant).
 For an individual mounted library, use `./djinn run -- crate-build abi`
 or `./djinn run -- crate-test abi`. These use the root lockfile and require
 cached dependencies. Use `./djinn run -- frame-assets-check` to verify the
@@ -161,22 +162,20 @@ for additional image, inspection and boot targets.
 ./djinn run -- pins
 ```
 
-Reports pinned units whose own repository has moved past the pin. Work
-merged in a unit is not reachable from this repository until the pin
-advances, so it can be landed and absent at the same time: the Oculus
-lattice snap sat merged and out of the image for exactly that reason.
+This compares each pin with the default branch of its repository. A
+difference may mean a newer release is available, or the parent may
+already be testing a child commit under review. The comparison alone
+does not tell which commit came first.
 
 ```
-oculus is pinned behind its repository:
+oculus pin differs from its default branch
   pinned 4768a9c09298580593332edfb90fa38c205d9746
   tip    136cb50877216910a5dd9e24ee05733b27f60eb0
 ```
 
-This contacts each unit's repository, so it runs only when asked and is
-never part of `./djinn ci`. A pin that is behind is reported rather than
-failed, because a pin names a reviewed revision and holding one back is
-often deliberate. A remote that cannot be reached *is* a failure: the
-report is then incomplete, and silence about a unit would read as agreement.
+Only an explicit request contacts the repositories. A difference is
+informational. An unreachable remote makes the report incomplete and
+the command fails.
 
 Advancing a pin means changing its record in `tools/source_units.py` and its
 gitlink together. Commit and push in the unit first.
@@ -231,7 +230,7 @@ with separate host output files. The `windows-x64-guest-smoke` target
 also needs Oculus and the pinned Ny vessel SDK. It boots all four
 clients in QEMU at 96 and 320 MiB, checks each linked import and counts
 successful closes, invalid handles and native writes in the trace.
-See [ADR 0269](adr/0269-close-windows-console-handles-independently.md)
+See [ADR 0302](adr/0302-close-windows-console-handles-independently.md)
 for the private handle model and its limits.
 
 ### Choose either Windows program on one disk
@@ -251,7 +250,7 @@ without a guest SDK.
 Expect the echo `A` and status 97, or `Uryyb, Al!` and status 0. For
 the live run type `Ny!` after the first write. Supply one printable
 ASCII byte for GetKey, 1–32 for buffered ROT13 or 1–16 to start live
-ROT13. See [ADR 0271](adr/0271-select-a-windows-program-after-boot.md)
+ROT13. See [ADR 0304](adr/0304-select-a-windows-program-after-boot.md)
 for the selection and layout rules.
 
 Use `./djinn run -- windows-x64-selectable-smoke` to build and exercise
@@ -274,7 +273,7 @@ The modes can repeat. The driver checks both local files before booting.
 The first example echoes `A` and exits 97, then prints `Uryyb, Al!` and
 exits zero. For the second, enter `Ny!` after the first write. GetKey
 then echoes `Z` and exits 122. The host displays both final results
-after verifying the whole boot. [ADR 0272](adr/0272-relaunch-windows-programs-in-one-boot.md)
+after verifying the whole boot. [ADR 0305](adr/0305-relaunch-windows-programs-in-one-boot.md)
 describes when the second selection is legal.
 
 Use `./djinn run -- windows-x64-pair-smoke` for both orders, repeated
@@ -301,7 +300,7 @@ The driver checks both files locally and sends ROT13 to the GetKey
 planner. The guest refuses it and clears the planner and file buffer.
 After checking the release record and retry prompt, the driver selects
 ROT13 and sends the complete file again. Only ROT13 runs. It prints
-`Uryyb, Al!` and exits zero. [ADR 0273](adr/0273-replace-a-refused-windows-image.md)
+`Uryyb, Al!` and exits zero. [ADR 0306](adr/0306-replace-a-refused-windows-image.md)
 lists the three decisions that allow a replacement.
 
 Run the following with the same local files or archive defaults as the
@@ -330,7 +329,7 @@ second read. ROT13 exits 1. After both tasks retire, GetKey echoes `Z`
 and exits 122. The second example runs ROT13 twice. Type `Again` after
 the new instance writes `Erfrg`. It prints `Ntnva` and exits zero.
 
-The [supervised pair](adr/0274-relaunch-after-a-windows-read-failure.md)
+The [supervised pair](adr/0307-relaunch-after-a-windows-read-failure.md)
 requires a live first launch. The second application uses ordinary
 `getkey`, `rot13` or `live` rules. To replay a result, set `evidence`
 to the directory printed by the smoke test. The last argument is the
@@ -369,7 +368,7 @@ returns `Uryyb sebz gur frpbaq qryvirel!` in two writes.
 `windows-x64-rot13-smoke` traces 13 samples and checks the refusal paths.
 `windows-x64-rot13-wine` runs the same samples on the host.
 
-Both disks compile the [same Ny placement code](adr/0270-share-windows-image-placement.md)
+Both disks compile the [same Ny placement code](adr/0303-share-windows-image-placement.md)
 with separate profiles. Their smoke tests also check that overlapping
 sections and out-of-range 64-bit thunk values produce no transfers.
 In the evidence directory, compare `plan/expected-spans.txt` with
@@ -394,7 +393,7 @@ Reuse a disk built with the live protocol through
 `windows-x64-rot13-live-launch IMAGE_DIR EXE FIRST`. The
 `windows-x64-rot13-live-smoke` target tests early EOF, short and full
 responses and three invalid serial frames after the first write.
-See [ADR 0268](adr/0268-accept-windows-input-after-a-write.md) for replay
+See [ADR 0301](adr/0301-accept-windows-input-after-a-write.md) for replay
 and the limits of this interactive mode.
 
 ## Maintain the build commands

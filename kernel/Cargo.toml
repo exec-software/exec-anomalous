@@ -31,6 +31,10 @@ ny_planned_peer_test = ["ny_serial_peer_test", "dep:sha2"]
 ny_filter_peer_test = ["ny_planned_peer_test"]
 # Choose one reviewed layout before receiving a planned peer.
 ny_selectable_peer_test = ["ny_filter_peer_test"]
+# Locate one virtio network function and report what it describes. Reads
+# configuration space and measures its regions; maps nothing, runs no
+# handshake, and never enables decoding or bus mastering (ADR 0288).
+virtio_network_probe = ["smoke_test"]
 memory_test = ["smoke_test"]
 interrupt_test = ["smoke_test"]
 scheduler_test = ["smoke_test"]
@@ -108,6 +112,7 @@ semantic_surface_presentation_test = [
 desktop_dev = ["semantic_surface_presentation_test"]
 workspace_dev = ["scheduler_test"]
 workspace_display_probe = ["workspace_dev"]
+workspace_gpu_queue = ["workspace_display_probe"]
 owned_workspace_test = ["workspace_dev"]
 owned_workspace_cpu_test = ["owned_workspace_test"]
 mixed_workspace_test = ["application_profile_test", "owned_workspace_test"]

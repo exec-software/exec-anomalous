@@ -503,10 +503,11 @@ launch description; rich parsing and policy live in dedicated vessels.
 
 ## Package and environment state
 
-Covenant resolves desired state into an immutable content-addressed graph. A
-transaction is previewed, fetched, verified, staged, and atomically activated.
-System generations support rollback without treating mutable user data as part
-of a package snapshot.
+[Covenant](package-management.md) selects complete package generations.
+The Linux preview verifies a local channel and stages changed components
+before switching the active selection. Rolling back a selection leaves
+mutable user data in place. Native guest installation and boot recovery
+remain separate work.
 
 ## Compatibility
 
@@ -559,6 +560,28 @@ The [twelfth launch](../../docs/adr/0263-map-the-android-linker-additional-stack
 provides twelve pages alongside the other two allocations. Bionic asks
 to remove access to the first four pages. The observer holds this
 `mprotect` and the supervisor retires the newest allocation first.
+The [thirteenth launch](../../docs/adr/0267-protect-the-android-linker-stack-prefix.md)
+removes user access to the first 16 KiB under the prepared reply. The
+other 32 KiB remain writable and non-executable. The next call,
+`sigaltstack`, stays pending.
+The [fourteenth launch](../../docs/adr/0270-register-the-android-linker-signal-stack.md)
+registers those eight pages on the calling thread. The observer holds
+the request to name that range `thread signal stack`. The supervisor
+verifies the binding and retires it before releasing the mapping.
+The [fifteenth launch](../../docs/adr/0272-name-the-android-linker-signal-stack.md)
+names the registered suffix and checks both names at the next call.
+Bionic requests read-only protection for the interpreter's ten RELRO
+pages. The guest retires without changing those permissions.
+The [sixteenth launch](../../docs/adr/0277-protect-the-android-linker-relro-pages.md)
+makes all ten pages read-only and verifies their contents through
+the next request. The adjacent segment stays writable. Bionic asks
+to name its zero-fill range `.bss`. The guest leaves this request
+pending and restores the page permissions after the caller retires.
+The [seventeenth launch](../../docs/adr/0279-name-the-android-linker-bss.md)
+names the 28 pages after the initialized data page. It preserves the
+live bytes and verifies the registered thread word on the next call.
+The observer holds Bionic's request to make four pages of libc globals
+read-only. The earlier RELRO protection stays in force.
 
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
@@ -593,7 +616,7 @@ not a fallback.
   Its value here is the problem description, which is considerable.
   [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md)
   qualifies two independently implemented imports in a private Ny vessel.
-  [ADR 0269](../../docs/adr/0269-close-windows-console-handles-independently.md)
+  [ADR 0302](../../docs/adr/0302-close-windows-console-handles-independently.md)
   adds `CloseHandle` and `GetLastError` for separate stdout and stderr
   lifetimes in two additional clients. Both slots share a native console.
   A close invalidates the selected handle and preserves the native grant.
@@ -606,27 +629,27 @@ not a fallback.
   [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md) the host
   supplies the complete file over COM1 after boot, and the guest checks the
   proposed placement and whole-file digest before peer creation.
-  [ADR 0264](../../docs/adr/0264-separate-windows-code-and-imports.md)
+  [ADR 0298](../../docs/adr/0298-separate-windows-code-and-imports.md)
   separates executable code from read-only, non-executable imports.
-  [ADR 0266](../../docs/adr/0266-run-a-windows-text-filter.md) admits a
+  [ADR 0299](../../docs/adr/0299-run-a-windows-text-filter.md) admits a
   second pinned utility in a separate image with zero-filled writable
-  data. [ADR 0267](../../docs/adr/0267-repeat-windows-console-input.md)
+  data. [ADR 0300](../../docs/adr/0300-repeat-windows-console-input.md)
   permits one or two read/write cycles before EOF.
-  [ADR 0268](../../docs/adr/0268-accept-windows-input-after-a-write.md)
+  [ADR 0301](../../docs/adr/0301-accept-windows-input-after-a-write.md)
   allows the second input to arrive after the first committed write.
-  Both images use [shared placement checks](../../docs/adr/0270-share-windows-image-placement.md)
+  Both images use [shared placement checks](../../docs/adr/0303-share-windows-image-placement.md)
   with independently compiled profiles. On the
-  [shared disk](../../docs/adr/0271-select-a-windows-program-after-boot.md),
+  [shared disk](../../docs/adr/0304-select-a-windows-program-after-boot.md),
   the supervisor selects a complete profile before receiving each file.
-  A [paired launch](../../docs/adr/0272-relaunch-windows-programs-in-one-boot.md)
+  A [paired launch](../../docs/adr/0305-relaunch-windows-programs-in-one-boot.md)
   permits one further selection after both tasks retire and the original
   allocator accounting is restored. In a separate
-  [recovery session](../../docs/adr/0273-replace-a-refused-windows-image.md)
+  [recovery session](../../docs/adr/0306-replace-a-refused-windows-image.md)
   a complete file may be refused before application admission. Only
   after planner retirement, source erasure and restoration of the boot
   baseline may the supervisor make one replacement selection. Files
   cannot select their own bindings or copy policy.
-  [ADR 0274](../../docs/adr/0274-relaunch-after-a-windows-read-failure.md)
+  [ADR 0307](../../docs/adr/0307-relaunch-after-a-windows-read-failure.md)
   allows a supervisor to signal an input device error after the first
   ROT13 write. A fresh selection follows the application's error exit
   and full retirement. Malformed input remains terminal.

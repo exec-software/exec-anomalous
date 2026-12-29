@@ -1,8 +1,8 @@
-# ADR 0272 — Relaunch Windows programs in one boot
+# ADR 0305 — Relaunch Windows programs in one boot
 
 - Status — Accepted for the optional x86-64 Ny vessel test
 - Date — 2026-12-28
-- Related decisions — [0257](0257-deliver-a-windows-image-after-boot.md), [0268](0268-accept-windows-input-after-a-write.md), [0270](0270-share-windows-image-placement.md) and [0271](0271-select-a-windows-program-after-boot.md)
+- Related decisions — [0257](0257-deliver-a-windows-image-after-boot.md), [0268](0301-accept-windows-input-after-a-write.md), [0270](0303-share-windows-image-placement.md) and [0271](0304-select-a-windows-program-after-boot.md)
 
 ## Context
 

@@ -1,8 +1,8 @@
-# ADR 0269 — Close Windows console handles independently
+# ADR 0302 — Close Windows console handles independently
 
 - Status — Accepted for the opt-in Windows x64 console clients
 - Date — 2026-12-28
-- Related decisions — [0008](0008-isolate-foreign-platform-compatibility.md), [0258](0258-exercise-windows-x64-console-imports.md) and [0264](0264-separate-windows-code-and-imports.md)
+- Related decisions — [0008](0008-isolate-foreign-platform-compatibility.md), [0258](0258-exercise-windows-x64-console-imports.md) and [0264](0298-separate-windows-code-and-imports.md)
 
 ## Context
 

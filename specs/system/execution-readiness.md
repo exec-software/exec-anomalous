@@ -1,8 +1,8 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker additional stacks (2026-12-28)
+## Android 16 linker BSS name (2026-12-28)
 
-The pinned x86-64 `linker64` runs twelve times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs seventeen times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -56,6 +56,65 @@ earlier mappings remain live. Bionic calls
 arguments. The supervisor leaves the protection request unanswered
 and withdraws the allocations in reverse order.
 
+The thirteenth launch rejects result 1 on that same protection request.
+After the zero reply, the first four pages are absent from the caller's
+page table. The remaining eight retain their original backing, write
+permission and execution restriction. The supervisor rejects copies
+into or out of the guard, including the seam, and validates the suffix.
+The observer receives two inputs for `sigaltstack(0x7fff0000e930, NULL)`.
+It holds that call without registering a signal stack. All twelve pages
+remain owned through withdrawal.
+
+The fourteenth launch delivers the 24-byte descriptor once. The
+observer checks a base of `0x180004000`, zero flags and a size of
+32,768 bytes. A proposed result of 1 leaves registration pending.
+Under the prepared reply the supervisor rereads the descriptor and
+validates the guard, writable suffix and exact thread. A zero reply
+registers the stack for that thread.
+
+Bionic requests `prctl` with five arguments to name the same range
+`thread signal stack`. The supervisor rechecks the active binding and
+the page permissions before retiring the thread. The name request
+remains pending. Signal delivery, replacement and disabling remain open.
+
+The fifteenth launch refuses result 1 on the naming request and then
+returns zero. The supervisor reads all 20 bytes at `0x600089c6` under
+the prepared reply, including the NUL. Only the registered suffix
+receives the label. The guard and the original random-state label
+remain in place. The next call revalidates the thread, both names and
+the guarded allocation. Bionic requests
+`mprotect(0x60180000, 40960, PROT_READ)` on its RELRO range. Three
+inputs are visible. This call remains pending until retirement.
+
+The sixteenth launch refuses result 1 on the protection request and
+accepts zero for the same pending call. The supervisor verifies the
+complete segment and compares the 40,960 relocated bytes before and
+after removing write permission. All ten pages remain readable. Write
+preflight fails on every page. The following writable load begins at
+`0x6018c000` after a two-page gap. Its first and last pages still
+accept write preflight.
+
+Bionic calls `prctl` at sequence 17 to name the 114,688 bytes starting
+at `0x6018d000` as `.bss`. This range excludes the initialized first
+page. The observer holds all five arguments. The supervisor verifies
+the protected contents, both earlier names, the registered stack and
+the guard again. It restores the original write permissions after
+retirement and before releasing any mapping.
+
+The seventeenth launch refuses result 1 for the BSS name and then
+returns zero on the same pending ticket. The supervisor derives the
+28-page tail from the initialized source span and the writable load.
+It verifies the five bytes at `0x6000d478`, including the terminating
+zero. All 29 pages of that load must match the live snapshot taken
+during refusal. Naming leaves the page permissions unchanged.
+
+At sequence 18 Bionic requests `mprotect(0x60198000, 16384, PROT_READ)`
+for `__dl___libc_globals`. The observer receives three inputs and holds
+the request. The supervisor rechecks all three labels, the registered
+word, alternate stack, guard and protected RELRO contents. All 29
+data pages still accept write preflight. Retirement removes the BSS
+name before restoring the earlier RELRO permissions.
+
 From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
@@ -79,8 +138,13 @@ loading, APKs and framework services remain open.
 [ADR 0261](../../docs/adr/0261-name-the-android-linker-random-state.md) ·
 [ADR 0262](../../docs/adr/0262-return-the-android-linker-scheduling-policy.md) ·
 [ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
-[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
-[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
+[ADR 0267](../../docs/adr/0267-protect-the-android-linker-stack-prefix.md) ·
+[ADR 0270](../../docs/adr/0270-register-the-android-linker-signal-stack.md) ·
+[ADR 0272](../../docs/adr/0272-name-the-android-linker-signal-stack.md) ·
+[ADR 0277](../../docs/adr/0277-protect-the-android-linker-relro-pages.md) ·
+[ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/07d955be9f6b02e77925b11c25dabd9ea0e8d0ed/README.md) ·
+[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20BSS.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 
@@ -2076,10 +2140,10 @@ establishes foreign or Electron compatibility.
 | Internal application profile | Proposed ADR 0048 implements eager x87/SSE2 ownership, current-task copies bounded to 4096 bytes, selected #DE/#UD/#GP/#PF containment, and last-current fault cleanup. All 28 targets passed on 265 unchanged frozen files, including two-size TCG and actual AMD-host KVM proofs. | Trusted removable fixture, not full untrusted-program admission. No TLS, AVX/XSAVE, #MF/#XM recovery, stable ABI, general loader, or Ny startup qualification. |
 | Bounded Ny object | Proposed ADR 0049 compiles one scalar source with the pinned SDK and preserves its emitted object, linking an inspected startup shim for initialized data, generated integer/f64 work, timer returns and failure/peer contrast. All 30 targets passed on 272 unchanged frozen files, including two-size TCG/AMD-host KVM proofs. | One fixed object and four narrow runtime hooks; no hosted runtime, general Ny target, arbitrary executable admission, stable application ABI or Antimatter execution. |
 | Bounded native application | Proposed ADR 0050 qualifies independent Rust editor/service tasks, canonical copied surface/input packets, seven real Antimatter reference states, terminal revocation and one deferred final presentation. All 33 matrix jobs passed on 291 unchanged frozen files, including two-size TCG/KVM and capture proofs. | Printable ASCII through 31 bytes, one undo entry, scripted commands and a 128×8 software surface. No full Electron editor, Ny frontend, physical input or stable application ABI; that checkpoint used host-extracted payloads. |
-| Windows x64 console | [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md) checks a PE32+ section in a user-mode Ny vessel. [ADR 0269](../../docs/adr/0269-close-windows-console-handles-independently.md) verifies independent stdout and stderr closure and invalid-handle errors. Wine and the guest agree on the surviving stream's 23-byte write. | Four pinned, statically bound clients. One thread and one native console. No handle allocation, general PE loading, NT syscalls, DLL runtime, GUI or IA-32. |
-| Windows x64 shared disk | [ADR 0271](../../docs/adr/0271-select-a-windows-program-after-boot.md) selects GetKey or ROT13 after boot. The driver supplies each release separately. [ADR 0272](../../docs/adr/0272-relaunch-windows-programs-in-one-boot.md) permits one more selection after retirement. [ADR 0273](../../docs/adr/0273-replace-a-refused-windows-image.md) allows one replacement after a clean image refusal. [ADR 0274](../../docs/adr/0274-relaunch-after-a-windows-read-failure.md) permits a second launch after ROT13 exits 1 on a simulated read failure. | Either two sequential launches or up to two offers for one launch. Two pinned profiles. No arbitrary executable selection or DLL loading. |
-| Windows x64 filter | [ADR 0266](../../docs/adr/0266-run-a-windows-text-filter.md) runs LTR Data ROT13 with separate code and import permissions, writable zero-fill and [one or two writes before EOF](../../docs/adr/0267-repeat-windows-console-input.md). | Buffered input takes 1–32 printable ASCII bytes. [Live input](../../docs/adr/0268-accept-windows-input-after-a-write.md) takes 1–16 bytes and one response up to the first count. Only zero-duration Sleep. |
-| Windows x64 GetKey | [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md) receives LTR Data GetKey over COM1 after boot. A separate Ny task resolves five imports. All 95 printable keys match Wine for echo and exit. GetKey and ROT13 [share placement checks](../../docs/adr/0270-share-windows-image-placement.md). | One pinned GetKey release, fixed placement policy, one input and one output byte. No general PE launcher. |
+| Windows x64 console | [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md) checks a PE32+ section in a user-mode Ny vessel. [ADR 0302](../../docs/adr/0302-close-windows-console-handles-independently.md) verifies independent stdout and stderr closure and invalid-handle errors. Wine and the guest agree on the surviving stream's 23-byte write. | Four pinned, statically bound clients. One thread and one native console. No handle allocation, general PE loading, NT syscalls, DLL runtime, GUI or IA-32. |
+| Windows x64 shared disk | [ADR 0304](../../docs/adr/0304-select-a-windows-program-after-boot.md) selects GetKey or ROT13 after boot. The driver supplies each release separately. [ADR 0305](../../docs/adr/0305-relaunch-windows-programs-in-one-boot.md) permits one more selection after retirement. [ADR 0306](../../docs/adr/0306-replace-a-refused-windows-image.md) allows one replacement after a clean image refusal. [ADR 0307](../../docs/adr/0307-relaunch-after-a-windows-read-failure.md) permits a second launch after ROT13 exits 1 on a simulated read failure. | Either two sequential launches or up to two offers for one launch. Two pinned profiles. No arbitrary executable selection or DLL loading. |
+| Windows x64 filter | [ADR 0299](../../docs/adr/0299-run-a-windows-text-filter.md) runs LTR Data ROT13 with separate code and import permissions, writable zero-fill and [one or two writes before EOF](../../docs/adr/0300-repeat-windows-console-input.md). | Buffered input takes 1–32 printable ASCII bytes. [Live input](../../docs/adr/0301-accept-windows-input-after-a-write.md) takes 1–16 bytes and one response up to the first count. Only zero-duration Sleep. |
+| Windows x64 GetKey | [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md) receives LTR Data GetKey over COM1 after boot. A separate Ny task resolves five imports. All 95 printable keys match Wine for echo and exit. GetKey and ROT13 [share placement checks](../../docs/adr/0303-share-windows-image-placement.md). | One pinned GetKey release, fixed placement policy, one input and one output byte. No general PE launcher. |
 | Userspace ELF loading | Proposed ADR 0051 implements a ring-3 parser of one canonical two-segment ELF64 profile, copied 96-byte inert plans, exact trusted-manifest admission, loader reclamation, and native/ELF route comparison. All 35 matrix jobs passed on 302 unchanged frozen files, including two-size TCG/KVM proofs and captures. | Inspected fixture with native `int 0xf4` startup/services. No arbitrary ELF, Linux personality, dynamic linker, TLS, foreign authority or stable loader API. |
 | Window content | Native immutable RGB8 frames, granted content owners, clipping, and complete-frame publication are implemented. | Producer and compositor share one trusted workspace vessel; no independent application or foreign graphics protocol. |
 | Reliquary and Covenant | Proposed architecture describes native entry/segment records, versioned chunks, governed context, provenance, signatures, and immutable generations. | No implemented Reliquary encoding/parser, signature policy, package resolver, or transactional artifact store. The ELF fixture is a separate format. |

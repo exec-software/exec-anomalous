@@ -10,7 +10,7 @@ status: measured
 The guest refused ROT13 when offered to the GetKey planner. It then
 accepted another complete transfer of ROT13 under its own profile.
 The original LTR Data code printed `Uryyb, Al!` and exited zero.
-The [recovery request](../../docs/adr/0273-replace-a-refused-windows-image.md)
+The [recovery request](../../docs/adr/0306-replace-a-refused-windows-image.md)
 is separate from [paired launches](2026-12-28%20Windows%20x64%20paired%20launches.md).
 
 ## Results

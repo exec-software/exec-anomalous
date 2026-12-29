@@ -84,6 +84,7 @@ mod source_zero_smoke;
 mod supervised_renderer_oracle;
 mod veil_application_artifact;
 mod veil_application_smoke;
+mod virtio_network_probe_smoke;
 mod workspace_dev;
 
 const sector_size: u64 = 512;
@@ -879,6 +880,7 @@ const all_kernel_features: &[&str] = &[
     source_execute_smoke::feature,
     source_write_smoke::feature,
     source_zero_smoke::feature,
+    virtio_network_probe_smoke::feature,
 ];
 const semantic_surface_target_name: &str = "x86_64-anomalous-semantic-surface";
 const semantic_surface_target_spec: &str = "targets/x86_64-anomalous-semantic-surface.json";
@@ -3026,6 +3028,26 @@ fn run() -> Result<(), String> {
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_program_smoke::verify_transcript(&transcript)
         }
+        Some("virtio-network-probe-image") => {
+            reject_extra_arguments(arguments)?;
+            virtio_network_probe_smoke::build().map(|_| ())
+        }
+        Some("virtio-network-probe-smoke") => {
+            reject_extra_arguments(arguments)?;
+            virtio_network_probe_smoke::smoke()
+        }
+        Some("verify-virtio-network-probe-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-virtio-network-probe-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = read_bounded_optional_utf8_file(
+                &path,
+                virtio_network_probe_smoke::transcript_byte_limit,
+            )?;
+            virtio_network_probe_smoke::verify_transcript(&transcript)
+        }
         Some("source-mapping-zero-image") => {
             reject_extra_arguments(arguments)?;
             source_zero_smoke::build().map(|_| ())
@@ -3704,6 +3726,10 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             workspace_dev::run(workspace_guard)
         }
+        Some("uniscreen-queue-image") => {
+            reject_extra_arguments(arguments)?;
+            workspace_dev::build_uniscreen_queue().map(|_| ())
+        }
         Some("uniscreen-image") => {
             reject_extra_arguments(arguments)?;
             workspace_dev::build_uniscreen().map(|_| ())
@@ -4114,7 +4140,7 @@ fn build_image_for_service(
     service: workspace_dev::service,
     resident_padding: Option<u32>,
 ) -> Result<built_image, String> {
-    if service == workspace_dev::service::uniscreen && kernel_features != [workspace_dev::feature] {
+    if service.is_uniscreen() && kernel_features != [workspace_dev::feature] {
         return Err("Uniscreen requires the workspace development kernel alone".into());
     }
     if resident_padding.is_some()
@@ -4353,7 +4379,9 @@ fn build_image_for_service(
     } else {
         None
     };
-    if service == workspace_dev::service::uniscreen {
+    if service == workspace_dev::service::uniscreen_queue {
+        build_kernel(&root, &["workspace_gpu_queue"])?;
+    } else if service.is_uniscreen() {
         build_kernel(&root, &["workspace_display_probe"])?;
     } else {
         build_kernel(&root, kernel_features)?;
@@ -4478,7 +4506,7 @@ fn build_image_for_service(
             }),
         kernel_link_options {
             resident_padding,
-            discard_unreferenced_sections: service == workspace_dev::service::uniscreen
+            discard_unreferenced_sections: service.is_uniscreen()
                 || native_editor_workspace::selected(kernel_features)
                 || shared_veil_smoke::selected(kernel_features)
                 || linux_tls_smoke::selected(kernel_features)
@@ -4624,7 +4652,7 @@ fn build_image_for_service(
         native_manifest_selected,
     )?;
 
-    let stage_2_elf = link_stage_2(&root, &build, service == workspace_dev::service::uniscreen)?;
+    let stage_2_elf = link_stage_2(&root, &build, service.is_uniscreen())?;
     let stage_2 = binary_from_elf(&root, &stage_2_elf, &build.join("threshold_stage_2.bin"))?;
     let stage_2_extent = inspect_extent(
         &stage_2,
@@ -8556,6 +8584,45 @@ fn run_qemu_circle_smoke(
     run_qemu_with_transcript(command, smoke_timeout, move |status, transcript| {
         verify_circle_smoke_output(status, transcript, fault_addresses)
     })
+}
+
+fn run_qemu_virtio_network_probe_smoke(image: &Path) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04")
+        // The backend is restricted, so nothing the guest sends could reach
+        // the host or any network. The guest has no network stack and this
+        // adds none: the device exists to be described, not spoken to.
+        .arg("-netdev")
+        .arg("user,id=probe0,restrict=on")
+        // disable-legacy forces the modern layout, which is the one the
+        // decode expects; a transitional device carries a different
+        // identity and would be a different proof.
+        .arg("-device")
+        .arg("virtio-net-pci,netdev=probe0,disable-legacy=on,disable-modern=off");
+    run_qemu_with_transcript(
+        command,
+        smoke_timeout,
+        verify_virtio_network_probe_smoke_output,
+    )
+}
+
+fn verify_virtio_network_probe_smoke_output(
+    status: ExitStatus,
+    transcript: &str,
+) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report virtio network probe success (process status: {:?})",
+            status.code()
+        ));
+    }
+    virtio_network_probe_smoke::verify_transcript(transcript)
 }
 
 fn run_qemu_control_smoke(image: &Path) -> Result<(), String> {
@@ -17296,7 +17363,7 @@ Usage:\n\
   cargo xtask smoke-linux-loader-cat boot and verify pinned cat at two RAM sizes\n\
   cargo xtask verify-linux-loader-cat-transcript LOG verify cat against its retained artifacts\n\
   cargo xtask build-android-linker build the Android 16 linker observation image\n\
-  cargo xtask smoke-android-linker verify Android linker startup through the 48 KiB stack allocation at two RAM sizes\n\
+  cargo xtask smoke-android-linker verify Android linker startup through BSS naming at two RAM sizes\n\
   cargo xtask verify-android-linker-transcript LOG verify a run against retained Android inputs\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
@@ -17372,6 +17439,7 @@ Usage:\n\
   cargo xtask owned-workspace-smoke verify its entry, input, pixels and cleanup\n\
   cargo xtask workspace-image build the persistent native window service image\n\
   cargo xtask workspace-run launch native windows, composition and configuration\n\
+  cargo xtask uniscreen-queue-image build the QEMU shared-memory Uniscreen image\n\
   cargo xtask uniscreen-image build the opt-in Ny Uniscreen guest image\n\
   cargo xtask uniscreen-run launch the Uniscreen in the workspace development guest\n\
   cargo xtask workspace-smoke verify native window interaction and fault withdrawal\n\
@@ -21573,6 +21641,7 @@ mod tests {
             source_execute_smoke::feature,
             source_write_smoke::feature,
             source_zero_smoke::feature,
+            virtio_network_probe_smoke::feature,
         ];
         let (proof_features, development_tail) =
             all_kernel_features.split_at(all_kernel_features.len() - development_features.len());

@@ -1,8 +1,8 @@
-# ADR 0271 — Select a Windows program after boot
+# ADR 0304 — Select a Windows program after boot
 
 - Status — Accepted for the optional x86-64 Ny vessel test
 - Date — 2026-12-28
-- Related decisions — [0257](0257-deliver-a-windows-image-after-boot.md), [0264](0264-separate-windows-code-and-imports.md), [0268](0268-accept-windows-input-after-a-write.md) and [0270](0270-share-windows-image-placement.md)
+- Related decisions — [0257](0257-deliver-a-windows-image-after-boot.md), [0264](0298-separate-windows-code-and-imports.md), [0268](0301-accept-windows-input-after-a-write.md) and [0270](0303-share-windows-image-placement.md)
 
 ## Context
 

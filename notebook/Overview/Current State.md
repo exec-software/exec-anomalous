@@ -11,9 +11,9 @@ domain: foundations
 ## Windows x64 checkpoint — GetKey and ROT13
 
 LTR Data's [ROT13 utility](../Development/2026-12-28%20Windows%20x64%20text%20filter.md)
-runs in a second opt-in image. It can now [display the first result](../../docs/adr/0268-accept-windows-input-after-a-write.md)
+runs in a second opt-in image. It can now [display the first result](../../docs/adr/0301-accept-windows-input-after-a-write.md)
 before the user enters a second line. The first input takes 1–16 printable
-ASCII bytes and sets the next read's capacity. The [buffered command](../../docs/adr/0267-repeat-windows-console-input.md)
+ASCII bytes and sets the next read's capacity. The [buffered command](../../docs/adr/0300-repeat-windows-console-input.md)
 still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/922a25c42ecd379f3921da2ad6846f41ed09176c/README.md#run-rot13).
 
 The publisher's x64 `getkey.exe` now runs as a separate user task.
@@ -50,26 +50,26 @@ its first write. ROT13 exits 1. After full retirement, the guest can
 [launch another program](../../docs/djinn.md#launch-another-program-after-a-failed-read)
 in the same boot. Recovery from a processor exception remains open.
 
-## Current Android checkpoint — Bionic requests a stack guard region
+## Current Android checkpoint — Bionic names the linker's BSS
 
-`./djinn run -- android-linker-smoke` runs twelve launches. The eleventh
-holds the 48 KiB allocation request. In the twelfth, Bionic receives
-`0x180000000` while the 12 KiB thread allocation and named random state
-remain live. It asks to remove access to the first 16 KiB with
-`mprotect(0x180000000, 16384, PROT_NONE)`. The guest holds this call
-and retires all three allocations in reverse order.
+`./djinn run -- android-linker-smoke` runs seventeen launches. Launch
+sixteen protects the linker's RELRO pages. Launch seventeen names the
+112 KiB zero-fill suffix of the following writable load `.bss`. Its
+initialized first page stays outside the name. The registered thread
+word and all other live data survive the naming call.
 
-Next, protect just those four pages, verify that the remaining eight
-stay writable and observe the next call. The dynamic API 35 program
-has only printed its 21 bytes on the stock emulator.
+The guest holds `mprotect(0x60198000, 16384, PROT_READ)` for the
+linker's libc globals. All four pages remain writable. No signal has
+been delivered. The dynamic API 35 program has only printed its 21
+bytes on the stock emulator.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
-[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md) ·
-[Linker measurements](../Development/2026-12-28%20Android%20Linker%20Additional%20Stacks.md)
+[ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/07d955be9f6b02e77925b11c25dabd9ea0e8d0ed/README.md) ·
+[Linker measurements](../Development/2026-12-28%20Android%20Linker%20BSS.md)
 
 Keep Linux as a regression while Android work continues. The Windows
 console experiment runs independently of Android and the Apple work.

@@ -6,13 +6,18 @@ here=$(CDPATH='' cd -P -- "$(dirname -- "$0")/.." && pwd)
 pipeline=$(CDPATH='' cd -P -- "$here/../.." && pwd)
 sdk=${NIL_SDK:-"$pipeline/djinn-runtime/nil-sdk"}
 case $sdk in /*) ;; *) sdk="$PWD/$sdk" ;; esac
-if [ -x "$sdk/build/bin/nilcompiler" ] && [ -d "$sdk/nilstd/src" ]; then
-    compiler="$sdk/build/bin/nilcompiler"
-    stdlib="$sdk/nilstd/src"
-elif [ -f "$sdk/nilcompiler" ] && [ -x "$sdk/nilcompiler" ] && [ -d "$sdk/nilstd" ]; then
-    compiler="$sdk/nilcompiler"
-    stdlib="$sdk/nilstd"
-else
+compiler="$sdk/nilcompiler"
+stdlib="$sdk/nilstd"
+if [ -d "$sdk/nilstd/src" ]; then
+    for dir in .execute/djinn-void/cmake/bin build/cmake/bin build/bin; do
+        if [ -f "$sdk/$dir/nilcompiler" ] && [ -x "$sdk/$dir/nilcompiler" ]; then
+            compiler="$sdk/$dir/nilcompiler"
+            stdlib="$sdk/nilstd/src"
+            break
+        fi
+    done
+fi
+if [ ! -f "$compiler" ] || [ ! -x "$compiler" ] || [ ! -d "$stdlib" ]; then
     printf '%s\n' 'Set NIL_SDK to an installed NIL SDK or a built framework checkout.' >&2
     exit 2
 fi

@@ -1,8 +1,8 @@
-# ADR 0274 — Relaunch after a Windows read failure
+# ADR 0307 — Relaunch after a Windows read failure
 
 - Status — Accepted for the optional x86-64 Ny vessel test
 - Date — 2026-12-28
-- Related decisions — [0268](0268-accept-windows-input-after-a-write.md), [0272](0272-relaunch-windows-programs-in-one-boot.md) and [0273](0273-replace-a-refused-windows-image.md)
+- Related decisions — [0268](0301-accept-windows-input-after-a-write.md), [0272](0305-relaunch-windows-programs-in-one-boot.md) and [0273](0306-replace-a-refused-windows-image.md)
 
 ## Context
 

@@ -1,8 +1,8 @@
-# ADR 0267 — Repeat Windows console input
+# ADR 0300 — Repeat Windows console input
 
 - Status — Accepted for the pinned ROT13 x64 image
 - Date — 2026-12-28
-- Related decisions — [0264](0264-separate-windows-code-and-imports.md), [0265](0265-assemble-the-public-workspace-during-setup.md) and [0266](0266-run-a-windows-text-filter.md)
+- Related decisions — [0264](0298-separate-windows-code-and-imports.md), [0265](0265-assemble-the-public-workspace-during-setup.md) and [0266](0299-run-a-windows-text-filter.md)
 
 ## Context
 

@@ -6,10 +6,60 @@ from pathlib import Path
 import os
 import subprocess
 import sys
+import tomllib
 
 import anomalous_components as components
 import anomalous_targets as system
 import anomalous_quality as quality
+
+
+def _required_units(root: Path, name: str) -> tuple[str, ...]:
+    if name == "ci":
+        return ("oculus", "eidolon")
+    if name in (
+        "uniscreen-image",
+        "uniscreen-run",
+        "uniscreen-smoke",
+        *system._uniscreen_radeon,
+        "uniscreen-queue-image",
+        "uniscreen-sdma-guest-smoke",
+        *system._uniscreen_queue,
+    ):
+        # Cargo loads the whole workspace before running xtask. Follow its
+        # member list so new library and vessel mounts are checked as well.
+        manifest = tomllib.loads((root / "Cargo.toml").read_text("utf-8"))
+        members = manifest.get("workspace", {}).get("members")
+        if not isinstance(members, list) or not all(isinstance(m, str) for m in members):
+            raise ValueError("expected a workspace.members list in Cargo.toml")
+        mounts = (m for m in members if m.startswith(("crates/", "vessels/")))
+        return ("oculus", "vesper/radeon", "vesper/edid", "vessels/atoma", *mounts)
+    if name in ("vesper-sdma-policy-smoke", "vesper-sdma-memory-smoke"):
+        return ("vesper/radeon",)
+    if name == "uniscreen-render-smoke":
+        # rustc compiles the standalone rasterizer without Cargo.
+        return ("vessels/workspace-service",)
+    # The strict VM checks compile the guest model with Atoma.
+    if name in system._uniscreen_proofs:
+        return ("oculus", "vessels/atoma")
+    if name.startswith("ny-vessel-") or name in (
+        "check",
+        "windows-x64-guest-smoke",
+        "windows-x64-getkey",
+        "windows-x64-getkey-image",
+        "windows-x64-getkey-smoke",
+        "windows-x64-selectable-image",
+        "windows-x64-selectable-smoke",
+        "windows-x64-pair-smoke",
+        "windows-x64-recover-smoke",
+        "windows-x64-failover-smoke",
+        "windows-x64-rot13",
+        "windows-x64-rot13-image",
+        "windows-x64-rot13-live",
+        "windows-x64-rot13-live-smoke",
+        "windows-x64-rot13-smoke",
+    ):
+        return ("oculus",)
+    return ()
 
 
 def dispatch(root: Path, command: str, args: list[str]) -> int:
@@ -63,29 +113,8 @@ def dispatch(root: Path, command: str, args: list[str]) -> int:
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     if name == "ci" and args:
         return 2
-    if (root / ".gitmodules").is_file() and (
-        name
-        in (
-            "ci",
-            "check",
-            "windows-x64-guest-smoke",
-            "windows-x64-selectable-image",
-            "windows-x64-selectable-smoke",
-            "windows-x64-pair-smoke",
-            "windows-x64-recover-smoke",
-            "windows-x64-failover-smoke",
-            "windows-x64-getkey",
-            "windows-x64-getkey-image",
-            "windows-x64-getkey-smoke",
-            "windows-x64-rot13",
-            "windows-x64-rot13-image",
-            "windows-x64-rot13-live",
-            "windows-x64-rot13-live-smoke",
-            "windows-x64-rot13-smoke",
-        )
-        or name.startswith("ny-vessel-")
-    ):
-        required = ["oculus", "eidolon"] if name == "ci" else ["oculus"]
+    required = _required_units(root, name) if (root / ".gitmodules").is_file() else ()
+    if required:
         status = subprocess.run(
             [sys.executable, "-I", "-B", "tools/source_units.py", "verify", *required],
             cwd=root,

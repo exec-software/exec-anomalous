@@ -1,8 +1,8 @@
-# ADR 0273 — Replace a refused Windows image
+# ADR 0306 — Replace a refused Windows image
 
 - Status — Accepted for the optional x86-64 Ny vessel test
 - Date — 2026-12-28
-- Related decisions — [0257](0257-deliver-a-windows-image-after-boot.md), [0270](0270-share-windows-image-placement.md), [0271](0271-select-a-windows-program-after-boot.md) and [0272](0272-relaunch-windows-programs-in-one-boot.md)
+- Related decisions — [0257](0257-deliver-a-windows-image-after-boot.md), [0270](0303-share-windows-image-placement.md), [0271](0304-select-a-windows-program-after-boot.md) and [0272](0305-relaunch-windows-programs-in-one-boot.md)
 
 ## Context
 

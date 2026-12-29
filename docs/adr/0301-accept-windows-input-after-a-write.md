@@ -1,8 +1,8 @@
-# ADR 0268 — Accept Windows input after a write
+# ADR 0301 — Accept Windows input after a write
 
 - Status — Accepted for the opt-in ROT13 guest
 - Date — 2026-12-28
-- Related decisions — [0257](0257-deliver-a-windows-image-after-boot.md), [0266](0266-run-a-windows-text-filter.md) and [0267](0267-repeat-windows-console-input.md)
+- Related decisions — [0257](0257-deliver-a-windows-image-after-boot.md), [0266](0299-run-a-windows-text-filter.md) and [0267](0300-repeat-windows-console-input.md)
 
 ## Context
 
