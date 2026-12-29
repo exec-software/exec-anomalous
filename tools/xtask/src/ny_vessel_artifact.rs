@@ -680,6 +680,8 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         "x86_64_console_catalog_",
         "x86_64_enter_ny_vessel_",
         "x86_64_ny_plan_",
+        "x86_64_ny_key_",
+        "ny_vessel_layout",
     ]
     .iter()
     .any(|name| symbols.contains(name))
@@ -695,6 +697,10 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         b"console_input_recipient",
         b"kernel.console_vessel.",
         b"ny_plan_policy_mismatch",
+        b"ny_plan_selection_",
+        b"ny_vessel_handoff_state_invalid",
+        b"ny_vessel_rollback_state_invalid",
+        b"ny_vessel_peer_live_required",
     ] {
         if count_subslice(bytes, marker) != 0 {
             return Err("normal kernel contains Ny vessel test data".into());
@@ -729,6 +735,8 @@ mod tests {
             "x86_64_ny_plan_input_end",
             "x86_64_ny_plan_code_start",
             "x86_64_ny_plan_exit",
+            "x86_64_ny_key_digest",
+            "ny_vessel_layout",
             "ny_peer_plan",
             "ny_vessel_test",
         ] {
@@ -743,6 +751,15 @@ mod tests {
             b"console_input_recipient",
             b"kernel.console_vessel.exited",
             b"ny_plan_policy_mismatch",
+            b"ny_plan_selection_invalid",
+            b"ny_plan_selection_early",
+            b"ny_vessel_handoff_state_invalid",
+            b"ny_vessel_rollback_state_invalid",
+            b"kernel.ny_vessel.next",
+            b"kernel.ny_vessel.retry",
+            b"kernel.ny_vessel.image.refused",
+            b"kernel.ny_vessel.peer.failed",
+            b"ny_vessel_peer_live_required",
             b"xxSetConsoleMode\0yyGetStdHandle\0zzKERNEL32.dll\0",
         ] {
             assert!(verify_absent("", marker).is_err());

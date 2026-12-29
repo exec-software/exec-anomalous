@@ -238,9 +238,26 @@ def targets() -> dict[str, str]:
         "windows-x64-getkey-launch": "Boot a built image with a separate GetKey file and optional key",
         "windows-x64-getkey-smoke": "Verify independent file delivery, GetKey input, echo and exit",
         "windows-x64-getkey-wine": "Compare GetKey on the host with Wine",
-        "windows-x64-inspect": "Build and validate the two-import Windows PE32+ fixture",
-        "windows-x64-wine-reference": "Check the Windows x64 console client against host Wine",
-        "windows-x64-guest-smoke": "Trace the Windows x64 console call in the Ny vessel",
+        "windows-x64-failover": "Fail a live ROT13 read after one write, retire the program and launch a fresh selection",
+        "windows-x64-failover-smoke": "Check Windows application exit and relaunch after a failed read",
+        "windows-x64-recover": "Reject a mismatched Windows image and run a fresh selection in the same boot",
+        "windows-x64-recover-smoke": "Check Windows image rollback, successful replacement and terminal refusals",
+        "windows-x64-pair": "Run two Windows applications in sequence on a single boot of the selectable disk",
+        "windows-x64-pair-smoke": "Check Windows launches, retirement and refusal of invalid second requests in one boot",
+        "windows-x64-selectable-image": "Build one disk for both Windows utilities without their executables",
+        "windows-x64-selectable-launch": "Choose GetKey, ROT13 or live ROT13 on an existing two-profile disk",
+        "windows-x64-selectable-smoke": "Run both Windows utilities on one disk and check crossed files and invalid selections",
+        "windows-x64-rot13": "Boot LTR Data ROT13 with up to 32 printable ASCII characters",
+        "windows-x64-rot13-live": "Read a second line after the Windows ROT13 utility writes its first result",
+        "windows-x64-rot13-live-launch": "Run live ROT13 with a built image, separate executable and first input",
+        "windows-x64-rot13-live-smoke": "Check the live ROT13 prompt, a second input, EOF and late refusals",
+        "windows-x64-rot13-image": "Build the ROT13 guest image without an executable",
+        "windows-x64-rot13-launch": "Boot a built image with a separate ROT13 file and optional text",
+        "windows-x64-rot13-smoke": "Verify ROT13 file delivery, text output, EOF and exit",
+        "windows-x64-rot13-wine": "Compare ROT13 on the host with Wine",
+        "windows-x64-inspect": "Build and validate four Windows x64 console fixtures",
+        "windows-x64-wine-reference": "Check Windows console writes and handle closure against Wine",
+        "windows-x64-guest-smoke": "Trace Windows console writes and independent handle closure in Ny",
         "android-ndk-inspect": "Test the Android NDK artifact inspector",
         "verify-darwin-runtime-log": "Replay the retained Darwin runtime transcript",
         "verify-darwin-c-log": "Replay the retained Darwin C consumer transcript",
@@ -1007,16 +1024,88 @@ def run(root: Path, name: str, args: list[str]) -> int:
             work.cargo(
                 name.removeprefix("crate-"), "--offline", "--package", "anomalous-" + args[0]
             )
-        elif name in ("windows-x64-getkey", "windows-x64-getkey-launch"):
-            launch = name == "windows-x64-getkey-launch"
-            if launch and (len(args) not in (2, 3) or not all(args[:2])):
-                print(f"Usage: ./djinn run -- {name} IMAGE_DIR EXE [KEY]", file=sys.stderr)
+        elif name in (
+            "windows-x64-selectable-launch",
+            "windows-x64-pair",
+            "windows-x64-recover",
+            "windows-x64-failover",
+        ):
+            limits = {"getkey": 1, "rot13": 32, "live": 16}
+
+            def valid_input(profile: str, text: str) -> bool:
+                return (
+                    1 <= len(text) <= limits.get(profile, 0)
+                    and text.isascii()
+                    and text.isprintable()
+                )
+
+            if name in ("windows-x64-recover", "windows-x64-failover"):
+                mode = name.removeprefix("windows-x64-")
+                first = "FIRST_TEXT" if mode == "failover" else "getkey|rot13"
+                usage = f"IMAGE_DIR GETKEY_EXE ROT13_EXE {first} getkey|rot13|live TEXT"
+                valid = (
+                    len(args) == 6
+                    and all(args[:3])
+                    and (
+                        valid_input("live", args[3])
+                        if mode == "failover"
+                        else args[3] in ("getkey", "rot13")
+                    )
+                    and valid_input(args[4], args[5])
+                )
+            elif name == "windows-x64-pair":
+                mode = "pair"
+                usage = "IMAGE_DIR GETKEY_EXE ROT13_EXE MODE1 TEXT1 MODE2 TEXT2 (modes: getkey, rot13, live)"
+                valid = (
+                    len(args) == 7
+                    and all(args[:3])
+                    and valid_input(args[3], args[4])
+                    and valid_input(args[5], args[6])
+                )
+            else:
+                mode = "launch"
+                usage = "IMAGE_DIR getkey|rot13|live EXE TEXT"
+                valid = len(args) == 4 and args[0] and args[2] and valid_input(args[1], args[3])
+            if not valid:
+                print(f"Usage: ./djinn run -- {name} {usage}", file=sys.stderr)
                 return 2
-            keys = args[2:] if launch else args
-            if len(keys) > 1 or (keys and not (len(keys[0]) == 1 and " " <= keys[0] <= "~")):
-                print(f"{name} accepts one optional printable ASCII key", file=sys.stderr)
+            work.command("tools/windows-x64/selectable.sh", mode, *args)
+        elif name.removesuffix("-launch") in (
+            "windows-x64-getkey",
+            "windows-x64-rot13",
+            "windows-x64-rot13-live",
+        ):
+            launch = name.endswith("-launch")
+            target = name.removesuffix("-launch").removeprefix("windows-x64-")
+            live = target.endswith("-live")
+            program = target.removesuffix("-live")
+            label, limit = {
+                "getkey": ("[KEY]", 1),
+                "rot13": ("[TEXT]", 32),
+                "rot13-live": ("FIRST", 16),
+            }[target]
+            values = args[2:] if launch else args
+            if (launch and (len(args) < 2 or not all(args[:2]))) or (live and len(values) != 1):
+                prefix = "IMAGE_DIR EXE " if launch else ""
+                print(f"Usage: ./djinn run -- {name} {prefix}{label}", file=sys.stderr)
                 return 2
-            work.command("tools/windows-x64/getkey.sh", "launch" if launch else "run", *args)
+            if len(values) > 1 or any(
+                not (1 <= len(value) <= limit and value.isascii() and value.isprintable())
+                for value in values
+            ):
+                expected = (
+                    "printable ASCII key"
+                    if limit == 1
+                    else f"text argument of 1 to {limit} printable ASCII characters"
+                )
+                qualifier = "" if live else "optional "
+                print(f"{name} accepts one {qualifier}{expected}", file=sys.stderr)
+                return 2
+            if live:
+                mode = "live-launch" if launch else "live"
+            else:
+                mode = "launch" if launch else "run"
+            work.command(f"tools/windows-x64/{program}.sh", mode, *args)
         elif args:
             print(f"{name} takes no arguments", file=sys.stderr)
             return 2
@@ -1068,8 +1157,17 @@ def run(root: Path, name: str, args: list[str]) -> int:
                 print(f"Run git submodule update --init {Path(script).parents[1]}", file=sys.stderr)
                 return 1
             work.command(script, action, env={"NIL_SDK": _nil_sdk(work)})
-        elif name.startswith("windows-x64-getkey-"):
-            work.command("tools/windows-x64/getkey.sh", name.removeprefix("windows-x64-getkey-"))
+        elif name in (
+            "windows-x64-pair-smoke",
+            "windows-x64-recover-smoke",
+            "windows-x64-failover-smoke",
+        ):
+            work.command("tools/windows-x64/selectable.sh", name.removeprefix("windows-x64-"))
+        elif name.startswith(
+            ("windows-x64-getkey-", "windows-x64-rot13-", "windows-x64-selectable-")
+        ):
+            program, mode = name.removeprefix("windows-x64-").split("-", 1)
+            work.command(f"tools/windows-x64/{program}.sh", mode)
         elif name == "windows-x64-inspect":
             work.command("tools/windows-x64/proof.sh", "inspect")
         elif name == "windows-x64-wine-reference":

@@ -204,8 +204,32 @@ pub(super) fn smoke() -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum expected_peer<'a> {
+    native,
+    echo(u8, u8),
+    filter {
+        first: &'a str,
+        second: &'a str,
+        output: &'a str,
+        live: bool,
+    },
+}
+
+impl<'a> expected_peer<'a> {
+    fn buffered_filter(input: &'a str, output: &'a str) -> Self {
+        let (first, second) = input.split_at(input.len().min(filter_chunk_bytes));
+        Self::filter {
+            first,
+            second,
+            output,
+            live: false,
+        }
+    }
+}
+
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    verify_records(transcript, None, &[])
+    verify_records(transcript, expected_peer::native, &[], false)
 }
 
 /// The caller supplies the injected byte and expected exit independently.
@@ -215,7 +239,12 @@ pub(super) fn verify_serial_peer_transcript(
     input_byte: u8,
     exit_code: u8,
 ) -> Result<(), String> {
-    verify_records(transcript, Some((input_byte, exit_code)), &[])
+    verify_records(
+        transcript,
+        expected_peer::echo(input_byte, exit_code),
+        &[],
+        false,
+    )
 }
 
 pub(super) fn verify_planned_peer_transcript(
@@ -223,7 +252,12 @@ pub(super) fn verify_planned_peer_transcript(
     input_byte: u8,
     exit_code: u8,
 ) -> Result<(), String> {
-    verify_records(transcript, Some((input_byte, exit_code)), &[prepared_image])
+    verify_records(
+        transcript,
+        expected_peer::echo(input_byte, exit_code),
+        &[prepared_image],
+        false,
+    )
 }
 
 pub(super) fn verify_streamed_peer_transcript(
@@ -233,9 +267,89 @@ pub(super) fn verify_streamed_peer_transcript(
 ) -> Result<(), String> {
     verify_records(
         transcript,
-        Some((input_byte, exit_code)),
+        expected_peer::echo(input_byte, exit_code),
         &[accepted_stream, prepared_stream],
+        false,
     )
+}
+
+pub(super) fn verify_sectioned_peer_transcript(
+    transcript: &str,
+    input_byte: u8,
+    exit_code: u8,
+    selected: bool,
+) -> Result<(), String> {
+    verify_records(
+        transcript,
+        expected_peer::echo(input_byte, exit_code),
+        &[accepted_stream, prepared_stream, section_permissions],
+        selected,
+    )
+}
+
+const filter_chunk_bytes: usize = 16;
+const filter_frame_bytes: usize = 2 * filter_chunk_bytes;
+
+fn check_filter_text(name: &str, text: &str, min: usize, max: usize) -> Result<(), String> {
+    if !(min..=max).contains(&text.len()) || !text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+        return Err(format!(
+            "{name} must contain {min} to {max} printable ASCII characters"
+        ));
+    }
+    Ok(())
+}
+
+/// One or two length-preserving deliveries followed by EOF. The host
+/// supplies both byte strings independently of what the guest recorded.
+pub(super) fn verify_filter_peer_transcript(
+    transcript: &str,
+    input: &str,
+    output: &str,
+    selected: bool,
+) -> Result<(), String> {
+    check_filter_text("INPUT", input, 1, filter_frame_bytes)?;
+    check_filter_text("OUTPUT", output, 1, filter_frame_bytes)?;
+    if input.len() != output.len() {
+        return Err("filter output length must match the input length".into());
+    }
+    verify_records(
+        transcript,
+        expected_peer::buffered_filter(input, output),
+        &[accepted_filter, prepared_filter, section_permissions],
+        selected,
+    )
+}
+
+/// The program retries with the preceding write count. An empty response
+/// at that boundary is EOF, so no second delivery or write can follow.
+pub(super) fn verify_live_filter_peer_transcript(
+    transcript: &str,
+    first: &str,
+    second: &str,
+    output: &str,
+    selected: bool,
+) -> Result<(), String> {
+    check_filter_text("FIRST", first, 1, filter_chunk_bytes)?;
+    check_filter_text("SECOND", second, 0, first.len())?;
+    check_filter_text("OUTPUT", output, 1, filter_frame_bytes)?;
+    if first.len() + second.len() != output.len() {
+        return Err("filter output length must match the input length".into());
+    }
+    verify_records(
+        transcript,
+        expected_peer::filter {
+            first,
+            second,
+            output,
+            live: true,
+        },
+        &[accepted_filter, prepared_filter, section_permissions],
+        selected,
+    )
+}
+
+fn filter_hex(text: &str) -> String {
+    text.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
 
 // Each profile has an exact sequence immediately after readiness. Check it
@@ -243,54 +357,357 @@ pub(super) fn verify_streamed_peer_transcript(
 const prepared_image: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":384,"bindings":5,"planner_exits":1,"planner_released":true}"#;
 const accepted_stream: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.accepted","level":"info","transport":"com1","input_bytes":9864,"sha256":"2f27a4973bb8a036a1383daac8be8bb2f775d39da37da4e080ca6536e7432cea"}"#;
 const prepared_stream: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":384,"bindings":5,"planner_exits":1,"planner_released":true,"source_released":true}"#;
+const accepted_filter: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.accepted","level":"info","transport":"com1","input_bytes":9864,"sha256":"990842d8ea734d2756a2ec3636a9c09b88036e58295f02b244ee7f5c35ce49b7"}"#;
+const prepared_filter: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":524,"bindings":5,"planner_exits":1,"planner_released":true,"source_released":true,"zeroed_bytes":8192}"#;
+const section_permissions: &str = r#"{"schema":1,"event":"kernel.ny_vessel.image.sections","level":"info","code_pages":1,"read_only_pages":1,"code_writable":false,"data_writable":false,"data_executable":false,"verified":true}"#;
+
+// Each serial write is preceded by a separate input rite. Compare both
+// sides of each delivery so a correct overall byte string cannot hide a
+// repeated, shifted or omitted write.
+fn verify_peer_write(
+    peer: &structured_record,
+    expected: expected_peer<'_>,
+    index: usize,
+) -> Result<(), String> {
+    let event = expected_events[15];
+    let mut fields = vec![
+        "sequence",
+        "status",
+        "bytes",
+        "composed_by",
+        "issued_by",
+        "from_region",
+        "entered_ny",
+    ];
+    let sequence = if matches!(expected, expected_peer::native) {
+        1
+    } else {
+        let delivery = index as u64 + 1;
+        fields.extend(["grant", "delivery_sequence"]);
+        require_number(peer, event, "grant", 37)?;
+        require_number(peer, event, "delivery_sequence", delivery)?;
+        2 * delivery
+    };
+    let bytes = match expected {
+        expected_peer::native => expected_peer_bytes,
+        expected_peer::echo(input, _) => {
+            fields.extend(["input_byte", "output_byte"]);
+            require_number(peer, event, "input_byte", u64::from(input))?;
+            require_number(peer, event, "output_byte", u64::from(input))?;
+            1
+        }
+        expected_peer::filter {
+            first,
+            second,
+            output,
+            ..
+        } => {
+            // Both strings are checked for equal total length and ASCII before parsing.
+            let (input, start) = if index == 0 {
+                (first, 0)
+            } else {
+                (second, first.len())
+            };
+            let output = &output[start..start + input.len()];
+            fields.extend(["input_hex", "output_hex"]);
+            require_string(peer, event, "input_hex", &filter_hex(input))?;
+            require_string(peer, event, "output_hex", &filter_hex(output))?;
+            input.len() as u64
+        }
+    };
+    require_control_header(peer, event, &fields)?;
+    require_number(peer, event, "sequence", sequence)?;
+    require_string(peer, event, "status", "ok")?;
+    require_number(peer, event, "bytes", bytes)?;
+    require_string(peer, event, "composed_by", "image")?;
+    require_string(peer, event, "issued_by", "binding")?;
+    require_bool(peer, event, "from_region", false)?;
+    require_bool(peer, event, "entered_ny", false)
+}
+
+const selection_prompt: &str = r#"{"schema":1,"event":"kernel.ny_vessel.select","level":"info","protocol":"NYS1","profiles":2}"#;
+const selected_key: &str =
+    r#"{"schema":1,"event":"kernel.ny_vessel.selected","level":"info","profile":"getkey"}"#;
+const selected_filter: &str =
+    r#"{"schema":1,"event":"kernel.ny_vessel.selected","level":"info","profile":"rot13"}"#;
+
+const next_prompt: &str =
+    r#"{"schema":1,"event":"kernel.ny_vessel.next","level":"info","protocol":"NYN1","launch":2}"#;
+
+const retired_read_failure: &str = r#"{"schema":1,"event":"kernel.ny_vessel.peer.failed","level":"info","launch":1,"profile":"rot13","operation":"ReadFile","code":1,"deliveries":1,"retired":true}"#;
+
+const retry_prompt: &str =
+    r#"{"schema":1,"event":"kernel.ny_vessel.retry","level":"info","protocol":"NYN1","attempt":2}"#;
+
+enum session_start<'a> {
+    direct,
+    selected,
+    paired(expected_peer<'a>),
+    failover(expected_peer<'a>),
+    refused {
+        confirmation: &'static str,
+        reason: &'a str,
+    },
+}
+
+// A failed ReadFile follows one committed live write. The program itself
+// takes its error exit. Both runs still contribute to the paired totals.
+pub(super) fn verify_failover_transcript(
+    transcript: &str,
+    first_text: &str,
+    replacement: [&str; 3],
+) -> Result<(), String> {
+    let first = ["live", first_text, ""];
+    let [first_output, next_output] = [first, replacement].map(filter_output);
+    let first = paired_peer(first, &first_output)?;
+    let next = paired_peer(replacement, &next_output)?;
+    verify_session(
+        transcript,
+        next,
+        next.image_records(),
+        session_start::failover(first),
+    )
+}
+
+// The rejected offer has no console input, application entry or exit.
+// Only a refusal after a complete transfer and a retired planner is eligible.
+pub(super) fn verify_recovery_transcript(
+    transcript: &str,
+    first_profile: &str,
+    reason: &str,
+    replacement: [&str; 3],
+) -> Result<(), String> {
+    let confirmation = match first_profile {
+        "getkey" => selected_key,
+        "rot13" => selected_filter,
+        _ => return Err("expected getkey or rot13 for the refused image".into()),
+    };
+    if !matches!(
+        reason,
+        "ny_plan_declined" | "ny_plan_policy_mismatch" | "ny_plan_digest_mismatch"
+    ) {
+        return Err("expected a recoverable Ny image refusal".into());
+    }
+    let output = filter_output(replacement);
+    let peer = paired_peer(replacement, &output)?;
+    verify_session(
+        transcript,
+        peer,
+        peer.image_records(),
+        session_start::refused {
+            confirmation,
+            reason,
+        },
+    )
+}
+
+fn filter_output([_, text, extra]: [&str; 3]) -> String {
+    text.bytes()
+        .chain(extra.bytes())
+        .map(|byte| {
+            char::from(match byte {
+                b'A'..=b'M' | b'a'..=b'm' => byte + 13,
+                b'N'..=b'Z' | b'n'..=b'z' => byte - 13,
+                _ => byte,
+            })
+        })
+        .collect()
+}
+
+// Expectations for both applications come from the requested inputs. In
+// particular a second launch of the same executable starts at delivery one.
+pub(super) fn verify_pair_transcript(
+    transcript: &str,
+    first: [&str; 3],
+    second: [&str; 3],
+) -> Result<(), String> {
+    let [first_output, second_output] = [first, second].map(filter_output);
+    let first = paired_peer(first, &first_output)?;
+    let second = paired_peer(second, &second_output)?;
+    verify_session(
+        transcript,
+        second,
+        second.image_records(),
+        session_start::paired(first),
+    )
+}
+
+fn paired_peer<'a>(
+    [mode, text, extra]: [&'a str; 3],
+    output: &'a str,
+) -> Result<expected_peer<'a>, String> {
+    match mode {
+        "getkey" if extra.is_empty() => {
+            check_filter_text("KEY", text, 1, 1)?;
+            let key = text.as_bytes()[0];
+            Ok(expected_peer::echo(key, key | 32))
+        }
+        "rot13" if extra.is_empty() => {
+            check_filter_text("INPUT", text, 1, filter_frame_bytes)?;
+            Ok(expected_peer::buffered_filter(text, output))
+        }
+        "live" => {
+            check_filter_text("FIRST", text, 1, filter_chunk_bytes)?;
+            check_filter_text("SECOND", extra, 0, text.len())?;
+            Ok(expected_peer::filter {
+                first: text,
+                second: extra,
+                output,
+                live: true,
+            })
+        }
+        _ => Err("expected getkey, rot13 or live with extra input only for live".into()),
+    }
+}
+
+impl expected_peer<'_> {
+    fn image_records(self) -> &'static [&'static str] {
+        match self {
+            Self::echo(..) => &[accepted_stream, prepared_stream, section_permissions],
+            Self::filter { .. } => &[accepted_filter, prepared_filter, section_permissions],
+            Self::native => &[],
+        }
+    }
+
+    fn deliveries(self) -> u64 {
+        match self {
+            Self::native => 0,
+            Self::echo(..) => 1,
+            Self::filter { second, .. } => 1 + u64::from(!second.is_empty()),
+        }
+    }
+}
+
+type serial_lines<'a> = std::iter::Enumerate<std::str::Lines<'a>>;
+
+fn read_record(lines: &mut serial_lines<'_>, event: &str) -> Result<structured_record, String> {
+    let (index, line) = lines
+        .find(|(_, line)| !line.trim().is_empty())
+        .ok_or_else(|| format!("missing Ny vessel record {event}"))?;
+    let line = line.trim();
+    if !line.starts_with('{') {
+        return Err(format!(
+            "Ny vessel has unstructured serial line {}",
+            index + 1
+        ));
+    }
+    let record = json_parser::new(line)
+        .parse_record()
+        .map_err(|error| format!("malformed Ny vessel record {}: {error}", index + 1))?;
+    require_string(&record, event, "event", event)?;
+    require_number(&record, event, "schema", 1)?;
+    require_string(&record, event, "level", "info")?;
+    Ok(record)
+}
 
 fn verify_records(
     transcript: &str,
-    serial_peer: Option<(u8, u8)>,
+    expected: expected_peer<'_>,
     image_records: &[&str],
+    selected: bool,
 ) -> Result<(), String> {
-    let mut records = Vec::new();
-    let mut lines = transcript.lines().enumerate();
-    while let Some((index, line)) = lines.next() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if !line.starts_with('{') {
-            return Err(format!(
-                "Ny vessel has unstructured serial line {}",
-                index + 1
-            ));
-        }
-        let record = json_parser::new(line)
-            .parse_record()
-            .map_err(|error| format!("malformed Ny vessel record {}: {error}", index + 1))?;
-        let event = expected_events
-            .get(records.len())
-            .ok_or("extra Ny vessel lifecycle record")?;
-        require_string(&record, event, "event", event)?;
-        require_number(&record, event, "schema", 1)?;
-        require_string(&record, event, "level", "info")?;
-        records.push(record);
-        if *event == "kernel.ny_vessel.ready" {
-            for expected in image_records {
-                if lines.next().map(|(_, line)| line) != Some(*expected) {
-                    return Err(format!(
-                        "expected exact image record after Ny vessel ready: {expected}"
-                    ));
-                }
-            }
-        }
-    }
-    if records.len() != expected_events.len() {
-        return Err("missing Ny vessel lifecycle records".into());
-    }
+    let start = if selected {
+        session_start::selected
+    } else {
+        session_start::direct
+    };
+    verify_session(transcript, expected, image_records, start)
+}
 
-    validate_control_boot_records(&records[..7])?;
+fn verify_session(
+    transcript: &str,
+    expected: expected_peer<'_>,
+    image_records: &[&str],
+    start: session_start<'_>,
+) -> Result<(), String> {
+    let mut lines = transcript.lines().enumerate();
+    let mut records = Vec::with_capacity(expected_events.len());
+    for event in &expected_events[..7] {
+        records.push(read_record(&mut lines, event)?);
+    }
+    validate_control_boot_records(&records)?;
     let initial_frames = required_number(&records[4], expected_events[4], "free_frames")?;
 
-    // The ready record describes the first channel and the image geometry.
-    let ready = &records[7];
+    // Both speaking runs in a pair or failover must restore the same
+    // boot baseline. A refused image has no speaking run of its own.
+    let failover = matches!(start, session_start::failover(_));
+    let (prompt, first) = match start {
+        session_start::direct => (None, None),
+        session_start::selected => (Some(selection_prompt), None),
+        session_start::paired(peer) | session_start::failover(peer) => {
+            verify_speaking(
+                &mut lines,
+                &mut records,
+                peer,
+                peer.image_records(),
+                Some(selection_prompt),
+                initial_frames,
+                if failover {
+                    speaking_run::failed_read
+                } else {
+                    speaking_run::ordinary
+                },
+            )?;
+            if failover && lines.next().map(|(_, line)| line) != Some(retired_read_failure) {
+                return Err(
+                    "expected the retired ROT13 read failure before the next selection".into(),
+                );
+            }
+            records.truncate(7);
+            (Some(next_prompt), Some(peer))
+        }
+        session_start::refused {
+            confirmation,
+            reason,
+        } => {
+            verify_selection(&mut lines, selection_prompt, confirmation)?;
+            let ready = read_record(&mut lines, expected_events[7])?;
+            verify_ready(&ready, true)?;
+            let refusal = format!(
+                r#"{{"schema":1,"event":"kernel.ny_vessel.image.refused","level":"info","reason":"{reason}","input_bytes":9864,"planner_exits":1,"planner_released":true,"source_released":true,"free_frames":{initial_frames},"initial_free_frames":{initial_frames},"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"application_started":false}}"#
+            );
+            if lines.next().map(|(_, line)| line) != Some(refusal.as_str()) {
+                return Err("expected exact image refusal with all resources returned".into());
+            }
+            (Some(retry_prompt), None)
+        }
+    };
+    verify_speaking(
+        &mut lines,
+        &mut records,
+        expected,
+        image_records,
+        prompt,
+        initial_frames,
+        if failover || prompt == Some(retry_prompt) {
+            speaking_run::replacement
+        } else {
+            speaking_run::ordinary
+        },
+    )?;
+    for event in &expected_events[18..] {
+        records.push(read_record(&mut lines, event)?);
+    }
+    if lines.any(|(_, line)| !line.trim().is_empty()) {
+        return Err("extra Ny vessel lifecycle record".into());
+    }
+    verify_remaining_runs(&records, initial_frames, expected, first)
+}
+
+fn verify_selection(
+    lines: &mut serial_lines<'_>,
+    prompt: &str,
+    confirmation: &str,
+) -> Result<(), String> {
+    for required in [prompt, confirmation] {
+        if lines.next().map(|(_, line)| line) != Some(required) {
+            return Err(format!("expected exact profile record: {required}"));
+        }
+    }
+    Ok(())
+}
+
+fn verify_ready(ready: &structured_record, recovery: bool) -> Result<(), String> {
     require_control_header(
         ready,
         expected_events[7],
@@ -317,40 +734,83 @@ fn verify_records(
         return Err("Ny vessel image must fit its code extent".into());
     }
 
-    // Each run receives a separate grant for its own mapped image.
-    for (index, run, grant) in [
-        (8, "speaking", speaking_grant),
-        (18, "failing", 5),
-        (22, "drawing", 20),
-        (26, "linking", linking_grant),
-        (34, "unattended", linking_grant),
-        (40, "revoked", linking_grant),
-    ] {
-        let entered = &records[index];
-        let event = expected_events[index];
-        require_control_header(
-            entered,
-            event,
-            &[
-                "origin",
-                "run",
-                "grant",
-                "mappings",
-                "code_permissions",
-                "writable_permissions",
-                "stack_permissions",
-                "guards_absent",
-            ],
-        )?;
-        require_number(entered, event, "grant", grant)?;
-        require_string(entered, event, "origin", "user")?;
-        require_string(entered, event, "run", run)?;
-        require_number(entered, event, "mappings", 3)?;
-        require_string(entered, event, "code_permissions", "user_rx")?;
-        require_string(entered, event, "writable_permissions", "user_rw_nx")?;
-        require_string(entered, event, "stack_permissions", "user_rw_nx")?;
-        require_bool(entered, event, "guards_absent", true)?;
+    // Both reviewed selectable templates occupy 0x1fe8 bytes. Check the
+    // refused one too, since it will never report any prepared sections.
+    if recovery && image_bytes != 0x1fe8 {
+        return Err("unexpected recovery template length".into());
     }
+    Ok(())
+}
+
+enum speaking_run {
+    ordinary,
+    failed_read,
+    replacement,
+}
+
+fn verify_speaking(
+    lines: &mut serial_lines<'_>,
+    records: &mut Vec<structured_record>,
+    expected: expected_peer<'_>,
+    image_records: &[&str],
+    prompt: Option<&str>,
+    initial_frames: u64,
+    run: speaking_run,
+) -> Result<(), String> {
+    if let Some(prompt) = prompt {
+        let confirmation = match expected {
+            expected_peer::echo(..) => selected_key,
+            expected_peer::filter { .. } => selected_filter,
+            expected_peer::native => return Err("native peer has no selectable image".into()),
+        };
+        verify_selection(lines, prompt, confirmation)?;
+    }
+    let deliveries = expected.deliveries();
+    let writes = deliveries.max(1);
+    let mut writes_seen = 0;
+    while records.len() < 18 {
+        let event = expected_events[records.len()];
+        let record = read_record(lines, event)?;
+        if event == "kernel.ny_vessel.peer.committed" {
+            verify_peer_write(&record, expected, writes_seen)?;
+            writes_seen += 1;
+            // Each delivery has its own rite and output, even for short input.
+            if writes_seen < writes as usize {
+                continue;
+            }
+        }
+        records.push(record);
+        if event == "kernel.ny_vessel.ready" {
+            for expected in image_records {
+                if lines.next().map(|(_, line)| line) != Some(*expected) {
+                    return Err(format!(
+                        "expected exact image record after Ny vessel ready: {expected}"
+                    ));
+                }
+            }
+        }
+        // The first task.entered is the speaking run. The live peer reports its
+        // first output here, before the kernel emits the deferred rite records.
+        if records.len() == 9
+            && let expected_peer::filter {
+                first,
+                output,
+                live: true,
+                ..
+            } = expected
+        {
+            let capacity = first.len();
+            let first_output = filter_hex(&output[..capacity]);
+            let waiting = format!(
+                r#"{{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":{capacity},"output_hex":"{first_output}"}}"#
+            );
+            if lines.next().map(|(_, line)| line) != Some(waiting.as_str()) {
+                return Err("expected exact live filter wait after speaking task entry".into());
+            }
+        }
+    }
+    verify_ready(&records[7], !matches!(run, speaking_run::ordinary))?;
+    verify_entry(records, 8, "speaking", speaking_grant)?;
 
     // Three committed console writes, all issued from inside Ny. The first
     // carries the message Ny composed in the region the kernel installed; the
@@ -441,39 +901,136 @@ fn verify_records(
     require_bool(yielded, expected_events[12], "peer_ran", true)?;
     require_bool(yielded, expected_events[12], "scheduler_preempted", false)?;
 
-    // The second task's one write. `entered_ny` is false: this task never
-    // went through `__ny_entry` at all, which is what makes it a peer rather
-    // than a second vessel.
-    let peer = &records[15];
-    let mut fields = vec![
-        "sequence",
-        "status",
-        "bytes",
-        "composed_by",
-        "issued_by",
-        "from_region",
-        "entered_ny",
-    ];
-    // The serial peer consumes one additional input rite before its write.
-    let extra_delivery = u64::from(serial_peer.is_some());
-    let (peer_bytes, peer_exit) = if let Some((input, exit)) = serial_peer {
-        fields.extend(["input_byte", "output_byte", "grant", "delivery_sequence"]);
-        require_number(peer, expected_events[15], "input_byte", u64::from(input))?;
-        require_number(peer, expected_events[15], "output_byte", u64::from(input))?;
-        require_number(peer, expected_events[15], "grant", 37)?;
-        require_number(peer, expected_events[15], "delivery_sequence", 1)?;
-        (1, u64::from(exit))
-    } else {
-        (expected_peer_bytes, expected_peer_exit_code)
+    let peer_exit = match expected {
+        expected_peer::native => expected_peer_exit_code,
+        expected_peer::echo(_, code) => u64::from(code),
+        expected_peer::filter { .. } => u64::from(matches!(run, speaking_run::failed_read)),
     };
-    require_control_header(peer, expected_events[15], &fields)?;
-    require_number(peer, expected_events[15], "sequence", 1 + extra_delivery)?;
-    require_string(peer, expected_events[15], "status", "ok")?;
-    require_number(peer, expected_events[15], "bytes", peer_bytes)?;
-    require_string(peer, expected_events[15], "composed_by", "image")?;
-    require_string(peer, expected_events[15], "issued_by", "binding")?;
-    require_bool(peer, expected_events[15], "from_region", false)?;
-    require_bool(peer, expected_events[15], "entered_ny", false)?;
+    verify_exit(records, 14, "speaking", 6, expected_exit_code, true)?;
+    verify_exit(
+        records,
+        16,
+        "peering",
+        1 + deliveries + writes,
+        peer_exit,
+        false,
+    )?;
+    verify_release(records, 17, initial_frames)
+}
+
+fn verify_entry(
+    records: &[structured_record],
+    index: usize,
+    run: &str,
+    grant: u64,
+) -> Result<(), String> {
+    let entered = &records[index];
+    let event = expected_events[index];
+    require_control_header(
+        entered,
+        event,
+        &[
+            "origin",
+            "run",
+            "grant",
+            "mappings",
+            "code_permissions",
+            "writable_permissions",
+            "stack_permissions",
+            "guards_absent",
+        ],
+    )?;
+    require_number(entered, event, "grant", grant)?;
+    require_string(entered, event, "origin", "user")?;
+    require_string(entered, event, "run", run)?;
+    require_number(entered, event, "mappings", 3)?;
+    require_string(entered, event, "code_permissions", "user_rx")?;
+    require_string(entered, event, "writable_permissions", "user_rw_nx")?;
+    require_string(entered, event, "stack_permissions", "user_rw_nx")?;
+    require_bool(entered, event, "guards_absent", true)?;
+    Ok(())
+}
+
+fn verify_exit(
+    records: &[structured_record],
+    index: usize,
+    run: &str,
+    sequence: u64,
+    code: u64,
+    returned: bool,
+) -> Result<(), String> {
+    let exited = &records[index];
+    let event = expected_events[index];
+    require_control_header(
+        exited,
+        event,
+        &["sequence", "status", "run", "code", "returned_from_ny"],
+    )?;
+    require_number(exited, event, "sequence", sequence)?;
+    require_string(exited, event, "status", "ok")?;
+    require_string(exited, event, "run", run)?;
+    require_number(exited, event, "code", code)?;
+    require_bool(exited, event, "returned_from_ny", returned)?;
+    Ok(())
+}
+
+fn verify_release(
+    records: &[structured_record],
+    index: usize,
+    initial_frames: u64,
+) -> Result<(), String> {
+    let released = &records[index];
+    let event = expected_events[index];
+    require_control_header(
+        released,
+        event,
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_circles",
+            "active_tasks",
+            "active_mappings",
+            "channel_retired",
+            "region_wiped",
+            "transition_stack_wiped",
+        ],
+    )?;
+    for field in ["free_frames", "initial_free_frames"] {
+        require_number(released, event, field, initial_frames)?;
+    }
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_circles",
+        "active_tasks",
+        "active_mappings",
+    ] {
+        require_number(released, event, field, 0)?;
+    }
+    for field in ["channel_retired", "region_wiped", "transition_stack_wiped"] {
+        require_bool(released, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn verify_remaining_runs(
+    records: &[structured_record],
+    initial_frames: u64,
+    expected: expected_peer<'_>,
+    first: Option<expected_peer<'_>>,
+) -> Result<(), String> {
+    // Each run receives a separate grant for its own mapped image.
+    for (index, run, grant) in [
+        (18, "failing", 5),
+        (22, "drawing", 20),
+        (26, "linking", linking_grant),
+        (34, "unattended", linking_grant),
+        (40, "revoked", linking_grant),
+    ] {
+        verify_entry(records, index, run, grant)?;
+    }
 
     let reported = &records[19];
     require_control_header(
@@ -594,65 +1151,26 @@ fn verify_records(
     }
 
     for (index, run, sequence, code, returned) in [
-        (14, "speaking", 6, expected_exit_code, true),
-        (16, "peering", 2 + extra_delivery, peer_exit, false),
         (20, "failing", 2, expected_failure_exit_code, false),
         (24, "drawing", 2, expected_drawing_exit_code, true),
         (32, "linking", 6, expected_linking_exit_code, true),
         (38, "unattended", 4, expected_denied_send_exit_code, true),
         (45, "revoked", 4, expected_denied_send_exit_code, true),
     ] {
-        let exited = &records[index];
-        let event = expected_events[index];
-        require_control_header(
-            exited,
-            event,
-            &["sequence", "status", "run", "code", "returned_from_ny"],
-        )?;
-        require_number(exited, event, "sequence", sequence)?;
-        require_string(exited, event, "status", "ok")?;
-        require_string(exited, event, "run", run)?;
-        require_number(exited, event, "code", code)?;
-        require_bool(exited, event, "returned_from_ny", returned)?;
+        verify_exit(records, index, run, sequence, code, returned)?;
     }
 
     // A run must return to the original boot accounting, even on failure.
-    for index in [17, 21, 25, 33, 39, 46] {
-        let released = &records[index];
-        let event = expected_events[index];
-        require_control_header(
-            released,
-            event,
-            &[
-                "free_frames",
-                "initial_free_frames",
-                "data_owned_frames",
-                "table_owned_frames",
-                "active_circles",
-                "active_tasks",
-                "active_mappings",
-                "channel_retired",
-                "region_wiped",
-                "transition_stack_wiped",
-            ],
-        )?;
-        for field in ["free_frames", "initial_free_frames"] {
-            require_number(released, event, field, initial_frames)?;
-        }
-        for field in [
-            "data_owned_frames",
-            "table_owned_frames",
-            "active_circles",
-            "active_tasks",
-            "active_mappings",
-        ] {
-            require_number(released, event, field, 0)?;
-        }
-        for field in ["channel_retired", "region_wiped", "transition_stack_wiped"] {
-            require_bool(released, event, field, true)?;
-        }
+    for index in [21, 25, 33, 39, 46] {
+        verify_release(records, index, initial_frames)?;
     }
 
+    // The base has a single peer write and exit. Each additional speaking
+    // run has six Ny rites, a peer exit and two rites per delivered chunk.
+    let extra_runs = u64::from(first.is_some());
+    let deliveries = expected.deliveries() + first.map_or(0, expected_peer::deliveries);
+    let writes = deliveries.max(1);
+    let extra_calls = 7 * extra_runs + deliveries + writes - 1;
     let passed = &records[47];
     let event = expected_events[47];
     require_control_header(
@@ -676,16 +1194,16 @@ fn verify_records(
         ],
     )?;
     for (field, expected) in [
-        ("runs", 6),
-        ("peer_tasks", 1),
-        ("calls", 26 + extra_delivery),
-        ("commits", 20 + extra_delivery),
+        ("runs", 6 + extra_runs),
+        ("peer_tasks", 1 + extra_runs),
+        ("calls", 26 + extra_calls),
+        ("commits", 20 + extra_calls),
         ("denials", 6),
         ("revocations", 1),
-        ("console_writes", 5),
-        ("deliveries", 1 + extra_delivery),
+        ("console_writes", 4 + 3 * extra_runs + writes),
+        ("deliveries", 1 + extra_runs + deliveries),
         ("link_deliveries", 1),
-        ("yields", 1),
+        ("yields", 1 + extra_runs),
         ("ny_failures", 1),
         ("patches", 1),
     ] {
@@ -869,7 +1387,7 @@ mod tests {
         assert!(verify_transcript(&transcript).is_err());
         assert!(verify_serial_peer_transcript(&transcript, 66, 97).is_err());
         assert!(verify_serial_peer_transcript(&transcript, 65, 98).is_err());
-        reject_field_mutations(records, Some((65, 97)), &[]);
+        reject_field_mutations(records, expected_peer::echo(65, 97), &[]);
     }
 
     #[test]
@@ -908,7 +1426,7 @@ mod tests {
             assert!(verify(&altered).is_err());
         }
         assert!(verify_streamed_peer_transcript(&transcript, 65, 97).is_err());
-        reject_field_mutations(records, Some((65, 97)), &[prepared_image]);
+        reject_field_mutations(records, expected_peer::echo(65, 97), &[prepared_image]);
     }
 
     #[test]
@@ -961,17 +1479,648 @@ mod tests {
             altered[index] = &changed;
             assert!(verify(&altered).is_err());
         }
-        reject_field_mutations(records, Some((65, 97)), &[accepted_stream, prepared_stream]);
+        reject_field_mutations(
+            records,
+            expected_peer::echo(65, 97),
+            &[accepted_stream, prepared_stream],
+        );
+    }
+
+    #[test]
+    fn selection_must_precede_readiness_and_match_the_requested_program() {
+        let mut lines = serial_fixture();
+        lines.splice(
+            8..8,
+            [accepted_stream, prepared_stream, section_permissions],
+        );
+        let verify =
+            |lines: &[&str]| verify_sectioned_peer_transcript(&lines.join("\r\n"), 65, 97, true);
+        assert!(verify(&lines).is_err());
+        lines.splice(7..7, [selection_prompt, selected_key]);
+        verify(&lines).unwrap();
+        assert!(verify_sectioned_peer_transcript(&lines.join("\n"), 65, 97, false).is_err());
+        for i in [7, 8] {
+            let mut altered = lines.clone();
+            altered.remove(i);
+            assert!(verify(&altered).is_err());
+            let mut altered = lines.clone();
+            altered.insert(i, lines[i]);
+            assert!(verify(&altered).is_err());
+            let mut altered = lines.clone();
+            altered.swap(i, i + 1);
+            assert!(verify(&altered).is_err());
+        }
+        lines[8] = selected_filter;
+        assert!(verify(&lines).is_err());
+    }
+
+    #[test]
+    fn sectioned_peer_requires_exact_permissions_immediately_after_preparation() {
+        let verify =
+            |lines: &[&str]| verify_sectioned_peer_transcript(&lines.join("\r\n"), 65, 97, false);
+        assert!(verify(&fixture()).is_err());
+        let mut records = serial_fixture();
+        assert!(verify(&records).is_err());
+        records.insert(8, prepared_image);
+        assert!(verify(&records).is_err());
+        records.splice(8..9, [accepted_stream, prepared_stream]);
+        assert!(verify(&records).is_err());
+        let sections = r#"{"schema":1,"event":"kernel.ny_vessel.image.sections","level":"info","code_pages":1,"read_only_pages":1,"code_writable":false,"data_writable":false,"data_executable":false,"verified":true}"#;
+        records.insert(10, sections);
+        assert_eq!(records.len(), 51);
+        verify(&records).unwrap();
+        let transcript = records.join("\n");
+        assert!(verify_transcript(&transcript).is_err());
+        assert!(verify_serial_peer_transcript(&transcript, 65, 97).is_err());
+        assert!(verify_planned_peer_transcript(&transcript, 65, 97).is_err());
+        assert!(verify_streamed_peer_transcript(&transcript, 65, 97).is_err());
+        assert!(verify_sectioned_peer_transcript(&transcript, 66, 97, false).is_err());
+        assert!(verify_sectioned_peer_transcript(&transcript, 65, 98, false).is_err());
+        for index in [8, 9, 10] {
+            let mut missing = records.clone();
+            missing.remove(index);
+            assert!(verify(&missing).is_err());
+            let mut reordered = records.clone();
+            reordered.swap(index, index + 1);
+            assert!(verify(&reordered).is_err());
+            for extra in [records[index], ""] {
+                let mut extended = records.clone();
+                extended.insert(index, extra);
+                assert!(verify(&extended).is_err());
+            }
+        }
+        for changed in [
+            sections.replace(',', ", "),
+            sections.replace(
+                r#""code_pages":1,"read_only_pages":1"#,
+                r#""read_only_pages":1,"code_pages":1"#,
+            ),
+        ] {
+            let mut altered = records.clone();
+            altered[10] = &changed;
+            assert!(verify(&altered).is_err());
+        }
+        reject_field_mutations(
+            records,
+            expected_peer::echo(65, 97),
+            &[accepted_stream, prepared_stream, section_permissions],
+        );
+    }
+
+    #[test]
+    fn filter_peer_requires_the_pinned_image_zero_fill_and_both_byte_strings() {
+        let mut records = serial_fixture();
+        records[15] = r#"{"schema":1,"event":"kernel.ny_vessel.peer.committed","level":"info","sequence":2,"status":"ok","bytes":10,"composed_by":"image","issued_by":"binding","from_region":false,"entered_ny":false,"input_hex":"48656c6c6f2c204e7921","output_hex":"55727979622c20416c21","grant":37,"delivery_sequence":1}"#;
+        records[16] = r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":3,"status":"ok","run":"peering","code":0,"returned_from_ny":false}"#;
+        let accepted = r#"{"schema":1,"event":"kernel.ny_vessel.image.accepted","level":"info","transport":"com1","input_bytes":9864,"sha256":"990842d8ea734d2756a2ec3636a9c09b88036e58295f02b244ee7f5c35ce49b7"}"#;
+        let prepared = r#"{"schema":1,"event":"kernel.ny_vessel.image.prepared","level":"info","input_bytes":9864,"copied_bytes":524,"bindings":5,"planner_exits":1,"planner_released":true,"source_released":true,"zeroed_bytes":8192}"#;
+        records.splice(8..8, [accepted, prepared, section_permissions]);
+        assert_eq!(records.len(), 51);
+        let transcript = records.join("\r\n");
+        let (input, output) = ("Hello, Ny!", "Uryyb, Al!");
+        let verify = |text: &str| verify_filter_peer_transcript(text, input, output, false);
+        verify(&transcript).unwrap();
+        assert!(verify_sectioned_peer_transcript(&transcript, 72, 0, false).is_err());
+        assert!(verify_filter_peer_transcript(&transcript, "Hello, NY!", output, false).is_err());
+        assert!(verify_filter_peer_transcript(&transcript, input, input, false).is_err());
+        for (original, replacement) in [
+            (accepted, accepted_stream),
+            (prepared, prepared_stream),
+            (r#""zeroed_bytes":8192"#, r#""zeroed_bytes":8191"#),
+            ("55727979622c20416c21", "55727979622C20416C21"),
+            ("48656c6c6f2c204e7921", "48656c6c6f2c204e79"),
+        ] {
+            let changed = transcript.replace(original, replacement);
+            assert_ne!(changed, transcript);
+            assert!(verify(&changed).is_err());
+        }
+        reject_field_mutations(
+            records,
+            expected_peer::buffered_filter(input, output),
+            &[accepted_filter, prepared_filter, section_permissions],
+        );
+    }
+
+    fn filter_write(sequence: usize, delivery: usize, start: usize, end: usize) -> String {
+        let input_hex = "4142434445464748494a4b4c4d4e4f505152535455565758595a313233343536";
+        let output_hex = "4e4f505152535455565758595a4142434445464748494a4b4c4d313233343536";
+        let bytes = end - start;
+        let input = &input_hex[2 * start..2 * end];
+        let output = &output_hex[2 * start..2 * end];
+        format!(
+            r#"{{"schema":1,"event":"kernel.ny_vessel.peer.committed","level":"info","sequence":{sequence},"status":"ok","bytes":{bytes},"composed_by":"image","issued_by":"binding","from_region":false,"entered_ny":false,"input_hex":"{input}","output_hex":"{output}","grant":37,"delivery_sequence":{delivery}}}"#
+        )
+    }
+
+    fn filter_fixture<'a>(first: &'a str, second: Option<&'a str>) -> Vec<&'a str> {
+        let mut records = serial_fixture();
+        records[15] = first;
+        records[16] = r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":3,"status":"ok","run":"peering","code":0,"returned_from_ny":false}"#;
+        if let Some(second) = second {
+            records[16] = r#"{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":5,"status":"ok","run":"peering","code":0,"returned_from_ny":false}"#;
+            records[47] = r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":6,"peer_tasks":1,"calls":29,"commits":23,"console_writes":6,"deliveries":3,"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#;
+            records.insert(16, second);
+        }
+        let image = [accepted_filter, prepared_filter, section_permissions];
+        records.splice(8..8, image);
+        records
+    }
+
+    #[test]
+    fn recovery_requires_complete_rollback_before_one_fresh_selection() {
+        let mut key = serial_fixture();
+        key.splice(
+            8..8,
+            [accepted_stream, prepared_stream, section_permissions],
+        );
+        let ready = key[7].replace("6726", "8168");
+        let refusal = r#"{"schema":1,"event":"kernel.ny_vessel.image.refused","level":"info","reason":"ny_plan_declined","input_bytes":9864,"planner_exits":1,"planner_released":true,"source_released":true,"free_frames":65111,"initial_free_frames":65111,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"application_started":false}"#;
+        let mut rows = key[..7].to_vec();
+        rows.extend([
+            selection_prompt,
+            selected_filter,
+            &ready,
+            refusal,
+            retry_prompt,
+            selected_key,
+            &ready,
+        ]);
+        rows.extend_from_slice(&key[8..]);
+        let input = ["getkey", "A", ""];
+        let verify =
+            |text: &str| verify_recovery_transcript(text, "rot13", "ny_plan_declined", input);
+        let transcript = rows.join("\r\n");
+        verify(&transcript).unwrap();
+        assert!(verify_sectioned_peer_transcript(&transcript, 65, 97, true).is_err());
+        assert!(verify_pair_transcript(&transcript, ["rot13", "A", ""], input).is_err());
+        for (profile, reason, replacement) in [
+            ("getkey", "ny_plan_declined", input),
+            ("rot13", "ny_plan_digest_mismatch", input),
+            ("rot13", "ny_plan_declined", ["getkey", "B", ""]),
+            ("rot13", "ny_plan_declined", ["rot13", "A", ""]),
+            ("rot13", "ny_plan_declined", ["getkey", "A", "A"]),
+        ] {
+            assert!(verify_recovery_transcript(&transcript, profile, reason, replacement).is_err());
+        }
+        for reason in [
+            "ny_plan_transfer_failed",
+            "ny_plan_retirement",
+            "ny_plan_source_release",
+            "ny_plan_trailer_invalid",
+        ] {
+            let changed = transcript.replace("ny_plan_declined", reason);
+            assert!(verify_recovery_transcript(&changed, "rot13", reason, input).is_err());
+        }
+        for (from, to) in [
+            ("NYN1", "NYP1"),
+            (r#""attempt":2"#, r#""attempt":3"#),
+            (r#""input_bytes":9864"#, r#""input_bytes":9863"#),
+            (r#""planner_exits":1"#, r#""planner_exits":0"#),
+            (r#""planner_released":true"#, r#""planner_released":false"#),
+            (r#""source_released":true"#, r#""source_released":false"#),
+            (
+                r#""free_frames":65111,"initial"#,
+                r#""free_frames":65110,"initial"#,
+            ),
+            (
+                r#""initial_free_frames":65111"#,
+                r#""initial_free_frames":65110"#,
+            ),
+            (
+                r#""data_owned_frames":0,"table_owned_frames":0,"active_leases""#,
+                r#""data_owned_frames":1,"table_owned_frames":0,"active_leases""#,
+            ),
+            (
+                r#""table_owned_frames":0,"active_leases""#,
+                r#""table_owned_frames":1,"active_leases""#,
+            ),
+            (r#""active_leases":0"#, r#""active_leases":1"#),
+            (r#""bound_leases":0"#, r#""bound_leases":1"#),
+            (
+                r#""application_started":false"#,
+                r#""application_started":true"#,
+            ),
+            (r#""peer_tasks":1"#, r#""peer_tasks":2"#),
+            (r#""code":97"#, r#""code":0"#),
+        ] {
+            let changed = transcript.replacen(from, to, 1);
+            assert_ne!(changed, transcript);
+            assert!(verify(&changed).is_err(), "accepted {to}");
+        }
+        for index in [9, 13] {
+            let mut changed = rows.clone();
+            changed[index] = key[7];
+            assert!(
+                verify(&changed.join("\n")).is_err(),
+                "template size {index}"
+            );
+        }
+        for index in 7..=14 {
+            let mut changed = rows.clone();
+            changed.remove(index);
+            assert!(verify(&changed.join("\n")).is_err(), "missing {index}");
+            let mut changed = rows.clone();
+            changed.insert(index, rows[index]);
+            assert!(verify(&changed.join("\n")).is_err(), "duplicate {index}");
+            let mut changed = rows.clone();
+            changed.swap(index, index + 1);
+            assert!(verify(&changed.join("\n")).is_err(), "displaced {index}");
+        }
+        for unexpected in [
+            accepted_filter,
+            prepared_filter,
+            rows[17],
+            next_prompt,
+            rows[0],
+        ] {
+            let mut changed = rows.clone();
+            changed.insert(10, unexpected);
+            assert!(verify(&changed.join("\n")).is_err());
+        }
+        let mut rebooted = rows.clone();
+        rebooted.splice(11..11, key[..7].iter().copied());
+        assert!(verify(&rebooted.join("\n")).is_err());
+        assert!(verify(&format!("{transcript}\n{retry_prompt}")).is_err());
+    }
+
+    #[test]
+    fn recovery_checks_buffered_and_live_replacements_across_both_profiles() {
+        let first = filter_write(2, 1, 0, 2);
+        let second = filter_write(4, 2, 2, 3);
+        for (profile, confirmation, reason, mode, extra) in [
+            (
+                "getkey",
+                selected_key,
+                "ny_plan_policy_mismatch",
+                "rot13",
+                "",
+            ),
+            (
+                "rot13",
+                selected_filter,
+                "ny_plan_digest_mismatch",
+                "live",
+                "C",
+            ),
+        ] {
+            let mut records = filter_fixture(&first, (mode == "live").then_some(second.as_str()));
+            if mode == "live" {
+                records.insert(12, r#"{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":2,"output_hex":"4e4f"}"#);
+            }
+            let ready = records[7].replace("6726", "8168");
+            let refusal = format!(
+                r#"{{"schema":1,"event":"kernel.ny_vessel.image.refused","level":"info","reason":"{reason}","input_bytes":9864,"planner_exits":1,"planner_released":true,"source_released":true,"free_frames":65111,"initial_free_frames":65111,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"application_started":false}}"#
+            );
+            records.splice(
+                7..8,
+                [
+                    selection_prompt,
+                    confirmation,
+                    &ready,
+                    &refusal,
+                    retry_prompt,
+                    selected_filter,
+                    &ready,
+                ],
+            );
+            let transcript = records.join("\n");
+            verify_recovery_transcript(&transcript, profile, reason, [mode, "AB", extra]).unwrap();
+            assert!(
+                verify_recovery_transcript(&transcript, profile, reason, [mode, "AB", "D"])
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn failover_requires_a_failed_live_read_and_a_fully_retired_first_run() {
+        let write = filter_write(2, 1, 0, 2);
+        let followup = filter_write(4, 2, 2, 3);
+        let wait = r#"{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":2,"output_hex":"4e4f"}"#;
+        let mut opening = filter_fixture(&write, None);
+        opening.insert(12, wait);
+        // Keep only the speaking run, through the shared release.
+        opening.truncate(opening.len() - 30);
+        let ready = opening[7].replace("6726", "8168");
+        opening.splice(7..8, [selection_prompt, selected_filter, &ready]);
+        let exit = opening.len() - 2;
+        let success = opening[exit];
+        let failure = success.replace(r#""code":0"#, r#""code":1"#);
+        opening[exit] = &failure;
+        let boundary = opening.len();
+        let marker = r#"{"schema":1,"event":"kernel.ny_vessel.peer.failed","level":"info","launch":1,"profile":"rot13","operation":"ReadFile","code":1,"deliveries":1,"retired":true}"#;
+        let mut key = serial_fixture();
+        key.splice(
+            8..8,
+            [accepted_stream, prepared_stream, section_permissions],
+        );
+        let filter = filter_fixture(&write, None);
+        let mut live = filter_fixture(&write, Some(&followup));
+        live.insert(12, wait);
+        for (replacement, profile, args) in [
+            (&key, selected_key, ["getkey", "A", ""]),
+            (&filter, selected_filter, ["rot13", "AB", ""]),
+            (&live, selected_filter, ["live", "AB", "C"]),
+        ] {
+            let mut rows = opening.clone();
+            rows.extend([marker, next_prompt, profile, &ready]);
+            rows.extend_from_slice(&replacement[8..replacement.len() - 1]);
+            rows.push(if args[2].is_empty() {
+                r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":7,"peer_tasks":2,"calls":36,"commits":30,"console_writes":9,"deliveries":4,"yields":2,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#
+            } else {
+                r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":7,"peer_tasks":2,"calls":38,"commits":32,"console_writes":10,"deliveries":5,"yields":2,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#
+            });
+            let verify = |text: &str| verify_failover_transcript(text, "AB", args);
+            let text = rows.join("\r\n");
+            verify(&text).unwrap();
+            assert!(verify_failover_transcript(&text, "AC", args).is_err());
+            let pair = |text: &str| verify_pair_transcript(text, ["live", "AB", ""], args);
+            assert!(pair(&text).is_err());
+            let mut ordinary = rows.clone();
+            ordinary[exit] = success;
+            assert!(verify(&ordinary.join("\n")).is_err());
+            ordinary.remove(boundary);
+            let eof = ordinary.join("\n");
+            pair(&eof).unwrap();
+            assert!(verify(&eof).is_err());
+
+            for (from, to) in [
+                (r#""operation":"ReadFile""#, r#""operation":"WriteFile""#),
+                (r#""launch":1"#, r#""launch":2"#),
+                (r#""retired":true"#, r#""retired":false"#),
+                (r#""region_wiped":true"#, r#""region_wiped":false"#),
+                (r#""delivery_sequence":1"#, r#""delivery_sequence":2"#),
+                (r#""yields":2"#, r#""yields":1"#),
+                (r#""peer_tasks":2"#, r#""peer_tasks":1"#),
+            ] {
+                let changed = text.replacen(from, to, 1);
+                assert_ne!(changed, text);
+                assert!(verify(&changed).is_err(), "accepted {to}");
+            }
+            for index in exit..=boundary + 2 {
+                let mut changed = rows.clone();
+                changed.remove(index);
+                assert!(verify(&changed.join("\n")).is_err(), "missing {index}");
+                let mut changed = rows.clone();
+                changed.swap(index, index + 1);
+                assert!(verify(&changed.join("\n")).is_err(), "displaced {index}");
+            }
+            let mut reboot = rows.clone();
+            reboot.splice(boundary + 1..boundary + 1, rows[..7].iter().copied());
+            assert!(verify(&reboot.join("\n")).is_err());
+        }
+    }
+
+    #[test]
+    fn pair_requires_one_boot_and_two_independently_released_launches() {
+        let mut key = serial_fixture();
+        key.splice(
+            8..8,
+            [accepted_stream, prepared_stream, section_permissions],
+        );
+        let first = filter_write(2, 1, 0, 2);
+        let second = filter_write(4, 2, 2, 3);
+        let mut live = filter_fixture(&first, Some(&second));
+        live.insert(12, r#"{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":2,"output_hex":"4e4f"}"#);
+        let key_args = ["getkey", "A", ""];
+        let live_args = ["live", "AB", "C"];
+        for (a, b, first_args, second_args) in [
+            (
+                (&key, selected_key),
+                (&live, selected_filter),
+                key_args,
+                live_args,
+            ),
+            (
+                (&live, selected_filter),
+                (&key, selected_key),
+                live_args,
+                key_args,
+            ),
+        ] {
+            let mut records = key[..7].to_vec();
+            records.extend([selection_prompt, a.1]);
+            // The final 30 shared events belong only to the last launch.
+            records.extend_from_slice(&a.0[7..a.0.len() - 30]);
+            let boundary = records.len();
+            records.extend([next_prompt, b.1]);
+            records.extend_from_slice(&b.0[7..b.0.len() - 1]);
+            records.push(r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":7,"peer_tasks":2,"calls":38,"commits":32,"console_writes":10,"deliveries":5,"yields":2,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#);
+            let verify = |text: &str| verify_pair_transcript(text, first_args, second_args);
+            let transcript = records.join("\r\n");
+            verify(&transcript).unwrap();
+            assert!(verify_pair_transcript(&transcript, second_args, first_args).is_err());
+            assert!(verify_sectioned_peer_transcript(&transcript, 65, 97, true).is_err());
+            for (from, to) in [
+                ("NYN1", "NYS1"),
+                (r#""launch":2"#, r#""launch":3"#),
+                (r#""grant":37"#, r#""grant":45"#),
+                (r#""output_byte":65"#, r#""output_byte":97"#),
+                (r#""code":97"#, r#""code":65"#),
+                (r#""output_hex":"50""#, r#""output_hex":"51""#),
+                (
+                    r#""initial_free_frames":65111"#,
+                    r#""initial_free_frames":65110"#,
+                ),
+                (r#""channel_retired":true"#, r#""channel_retired":false"#),
+                (r#""source_released":true"#, r#""source_released":false"#),
+                (r#""calls":38"#, r#""calls":37"#),
+                (r#""peer_tasks":2"#, r#""peer_tasks":1"#),
+                (r#""terminal":true"#, r#""terminal":false"#),
+            ] {
+                let changed = transcript.replacen(from, to, 1);
+                assert_ne!(changed, transcript);
+                assert!(verify(&changed).is_err(), "accepted {to}");
+            }
+            for i in 0..records.len() {
+                let mut changed = records.clone();
+                changed.remove(i);
+                assert!(verify(&changed.join("\n")).is_err(), "missing {i}");
+                let mut changed = records.clone();
+                changed.insert(i, records[i]);
+                assert!(verify(&changed.join("\n")).is_err(), "duplicate {i}");
+            }
+            for i in boundary - 2..=boundary + 2 {
+                let mut changed = records.clone();
+                changed.swap(i, i + 1);
+                assert!(verify(&changed.join("\n")).is_err(), "reordered {i}");
+            }
+            let mut rebooted = records.clone();
+            rebooted.splice(boundary..boundary, key[..7].iter().copied());
+            assert!(verify(&rebooted.join("\n")).is_err());
+            assert!(verify(&format!("{transcript}\n{next_prompt}")).is_err());
+        }
+    }
+
+    #[test]
+    fn pair_checks_each_input_mode_before_parsing() {
+        let key = ["getkey", "A", ""];
+        for bad in [
+            ["unknown", "A", ""],
+            ["getkey", "AB", ""],
+            ["getkey", "A", "B"],
+            ["rot13", "A", "B"],
+            ["rot13", "é", ""],
+            ["live", "A", "BC"],
+            ["live", "A", "\n"],
+        ] {
+            for (first, second) in [(bad, key), (key, bad)] {
+                let error = verify_pair_transcript("", first, second).unwrap_err();
+                assert!(!error.contains("missing Ny vessel record"), "{bad:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn filter_peer_requires_each_delivery_in_order_and_accounts_for_its_rites() {
+        let input = "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456";
+        let output = "NOPQRSTUVWXYZABCDEFGHIJKLM123456";
+        let image = [accepted_filter, prepared_filter, section_permissions];
+        for len in [1, 16, 17, 31, 32] {
+            let first = filter_write(2, 1, 0, len.min(16));
+            let second = (len > 16).then(|| filter_write(4, 2, 16, len));
+            let records = filter_fixture(&first, second.as_deref());
+            let input = &input[..len];
+            let output = &output[..len];
+            let verify = |lines: &[&str]| {
+                verify_filter_peer_transcript(&lines.join("\n"), input, output, false)
+            };
+            verify(&records).unwrap();
+            if len == 17 {
+                let mut changed = records.clone();
+                changed.swap(18, 19);
+                assert!(verify(&changed).is_err());
+                changed[18] = &first;
+                assert!(verify(&changed).is_err());
+                changed.remove(19);
+                assert!(verify(&changed).is_err());
+                // Identical concatenated strings, but the delivery boundary moved.
+                let short = filter_write(2, 1, 0, 15);
+                let long = filter_write(4, 2, 15, 17);
+                changed = records.clone();
+                changed[18] = &short;
+                changed[19] = &long;
+                assert!(verify(&changed).is_err());
+                reject_field_mutations(
+                    records,
+                    expected_peer::buffered_filter(input, output),
+                    &image,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn live_filter_checks_the_first_output_before_the_second_delivery_or_eof() {
+        let input = "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456";
+        let output = "NOPQRSTUVWXYZABCDEFGHIJKLM123456";
+        for (capacity, extra) in [(1, 0), (1, 1), (5, 2), (7, 7), (16, 0), (16, 16)] {
+            let len = capacity + extra;
+            let input = &input[..len];
+            let (first, second) = input.split_at(capacity);
+            let output = &output[..len];
+            let first_write = filter_write(2, 1, 0, capacity);
+            let second_write = (extra > 0).then(|| filter_write(4, 2, capacity, len));
+            let mut records = filter_fixture(&first_write, second_write.as_deref());
+            let verify = |lines: &[&str]| {
+                verify_live_filter_peer_transcript(
+                    &lines.join("\r\n"),
+                    first,
+                    second,
+                    output,
+                    false,
+                )
+            };
+            assert!(verify(&records).is_err());
+            let hex = &"4e4f505152535455565758595a414243"[..2 * capacity];
+            let waiting = format!(
+                r#"{{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":{capacity},"output_hex":"{hex}"}}"#
+            );
+            records.insert(12, &waiting);
+            verify(&records).unwrap();
+            assert!(
+                verify_filter_peer_transcript(&records.join("\n"), input, output, false).is_err()
+            );
+
+            if capacity == 5 {
+                for index in [11, 13, 19] {
+                    let mut changed = records.clone();
+                    changed.swap(12, index);
+                    assert!(verify(&changed).is_err());
+                }
+                let mut changed = records.clone();
+                changed.insert(12, &waiting);
+                assert!(verify(&changed).is_err());
+                for bad in [waiting.replace("4e", "4E"), waiting.replace('{', "{ ")] {
+                    let mut changed = records.clone();
+                    changed[12] = &bad;
+                    assert!(verify(&changed).is_err());
+                }
+                // Even two individually plausible writes cannot move the boundary.
+                let short = filter_write(2, 1, 0, 4);
+                let long = filter_write(4, 2, 4, len);
+                let mut changed = records.clone();
+                changed[19] = &short;
+                changed[20] = &long;
+                assert!(verify(&changed).is_err());
+                reject_field_mutations(
+                    records,
+                    expected_peer::filter {
+                        first,
+                        second,
+                        output,
+                        live: true,
+                    },
+                    &[accepted_filter, prepared_filter, section_permissions],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn live_filter_rejects_invalid_text_and_a_reply_larger_than_the_first_write() {
+        for (field, first, second, output) in [
+            ("FIRST", "", "a", "n"),
+            ("FIRST", "12345678901234567", "", "12345678901234567"),
+            ("FIRST", "\n", "", "a"),
+            ("SECOND", "a", "bc", "nop"),
+            ("SECOND", "ab", "é", "nopq"),
+            ("OUTPUT", "a", "", "\x7f"),
+            ("filter output length", "ab", "c", "no"),
+        ] {
+            let error =
+                verify_live_filter_peer_transcript("", first, second, output, false).unwrap_err();
+            assert!(error.starts_with(field), "{error}");
+        }
+    }
+
+    #[test]
+    fn filter_peer_checks_text_arguments_before_reading_evidence() {
+        for bad in [
+            "",
+            "123456789012345678901234567890123",
+            "\n",
+            "\x7f",
+            "é",
+            "1234567890123456\n",
+        ] {
+            for (field, input, output) in [("INPUT", bad, "a"), ("OUTPUT", "b", bad)] {
+                let error = verify_filter_peer_transcript("", input, output, false).unwrap_err();
+                assert!(error.starts_with(field), "{error}");
+            }
+        }
+        let error = verify_filter_peer_transcript("", "ok", "a", false).unwrap_err();
+        assert!(error.contains("length"), "{error}");
     }
 
     #[test]
     fn rejects_missing_changed_duplicate_and_unexpected_vessel_fields() {
-        reject_field_mutations(fixture(), None, &[]);
+        reject_field_mutations(fixture(), expected_peer::native, &[]);
     }
 
     fn reject_field_mutations(
         records: Vec<&str>,
-        serial_peer: Option<(u8, u8)>,
+        expected: expected_peer<'_>,
         image_records: &[&str],
     ) {
         for (index, line) in records.iter().enumerate().skip(7) {
@@ -979,7 +2128,7 @@ mod tests {
                 let mut lines = records.clone();
                 lines[index] = &changed;
                 assert!(
-                    verify_records(&lines.join("\n"), serial_peer, image_records).is_err(),
+                    verify_records(&lines.join("\n"), expected, image_records, false).is_err(),
                     "accepted {index} {changed}"
                 );
             };

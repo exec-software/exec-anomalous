@@ -149,6 +149,9 @@ class djinn_cli_tests(unittest.TestCase):
             "windows-x64-getkey",
             "windows-x64-getkey-image",
             "windows-x64-getkey-smoke",
+            "windows-x64-rot13",
+            "windows-x64-rot13-image",
+            "windows-x64-rot13-smoke",
         ):
             self.invoke(launcher, "run", "--", target, status=41)
         self.assertFalse(self.log.exists())
@@ -233,6 +236,35 @@ class djinn_cli_tests(unittest.TestCase):
             self.assertEqual(self.calls()[-1]["args"], ["launch", *args])
         self.invoke(launcher, "run", "--", target, *paths, "AB", status=2)
         self.assertEqual([call["tool"] for call in self.calls()], ["getkey.sh"] * 3)
+
+    def test_rot13_keeps_literal_paths_and_text_without_a_hosted_sdk(self):
+        self.env.pop("NY_RUNTIME_DIR")
+        target = "windows-x64-rot13"
+        script = self.root / "tools/windows-x64/rot13.sh"
+        script.parent.mkdir()
+        script.write_text(recorder)
+        script.chmod(0o755)
+        (self.root / ".gitmodules").touch()
+        verifier = self.root / "tools/source_units.py"
+        verifier.write_text('import sys\nassert sys.argv[1:] == ["verify", "oculus"]\n')
+        text = " $HOME * ' ~ Ny " * 2
+        self.invoke(launcher, "run", "--", target, text)
+        self.assertEqual(self.calls()[-1]["args"], ["run", text])
+        self.invoke(launcher, "run", "--", target, text + "!", status=2)
+        first = text[:16]
+        self.invoke(launcher, "run", "--", target + "-live", first)
+        self.assertEqual(self.calls()[-1]["args"], ["live", first])
+        self.invoke(bundle, "run", "--", target + "-live-smoke")
+        self.assertEqual(self.calls()[-1]["args"], ["live-smoke"])
+        verifier.unlink()
+        paths = ["guest images", "Publisher's files/ROT13.exe"]
+        self.invoke(bundle, "run", "--", target + "-launch", *paths, text)
+        self.assertEqual(self.calls()[-1]["args"], ["launch", *paths, text])
+        self.invoke(launcher, "run", "--", target + "-wine")
+        self.assertEqual(self.calls()[-1]["args"], ["wine"])
+        self.invoke(bundle, "run", "--", target + "-live-launch", *paths, first)
+        self.assertEqual(self.calls()[-1]["args"], ["live-launch", *paths, first])
+        self.assertEqual([call["tool"] for call in self.calls()], ["rot13.sh"] * 6)
 
     def test_audit_controls_cannot_be_disabled_in_the_manifest(self):
         path = self.root / canon

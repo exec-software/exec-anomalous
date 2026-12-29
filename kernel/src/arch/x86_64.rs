@@ -567,6 +567,12 @@ mod ny_console_load;
 mod ny_peer_plan;
 #[cfg(any(test, feature = "ny_vessel_test"))]
 mod ny_vessel_layout;
+// The launch profile a Windows program is placed under, and the relaunch
+// selection that follows it. Named apart from ny_vessel_layout, which decides
+// a console vessel's extents from its header: both arrived as "the layout",
+// and they settle different questions.
+#[cfg(any(test, feature = "ny_vessel_test"))]
+mod ny_launch_profile;
 #[cfg(any(test, feature = "ny_vessel_test"))]
 #[path = "x86_64/ny_vessel_links.rs"]
 mod ny_vessel_links;

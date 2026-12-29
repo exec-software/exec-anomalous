@@ -616,6 +616,10 @@ not a fallback.
   Its value here is the problem description, which is considerable.
   [ADR 0258](../../docs/adr/0258-exercise-windows-x64-console-imports.md)
   qualifies two independently implemented imports in a private Ny vessel.
+  [ADR 0302](../../docs/adr/0302-close-windows-console-handles-independently.md)
+  adds `CloseHandle` and `GetLastError` for separate stdout and stderr
+  lifetimes in two additional clients. Both slots share a native console.
+  A close invalidates the selected handle and preserves the native grant.
   [ADR 0255](../../docs/adr/0255-run-a-released-windows-utility-as-a-serial-peer.md)
   runs the published GetKey executable in its own supervised task, where five
   Win32 imports support one byte of input, console echo and terminal exit.
@@ -624,8 +628,32 @@ not a fallback.
   only the peer receives the loaded image. Under
   [ADR 0257](../../docs/adr/0257-deliver-a-windows-image-after-boot.md) the host
   supplies the complete file over COM1 after boot, and the guest checks the
-  proposed placement and whole-file digest before peer creation. General image
-  admission and dynamic library loading remain open.
+  proposed placement and whole-file digest before peer creation.
+  [ADR 0298](../../docs/adr/0298-separate-windows-code-and-imports.md)
+  separates executable code from read-only, non-executable imports.
+  [ADR 0299](../../docs/adr/0299-run-a-windows-text-filter.md) admits a
+  second pinned utility in a separate image with zero-filled writable
+  data. [ADR 0300](../../docs/adr/0300-repeat-windows-console-input.md)
+  permits one or two read/write cycles before EOF.
+  [ADR 0301](../../docs/adr/0301-accept-windows-input-after-a-write.md)
+  allows the second input to arrive after the first committed write.
+  Both images use [shared placement checks](../../docs/adr/0303-share-windows-image-placement.md)
+  with independently compiled profiles. On the
+  [shared disk](../../docs/adr/0304-select-a-windows-program-after-boot.md),
+  the supervisor selects a complete profile before receiving each file.
+  A [paired launch](../../docs/adr/0305-relaunch-windows-programs-in-one-boot.md)
+  permits one further selection after both tasks retire and the original
+  allocator accounting is restored. In a separate
+  [recovery session](../../docs/adr/0306-replace-a-refused-windows-image.md)
+  a complete file may be refused before application admission. Only
+  after planner retirement, source erasure and restoration of the boot
+  baseline may the supervisor make one replacement selection. Files
+  cannot select their own bindings or copy policy.
+  [ADR 0307](../../docs/adr/0307-relaunch-after-a-windows-read-failure.md)
+  allows a supervisor to signal an input device error after the first
+  ROT13 write. A fresh selection follows the application's error exit
+  and full retirement. Malformed input remains terminal.
+  General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and
 the Wine project and its contributors, in [the project notices](../../notice.md)

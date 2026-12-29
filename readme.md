@@ -240,6 +240,23 @@ it. Searches and changes to the view preserve the file's identity and history.
   and supply the executable after boot. A Ny task reads the complete
   file and resolves five imports. The guest accepts one pinned release.
   General Windows application loading remains open.
+- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/922a25c42ecd379f3921da2ad6846f41ed09176c/README.md#choose-a-program-after-boot)
+  boots [one disk](docs/djinn.md#choose-either-windows-program-on-one-disk)
+  for two LTR Data utilities. Choose a program after boot and supply
+  the original executable. A Ny task [checks the file and resolves five imports](docs/adr/0303-share-windows-image-placement.md).
+  GetKey echoes a key and exits with the same status as Wine for all
+  95 printable ASCII characters. ROT13 transforms 1–32 printable bytes.
+  In [live mode](docs/djinn.md#interactive-rot13) you can see the first
+  result before typing the second line. The [paired launch](docs/djinn.md#run-two-programs-without-rebooting)
+  runs both programs in either order, or the same program twice, without
+  rebooting. In [recovery mode](docs/djinn.md#replace-a-refused-windows-image)
+  the guest can reject a file, release its pages and accept a replacement
+  before any application runs. A [failed read](docs/djinn.md#launch-another-program-after-a-failed-read)
+  can also end ROT13 with exit code 1 and leave the guest ready to run
+  GetKey or a new ROT13 instance.
+  [Separate compiled clients](docs/adr/0302-close-windows-console-handles-independently.md)
+  test closing stdout and stderr independently and reporting invalid
+  handles. General Windows application loading remains open.
 
 In Anomalous terminology, a **vessel** is a supervised user-space service,
 a **rite** describes an operation, and a **sigil** represents scoped authority.

@@ -932,9 +932,24 @@ important state depends only on color, depth, animation, or pixels.
   [A Ny task](adr/0256-plan-a-windows-image-in-a-ny-user-task.md) checks the PE
   and resolves five imports. Only the application receives the loaded
   image. The [loader](adr/0257-deliver-a-windows-image-after-boot.md)
-  receives the file after boot and checks the whole-file digest. Next,
-  qualify separate section permissions, general buffer checks and handle
-  lifetimes before admitting further applications.
+  receives the file after boot and checks the whole-file digest.
+  [Separate code and import permissions](adr/0298-separate-windows-code-and-imports.md)
+  and [a bounded text filter](adr/0299-run-a-windows-text-filter.md)
+  cover two released programs. ROT13 now handles
+  [two deliveries](adr/0300-repeat-windows-console-input.md) from one frame
+  or [a live follow-up](adr/0301-accept-windows-input-after-a-write.md)
+  after displaying the first write. [Separate console clients](adr/0302-close-windows-console-handles-independently.md)
+  can close stdout and stderr independently and report stale handles.
+  Both released images now use the [same placement checks](adr/0303-share-windows-image-placement.md).
+  A [single disk](adr/0304-select-a-windows-program-after-boot.md)
+  can now [run two programs in sequence](adr/0305-relaunch-windows-programs-in-one-boot.md).
+  The second selection follows task retirement and restoration of the
+  allocator baseline. A separate [recovery request](adr/0306-replace-a-refused-windows-image.md)
+  permits one fresh selection after a rejected image and verified cleanup.
+  A [supervised pair](adr/0307-relaunch-after-a-windows-read-failure.md)
+  can now launch another program after ROT13 handles a failed read
+  and exits 1. Next, exercise an output device error and distinguish
+  a failed write from a committed one before relaunch.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

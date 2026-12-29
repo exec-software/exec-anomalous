@@ -33,6 +33,12 @@ impl serial_port {
         self.receive_frame(destination, Self::frame_polls, false, || {})
     }
 
+    /// A handoff requires an empty receive FIFO and no pending line error.
+    #[cfg(all(feature = "ny_selectable_peer_test", not(test)))]
+    pub(crate) fn receive_idle(&self) -> bool {
+        self.read_register(5) & 0x1f == 0
+    }
+
     /// A fixed-size transfer with a caller-selected total polling budget.
     #[cfg(all(feature = "ny_serial_peer_test", not(test)))]
     pub(crate) fn receive_bounded(

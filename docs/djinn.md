@@ -235,27 +235,179 @@ for `archon-check` or `archon-smoke`, or the Linux display provider for
 the Oculus canvas. The [Android guest tests](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md)
 require their own NDK and runtime inputs.
 
-The [Windows x64 tests](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md) use LLVM 18
+The [Windows x64 tests](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/922a25c42ecd379f3921da2ad6846f41ed09176c/README.md) use LLVM 18
 and a hosted NIL SDK. Run `./djinn run -- windows-x64-inspect` to check
-both PE fixtures. The optional `windows-x64-wine-reference` compares the
-successful call on the host. The `windows-x64-guest-smoke` target also
-needs Oculus and the pinned Ny vessel SDK. It boots both clients in
-QEMU and checks execution traces against the linked addresses.
+all four PE fixtures. The optional `windows-x64-wine-reference` checks
+the original console writer and both orders of closing stdout and stderr
+with separate host output files. The `windows-x64-guest-smoke` target
+also needs Oculus and the pinned Ny vessel SDK. It boots all four
+clients in QEMU at 96 and 320 MiB, checks each linked import and counts
+successful closes, invalid handles and native writes in the trace.
+See [ADR 0302](adr/0302-close-windows-console-handles-independently.md)
+for the private handle model and its limits.
+
+### Choose either Windows program on one disk
+
+Run `./djinn run -- windows-x64-selectable-image` with the freestanding
+SDK, Oculus and QEMU. The build needs no Windows executable. Set `image`
+to the printed directory and pass the original x64 program as a separate
+file. Each command boots that same disk. The host can verify a launch
+without a guest SDK.
+
+```sh
+./djinn run -- windows-x64-selectable-launch "$image" getkey /path/to/getkey.exe A
+./djinn run -- windows-x64-selectable-launch "$image" rot13 /path/to/rot13.exe 'Hello, Ny!'
+./djinn run -- windows-x64-selectable-launch "$image" live /path/to/rot13.exe 'Hello, '
+```
+
+Expect the echo `A` and status 97, or `Uryyb, Al!` and status 0. For
+the live run type `Ny!` after the first write. Supply one printable
+ASCII byte for GetKey, 1–32 for buffered ROT13 or 1–16 to start live
+ROT13. See [ADR 0304](adr/0304-select-a-windows-program-after-boot.md)
+for the selection and layout rules.
+
+Use `./djinn run -- windows-x64-selectable-smoke` to build and exercise
+both programs. Set `ANOMALOUS_GETKEY_EXE` and `ANOMALOUS_ROT13_EXE` to
+use local pinned copies. Otherwise the driver fetches each published
+archive. Inspect `verified.sha256` for the disk and both profile manifests,
+then `getkey` and `rot13` for their respective transcripts and traces.
+
+### Run two programs without rebooting
+
+Build the selectable image above with this revision. Pass both original
+files in GetKey then ROT13 order, followed by two mode and input pairs.
+The modes can repeat. The driver checks both local files before booting.
+
+```sh
+./djinn run -- windows-x64-pair "$image" /path/to/getkey.exe /path/to/rot13.exe getkey A rot13 'Hello, Ny!'
+./djinn run -- windows-x64-pair "$image" /path/to/getkey.exe /path/to/rot13.exe live 'Hello, ' getkey Z
+```
+
+The first example echoes `A` and exits 97, then prints `Uryyb, Al!` and
+exits zero. For the second, enter `Ny!` after the first write. GetKey
+then echoes `Z` and exits 122. The host displays both final results
+after verifying the whole boot. [ADR 0305](adr/0305-relaunch-windows-programs-in-one-boot.md)
+describes when the second selection is legal.
+
+Use `./djinn run -- windows-x64-pair-smoke` for both orders, repeated
+programs and refusal cases. The same executable environment variables
+apply. Set `evidence` to the printed directory to replay a pair. Supply
+one extra argument per launch for the live reply, empty for all other
+cases or live EOF.
+
+```sh
+cargo xtask verify-ny-pair-transcript "$evidence/serial-tcg-96M-key-filter.log" getkey A '' rot13 'Hello, Ny!' ''
+```
+
+### Replace a refused Windows image
+
+Use a selectable image built with this revision. Supply the two original
+files, the first profile (`getkey` or `rot13`), the replacement mode
+(`getkey`, `rot13` or `live`) and the replacement input.
+
+```sh
+./djinn run -- windows-x64-recover "$image" /path/to/getkey.exe /path/to/rot13.exe getkey rot13 'Hello, Ny!'
+```
+
+The driver checks both files locally and sends ROT13 to the GetKey
+planner. The guest refuses it and clears the planner and file buffer.
+After checking the release record and retry prompt, the driver selects
+ROT13 and sends the complete file again. Only ROT13 runs. It prints
+`Uryyb, Al!` and exits zero. [ADR 0306](adr/0306-replace-a-refused-windows-image.md)
+lists the three decisions that allow a replacement.
+
+Run the following with the same local files or archive defaults as the
+selectable smoke test. Set `evidence` to the printed directory. Replay
+takes the initial profile, refusal reason, replacement mode, initial
+input and live reply. Use an empty reply for buffered input or EOF.
+
+```sh
+./djinn run -- windows-x64-recover-smoke
+cargo xtask verify-ny-recovery-transcript "$evidence/serial-tcg-96M-key-filter.log" getkey ny_plan_declined rot13 'Hello, Ny!' ''
+```
+
+### Launch another program after a failed read
+
+Build the selectable image with this revision. Supply both original files
+in GetKey then ROT13 order, the first live ROT13 input (1–16 printable
+ASCII bytes), then the second mode and its input.
+
+```sh
+./djinn run -- windows-x64-failover "$image" /path/to/getkey.exe /path/to/rot13.exe AB getkey Z
+./djinn run -- windows-x64-failover "$image" /path/to/getkey.exe /path/to/rot13.exe 'Hello, ' live Reset
+```
+
+The first example prints `NO` before the driver simulates a failed
+second read. ROT13 exits 1. After both tasks retire, GetKey echoes `Z`
+and exits 122. The second example runs ROT13 twice. Type `Again` after
+the new instance writes `Erfrg`. It prints `Ntnva` and exits zero.
+
+The [supervised pair](adr/0307-relaunch-after-a-windows-read-failure.md)
+requires a live first launch. The second application uses ordinary
+`getkey`, `rot13` or `live` rules. To replay a result, set `evidence`
+to the directory printed by the smoke test. The last argument is the
+second application's live reply, empty for GetKey, buffered input or EOF.
+
+```sh
+./djinn run -- windows-x64-failover-smoke
+cargo xtask verify-ny-failover-transcript "$evidence/serial-tcg-96M-key.log" AB getkey Z ''
+```
+
+### Dedicated Windows images
 
 Run `./djinn run -- windows-x64-getkey A` to boot the
-[released GetKey application](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey).
+[released GetKey application](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/922a25c42ecd379f3921da2ad6846f41ed09176c/README.md#run-getkey).
 Omit the key for an interactive prompt. The driver checks a local
 `ANOMALOUS_GETKEY_EXE` or downloads the pinned archive from LTR Data.
 Use `windows-x64-getkey-inspect` for the PE reader,
-`windows-x64-getkey-smoke` for five traced loads and seven expected refusals,
+`windows-x64-getkey-smoke` for five traced loads and nine expected refusals,
 and `windows-x64-getkey-wine` for the optional comparison.
 
-To [reuse a loader](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#build-once-and-launch-a-separate-file),
+To [reuse a loader](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/922a25c42ecd379f3921da2ad6846f41ed09176c/README.md#build-once-and-launch-a-separate-file),
 run `./djinn run -- windows-x64-getkey-image` with the freestanding SDK,
 Oculus and QEMU. This step needs no publisher file or hosted SDK.
 Then use `./djinn run -- windows-x64-getkey-launch IMAGE_DIR EXE [KEY]`.
 Launch requires the hosted SDK, QEMU and the Rust host verifier. It
 sends the file after the guest signals readiness and reuses the disk.
+
+Run `./djinn run -- windows-x64-rot13 'Hello, Ny!'` for the
+[released Windows text filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/922a25c42ecd379f3921da2ad6846f41ed09176c/README.md#run-rot13).
+Use `ANOMALOUS_ROT13_EXE` for a local copy. The driver otherwise selects
+the pinned x64 archive. Use `windows-x64-rot13-image` to build without the
+file, then `windows-x64-rot13-launch IMAGE_DIR EXE [TEXT]` to reuse it.
+The input accepts 1–32 printable ASCII bytes. For example,
+`./djinn run -- windows-x64-rot13 'Hello from the second delivery!'`
+returns `Uryyb sebz gur frpbaq qryvirel!` in two writes.
+`windows-x64-rot13-smoke` traces 13 samples and checks the refusal paths.
+`windows-x64-rot13-wine` runs the same samples on the host.
+
+Both disks compile the [same Ny placement code](adr/0303-share-windows-image-placement.md)
+with separate profiles. Their smoke tests also check that overlapping
+sections and out-of-range 64-bit thunk values produce no transfers.
+In the evidence directory, compare `plan/expected-spans.txt` with
+`plan/linked-spans.txt` and inspect `plan/visits.txt` for each refusal.
+
+### Interactive ROT13
+
+To supply more text while the utility runs, start with 1–16 printable
+ASCII bytes. Keep the trailing space in the example below.
+
+```sh
+./djinn run -- windows-x64-rot13-live 'Hello, '
+```
+
+Wait for `ROT13 first write: Uryyb, `, type `Ny!` and press Enter. The
+combined result is `Uryyb, Al!`. The program asks for up to the previous
+write count on its next read. A blank line or closed stdin ends input.
+You have 30 seconds to respond. The host reports invalid input or timeout
+after closing the guest's input and checking its exit.
+
+Reuse a disk built with the live protocol through
+`windows-x64-rot13-live-launch IMAGE_DIR EXE FIRST`. The
+`windows-x64-rot13-live-smoke` target tests early EOF, short and full
+responses and three invalid serial frames after the first write.
+See [ADR 0301](adr/0301-accept-windows-input-after-a-write.md) for replay
+and the limits of this interactive mode.
 
 ## Maintain the build commands
 
