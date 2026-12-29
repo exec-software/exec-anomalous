@@ -3,6 +3,10 @@ mod x86_64;
 #[cfg(all(feature = "desktop_dev", not(test)))]
 pub use x86_64::run_bootstrap_presentation;
 
+#[cfg(all(feature = "virtio_network_probe", not(test)))]
+#[allow(unused_imports)]
+pub use x86_64::{probe_virtio_network, virtio_network_report};
+
 #[allow(unused_imports)]
 pub use x86_64::qemu_exit_success;
 #[cfg(all(

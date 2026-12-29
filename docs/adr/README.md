@@ -313,3 +313,8 @@ The Android mapping name and scheduler records were 0255 and 0256
 on their original review branches. They are now 0261 and 0262. The
 Windows utility and image planner keep 0255 and 0256.
 - [0285 — Read device base addresses and capabilities](0285-read-device-base-addresses-and-capabilities.md)
+- [0286 — Decode virtio configuration structures](0286-decode-virtio-configuration-structures.md)
+- [0287 — Drive the virtio initialization handshake](0287-drive-the-virtio-initialization-handshake.md)
+- [0288 — Measure a device region by writing to it](0288-measure-a-device-region-by-writing-to-it.md)
+- [0289 — Prepare a virtio network function](0289-prepare-a-virtio-network-function.md)
+- [0290 — Probe a virtio network function in a booted kernel](0290-probe-a-virtio-network-function-in-a-booted-kernel.md)
