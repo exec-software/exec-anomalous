@@ -35,7 +35,7 @@ staging the RGB result. A successful SDM2 event includes the zero-based
 `sdma_slot` and the numeric `sdma_ib` address. A mismatched receipt
 retires the queue and replays on CPU without publishing the staged frame.
 
-The [Vesper adapter](https://github.com/exec-software/exec-anomalous-vesper-radeon/blob/7fcb7d6d85ef61444229a679a00cf661d384969c/docs/adr/0013-translate-sdma-addresses-in-the-guest.md)
+The [Vesper adapter](https://github.com/exec-software/exec-anomalous-vesper-radeon/blob/9964011f7a0307b10c5f1b56287e38d76c399fba/docs/adr/0013-translate-sdma-addresses-in-the-guest.md)
 requires the exact GPU virtual reservation at 0x200000000. It compares
 the private copy with its own plan, installs the guest bytes without
 relocation and reports the command page after a completed fence, an
