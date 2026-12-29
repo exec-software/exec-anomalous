@@ -807,6 +807,11 @@ mod address_resolution;
 #[cfg_attr(not(test), allow(dead_code))]
 mod neighbours;
 
+// Answering a ping. The probe does not deliver what arrives, so nothing in
+// here is reached in that build.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+mod answer_echo;
+
 // Answering when another host asks who holds our address. The probe does not
 // deliver what arrives, so nothing in here is reached in that build.
 #[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
@@ -1496,6 +1501,15 @@ pub struct network_delivery_report {
     /// the dispatcher. The segment never asks, so without this the answering
     /// path has nothing to answer.
     pub question_put_to_us: bool,
+    /// How many arriving packets asked to be echoed, and what came of
+    /// answering them.
+    pub echo_questions: u32,
+    pub echo_answers: u32,
+    pub echo_answers_refused: u32,
+    pub echo_answers_declined: u32,
+    /// Whether a ping built here -- not one that arrived -- was accepted by the
+    /// dispatcher. Nothing on this segment pings us either.
+    pub ping_put_to_us: bool,
     pub resolution_answers: u32,
     pub resolution_answers_refused: u32,
     pub resolution_answers_declined: u32,
@@ -1522,6 +1536,16 @@ static resolution_answers_refused: core::sync::atomic::AtomicU32 =
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 static resolution_answers_declined: core::sync::atomic::AtomicU32 =
     core::sync::atomic::AtomicU32::new(0);
+/// How many arriving packets asked this kernel to echo them, and what came of
+/// answering.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static echo_questions: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static echo_answers: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static echo_answers_refused: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static echo_answers_declined: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 static internet_arrivals: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
@@ -1582,8 +1606,44 @@ fn resolution_arrived(seen: &ethernet_arrival::arrival, frame: &[u8]) {
 }
 
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
-fn internet_arrived(_: &ethernet_arrival::arrival, _: &[u8]) {
-    internet_arrivals.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+fn internet_arrived(seen: &ethernet_arrival::arrival, frame: &[u8]) {
+    use core::sync::atomic::Ordering;
+
+    internet_arrivals.fetch_add(1, Ordering::Relaxed);
+
+    let Some(packet) = frame.get(seen.body_at..seen.body_at + seen.body_bytes) else {
+        return;
+    };
+    let mut reply = [0u8; 320];
+    match answer_echo::answer_for(
+        &mut reply,
+        packet,
+        own_address::address_or_unassigned(),
+        0x4e49,
+    ) {
+        Ok(said) => {
+            echo_questions.fetch_add(1, Ordering::Relaxed);
+            // Back along the same path it came: an address, not a wire.
+            let sent = send_to_neighbour::send_to(
+                said.to,
+                ethernet_arrival::internet,
+                &reply[..said.packet_bytes],
+            );
+            if sent.is_ok() {
+                echo_answers.fetch_add(1, Ordering::Relaxed);
+            } else {
+                echo_answers_refused.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        // Carrying something this does not answer. The common case, and not a
+        // refusal to answer a ping.
+        Err(answer_echo::unanswered::not_a_control_message)
+        | Err(answer_echo::unanswered::not_an_echo_request) => {}
+        Err(_) => {
+            echo_questions.fetch_add(1, Ordering::Relaxed);
+            echo_answers_declined.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Ask a question, then let whatever arrives go where it belongs.
@@ -1611,6 +1671,11 @@ pub fn deliver_what_arrives() -> network_delivery_report {
         resolution_seen: 0,
         resolution_questions: 0,
         question_put_to_us: false,
+        echo_questions: 0,
+        echo_answers: 0,
+        echo_answers_refused: 0,
+        echo_answers_declined: 0,
+        ping_put_to_us: false,
         resolution_answers: 0,
         resolution_answers_refused: 0,
         resolution_answers_declined: 0,
@@ -1718,6 +1783,43 @@ pub fn deliver_what_arrives() -> network_delivery_report {
     report.resolution_answers = resolution_answers.load(Ordering::Relaxed);
     report.resolution_answers_refused = resolution_answers_refused.load(Ordering::Relaxed);
     report.resolution_answers_declined = resolution_answers_declined.load(Ordering::Relaxed);
+
+    // And a ping, for the same reason and in the same way: nothing on this
+    // segment pings us either, so the answering path would go unexercised.
+    // Built here, handed to the same dispatcher, and plainly not from the wire.
+    let mut ping = [0u8; 1522];
+    ping[0..6].copy_from_slice(&mac);
+    ping[6..12].copy_from_slice(&asker);
+    ping[12..14].copy_from_slice(&ethernet_arrival::internet.to_be_bytes());
+    let mut message = [0u8; 16];
+    message[0] = 8;
+    message[4..6].copy_from_slice(&0x4c49u16.to_be_bytes());
+    message[6..8].copy_from_slice(&1u16.to_be_bytes());
+    // Eight bytes, because the message is sixteen and its header is eight. An
+    // unchecked copy of a literal one byte longer panicked the kernel here,
+    // which is the whole reason the rest of this file copies with `get_mut`.
+    message[8..16].copy_from_slice(b"anomalou");
+    let sum = internet_checksum::checksum(&message);
+    message[2..4].copy_from_slice(&sum.to_be_bytes());
+    if let Ok(header) =
+        // From the gateway, whose hardware address this kernel learned above.
+        // A ping from a host it has never heard of is answered and then
+        // **refused at the send**, because there is nowhere to send it: this
+        // kernel does not queue a packet behind a question it has yet to ask.
+        // Measured, with 10.0.2.99 as the sender: questions 1, answers 0,
+        // refused 1.
+        internet_header::write(&mut ping[14..], gateway, ours, 1, message.len(), 1)
+    {
+        ping[14 + header..14 + header + message.len()].copy_from_slice(&message);
+        report.ping_put_to_us = matches!(
+            table.deliver(&ping[..14 + header + message.len()], mac),
+            delivery::delivered(_)
+        );
+    }
+    report.echo_questions = echo_questions.load(Ordering::Relaxed);
+    report.echo_answers = echo_answers.load(Ordering::Relaxed);
+    report.echo_answers_refused = echo_answers_refused.load(Ordering::Relaxed);
+    report.echo_answers_declined = echo_answers_declined.load(Ordering::Relaxed);
     report.handler_reached_device = handler_borrowed_device.load(Ordering::Relaxed);
     report
 }

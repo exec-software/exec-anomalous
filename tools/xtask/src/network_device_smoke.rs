@@ -577,6 +577,56 @@ fn verify_delivery(transcript: &str) -> Result<(), String> {
         ));
     }
 
+    // Being pinged. The same asymmetry one layer up: this kernel could ask to
+    // be echoed and read the answer to its own question, and nothing could
+    // answer somebody else's. Being pinged is the first thing anybody does to a
+    // machine on a network, and the first end-to-end proof that every layer
+    // under it works.
+    //
+    // Nothing on this segment pings us either, so a ping is built and handed to
+    // the same dispatcher, exactly as the question above is.
+    if !crate::record_bool(&record, "ping_put_to_us").unwrap_or(false) {
+        return Err(
+            "the dispatcher did not accept a ping put to this kernel, so the \
+             answering path had nothing to answer"
+                .to_string(),
+        );
+    }
+    let pings = tally("echo_questions");
+    let echoes = tally("echo_answers");
+    let echoes_refused = tally("echo_answers_refused");
+    let echoes_declined = tally("echo_answers_declined");
+    if pings == 0 {
+        return Err(
+            "a ping was put to this kernel and nothing counted it, so whatever \
+             the dispatcher accepted was not read as one"
+                .to_string(),
+        );
+    }
+    if echoes == 0 {
+        return Err(format!(
+            "{pings} ping(s) addressed to this kernel and no answer went out: \
+             {echoes_refused} the send refused and {echoes_declined} this \
+             kernel declined to make. The machine does not answer a ping"
+        ));
+    }
+    if echoes_refused != 0 {
+        return Err(format!(
+            "{echoes_refused} answer(s) were built and could not be sent. \
+             Measured: that is what a ping from a host this kernel has never \
+             heard of produces, because there is nowhere to send the answer -- \
+             it does not queue a packet behind a question it has yet to ask"
+        ));
+    }
+    if echoes_declined != 0 {
+        return Err(format!(
+            "{echoes_declined} ping(s) were declined. Measured: a body whose \
+             own sum is wrong under a perfectly good header, and a packet \
+             addressed to another host, both land here -- correct in both \
+             cases, and a fault for a sound ping addressed to us"
+        ));
+    }
+
     // The design claim. A handler called from inside the device borrow still
     // runs and still counts -- only its attempt to use the device fails, and
     // it fails silently. Nothing but this field distinguishes the two shapes.
@@ -1100,7 +1150,7 @@ mod tests {
 {"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":"","known":1,"recalled":"52:55:0a:00:02:02","found":true,"unsolicited_refusal":"not_asked_for"}
 {"schema":1,"event":"kernel.network_device.addressed","level":"info","unknown_refusal":"address_unknown","sent":true,"sent_bytes":42,"sent_refusal":"","asked_after_refusal":"10.0.2.77","answered":true,"answered_fiction":true}
 {"schema":1,"event":"kernel.network_device.address","level":"info","held_before":false,"discovered":true,"discover_refusal":"","offered":"10.0.2.15","offer_refusal":"","claimed":true,"claim_refusal":"","granted":"10.0.2.15","granted_by":"10.0.2.2","held_after":true,"polls":2}
-{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"resolution_questions":1,"question_put_to_us":true,"resolution_answers":1,"resolution_answers_refused":0,"resolution_answers_declined":0,"internet_seen":0,"handler_reached_device":true}
+{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"resolution_questions":1,"question_put_to_us":true,"resolution_answers":1,"resolution_answers_refused":0,"resolution_answers_declined":0,"echo_questions":1,"ping_put_to_us":true,"echo_answers":1,"echo_answers_refused":0,"echo_answers_declined":0,"internet_seen":0,"handler_reached_device":true}
 {"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1,"pin_asserted_afterwards":false,"pin_checked_afterwards":true}
 {"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}
 {"schema":1,"event":"kernel.network_device.armed","level":"info","published":true,"line":11,"unmasked":true,"serviced":1,"unreadable":0,"last_signal":1,"pin_asserted":false,"still_unmasked":true}"#,
@@ -1880,5 +1930,48 @@ mod tests {
         );
         let error = verify_transcript(&declined).unwrap_err();
         assert!(error.contains("refusing to claim an address"), "{error}");
+    }
+
+    #[test]
+    fn a_ping_the_dispatcher_never_accepted_is_refused() {
+        let ignored = good().replace(r#""ping_put_to_us":true"#, r#""ping_put_to_us":false"#);
+        let error = verify_transcript(&ignored).unwrap_err();
+        assert!(error.contains("had nothing to answer"), "{error}");
+    }
+
+    #[test]
+    fn a_ping_not_read_as_one_is_refused() {
+        let unread = good().replace(r#""echo_questions":1"#, r#""echo_questions":0"#);
+        let error = verify_transcript(&unread).unwrap_err();
+        assert!(error.contains("was not read as one"), "{error}");
+    }
+
+    #[test]
+    fn a_ping_that_went_unanswered_is_refused() {
+        let silent = good().replace(r#""echo_answers":1"#, r#""echo_answers":0"#);
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("does not answer a ping"), "{error}");
+    }
+
+    #[test]
+    fn an_echo_that_could_not_be_sent_is_refused() {
+        // Measured: this is what a ping from a host the kernel has never heard
+        // of produces -- the answer is built and there is nowhere to send it.
+        let stuck = good().replace(r#""echo_answers_refused":0"#, r#""echo_answers_refused":1"#);
+        let error = verify_transcript(&stuck).unwrap_err();
+        assert!(error.contains("has yet to ask"), "{error}");
+    }
+
+    #[test]
+    fn a_ping_that_was_declined_is_refused() {
+        // Measured: a corrupt body under a good header, and a packet addressed
+        // elsewhere, both land here. Correct in both cases -- and a fault for a
+        // sound ping addressed to us, which is what this transcript holds.
+        let declined = good().replace(
+            r#""echo_answers_declined":0"#,
+            r#""echo_answers_declined":1"#,
+        );
+        let error = verify_transcript(&declined).unwrap_err();
+        assert!(error.contains("own sum is wrong"), "{error}");
     }
 }
