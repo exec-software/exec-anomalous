@@ -78,11 +78,18 @@ dependency: nothing in the kernel or any vessel links against HAG, and the
 engineering sequence stays the one in
 [ADR 0179](adr/0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md)
 — the `no_std` portable core, then the transport trait, then a governed device
-grant. Anomalous still draws its desktop in software.
+grant. The first of those is what `v4` is: `std` sits behind a default-on
+feature and the C ABI moved to the `exec-hag-capi` crate, so the budget
+accounting builds against `core` and `alloc` alone. The transport trait and
+the device grant are still ahead, and Anomalous still draws its desktop in
+software.
 
-Beholdd vendors HAG `v3` in `vessels/beholdd/vendor/exec-hag/` while
-`grimoire/hag` pins `v4`, so the workspace carries two HAG revisions and a
-reader must not assume they agree. See
+`v4` is the revision both projects integrate into the kernel. Beholdd vendored
+`v3` in `vessels/beholdd/vendor/exec-hag/` when these units were first
+mounted; its snapshot advances to the commit `grimoire/hag` pins in
+[exec-beholdd#6](https://github.com/exec-software/exec-beholdd/pull/6), and
+`vessels/beholdd` is repinned to the resulting `v7` once that merges. Until
+then the two trees do not agree. See
 [ADR 0284](adr/0284-mount-hag-and-beholdd-in-the-gigarepo.md).
 
 ## Get the sources

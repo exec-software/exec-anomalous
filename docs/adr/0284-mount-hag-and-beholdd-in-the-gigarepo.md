@@ -110,12 +110,29 @@ Anomalous now references both projects by path, URL and exact commit, and
 `verify --components` checks all 55 units including these two. A fresh
 `./setup.sh --components` fetches them at the reviewed pins.
 
-**Beholdd vendors HAG `v3` while `grimoire/hag` pins `v4`.** The gigarepo
-therefore carries two HAG revisions: one as a unit, one inside
-`vessels/beholdd/vendor/exec-hag/`. This is recorded rather than resolved —
-collapsing it means either Beholdd depending on the mounted unit or the
-vendored snapshot advancing, and both are decisions for Beholdd. Until then a
-reader must not assume the two agree.
+**HAG `v4` is the revision both projects integrate into the kernel.** At the
+time of mounting, Beholdd vendored `v3` while `grimoire/hag` pinned `v4`, so
+the gigarepo carried two HAG revisions under one name: one as a unit, one
+inside `vessels/beholdd/vendor/exec-hag/`. That is resolved by advancing the
+snapshot rather than by having Beholdd depend on the mounted unit, which would
+couple a standalone vessel to its parent's checkout. Beholdd's vendored
+snapshot moves to `93c464c` — the same commit this record pins — in
+[exec-beholdd#6](https://github.com/exec-software/exec-beholdd/pull/6), which
+also carries it to `v7`, and `vessels/beholdd` is repinned to that release
+once it merges. Until that repin lands, the pin here is `v6` and a reader must
+not assume the two trees agree.
+
+`v4` is the right revision to settle on because it is decision 1 of
+[ADR 0179](0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md)
+delivered: it is the first HAG that *can* be compiled into a kernel. Before
+it, `crate-type` declared `cdylib` and `staticlib` for the C ABI, which Cargo
+cannot make conditional on a feature, so every consumer built artifacts
+requiring a panic handler and a global allocator — neither of which a
+freestanding target has. `v4` moves the C ABI to the `exec-hag-capi` crate and
+puts `std` behind a default-on feature, leaving the budget accounting
+buildable against `core` and `alloc` alone. Verified on the vendored snapshot:
+`cargo test --no-default-features` passes, a configuration that could not link
+at all before `v4`.
 
 `grimoire/hag` is the first grimoire unit mounted at its area path;
 Eidolon and Oculus remain at the repository root by the earlier decision in
