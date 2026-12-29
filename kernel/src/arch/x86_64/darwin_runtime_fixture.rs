@@ -1,4 +1,4 @@
-//! Library callers from ADRs 0274–0276. Both writes enter the same stub.
+//! Library callers from ADRs 0274–0277. Both writes enter the same stub.
 //! The saved return PC and caller-owned words distinguish the call sites.
 #![forbid(unsafe_code)]
 
@@ -8,13 +8,16 @@ use super::{darwin_application_fixture::pagezero_limit, darwin_mapping::darwin_s
 use sha2::{Digest, Sha256};
 
 const c_caller: bool = cfg!(feature = "darwin_c_test");
+const startup: bool = cfg!(feature = "darwin_startup_test");
 const dynamic: bool = cfg!(feature = "darwin_dynamic_test");
 #[cfg(feature = "darwin_dynamic_test")]
 pub(super) use super::darwin_dynamic_fixture::fixture_size;
 #[cfg(not(feature = "darwin_dynamic_test"))]
 pub(super) const fixture_size: usize = if c_caller { 1025 } else { 768 };
 pub(super) const message_address: u64 = pagezero_limit
-    + if dynamic {
+    + if startup {
+        0x4de
+    } else if dynamic {
         0x482
     } else if c_caller {
         0x3f6
@@ -23,7 +26,9 @@ pub(super) const message_address: u64 = pagezero_limit
     };
 pub(super) const refused_return: u64 = write_return;
 pub(super) const write_return: u64 = pagezero_limit
-    + if dynamic {
+    + if startup {
+        0x338d
+    } else if dynamic {
         0x3225
     } else if c_caller {
         0x374
@@ -31,7 +36,9 @@ pub(super) const write_return: u64 = pagezero_limit
         0x255
     };
 pub(super) const exit_return: u64 = pagezero_limit
-    + if dynamic {
+    + if startup {
+        0x33bd
+    } else if dynamic {
         0x3255
     } else if c_caller {
         0x3a4
@@ -66,6 +73,8 @@ pub(super) struct observation {
     pub address: u64,
     pub errno: u32,
     pub result: u64,
+    #[cfg(feature = "darwin_startup_test")]
+    pub marker: u64,
 }
 
 pub(super) fn observe(
@@ -73,42 +82,17 @@ pub(super) fn observe(
     frame: &[u8; frame_bytes],
     _registers: &scheduler_frame,
 ) -> Option<observation> {
-    let (pc, prior, errno) = match call {
-        0 => (
-            if dynamic {
-                0x40e
-            } else if c_caller {
-                0x2fe
-            } else {
-                0x19a
-            },
-            0,
-            0,
-        ),
-        1 => (
-            if dynamic {
-                0x43e
-            } else if c_caller {
-                0x32e
-            } else {
-                0x1cc
-            },
-            u64::MAX,
-            9,
-        ),
-        2 => (
-            if dynamic {
-                0x46f
-            } else if c_caller {
-                0x35f
-            } else {
-                0x1f8
-            },
-            10,
-            9,
-        ),
-        _ => return None,
+    let returns = if startup {
+        [0x46b, 0x49b, 0x4cc]
+    } else if dynamic {
+        [0x40e, 0x43e, 0x46f]
+    } else if c_caller {
+        [0x2fe, 0x32e, 0x35f]
+    } else {
+        [0x19a, 0x1cc, 0x1f8]
     };
+    let pc = *returns.get(call)?;
+    let (prior, errno) = [(0, 0), (u64::MAX, 9), (10, 9)][call];
     let mut words = [0; frame_bytes / 8];
     for (word, bytes) in words.iter_mut().zip(frame.chunks_exact(8)) {
         *word = u64::from_le_bytes(bytes.try_into().ok()?);
@@ -137,7 +121,9 @@ pub(super) fn observe(
             return None;
         };
         if _registers.frame_pointer != darwin_stack_top - 48
-            || continuation != super::darwin_application_fixture::entry_rip + 17
+            || continuation
+                != super::darwin_application_fixture::entry_rip + if startup { 0x36 } else { 17 }
+            || (startup && (_registers.register_12 != 0 || _registers.register_13 != 0))
         {
             return None;
         }
@@ -147,12 +133,14 @@ pub(super) fn observe(
         && result == prior
         && address == errno_address
         && guarded == (0x1357_9bdf_0000_0000 | errno)
-        && spare == 0)
-        .then_some(observation {
-            address,
-            result,
-            errno: guarded as u32,
-        })
+        && spare == if startup { 0x626f_756e_6400_0002 } else { 0 })
+    .then_some(observation {
+        address,
+        result,
+        errno: guarded as u32,
+        #[cfg(feature = "darwin_startup_test")]
+        marker: spare,
+    })
 }
 
 #[cfg(test)]
@@ -165,7 +153,13 @@ mod tests {
         let mut regs = scheduler_frame::initial(write_return);
         regs.frame_pointer = darwin_stack_top - 48;
         regs.register_14 = errno_address;
-        let delta = if dynamic { 0x110 } else { 0 };
+        let delta = if startup {
+            0x16d
+        } else if dynamic {
+            0x110
+        } else {
+            0
+        };
         for (call, resume, result, errno) in [
             (0, 0x1_0000_02fe_u64, 0, 0),
             (1, 0x1_0000_032e, u64::MAX, 9),
@@ -183,7 +177,7 @@ mod tests {
                 0,
                 0,
                 0x1357_9bdf_0000_0000 | errno,
-                0,
+                if startup { 0x626f_756e_6400_0002 } else { 0 },
             ];
             for (bytes, word) in frame.chunks_exact_mut(8).zip(words) {
                 bytes.copy_from_slice(&word.to_le_bytes());
@@ -194,9 +188,21 @@ mod tests {
                     address: errno_address,
                     result,
                     errno: errno as u32,
+                    #[cfg(feature = "darwin_startup_test")]
+                    marker: 0x626f_756e_6400_0002,
                 })
             );
             for bad in [
+                #[cfg(feature = "darwin_startup_test")]
+                scheduler_frame {
+                    register_12: 0x1_0000_6386,
+                    ..regs
+                },
+                #[cfg(feature = "darwin_startup_test")]
+                scheduler_frame {
+                    register_13: 0x1_0000_33bf,
+                    ..regs
+                },
                 scheduler_frame {
                     frame_pointer: regs.frame_pointer + 8,
                     ..regs

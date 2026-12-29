@@ -161,6 +161,47 @@ covers one fixed pair. No Apple SDK, shared cache or dyld binary is
 required. Changes to either file require review of both the independent
 digest checks and the mapped layout.
 
+## Darwin library startup
+
+Use the [C11 environment](#darwin-c-consumer) with the same NIL and LLVM
+tools. Run these commands from the Anomalous root.
+
+```sh
+./djinn run -- darwin-startup-smoke
+./djinn run -- verify-darwin-startup-log build/qemu_darwin_startup_96M.log
+./djinn run -- verify-darwin-startup-log build/qemu_darwin_startup_320M.log
+for file in build/darwin-startup/consumer.macho build/darwin-startup/*.dylib
+do
+    "$LLVM_BIN/llvm-objdump" --macho --dyld-info "$file"
+done
+```
+
+Use `./djinn run -- darwin-startup-image` to build
+`build/darwin-startup-test.img` without booting it. The three original
+files remain under `build/darwin-startup/`. The executable lists
+`libanomalous_darwin.dylib` before `libanomalous_reply.dylib`. Since
+the first library imports the Ny function from the second, reply must
+initialize first. Its local pointer moves from `0x3b0` to `0x1000063b0`.
+
+Check the `bound` record for the three C imports and the `initialized`
+record for the Ny target, rebased pointer, both initializer PCs and
+the marker observed on the user stack. The runtime record identifies
+`c11-startup`. Both runs must report errno 9 after the failed write,
+ten bytes on retry, exit status zero and restored resources.
+
+To exercise the parser with both real file sets, build the
+[single-library guest](#darwin-dynamic-linking) too, then run the
+adapter's opt-in tests.
+
+```sh
+DARWIN_PAIR_DIR="$PWD/build/darwin-dynamic" \
+DARWIN_STARTUP_DIR="$PWD/build/darwin-startup" \
+cargo test --locked -p anomalous-macho-adapter --features darwin_startup --test linked -- --ignored
+```
+
+[ADR 0277](adr/0277-initialize-darwin-library-dependencies.md) describes
+the private startup convention and the limits of this two-library graph.
+
 ## Uniscreen guest
 
 Run `./setup.sh --components` to initialize the workspace with the

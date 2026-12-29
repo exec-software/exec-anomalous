@@ -2661,6 +2661,12 @@ mod tests {
             (0x1_0000_1000, true, false, false),
             #[cfg(feature = "darwin_dynamic_test")]
             (0x1_0000_3210, true, false, true),
+            #[cfg(feature = "darwin_startup_test")]
+            (0x1_0000_4000, true, false, false),
+            #[cfg(feature = "darwin_startup_test")]
+            (0x1_0000_6386, true, false, true),
+            #[cfg(feature = "darwin_startup_test")]
+            (0x1_0000_7000, true, false, false),
             (darwin_stack_top - 2 * page_size, true, true, false),
             (darwin_stack_top - 1, true, true, false),
         ] {
@@ -2683,7 +2689,10 @@ mod tests {
             #[cfg(not(feature = "darwin_dynamic_test"))]
             0x1_0000_1000,
             0x1_0000_2000,
+            #[cfg(not(feature = "darwin_startup_test"))]
             0x1_0000_4000,
+            0x1_0000_5000,
+            0x1_0000_8000,
             darwin_stack_top - 2 * page_size - 1,
             darwin_stack_top,
         ] {

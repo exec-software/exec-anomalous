@@ -37,6 +37,8 @@ unsafe extern "C" {
     fn x86_64_native_application_gate_entry();
     #[cfg(feature = "darwin_dynamic_test")]
     static anomalous_darwin_library: [u8; dynamic::library_size];
+    #[cfg(feature = "darwin_startup_test")]
+    static anomalous_darwin_reply: [u8; dynamic::reply_size];
     static anomalous_darwin_fixture: [u8; fixture::fixture_size];
     static anomalous_darwin_veil_info: [u64; 4];
     static anomalous_darwin_veil: u8;
@@ -58,6 +60,8 @@ use super::darwin_runtime_fixture as library;
 struct runtime {
     #[cfg(feature = "darwin_dynamic_test")]
     targets: [u64; 3],
+    #[cfg(feature = "darwin_startup_test")]
+    startup: dynamic::startup_info,
     #[cfg(feature = "darwin_runtime_test")]
     observations: [Option<library::observation>; 3],
     circles: circle_table,
@@ -336,6 +340,27 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         {
             fail("dynamic_table_changed");
         }
+        #[cfg(feature = "darwin_startup_test")]
+        for (address, target) in [
+            (dynamic::library_got, state.startup.ny_target),
+            (dynamic::rebase_slot, state.startup.rebase_target),
+        ] {
+            let mut word = [0; 8];
+            state
+                .execution
+                .copy_from_user(
+                    &state.tasks,
+                    &state.circles,
+                    &state.scheduler,
+                    client,
+                    address,
+                    &mut word,
+                )
+                .unwrap_or_else(|_| fail("startup_table_copy"));
+            if u64::from_le_bytes(word) != target {
+                fail("startup_table_changed");
+            }
+        }
     }
     let expected_context = match state.calls {
         // Forward all seven register words to Ny. The first call has no
@@ -581,7 +606,15 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
     #[cfg(feature = "darwin_dynamic_test")]
     // SAFETY: The linker wrapper contributes this exact, immutable array.
     // The host compares the whole read-only symbol with the input dylib.
-    let link = checked(dynamic::admit(image, unsafe { &anomalous_darwin_library }));
+    let link = checked(dynamic::admit(
+        image,
+        unsafe { &anomalous_darwin_library },
+        #[cfg(feature = "darwin_startup_test")]
+        // SAFETY: The same retained read-only symbol contract covers reply.
+        unsafe {
+            &anomalous_darwin_reply
+        },
+    ));
     #[cfg(feature = "darwin_dynamic_test")]
     let (image, entry) = (&image[..paging::page_size as usize], fixture::entry_rip);
     let pointer = storage.0.get().cast::<runtime>();
@@ -596,6 +629,8 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
             {
                 ptr::addr_of_mut!((*pointer).circles).write(circle_table::new_darwin_dynamic());
                 ptr::addr_of_mut!((*pointer).targets).write(link.targets);
+                #[cfg(feature = "darwin_startup_test")]
+                ptr::addr_of_mut!((*pointer).startup).write(link.startup);
             }
             ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
             ptr::addr_of_mut!((*pointer).scheduler)
@@ -663,14 +698,20 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
                 fail("initial_frame");
             }
             unsafe {
+                #[cfg(feature = "darwin_startup_test")]
+                if index == caller {
+                    // Give the unpublished client its two checked user PCs.
+                    // Only its CPL3 entry shim calls these functions.
+                    [(*frame).register_12, (*frame).register_13] = state.startup.initializers;
+                }
                 (*frame).flags |= 0x200;
             }
         }
         // SAFETY: All mappings, stacks and aliases remain retained until finish.
         checked(unsafe { state.execution.activate(allocator) });
         let live = allocator.accounting();
-        // The GOT and dylib each add a data frame and a lease, sharing
-        // the existing client PT. The veil and both transition stacks stay fixed.
+        // Each additional file page adds one data frame and one lease.
+        // All share the client PT. The veil and transition stacks stay fixed.
         let extra = usize::from(super::darwin_mapping::region_count) - 2;
         if live.free.checked_add(41 + extra) != Some(initial.free)
             || live.data_owned != 23 + extra
@@ -815,6 +856,22 @@ fn report(state: &runtime) {
     let reply = written.frame;
     let status = state.status.unwrap_or_else(|| fail("missing_exit"));
     let mut port = serial_port::com1();
+    #[cfg(feature = "darwin_startup_test")]
+    {
+        let marker = state.observations[0]
+            .unwrap_or_else(|| fail("startup_observation"))
+            .marker;
+        let [first_init, second_init] = state.startup.initializers;
+        let _ = writeln!(
+            port,
+            r#"{{"schema":1,"event":"kernel.darwin_application_test.initialized","level":"info","reply_base":"{:#x}","reply_bytes":{},"ny_target":"{:#x}","rebase_slot":"{:#x}","rebase_target":"{:#x}","first_init":"{first_init:#x}","second_init":"{second_init:#x}","marker":"{marker:#x}"}}"#,
+            dynamic::reply_base,
+            dynamic::reply_size,
+            state.startup.ny_target,
+            dynamic::rebase_slot,
+            state.startup.rebase_target
+        );
+    }
     let _ = writeln!(
         port,
         r#"{{"schema":1,"event":"kernel.darwin_application_test.refused","level":"info","selector":"{:#x}","fd":{},"buffer":"{:#x}","count":{},"return_rip":"{:#x}","value":{},"rdx":{},"carry":{},"bytes_accepted":{}}}"#,
@@ -857,7 +914,9 @@ fn report(state: &runtime) {
     );
     #[cfg(feature = "darwin_runtime_test")]
     {
-        let caller_field = if cfg!(feature = "darwin_dynamic_test") {
+        let caller_field = if cfg!(feature = "darwin_startup_test") {
+            r#","caller":"c11-startup""#
+        } else if cfg!(feature = "darwin_dynamic_test") {
             r#","caller":"c11-dynamic""#
         } else if cfg!(feature = "darwin_c_test") {
             r#","caller":"c11""#

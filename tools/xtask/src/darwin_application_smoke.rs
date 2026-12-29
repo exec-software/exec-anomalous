@@ -5,6 +5,8 @@ use super::*;
 pub(super) const feature: &str = "darwin_application_test";
 pub(super) const runtime_feature: &str = "darwin_runtime_test";
 pub(super) const dynamic_feature: &str = "darwin_dynamic_test";
+pub(super) const startup_feature: &str = "darwin_startup_test";
+const reply_symbol: &str = "anomalous_darwin_reply";
 const library_symbol: &str = "anomalous_darwin_library";
 pub(super) const c_feature: &str = "darwin_c_test";
 const payload: &str = "anomalous_darwin_fixture";
@@ -16,22 +18,29 @@ pub(super) enum profile {
     runtime,
     c,
     dynamic,
+    startup,
 }
 
-const profiles: [profile; 4] = [
+const profiles: [profile; 5] = [
     profile::application,
     profile::runtime,
     profile::c,
     profile::dynamic,
+    profile::startup,
 ];
 
 impl profile {
+    fn linked(self) -> bool {
+        matches!(self, Self::dynamic | Self::startup)
+    }
+
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::application => "application",
             Self::runtime => "runtime",
             Self::c => "c",
             Self::dynamic => "dynamic",
+            Self::startup => "startup",
         }
     }
 
@@ -41,6 +50,13 @@ impl profile {
             Self::runtime => &[feature, runtime_feature],
             Self::c => &[feature, runtime_feature, c_feature],
             Self::dynamic => &[feature, runtime_feature, c_feature, dynamic_feature],
+            Self::startup => &[
+                feature,
+                runtime_feature,
+                c_feature,
+                dynamic_feature,
+                startup_feature,
+            ],
         }
     }
 
@@ -49,7 +65,7 @@ impl profile {
             Self::application => 446,
             Self::runtime => 768,
             Self::c => 1025,
-            Self::dynamic => 8568,
+            Self::dynamic | Self::startup => 8568,
         }
     }
 
@@ -58,6 +74,7 @@ impl profile {
             Self::application | Self::runtime => 0x1_0000_0168,
             Self::c => 0x1_0000_02b0,
             Self::dynamic => 0x1_0000_03c0,
+            Self::startup => 0x1_0000_03f8,
         }
     }
 }
@@ -73,7 +90,7 @@ pub(super) struct packaged_image {
     pub(super) object: PathBuf,
     pub(super) kind: profile,
     image: Vec<u8>,
-    library: Option<Vec<u8>>,
+    libraries: Vec<(&'static str, Vec<u8>)>,
 }
 
 pub(super) fn package_image(
@@ -85,18 +102,21 @@ pub(super) fn package_image(
     fs::create_dir_all(&directory).map_err(|e| format!("create Darwin directory: {e}"))?;
     let object = directory.join("fixture.o");
     remove_optional_file(&object)?;
-    let mut library = None;
+    let mut libraries = Vec::new();
     let image = match kind {
         profile::application => darwin_process::fixture(),
         profile::runtime => darwin_runtime_artifact::fixture(root, build)?,
         profile::c => darwin_runtime_artifact::c_fixture(root, build)?,
-        profile::dynamic => {
-            let (client, dylib) = darwin_runtime_artifact::dynamic_pair(root, build)?;
-            library = Some(dylib);
-            client
+        profile::dynamic | profile::startup => {
+            let files = darwin_runtime_artifact::linked(root, build, kind == profile::startup)?;
+            libraries.push((library_symbol, files.library));
+            if let Some(reply) = files.reply {
+                libraries.push((reply_symbol, reply));
+            }
+            files.client
         }
     };
-    if kind != profile::dynamic {
+    if !kind.linked() {
         anomalous_macho_adapter::inspect(&image)
             .map_err(|e| format!("self-built Mach-O fixture rejected: {e:?}"))?;
         // Match the fixed-width extern static in the kernel. The path accepted by
@@ -114,25 +134,29 @@ pub(super) fn package_image(
         fs::write(directory.join("fixture.macho"), &image)
             .map_err(|e| format!("write Darwin image: {e}"))?;
     }
-    // Both files stay intact. Only the guest follows the chain and writes
-    // addresses. The assembler receives no pre-resolved pointer bytes.
-    let (client_file, library_wrapper) = if library.is_some() {
-        (
-            "consumer.macho",
-            format!(
-                r#".balign 16
-.global {library_symbol}
-.type {library_symbol},@object
-{library_symbol}:
-.incbin "{}"
-.size {library_symbol},.-{library_symbol}
-"#,
-                darwin_runtime_artifact::dylib
-            ),
-        )
+    // Preserve each file intact. Only the guest resolves pointers.
+    let client_file = if kind.linked() {
+        "consumer.macho"
     } else {
-        ("fixture.macho", String::new())
+        "fixture.macho"
     };
+    let mut library_wrapper = String::new();
+    for (symbol, _) in &libraries {
+        let name = match *symbol {
+            library_symbol => darwin_runtime_artifact::dylib,
+            reply_symbol => darwin_runtime_artifact::reply_dylib,
+            _ => return Err("unknown Darwin library".into()),
+        };
+        library_wrapper.push_str(&format!(
+            r#".balign 16
+.global {symbol}
+.type {symbol},@object
+{symbol}:
+.incbin "{name}"
+.size {symbol},.-{symbol}
+"#
+        ));
+    }
     fs::write(
         directory.join("fixture.S"),
         format!(
@@ -157,7 +181,7 @@ pub(super) fn package_image(
         object,
         kind,
         image,
-        library,
+        libraries,
     })
 }
 
@@ -184,8 +208,8 @@ pub(super) fn inspect_linked(
         ("anomalous_darwin_veil", &veil, 16),
         ("anomalous_darwin_veil_info", &info, 8),
     ];
-    if let Some(library) = &artifact.library {
-        inputs.push((library_symbol, library, 16));
+    for (symbol, library) in &artifact.libraries {
+        inputs.push((*symbol, library, 16));
     }
     for (name, source, alignment) in inputs {
         if symbol_kind_from_listing(&symbols, name)? != 'R' {
@@ -296,6 +320,9 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         "darwin_c_test",
         "darwin_c_fixture",
         "darwin_dynamic",
+        "darwin_startup",
+        reply_symbol,
+        "@rpath/libanomalous_reply.dylib",
         library_symbol,
         "@rpath/libanomalous_darwin.dylib",
         "anomalous_macho_adapter",
@@ -311,7 +338,7 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     // for it also catches an unnamed copy without building a guest runtime.
     if profiles
         .into_iter()
-        .filter(|kind| *kind != profile::dynamic)
+        .filter(|kind| !kind.linked())
         .any(|kind| {
             count_subslice(
                 bytes,
@@ -369,6 +396,9 @@ pub(super) fn smoke(kind: profile) -> Result<(), String> {
         profile::runtime => "runtime checked errno 9",
         profile::c => "C11 consumer checked errno 9",
         profile::dynamic => "C11 consumer bound three dylib imports, checked errno 9",
+        profile::startup => {
+            "C11 consumer initialized two dylibs, checked four binds, one rebase and errno 9"
+        }
     };
     println!("Darwin {check}, wrote 10 bytes and exited with status 0 at 96M and 320M");
     Ok(())
@@ -419,6 +449,7 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
         profile::application => 14,
         profile::runtime | profile::c => 15,
         profile::dynamic => 16,
+        profile::startup => 17,
     };
     let mut records = Vec::with_capacity(record_count);
     for line in transcript.lines() {
@@ -438,11 +469,12 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
 
     // These are fixed expectations from the reviewed image, independent of
     // what the kernel decodes. Each resume address immediately follows a
-    // SYSCALL. Both library callers use the same write wrapper twice.
+    // SYSCALL. Library callers use the same write wrapper twice.
     let (buffer, refused_rip, write_rip, exit_rip) = match kind {
         profile::application => ("0x1000001b4", "0x100000181", "0x10000019c", "0x1000001b2"),
         profile::runtime => ("0x100000230", "0x100000255", "0x100000255", "0x100000286"),
         profile::c => ("0x1000003f6", "0x100000374", "0x100000374", "0x1000003a4"),
+        profile::startup => ("0x1000004de", "0x10000338d", "0x10000338d", "0x1000033bd"),
         profile::dynamic => ("0x100000482", "0x100003225", "0x100003225", "0x100003255"),
     };
     let ready = &records[8];
@@ -457,7 +489,7 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
     require_number(ready, event, "image_bytes", kind.image_bytes() as u64)?;
     require_number(ready, event, "reserved_bytes", 1 << 32)?;
 
-    if kind == profile::dynamic {
+    if kind.linked() {
         let record = &records[9];
         let event = "kernel.darwin_application_test.bound";
         require_control_header(
@@ -472,18 +504,53 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
                 "_write",
             ],
         )?;
-        require_number(record, event, "library_bytes", 4424)?;
+        let (size, exit, error, write) = if kind == profile::startup {
+            (8632, "0x1000033a7", "0x100006340", "0x100003378")
+        } else {
+            (4424, "0x10000323f", "0x100003257", "0x100003210")
+        };
+        require_number(record, event, "library_bytes", size)?;
         for (key, expected) in [
             ("library_base", "0x100003000"),
             ("got", "0x100001000"),
-            ("__exit", "0x10000323f"),
-            ("___error", "0x100003257"),
-            ("_write", "0x100003210"),
+            ("__exit", exit),
+            ("___error", error),
+            ("_write", write),
         ] {
             require_string(record, event, key, expected)?;
         }
     }
-    let calls = &records[9 + usize::from(kind == profile::dynamic)..];
+    if kind == profile::startup {
+        let record = &records[10];
+        let event = "kernel.darwin_application_test.initialized";
+        require_control_header(
+            record,
+            event,
+            &[
+                "reply_base",
+                "reply_bytes",
+                "ny_target",
+                "rebase_slot",
+                "rebase_target",
+                "first_init",
+                "second_init",
+                "marker",
+            ],
+        )?;
+        require_number(record, event, "reply_bytes", 8584)?;
+        for (key, expected) in [
+            ("reply_base", "0x100006000"),
+            ("ny_target", "0x100006350"),
+            ("rebase_slot", "0x100007000"),
+            ("rebase_target", "0x1000063b0"),
+            ("first_init", "0x100006386"),
+            ("second_init", "0x1000033bf"),
+            ("marker", "0x626f756e64000002"),
+        ] {
+            require_string(record, event, key, expected)?;
+        }
+    }
+    let calls = &records[9 + usize::from(kind.linked()) + usize::from(kind == profile::startup)..];
     // An error preserves the caller's RDX (count). Only the successful
     // write returns a secondary result, which the caller expects to be zero.
     let refused = &calls[0];
@@ -587,16 +654,18 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
             "failure_result",
             "success_result",
         ];
-        if matches!(kind, profile::c | profile::dynamic) {
+        if kind == profile::c || kind.linked() {
             fields.push("caller");
         }
         require_control_header(runtime, event, &fields)?;
-        if matches!(kind, profile::c | profile::dynamic) {
+        if kind == profile::c || kind.linked() {
             require_string(
                 runtime,
                 event,
                 "caller",
-                if kind == profile::dynamic {
+                if kind == profile::startup {
+                    "c11-startup"
+                } else if kind == profile::dynamic {
                     "c11-dynamic"
                 } else {
                     "c11"
@@ -688,6 +757,60 @@ mod tests {
         let mut lines: Vec<_> = transcript.lines().collect();
         lines.insert(9,r#"{"schema":1,"event":"kernel.darwin_application_test.bound","level":"info","library_base":"0x100003000","library_bytes":4424,"got":"0x100001000","__exit":"0x10000323f","___error":"0x100003257","_write":"0x100003210"}"#);
         lines.join("\n")
+    }
+
+    fn valid_startup() -> String {
+        let transcript = valid_dynamic()
+            .replace("0x1000003c0", "0x1000003f8")
+            .replace("0x100000482", "0x1000004de")
+            .replace("0x100003225", "0x10000338d")
+            .replace("0x100003255", "0x1000033bd")
+            .replace("4424", "8632")
+            .replace("0x10000323f", "0x1000033a7")
+            .replace("0x100003257", "0x100006340")
+            .replace("0x100003210", "0x100003378")
+            .replace("c11-dynamic", "c11-startup");
+        let mut lines: Vec<_> = transcript.lines().collect();
+        lines.insert(10,r#"{"schema":1,"event":"kernel.darwin_application_test.initialized","level":"info","reply_base":"0x100006000","reply_bytes":8584,"ny_target":"0x100006350","rebase_slot":"0x100007000","rebase_target":"0x1000063b0","first_init":"0x100006386","second_init":"0x1000033bf","marker":"0x626f756e64000002"}"#);
+        lines.join("\n")
+    }
+
+    #[test]
+    fn startup_replay_requires_exact_providers_rebase_and_order() {
+        let log = valid_startup();
+        verify_records(profile::startup, &log).unwrap();
+        for (before, after) in [
+            ("0x1000003f8", "0x1000003c0"),
+            ("8632", "4424"),
+            ("0x1000033a7", "0x10000323f"),
+            ("0x100006340", "0x100003340"),
+            ("0x100003378", "0x100003210"),
+            ("0x100006000", "0x100003000"),
+            ("8584", "8585"),
+            ("0x100006350", "0x100006340"),
+            ("0x100007000", "0x100004000"),
+            ("0x1000063b0", "0x3b0"),
+            ("0x100006386", "0x1000033bf"),
+            ("0x1000033bf", "0x100006386"),
+            ("0x626f756e64000002", "0x7265706c79000001"),
+            ("c11-startup", "c11-dynamic"),
+            ("0x1000004de", "0x100000482"),
+            ("0x10000338d", "0x100003225"),
+            ("0x1000033bd", "0x100003255"),
+            (".initialized", ".bound"),
+            ("rebase_slot", "ny_target"),
+        ] {
+            assert!(log.contains(before));
+            assert!(
+                verify_records(profile::startup, &log.replacen(before, after, 1)).is_err(),
+                "{before}"
+            );
+        }
+        let mut lines: Vec<_> = log.lines().collect();
+        lines.swap(9, 10);
+        assert!(verify_records(profile::startup, &lines.join("\n")).is_err());
+        lines.remove(9);
+        assert!(verify_records(profile::startup, &lines.join("\n")).is_err());
     }
 
     #[test]
@@ -810,6 +933,7 @@ mod tests {
             (profile::runtime, valid_runtime()),
             (profile::c, valid_c()),
             (profile::dynamic, valid_dynamic()),
+            (profile::startup, valid_startup()),
         ] {
             for other in profiles {
                 if other != kind {
@@ -1016,6 +1140,8 @@ mod tests {
                 [other, c_feature],
                 [dynamic_feature, other],
                 [other, dynamic_feature],
+                [startup_feature, other],
+                [other, startup_feature],
             ] {
                 assert!(selected(&mixed).is_none() && !choose(&mixed), "{mixed:?}");
                 let expanded = build_feature_dependencies(&mixed);
@@ -1041,6 +1167,17 @@ mod tests {
         assert!(selected(&[runtime_feature]).is_none());
         let c_features = [feature, runtime_feature, c_feature];
         let dynamic = [feature, runtime_feature, c_feature, dynamic_feature];
+        let startup = [
+            feature,
+            runtime_feature,
+            c_feature,
+            dynamic_feature,
+            startup_feature,
+        ];
+        assert_eq!(selected(&startup), Some(profile::startup));
+        assert_eq!(build_feature_dependencies(&[startup_feature]), startup);
+        assert!(selected(&[startup_feature]).is_none());
+        assert!(selected(&[feature, runtime_feature, c_feature, startup_feature]).is_none());
         assert_eq!(selected(&dynamic), Some(profile::dynamic));
         assert_eq!(build_feature_dependencies(&[dynamic_feature]), dynamic);
         assert!(selected(&[dynamic_feature]).is_none());
@@ -1071,6 +1208,9 @@ mod tests {
         assert!(verify_absent("kernel::darwin_dynamic_test", b"normal").is_err());
         assert!(verify_absent("", b"@rpath/libanomalous_darwin.dylib").is_err());
         assert!(verify_absent(library_symbol, b"normal").is_err());
+        assert!(verify_absent(reply_symbol, b"normal").is_err());
+        assert!(verify_absent("kernel::darwin_startup_test", b"normal").is_err());
+        assert!(verify_absent("", b"@rpath/libanomalous_reply.dylib").is_err());
         let image = darwin_process::image_with_entry(&[0xab; 665], 0x1_0000_02b0);
         assert!(verify_absent("", &image).is_err());
         assert_eq!(image.len(), 1025);

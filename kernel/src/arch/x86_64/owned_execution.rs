@@ -2285,6 +2285,13 @@ impl owned_execution_group<2> {
                 link.library,
                 super::darwin_dynamic_fixture::library_size as u64,
             ),
+            #[cfg(feature = "darwin_startup_test")]
+            (
+                link.client,
+                super::darwin_dynamic_fixture::fixture_size as u64,
+            ),
+            #[cfg(feature = "darwin_startup_test")]
+            (link.reply, super::darwin_dynamic_fixture::reply_size as u64),
         ] {
             let source = bytes.as_ptr() as u64;
             if bytes.is_empty()
@@ -2344,12 +2351,55 @@ impl owned_execution_group<2> {
             let launch = self.launches[index]
                 .as_mut()
                 .ok_or("darwin_launch_missing")?;
-            // SAFETY: The retained inactive mapping owns every lease. Copy
-            // and verify the linked RX prefix and the complete zero-filled
-            // tail, data (veil only) and stack through the supervisor alias.
+            // SAFETY: The retained inactive mapping owns every lease. Use
+            // the supervisor alias to populate and verify all file-backed
+            // pages, zero-fill unused bytes and clear the stack.
             unsafe {
                 launch.prepare(allocator, &mut self.access, circles, |mapping, access| {
-                    #[cfg(feature = "darwin_dynamic_test")]
+                    #[cfg(feature = "darwin_startup_test")]
+                    if index == 0 {
+                        // Copy __TEXT and __DATA_CONST from each authenticated file.
+                        // Only the supervisor can patch the inactive data leases.
+                        let files: [&[u8]; 3] = [link.client, link.library, link.reply];
+                        if !files.into_iter().enumerate().all(|(i, file)| {
+                            file.chunks_exact(page_size as usize)
+                                .take(2)
+                                .enumerate()
+                                .all(|(j, page)| {
+                                    populate(
+                                        mapping,
+                                        access,
+                                        2 * i + j,
+                                        page.as_ptr() as u64,
+                                        page_size,
+                                    )
+                                })
+                        }) || !populate(mapping, access, 6, 0, 0)
+                        {
+                            return false;
+                        }
+                        // Admission proved the slot order and each page-relative offset.
+                        let tables: [(usize, &[u64]); 3] = [
+                            (1, &link.targets),
+                            (3, core::slice::from_ref(&link.startup.ny_target)),
+                            (5, core::slice::from_ref(&link.startup.rebase_target)),
+                        ];
+                        return tables.into_iter().all(|(region, words)| {
+                            let Some(table) = mapping.data_range(region) else {
+                                return false;
+                            };
+                            table.length == page_size
+                                && words.iter().enumerate().all(|(i, &target)| {
+                                    let address = table.base + 8 * i as u64;
+                                    access.write_word(address, target)
+                                        && access.read_word(address) == Some(target)
+                                })
+                        });
+                    }
+                    #[cfg(all(
+                        feature = "darwin_dynamic_test",
+                        not(feature = "darwin_startup_test")
+                    ))]
                     if index == 0 {
                         // Only the RX pages come from the files. The immutable
                         // GOT starts zeroed with three guest-resolved pointers.

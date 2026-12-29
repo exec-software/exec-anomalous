@@ -731,7 +731,11 @@ mod tests {
             .unwrap();
         #[cfg(feature = "darwin_dynamic_test")]
         circles
-            .attach_child(current.circle(), circle_child_kind::mapping)
+            .attach_children(
+                current.circle(),
+                circle_child_kind::mapping,
+                super::super::darwin_mapping::region_count - 3,
+            )
             .unwrap();
         assert_eq!(
             validate_darwin_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),

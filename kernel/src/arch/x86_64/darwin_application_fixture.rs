@@ -178,7 +178,9 @@ use super::scheduler_test::scheduler_frame;
 // preserves the native section addresses chosen by LLD (ADR 0275).
 const header_bytes: usize = 0x168;
 pub(super) const entry_rip: u64 = pagezero_limit
-    + if cfg!(feature = "darwin_dynamic_test") {
+    + if cfg!(feature = "darwin_startup_test") {
+        0x3f8
+    } else if cfg!(feature = "darwin_dynamic_test") {
         0x3c0
     } else if cfg!(feature = "darwin_c_test") {
         0x2b0

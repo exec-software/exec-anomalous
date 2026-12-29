@@ -1,4 +1,4 @@
-//! Build pinned Darwin executables and the optional dylib (ADRs 0274–0276).
+//! Build pinned Darwin executables and optional dylibs (ADRs 0274–0277).
 //! Only the Ny leaf needs a second assembler. Leave the vessel SDK intact.
 
 use super::{darwin_process, ny_vessel_artifact, remove_optional_file};
@@ -55,18 +55,51 @@ pub(super) fn c_fixture(root: &Path, build: &Path) -> Result<Vec<u8>, String> {
 }
 
 pub(super) const dylib: &str = "libanomalous_darwin.dylib";
-pub(super) fn dynamic_pair(root: &Path, build: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
+pub(super) const reply_dylib: &str = "libanomalous_reply.dylib";
+pub(super) struct linked_files {
+    pub client: Vec<u8>,
+    pub library: Vec<u8>,
+    pub reply: Option<Vec<u8>>,
+}
+
+pub(super) fn linked(root: &Path, build: &Path, startup: bool) -> Result<linked_files, String> {
     let kit = env::var_os(dimension_var)
-        .ok_or_else(|| format!("set {dimension_var} to the Dimension kit root (ADR 0276)"))?;
+        .ok_or_else(|| format!("set {dimension_var} to the Dimension kit root"))?;
     let kit = fs::canonicalize(kit).map_err(|e| format!("resolve {dimension_var}: {e}"))?;
-    let out = build.join("darwin-dynamic");
-    let library = out.join(dylib);
-    remove_optional_file(&library)?;
-    let client = link(root, &out, "check-dynamic", "consumer.macho", Some(&kit))?;
-    let library = fs::read(library).map_err(|e| format!("read Darwin dylib: {e}"))?;
-    check_dynamic_file(&client, executable_pin)?;
-    check_dynamic_file(&library, library_pin)?;
-    Ok((client, library))
+    let (directory, target, client_pin, binding_pin) = if startup {
+        (
+            "darwin-startup",
+            "check-startup",
+            startup_executable_pin,
+            startup_library_pin,
+        )
+    } else {
+        (
+            "darwin-dynamic",
+            "check-dynamic",
+            executable_pin,
+            library_pin,
+        )
+    };
+    let out = build.join(directory);
+    remove_optional_file(&out.join(dylib))?;
+    if startup {
+        remove_optional_file(&out.join(reply_dylib))?;
+    }
+    let client = link(root, &out, target, "consumer.macho", Some(&kit))?;
+    check_dynamic_file(&client, client_pin)?;
+    let read_library = |file: &str, pin: file_pin| -> Result<_, String> {
+        let bytes = fs::read(out.join(file)).map_err(|e| format!("read {file}: {e}"))?;
+        check_dynamic_file(&bytes, pin)?;
+        Ok(bytes)
+    };
+    Ok(linked_files {
+        client,
+        library: read_library(dylib, binding_pin)?,
+        reply: startup
+            .then(|| read_library(reply_dylib, reply_pin))
+            .transpose()?,
+    })
 }
 
 type file_pin = (&'static str, usize, &'static str);
@@ -79,6 +112,24 @@ const library_pin: file_pin = (
     "dylib",
     4424,
     "818ea0ea83e0ecf70d2eab4abe28a6626a61146fd90b88b192cb83efc07d22cf",
+);
+
+const startup_executable_pin: file_pin = (
+    "consumer.macho",
+    8568,
+    "9d569ce0db62b7d09eb59dfe0e535dd62522ae73a36be497102166deb8745202",
+);
+
+const startup_library_pin: file_pin = (
+    "libanomalous_darwin.dylib",
+    8632,
+    "288691ab88d038f5ae2f319d445d894874e63e4fe6a91311225bdd07b5c2fe2e",
+);
+
+const reply_pin: file_pin = (
+    "libanomalous_reply.dylib",
+    8584,
+    "f8534e61563c52db10e1bd27bf3f594cde5484a8021a4ac82f0fe38dca19122c",
 );
 
 fn check_dynamic_file(bytes: &[u8], (name, size, digest): file_pin) -> Result<(), String> {
@@ -132,8 +183,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dynamic_pair_rejects_substitution_and_incomplete_inputs() {
-        for pin in [executable_pin, library_pin] {
+    fn dynamic_files_reject_substitution_and_incomplete_inputs() {
+        for pin in [
+            executable_pin,
+            library_pin,
+            startup_executable_pin,
+            startup_library_pin,
+            reply_pin,
+        ] {
             let (name, size, _) = pin;
             for length in [0, size - 1, size, size + 1] {
                 let err = check_dynamic_file(&vec![0; length], pin).unwrap_err();

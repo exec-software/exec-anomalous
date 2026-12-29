@@ -200,13 +200,17 @@ impl circle_table {
         }
     }
 
-    /// The opted-in Darwin caller adds a read-only GOT and a separate
-    /// library to its text and stack. The native veil still owns three.
+    /// Bound the linked caller to the chosen file set and stack.
+    /// The native veil still owns three mappings.
     #[cfg(feature = "darwin_dynamic_test")]
     pub(crate) const fn new_darwin_dynamic() -> Self {
         Self {
             records: [circle_record::empty(); circle_capacity],
-            mapping_capacity: 4,
+            mapping_capacity: if cfg!(feature = "darwin_startup_test") {
+                7
+            } else {
+                4
+            },
         }
     }
 

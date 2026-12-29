@@ -118,10 +118,13 @@ class target_tests(unittest.TestCase):
             ("verify-darwin-runtime-log", "verify-darwin-runtime-log"),
             ("darwin-c-image", "darwin-c-image"),
             ("darwin-dynamic-image", "darwin-dynamic-image"),
+            ("darwin-startup-image", "darwin-startup-image"),
             ("darwin-c-smoke", "darwin-c-smoke"),
             ("darwin-dynamic-smoke", "darwin-dynamic-smoke"),
+            ("darwin-startup-smoke", "darwin-startup-smoke"),
             ("verify-darwin-c-log", "verify-darwin-c-log"),
             ("verify-darwin-dynamic-log", "verify-darwin-dynamic-log"),
+            ("verify-darwin-startup-log", "verify-darwin-startup-log"),
             ("elf-relaunch-image", "elf-relaunch-image"),
         ):
             self.process.reset_mock()
@@ -180,6 +183,7 @@ class target_tests(unittest.TestCase):
                 (*cargo, "anomalous-elf-adapter"),
                 (*cargo, "anomalous-macho-adapter", "--features", "darwin_trap"),
                 (*cargo, "anomalous-macho-adapter", "--features", "darwin_link"),
+                (*cargo, "anomalous-macho-adapter", "--features", "darwin_startup"),
                 (*cargo, "kernel", "--lib"),
                 # The Darwin personality is feature-exclusive (ADR 0259): its
                 # host expectations do not compile unless it is selected, so a
@@ -188,6 +192,7 @@ class target_tests(unittest.TestCase):
                 (*cargo, "kernel", "--lib", "--features", "darwin_runtime_test"),
                 (*cargo, "kernel", "--lib", "--features", "darwin_c_test"),
                 (*cargo, "kernel", "--lib", "--features", "darwin_dynamic_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_startup_test"),
                 (*cargo, "xtask"),
             ],
         )

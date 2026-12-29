@@ -1,5 +1,46 @@
 # Native execution and compatibility readiness
 
+## Darwin x86-64 library startup (2026-12-28)
+
+The opt-in `darwin_startup_test` profile admits the complete 8,568-byte
+executable, 8,632-byte bindings library and 8,584-byte reply library
+from [ADR 0277](../../docs/adr/0277-initialize-darwin-library-dependencies.md).
+The executable starts at `0x1000003f8`. Each image contributes one RX page
+followed by one read-only NX page. The kernel copies the original pages
+and applies the following fixups before activating the caller.
+
+| Operation | User slot | Resolved address |
+| --- | --- | --- |
+| Client binds `__exit` | `0x100001000` | `0x1000033a7` |
+| Client binds `___error` | `0x100001008` | `0x100006340` |
+| Client binds `_write` | `0x100001010` | `0x100003378` |
+| Bindings imports the Ny result function | `0x100004000` | `0x100006350` |
+| Reply rebases its constant pointer | `0x100007000` | `0x1000063b0` |
+
+The link-edit pages at `0x100002000`, `0x100005000` and `0x100008000`
+stay unmapped. The five half-open return intervals are
+`[0x1000003f8, 0x1000004de)`, `[0x100003378, 0x1000033e2)`,
+`[0x1000033e4, 0x1000033ea)`, `[0x100006340, 0x10000634b)` and
+`[0x100006350, 0x1000063ac)`. The caller owns seven mappings, including
+its guarded two-page stack. Together the caller and veil account for
+28 data frames, 18 table frames and 14 bound leases.
+
+The shim calls reply at `0x100006386` through R12, then bindings at
+`0x1000033bf` through R13. The stack word at `0x7ffeffeffff8` must
+advance from zero to `0x7265706c79000001` and then to
+`0x626f756e64000002`. C starts only after the final comparison.
+Every trap must preserve the five resolved words and final marker
+with R12 and R13 clear. The C frame continuations are `0x10000046b`,
+`0x10000049b` and `0x1000004cc`. Both writes use the buffer at
+`0x1000004de` and resume at `0x10000338d`. Exit saves `0x1000033bd`
+and never returns.
+
+Require 17 records. The `bound` event follows `ready`. The
+`initialized` event reports the observed marker and checked library
+addresses before the first write result. The `runtime` event identifies
+`c11-startup` with the same signed results and errno sequence as the
+static C client. Exit status must be zero and all resources restored.
+
 ## Darwin x86-64 dynamic linking (2026-12-28)
 
 The opt-in `darwin_dynamic_test` profile admits one 8,568-byte

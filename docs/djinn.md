@@ -148,6 +148,8 @@ configuration it exercises.
 ./djinn run -- verify-darwin-c-log build/qemu_darwin_c_96M.log
 ./djinn run -- darwin-dynamic-smoke    # bind the C client's three imports in the guest
 ./djinn run -- verify-darwin-dynamic-log build/qemu_darwin_dynamic_96M.log
+./djinn run -- darwin-startup-smoke    # initialize two dependent libraries before C
+./djinn run -- verify-darwin-startup-log build/qemu_darwin_startup_96M.log
 ./djinn run -- desktop-smoke           # verify desktop rendering and shell handoff
 ./djinn run -- workspace-smoke         # test the workspace in QEMU
 ```

@@ -13,43 +13,36 @@ pub(super) const darwin_stack_top: u64 = 0x7ffe_fff0_0000;
 pub(super) const darwin_stack_bytes: u64 = 2 * page_size;
 const stack_base: u64 = darwin_stack_top - darwin_stack_bytes;
 
-pub(super) const region_count: u16 = if cfg!(feature = "darwin_dynamic_test") {
+pub(super) const region_count: u16 = if cfg!(feature = "darwin_startup_test") {
+    7
+} else if cfg!(feature = "darwin_dynamic_test") {
     4
 } else {
     2
 };
 
 pub(super) fn plan() -> Result<mapping_plan, plan_error> {
+    let page = |virtual_address, executable| mapping_request {
+        virtual_address,
+        page_count: 1,
+        permissions: page_permissions {
+            user: true,
+            writable: false,
+            executable,
+        },
+    };
     let regions = [
-        mapping_request {
-            virtual_address: pagezero_limit,
-            page_count: 1,
-            permissions: page_permissions {
-                user: true,
-                writable: false,
-                executable: true,
-            },
-        },
+        page(pagezero_limit, true),
         #[cfg(feature = "darwin_dynamic_test")]
-        mapping_request {
-            virtual_address: super::darwin_dynamic_fixture::got,
-            page_count: 1,
-            permissions: page_permissions {
-                user: true,
-                writable: false,
-                executable: false,
-            },
-        },
+        page(super::darwin_dynamic_fixture::got, false),
         #[cfg(feature = "darwin_dynamic_test")]
-        mapping_request {
-            virtual_address: super::darwin_dynamic_fixture::library_base,
-            page_count: 1,
-            permissions: page_permissions {
-                user: true,
-                writable: false,
-                executable: true,
-            },
-        },
+        page(super::darwin_dynamic_fixture::library_base, true),
+        #[cfg(feature = "darwin_startup_test")]
+        page(super::darwin_dynamic_fixture::library_got, false),
+        #[cfg(feature = "darwin_startup_test")]
+        page(super::darwin_dynamic_fixture::reply_base, true),
+        #[cfg(feature = "darwin_startup_test")]
+        page(super::darwin_dynamic_fixture::rebase_slot, false),
         mapping_request {
             virtual_address: stack_base,
             page_count: darwin_stack_bytes / page_size,
@@ -122,6 +115,24 @@ mod tests {
                 Err(user_copy_error::permission_denied)
             );
         }
+        #[cfg(feature = "darwin_startup_test")]
+        for (offset, executable) in [(0x4000, false), (0x6000, true), (0x7000, false)] {
+            let region = regions.next().unwrap();
+            assert_eq!(region.extent().start(), pagezero_limit + offset);
+            assert_eq!(region.extent().page_count(), 1);
+            assert_eq!(
+                region.permissions(),
+                page_permissions {
+                    user: true,
+                    writable: false,
+                    executable
+                }
+            );
+            assert_eq!(
+                copy_plan::new(&plan, copy_direction::to_user, region.extent().start(), 8),
+                Err(user_copy_error::permission_denied)
+            );
+        }
         let stack = regions.next().unwrap();
         assert_eq!(stack.extent().start(), 0x7ffe_ffef_e000);
         assert_eq!(stack.extent().end(), 0x7ffe_fff0_0000);
@@ -162,7 +173,7 @@ mod tests {
             0,
             0x400000,
             pagezero_limit - 1,
-            pagezero_limit + (u64::from(region_count) / 2) * page_size - 1,
+            pagezero_limit + (1 + u64::from(cfg!(feature = "darwin_dynamic_test"))) * page_size - 1,
             stack_base - 1,
             darwin_stack_top - 1,
         ] {

@@ -560,7 +560,7 @@ impl prepared_launch {
         if self.darwin_caller {
             #[cfg(feature = "darwin_dynamic_test")]
             {
-                // Rebuild both executable intervals independently. The generic
+                // Rebuild all executable intervals independently. The generic
                 // single-prefix check would admit the gap or lose the dylib.
                 let plan = self.mapping.plan();
                 return if self.mapping.residency().is_some()
