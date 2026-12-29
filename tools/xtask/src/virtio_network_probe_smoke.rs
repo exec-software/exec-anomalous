@@ -16,6 +16,7 @@ pub(super) const probe_event: &str = "kernel.virtio_network_probe.function";
 pub(super) const queue_event: &str = "kernel.virtio_network_probe.queue";
 pub(super) const buffers_event: &str = "kernel.virtio_network_probe.buffers";
 pub(super) const ready_event: &str = "kernel.virtio_network_probe.ready";
+pub(super) const transmit_event: &str = "kernel.virtio_network_probe.transmit";
 pub(super) const transcript_byte_limit: usize = 1 << 16;
 
 pub(super) fn build() -> Result<built_image, String> {
@@ -627,18 +628,13 @@ fn verify_ready(
              is more than it was given"
         ));
     }
-    if used != 0 {
-        return Err(format!(
-            "`{ready_event}` reports the device consumed {used} buffers; the probe's \
-             backend carries no traffic, so a packet here is unexplained"
-        ));
-    }
-    if !boolean("first_buffer_clear")? {
-        return Err(format!(
-            "`{ready_event}` reports the first buffer at {buffer_base:#x}..{buffer_end:#x} \
-             no longer cleared, with the device having consumed nothing"
-        ));
-    }
+    // A reply is expected, because this kernel now transmits. What arrived is
+    // checked in the transmit record, where the frame's own fields are; here
+    // only the count is bounded. `first_buffer_clear` is no longer evidence of
+    // anything either way: a received frame begins with the device's header,
+    // which is twelve zero bytes, so a buffer holding a packet still reads as
+    // cleared at its head. It is reported and not asserted on.
+    let _ = (buffer_base, buffer_end);
 
     // A tripwire only. A clean status does not establish that the descriptors
     // are well formed: a deliberately malformed available index was measured
@@ -653,9 +649,227 @@ fn verify_ready(
     }
 
     println!("Driver ready: status {status:#x}, queue announced at doorbell {written_at}.");
+    verify_transmit(transcript, offered, buffer_base, buffer_end)
+}
+
+/// Check the record for the frame this kernel sent and the reply it drew.
+///
+/// This is the first step whose evidence is the device acting rather than
+/// answering: a completion in the used ring can only have been written by a
+/// device that read the descriptor table, the available ring and the buffer.
+fn verify_transmit(
+    transcript: &str,
+    offered: u64,
+    buffer_base: u64,
+    buffer_end: u64,
+) -> Result<(), String> {
+    let mut seen = None;
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!("malformed structured record on line {}: {error}", index + 1)
+        })?;
+        if record_string(&record, "event") != Some(transmit_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{transmit_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let record = seen.ok_or_else(|| format!("the transcript has no `{transmit_event}`"))?;
+    require_control_header(
+        &record,
+        transmit_event,
+        &[
+            "transmit_refusal",
+            "mac_known",
+            "mac",
+            "transmit_queue_size",
+            "transmit_queue_enabled",
+            "transmit_descriptor_address",
+            "transmit_used_address",
+            "frame_address",
+            "frame_length",
+            "transmit_notify_offset",
+            "transmit_notify_written_at",
+            "transmit_used_index",
+            "transmit_completed",
+            "transmit_descriptor_returned",
+            "transmit_bytes_written",
+            "transmit_used_refusal",
+            "transmit_polls",
+            "receive_completed",
+            "receive_descriptor",
+            "receive_written",
+            "receive_used_refusal",
+            "receive_addressed_to_us",
+            "receive_ethertype",
+            "receive_arp_operation",
+        ],
+    )?;
+
+    let numbered = |field: &str| -> Result<u64, String> {
+        record_u64(&record, field).ok_or_else(|| {
+            format!("event `{transmit_event}` has missing or invalid number field `{field}`")
+        })
+    };
+    let boolean = |field: &str| -> Result<bool, String> {
+        record_bool(&record, field)
+            .ok_or_else(|| format!("event `{transmit_event}` has no `{field}`"))
+    };
+    for (field, what) in [
+        ("transmit_refusal", "send a frame"),
+        ("transmit_used_refusal", "read what the device did with it"),
+        ("receive_used_refusal", "read what arrived"),
+    ] {
+        let refusal = record_string(&record, field)
+            .ok_or_else(|| format!("event `{transmit_event}` has no {field}"))?;
+        if !refusal.is_empty() {
+            return Err(format!("`{transmit_event}` refused to {what}: {refusal}"));
+        }
+    }
+
+    // A frame whose source is not this interface is one a receiver may discard
+    // and one this kernel has no business sending.
+    if !boolean("mac_known")? {
+        return Err(format!(
+            "`{transmit_event}` sent a frame without knowing this interface's address"
+        ));
+    }
+    let mac = record_string(&record, "mac")
+        .ok_or_else(|| format!("event `{transmit_event}` has no mac"))?;
+    if mac.len() != 17 || mac.split(':').count() != 6 {
+        return Err(format!(
+            "`{transmit_event}` reports `{mac}`, which is not six hex octets"
+        ));
+    }
+    if mac == "00:00:00:00:00:00" || mac == "ff:ff:ff:ff:ff:ff" {
+        return Err(format!(
+            "`{transmit_event}` reports `{mac}`, which no interface has"
+        ));
+    }
+
+    // The frame and the queue must be in different memory from each other and
+    // from the receive queue's buffers, or the device would be reading a frame
+    // out of a structure something else is using.
+    if !boolean("transmit_queue_enabled")? {
+        return Err(format!(
+            "`{transmit_event}` did not enable the transmit queue"
+        ));
+    }
+    let frame_at = numbered("frame_address")?;
+    let frame_length = numbered("frame_length")?;
+    // A minimal ARP request: twelve bytes of device header, fourteen of
+    // Ethernet and twenty-eight of ARP.
+    if frame_length != 54 {
+        return Err(format!(
+            "`{transmit_event}` told the device to read {frame_length} bytes; a header \
+             and an ARP request is 54"
+        ));
+    }
+    if frame_at % 4096 != 0 {
+        return Err(format!(
+            "`{transmit_event}` put the frame at {frame_at:#x}, which did not come from \
+             the frame allocator"
+        ));
+    }
+    let frame_end = frame_at + frame_length;
+    if frame_at < buffer_end && buffer_base < frame_end {
+        return Err(format!(
+            "`{transmit_event}` put the frame at {frame_at:#x}..{frame_end:#x}, inside \
+             the receive buffers at {buffer_base:#x}..{buffer_end:#x}"
+        ));
+    }
+
+    // The completion. Nothing but a device that read the descriptor table and
+    // the available ring could have written this.
+    if !boolean("transmit_completed")? {
+        return Err(format!(
+            "`{transmit_event}` reports the device never finished with the frame"
+        ));
+    }
+    let used = numbered("transmit_used_index")?;
+    if used != 1 {
+        return Err(format!(
+            "`{transmit_event}` reports {used} completions for one frame"
+        ));
+    }
+    let returned = numbered("transmit_descriptor_returned")?;
+    if returned != 0 {
+        return Err(format!(
+            "`{transmit_event}` reports the device finished descriptor {returned}; one \
+             frame was offered, as descriptor 0"
+        ));
+    }
+    // A transmit buffer is read-only, so a device reporting bytes written into
+    // it either wrote where it should not have or is miscounting.
+    let written_into = numbered("transmit_bytes_written")?;
+    if written_into != 0 {
+        return Err(format!(
+            "`{transmit_event}` reports the device wrote {written_into} bytes into a \
+             buffer it was given read-only"
+        ));
+    }
+    let polls = numbered("transmit_polls")?;
+    if polls == 0 {
+        return Err(format!(
+            "`{transmit_event}` reports the used ring was never read"
+        ));
+    }
+
+    // The reply. Transmitting gave the segment something to answer, so this is
+    // traffic this kernel caused, and what came back is checked rather than
+    // assumed to be the answer.
+    if !boolean("receive_completed")? {
+        return Err(format!(
+            "`{transmit_event}` reports nothing arrived in answer to the frame"
+        ));
+    }
+    let arrived = numbered("receive_written")?;
+    if !(26..=4096).contains(&arrived) {
+        return Err(format!(
+            "`{transmit_event}` reports an arrival of {arrived} bytes, which is either \
+             too short for a header and an Ethernet frame or longer than the buffer"
+        ));
+    }
+    let descriptor = numbered("receive_descriptor")?;
+    if descriptor >= offered {
+        return Err(format!(
+            "`{transmit_event}` reports the device filled descriptor {descriptor}; only \
+             {offered} were offered"
+        ));
+    }
+    if !boolean("receive_addressed_to_us")? {
+        return Err(format!(
+            "`{transmit_event}` reports an arrival addressed to another interface"
+        ));
+    }
+    let ethertype = numbered("receive_ethertype")?;
+    if ethertype != 0x0806 {
+        return Err(format!(
+            "`{transmit_event}` reports an arrival carrying {ethertype:#x}; the frame \
+             sent was ARP, which is 0x806"
+        ));
+    }
+    let operation = numbered("receive_arp_operation")?;
+    if operation != 2 {
+        return Err(format!(
+            "`{transmit_event}` reports ARP operation {operation}; a reply is 2, and a \
+             request would mean this kernel heard its own frame"
+        ));
+    }
+
     println!(
-        "The device has taken none of the {offered} buffers and raised no error, which \
-         is what a backend with no traffic should show."
+        "Frame sent: {frame_length} bytes from {mac} at {frame_at:#x}, which the device \
+         finished with after {polls} read(s) of the used ring, writing nothing into it."
+    );
+    println!(
+        "Reply received: {arrived} bytes into descriptor {descriptor}, an ARP reply \
+         addressed to this interface. The device read what this kernel wrote."
     );
     Ok(())
 }
@@ -731,7 +945,46 @@ mod tests {
 
     fn valid_transcript() -> String {
         format!(
-            "{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_ready(),
+            valid_transmit()
+        )
+    }
+
+    fn valid_transmit() -> String {
+        concat!(
+            r#"{"schema":1,"event":"kernel.virtio_network_probe.transmit","level":"info","#,
+            r#""transmit_refusal":"","mac_known":true,"mac":"52:54:00:12:34:56","#,
+            r#""transmit_queue_size":256,"transmit_queue_enabled":true,"#,
+            r#""transmit_descriptor_address":1617920,"transmit_used_address":1622536,"#,
+            r#""frame_address":1626112,"frame_length":54,"transmit_notify_offset":1,"#,
+            r#""transmit_notify_written_at":4,"transmit_used_index":1,"#,
+            r#""transmit_completed":true,"transmit_descriptor_returned":0,"#,
+            r#""transmit_bytes_written":0,"transmit_used_refusal":"","transmit_polls":1,"#,
+            r#""receive_completed":true,"receive_descriptor":0,"receive_written":76,"#,
+            r#""receive_used_refusal":"","receive_addressed_to_us":true,"#,
+            r#""receive_ethertype":2054,"receive_arp_operation":2}"#
+        )
+        .to_string()
+    }
+
+    /// Replace a field's value in the transmit record.
+    fn transmit_with(field: &str, value: &str) -> String {
+        let mut record = valid_transmit();
+        let at = record
+            .find(&format!("\"{field}\":"))
+            .unwrap_or_else(|| panic!("the valid record has no {field}"));
+        let start = at + field.len() + 3;
+        let end = record[start..]
+            .find([',', '}'])
+            .map(|offset| start + offset)
+            .unwrap();
+        record = format!("{}{value}{}", &record[..start], &record[end..]);
+        format!(
+            "{}\n{}\n{}\n{}\n{record}",
             valid_function(),
             valid_queue(),
             valid_buffers(),
@@ -752,10 +1005,11 @@ mod tests {
             .unwrap();
         record = format!("{}{value}{}", &record[..start], &record[end..]);
         format!(
-            "{}\n{}\n{}\n{record}",
+            "{}\n{}\n{}\n{record}\n{}",
             valid_function(),
             valid_queue(),
-            valid_buffers()
+            valid_buffers(),
+            valid_transmit()
         )
     }
 
@@ -774,10 +1028,11 @@ mod tests {
             record = format!("{}{value}{}", &record[..start], &record[end..]);
         }
         format!(
-            "{}\n{}\n{record}\n{}",
+            "{}\n{}\n{record}\n{}\n{}",
             valid_function(),
             valid_queue(),
-            valid_ready()
+            valid_ready(),
+            valid_transmit()
         )
     }
 
@@ -823,6 +1078,136 @@ mod tests {
         verify_transcript(&valid_transcript()).unwrap();
         let windows = valid_transcript().replace('\n', "\r\n");
         verify_transcript(&format!("\r\n{windows}\r\n")).unwrap();
+    }
+
+    #[test]
+    fn rejects_a_frame_the_device_never_finished_with() {
+        // The completion is the whole evidence that the device read anything
+        // this kernel wrote, so each way of not having one is refused.
+        rejected_because(
+            &transmit_with("transmit_completed", "false"),
+            "never finished with the frame",
+        );
+        rejected_because(&transmit_with("transmit_used_index", "0"), "0 completions");
+        rejected_because(&transmit_with("transmit_used_index", "2"), "2 completions");
+        rejected_because(
+            &transmit_with("transmit_descriptor_returned", "1"),
+            "finished descriptor 1",
+        );
+        rejected_because(
+            &transmit_with("transmit_polls", "0"),
+            "used ring was never read",
+        );
+    }
+
+    #[test]
+    fn rejects_a_device_that_wrote_into_a_buffer_given_read_only() {
+        // A transmit descriptor carries no write flag, so any byte the device
+        // reports writing into it is either a write it should not have made or
+        // a count that cannot be trusted. Both are worth stopping on.
+        rejected_because(
+            &transmit_with("transmit_bytes_written", "1"),
+            "into a buffer it was given read-only",
+        );
+        rejected_because(
+            &transmit_with("transmit_bytes_written", "76"),
+            "into a buffer it was given read-only",
+        );
+    }
+
+    #[test]
+    fn rejects_a_frame_sent_from_an_address_no_interface_has() {
+        rejected_because(
+            &transmit_with("mac_known", "false"),
+            "without knowing this interface's address",
+        );
+        rejected_because(
+            &transmit_with("mac", "\"00:00:00:00:00:00\""),
+            "which no interface has",
+        );
+        rejected_because(
+            &transmit_with("mac", "\"ff:ff:ff:ff:ff:ff\""),
+            "which no interface has",
+        );
+        rejected_because(&transmit_with("mac", "\"52:54:00\""), "six hex octets");
+        rejected_because(
+            &transmit_with("transmit_refusal", "\"mac_unknown\""),
+            "refused to send a frame: mac_unknown",
+        );
+    }
+
+    #[test]
+    fn rejects_a_frame_placed_where_something_else_is_already_working() {
+        // The receive buffers in the valid records run 0x186000..0x18a000, so
+        // a frame inside them would have the device reading what it is also
+        // being asked to fill.
+        rejected_because(
+            &transmit_with("frame_address", "1597440"),
+            "inside the receive buffers",
+        );
+        rejected_because(
+            &transmit_with("frame_address", "1593345"),
+            "did not come from the frame allocator",
+        );
+        // And the length must be the frame's, not the buffer's: a device told
+        // to read more would transmit whatever followed.
+        rejected_because(
+            &transmit_with("frame_length", "4096"),
+            "a header \
+             and an ARP request is 54",
+        );
+        rejected_because(
+            &transmit_with("transmit_queue_enabled", "false"),
+            "did not enable the transmit queue",
+        );
+    }
+
+    #[test]
+    fn rejects_an_arrival_that_is_not_the_answer_to_what_was_sent() {
+        rejected_because(
+            &transmit_with("receive_completed", "false"),
+            "nothing arrived in answer",
+        );
+        // Operation 1 is a request: hearing one back would mean the device
+        // looped this kernel's own frame into its receive queue.
+        rejected_because(&transmit_with("receive_arp_operation", "1"), "a reply is 2");
+        rejected_because(
+            &transmit_with("receive_ethertype", "2048"),
+            "which is 0x806",
+        );
+        rejected_because(
+            &transmit_with("receive_addressed_to_us", "false"),
+            "addressed to another interface",
+        );
+        // Too short to hold a header and an Ethernet frame, or longer than the
+        // buffer the device was given.
+        rejected_because(&transmit_with("receive_written", "25"), "too short");
+        rejected_because(
+            &transmit_with("receive_written", "4097"),
+            "longer than the buffer",
+        );
+        rejected_because(
+            &transmit_with("receive_descriptor", "4"),
+            "only 4 were offered",
+        );
+        rejected_because(
+            &transmit_with("receive_used_refusal", "\"length_too_long\""),
+            "refused to read what arrived: length_too_long",
+        );
+    }
+
+    #[test]
+    fn rejects_a_run_whose_transmit_record_never_arrived_or_arrived_twice() {
+        let without = format!(
+            "{}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_ready()
+        );
+        assert!(verify_transcript(&without).is_err());
+        let doubled = format!("{}\n{}", valid_transcript(), valid_transmit());
+        assert!(verify_transcript(&doubled).is_err());
     }
 
     #[test]
@@ -874,15 +1259,14 @@ mod tests {
         // More used entries than buffers offered: the device reporting work on
         // a descriptor that was never published.
         rejected_because(&ready_with("used_index", "5"), "more than it was given");
-        // And any consumption at all, on a backend that carries no traffic.
-        rejected_because(
-            &ready_with("used_index", "1"),
-            "a packet here is unexplained",
-        );
-        rejected_because(
-            &ready_with("first_buffer_clear", "false"),
-            "no longer cleared",
-        );
+        // One is now expected, not refused: this kernel transmits, so the
+        // segment has something to answer, and what came back is checked in
+        // the transmit record where the frame's own fields are.
+        verify_transcript(&ready_with("used_index", "1")).unwrap();
+        // The first buffer's head is no longer evidence either way: a received
+        // frame begins with twelve zero bytes of device header, so a buffer
+        // holding a packet still reads as cleared at its head.
+        verify_transcript(&ready_with("first_buffer_clear", "false")).unwrap();
         rejected_because(
             &ready_with("device_rejected_queue", "true"),
             "rejected the queue",

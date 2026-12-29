@@ -1,0 +1,157 @@
+//! The bytes a virtio network device is handed to transmit.
+//!
+//! A transmit buffer is not just an Ethernet frame. The device reads a header
+//! first, whose fields describe what it should do about checksums and
+//! segmentation, and only then the frame itself. The header's length is fixed
+//! by the features that were agreed: a device that agreed VIRTIO_F_VERSION_1
+//! uses the twelve-byte header, whatever else was negotiated.
+//!
+//! Nothing here chooses to offload anything. Every header field is left zero,
+//! which tells the device the frame is complete as given: checksums already
+//! in place, no segmentation wanted. That is the only arrangement whose
+//! correctness depends on nothing but the bytes written here, and a kernel
+//! with no network stack behind it has nothing to offload anyway.
+
+/// The header a VERSION_1 device reads before the frame.
+pub(super) const header_bytes: usize = 12;
+
+/// The smallest Ethernet frame worth sending: two addresses, a type, and
+/// enough payload to reach the medium's minimum without padding.
+const address_bytes: usize = 6;
+const ethertype_bytes: usize = 2;
+pub(super) const ethernet_header_bytes: usize = address_bytes * 2 + ethertype_bytes;
+
+/// Where the parts of an ARP request sit inside the payload, and what this
+/// kernel puts in them. ARP is chosen because it is the smallest well-formed
+/// thing a host can say on an Ethernet segment, it asks for nothing this
+/// kernel would have to understand the answer to, and a device that drops it
+/// has still had to read it.
+const arp_bytes: usize = 28;
+
+/// A frame this kernel is willing to put on the wire.
+pub(super) const frame_bytes: usize = ethernet_header_bytes + arp_bytes;
+
+/// The whole transmit buffer: the device's header, then the frame.
+pub(super) const transmit_bytes: usize = header_bytes + frame_bytes;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum frame_error {
+    /// The buffer handed over is not long enough for header and frame.
+    too_short,
+}
+
+/// Write an ARP request from `mac` asking who has `target`, into `into`.
+///
+/// Returns how many bytes the device should be told to read, which is the
+/// header plus the frame and not the length of the buffer: a device told to
+/// read the whole buffer would transmit whatever followed.
+pub(super) fn build(
+    into: &mut [u8],
+    mac: [u8; 6],
+    sender: [u8; 4],
+    target: [u8; 4],
+) -> Result<usize, frame_error> {
+    if into.len() < transmit_bytes {
+        return Err(frame_error::too_short);
+    }
+    // The device's header. Every field zero: no checksum offload is being
+    // asked for, and no segmentation, so the device transmits the frame as
+    // it stands.
+    for byte in into[..header_bytes].iter_mut() {
+        *byte = 0;
+    }
+
+    let frame = &mut into[header_bytes..transmit_bytes];
+    // Ethernet: to everyone, from us, carrying ARP.
+    frame[..address_bytes].copy_from_slice(&[0xff; address_bytes]);
+    frame[address_bytes..address_bytes * 2].copy_from_slice(&mac);
+    frame[address_bytes * 2..ethernet_header_bytes].copy_from_slice(&[0x08, 0x06]);
+
+    // ARP: a request, over Ethernet, about IPv4.
+    let arp = &mut frame[ethernet_header_bytes..];
+    arp[0..2].copy_from_slice(&[0x00, 0x01]);
+    arp[2..4].copy_from_slice(&[0x08, 0x00]);
+    arp[4] = address_bytes as u8;
+    arp[5] = 4;
+    arp[6..8].copy_from_slice(&[0x00, 0x01]);
+    arp[8..14].copy_from_slice(&mac);
+    arp[14..18].copy_from_slice(&sender);
+    // Who is being asked is unknown, which is the point of asking.
+    arp[18..24].copy_from_slice(&[0x00; address_bytes]);
+    arp[24..28].copy_from_slice(&target);
+
+    Ok(transmit_bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const mac: [u8; 6] = [0x52, 0x54, 0x00, 0x12, 0x34, 0x56];
+    const sender: [u8; 4] = [10, 0, 2, 15];
+    const target: [u8; 4] = [10, 0, 2, 2];
+
+    #[test]
+    fn the_device_is_told_to_read_the_header_and_the_frame_and_no_more() {
+        // A buffer far longer than the frame: the length returned is the
+        // frame's, not the buffer's, or the device would transmit whatever
+        // happened to follow it in memory.
+        let mut buffer = [0xaau8; 4096];
+        assert_eq!(build(&mut buffer, mac, sender, target), Ok(transmit_bytes));
+        assert_eq!(transmit_bytes, 54);
+        // Everything past the frame is untouched, which is what makes the
+        // returned length the only thing keeping it off the wire.
+        assert!(buffer[transmit_bytes..].iter().all(|byte| *byte == 0xaa));
+    }
+
+    #[test]
+    fn the_header_asks_the_device_to_do_nothing_to_the_frame() {
+        let mut buffer = [0xaau8; transmit_bytes];
+        build(&mut buffer, mac, sender, target).unwrap();
+        // Any non-zero field here would be an offload this kernel cannot
+        // honour: a checksum the device expects us to have left incomplete,
+        // or a segment count for a frame that is not segmented.
+        assert!(buffer[..header_bytes].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn the_frame_says_who_sent_it_and_asks_who_has_the_target() {
+        let mut buffer = [0u8; transmit_bytes];
+        build(&mut buffer, mac, sender, target).unwrap();
+        let frame = &buffer[header_bytes..];
+        // Broadcast, because the answer is not known yet.
+        assert_eq!(&frame[..6], &[0xff; 6]);
+        // From this device, by the address the device itself published.
+        assert_eq!(&frame[6..12], &mac);
+        assert_eq!(&frame[12..14], &[0x08, 0x06]);
+        let arp = &frame[14..];
+        // Request, Ethernet, IPv4, with the two lengths the names imply.
+        assert_eq!(&arp[..2], &[0x00, 0x01]);
+        assert_eq!(&arp[2..4], &[0x08, 0x00]);
+        assert_eq!(arp[4], 6);
+        assert_eq!(arp[5], 4);
+        assert_eq!(&arp[6..8], &[0x00, 0x01]);
+        // The sender is named twice, once per layer, and both must agree or a
+        // receiver is entitled to ignore the whole thing.
+        assert_eq!(&arp[8..14], &frame[6..12]);
+        assert_eq!(&arp[14..18], &sender);
+        // The target's hardware address is what is being asked for, so it is
+        // the one field left empty.
+        assert_eq!(&arp[18..24], &[0x00; 6]);
+        assert_eq!(&arp[24..28], &target);
+    }
+
+    #[test]
+    fn a_buffer_too_short_for_the_frame_is_refused_before_anything_is_written() {
+        for length in 0..transmit_bytes {
+            let mut buffer = [0xaau8; transmit_bytes];
+            assert_eq!(
+                build(&mut buffer[..length], mac, sender, target),
+                Err(frame_error::too_short)
+            );
+            // Refused whole: a partly built frame in a buffer the device may
+            // already have been told about is worse than none.
+            assert!(buffer.iter().all(|byte| *byte == 0xaa));
+        }
+    }
+}

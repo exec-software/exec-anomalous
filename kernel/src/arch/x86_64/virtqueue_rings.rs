@@ -60,9 +60,26 @@ pub(super) const device_writable: u16 = 2;
 pub(super) struct buffer {
     pub(super) address: u64,
     pub(super) length: u32,
+    /// Whether the device may write into this buffer.
+    ///
+    /// This is the difference between a buffer the device fills and one it
+    /// reads. A receive buffer is writable: the device puts a packet there. A
+    /// transmit buffer is not: it holds bytes this kernel wrote and the
+    /// device is only to read them. Marking a transmit buffer writable would
+    /// invite the device to overwrite the frame it was asked to send, and
+    /// marking a receive buffer read-only leaves the device nowhere to put
+    /// what arrives, so neither direction has a safe default and every
+    /// caller states which it means.
+    pub(super) writable: bool,
 }
 
 /// What was published, so the caller can report it rather than assume it.
+///
+/// `available_index` is set to the number of descriptors written, not added to
+/// whatever was there. This publishes a queue's first batch, which is all this
+/// kernel does with a queue so far; a driver that refills a queue the device
+/// has consumed from would have to read the index and advance it, and would
+/// need the used ring read first to know what is free.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct published {
     pub(super) descriptors: u16,
@@ -120,7 +137,10 @@ pub(super) fn fill(
         let at = laid.descriptor_offset + index as u32 * descriptor_stride;
         if !window.write64(at + descriptor_address, offered.address)
             || !window.write32(at + descriptor_length, offered.length)
-            || !window.write16(at + descriptor_flags, device_writable)
+            || !window.write16(
+                at + descriptor_flags,
+                if offered.writable { device_writable } else { 0 },
+            )
             || !window.write16(at + descriptor_next, 0)
         {
             return Err(fill_error::descriptor_refused);
@@ -186,6 +206,54 @@ mod tests {
     }
 
     #[test]
+    fn a_read_only_buffer_carries_no_write_flag() {
+        // A transmit buffer holds bytes this kernel wrote. The write flag
+        // would invite the device to overwrite the frame it was asked to
+        // send, so its absence is the whole difference, and it is read back
+        // from the specification's own offset rather than from this code.
+        let mut backing = vec![0u32; 2048];
+        let window = device_window::over(&mut backing, 8192);
+        let laid = layout(4).unwrap();
+        let sending = [buffer {
+            address: 0x20_0000,
+            length: 54,
+            writable: false,
+        }];
+        assert_eq!(
+            fill(&laid, &sending, &window),
+            Ok(published {
+                descriptors: 1,
+                available_index: 1,
+            })
+        );
+        assert_eq!(window.read16(laid.descriptor_offset + 12), Some(0));
+        // The length is the frame's, not the buffer's, and the descriptor is
+        // not chained.
+        assert_eq!(window.read32(laid.descriptor_offset + 8), Some(54));
+        assert_eq!(window.read16(laid.descriptor_offset + 14), Some(0));
+
+        // The same buffer the other way round is writable and nothing else
+        // changes, so the flag is what the direction turns on. The index is
+        // set rather than advanced, so republishing one descriptor leaves it
+        // at one.
+        let receiving = [buffer {
+            writable: true,
+            ..sending[0]
+        }];
+        assert_eq!(
+            fill(&laid, &receiving, &window),
+            Ok(published {
+                descriptors: 1,
+                available_index: 1,
+            })
+        );
+        assert_eq!(
+            window.read16(laid.descriptor_offset + 12),
+            Some(device_writable)
+        );
+    }
+
+    #[test]
     fn each_buffer_becomes_one_device_writable_descriptor() {
         let laid = layout(256).unwrap();
         let (mut backing, bytes) = queue_memory(&laid);
@@ -194,10 +262,12 @@ mod tests {
             buffer {
                 address: 0x20_0000,
                 length: 2048,
+                writable: true,
             },
             buffer {
                 address: 0x20_1000,
                 length: 1526,
+                writable: true,
             },
         ];
         let done = fill(&laid, &offered, &window).expect("fill");
@@ -234,6 +304,7 @@ mod tests {
             .map(|n| buffer {
                 address: 0x30_0000 + n * 4096,
                 length: 4096,
+                writable: true,
             })
             .collect();
         let done = fill(&laid, &offered, &window).expect("fill");
@@ -265,6 +336,7 @@ mod tests {
             &[buffer {
                 address: 0x40_0000,
                 length: 1526,
+                writable: true,
             }],
             &window,
         )
@@ -289,6 +361,7 @@ mod tests {
             .map(|n| buffer {
                 address: 0x50_0000 + n * 4096,
                 length: 4096,
+                writable: true,
             })
             .collect();
         assert_eq!(
@@ -314,6 +387,7 @@ mod tests {
         let good = buffer {
             address: 0x60_0000,
             length: 1526,
+            writable: true,
         };
         for (offered, expected) in [
             (buffer { address: 0, ..good }, fill_error::buffer_at_zero),
@@ -322,6 +396,7 @@ mod tests {
                 buffer {
                     address: u64::MAX,
                     length: 2,
+                    writable: true,
                 },
                 fill_error::buffer_wraps,
             ),
@@ -378,6 +453,7 @@ mod tests {
             .map(|n| buffer {
                 address: 0x8000_0000 + n as u64 * 2048,
                 length: 2048,
+                writable: true,
             })
             .collect();
         let done = fill(&laid, &offered, &window).expect("fill");

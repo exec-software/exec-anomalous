@@ -276,6 +276,39 @@ pub unsafe extern "C" fn kernel_main(
             report.status_after_notify,
             report.device_rejected_queue
         );
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.transmit","level":"info","transmit_refusal":"{}","mac_known":{},"mac":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","transmit_queue_size":{},"transmit_queue_enabled":{},"transmit_descriptor_address":{},"transmit_used_address":{},"frame_address":{},"frame_length":{},"transmit_notify_offset":{},"transmit_notify_written_at":{},"transmit_used_index":{},"transmit_completed":{},"transmit_descriptor_returned":{},"transmit_bytes_written":{},"transmit_used_refusal":"{}","transmit_polls":{},"receive_completed":{},"receive_descriptor":{},"receive_written":{},"receive_used_refusal":"{}","receive_addressed_to_us":{},"receive_ethertype":{},"receive_arp_operation":{}}}"#,
+            report.transmit_refusal,
+            report.mac_known,
+            report.mac[0],
+            report.mac[1],
+            report.mac[2],
+            report.mac[3],
+            report.mac[4],
+            report.mac[5],
+            report.transmit_queue_size,
+            report.transmit_queue_enabled,
+            report.transmit_descriptor_address,
+            report.transmit_used_address,
+            report.frame_address,
+            report.frame_length,
+            report.transmit_notify_offset,
+            report.transmit_notify_written_at,
+            report.transmit_used_index,
+            report.transmit_completed,
+            report.transmit_descriptor_returned,
+            report.transmit_bytes_written,
+            report.transmit_used_refusal,
+            report.transmit_polls,
+            report.receive_completed,
+            report.receive_descriptor,
+            report.receive_written,
+            report.receive_used_refusal,
+            report.receive_addressed_to_us,
+            report.receive_ethertype,
+            report.receive_arp_operation
+        );
     }
 
     // SAFETY: Memory initialization accepted the optional diagnostic aperture,

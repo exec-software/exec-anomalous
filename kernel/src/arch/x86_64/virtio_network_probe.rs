@@ -14,11 +14,13 @@ use super::virtio_device::{
     common_configuration, driver_ok, failed, needs_reset, negotiate, ready, version_1, virtio_error,
 };
 use super::virtio_network::{prepare, prepare_error};
+use super::virtio_network_frame::{build, transmit_bytes};
 use super::virtio_pci::structure_kind;
 use super::virtqueue::layout;
 use super::virtqueue_install::{install, install_bytes, install_named};
 use super::virtqueue_notify::{notify, notify_named, queue_notify_off};
 use super::virtqueue_rings::{buffer, fill, fill_named};
+use super::virtqueue_used::{entry, published, used_named};
 
 /// Offsets within a virtio common configuration structure, which the
 /// specification fixes.
@@ -133,6 +135,46 @@ pub struct virtio_network_report {
     /// more.
     pub status_after_notify: u8,
     pub device_rejected_queue: bool,
+    /// The address the device published for itself, when it described a
+    /// device-specific configuration and agreed the feature that makes the
+    /// address meaningful. Empty when it did not.
+    pub device_base: u64,
+    pub device_length: u32,
+    pub mac_known: bool,
+    pub mac: [u8; 6],
+    /// Empty when a frame was handed over, otherwise why it was not.
+    pub transmit_refusal: &'static str,
+    /// The transmit queue, which is queue one for a network device.
+    pub transmit_queue_size: u16,
+    pub transmit_queue_enabled: bool,
+    pub transmit_descriptor_address: u64,
+    pub transmit_used_address: u64,
+    /// The frame itself: where it is, how long the device was told it is, and
+    /// the doorbell its queue was announced at.
+    pub frame_address: u64,
+    pub frame_length: u32,
+    pub transmit_notify_offset: u16,
+    pub transmit_notify_written_at: u32,
+    /// What the device did with it. `transmit_used_index` is the device's own
+    /// count of completions; the rest is the first entry it published.
+    pub transmit_used_index: u16,
+    pub transmit_completed: bool,
+    pub transmit_descriptor_returned: u16,
+    pub transmit_bytes_written: u32,
+    pub transmit_used_refusal: &'static str,
+    /// How many times the used ring was read before the device had answered.
+    pub transmit_polls: u32,
+    /// What arrived, if anything did. A reply to the frame above is traffic
+    /// this kernel caused, so it is read rather than treated as impossible.
+    pub receive_completed: bool,
+    pub receive_descriptor: u16,
+    pub receive_written: u32,
+    pub receive_used_refusal: &'static str,
+    /// The arrived frame's own fields, read from the buffer the device wrote
+    /// into: who it was addressed to, what it carries, and what it says.
+    pub receive_addressed_to_us: bool,
+    pub receive_ethertype: u16,
+    pub receive_arp_operation: u16,
 }
 
 /// A virtio common configuration structure reached through the identity map.
@@ -219,6 +261,11 @@ fn reported(
             notify_base: ready.notify.base,
             notify_length: ready.notify.length,
             notify_multiplier: ready.notify_multiplier,
+            // Absent is reported as zero rather than refused: a device that
+            // describes no configuration of its own is still one this kernel
+            // can drive, it just cannot be asked what it published.
+            device_base: ready.device.map_or(0, |placed| placed.base),
+            device_length: ready.device.map_or(0, |placed| placed.length),
             decode_enabled_here: false,
             handshake_refusal: "",
             agreed_features: 0,
@@ -249,6 +296,30 @@ fn reported(
             first_buffer_clear: false,
             status_after_notify: 0,
             device_rejected_queue: false,
+            mac_known: false,
+            mac: [0; 6],
+            transmit_refusal: "",
+            transmit_queue_size: 0,
+            transmit_queue_enabled: false,
+            transmit_descriptor_address: 0,
+            transmit_used_address: 0,
+            frame_address: 0,
+            frame_length: 0,
+            transmit_notify_offset: 0,
+            transmit_notify_written_at: 0,
+            transmit_used_index: 0,
+            transmit_completed: false,
+            transmit_descriptor_returned: 0,
+            transmit_bytes_written: 0,
+            transmit_used_refusal: "",
+            transmit_polls: 0,
+            receive_completed: false,
+            receive_descriptor: 0,
+            receive_written: 0,
+            receive_used_refusal: "",
+            receive_addressed_to_us: false,
+            receive_ethertype: 0,
+            receive_arp_operation: 0,
         },
         Err(error) => {
             let (refusal, refused_structure) = refused(error);
@@ -292,6 +363,32 @@ fn reported(
                 first_buffer_clear: false,
                 status_after_notify: 0,
                 device_rejected_queue: false,
+                device_base: 0,
+                device_length: 0,
+                mac_known: false,
+                mac: [0; 6],
+                transmit_refusal: "",
+                transmit_queue_size: 0,
+                transmit_queue_enabled: false,
+                transmit_descriptor_address: 0,
+                transmit_used_address: 0,
+                frame_address: 0,
+                frame_length: 0,
+                transmit_notify_offset: 0,
+                transmit_notify_written_at: 0,
+                transmit_used_index: 0,
+                transmit_completed: false,
+                transmit_descriptor_returned: 0,
+                transmit_bytes_written: 0,
+                transmit_used_refusal: "",
+                transmit_polls: 0,
+                receive_completed: false,
+                receive_descriptor: 0,
+                receive_written: 0,
+                receive_used_refusal: "",
+                receive_addressed_to_us: false,
+                receive_ethertype: 0,
+                receive_arp_operation: 0,
             }
         }
     }
@@ -563,11 +660,13 @@ fn offer(
     let mut buffers = [buffer {
         address: 0,
         length: 0,
+        writable: true,
     }; offered_buffers];
     for (index, slot) in buffers.iter_mut().enumerate() {
         *slot = buffer {
             address: range.base + index as u64 * frame_size,
             length: frame_size as u32,
+            writable: true,
         };
     }
     report.first_buffer_address = buffers[0].address;
@@ -583,7 +682,186 @@ fn offer(
             return;
         }
     }
-    declare_ready(report, queue, &laid, configuration);
+    let sending = transmit(report, configuration);
+    declare_ready(report, queue, &laid, configuration, sending);
+}
+
+/// Select a queue and read the size the device reports for it.
+///
+/// Selection is a write the device answers through a different register, so
+/// the size is read after the select and belongs to whichever queue the
+/// select named. A device that reports zero has no such queue.
+#[cfg(not(test))]
+fn select_queue_size(configuration: &mut mapped_common, index: u16) -> Option<u16> {
+    if !configuration.window.write16(queue_select, index) {
+        return None;
+    }
+    match configuration.window.read16(queue_size) {
+        Some(0) | None => None,
+        Some(size) => Some(size),
+    }
+}
+
+/// Take frames and clear them, returning where they are and how long.
+///
+/// The lease is deliberately dropped without release: `frame_lease` has no
+/// `Drop`, so the frames stay owned for the kernel's life, which is what makes
+/// handing them to a device safe. ADR 0315 settled this.
+#[cfg(not(test))]
+fn take_cleared(frames: usize) -> Option<(u64, u32)> {
+    use crate::memory::{self, physical::frame_purpose, physical::frame_size};
+
+    let taken = memory::with_frame_allocator(|allocator| {
+        // SAFETY: the extent is handed to the clearing callback alone, which
+        // clears it completely and verifies the clear by reading it back.
+        unsafe {
+            allocator.allocate_with(frames, 1, frame_purpose::data, |range| {
+                memory::clear_and_verify(range)
+            })
+        }
+    });
+    let lease = match taken {
+        Ok(Ok(lease)) => lease,
+        _ => return None,
+    };
+    let range = lease.range()?;
+    Some((range.base, (frames * frame_size as usize) as u32))
+}
+
+/// The queue this kernel sends on, and the frame it sends.
+///
+/// A network device's queue one is its transmit queue. It is installed and
+/// filled here, before the driver declares itself ready, because the
+/// specification has a device read a queue only after that and this kernel has
+/// nothing to gain by announcing a queue it has not finished setting up.
+///
+/// The frame is one ARP request, which is the smallest well-formed thing a
+/// host can say on an Ethernet segment. Nothing reads a reply: the point is
+/// whether the device takes the descriptor and reports it back, which is the
+/// first evidence available that a device read anything this kernel wrote.
+#[cfg(not(test))]
+fn transmit(
+    report: &mut virtio_network_report,
+    configuration: &mut mapped_common,
+) -> Option<(super::virtqueue::queue_layout, u64, u32)> {
+    use super::virtqueue::layout;
+    use super::virtqueue_install::install;
+    use crate::memory::physical::frame_size;
+
+    const transmit_queue: u16 = 1;
+
+    // What the device published about itself. The MAC is meaningful only
+    // because VIRTIO_NET_F_MAC was agreed; without it the six bytes are
+    // whatever the device felt like, so the feature is checked and not the
+    // structure's mere presence.
+    const mac_feature: u64 = 1 << 5;
+    if report.agreed_features & mac_feature != 0
+        && report.device_base != 0
+        && let Some(configuration_window) =
+            device_window::new(report.device_base, report.device_length)
+    {
+        let mut address = [0u8; 6];
+        let mut whole = true;
+        for (index, byte) in address.iter_mut().enumerate() {
+            match configuration_window.read8(index as u32) {
+                Some(read) => *byte = read,
+                None => whole = false,
+            }
+        }
+        if whole {
+            report.mac = address;
+            report.mac_known = true;
+        }
+    }
+    if !report.mac_known {
+        // A frame whose source is not this interface is one a receiver may
+        // discard, and one this kernel has no business putting on a wire.
+        report.transmit_refusal = "mac_unknown";
+        return None;
+    }
+
+    // The transmit queue's own size, which the device reports per queue and
+    // need not match the receive queue's.
+    let Some(size) = select_queue_size(configuration, transmit_queue) else {
+        report.transmit_refusal = "queue_size_unreadable";
+        return None;
+    };
+    report.transmit_queue_size = size;
+    let Some(laid) = layout(size) else {
+        report.transmit_refusal = "queue_unlayoutable";
+        return None;
+    };
+
+    // One allocation for the queue and one for the frame, each cleared. The
+    // queue's frames are never released, as the receive queue's are not.
+    let frames = (laid.total_length as usize).div_ceil(frame_size as usize);
+    let Some(queue_range) = take_cleared(frames) else {
+        report.transmit_refusal = "queue_allocation_refused";
+        return None;
+    };
+    let Some(frame_range) = take_cleared(1) else {
+        report.transmit_refusal = "frame_allocation_refused";
+        return None;
+    };
+
+    let installed = match install(
+        transmit_queue,
+        size,
+        queue_range.0,
+        queue_range.1,
+        &configuration.window,
+    ) {
+        Ok(done) => done,
+        Err(error) => {
+            report.transmit_refusal = install_named(error);
+            return None;
+        }
+    };
+    report.transmit_descriptor_address = installed.descriptor_address;
+    report.transmit_used_address = installed.used_address;
+    report.transmit_queue_enabled = true;
+
+    // The frame, written into its own frame and described read-only. The
+    // device is told the frame's length and not the buffer's, or it would
+    // transmit whatever followed.
+    let Some(into) = device_window::new(frame_range.0, frame_range.1) else {
+        report.transmit_refusal = "frame_unreachable";
+        return None;
+    };
+    let mut bytes = [0u8; transmit_bytes];
+    // 10.0.2.15 asking after 10.0.2.2: what a user-mode backend hands out and
+    // the gateway it names. Neither is reachable here, and nothing waits for
+    // an answer.
+    let length = match build(&mut bytes, report.mac, [10, 0, 2, 15], [10, 0, 2, 2]) {
+        Ok(length) => length,
+        Err(_) => {
+            report.transmit_refusal = "frame_too_short";
+            return None;
+        }
+    };
+    for (index, byte) in bytes.iter().enumerate() {
+        if !into.write8(index as u32, *byte) {
+            report.transmit_refusal = "frame_write_refused";
+            return None;
+        }
+    }
+    report.frame_address = frame_range.0;
+    report.frame_length = length as u32;
+
+    let Some(queue_window) = device_window::new(queue_range.0, queue_range.1) else {
+        report.transmit_refusal = "queue_unreachable";
+        return None;
+    };
+    let sending = [buffer {
+        address: frame_range.0,
+        length: length as u32,
+        writable: false,
+    }];
+    if let Err(error) = fill(&laid, &sending, &queue_window) {
+        report.transmit_refusal = fill_named(error);
+        return None;
+    }
+    Some((laid, queue_range.0, queue_range.1))
 }
 
 /// Declare the driver ready and announce the queue.
@@ -603,9 +881,17 @@ fn declare_ready(
     queue: &device_window,
     laid: &super::virtqueue::queue_layout,
     configuration: &mut mapped_common,
+    sending: Option<(super::virtqueue::queue_layout, u64, u32)>,
 ) {
-    // The queue's own notification offset, which the device publishes per
-    // queue. Queue zero is still selected from the install.
+    // Select the receive queue before reading its notification offset. The
+    // offset register answers for whichever queue is selected, and the
+    // transmit setup leaves queue one selected, so reading without selecting
+    // reports the wrong queue's doorbell. The first live run did exactly
+    // that, and the record is what showed it.
+    if !configuration.window.write16(queue_select, 0) {
+        report.ready_refusal = "queue_select_refused";
+        return;
+    }
     let Some(offset) = configuration.window.read16(queue_notify_off) else {
         report.ready_refusal = "notify_offset_unreadable";
         return;
@@ -651,6 +937,89 @@ fn declare_ready(
         None => false,
     };
 
+    // The transmit queue is announced separately: its doorbell is its own
+    // offset times the same multiplier, and a device is not obliged to notice
+    // entries in a queue it was never told about.
+    if let Some((sending, base, length)) = sending {
+        if configuration.window.write16(queue_select, 1)
+            && let Some(offset) = configuration.window.read16(queue_notify_off)
+        {
+            report.transmit_notify_offset = offset;
+            match notify(&region, offset, report.notify_multiplier, 1) {
+                Ok(at) => report.transmit_notify_written_at = at,
+                Err(error) => {
+                    report.transmit_used_refusal = notify_named(error);
+                    return;
+                }
+            }
+        } else {
+            report.transmit_used_refusal = "transmit_notify_offset_unreadable";
+            return;
+        }
+
+        // Wait for the device to answer. A completion is the device's doing
+        // and takes as long as it takes, so this reads the used index until it
+        // moves or the attempts run out, and reports how many it took either
+        // way. A bounded wait that reports its own count cannot be mistaken
+        // for an instant answer.
+        const attempts: u32 = 1_000_000;
+        let Some(queue_window) = device_window::new(base, length) else {
+            report.transmit_used_refusal = "transmit_queue_unreachable";
+            return;
+        };
+        for attempt in 0..attempts {
+            report.transmit_polls = attempt + 1;
+            match published(&sending, &queue_window) {
+                Some(0) => core::hint::spin_loop(),
+                Some(index) => {
+                    report.transmit_used_index = index;
+                    break;
+                }
+                None => {
+                    report.transmit_used_refusal = "transmit_used_unreadable";
+                    return;
+                }
+            }
+        }
+
+        if report.transmit_used_index == 0 {
+            report.transmit_used_refusal = "transmit_never_completed";
+        } else {
+            // The device's own account of which descriptor it finished with
+            // and how much it wrote. For a frame the device only read, the
+            // length should be zero.
+            match entry(&sending, &queue_window, 0, report.frame_length) {
+                Ok(done) => {
+                    report.transmit_descriptor_returned = done.descriptor;
+                    report.transmit_bytes_written = done.written;
+                    report.transmit_completed = true;
+                }
+                Err(error) => report.transmit_used_refusal = used_named(error),
+            }
+        }
+    }
+
+    // What arrived. Transmitting gave the segment something to answer, so a
+    // packet here is no longer unexplained: it is the consequence of the frame
+    // above, and the only way to tell a reply from a stray write is to read
+    // what is in the buffer.
+    match published(laid, queue) {
+        Some(0) => {}
+        Some(index) => {
+            report.used_index = index;
+            match entry(laid, queue, 0, report.buffer_length) {
+                Ok(done) => {
+                    report.receive_descriptor = done.descriptor;
+                    report.receive_written = done.written;
+                    report.receive_completed = true;
+                    read_arrival(report, done.descriptor, done.written);
+                }
+                Err(error) => report.receive_used_refusal = used_named(error),
+            }
+        }
+        None => report.receive_used_refusal = "receive_used_unreadable",
+    }
+
     // Whether the device has complained. A device that rejects a queue raises
     // NEEDS_RESET or FAILED, so this catches that; it does not establish the
     // converse. A deliberately malformed available index was measured to leave
@@ -684,6 +1053,53 @@ pub fn probe() -> virtio_network_report {
         }
         asm!("out dx, eax", in("dx") 0xcf8u16, in("eax") before, options(nostack, preserves_flags));
         report
+    }
+}
+
+/// Read the frame the device wrote, from the buffer it said it wrote into.
+///
+/// Everything here was chosen by whatever is on the other end of the segment,
+/// so it is read into the record and not acted on. The frame begins with the
+/// device's own header, whose length is fixed by the features agreed, and the
+/// Ethernet frame follows it.
+#[cfg(not(test))]
+fn read_arrival(report: &mut virtio_network_report, descriptor: u16, written: u32) {
+    use super::virtio_network_frame::{ethernet_header_bytes, header_bytes};
+    use crate::memory::physical::frame_size;
+
+    // The device names a descriptor, and each descriptor is one frame, so the
+    // buffer's address follows from the base rather than being taken on trust.
+    let at = report.first_buffer_address + u64::from(descriptor) * frame_size;
+    // Too short to hold a header and an Ethernet frame is too short to read.
+    if written < (header_bytes + ethernet_header_bytes) as u32 {
+        report.receive_used_refusal = "arrival_too_short";
+        return;
+    }
+    let Some(arrived) = device_window::new(at, written) else {
+        report.receive_used_refusal = "arrival_unreachable";
+        return;
+    };
+    let frame = header_bytes as u32;
+
+    // Addressed to this interface, by the address the device published for
+    // it. A frame addressed elsewhere is one this kernel should not have been
+    // given, which is worth knowing even though nothing acts on it.
+    let mut ours = true;
+    for (index, byte) in report.mac.iter().enumerate() {
+        if arrived.read8(frame + index as u32) != Some(*byte) {
+            ours = false;
+        }
+    }
+    report.receive_addressed_to_us = ours;
+
+    if let (Some(high), Some(low)) = (arrived.read8(frame + 12), arrived.read8(frame + 13)) {
+        report.receive_ethertype = u16::from(high) << 8 | u16::from(low);
+    }
+    // ARP's operation, which says whether this is a question or an answer.
+    if report.receive_ethertype == 0x0806
+        && let (Some(high), Some(low)) = (arrived.read8(frame + 20), arrived.read8(frame + 21))
+    {
+        report.receive_arp_operation = u16::from(high) << 8 | u16::from(low);
     }
 }
 
@@ -771,6 +1187,10 @@ mod tests {
                 length: 0x1000,
             },
             notify_multiplier: 4,
+            device: Some(placement {
+                base: 0x1_0000_4000,
+                length: 0x20,
+            }),
         }));
         assert!(report.found);
         assert_eq!(report.refusal, "");
