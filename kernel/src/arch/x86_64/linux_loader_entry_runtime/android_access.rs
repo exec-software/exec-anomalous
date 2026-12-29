@@ -3,7 +3,7 @@
 //! Deliver one bounded, opaque window of the suspended caller's original
 //! read-only image. Only userspace interprets the bytes and selects a result.
 use super::*;
-use crate::arch::x86_64::linux_loader_plan::android_read_window;
+use crate::arch::x86_64::linux_loader_plan::{android_bss_span, android_read_window};
 use crate::scheduler::prepared_scheduler_call_reply;
 
 const width: usize = 13;
@@ -32,6 +32,8 @@ impl observation {
     pub(in super::super) fn new(plan: &native_plan) -> Self {
         let mut result = Self::default();
         if android_profile {
+            result.bss =
+                Some(android_bss_span::from_plan(plan).unwrap_or_else(|| fail("android_bss_plan")));
             result.access.window = Some(
                 android_read_window::from_plan(plan)
                     .unwrap_or_else(|| fail("android_read_only_load")),

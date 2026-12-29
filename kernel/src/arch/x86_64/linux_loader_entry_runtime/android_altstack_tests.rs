@@ -95,6 +95,15 @@ fn a_different_owner_range_or_call_cannot_consume_the_binding() {
         .unwrap();
     let refused = delivered.refuse(t, ticket, 1).unwrap();
     let active = refused.prepare(t, ticket, &descriptor(), 0).unwrap();
+    let named = active.advance(t, next, span).unwrap();
+    let held = [10, 0, 31, 32];
+    assert_eq!(
+        named.retire(t, held, span),
+        Some(registration::retired(span))
+    );
+    assert!(named.retire(t, next, span).is_none());
+    assert!(named.retire(t, held, [span[0] - 16384, 49152]).is_none());
+    assert!(named.retire(t, [10, 0, 33, 34], span).is_none());
     for other in [
         owner {
             caller: task(0, 2),
@@ -125,6 +134,8 @@ fn a_different_owner_range_or_call_cannot_consume_the_binding() {
         assert!(delivered.refuse(other, ticket, 1).is_none());
         assert!(refused.prepare(other, ticket, &descriptor(), 0).is_none());
         assert!(active.retire(other, next, span).is_none());
+        assert!(active.advance(other, next, span).is_none());
+        assert!(named.retire(other, held, span).is_none());
     }
     for i in 0..4 {
         let mut different = ticket;

@@ -1,5 +1,6 @@
 use super::*;
 
+mod android_tests;
 mod interpreter_tests;
 
 const base: u64 = 0x800000;

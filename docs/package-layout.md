@@ -22,11 +22,19 @@ identifies one member. Search or sort by a common prefix to list a family.
 | Rite | `exec-anomalous-rite-` | [Covenant plan](source-units.md#covenant) at `rite/covenant-plan` |
 | Vessels | `exec-anomalous-vessels-` | [Atoma](https://github.com/exec-software/exec-anomalous-vessels-atoma) at `vessels/atoma` and [Covenant](source-units.md#covenant) at `vessels/covenant` |
 | Reliquary | `exec-anomalous-reliquary-` | Antimatter and Fission applications |
-| Grimoire | `exec-anomalous-grimoire-` | Effigy and Matrix codices |
+| Grimoire | `exec-anomalous-grimoire-` | Effigy and Matrix codices, and [HAG](https://github.com/exec-software/exec-hag) at `grimoire/hag` |
 
-A **familiar** is a driver vessel. **Vesper** is the repository area for
-drivers. A **rite** describes an operation. Its invocation still needs
-the appropriate rights. These names do not change authority.
+A **familiar** is a driver vessel. An **augur** is an inference vessel. **Vesper**
+is the repository area for drivers. A **rite** describes an operation. Its
+invocation still needs the appropriate rights. These names do not change
+authority.
+
+Two mounted units predate this scheme and keep their published repository
+names, because their consumers already reference them: HAG is pinned from
+`exec-hag` at `grimoire/hag`, and Beholdd from `exec-beholdd` at
+`vessels/beholdd`. The inventory records each deviation in the unit's `repo`
+field rather than deriving it from the path. See
+[ADR 0284](adr/0284-mount-hag-and-beholdd-in-the-gigarepo.md).
 
 ## Sort code the same way
 
@@ -59,6 +67,19 @@ an external interface. Coordinate callers and tests when changing a symbol.
    [external project driver](source-units.md#check-and-package-a-release-candidate)
    for a source unit or initialize the full starter for a standalone application.
    Keep the project's Djinn manifest, license and version with the code.
+
+   **Every part repository declares `djinn.<name>.nildata` with `versionFile`
+   and `licenseFile`.** That declaration and the file it names are what
+   Covenant reads to select a release; the starter kit is a way to obtain
+   them, not the mechanism itself. Choose the route by how the unit is built,
+   which is the question *can someone who clones this alone build it?* A unit
+   mounted here declares `driver is "project-unit"` and is built by this
+   repository's Djinn, so it does not vendor the kit. An independent guest
+   project builds standalone and vendors the full starter whenever the Execute
+   toolchain is its build; it uses the external driver only when it already
+   carries a self-sufficient toolchain, as a Cargo workspace does. Tooling
+   reads the declared file name rather than assuming one. See
+   [ADR 0283](adr/0283-require-djinn-management-for-every-part-repository.md).
 2. Run Djinn inspection, the integrity and secret audit, and the component
    tests. Publish the component revision and verify a clean checkout.
 3. Pin that revision in Anomalous, update the build entry, and exercise the

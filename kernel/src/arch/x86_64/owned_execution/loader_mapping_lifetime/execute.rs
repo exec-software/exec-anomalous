@@ -707,7 +707,7 @@ impl owned_execution_group<3> {
     }
 }
 
-pub(super) fn execute_controls_valid() -> bool {
+pub(in crate::arch::x86_64::owned_execution) fn execute_controls_valid() -> bool {
     if interrupts::interrupts_enabled() {
         return false;
     }

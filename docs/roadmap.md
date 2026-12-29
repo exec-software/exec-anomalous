@@ -17,13 +17,13 @@ open.
 
 ### Android linker
 
-[The Android linker](adr/0270-register-the-android-linker-signal-stack.md) now registers
-the 32 KiB above the stack guard for its initial thread. Next, handle
-Bionic's `prctl` request for the name `thread signal stack`. Validate
-the live label and attach it to just the registered range. Preserve
-the guard, the earlier `arc4random data` name and the thread binding
-as the linker resumes. Signal delivery and application entry remain
-separate milestones.
+[The Android linker](adr/0279-name-the-android-linker-bss.md) now names the 112 KiB
+zero-fill range `.bss`. Next, make the four pages occupied by
+`__dl___libc_globals` read-only. Bionic's reference trace then requests
+write access and restores read-only protection. Verify each transition
+against the same owner. Keep the thread word and neighboring pages
+writable, and preserve the earlier RELRO protection throughout.
+Signal delivery and application entry remain separate milestones.
 
 ### Desktop and file model
 
@@ -62,7 +62,7 @@ so the host can publish directly from private staging. On Q35, the
 [guest presenter](adr/0281-present-queued-rgb8-in-aligned-words.md)
 groups aligned 24-bit VGA transfers and verifies the entire frame.
 
-The [private stage](adr/0282-stage-queued-rgb8-directly.md) takes one
+The [private stage](adr/0293-stage-queued-rgb8-directly.md) takes one
 snapshot directly from the atomic payload. Measure interrupt wake-up,
 serial reporting and framebuffer verification separately when tuning
 desktop response.

@@ -1,4 +1,4 @@
-# ADR 0282 — Stage queued RGB8 directly in private memory
+# ADR 0293 — Stage queued RGB8 directly in private memory
 
 Accepted 2026-12-28 for the Q35 Uniscreen development image.
 

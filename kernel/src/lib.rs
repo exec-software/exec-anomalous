@@ -144,6 +144,35 @@ pub unsafe extern "C" fn kernel_main(
         fault_path.nmi_masked
     );
 
+    // The probe must run on the bootstrap processor with interrupts masked,
+    // which is still true here: nothing above enables them. It reads
+    // configuration space and measures the regions one function describes,
+    // restoring every register it writes, and maps nothing.
+    #[cfg(all(feature = "virtio_network_probe", not(test)))]
+    {
+        let report = arch::probe_virtio_network();
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.function","level":"info","found":{},"refusal":"{}","refused_structure":"{}","address":{},"common_base":{},"common_length":{},"notify_base":{},"notify_length":{},"notify_multiplier":{},"decode_enabled_here":{},"handshake_refusal":"{}","agreed_features":{},"status":{},"bus_master_on":{},"queue_size":{},"queue_total_length":{}}}"#,
+            report.found,
+            report.refusal,
+            report.refused_structure,
+            report.address,
+            report.common_base,
+            report.common_length,
+            report.notify_base,
+            report.notify_length,
+            report.notify_multiplier,
+            report.decode_enabled_here,
+            report.handshake_refusal,
+            report.agreed_features,
+            report.status,
+            report.bus_master_on,
+            report.queue_size,
+            report.queue_total_length
+        );
+    }
+
     if omen_address.is_null() {
         let _ = writeln!(
             serial,
