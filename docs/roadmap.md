@@ -56,7 +56,9 @@ before CPU readback. The [guest address profile](adr/0276-verify-guest-gpu-addre
 submits the Ny packet without relocation and verifies the command page
 before presentation. [Ny transfer sequencing](adr/0278-require-cpu-release-before-presentation.md)
 now restricts CPU mapping to the selected result and requires successful
-release before the renderer publishes a frame.
+release before the renderer publishes a frame. The final paint shader
+[packs RGB8 for the queue](adr/0280-use-gpu-packed-rgb-for-uniscreen.md)
+so the host can publish directly from private staging.
 
 Measure readback, staging and input latency separately
 before selecting a new presentation strategy.

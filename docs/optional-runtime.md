@@ -144,9 +144,15 @@ QEMU** alongside **QEMU standard VGA** and **Threshold framebuffer**.
 Press **Esc** then **Q** to return to the guest shell. Close the QEMU
 window to release both processes. Restart the VM to obtain a fresh queue.
 
+Look for `Vesper queue final paint packs RGB8` in the renderer log.
+The [last paint pass](adr/0280-use-gpu-packed-rgb-for-uniscreen.md)
+packs RGB8 directly in guest row order. The host keeps the alpha bytes
+private. The linked renderer and intermediate blur passes keep RGBA.
+
 The headless commands boot the same image first without the device,
 then with the requested renderer. They compare every rendered frame
-with CPU rows on the host and check complete guest scanouts, including
+with CPU rows on the host, check for opaque alpha and compare complete
+guest scanouts, including
 the renderer label, free-card resizing and the palette. A stopped
 renderer forces the guest to replay the pending scene. The test then
 resumes the renderer, observes its late reply and checks further input,

@@ -141,7 +141,9 @@ shell checks](docs/development-guide.md#uniscreen-desktop).
 
 On a Linux development host, follow the [QEMU setup](docs/optional-runtime.md#booted-uniscreen-renderer)
 and run `./djinn run -- uniscreen-queue-run`. Anomalous boots in QEMU
-and sends each scene to Vesper on the host Radeon. **Settings → Display**
+and sends each scene to Vesper on the host Radeon. The final paint shader
+[packs RGB8 for the guest](docs/adr/0280-use-gpu-packed-rgb-for-uniscreen.md).
+**Settings → Display**
 shows the renderer alongside the guest adapter and Threshold scanout.
 If the renderer stops responding, the guest replays the frame on CPU.
 
