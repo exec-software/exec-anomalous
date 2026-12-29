@@ -17,13 +17,13 @@ open.
 
 ### Android linker
 
-[The Android linker](adr/0272-name-the-android-linker-signal-stack.md) now names the
-registered 32 KiB signal stack. Next, honor Bionic's request to make
-its ten RELRO pages read-only. Verify that the range belongs to the
-interpreter, preserve its relocated contents and check that adjacent
-writable data remains usable. Keep the four-page stack guard, both
-names and the thread registration live through the transition.
-Signal delivery and application entry remain separate milestones.
+[The Android linker](adr/0277-protect-the-android-linker-relro-pages.md) now makes its ten
+RELRO pages read-only. Next, handle Bionic's request to name the
+112 KiB zero-fill portion of the following data segment `.bss`.
+Verify the initialized first page stays outside the label, keep the
+registered thread word writable and check that RELRO remains in effect
+through the next call. Signal delivery and application entry remain
+separate milestones.
 
 ### Desktop and file model
 

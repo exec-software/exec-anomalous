@@ -15,7 +15,8 @@
 //! the remaining eight under the next sealed request.
 //! Launch fourteen registers the usable suffix for one thread and holds
 //! the next naming request. Launch fifteen names that suffix and holds
-//! the interpreter's read-only protection request. Userspace selects policy.
+//! the interpreter's read-only protection request. Launch sixteen protects
+//! its RELRO pages and holds the BSS label request. Userspace selects policy.
 use super::*;
 #[path = "android_access.rs"]
 mod access;
@@ -45,13 +46,15 @@ mod mapping;
 mod naming;
 #[path = "android_projection.rs"]
 pub(super) mod projection;
+#[path = "android_relro.rs"]
+mod protection;
 use anomalous_veil_protocol::anonymous_mapping::anonymous_mapping_operation;
 use anomalous_veil_protocol::{
     caller_fs_stage_operation, caller_read_operation, complete_operation, request_operation,
 };
 pub(super) use mapping::stage_mapping;
 
-pub(super) const last_launch: u64 = 14;
+pub(super) const last_launch: u64 = 15;
 
 #[derive(Default)]
 pub(super) struct observation {
@@ -73,6 +76,7 @@ pub(super) struct observation {
     entropy: entropy::event,
     name: naming::event,
     stack_name: naming::event<20>,
+    relro: protection::event,
     refused_policy: Option<[u64; 4]>,
 }
 
@@ -93,6 +97,7 @@ pub(super) fn terminal_sequence(scenario: u64) -> u64 {
         12 => 14,
         13 => 15,
         14 => 16,
+        15 => 17,
         _ => fail("android_scenario"),
     }
 }
@@ -195,11 +200,16 @@ pub(super) fn check_operation(state: &runtime, value: scheduler_frame) {
             state.authenticated_request(14) && args == [14, value.source_index, 0, 0, 0, 0]
         }
         (2, 13..=last_launch, 68, request_operation) => state.authenticated_request(15),
-        (2, 14, 69 | 70, complete_operation) => {
+        (2, 14..=last_launch, 69 | 70, complete_operation) => {
             state.authenticated_request(15) && args == [15, value.source_index, 0, 0, 0, 0]
         }
-        (2, 14, 71, request_operation) => state.authenticated_request(16),
-        (2, 14, 72, complete_operation)
+        (2, 14..=last_launch, 71, request_operation) => state.authenticated_request(16),
+        (2, 15, 72 | 73, complete_operation) => {
+            state.authenticated_request(16) && args == [16, value.source_index, 0, 0, 0, 0]
+        }
+        (2, 15, 74, request_operation) => state.authenticated_request(17),
+        (2, 15, 75, complete_operation)
+        | (2, 14, 72, complete_operation)
         | (2, 13, 69, complete_operation)
         | (2, 12, 65, complete_operation)
         | (2, 11, 62, complete_operation)
@@ -479,7 +489,10 @@ pub(super) fn reject_completion(
         (13..=last_launch, 66, 14, 0) if current == stack.base => {
             altstack::reject(state, value.source_index)
         }
-        (14, 69, 15, 0) if current == stack.base => naming::reject_stack(state, value.source_index),
+        (14..=last_launch, 69, 15, 0) if current == stack.base => {
+            naming::reject_stack(state, value.source_index)
+        }
+        (15, 72, 16, 0) if current == stack.base => protection::reject(state, value.source_index),
         _ => fail("android_rejection_phase"),
     }
     // SAFETY: Only the authenticated observer's private return frame changes.
@@ -508,10 +521,11 @@ pub(super) fn complete(
     let publishing_stack = resume && sequence == 12 && state.scenario >= 11;
     let protecting = resume && sequence == 13 && state.scenario >= 12;
     let installing_stack = resume && sequence == 14 && state.scenario >= 13;
+    let reducing = resume && sequence == 16 && state.scenario >= 15;
     let naming_stack = resume && sequence == 15 && state.scenario >= 14;
     let naming = resume && sequence == 10 && state.scenario >= 9;
     let policy = resume && sequence == 11 && state.scenario >= 10;
-    if (naming || policy || protecting || installing_stack || naming_stack)
+    if (naming || policy || protecting || installing_stack || naming_stack || reducing)
         && value.source_index != 0
     {
         return reject_completion(state, frame, value);
@@ -554,6 +568,11 @@ pub(super) fn complete(
             && state.android.stack_mapping.ready()
             && state.fs.update.storage_is_cleared()
             && value.register_10 == sequence
+    } else if reducing {
+        state.calls == 73
+            && state.android.relro.ready(state)
+            && state.fs.update.storage_is_cleared()
+            && value.register_10 == 0
     } else if naming_stack {
         state.calls == 70
             && state
@@ -756,11 +775,14 @@ pub(super) fn complete(
     let signal_stack = (installing_stack || sequence >= 15).then(|| {
         let operation = if installing_stack {
             altstack::action::register(value.source_index)
-        } else if naming_stack {
-            altstack::action::name
         } else {
             let args = state.boundaries[14].arguments;
-            altstack::action::retire([args[2], args[3]])
+            let span = [args[2], args[3]];
+            if resume {
+                altstack::action::advance(span)
+            } else {
+                altstack::action::retire(span)
+            }
         };
         altstack::prepare(
             &state.android.altstack,
@@ -845,6 +867,21 @@ pub(super) fn complete(
             fresh,
             naming_stack.then_some([args[2], args[3]]),
             label,
+            |execution, prepared| {
+                if state.scenario >= 15 && sequence >= 16 {
+                    let args = state.boundaries[15].arguments;
+                    state.android.relro.apply(
+                        execution,
+                        prepared,
+                        protection::inspection {
+                            images: &mut state.readonly_images,
+                            scratch: &mut state.mapping_readback,
+                            circles: &state.circles,
+                        },
+                        reducing.then_some([args[0], args[1], args[2]]),
+                    );
+                }
+            },
         );
         if naming_stack {
             state.android.stack_name.committed(label);
@@ -930,6 +967,8 @@ pub(super) fn capture_fault(state: &mut runtime, observer_fault: bool) {
     state.android.entropy = entropy::event::default();
     state.android.name = naming::event::default();
     state.android.stack_name = naming::event::default();
+    protection::clear(&mut state.readonly_images);
+    state.android.relro = protection::event::empty;
 }
 
 pub(super) fn qualified(state: &runtime) -> bool {
@@ -954,6 +993,7 @@ pub(super) fn qualified(state: &runtime) -> bool {
                     | (12, 67)
                     | (13, 71)
                     | (14, 74)
+                    | (15, 77)
             ) && state
                 .android
                 .stack
@@ -980,6 +1020,7 @@ pub(super) fn qualified(state: &runtime) -> bool {
         && state.android.access.qualified(state)
         && state.android.entropy.qualified(state)
         && naming::qualified(state)
+        && state.android.relro.qualified(state)
         && match state.android.refused_policy {
             Some(ticket) => {
                 state.scenario >= 10
@@ -1170,6 +1211,9 @@ pub(super) fn emit(
     }
     if state.scenario >= 14 {
         naming::emit(state, serial, true);
+    }
+    if state.scenario >= 15 {
+        protection::emit(state, serial);
     }
     let held = &state.boundaries[state.raw_calls as usize - 1];
     let _ = write!(

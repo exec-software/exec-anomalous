@@ -21,25 +21,26 @@ The host sends it after boot, and the guest checks its digest before
 accepting a key. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
 still check the console call and refusal paths.
 
-## Current Android checkpoint — Bionic names its signal stack
+## Current Android checkpoint — Bionic makes its RELRO pages read-only
 
-`./djinn run -- android-linker-smoke` runs fifteen launches. Launch
-fourteen registers the 32 KiB above the guard and holds the naming
-request. Launch fifteen names that range `thread signal stack`. Both
-mapping names, the registration and the guard survive the zero reply.
+`./djinn run -- android-linker-smoke` runs sixteen launches. Launch
+fifteen names the registered signal stack and holds the next request.
+Launch sixteen returns zero from `mprotect(0x60180000, 40960, PROT_READ)`.
+The ten pages retain every relocated byte. The next writable segment,
+stack guard, thread registration and both names remain intact.
 
-The next request is `mprotect(0x60180000, 40960, PROT_READ)` for the
-interpreter's RELRO pages. The guest retires without applying it.
-No signal has been delivered. The dynamic API 35 program has only
-printed its 21 bytes on the stock emulator.
+Bionic now asks to name 112 KiB starting at `0x6018d000` as `.bss`.
+The guest retires with this request pending. No signal has been
+delivered. The dynamic API 35 program has only printed its 21 bytes
+on the stock emulator.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0272](../../docs/adr/0272-name-the-android-linker-signal-stack.md) ·
-[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a417407d5d580c2526723fc1e23ec9632fc12200/README.md) ·
-[Linker measurements](../Development/2026-12-28%20Android%20Linker%20Signal%20Stack%20Name.md)
+[ADR 0277](../../docs/adr/0277-protect-the-android-linker-relro-pages.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/440c326dbfdb6ccc9175ee7ef0b9a6d8c343c0fb/README.md) ·
+[Linker measurements](../Development/2026-12-28%20Android%20Linker%20RELRO.md)
 
 Keep Linux as a regression while Android work continues. The Windows
 console experiment runs independently of Android and the Apple work.

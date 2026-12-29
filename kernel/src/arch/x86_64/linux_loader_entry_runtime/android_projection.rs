@@ -24,6 +24,10 @@ pub(in crate::arch::x86_64) fn arguments(sequence: u64, raw: [u64; 6]) -> Option
         16 if matches!(raw, [0x6018_0000, 0xa000, 1, ..]) => {
             Some([raw[0], raw[1], raw[2], 0, 0, 0])
         }
+        // Only the five initialized arguments naming Bionic's BSS.
+        17 if matches!(raw, [0x5356_4d41, 0, 0x6018_d000, 0x1c000, 0x6000_d478, _]) => {
+            Some([raw[0], raw[1], raw[2], raw[3], raw[4], 0])
+        }
         _ => None,
     }
 }
@@ -34,7 +38,7 @@ pub(super) fn argument_count(sequence: u64) -> u64 {
         12 => 6,
         13 | 16 => 3,
         14 => 2,
-        15 => 5,
+        15 | 17 => 5,
         _ => unreachable!(),
     }
 }
@@ -150,6 +154,25 @@ mod tests {
         assert_eq!(arguments(17, raw), None);
         let words = core::array::from_fn(|i| i as u64 + 1);
         assert_eq!(frame(&words, 16), frame(&words, 13));
+    }
+
+    #[test]
+    fn bss_name_projection_masks_the_unused_register_and_pins_all_inputs() {
+        let input = [0x5356_4d41, 0, 0x6018_d000, 0x1c000, 0x6000_d478, u64::MAX];
+        let mut expected = input;
+        expected[5] = 0;
+        assert_eq!(arguments(17, input), Some(expected));
+        for index in 0..5 {
+            for bit in 0..64 {
+                let mut changed = input;
+                changed[index] ^= 1 << bit;
+                assert_eq!(arguments(17, changed), None);
+            }
+        }
+        assert_eq!(arguments(15, input), None);
+        assert_eq!(arguments(18, input), None);
+        let words = core::array::from_fn(|i| i as u64 + 1);
+        assert_eq!(frame(&words, 17), frame(&words, 15));
     }
 
     #[test]

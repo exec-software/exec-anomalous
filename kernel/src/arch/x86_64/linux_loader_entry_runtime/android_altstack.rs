@@ -105,7 +105,7 @@ pub(super) fn reject(state: &mut runtime, result: u64) {
         .unwrap_or_else(|| fail("android_altstack_refusal"));
 }
 
-pub(super) fn can_name(state: &runtime) -> bool {
+pub(super) fn can_advance(state: &runtime) -> bool {
     let call = state.pending.as_ref().unwrap();
     let who = thread(&state.execution, call, state.incarnation, state.fs.after);
     let args = state.boundaries[14].arguments;
@@ -118,7 +118,7 @@ pub(super) fn can_name(state: &runtime) -> bool {
 
 pub(super) enum action {
     register(u64),
-    name,
+    advance([u64; 2]),
     retire([u64; 2]),
 }
 
@@ -153,9 +153,9 @@ pub(super) fn prepare(
             next.unwrap_or_else(|| fail("android_altstack_prepare"))
         }
         // Once registered, never consult the old stack_t pointer again.
-        action::name => binding
-            .advance(who, ticket, [request.arguments[2], request.arguments[3]])
-            .unwrap_or_else(|| fail("android_altstack_name")),
+        action::advance(span) => binding
+            .advance(who, ticket, span)
+            .unwrap_or_else(|| fail("android_altstack_advance")),
         action::retire(span) => binding
             .retire(who, ticket, span)
             .unwrap_or_else(|| fail("android_altstack_retire")),

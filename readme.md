@@ -205,15 +205,16 @@ it. Searches and changes to the view preserve the file's identity and history.
   exits successfully, [`echo`](docs/adr/0210-capture-linux-echo-output-and-exit.md)
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
-- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a417407d5d580c2526723fc1e23ec9632fc12200/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0272-name-the-android-linker-signal-stack.md)
+- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/440c326dbfdb6ccc9175ee7ef0b9a6d8c343c0fb/README.md) runs x86-64 startup code
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0277-protect-the-android-linker-relro-pages.md)
   sets up the initial thread, supplies 40 bytes from guest RDRAND and
   names the page used for Bionic's random state. The linker receives
   48 KiB for additional stacks. The guest protects the first 16 KiB
   and registers the remaining 32 KiB as the thread's alternate signal stack.
-  Bionic names that stack and asks to make the linker's 40 KiB RELRO
-  range read-only. The guest stops there, before the dynamic program's
-  entry point. Anomalous cannot launch APKs.
+  Bionic names that stack and makes the linker's 40 KiB of relocated
+  data read-only. The guest stops at the request to name the next
+  segment's zero-fill range `.bss`. It has yet to enter the dynamic
+  program. Anomalous cannot launch APKs.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.

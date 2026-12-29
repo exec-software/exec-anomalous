@@ -36,7 +36,7 @@ pub(super) fn reject_stack(state: &mut runtime, result: u64) {
         || state.android.stack_name != event::empty
         || !state.execution.android_state_named()
         || state.execution.android_stack_named()
-        || !altstack::can_name(state)
+        || !altstack::can_advance(state)
     {
         fail("android_stack_name_refusal");
     }

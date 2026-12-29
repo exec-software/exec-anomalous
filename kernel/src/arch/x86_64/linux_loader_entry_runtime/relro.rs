@@ -30,6 +30,26 @@ pub(super) struct images {
     interpreter: [u8; target::interpreter.image_bytes()],
 }
 
+#[cfg(feature = "android_linker_test")]
+impl images {
+    // Linux and Android are mutually exclusive launches. Reuse the six
+    // and four-page BSS buffers for the relocated interpreter, keeping
+    // every byte off the kernel stack and out of the serial transcript.
+    pub(super) fn android_pages(&mut self) -> impl Iterator<Item = &mut [u8]> {
+        const { assert!(target::private.image_bytes() + target::interpreter.image_bytes() == 40960) };
+        self.private
+            .chunks_exact_mut(4096)
+            .chain(self.interpreter.chunks_exact_mut(4096))
+    }
+
+    pub(super) fn android_cleared(&self) -> bool {
+        self.private
+            .iter()
+            .chain(&self.interpreter)
+            .all(|byte| *byte == 0)
+    }
+}
+
 impl images {
     pub(super) fn buffer(&mut self, region: target) -> &mut [u8] {
         match region {
