@@ -2374,6 +2374,30 @@ fn run() -> Result<(), String> {
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             return ny_vessel_smoke::verify_transcript(&transcript);
         }
+        Some("verify-ny-pair-transcript") => {
+            let mut arguments = env::args_os().skip(2);
+            let usage =
+                "verify-ny-pair-transcript requires PATH MODE1 TEXT1 EXTRA1 MODE2 TEXT2 EXTRA2";
+            let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
+            let fields = arguments.collect::<Vec<_>>();
+            let [mode1, text1, extra1, mode2, text2, extra2] = fields.as_slice() else {
+                return Err(usage.into());
+            };
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
+            return ny_vessel_smoke::verify_pair_transcript(
+                &transcript,
+                [
+                    mode1.to_str().ok_or(usage)?,
+                    text1.to_str().ok_or(usage)?,
+                    extra1.to_str().ok_or(usage)?,
+                ],
+                [
+                    mode2.to_str().ok_or(usage)?,
+                    text2.to_str().ok_or(usage)?,
+                    extra2.to_str().ok_or(usage)?,
+                ],
+            );
+        }
         Some(
             command @ ("verify-ny-live-filter-peer-transcript"
             | "verify-ny-selected-live-filter-peer-transcript"),

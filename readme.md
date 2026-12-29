@@ -175,14 +175,16 @@ it. Searches and changes to the view preserve the file's identity and history.
   48 KiB for additional stacks and asks to protect the first 16 KiB.
   The guest holds that request. The dynamic program has yet to reach
   its entry point. Anomalous cannot launch APKs.
-- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/a4471bcd7669fb6d47fc716032429d041db9a06d/README.md#choose-a-program-after-boot)
+- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/7d1276089a0bea1d87dfe2010eb9a782374f1de1/README.md#choose-a-program-after-boot)
   boots [one disk](docs/djinn.md#choose-either-windows-program-on-one-disk)
   for two LTR Data utilities. Choose a program after boot and supply
   the original executable. A Ny task [checks the file and resolves five imports](docs/adr/0270-share-windows-image-placement.md).
   GetKey echoes a key and exits with the same status as Wine for all
   95 printable ASCII characters. ROT13 transforms 1–32 printable bytes.
   In [live mode](docs/djinn.md#interactive-rot13) you can see the first
-  result before typing the second line. Each boot runs one program.
+  result before typing the second line. The [paired launch](docs/djinn.md#run-two-programs-without-rebooting)
+  runs both programs in either order, or the same program twice, without
+  rebooting.
   [Separate compiled clients](docs/adr/0269-close-windows-console-handles-independently.md)
   test closing stdout and stderr independently and reporting invalid
   handles. General Windows application loading remains open.

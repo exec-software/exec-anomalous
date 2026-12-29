@@ -197,6 +197,8 @@ def targets() -> dict[str, str]:
         "windows-x64-getkey-launch": "Boot a built image with a separate GetKey file and optional key",
         "windows-x64-getkey-smoke": "Verify independent file delivery, GetKey input, echo and exit",
         "windows-x64-getkey-wine": "Compare GetKey on the host with Wine",
+        "windows-x64-pair": "Run two Windows applications in sequence on a single boot of the selectable disk",
+        "windows-x64-pair-smoke": "Check Windows launches, retirement and refusal of invalid second requests in one boot",
         "windows-x64-selectable-image": "Build one disk for both Windows utilities without their executables",
         "windows-x64-selectable-launch": "Choose GetKey, ROT13 or live ROT13 on an existing two-profile disk",
         "windows-x64-selectable-smoke": "Run both Windows utilities on one disk and check crossed files and invalid selections",
@@ -930,22 +932,33 @@ def run(root: Path, name: str, args: list[str]) -> int:
             work.cargo(
                 name.removeprefix("crate-"), "--offline", "--package", "anomalous-" + args[0]
             )
-        elif name == "windows-x64-selectable-launch":
+        elif name in ("windows-x64-selectable-launch", "windows-x64-pair"):
             limits = {"getkey": 1, "rot13": 32, "live": 16}
-            if (
-                len(args) != 4
-                or not args[0]
-                or not args[2]
-                or not 1 <= len(args[3]) <= limits.get(args[1], 0)
-                or not args[3].isascii()
-                or not args[3].isprintable()
-            ):
-                print(
-                    f"Usage: ./djinn run -- {name} IMAGE_DIR getkey|rot13|live EXE TEXT",
-                    file=sys.stderr,
+
+            def valid_input(profile: str, text: str) -> bool:
+                return (
+                    1 <= len(text) <= limits.get(profile, 0)
+                    and text.isascii()
+                    and text.isprintable()
                 )
+
+            if name == "windows-x64-pair":
+                mode = "pair"
+                usage = "IMAGE_DIR GETKEY_EXE ROT13_EXE MODE1 TEXT1 MODE2 TEXT2 (modes: getkey, rot13, live)"
+                valid = (
+                    len(args) == 7
+                    and all(args[:3])
+                    and valid_input(args[3], args[4])
+                    and valid_input(args[5], args[6])
+                )
+            else:
+                mode = "launch"
+                usage = "IMAGE_DIR getkey|rot13|live EXE TEXT"
+                valid = len(args) == 4 and args[0] and args[2] and valid_input(args[1], args[3])
+            if not valid:
+                print(f"Usage: ./djinn run -- {name} {usage}", file=sys.stderr)
                 return 2
-            work.command("tools/windows-x64/selectable.sh", "launch", *args)
+            work.command("tools/windows-x64/selectable.sh", mode, *args)
         elif name.removesuffix("-launch") in (
             "windows-x64-getkey",
             "windows-x64-rot13",
@@ -1022,6 +1035,8 @@ def run(root: Path, name: str, args: list[str]) -> int:
                 print(f"Run git submodule update --init {Path(script).parents[1]}", file=sys.stderr)
                 return 1
             work.command(script, action, env={"NIL_SDK": _nil_sdk(work)})
+        elif name == "windows-x64-pair-smoke":
+            work.command("tools/windows-x64/selectable.sh", "pair-smoke")
         elif name.startswith(
             ("windows-x64-getkey-", "windows-x64-rot13-", "windows-x64-selectable-")
         ):

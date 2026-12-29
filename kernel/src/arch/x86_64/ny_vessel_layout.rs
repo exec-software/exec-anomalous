@@ -1,4 +1,4 @@
-//! A boot profile fixes the user addresses before the application arrives.
+//! A launch profile fixes the user addresses before the application arrives.
 //! Neither a Windows image nor the Ny offer can change the layout.
 #![forbid(unsafe_code)]
 
@@ -19,19 +19,6 @@ impl layout {
     }
 
     #[cfg(any(test, feature = "ny_selectable_peer_test"))]
-    pub(super) fn receive(
-        read: impl FnOnce(&mut [u8]) -> Result<(), &'static str>,
-    ) -> Result<Self, &'static str> {
-        let mut frame = [0; 5];
-        read(&mut frame)?;
-        match &frame {
-            b"NYS1\x01" => Ok(Self::standard),
-            b"NYS1\x02" => Ok(Self::filter),
-            _ => Err("ny_plan_selection_invalid"),
-        }
-    }
-
-    #[cfg(any(test, feature = "ny_selectable_peer_test"))]
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::standard => "getkey",
@@ -40,26 +27,78 @@ impl layout {
     }
 }
 
+#[cfg(any(test, feature = "ny_selectable_peer_test"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum selection {
+    first,
+    next,
+}
+
+#[cfg(any(test, feature = "ny_selectable_peer_test"))]
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct request {
+    pub(super) profile: layout,
+    pub(super) paired: bool,
+}
+
+#[cfg(any(test, feature = "ny_selectable_peer_test"))]
+impl selection {
+    // Only the opening request can ask for another launch. Reading five
+    // bytes never consumes part of the subsequent image envelope.
+    pub(super) fn receive(
+        self,
+        read: impl FnOnce(&mut [u8]) -> Result<(), &'static str>,
+    ) -> Result<request, &'static str> {
+        let mut frame = [0; 5];
+        read(&mut frame)?;
+        let paired = match (self, &frame[..4]) {
+            (Self::first, b"NYS1") | (Self::next, b"NYN1") => false,
+            (Self::first, b"NYP1") => true,
+            _ => return Err("ny_plan_selection_invalid"),
+        };
+        let profile = match frame[4] {
+            1 => layout::standard,
+            2 => layout::filter,
+            _ => return Err("ny_plan_selection_invalid"),
+        };
+        Ok(request { profile, paired })
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::layout;
+    use super::*;
 
     #[test]
     fn selection_consumes_only_the_versioned_profile_record() {
-        for id in 0..=u8::MAX {
-            let mut input = *b"NYS1\0NYI1";
-            input[4] = id;
-            let mut remaining = &input[..];
-            let selected = layout::receive(|frame| {
-                frame.copy_from_slice(&remaining[..frame.len()]);
-                remaining = &remaining[frame.len()..];
-                Ok(())
-            });
-            assert_eq!(remaining, b"NYI1");
-            match id {
-                1 => assert_eq!(selected, Ok(layout::standard)),
-                2 => assert_eq!(selected, Ok(layout::filter)),
-                _ => assert_eq!(selected, Err("ny_plan_selection_invalid")),
+        for (phase, tag, paired) in [
+            (selection::first, b"NYS1", false),
+            (selection::first, b"NYP1", true),
+            (selection::next, b"NYN1", false),
+        ] {
+            for id in 0..=u8::MAX {
+                let mut input = *b"NYS1\0NYI1";
+                input[..4].copy_from_slice(tag);
+                input[4] = id;
+                let mut remaining = &input[..];
+                let selected = phase.receive(|frame| {
+                    frame.copy_from_slice(&remaining[..frame.len()]);
+                    remaining = &remaining[frame.len()..];
+                    Ok(())
+                });
+                assert_eq!(remaining, b"NYI1");
+                let expected = match id {
+                    1 => Ok(request {
+                        profile: layout::standard,
+                        paired,
+                    }),
+                    2 => Ok(request {
+                        profile: layout::filter,
+                        paired,
+                    }),
+                    _ => Err("ny_plan_selection_invalid"),
+                };
+                assert_eq!(selected, expected);
             }
         }
         assert_eq!(
@@ -73,24 +112,47 @@ mod tests {
     }
 
     #[test]
-    fn selection_has_no_default_on_partial_or_unknown_frames() {
-        for invalid in [b"NYS0\x01", b"NYS2\x02", b"NYI1\x01", b"nys1\x02"] {
-            assert_eq!(
-                layout::receive(|frame| {
-                    frame.copy_from_slice(invalid);
-                    Ok(())
-                }),
-                Err("ny_plan_selection_invalid")
-            );
-        }
-        for end in 0..5 {
-            assert_eq!(
-                layout::receive(|frame| {
-                    frame[..end].copy_from_slice(&b"NYS1\x02"[..end]);
+    fn selection_has_no_default_on_partial_or_out_of_order_frames() {
+        for phase in [selection::first, selection::next] {
+            let rejected = |bytes: &[u8; 5]| {
+                assert_eq!(
+                    phase.receive(|frame| {
+                        frame.copy_from_slice(bytes);
+                        Ok(())
+                    }),
+                    Err("ny_plan_selection_invalid")
+                );
+            };
+            for invalid in [
+                b"NYS0\x01",
+                b"NYS2\x02",
+                b"NYI1\x01",
+                b"nys1\x02",
+                b"NYP2\x01",
+                b"NYN2\x02",
+            ] {
+                rejected(invalid);
+            }
+            let valid = match phase {
+                selection::first => {
+                    rejected(b"NYN1\x01");
+                    b"NYP1\x01"
+                }
+                selection::next => {
+                    rejected(b"NYP1\x01");
+                    rejected(b"NYS1\x02");
+                    b"NYN1\x02"
+                }
+            };
+            for end in 0..5 {
+                assert_eq!(
+                    phase.receive(|frame| {
+                        frame[..end].copy_from_slice(&valid[..end]);
+                        Err("ny_plan_selection_failed")
+                    }),
                     Err("ny_plan_selection_failed")
-                }),
-                Err("ny_plan_selection_failed")
-            );
+                );
+            }
         }
     }
 }

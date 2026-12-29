@@ -103,7 +103,7 @@ UNITS = {
     ),
     "tools/android-ndk": unit("f57f75f6791d4720cee2d525d8a2fd286aa40307", "v1-rc.1", True),
     "tools/darwin": unit("2c25b09e0a0ed464a4c6a59c7643016d391450f0", "v1-rc.1", True),
-    "tools/windows-x64": unit("a4471bcd7669fb6d47fc716032429d041db9a06d", "v1-rc.7", True),
+    "tools/windows-x64": unit("7d1276089a0bea1d87dfe2010eb9a782374f1de1", "v1-rc.8", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
 }

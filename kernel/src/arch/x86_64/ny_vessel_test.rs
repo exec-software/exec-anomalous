@@ -39,6 +39,8 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 
 use super::address_space::{address_space, extent_permissions, mapping_evidence};
 use super::ny_vessel_layout::layout;
+#[cfg(feature = "ny_selectable_peer_test")]
+use super::ny_vessel_layout::{request, selection};
 use super::ny_vessel_links::link_session;
 use super::rite_transport::{
     call_size, clear_and_verify_bytes, copy_admitted_body, decode_display_patch,
@@ -913,10 +915,18 @@ impl layout {
 }
 
 #[cfg(feature = "ny_selectable_peer_test")]
-fn select_profile(serial: &mut serial_port) -> Result<layout, &'static str> {
-    writeln!(serial, r#"{{"schema":1,"event":"kernel.ny_vessel.select","level":"info","protocol":"NYS1","profiles":2}}"#)
-        .map_err(|_| "ny_plan_report_failed")?;
-    let profile = layout::receive(|frame| {
+fn select_profile(serial: &mut serial_port, phase: selection) -> Result<request, &'static str> {
+    match phase {
+        selection::first => writeln!(serial, r#"{{"schema":1,"event":"kernel.ny_vessel.select","level":"info","protocol":"NYS1","profiles":2}}"#),
+        selection::next => {
+            if !serial.receive_idle() {
+                return Err("ny_plan_selection_early");
+            }
+            writeln!(serial, r#"{{"schema":1,"event":"kernel.ny_vessel.next","level":"info","protocol":"NYN1","launch":2}}"#)
+        }
+    }
+    .map_err(|_| "ny_plan_report_failed")?;
+    let choice = phase.receive(|frame| {
         serial
             .receive_bounded(frame, peer_polls)
             .map_err(|_| "ny_plan_selection_failed")
@@ -924,10 +934,10 @@ fn select_profile(serial: &mut serial_port) -> Result<layout, &'static str> {
     writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.ny_vessel.selected","level":"info","profile":"{}"}}"#,
-        profile.label()
+        choice.profile.label()
     )
     .map_err(|_| "ny_plan_report_failed")?;
-    Ok(profile)
+    Ok(choice)
 }
 
 pub(super) fn run(mut screen: screen_console) -> ! {
@@ -945,7 +955,7 @@ pub(super) fn run(mut screen: screen_console) -> ! {
     if paging::read_cr3() != kernel_cr3 {
         fail("kernel_root_restore_failed");
     }
-    let peer_deliveries = match result {
+    let run_counts { peers, deliveries } = match result {
         Ok(Ok(count)) => count,
         Ok(Err(reason)) => fail(reason),
         Err(error) => fail(error.reason()),
@@ -953,31 +963,61 @@ pub(super) fn run(mut screen: screen_console) -> ! {
 
     let mut serial = serial_port::com1();
     serial.initialize();
-    // The native peer already accounts for a single write and exit.
-    let extra_writes = peer_deliveries.saturating_sub(1);
-    let extra_calls = peer_deliveries + extra_writes;
+    // The five non-speaking runs contribute 18 calls, 12 commits and
+    // one write. Each speaking run adds six calls plus its peer's reads,
+    // writes and exit. The native peer only writes and exits.
+    let writes = deliveries.max(peers);
+    let calls = (speaking_phases.len() + 1) * peers + deliveries + writes;
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":6,"peer_tasks":1,"calls":{},"commits":{},"denials":6,"revocations":1,"link_deliveries":1,"console_writes":{},"deliveries":{},"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true}}"#,
-        26 + extra_calls,
-        20 + extra_calls,
-        5 + extra_writes,
-        1 + peer_deliveries
+        r#"{{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":{},"peer_tasks":{},"calls":{},"commits":{},"denials":6,"revocations":1,"link_deliveries":1,"console_writes":{},"deliveries":{},"yields":{},"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true}}"#,
+        5 + peers,
+        peers,
+        18 + calls,
+        12 + calls,
+        1 + 3 * peers + writes,
+        peers + deliveries,
+        peers
     );
     super::qemu_exit_success();
     super::halt_forever()
+}
+
+struct run_counts {
+    peers: usize,
+    deliveries: usize,
+}
+
+fn ready_for_launch(kernel_cr3: u64) -> bool {
+    active_context.load(Ordering::Acquire).is_null()
+        && !gate_active.load(Ordering::Acquire)
+        && paging::read_cr3() == kernel_cr3
+        && paging::protections_are_enabled()
+        && maskable_interrupts_are_disabled()
+}
+
+fn announce_launch(
+    serial: &mut serial_port,
+    profile: layout,
+) -> Result<vessel_header, &'static str> {
+    let header = read_header(profile)?;
+    writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.ny_vessel.ready","level":"info","arch":"x86_64","vector":243,"grant":{},"image_bytes":{},"entry":{},"region_pages":1,"operations":3}}"#,
+        vessel_mode::speaking.grant(),
+        header.image_length,
+        header.entry
+    ).map_err(|_| "ny_plan_report_failed")?;
+
+    Ok(header)
 }
 
 fn run_with_allocator(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
     screen: screen_console,
-) -> Result<usize, &'static str> {
-    if !active_context.load(Ordering::Acquire).is_null()
-        || gate_active.load(Ordering::Acquire)
-        || !paging::protections_are_enabled()
-        || !maskable_interrupts_are_disabled()
-    {
+) -> Result<run_counts, &'static str> {
+    if !ready_for_launch(kernel_cr3) {
         return Err("initial_ny_vessel_state_invalid");
     }
     let initial = allocator.accounting();
@@ -993,26 +1033,51 @@ fn run_with_allocator(
     let mut serial = serial_port::com1();
     serial.initialize();
     #[cfg(feature = "ny_selectable_peer_test")]
-    let profile = select_profile(&mut serial)?;
+    let opening = select_profile(&mut serial, selection::first)?;
+    #[cfg(feature = "ny_selectable_peer_test")]
+    let profile = opening.profile;
     #[cfg(not(feature = "ny_selectable_peer_test"))]
     let profile = if cfg!(feature = "ny_filter_peer_test") {
         layout::filter
     } else {
         layout::standard
     };
-    let header = read_header(profile)?;
-    let _ = writeln!(
-        serial,
-        r#"{{"schema":1,"event":"kernel.ny_vessel.ready","level":"info","arch":"x86_64","vector":243,"grant":{},"image_bytes":{},"entry":{},"region_pages":1,"operations":3}}"#,
-        vessel_mode::speaking.grant(),
-        header.image_length,
-        header.entry
-    );
+    let mut screen = screen;
+    let mut counts = run_counts {
+        peers: 0,
+        deliveries: 0,
+    };
+    let header = announce_launch(&mut serial, profile)?;
+    // A pair adds exactly one speaking run. Nothing from its request
+    // determines which carrier, file or input the next peer will use.
+    #[cfg(feature = "ny_selectable_peer_test")]
+    let header = if opening.paired {
+        let (next_screen, deliveries) = run_once(
+            allocator,
+            kernel_cr3,
+            &header,
+            vessel_mode::speaking,
+            screen,
+            &mut serial,
+            initial,
+        )?;
+        screen = next_screen;
+        counts.peers += 1;
+        counts.deliveries += deliveries;
+        // run_once already withdrew both grants, wiped the task spaces
+        // and checked the final input outcome, including late refusals.
+        if allocator.accounting() != initial || !ready_for_launch(kernel_cr3) {
+            return Err("ny_vessel_handoff_state_invalid");
+        }
+        let next = select_profile(&mut serial, selection::next)?;
+        announce_launch(&mut serial, next.profile)?
+    } else {
+        header
+    };
 
     // Fresh state, mappings and channel on every launch, including the
     // three runs that execute exactly the same Ny linking branch.
-    let mut screen = screen;
-    let mut peer_deliveries = 0;
+
     for mode in [
         vessel_mode::speaking,
         vessel_mode::failing,
@@ -1031,9 +1096,10 @@ fn run_with_allocator(
             initial,
         )?;
         screen = next_screen;
-        peer_deliveries += deliveries;
+        counts.peers += usize::from(mode == vessel_mode::speaking);
+        counts.deliveries += deliveries;
     }
-    Ok(peer_deliveries)
+    Ok(counts)
 }
 
 /// Return the console to the next run, along with the number of input
@@ -1223,20 +1289,7 @@ fn run_once(
 
     let final_accounting = allocator.accounting();
     let circle_accounting = context.circles.accounting();
-    if final_accounting != initial
-        || circle_accounting.circles != 0
-        || circle_accounting.tasks != 0
-        || circle_accounting.address_spaces != 0
-        || circle_accounting.mappings != 0
-        || context.tasks.active_count() != 0
-        || context.channel.is_some()
-        || context.current_task.is_some()
-        || context.mailbox_alias != 0
-        || context.active_root != 0
-        || context.transition_stack_top != 0
-        || !active_context.load(Ordering::Acquire).is_null()
-        || gate_active.load(Ordering::Acquire)
-    {
+    if final_accounting != initial || !context_retired(&context) || !ready_for_launch(kernel_cr3) {
         return Err("final_ny_vessel_state_mismatch");
     }
 
@@ -2277,6 +2330,20 @@ fn prepare_peer(
     })
 }
 
+fn context_retired(context: &vessel_context) -> bool {
+    let accounting = context.circles.accounting();
+    accounting.circles == 0
+        && accounting.tasks == 0
+        && accounting.address_spaces == 0
+        && accounting.mappings == 0
+        && context.tasks.active_count() == 0
+        && context.channel.is_none()
+        && context.current_task.is_none()
+        && context.mailbox_alias == 0
+        && context.active_root == 0
+        && context.transition_stack_top == 0
+}
+
 /// Returns everything the second task held. Its frames are released with the
 /// same clearing contract as the vessel's, including the privilege stack its
 /// own gate frames were pushed onto.
@@ -2312,6 +2379,9 @@ fn release_peer(
     }
     .map_err(|_| "ny_vessel_peer_privilege_stack_release_failed")?;
     peer.privilege_stack_top = 0;
+    if !context_retired(&peer.context) {
+        return Err("ny_vessel_peer_retirement_invalid");
+    }
     Ok(())
 }
 

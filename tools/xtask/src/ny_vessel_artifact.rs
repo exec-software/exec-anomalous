@@ -651,7 +651,8 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         expected_first_message,
         b"kernel.ny_vessel.",
         b"ny_plan_policy_mismatch",
-        b"ny_plan_selection_invalid",
+        b"ny_plan_selection_",
+        b"ny_vessel_handoff_state_invalid",
     ] {
         if count_subslice(bytes, marker) != 0 {
             return Err("normal kernel contains Ny vessel test data".into());
@@ -698,6 +699,9 @@ mod tests {
             b"kernel.ny_vessel.image.prepared",
             b"ny_plan_policy_mismatch",
             b"ny_plan_selection_invalid",
+            b"ny_plan_selection_early",
+            b"ny_vessel_handoff_state_invalid",
+            b"kernel.ny_vessel.next",
             b"xxSetConsoleMode\0yyGetStdHandle\0zzKERNEL32.dll\0",
         ] {
             assert!(verify_absent("", marker).is_err());

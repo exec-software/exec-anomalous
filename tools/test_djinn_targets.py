@@ -48,6 +48,8 @@ class target_tests(unittest.TestCase):
             "archon-smoke",
             "windows-x64-getkey",
             "windows-x64-getkey-image",
+            "windows-x64-pair",
+            "windows-x64-pair-smoke",
             "windows-x64-selectable-image",
             "windows-x64-selectable-launch",
             "windows-x64-selectable-smoke",
@@ -296,6 +298,41 @@ class target_tests(unittest.TestCase):
             ("dir", "live", "", "A"),
             ("dir", "live", "file", "A", "extra"),
         ):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *args), 2)
+            self.process.assert_not_called()
+
+    def test_windows_pair_checks_both_requests_before_boot(self):
+        script = "tools/windows-x64/selectable.sh"
+        name = "windows-x64-pair"
+        self.assertEqual(self.invoke(name + "-smoke", "extra"), 2)
+        self.process.assert_not_called()
+        self.assertEqual(self.invoke(name + "-smoke"), 0)
+        self.assertEqual(self.commands(), [(script, "pair-smoke")])
+        paths = ("one disk", "GetKey x64.exe", "my filter.exe")
+        for first, second in (
+            (("getkey", " "), ("rot13", "x" * 32)),
+            (("live", "A" * 16), ("getkey", "-")),
+            (("live", "a b"), ("live", "$x *")),
+        ):
+            self.process.reset_mock()
+            args = (*paths, *first, *second)
+            self.assertEqual(self.invoke(name, *args), 0)
+            self.assertEqual(self.commands(), [(script, "pair", *args)])
+        good = (*paths, "getkey", "A", "rot13", "B")
+        invalid = [(), good[:-1], (*good, "extra")]
+        for index in range(len(good)):
+            invalid.append((*good[:index], "", *good[index + 1 :]))
+        for bad in (
+            ("other", "A"),
+            ("getkey", "AB"),
+            ("rot13", "x" * 33),
+            ("live", "x" * 17),
+            ("rot13", "\n"),
+            ("live", "é"),
+        ):
+            invalid.extend([(*paths, *bad, "getkey", "Z"), (*paths, "rot13", "B", *bad)])
+        for args in invalid:
             self.process.reset_mock()
             self.assertEqual(self.invoke(name, *args), 2)
             self.process.assert_not_called()

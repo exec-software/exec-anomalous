@@ -617,8 +617,11 @@ not a fallback.
   Both images use [shared placement checks](../../docs/adr/0270-share-windows-image-placement.md)
   with independently compiled profiles. On the
   [shared disk](../../docs/adr/0271-select-a-windows-program-after-boot.md),
-  the supervisor selects one complete profile after boot and before
-  receiving a file. Files cannot select their own bindings or copy policy.
+  the supervisor selects a complete profile before receiving each file.
+  A [paired launch](../../docs/adr/0272-relaunch-windows-programs-in-one-boot.md)
+  permits one further selection after both tasks retire and the original
+  allocator accounting is restored. Files cannot select their own bindings
+  or copy policy.
   General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and
