@@ -16,6 +16,7 @@ parentheses.
 | **invocation** | A request to perform a rite, carrying identity and trace context |
 | **sigil** | Unforgeable, delegable reference to specific authority |
 | **oracle** | Observability vessel for structured events, traces, and crash artifacts |
+| **augur** | Vessel that serves model inference: it executes a model under an explicit resource budget and returns a result or a refusal. Distinct from an oracle, which reports what the system did, and from an agent, which selects models rather than executing them. Recorded by [ADR 0282](adr/0282-name-the-inference-vessel-augur.md) |
 | **Reliquary** | Native signed executable and package artifact format |
 | **covenant_manifest** | Declarative document describing desired environment state |
 | **Covenant** | [Package manager](../specs/system/package-management.md) that checks and selects complete sets of packages. |
