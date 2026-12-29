@@ -34,7 +34,6 @@ use super::device_memory::device_window;
 use super::device_region::{bus_master, command, configuration_access};
 use super::virtio_common::{handshake_named, mapped_common, queue_select, queue_size};
 use super::virtio_device::{common_configuration, driver_ok, ready};
-use super::virtio_network_frame::{build, transmit_bytes};
 use super::virtio_network_frame::{ethernet_header_bytes, header_bytes};
 use super::virtqueue::queue_layout;
 use super::virtqueue_install::install_bytes;
@@ -42,7 +41,7 @@ use super::virtqueue_install::{install, install_named};
 use super::virtqueue_notify::notify;
 use super::virtqueue_notify::{notify_named, queue_notify_off};
 use super::virtqueue_rings::republish;
-use super::virtqueue_rings::{buffer, fill, fill_named};
+use super::virtqueue_rings::{buffer, fill, fill_named, place};
 use super::virtqueue_used::entry;
 
 /// What finding the device established, which opening it needs.
@@ -346,7 +345,6 @@ impl network_device {
     }
 }
 
-#[cfg(not(test))]
 fn select_queue_size(configuration: &mut mapped_common, index: u16) -> Option<u16> {
     if !configuration.window.write16(queue_select, index) {
         return None;
@@ -356,35 +354,49 @@ fn select_queue_size(configuration: &mut mapped_common, index: u16) -> Option<u1
         Some(size) => Some(size),
     }
 }
-#[cfg(not(test))]
-fn take_cleared(frames: usize) -> Option<(u64, u32)> {
-    use crate::memory::{self, physical::frame_purpose, physical::frame_size};
-
-    let taken = crate::memory::with_frame_allocator(|allocator| {
-        // SAFETY: the extent is handed to the clearing callback alone, which
-        // clears it completely and verifies the clear by reading it back.
-        unsafe {
-            allocator.allocate_with(frames, 1, frame_purpose::data, |range| {
-                memory::clear_and_verify(range)
-            })
-        }
-    });
-    let lease = match taken {
-        Ok(Ok(lease)) => lease,
-        _ => return None,
-    };
-    let range = lease.range()?;
-    Some((range.base, (frames * frame_size as usize) as u32))
+/// Where a device gets its memory.
+///
+/// A device asks for frames; it does not go and take them. This kernel lends
+/// its published allocator to one proof at a time and a plain build cannot
+/// reach it at all, so a device that called the allocator directly could only
+/// ever exist inside whichever proof was holding it -- which is exactly what
+/// was the matter: bring-up compiled only with the probe's feature on, and not
+/// because bringing a device up is a test.
+///
+/// Asking instead costs a parameter and buys two things. A plain kernel can
+/// hold a device and hand it frames from wherever it keeps them. And the whole
+/// of bring-up can be run against host memory, because a source is a thing a
+/// test can be.
+pub(super) trait frame_source {
+    /// Frames, contiguous, cleared, and verified clear by reading them back.
+    ///
+    /// Returns where they are and how many bytes that is. The caller must not
+    /// be handed memory it has not been established is empty: a device told to
+    /// write into a queue is told where, not what is already there.
+    fn take_cleared(&mut self, frames: usize) -> Result<(u64, u32), frame_refusal>;
 }
-#[cfg(not(test))]
+
+/// Why frames were not handed over.
+///
+/// Two cases and not one, because they say different things about the system:
+/// a refusal is an answer about memory, and unavailability is an answer about
+/// the allocator. A record that collapsed them would send a reader looking in
+/// the wrong place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum frame_refusal {
+    /// There was an allocator, and it would not hand these frames over.
+    refused,
+    /// There was no allocator to ask.
+    unavailable,
+}
 fn doorbell_of(configuration: &mut mapped_common, index: u16) -> Option<u16> {
     if !configuration.window.write16(queue_select, index) {
         return None;
     }
     configuration.window.read16(queue_notify_off)
 }
-#[cfg(not(test))]
 fn transmit(
+    memory: &mut impl frame_source,
     about: &found,
     seen: &mut brought_up,
     configuration: &mut mapped_common,
@@ -440,11 +452,11 @@ fn transmit(
     // One allocation for the queue and one for the frame, each cleared. The
     // queue's frames are never released, as the receive queue's are not.
     let frames = (laid.total_length as usize).div_ceil(frame_size as usize);
-    let Some(queue_range) = take_cleared(frames) else {
+    let Ok(queue_range) = memory.take_cleared(frames) else {
         seen.transmit_refusal = "queue_allocation_refused";
         return None;
     };
-    let Some(frame_range) = take_cleared(1) else {
+    let Ok(frame_range) = memory.take_cleared(1) else {
         seen.transmit_refusal = "frame_allocation_refused";
         return None;
     };
@@ -469,46 +481,34 @@ fn transmit(
     // The frame, written into its own frame and described read-only. The
     // device is told the frame's length and not the buffer's, or it would
     // transmit whatever followed.
-    let Some(into) = device_window::new(frame_range.0, frame_range.1) else {
-        seen.transmit_refusal = "frame_unreachable";
-        return None;
-    };
-    let mut bytes = [0u8; transmit_bytes];
-    // 10.0.2.15 asking after 10.0.2.2: what a user-mode backend hands out and
-    // the gateway it names. Neither is reachable here, and nothing waits for
-    // an answer.
-    let length = match build(&mut bytes, seen.mac, [10, 0, 2, 15], [10, 0, 2, 2]) {
-        Ok(length) => length,
-        Err(_) => {
-            seen.transmit_refusal = "frame_too_short";
-            return None;
-        }
-    };
-    for (index, byte) in bytes.iter().enumerate() {
-        if !into.write8(index as u32, *byte) {
-            seen.transmit_refusal = "frame_write_refused";
-            return None;
-        }
-    }
     seen.frame_address = frame_range.0;
-    seen.frame_length = length as u32;
+    seen.frame_length = frame_range.1;
 
     let Some(queue_window) = device_window::new(queue_range.0, queue_range.1) else {
         seen.transmit_refusal = "queue_unreachable";
         return None;
     };
+    // The frame is *described* and not offered. Bringing a device up says
+    // where the frame will be; it does not put anything in it, and it must not
+    // publish it -- an offered transmit descriptor means "send this", and at
+    // this point there is nothing to send. `send` publishes it once there is.
+    //
+    // This used to compose an ARP request here, from two hardcoded addresses,
+    // so that the probe would have something ready to send. Those were the
+    // same constants three later bricks worked to get rid of, sitting in the
+    // one place nothing had looked at: a device being opened has no business
+    // knowing an address, let alone asking after one.
     let sending = [buffer {
         address: frame_range.0,
-        length: length as u32,
+        length: frame_range.1,
         writable: false,
     }];
-    if let Err(error) = fill(&laid, &sending, &queue_window) {
+    if let Err(error) = place(&laid, &sending, &queue_window) {
         seen.transmit_refusal = fill_named(error);
         return None;
     }
     Some((laid, queue_range.0, queue_range.1))
 }
-#[cfg(not(test))]
 fn declare_ready(
     about: &found,
     seen: &mut brought_up,
@@ -584,13 +584,13 @@ fn declare_ready(
 /// taken and cleared, the queue is installed and the device confirms it, and
 /// only *then* is the device allowed to reach memory at all -- granting that
 /// earlier would point a device at a queue that is not there yet.
-#[cfg(not(test))]
 pub(super) fn open(
     access: &mut impl configuration_access,
+    memory: &mut impl frame_source,
     about: &found,
 ) -> (Option<network_device>, brought_up) {
     let mut seen = brought_up::new();
-    use crate::memory::{self, physical::frame_purpose, physical::frame_size};
+    use crate::memory::physical::frame_size;
 
     if about.queue_size == 0 || about.queue_total_length == 0 {
         seen.install_refusal = "no_queue_to_install";
@@ -616,37 +616,21 @@ pub(super) fn open(
     // descriptor table's sixteen bytes is the strictest and a frame satisfies
     // it, which keeps the layout's own alignment check from ever being the
     // thing that fails here.
-    let taken = memory::with_frame_allocator(|allocator| {
-        // SAFETY: the extent is handed to the clearing callback alone, which
-        // clears it completely and verifies the clear by reading it back.
-        unsafe {
-            allocator.allocate_with(frames, 1, frame_purpose::data, |range| {
-                memory::clear_and_verify(range)
-            })
-        }
-    });
-    let lease = match taken {
-        Ok(Ok(lease)) => lease,
-        Ok(Err(_)) => {
+    let taken = memory.take_cleared(frames);
+    let (queue_base, queue_length) = match taken {
+        Ok(range) => range,
+        Err(frame_refusal::refused) => {
             seen.install_refusal = "allocation_refused";
             return (None, seen);
         }
-        Err(_) => {
+        Err(frame_refusal::unavailable) => {
             seen.install_refusal = "allocator_unavailable";
             return (None, seen);
         }
     };
-    let Some(range) = lease.range() else {
-        seen.install_refusal = "lease_inactive";
-        return (None, seen);
-    };
     seen.queue_frames = frames as u32;
 
-    let Ok(length) = u32::try_from(range.length) else {
-        seen.install_refusal = "extent_too_long";
-        return (None, seen);
-    };
-    let laid = match install(0, about.queue_size, range.base, length, &window) {
+    let laid = match install(0, about.queue_size, queue_base, queue_length, &window) {
         Ok(ready) => {
             seen.descriptor_address = ready.descriptor_address;
             seen.available_address = ready.available_address;
@@ -677,7 +661,7 @@ pub(super) fn open(
     // The queue's three structures live in the frames taken above, not in the
     // device's configuration region: a window over the wrong one aims the
     // descriptor writes at the device's own registers.
-    let Some(queue) = device_window::new(range.base, length) else {
+    let Some(queue) = device_window::new(queue_base, queue_length) else {
         seen.offer_refusal = "queue_unreachable";
         return (None, seen);
     };
@@ -686,7 +670,7 @@ pub(super) fn open(
         return (None, seen);
     };
     let mut configuration = mapped_common { window: registers };
-    let device = offer(about, &mut seen, &queue, laid, &mut configuration);
+    let device = offer(memory, about, &mut seen, &queue, laid, &mut configuration);
     (device, seen)
 }
 
@@ -705,41 +689,28 @@ pub(super) const offered_buffers: usize = 4;
 /// this step inert: the buffers are described and offered, and nothing can
 /// have been written into them, which is why the record can say they are
 /// empty and be believed.
-#[cfg(not(test))]
 fn offer(
+    memory: &mut impl frame_source,
     about: &found,
     seen: &mut brought_up,
     queue: &device_window,
     laid: queue_layout,
     configuration: &mut mapped_common,
 ) -> Option<network_device> {
-    use crate::memory::{self, physical::frame_purpose, physical::frame_size};
+    use crate::memory::physical::frame_size;
 
     // Each buffer is one frame: more than a packet needs, and the smallest
-    // extent the allocator hands out, so the two agree without arithmetic.
-    let taken = memory::with_frame_allocator(|allocator| {
-        // SAFETY: the extent is handed to the clearing callback alone, which
-        // clears it completely and verifies the clear by reading it back.
-        unsafe {
-            allocator.allocate_with(offered_buffers, 1, frame_purpose::data, |range| {
-                memory::clear_and_verify(range)
-            })
-        }
-    });
-    let lease = match taken {
-        Ok(Ok(lease)) => lease,
-        Ok(Err(_)) => {
+    // extent a source hands out, so the two agree without arithmetic.
+    let (buffers_base, _) = match memory.take_cleared(offered_buffers) {
+        Ok(range) => range,
+        Err(frame_refusal::refused) => {
             seen.offer_refusal = "allocation_refused";
             return None;
         }
-        Err(_) => {
+        Err(frame_refusal::unavailable) => {
             seen.offer_refusal = "allocator_unavailable";
             return None;
         }
-    };
-    let Some(range) = lease.range() else {
-        seen.offer_refusal = "lease_inactive";
-        return None;
     };
     seen.buffer_frames = offered_buffers as u32;
 
@@ -750,7 +721,7 @@ fn offer(
     }; offered_buffers];
     for (index, slot) in buffers.iter_mut().enumerate() {
         *slot = buffer {
-            address: range.base + index as u64 * frame_size,
+            address: buffers_base + index as u64 * frame_size,
             length: frame_size as u32,
             writable: true,
         };
@@ -768,7 +739,7 @@ fn offer(
             return None;
         }
     }
-    let sending = transmit(about, seen, configuration);
+    let sending = transmit(memory, about, seen, configuration);
     let region = declare_ready(about, seen, queue, &laid, configuration)?;
     let (sending, transmit_base, transmit_length) = sending?;
     let Some(transmit_window) = device_window::new(transmit_base, transmit_length) else {

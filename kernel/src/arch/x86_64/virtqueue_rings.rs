@@ -102,6 +102,61 @@ pub(super) enum fill_error {
     index_refused,
 }
 
+/// Write the descriptors without offering them.
+///
+/// `fill` describes buffers *and* publishes them, which is what a receive
+/// queue wants: a buffer the device may write into is useful the moment it is
+/// offered. A transmit queue is the other way round. Describing where the
+/// frame will go is setup; offering it means "send this", and at that point
+/// there is nothing in it to send. Publishing an empty frame would have the
+/// device transmit nothing onto the segment.
+///
+/// So a sender describes its frame here and offers it later, from
+/// [`network_device::send`], once there is something in it. `fill` is written
+/// in terms of this, so the two cannot disagree about a descriptor's layout.
+///
+/// [`network_device::send`]: super::network_device::network_device::send
+pub(super) fn place(
+    laid: &queue_layout,
+    buffers: &[buffer],
+    window: &device_window,
+) -> Result<(), fill_error> {
+    if buffers.is_empty() {
+        return Err(fill_error::no_buffers);
+    }
+    let count = u16::try_from(buffers.len()).map_err(|_| fill_error::too_many_buffers)?;
+    if count > laid.size {
+        return Err(fill_error::too_many_buffers);
+    }
+    // Check every buffer before writing any descriptor, so a refusal never
+    // leaves the table half filled with addresses the device could be given.
+    for offered in buffers {
+        if offered.address == 0 {
+            return Err(fill_error::buffer_at_zero);
+        }
+        if offered.length == 0 {
+            return Err(fill_error::empty_buffer);
+        }
+        if offered.address.checked_add(offered.length as u64).is_none() {
+            return Err(fill_error::buffer_wraps);
+        }
+    }
+    for (index, offered) in buffers.iter().enumerate() {
+        let at = laid.descriptor_offset + index as u32 * descriptor_stride;
+        if !window.write64(at + descriptor_address, offered.address)
+            || !window.write32(at + descriptor_length, offered.length)
+            || !window.write16(
+                at + descriptor_flags,
+                if offered.writable { device_writable } else { 0 },
+            )
+            || !window.write16(at + descriptor_next, 0)
+        {
+            return Err(fill_error::descriptor_refused);
+        }
+    }
+    Ok(())
+}
+
 /// Fill the descriptor table with `buffers` and offer every one of them.
 ///
 /// Each buffer becomes one descriptor with no continuation: a receive buffer
@@ -135,19 +190,7 @@ pub(super) fn fill(
         }
     }
 
-    for (index, offered) in buffers.iter().enumerate() {
-        let at = laid.descriptor_offset + index as u32 * descriptor_stride;
-        if !window.write64(at + descriptor_address, offered.address)
-            || !window.write32(at + descriptor_length, offered.length)
-            || !window.write16(
-                at + descriptor_flags,
-                if offered.writable { device_writable } else { 0 },
-            )
-            || !window.write16(at + descriptor_next, 0)
-        {
-            return Err(fill_error::descriptor_refused);
-        }
-    }
+    place(laid, buffers, window)?;
 
     // The ring's own flags word: no interrupt suppression. The device decides
     // whether to interrupt; this kernel is not asking it not to.

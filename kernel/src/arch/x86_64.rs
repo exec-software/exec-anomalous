@@ -733,28 +733,24 @@ mod display_pci;
 
 // Read-only base address and capability decode for one identified device
 // function. Compiled for its host tests here; a driver selects it by feature.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 // The probe calls part of this; the rest answers to the host tests.
 #[cfg_attr(not(test), allow(dead_code))]
 mod device_pci;
 
 // Where a virtio function keeps its configuration structures, decoded from its
 // vendor capabilities. Compiled for its host tests here.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 // The probe calls part of this; the rest answers to the host tests.
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtio_pci;
 
 // The virtio device initialization handshake, driven over injected register
 // access. Compiled for its host tests here.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 // The probe calls part of this; the rest answers to the host tests.
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtio_device;
 
 // Measuring a region's extent, which writes to configuration space. Compiled
 // for its host tests here.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 // The probe calls part of this; the rest answers to the host tests.
 #[cfg_attr(not(test), allow(dead_code))]
 mod device_region;
@@ -769,27 +765,22 @@ mod virtio_network;
 
 // Reaching a device's registers through the identity map, bounded and
 // volatile. Compiled for its host tests here.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod device_memory;
 
 // What a split virtqueue occupies: sizes and alignments, away from any
 // allocation. Compiled for its host tests here.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue;
 // Giving a device the addresses of a queue it may then write to. The probe
 // calls part of this; the rest answers to the host tests.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue_install;
 // Filling the descriptor table and offering its entries: the first data this
 // kernel puts where a device will read it.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue_rings;
 // Where a device is told that one of its queues has entries.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue_notify;
 // The sum every internet header carries.
@@ -806,12 +797,10 @@ mod dynamic_address;
 #[cfg_attr(not(test), allow(dead_code))]
 mod file_transfer;
 // A device a network stack can speak to, rather than only the probe.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod network_device;
 // The concrete common-configuration structure both the handshake and the
 // device driver need, which belongs to neither of them.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtio_common;
 // The IPv4 header, written and read.
@@ -827,11 +816,9 @@ mod internet_udp;
 #[cfg_attr(not(test), allow(dead_code))]
 mod internet_echo;
 // What a device reports it has finished with.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue_used;
 // The bytes handed to a network device to transmit.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtio_network_frame;
 

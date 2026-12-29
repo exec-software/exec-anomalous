@@ -9,29 +9,37 @@
 //! without reaching back into anything described here.
 
 use super::device_memory::device_window;
-use super::device_region::{bus_master, configuration_access};
-use super::network_device::{
-    brought_up, found, network_device, offered_buffers, receive_named, send_named,
-};
-// Bringing a device up touches the frame allocator, which a host test build
-// does not have, so `open` exists only where there is a device to open.
+use super::virtio_common::{handshake_bytes, handshake_named, mapped_common};
+use super::virtio_device::common_configuration;
+use super::virtio_network::{prepare_error, prepare_named};
+use super::virtio_pci::structure_kind;
+
+// What only the running probe uses. These are what it takes to bring a device
+// up and run an exchange over it; the host tests read transcripts and name
+// refusals, and reach for none of it. They were not gated before because the
+// exchange was written out longhand here and used them; it goes through the
+// interface now, which is where they went with it.
 #[cfg(not(test))]
-use super::network_device::open;
-use super::virtio_common::{
-    handshake_bytes, handshake_named, mapped_common, queue_query_bytes, queue_select, queue_size,
+use super::device_region::{bus_master, configuration_access};
+#[cfg(not(test))]
+use super::network_device::{
+    brought_up, found, frame_refusal, frame_source, network_device, offered_buffers, open,
+    receive_named, send_named,
 };
-use super::virtio_device::{
-    common_configuration, driver_ok, failed, needs_reset, negotiate, version_1,
-};
+#[cfg(not(test))]
+use super::virtio_common::{queue_query_bytes, queue_select, queue_size};
+#[cfg(not(test))]
+use super::virtio_device::{driver_ok, failed, needs_reset, negotiate, version_1};
+#[cfg(not(test))]
+use super::virtio_network::prepare;
+#[cfg(not(test))]
+use super::virtqueue::layout;
+#[cfg(not(test))]
+use super::virtqueue_used::{entry, published, used_named};
+
 // Only the tests name the refusals, the running kernel only reports them.
 #[cfg(test)]
 use super::virtio_device::virtio_error;
-use super::virtio_network::{prepare, prepare_error};
-use super::virtio_pci::structure_kind;
-use super::virtqueue::layout;
-use super::virtqueue_notify::{notify, notify_named};
-use super::virtqueue_rings::fill_named;
-use super::virtqueue_used::{entry, published, used_named};
 
 /// The one optional feature asked for, so that reading the upper half of the
 /// feature set is proved by something other than bit 32 alone. A device that
@@ -250,16 +258,18 @@ const fn named(kind: structure_kind) -> &'static str {
 /// A refusal becomes a fixed pair of words, so a log line never carries a
 /// message that moves when the code is rearranged.
 const fn refused(error: prepare_error) -> (&'static str, &'static str) {
-    match error {
-        prepare_error::absent => ("absent", ""),
-        prepare_error::ambiguous => ("ambiguous", ""),
-        prepare_error::unstable => ("unstable", ""),
-        prepare_error::structure_absent(kind) => ("structure_absent", named(kind)),
-        prepare_error::structure_ambiguous(kind) => ("structure_ambiguous", named(kind)),
-        prepare_error::region_absent(kind) => ("region_absent", named(kind)),
-        prepare_error::region_not_memory(kind) => ("region_not_memory", named(kind)),
-        prepare_error::outside_region(kind) => ("outside_region", named(kind)),
-    }
+    // The word itself comes from the module that owns the error, so a refusal
+    // cannot be called one thing here and another there. What is added here is
+    // the structure it was about, which only a report has any use for.
+    let about = match error {
+        prepare_error::structure_absent(kind)
+        | prepare_error::structure_ambiguous(kind)
+        | prepare_error::region_absent(kind)
+        | prepare_error::region_not_memory(kind)
+        | prepare_error::outside_region(kind) => named(kind),
+        prepare_error::absent | prepare_error::ambiguous | prepare_error::unstable => "",
+    };
+    (prepare_named(error), about)
 }
 
 fn reported(
@@ -602,7 +612,7 @@ fn gate(report: &mut virtio_network_report, access: &mut ports) {
         queue_total_length: report.queue_total_length,
     };
 
-    let (opened, seen) = open(access, &about);
+    let (opened, seen) = open(access, &mut published_frames, &about);
     {
         // Every field the bring-up observed, copied across. Destructured rather
         // than read field by field, so that a field added to the record and not
@@ -800,7 +810,7 @@ pub fn probe() -> virtio_network_report {
 /// no use for which descriptor came back, and inventing that surface for one
 /// measurement would put it in everybody's way.
 fn exchange(report: &mut virtio_network_report, interface: &mut network_device) {
-    use super::virtqueue_rings::republish;
+    use super::virtio_network_frame::{build, transmit_bytes};
 
     /// More exchanges than there are receive buffers, so the later replies
     /// cannot land without the earlier buffers coming back.
@@ -811,30 +821,30 @@ fn exchange(report: &mut virtio_network_report, interface: &mut network_device) 
     const attempts: u32 = 2_000_000;
 
     report.exchanges_wanted = exchanges;
+
+    // The frame this exchange sends. Composed here rather than by the device
+    // being opened: an ARP request is a question somebody asks, and bringing a
+    // device up is not somebody asking.
+    let mut asking = [0u8; transmit_bytes];
+    let Ok(length) = build(&mut asking, interface.mac(), [10, 0, 2, 15], [10, 0, 2, 2]) else {
+        report.transmit_used_refusal = "frame_too_short";
+        return;
+    };
+    report.frame_length = (length + 12) as u32;
+
     let mut sent = 0u16;
     let mut frame = [0u8; 1522];
     let mut seen = [false; offered_buffers];
-    for round in 0..exchanges {
-        // After the first, the transmit descriptor has to be offered again:
-        // the device returned it, and the index is what makes it new.
-        if round > 0
-            && let Err(error) = republish(&interface.sending, &interface.transmit_window, 0)
-        {
-            report.transmit_used_refusal = fill_named(error);
+    for _ in 0..exchanges {
+        // Sent through the interface every round, which is what publishes the
+        // descriptor and rings the doorbell. The device returns the descriptor
+        // after each, and offering it again is what makes it new.
+        if let Err(error) = interface.send(&asking[..length]) {
+            report.transmit_used_refusal = send_named(error);
             break;
         }
-        match notify(
-            &interface.region,
-            interface.transmit_doorbell,
-            interface.notify_multiplier,
-            1,
-        ) {
-            Ok(at) => report.transmit_notify_written_at = at,
-            Err(error) => {
-                report.transmit_used_refusal = notify_named(error);
-                break;
-            }
-        }
+        report.transmit_notify_written_at =
+            u32::from(interface.transmit_doorbell) * interface.notify_multiplier;
 
         // The frame's completion. `sent` is how many this kernel has already
         // accounted for, so the wait is for the device to pass it.
@@ -1721,5 +1731,52 @@ mod tests {
         ] {
             assert!(!named(kind).is_empty(), "{kind:?} has no name");
         }
+    }
+}
+
+/// Frames from this kernel's published allocator.
+///
+/// Gated with the probe because the allocator itself is: `with_frame_allocator`
+/// is lent to one feature-only proof at a time, and the probe's feature is one
+/// of the few that may ask for it. A plain build has no such accessor, which
+/// is why [`network_device::open`] asks for frames instead of taking them --
+/// and why this adapter, the one part that genuinely needs the feature, is the
+/// only part left behind it.
+///
+/// [`network_device::open`]: super::network_device::open
+#[cfg(not(test))]
+pub(super) struct published_frames;
+
+#[cfg(not(test))]
+impl frame_source for published_frames {
+    fn take_cleared(&mut self, frames: usize) -> Result<(u64, u32), frame_refusal> {
+        use crate::memory::{self, physical::frame_purpose, physical::frame_size};
+
+        let taken = memory::with_frame_allocator(|allocator| {
+            // SAFETY: the extent is handed to the clearing callback alone,
+            // which clears it completely and verifies the clear by reading it
+            // back.
+            unsafe {
+                allocator.allocate_with(frames, 1, frame_purpose::data, |range| {
+                    memory::clear_and_verify(range)
+                })
+            }
+        });
+        // The lease is dropped here and the frames stay owned for the kernel's
+        // life, which is what makes handing them to a device sound: nothing
+        // can give them to anybody else while a device is writing into them.
+        let lease = match taken {
+            Ok(Ok(lease)) => lease,
+            Ok(Err(_)) => return Err(frame_refusal::refused),
+            Err(_) => return Err(frame_refusal::unavailable),
+        };
+        let range = lease.range().ok_or(frame_refusal::refused)?;
+        let Ok(length) = u32::try_from(range.length) else {
+            return Err(frame_refusal::refused);
+        };
+        // Not the length asked for: the source reports what it handed over,
+        // and a caller that assumed frames times frame size would be guessing.
+        let _ = frame_size;
+        Ok((range.base, length))
     }
 }

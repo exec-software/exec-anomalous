@@ -31,8 +31,9 @@ const arp_bytes: usize = 28;
 /// A frame this kernel is willing to put on the wire.
 pub(super) const frame_bytes: usize = ethernet_header_bytes + arp_bytes;
 
-/// The whole transmit buffer: the device's header, then the frame.
-pub(super) const transmit_bytes: usize = header_bytes + frame_bytes;
+/// The frame this kernel transmits, with no device header: that is written by
+/// the interface, which is whose business it is.
+pub(super) const transmit_bytes: usize = frame_bytes;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum frame_error {
@@ -99,9 +100,16 @@ pub(super) fn ethernet(
 
 /// Write an ARP request from `mac` asking who has `target`, into `into`.
 ///
-/// Returns how many bytes the device should be told to read, which is the
-/// header plus the frame and not the length of the buffer: a device told to
-/// read the whole buffer would transmit whatever followed.
+/// Returns how many bytes the frame is, which is not the length of the buffer:
+/// a device told to read the whole buffer would transmit whatever followed.
+///
+/// No device header. This used to write one, because the frame went straight
+/// into a transmit buffer; frames now go through [`network_device::send`],
+/// which writes the device's own twelve bytes itself. A frame that carried one
+/// already would have it written twice and the real frame pushed twelve bytes
+/// down.
+///
+/// [`network_device::send`]: super::network_device::network_device::send
 pub(super) fn build(
     into: &mut [u8],
     mac: [u8; 6],
@@ -109,7 +117,7 @@ pub(super) fn build(
     target: [u8; 4],
 ) -> Result<usize, frame_error> {
     // Broadcast, because the answer is not known yet: that is what asking is.
-    let at = envelope(into, [0xff; address_bytes], mac, arp_type, arp_bytes)?;
+    let at = ethernet(into, [0xff; address_bytes], mac, arp_type, arp_bytes)?;
 
     // ARP: a request, over Ethernet, about IPv4.
     let arp = &mut into[at..at + arp_bytes];
@@ -168,33 +176,39 @@ mod tests {
     }
 
     #[test]
-    fn the_device_is_told_to_read_the_header_and_the_frame_and_no_more() {
+    fn the_device_is_told_to_read_the_frame_and_no_more() {
         // A buffer far longer than the frame: the length returned is the
         // frame's, not the buffer's, or the device would transmit whatever
         // happened to follow it in memory.
         let mut buffer = [0xaau8; 4096];
         assert_eq!(build(&mut buffer, mac, sender, target), Ok(transmit_bytes));
-        assert_eq!(transmit_bytes, 54);
+        // Fourteen of Ethernet and twenty-eight of ARP. It was 54 while this
+        // wrote the device's twelve-byte header too.
+        assert_eq!(transmit_bytes, 42);
         // Everything past the frame is untouched, which is what makes the
         // returned length the only thing keeping it off the wire.
         assert!(buffer[transmit_bytes..].iter().all(|byte| *byte == 0xaa));
     }
 
     #[test]
-    fn the_header_asks_the_device_to_do_nothing_to_the_frame() {
+    fn the_frame_carries_no_device_header() {
+        // It used to. The device's twelve bytes are now written by the
+        // interface that sends the frame, so a frame carrying one would have
+        // it written twice and the real frame pushed twelve bytes down -- the
+        // device would read an Ethernet header out of the middle of an ARP
+        // body. The first byte of the frame is the first byte of the
+        // destination address, which for a question is broadcast.
         let mut buffer = [0xaau8; transmit_bytes];
         build(&mut buffer, mac, sender, target).unwrap();
-        // Any non-zero field here would be an offload this kernel cannot
-        // honour: a checksum the device expects us to have left incomplete,
-        // or a segment count for a frame that is not segmented.
-        assert!(buffer[..header_bytes].iter().all(|byte| *byte == 0));
+        assert_eq!(&buffer[..6], &[0xff; 6]);
+        assert_eq!(transmit_bytes, ethernet_header_bytes + arp_bytes);
     }
 
     #[test]
     fn the_frame_says_who_sent_it_and_asks_who_has_the_target() {
         let mut buffer = [0u8; transmit_bytes];
         build(&mut buffer, mac, sender, target).unwrap();
-        let frame = &buffer[header_bytes..];
+        let frame = &buffer[..];
         // Broadcast, because the answer is not known yet.
         assert_eq!(&frame[..6], &[0xff; 6]);
         // From this device, by the address the device itself published.

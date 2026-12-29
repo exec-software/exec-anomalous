@@ -331,6 +331,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0323 — Read a file from a server](0323-read-a-file-from-a-server.md) — Accepted reading a file in blocks, the first inbound data whose checksums a server computed, with three measured surprises recorded.
 - [0324 — A device a stack can speak to](0324-a-device-a-stack-can-speak-to.md) — Accepted a send/receive interface for the device, proven by every live exchange still passing through it and the probe shrinking by 189 lines.
 - [0325 — Open the device](0325-open-the-device.md) — Accepted moving bring-up into the device so it can be opened at all, with the record copied by a destructure that will not compile if a field is missed.
+- [0326 — Hand the device its memory](0326-hand-the-device-its-memory.md) — Accepted asking a caller for frames instead of taking them, which un-gated eleven modules so a plain kernel build holds the whole device, and took the hardcoded ARP request out of bring-up.
 
 ### Decision numbers in earlier branches
 
