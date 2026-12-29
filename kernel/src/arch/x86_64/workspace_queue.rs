@@ -12,8 +12,7 @@ const extent: usize = 4 * 1024 * 1024;
 const signature: u32 = u32::from_le_bytes(*b"VRQ1");
 const records: usize = 4096;
 const output: usize = 32768;
-const stride: usize = 1024 * 3;
-const rows: usize = 768;
+const output_end: usize = output + crate::display::rgb8_frame_byte_length;
 const per_chunk: usize = 334;
 const record: usize = 12;
 const sdma_tag: u32 = u32::from_le_bytes(*b"SDM1");
@@ -85,7 +84,7 @@ impl sdma_mode {
     }
 }
 
-const _: () = assert!(records + (1792 + 24) * record <= output && output + rows * stride <= extent);
+const _: () = assert!(records + (1792 + 24) * record <= output && output_end <= extent);
 
 // A fixed virtual function in the development machine contract. Never use a
 // guest-selected address or infer BAR size by writing the configuration port.
@@ -317,9 +316,19 @@ impl<'a> queue<'a> {
         Ok(true)
     }
 
-    // No partial response can reach the display. The caller stages into
-    // private RAM and checks the generation again before committing.
-    pub(super) fn wait(&self, mut idle: impl FnMut() -> bool) -> Result<(), &'static str> {
+    // Keep acquisition, the private snapshot and receipt revalidation in
+    // order. On failure the caller discards any staged frame before replay.
+    pub(super) fn receive(
+        &mut self,
+        stage: &mut crate::display::rgb8_frame_stage<'_>,
+        idle: impl FnMut() -> bool,
+    ) -> Result<(u32, usize), &'static str> {
+        self.wait(idle)?;
+        self.stage_frame(stage)?;
+        self.finish()
+    }
+
+    fn wait(&self, mut idle: impl FnMut() -> bool) -> Result<(), &'static str> {
         if !self
             .partial
             .is_some_and(|shape| self.next == shape.ops + shape.layers)
@@ -372,17 +381,18 @@ impl<'a> queue<'a> {
         Err("timeout")
     }
 
-    pub(super) fn row(&self, y: usize, scratch: &mut [u8; 4096]) {
-        let start = (output + y * stride) / 4;
-        for (dst, src) in scratch[..stride]
-            .chunks_exact_mut(4)
-            .zip(&self.words[start..start + stride / 4])
-        {
-            dst.copy_from_slice(&src.load(Ordering::Relaxed).to_le_bytes());
-        }
+    fn stage_frame(
+        &self,
+        stage: &mut crate::display::rgb8_frame_stage<'_>,
+    ) -> Result<(), &'static str> {
+        stage
+            .stage_queue_frame(&self.words[output / 4..output_end / 4])
+            .map_err(|_| "workspace_queue_frame")
     }
 
-    pub(super) fn finish(&mut self) -> Result<(u32, usize), &'static str> {
+    fn finish(&mut self) -> Result<(u32, usize), &'static str> {
+        // Keep the relaxed payload loads before the second receipt check.
+        core::sync::atomic::fence(Ordering::Acquire);
         self.wait(|| false)?;
         let chunks = self.next.div_ceil(self.layout().1);
         self.partial = None;
@@ -395,6 +405,7 @@ impl<'a> queue<'a> {
 mod tests {
     extern crate std;
     use super::*;
+    use crate::display::{rgb8_frame_byte_length, rgb8_frame_row_bytes, rgb8_frame_stage};
     use std::vec::Vec;
 
     fn region() -> Vec<AtomicU32> {
@@ -493,7 +504,7 @@ mod tests {
     }
 
     #[test]
-    fn maximum_scene_publishes_once_and_only_copies_the_selected_row() {
+    fn maximum_scene_publishes_once_and_stages_only_the_rgb_payload() {
         let words = region();
         let mut q = queue::start(&words).unwrap();
         for offset in (0..1816).step_by(per_chunk) {
@@ -507,17 +518,22 @@ mod tests {
         let end = (records + 1816 * record) / 4;
         assert_eq!(words[end - 1].load(Ordering::Relaxed), 0x5a5a_5a5a);
         assert_eq!(words[end].load(Ordering::Relaxed), 0);
-        words[(output + rows * stride) / 4 - 1].store(0x4433_2211, Ordering::Relaxed);
+        let first = output / 4;
+        let last = output_end / 4 - 1;
+        words[first - 1].store(u32::MAX, Ordering::Relaxed);
+        words[first].store(0x0403_0201, Ordering::Relaxed);
+        words[first + rgb8_frame_row_bytes / 4].store(0x0807_0605, Ordering::Relaxed);
+        words[last].store(0x4433_2211, Ordering::Relaxed);
+        words[last + 1].store(u32::MAX, Ordering::Relaxed);
         words[6].store(1, Ordering::Relaxed);
         words[5].store(1, Ordering::Release);
-        assert_eq!(q.wait(|| false), Ok(()));
-        let mut scratch = [0xaa; 4096];
-        q.row(rows - 1, &mut scratch);
-        assert_eq!(
-            &scratch[stride - 4..=stride],
-            &[0x11, 0x22, 0x33, 0x44, 0xaa]
-        );
-        assert_eq!(q.finish(), Ok((1, 6)));
+        let mut pixels = std::vec![0; rgb8_frame_byte_length];
+        let mut stage = rgb8_frame_stage::try_new(&mut pixels).unwrap();
+        assert_eq!(q.receive(&mut stage, || false), Ok((1, 6)));
+        assert!(stage.is_complete());
+        assert_eq!(&pixels[..4], &[1, 2, 3, 4]);
+        assert_eq!(&pixels[rgb8_frame_row_bytes..][..4], &[5, 6, 7, 8]);
+        assert_eq!(&pixels[pixels.len() - 4..], &[0x11, 0x22, 0x33, 0x44]);
         assert!(!q.assembling());
         assert_eq!(q.push(&body(1, 0, 0)), Ok(true));
         assert_eq!(q.wait(|| false), Err("timeout"));
@@ -737,6 +753,39 @@ mod tests {
             words[(records + 328 * record) / 4].load(Ordering::Relaxed),
             0
         );
+    }
+
+    #[test]
+    fn changed_command_page_discards_the_copied_frame_before_cpu_replay() {
+        let words = region();
+        words[7].store(sdma_va_tag, Ordering::Release);
+        let mut q = queue::start(&words).unwrap();
+        assert_eq!(q.push(&guarded_body(1, 1, 0, 0)), Ok(true));
+        words[22].store(1, Ordering::Relaxed);
+        words[23].store(1, Ordering::Relaxed);
+        words[36].store(0x906000, Ordering::Relaxed);
+        words[37].store(2, Ordering::Relaxed);
+        words[output_end / 4 - 1].store(u32::MAX, Ordering::Relaxed);
+        words[6].store(1, Ordering::Relaxed);
+        words[5].store(1, Ordering::Release);
+        let mut pixels = std::vec![0; rgb8_frame_byte_length];
+        let mut stage = rgb8_frame_stage::try_new(&mut pixels).unwrap();
+        assert_eq!(q.receive(&mut stage, || false), Err("sdma_receipt"));
+        assert_eq!(stage.rows_staged(), 0);
+
+        words[36].store(0x904000, Ordering::Relaxed);
+        q.wait(|| false).unwrap();
+        q.stage_frame(&mut stage).unwrap();
+        words[36].store(0x906000, Ordering::Relaxed);
+        assert_eq!(q.finish(), Err("sdma_receipt"));
+        assert!(stage.is_complete());
+        // Follow the runtime's discard path. No presenter gets this generation.
+        let _ = stage.completion().unwrap();
+        let mut replay = stage.recycle().unwrap();
+        replay.stage_row(0, &[0x47; rgb8_frame_row_bytes]).unwrap();
+        assert_eq!(replay.rows_staged(), 1);
+        assert!(pixels[..rgb8_frame_row_bytes].iter().all(|&v| v == 0x47));
+        assert!(pixels[rgb8_frame_row_bytes..].iter().all(|&v| v == 0));
     }
 
     #[test]

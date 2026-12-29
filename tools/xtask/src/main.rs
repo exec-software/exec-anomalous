@@ -21562,6 +21562,7 @@ mod tests {
             source_execute_smoke::feature,
             source_write_smoke::feature,
             source_zero_smoke::feature,
+            virtio_network_probe_smoke::feature,
         ];
         let (proof_features, development_tail) =
             all_kernel_features.split_at(all_kernel_features.len() - development_features.len());

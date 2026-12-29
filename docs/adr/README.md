@@ -298,6 +298,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0290 — Probe a virtio network function in a booted kernel](0290-probe-a-virtio-network-function-in-a-booted-kernel.md)
 - [0291 — Agree a feature set with a real device](0291-agree-a-feature-set-with-a-real-device.md)
 - [0292 — Lay out a split virtqueue](0292-lay-out-a-split-virtqueue.md)
+- [0293 — Stage queued RGB8 directly in private memory](0293-stage-queued-rgb8-directly.md) — Copy the atomic payload once and recheck the receipt before presentation.
 - [0294 — Run reviewed console vessels](0294-run-reviewed-console-vessels.md) — Boot one Dimension ELF with console write and task exit rights in a dedicated test image.
 - [0295 — Deliver reviewed console programs after boot](0295-deliver-reviewed-console-programs-after-boot.md) — Receive one to eight files in sequence using an approved catalog.
 - [0296 — Bind a snapshot to one console launch](0296-bind-a-snapshot-to-one-console-launch.md) — Deliver bounded input to an approved task without host file or device authority.
@@ -328,8 +329,13 @@ The Android mapping name and scheduler records were 0255 and 0256
 on their original review branches. They are now 0261 and 0262. The
 Windows utility and image planner keep 0255 and 0256.
 
+The Uniscreen queued-frame record was written as 0282 on its review branch
+while 0282 through 0284 were being taken on the mainline. It is now 0293.
+The number was never carried by an accepted decision under the old value.
+
 The four console-vessel records were written as 0272 through 0275 on their
 review branch while 0272 through 0275 were being taken on the mainline by the
 Android linker and Radeon readback decisions. They are now 0294 through 0297,
 in the same order. No accepted decision ever carried them under the old
-numbers.
+numbers. This is their second renumbering; the move from 0269 to 0272 is
+recorded above.

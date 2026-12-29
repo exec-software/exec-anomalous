@@ -62,9 +62,10 @@ so the host can publish directly from private staging. On Q35, the
 [guest presenter](adr/0281-present-queued-rgb8-in-aligned-words.md)
 groups aligned 24-bit VGA transfers and verifies the entire frame.
 
-Measure the cost of copying the shared payload into private staging
-separately from presentation. Preserve receipt checks on both sides of
-the copy and compare complete scanouts after recovery.
+The [private stage](adr/0293-stage-queued-rgb8-directly.md) takes one
+snapshot directly from the atomic payload. Measure interrupt wake-up,
+serial reporting and framebuffer verification separately when tuning
+desktop response.
 
 For the first native offscreen frame, qualify memory isolation, completion
 and recovery on a dedicated adapter. Compare readback against the same
