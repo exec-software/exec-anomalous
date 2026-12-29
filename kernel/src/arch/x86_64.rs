@@ -800,6 +800,14 @@ mod dynamic_address;
 #[cfg_attr(not(test), allow(dead_code))]
 mod file_transfer;
 // A device a network stack can speak to, rather than only the probe.
+// Who holds an address on this segment.
+#[cfg_attr(not(test), allow(dead_code))]
+mod address_resolution;
+
+// What an arriving frame says it is: the first thing above the device.
+#[cfg_attr(not(test), allow(dead_code))]
+mod ethernet_arrival;
+
 #[cfg_attr(not(test), allow(dead_code))]
 mod network_device;
 
@@ -945,6 +953,14 @@ pub struct network_speech_report {
     /// drain took.
     pub bytes: usize,
     pub polls: u32,
+    /// The hardware address of the host that was asked about, when it
+    /// answered.
+    ///
+    /// What the question was for. The kernel could not report this before a
+    /// frame could be read: the address is in the ARP body, which is where
+    /// the protocol puts it, and the two places that read frames by hand both
+    /// stopped at the Ethernet header or counted bytes into the body.
+    pub learned: [u8; 6],
     /// Whether what came back is an answer to what was asked: addressed to
     /// this interface, carrying ARP, and an answer rather than a question.
     ///
@@ -1001,11 +1017,12 @@ pub fn speak_to_network_device() -> network_speech_report {
 
     let spoken = with_network_device(|device: &mut network_device| {
         let mut asking = [0u8; transmit_bytes];
-        let Ok(length) = build(&mut asking, device.mac(), [10, 0, 2, 15], [10, 0, 2, 2]) else {
-            return (false, false, 0, 0, 0, 0, false);
+        let asking_after = [10, 0, 2, 2];
+        let Ok(length) = build(&mut asking, device.mac(), [10, 0, 2, 15], asking_after) else {
+            return (false, false, 0, 0, 0, 0, None);
         };
         if device.send(&asking[..length]).is_err() {
-            return (false, false, 0, 0, 0, 0, false);
+            return (false, false, 0, 0, 0, 0, None);
         }
         // Asked again at once, with nothing in between. This is the send that
         // has to wait for the frame buffer back, and the measured case: eight
@@ -1027,7 +1044,7 @@ pub fn speak_to_network_device() -> network_speech_report {
         let mut quiet = 0u32;
         let mut first = 0usize;
         let mut polls = 0u32;
-        let mut answered_first = false;
+        let mut learned = None;
         // Drain until the segment has been quiet. Patient for the first
         // answer and brisk after it, because those are two different waits:
         // one is the segment deciding to answer, and the other is the gap
@@ -1038,7 +1055,7 @@ pub fn speak_to_network_device() -> network_speech_report {
                 Ok(Some(read)) => {
                     if seen == 0 {
                         first = read;
-                        answered_first = answers(&frame[..read], device.mac());
+                        learned = answers(&frame[..read], device.mac(), asking_after);
                     }
                     seen += 1;
                     quiet = 0;
@@ -1047,18 +1064,10 @@ pub fn speak_to_network_device() -> network_speech_report {
                 Err(_) => break,
             }
         }
-        (
-            true,
-            again,
-            device.waited(),
-            seen,
-            first,
-            polls,
-            answered_first,
-        )
+        (true, again, device.waited(), seen, first, polls, learned)
     });
     match spoken {
-        Ok((sent, sent_again, waited, received, bytes, polls, answered)) => network_speech_report {
+        Ok((sent, sent_again, waited, received, bytes, polls, learned)) => network_speech_report {
             borrowed: true,
             refusal: "",
             sent,
@@ -1068,7 +1077,8 @@ pub fn speak_to_network_device() -> network_speech_report {
             sent_again,
             bytes,
             polls,
-            answered,
+            learned: learned.unwrap_or([0; 6]),
+            answered: learned.is_some(),
         },
         Err(error) => network_speech_report {
             borrowed: false,
@@ -1080,6 +1090,7 @@ pub fn speak_to_network_device() -> network_speech_report {
             sent_again: false,
             bytes: 0,
             polls: 0,
+            learned: [0; 6],
             answered: false,
         },
     }
@@ -1087,27 +1098,40 @@ pub fn speak_to_network_device() -> network_speech_report {
 
 /// Whether a frame is an answer to the question that was asked.
 ///
-/// Three things, and all three are needed. Addressed to this interface, so a
-/// broadcast somebody else sent does not count. Carrying ARP, so an unrelated
-/// protocol does not. And an ARP *reply*, so the question coming back -- which
-/// is what a loopback would give -- does not either.
+/// Four things now, where it used to be three, and the fourth is the one that
+/// only became askable once a frame could be read: that the host which
+/// answered is **the host that was asked about**. Before this the check
+/// confirmed an ARP reply addressed to us had arrived, and any reply from
+/// anybody about anything would have satisfied it.
+///
+/// Read through the two readers rather than by indexing, so the question
+/// "is this for me and what is it" is asked once, in the place that knows
+/// where Ethernet keeps its fields.
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
-fn answers(frame: &[u8], mac: [u8; 6]) -> bool {
-    use virtio_network_frame::{arp_type, ethernet_header_bytes};
+fn answers(frame: &[u8], mac: [u8; 6], asked_about: [u8; 4]) -> Option<[u8; 6]> {
+    use address_resolution::{read as read_resolution, reply};
+    use ethernet_arrival::{addressed, read as read_arrival};
 
-    // Fourteen of Ethernet, then an ARP body whose operation is its seventh
-    // and eighth bytes.
-    if frame.len() < ethernet_header_bytes + 8 {
-        return false;
+    let Ok(seen) = read_arrival(frame, mac) else {
+        return None;
+    };
+    // Addressed to this interface, so a broadcast somebody else sent does not
+    // count -- and the reader tells broadcast from a group from a frame for
+    // someone else, which a comparison against the address alone could not.
+    if seen.to != addressed::to_us {
+        return None;
     }
-    if frame[..6] != mac {
-        return false;
+    let Ok(said) = read_resolution(frame, &seen) else {
+        return None;
+    };
+    // An answer and not the question coming back, about the address that was
+    // asked about. The sender's protocol address comes from the body, which
+    // is where the protocol puts it.
+    if said.operation != reply || said.sender_protocol != asked_about {
+        return None;
     }
-    if frame[12..14] != arp_type {
-        return false;
-    }
-    let operation = u16::from_be_bytes([frame[20], frame[21]]);
-    operation == 2
+    // The answer itself: where to send to, for the host that was asked about.
+    Some(said.sender_hardware)
 }
 
 #[cfg(test)]

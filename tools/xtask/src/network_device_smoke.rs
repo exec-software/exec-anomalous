@@ -229,6 +229,31 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
     if bytes == 0 {
         return Err("a frame was counted with no bytes in it".to_string());
     }
+    // The answer itself: the hardware address of the host that was asked
+    // about. A kernel that only counted frames could not report this, and a
+    // stack cannot send a packet anywhere without it.
+    let learned = crate::record_string(&record, "learned").unwrap_or_default();
+    for (unusable, why) in [
+        ("00:00:00:00:00:00", "no address at all"),
+        (
+            "ff:ff:ff:ff:ff:ff",
+            "the broadcast address, which no host holds",
+        ),
+    ] {
+        if learned == unusable {
+            return Err(format!(
+                "the segment was reported as having answered, and what was \
+                 learned from it is {why}. Nothing can be sent to that"
+            ));
+        }
+    }
+    if learned == mac {
+        return Err(format!(
+            "what was learned from the segment is this interface's own \
+             address {mac}, so the reply is this kernel's own question \
+             coming back rather than an answer to it"
+        ));
+    }
     if !crate::record_bool(&record, "answered").unwrap_or(false) {
         return Err(format!(
             "{bytes} bytes came back, but not an answer to what was asked: \
@@ -250,7 +275,8 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
         "The kept device was borrowed by a later call, asked the segment who \
          holds the gateway's address {sends} times over, and read back \
          {received} frames in {polls} poll(s) -- the first of them an ARP \
-         reply addressed to {mac}, in {bytes} bytes. More frames than the \
+         reply addressed to {mac}, in {bytes} bytes, naming {learned} as the \
+         holder of the address that was asked about. More frames than the \
          receive queue has buffers, so buffers were returned to the device \
          and filled again. Nothing that opened the device was involved."
     );
@@ -270,7 +296,7 @@ mod tests {
             r#"{"schema":1,"event":"boot.ready","level":"info","framebuffer":true}"#,
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info"}"#,
             r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":true,"refusal":"","mac":"52:54:00:12:34:56","buffers":4,"kept":true}"#,
-            r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":64,"received":64,"waited":2285,"sent_again":true,"bytes":64,"polls":777281,"answered":true}"#,
+            r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":64,"received":64,"waited":2285,"sent_again":true,"bytes":64,"polls":777281,"learned":"52:55:0a:00:02:02","answered":true}"#,
         )
     }
 
@@ -450,5 +476,29 @@ mod tests {
         let empty = good().replace(r#""bytes":64"#, r#""bytes":0"#);
         let error = verify_transcript(&empty).unwrap_err();
         assert!(error.contains("no bytes in it"), "{error}");
+    }
+
+    #[test]
+    fn an_address_nothing_can_be_sent_to_is_refused() {
+        for (learned, expected) in [
+            ("00:00:00:00:00:00", "no address at all"),
+            ("ff:ff:ff:ff:ff:ff", "the broadcast address"),
+        ] {
+            let bad = good().replace("52:55:0a:00:02:02", learned);
+            let error = verify_transcript(&bad).unwrap_err();
+            assert!(error.contains(expected), "{learned}: {error}");
+        }
+    }
+
+    #[test]
+    fn learning_this_interfaces_own_address_is_refused() {
+        // The shape a loopback or a reflected question would take: the answer
+        // names us, so nothing was learned about anybody else.
+        let mirror = good().replace(
+            r#""learned":"52:55:0a:00:02:02""#,
+            r#""learned":"52:54:00:12:34:56""#,
+        );
+        let error = verify_transcript(&mirror).unwrap_err();
+        assert!(error.contains("own question coming back"), "{error}");
     }
 }

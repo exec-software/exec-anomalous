@@ -254,7 +254,7 @@ pub unsafe extern "C" fn kernel_main(
             let spoken = arch::speak_to_network_device();
             let _ = writeln!(
                 serial,
-                r#"{{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":{},"refusal":"{}","sent":{},"sends":{},"received":{},"waited":{},"sent_again":{},"bytes":{},"polls":{},"answered":{}}}"#,
+                r#"{{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":{},"refusal":"{}","sent":{},"sends":{},"received":{},"waited":{},"sent_again":{},"bytes":{},"polls":{},"learned":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","answered":{}}}"#,
                 spoken.borrowed,
                 spoken.refusal,
                 spoken.sent,
@@ -264,6 +264,12 @@ pub unsafe extern "C" fn kernel_main(
                 spoken.sent_again,
                 spoken.bytes,
                 spoken.polls,
+                spoken.learned[0],
+                spoken.learned[1],
+                spoken.learned[2],
+                spoken.learned[3],
+                spoken.learned[4],
+                spoken.learned[5],
                 spoken.answered
             );
         }

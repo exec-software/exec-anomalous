@@ -1493,41 +1493,55 @@ fn wait_past(
 /// device's own header, whose length is fixed by the features agreed, and the
 /// Ethernet frame follows it.
 #[cfg(not(test))]
+/// What arrived, reported.
+///
+/// This read the frame by indexing it: destination at zero, type at twelve,
+/// ARP's operation at six bytes into the body. All of that is now
+/// [`ethernet_arrival`] and [`address_resolution`], and what is left here is
+/// the reporting -- which is all this function was ever for.
+///
+/// The refusals the readers give are reported as they name them, rather than
+/// translated, so a transcript says what refused and not what this module
+/// thought of it.
+///
+/// [`ethernet_arrival`]: super::ethernet_arrival
+/// [`address_resolution`]: super::address_resolution
 fn read_arrival(report: &mut virtio_network_report, frame: &[u8]) {
-    use super::virtio_network_frame::ethernet_header_bytes;
+    use super::address_resolution::{read as read_resolution, reply};
+    use super::ethernet_arrival::{address_resolution, addressed, arrival_named, read};
 
-    // The frame arrives whole, past the device's own header: the interface
-    // copied it out and handed the buffer back, so nothing here works out
-    // where a descriptor lives or reads a window a byte at a time.
-    if frame.len() < ethernet_header_bytes {
-        report.receive_used_refusal = "arrival_too_short";
+    let seen = match read(frame, report.mac) {
+        Ok(seen) => seen,
+        Err(error) => {
+            report.receive_used_refusal = arrival_named(error);
+            return;
+        }
+    };
+
+    // A frame addressed elsewhere is one this kernel should not have been
+    // given, which is worth knowing even though nothing acts on it.
+    report.receive_addressed_to_us = seen.to == addressed::to_us;
+    report.receive_ethertype = seen.carrying;
+
+    if seen.carrying != address_resolution {
         return;
     }
+    let Ok(said) = read_resolution(frame, &seen) else {
+        return;
+    };
+    report.receive_arp_operation = said.operation;
 
-    // Addressed to this interface, by the address the device published for
-    // it. A frame addressed elsewhere is one this kernel should not have been
-    // given, which is worth knowing even though nothing acts on it.
-    report.receive_addressed_to_us = frame[..6] == report.mac;
-    report.receive_ethertype = u16::from(frame[12]) << 8 | u16::from(frame[13]);
-
-    // ARP's operation, which says whether this is a question or an answer.
-    if report.receive_ethertype == 0x0806
-        && let Some(body) = frame.get(ethernet_header_bytes..)
-        && body.len() >= 14
+    // An ARP reply names the sender's hardware address, which is the whole
+    // reason for asking: it is the address a packet to that host has to be
+    // sent to. The reader takes it from the ARP body rather than the Ethernet
+    // header, which is what the protocol intends, and the two can legitimately
+    // differ when something answers on another's behalf.
+    if said.operation == reply
+        && said.sender_hardware != [0; 6]
+        && said.sender_hardware != [0xff; 6]
     {
-        report.receive_arp_operation = u16::from(body[6]) << 8 | u16::from(body[7]);
-        // An ARP reply names the sender's hardware address, which is the whole
-        // reason for asking: it is the address a packet to that host has to be
-        // sent to. Taking it from the ARP body rather than from the Ethernet
-        // header is what the protocol intends, and the two can legitimately
-        // differ when something answers on another's behalf.
-        if report.receive_arp_operation == 2 {
-            let learned: [u8; 6] = body[8..14].try_into().unwrap_or([0; 6]);
-            if learned != [0; 6] && learned != [0xff; 6] {
-                report.gateway = learned;
-                report.gateway_known = true;
-            }
-        }
+        report.gateway = said.sender_hardware;
+        report.gateway_known = true;
     }
 }
 
