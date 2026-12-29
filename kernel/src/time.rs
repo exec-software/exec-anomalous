@@ -83,17 +83,11 @@ impl monotonic_instant {
         self.timebase
     }
 
+    /// Ungated: until now every reader of a tick was a test build, so this was
+    /// gated to the features that had one. The network stack reads it in a
+    /// plain build -- a lease has to be renewed and a held packet has to
+    /// expire, and neither can be written against a value it cannot see.
     #[must_use]
-    #[cfg(any(
-        test,
-        feature = "interrupt_test",
-        feature = "scheduler_test",
-        feature = "supervision_test",
-        feature = "shell_vessel_test",
-        feature = "input_wait_test",
-        feature = "supervised_renderer_test",
-        feature = "semantic_surface_transport_test"
-    ))]
     pub(crate) const fn tick(self) -> u64 {
         self.tick
     }

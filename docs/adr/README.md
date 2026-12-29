@@ -348,6 +348,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0340 — Answering when asked](0340-answering-when-asked.md) — Accepted answering address-resolution questions about this kernel's own address, so that other hosts can find it and not only it them, after establishing that MSI-X is unreachable without a local APIC this kernel does not have.
 - [0341 — Being pinged](0341-being-pinged.md) — Accepted answering an echo request addressed to this kernel, refusing one whose own checksum is wrong under a sound header, and named the gap that a packet is never queued behind an address this kernel has yet to ask about.
 - [0342 — A first word to a stranger](0342-a-first-word-to-a-stranger.md) — Accepted holding a packet's payload until the answer naming its destination arrives, closing the gap that every first word to a host this kernel had not already heard from was built and then dropped.
+- [0343 — A moment in which to read a clock](0343-a-moment-in-which-to-read-a-clock.md) — Accepted masking interrupts around a clock read so a caller outside an interrupt gate can take one soundly, correcting the claim that this kernel has no clock, and measured that forgetting to restore stops the clock dead.
 
 ### Decision numbers in earlier branches
 

@@ -125,6 +125,106 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 /// This is the line the brick exists for. Opening a device and keeping it are
 /// different claims, and the difference only shows when a later call borrows
 /// it and the segment answers.
+/// The kernel's own event name for whether a clock is running.
+const clock_event: &str = "kernel.network_device.clock";
+
+/// Whether a clock is running where the network stack can see it.
+///
+/// Two things are owed one and neither can be built without this answer: a
+/// lease that is never renewed and a held packet that never expires. Every
+/// reader of this clock until now ran inside an interrupt gate, where its
+/// exclusion contract is already met; the network stack is the first that does
+/// not, so the question is both "does it tick" and "can anything out here read
+/// it".
+fn verify_clock(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(clock_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{clock_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{clock_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    if !yes("interrupts_were_on") {
+        return Err(
+            "the clock was asked for with interrupts already off, which is the \
+             case its accessor was written for and not the one the network \
+             stack is in. This measures nothing"
+                .to_string(),
+        );
+    }
+
+    // The bracket, checked from inside itself. The assembly either masks
+    // interrupts or it does not, and reading the flag is the only way to tell.
+    if yes("enabled_inside") {
+        return Err(
+            "interrupts were still on inside the quiet moment, so the clock \
+             was read with the timer free to change it. Measured with the mask \
+             removed: this is exactly what that looks like, and the tick still \
+             advanced -- so an advancing tick is no evidence the read was sound"
+                .to_string(),
+        );
+    }
+    if !yes("enabled_after") {
+        return Err(
+            "interrupts were left masked after the quiet moment. Measured with \
+             the restore removed: the tick then stops advancing at all, \
+             because the first read masks the timer and nothing puts it back. \
+             Restoring is what keeps the clock running, not hygiene"
+                .to_string(),
+        );
+    }
+
+    let before = count("before");
+    let after = count("after");
+    let reads = count("reads");
+    if !yes("advanced") || after <= before {
+        return Err(format!(
+            "the tick stood at {before} and read {after} after {reads} read(s): \
+             no clock is running where the network stack can see it, and \
+             nothing that needs to expire or be renewed can be built"
+        ));
+    }
+
+    // A tick is as coarse as the divisor makes it, and anything timing against
+    // it has to live with that.
+    let a_second = count("ticks_a_second");
+    if a_second == 0 {
+        return Err(
+            "the timer is programmed for no ticks a second, so a tick stands \
+             for no span of time and nothing can be timed against it"
+                .to_string(),
+        );
+    }
+
+    println!(
+        "A clock is running and the network stack can read it: the tick went \
+         {before} to {after} across {reads} read(s), taken with interrupts on \
+         and read inside a moment where they were verified off and restored \
+         after. The timer is programmed for {a_second} tick(s) a second, so a \
+         tick is about {} ms and nothing can be timed finer. A first tick of \
+         {before} is this clock starting when interrupts were armed, which is \
+         after every bit of network bring-up above.",
+        1000 / a_second.max(1)
+    );
+    Ok(())
+}
+
 /// The kernel's own event name for arming the device's interrupt.
 const armed_event: &str = "kernel.network_device.armed";
 
@@ -1180,6 +1280,7 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          receive queue has buffers, so buffers were returned to the device \
          and filled again. Nothing that opened the device was involved."
     );
+    verify_clock(transcript)?;
     verify_armed(transcript)?;
     verify_interrupts(transcript)?;
     verify_signals(transcript)?;
@@ -1210,6 +1311,7 @@ mod tests {
 {"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"resolution_questions":1,"question_put_to_us":true,"resolution_answers":1,"resolution_answers_refused":0,"resolution_answers_declined":0,"echo_questions":1,"ping_put_to_us":true,"echo_answers":1,"echo_answers_refused":0,"echo_answers_declined":0,"held_for_a_stranger":true,"waiting_now":2,"answer_put_to_us":true,"waited_for_an_address":1,"sent_after_waiting":1,"unsent_after_waiting":0,"internet_seen":0,"handler_reached_device":true}
 {"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1,"pin_asserted_afterwards":false,"pin_checked_afterwards":true}
 {"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}
+{"schema":1,"event":"kernel.network_device.clock","level":"info","interrupts_were_on":true,"before":0,"after":1,"advanced":true,"reads":71100,"enabled_inside":false,"enabled_after":true,"ticks_a_second":99}
 {"schema":1,"event":"kernel.network_device.armed","level":"info","published":true,"line":11,"unmasked":true,"serviced":1,"unreadable":0,"last_signal":1,"pin_asserted":false,"still_unmasked":true}"#,
         )
     }
@@ -1754,7 +1856,14 @@ mod tests {
     fn a_queue_advancing_without_a_signal_is_refused() {
         // Measured: with nothing sent and nothing received, `after` is 0. So
         // a zero here alongside a frame means the device stopped signalling.
-        let quiet = good().replace(r#""after":1"#, r#""after":0"#);
+        // Qualified by its neighbour: the clock record carries an `after` too,
+        // and an unqualified replacement rewrites both and fails the wrong
+        // guard. Two records sharing a field name is exactly how a fixture
+        // edit lands somewhere it was not aimed.
+        let quiet = good().replace(
+            r#""after":1,"after_read":true"#,
+            r#""after":0,"after_read":true"#,
+        );
         let error = verify_transcript(&quiet).unwrap_err();
         assert!(error.contains("either it does not signal"), "{error}");
     }
@@ -2083,5 +2192,75 @@ mod tests {
         let stuck = good().replace(r#""unsent_after_waiting":0"#, r#""unsent_after_waiting":1"#);
         let error = verify_transcript(&stuck).unwrap_err();
         assert!(error.contains("everything it needed"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_clock_reading_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(clock_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn a_clock_asked_for_with_interrupts_already_off_is_refused() {
+        let moot = good().replace(
+            r#""interrupts_were_on":true"#,
+            r#""interrupts_were_on":false"#,
+        );
+        let error = verify_transcript(&moot).unwrap_err();
+        assert!(error.contains("measures nothing"), "{error}");
+    }
+
+    #[test]
+    fn a_quiet_moment_that_was_not_quiet_is_refused() {
+        // Controlled live by removing the mask: this is exactly what that
+        // looks like -- and the tick still advanced, so an advancing tick is
+        // no evidence the read was sound.
+        let noisy = good().replace(r#""enabled_inside":false"#, r#""enabled_inside":true"#);
+        let error = verify_transcript(&noisy).unwrap_err();
+        assert!(error.contains("no evidence the read was sound"), "{error}");
+    }
+
+    #[test]
+    fn interrupts_left_masked_afterwards_are_refused() {
+        // Controlled live by removing the restore: the tick then stops
+        // advancing at all, because the first read masks the timer and nothing
+        // puts it back.
+        let masked = good().replace(r#""enabled_after":true"#, r#""enabled_after":false"#);
+        let error = verify_transcript(&masked).unwrap_err();
+        assert!(error.contains("not hygiene"), "{error}");
+    }
+
+    #[test]
+    fn a_tick_that_never_advanced_is_refused() {
+        let frozen = good().replace(
+            r#""after":1,"advanced":true"#,
+            r#""after":0,"advanced":false"#,
+        );
+        let error = verify_transcript(&frozen).unwrap_err();
+        assert!(error.contains("no clock is running"), "{error}");
+    }
+
+    #[test]
+    fn a_tick_claimed_to_advance_without_moving_is_refused() {
+        // The flag and the numbers are checked against each other, so a claim
+        // the values do not support is caught.
+        let lying = good().replace(
+            r#""after":1,"advanced":true"#,
+            r#""after":0,"advanced":true"#,
+        );
+        let error = verify_transcript(&lying).unwrap_err();
+        assert!(error.contains("no clock is running"), "{error}");
+    }
+
+    #[test]
+    fn a_timer_programmed_for_no_ticks_a_second_is_refused() {
+        let still = good().replace(r#""ticks_a_second":99"#, r#""ticks_a_second":0"#);
+        let error = verify_transcript(&still).unwrap_err();
+        assert!(error.contains("stands for no span of time"), "{error}");
     }
 }
