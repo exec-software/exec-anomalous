@@ -182,6 +182,19 @@ returns a success for the wrong destination and requires the guest to
 retire the queue with `sdma_receipt`. Both the desk and the following
 tab change must match the CPU boot byte for byte.
 
+With libdrm and libdrm_amdgpu development headers and pkg-config, check
+the [mapping lifecycle](adr/0275-scope-sdma-mappings-to-one-copy.md)
+without a GPU, render node, display server or QEMU.
+
+```sh
+./djinn run -- vesper-sdma-memory-smoke
+```
+
+This links the same freestanding Ny policy and host adapter to a simulated
+DRM device. It changes each of the 36 layout and command words, tests
+failures during setup and rollback, and denies CPU access to both results
+until the last unmap succeeds.
+
 On the reference Radeon 8060S with SDMA 6.1.1, use the [QEMU setup](#booted-uniscreen-renderer)
 above plus the libdrm and libdrm_amdgpu development packages. Mesa must
 expose the EGL device's render node, `GL_EXT_memory_object` and
@@ -193,16 +206,19 @@ render node and the PCI identification words in sysfs.
 ./djinn run -- uniscreen-sdma-run
 ```
 
-The hardware check starts with simulated allocation and fence failures.
-A separate test renderer then reports a missing completion after GPU work
-finishes. Its expected fence error must be followed by five matching CPU
-scanouts. The regular renderer checks alternating `sdma_slot` values in
+The hardware check starts with the simulated memory tests. Separate
+test renderers then withhold a successful fence and a successful final
+unmap. Each expected error must leave the previous receipt and pixels
+intact and be followed by five matching CPU scanouts. The second test
+also checks the mapping permissions, ranges and order of the real driver
+calls. The regular renderer checks alternating `sdma_slot` values in
 `workspace.queue_complete` events and the guest's handling of a late reply.
 Use `ANOMALOUS_QEMU_ACCEL=kvm` and `ANOMALOUS_QEMU_ACCEL=tcg` to repeat
 the boots with each guest CPU backend.
 
-Look for `Vesper SDMA 6.1.1 ready, two full copies verified` in the host
-terminal. **Settings → Display** still shows **Vesper / Radeon via QEMU**.
+Look for `Vesper SDMA guarded arena, per-copy mappings enabled`, then
+`Vesper SDMA 6.1.1 ready, two full copies verified` in the host terminal.
+**Settings → Display** still shows **Vesper / Radeon via QEMU**.
 The change affects readback after the compute shader. Unsupported hardware
 or software GL fails startup. Use the standard queue or CPU launcher on
 other machines. Close QEMU and check the copy count and teardown message.

@@ -174,6 +174,7 @@ _vesper = {
     "vesper": "vesper/radeon/scripts/amd-display.sh",
     "vesper-edid": "vesper/edid/scripts/edid.sh",
     "vesper-sdma-policy": "vesper/radeon/scripts/sdma-policy.sh",
+    "vesper-sdma-memory": "vesper/radeon/scripts/sdma-test.sh",
 }
 _virtualbox = {
     "virtualbox": "image",
@@ -244,8 +245,12 @@ def targets() -> dict[str, str]:
         "proof": "Run the {} proof",
     }
     for name, script in _vesper.items():
-        if name == "vesper-sdma-policy":
-            descriptions[f"{name}-smoke"] = "Test Radeon SDMA packet policy without a GPU"
+        if name in ("vesper-sdma-policy", "vesper-sdma-memory"):
+            descriptions[f"{name}-smoke"] = (
+                "Test Radeon SDMA packets and address layout without a GPU"
+                if name == "vesper-sdma-policy"
+                else "Check Radeon mapping, rollback and revocation with simulated DRM"
+            )
             continue
         driver = Path(script).parts[1]
         descriptions[f"{name}-smoke"] = f"Test the Vesper {driver} driver with fixtures"

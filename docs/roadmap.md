@@ -50,6 +50,9 @@ and local replay. [Vesper SDMA](adr/0273-use-radeon-sdma-for-queued-readback.md)
 submits a Ny-built copy to the reference 8060S through Linux amdgpu.
 The [booted workspace](adr/0274-direct-radeon-readback-from-the-guest.md)
 selects alternating readback slots and the supervisor checks each receipt.
+The [guarded memory layout](adr/0275-scope-sdma-mappings-to-one-copy.md)
+limits SDMA mappings to the active copy. The adapter checks revocation
+before CPU readback.
 Measure readback, staging and input latency separately
 before selecting a new presentation strategy.
 

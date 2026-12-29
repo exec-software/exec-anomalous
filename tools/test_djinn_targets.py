@@ -88,6 +88,7 @@ class target_tests(unittest.TestCase):
             "vesper-edid-probe",
             "vesper-edid-smoke",
             "vesper-sdma-policy-smoke",
+            "vesper-sdma-memory-smoke",
             "branches",
             "pins",
         }
@@ -161,6 +162,8 @@ class target_tests(unittest.TestCase):
             ("vesper-edid-probe", ["extra"]),
             ("vesper-sdma-policy-smoke", ["extra"]),
             ("vesper-sdma-policy-probe", []),
+            ("vesper-sdma-memory-smoke", ["extra"]),
+            ("vesper-sdma-memory-probe", []),
             ("uniscreen-sdma-run", ["extra"]),
             ("uniscreen-sdma-guest-smoke", ["extra"]),
             ("uniscreen-sdma-reference", []),
@@ -392,17 +395,21 @@ class target_tests(unittest.TestCase):
         self.assertEqual(self.invoke("uniscreen-sdma-guest-smoke"), 19)
         self.assertEqual(self.commands(), [(*xtask, "uniscreen-queue-image")])
 
-    def test_sdma_policy_uses_only_the_driver_and_selected_sdk(self):
-        script = "vesper/radeon/scripts/sdma-policy.sh"
-        self.assertEqual(self.invoke("vesper-sdma-policy-smoke"), 1)
-        self.process.assert_not_called()
-        entry = self.root / script
-        entry.parent.mkdir(parents=True)
-        entry.touch(mode=0o755)
-        with patch.dict(os.environ, NIL_SDK="/custom sdk"):
-            self.assertEqual(self.invoke("vesper-sdma-policy-smoke"), 0)
-        self.assertEqual(self.commands(), [(script, "smoke")])
-        self.assertEqual(self.process.call_args.kwargs["env"]["NIL_SDK"], "/custom sdk")
+    def test_sdma_checks_use_only_the_driver_and_selected_sdk(self):
+        for check, file in (("policy", "sdma-policy.sh"), ("memory", "sdma-test.sh")):
+            with self.subTest(check=check):
+                self.process.reset_mock()
+                target = f"vesper-sdma-{check}-smoke"
+                script = f"vesper/radeon/scripts/{file}"
+                self.assertEqual(self.invoke(target), 1)
+                self.process.assert_not_called()
+                entry = self.root / script
+                entry.parent.mkdir(parents=True, exist_ok=True)
+                entry.touch(mode=0o755)
+                with patch.dict(os.environ, NIL_SDK="/custom sdk"):
+                    self.assertEqual(self.invoke(target), 0)
+                self.assertEqual(self.commands(), [(script, "smoke")])
+                self.assertEqual(self.process.call_args.kwargs["env"]["NIL_SDK"], "/custom sdk")
 
     def test_guest_proofs_use_strict_vm_and_clean_private_artifacts(self):
         sdk = "/sdk with spaces"
