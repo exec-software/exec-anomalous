@@ -229,7 +229,7 @@ impl<'a> expected_peer<'a> {
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    verify_records(transcript, expected_peer::native, &[])
+    verify_records(transcript, expected_peer::native, &[], false)
 }
 
 /// The caller supplies the injected byte and expected exit independently.
@@ -239,7 +239,12 @@ pub(super) fn verify_serial_peer_transcript(
     input_byte: u8,
     exit_code: u8,
 ) -> Result<(), String> {
-    verify_records(transcript, expected_peer::echo(input_byte, exit_code), &[])
+    verify_records(
+        transcript,
+        expected_peer::echo(input_byte, exit_code),
+        &[],
+        false,
+    )
 }
 
 pub(super) fn verify_planned_peer_transcript(
@@ -251,6 +256,7 @@ pub(super) fn verify_planned_peer_transcript(
         transcript,
         expected_peer::echo(input_byte, exit_code),
         &[prepared_image],
+        false,
     )
 }
 
@@ -263,6 +269,7 @@ pub(super) fn verify_streamed_peer_transcript(
         transcript,
         expected_peer::echo(input_byte, exit_code),
         &[accepted_stream, prepared_stream],
+        false,
     )
 }
 
@@ -270,11 +277,13 @@ pub(super) fn verify_sectioned_peer_transcript(
     transcript: &str,
     input_byte: u8,
     exit_code: u8,
+    selected: bool,
 ) -> Result<(), String> {
     verify_records(
         transcript,
         expected_peer::echo(input_byte, exit_code),
         &[accepted_stream, prepared_stream, section_permissions],
+        selected,
     )
 }
 
@@ -296,6 +305,7 @@ pub(super) fn verify_filter_peer_transcript(
     transcript: &str,
     input: &str,
     output: &str,
+    selected: bool,
 ) -> Result<(), String> {
     check_filter_text("INPUT", input, 1, filter_frame_bytes)?;
     check_filter_text("OUTPUT", output, 1, filter_frame_bytes)?;
@@ -306,6 +316,7 @@ pub(super) fn verify_filter_peer_transcript(
         transcript,
         expected_peer::buffered_filter(input, output),
         &[accepted_filter, prepared_filter, section_permissions],
+        selected,
     )
 }
 
@@ -316,6 +327,7 @@ pub(super) fn verify_live_filter_peer_transcript(
     first: &str,
     second: &str,
     output: &str,
+    selected: bool,
 ) -> Result<(), String> {
     check_filter_text("FIRST", first, 1, filter_chunk_bytes)?;
     check_filter_text("SECOND", second, 0, first.len())?;
@@ -332,6 +344,7 @@ pub(super) fn verify_live_filter_peer_transcript(
             live: true,
         },
         &[accepted_filter, prepared_filter, section_permissions],
+        selected,
     )
 }
 
@@ -412,10 +425,17 @@ fn verify_peer_write(
     require_bool(peer, event, "entered_ny", false)
 }
 
+const selection_prompt: &str = r#"{"schema":1,"event":"kernel.ny_vessel.select","level":"info","protocol":"NYS1","profiles":2}"#;
+const selected_key: &str =
+    r#"{"schema":1,"event":"kernel.ny_vessel.selected","level":"info","profile":"getkey"}"#;
+const selected_filter: &str =
+    r#"{"schema":1,"event":"kernel.ny_vessel.selected","level":"info","profile":"rot13"}"#;
+
 fn verify_records(
     transcript: &str,
     expected: expected_peer<'_>,
     image_records: &[&str],
+    selected: bool,
 ) -> Result<(), String> {
     let (peer_deliveries, peer_exit) = match expected {
         expected_peer::native => (0, expected_peer_exit_code),
@@ -458,6 +478,20 @@ fn verify_records(
             }
         }
         records.push(record);
+        if selected && *event == "boot.ready" {
+            let confirmation = match expected {
+                expected_peer::echo(..) => selected_key,
+                expected_peer::filter { .. } => selected_filter,
+                expected_peer::native => return Err("native peer has no selectable image".into()),
+            };
+            for required in [selection_prompt, confirmation] {
+                if lines.next().map(|(_, line)| line) != Some(required) {
+                    return Err(format!(
+                        "expected exact profile record after boot: {required}"
+                    ));
+                }
+            }
+        }
         if *event == "kernel.ny_vessel.ready" {
             for expected in image_records {
                 if lines.next().map(|(_, line)| line) != Some(*expected) {
@@ -1140,8 +1174,37 @@ mod tests {
     }
 
     #[test]
+    fn selection_must_precede_readiness_and_match_the_requested_program() {
+        let mut lines = serial_fixture();
+        lines.splice(
+            8..8,
+            [accepted_stream, prepared_stream, section_permissions],
+        );
+        let verify =
+            |lines: &[&str]| verify_sectioned_peer_transcript(&lines.join("\r\n"), 65, 97, true);
+        assert!(verify(&lines).is_err());
+        lines.splice(7..7, [selection_prompt, selected_key]);
+        verify(&lines).unwrap();
+        assert!(verify_sectioned_peer_transcript(&lines.join("\n"), 65, 97, false).is_err());
+        for i in [7, 8] {
+            let mut altered = lines.clone();
+            altered.remove(i);
+            assert!(verify(&altered).is_err());
+            let mut altered = lines.clone();
+            altered.insert(i, lines[i]);
+            assert!(verify(&altered).is_err());
+            let mut altered = lines.clone();
+            altered.swap(i, i + 1);
+            assert!(verify(&altered).is_err());
+        }
+        lines[8] = selected_filter;
+        assert!(verify(&lines).is_err());
+    }
+
+    #[test]
     fn sectioned_peer_requires_exact_permissions_immediately_after_preparation() {
-        let verify = |lines: &[&str]| verify_sectioned_peer_transcript(&lines.join("\r\n"), 65, 97);
+        let verify =
+            |lines: &[&str]| verify_sectioned_peer_transcript(&lines.join("\r\n"), 65, 97, false);
         assert!(verify(&fixture()).is_err());
         let mut records = serial_fixture();
         assert!(verify(&records).is_err());
@@ -1158,8 +1221,8 @@ mod tests {
         assert!(verify_serial_peer_transcript(&transcript, 65, 97).is_err());
         assert!(verify_planned_peer_transcript(&transcript, 65, 97).is_err());
         assert!(verify_streamed_peer_transcript(&transcript, 65, 97).is_err());
-        assert!(verify_sectioned_peer_transcript(&transcript, 66, 97).is_err());
-        assert!(verify_sectioned_peer_transcript(&transcript, 65, 98).is_err());
+        assert!(verify_sectioned_peer_transcript(&transcript, 66, 97, false).is_err());
+        assert!(verify_sectioned_peer_transcript(&transcript, 65, 98, false).is_err());
         for index in [8, 9, 10] {
             let mut missing = records.clone();
             missing.remove(index);
@@ -1202,11 +1265,11 @@ mod tests {
         assert_eq!(records.len(), 51);
         let transcript = records.join("\r\n");
         let (input, output) = ("Hello, Ny!", "Uryyb, Al!");
-        let verify = |text: &str| verify_filter_peer_transcript(text, input, output);
+        let verify = |text: &str| verify_filter_peer_transcript(text, input, output, false);
         verify(&transcript).unwrap();
-        assert!(verify_sectioned_peer_transcript(&transcript, 72, 0).is_err());
-        assert!(verify_filter_peer_transcript(&transcript, "Hello, NY!", output).is_err());
-        assert!(verify_filter_peer_transcript(&transcript, input, input).is_err());
+        assert!(verify_sectioned_peer_transcript(&transcript, 72, 0, false).is_err());
+        assert!(verify_filter_peer_transcript(&transcript, "Hello, NY!", output, false).is_err());
+        assert!(verify_filter_peer_transcript(&transcript, input, input, false).is_err());
         for (original, replacement) in [
             (accepted, accepted_stream),
             (prepared, prepared_stream),
@@ -1261,8 +1324,9 @@ mod tests {
             let records = filter_fixture(&first, second.as_deref());
             let input = &input[..len];
             let output = &output[..len];
-            let verify =
-                |lines: &[&str]| verify_filter_peer_transcript(&lines.join("\n"), input, output);
+            let verify = |lines: &[&str]| {
+                verify_filter_peer_transcript(&lines.join("\n"), input, output, false)
+            };
             verify(&records).unwrap();
             if len == 17 {
                 let mut changed = records.clone();
@@ -1301,7 +1365,13 @@ mod tests {
             let second_write = (extra > 0).then(|| filter_write(4, 2, capacity, len));
             let mut records = filter_fixture(&first_write, second_write.as_deref());
             let verify = |lines: &[&str]| {
-                verify_live_filter_peer_transcript(&lines.join("\r\n"), first, second, output)
+                verify_live_filter_peer_transcript(
+                    &lines.join("\r\n"),
+                    first,
+                    second,
+                    output,
+                    false,
+                )
             };
             assert!(verify(&records).is_err());
             let hex = &"4e4f505152535455565758595a414243"[..2 * capacity];
@@ -1310,7 +1380,9 @@ mod tests {
             );
             records.insert(12, &waiting);
             verify(&records).unwrap();
-            assert!(verify_filter_peer_transcript(&records.join("\n"), input, output).is_err());
+            assert!(
+                verify_filter_peer_transcript(&records.join("\n"), input, output, false).is_err()
+            );
 
             if capacity == 5 {
                 for index in [11, 13, 19] {
@@ -1358,7 +1430,8 @@ mod tests {
             ("OUTPUT", "a", "", "\x7f"),
             ("filter output length", "ab", "c", "no"),
         ] {
-            let error = verify_live_filter_peer_transcript("", first, second, output).unwrap_err();
+            let error =
+                verify_live_filter_peer_transcript("", first, second, output, false).unwrap_err();
             assert!(error.starts_with(field), "{error}");
         }
     }
@@ -1374,11 +1447,11 @@ mod tests {
             "1234567890123456\n",
         ] {
             for (field, input, output) in [("INPUT", bad, "a"), ("OUTPUT", "b", bad)] {
-                let error = verify_filter_peer_transcript("", input, output).unwrap_err();
+                let error = verify_filter_peer_transcript("", input, output, false).unwrap_err();
                 assert!(error.starts_with(field), "{error}");
             }
         }
-        let error = verify_filter_peer_transcript("", "ok", "a").unwrap_err();
+        let error = verify_filter_peer_transcript("", "ok", "a", false).unwrap_err();
         assert!(error.contains("length"), "{error}");
     }
 
@@ -1397,7 +1470,7 @@ mod tests {
                 let mut lines = records.clone();
                 lines[index] = &changed;
                 assert!(
-                    verify_records(&lines.join("\n"), expected, image_records).is_err(),
+                    verify_records(&lines.join("\n"), expected, image_records, false).is_err(),
                     "accepted {index} {changed}"
                 );
             };

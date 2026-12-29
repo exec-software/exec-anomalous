@@ -638,6 +638,8 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         "x86_64_ny_vessel_",
         "x86_64_enter_ny_vessel_",
         "x86_64_ny_plan_",
+        "x86_64_ny_key_",
+        "ny_vessel_layout",
     ]
     .iter()
     .any(|name| symbols.contains(name))
@@ -649,6 +651,7 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         expected_first_message,
         b"kernel.ny_vessel.",
         b"ny_plan_policy_mismatch",
+        b"ny_plan_selection_invalid",
     ] {
         if count_subslice(bytes, marker) != 0 {
             return Err("normal kernel contains Ny vessel test data".into());
@@ -682,6 +685,8 @@ mod tests {
             "x86_64_ny_plan_input_end",
             "x86_64_ny_plan_code_start",
             "x86_64_ny_plan_exit",
+            "x86_64_ny_key_digest",
+            "ny_vessel_layout",
             "ny_peer_plan",
             "ny_vessel_test",
         ] {
@@ -692,6 +697,7 @@ mod tests {
             expected_first_message,
             b"kernel.ny_vessel.image.prepared",
             b"ny_plan_policy_mismatch",
+            b"ny_plan_selection_invalid",
             b"xxSetConsoleMode\0yyGetStdHandle\0zzKERNEL32.dll\0",
         ] {
             assert!(verify_absent("", marker).is_err());

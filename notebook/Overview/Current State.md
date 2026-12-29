@@ -14,7 +14,7 @@ LTR Data's [ROT13 utility](../Development/2026-12-28%20Windows%20x64%20text%20fi
 runs in a second opt-in image. It can now [display the first result](../../docs/adr/0268-accept-windows-input-after-a-write.md)
 before the user enters a second line. The first input takes 1–16 printable
 ASCII bytes and sets the next read's capacity. The [buffered command](../../docs/adr/0267-repeat-windows-console-input.md)
-still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/002d37cdadc0478396f00139c82fbdb4791b57a0/README.md#run-rot13).
+still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/a4471bcd7669fb6d47fc716032429d041db9a06d/README.md#run-rot13).
 
 The publisher's x64 `getkey.exe` now runs as a separate user task.
 All 95 printable inputs matched Wine for echo and exit status. The
@@ -31,8 +31,10 @@ the survivor and reports error 6 for a stale write and repeated close.
 These tests use the Ny vessel's console grant.
 
 The two released utilities now [share the Ny placement implementation](../Development/2026-12-28%20Windows%20x64%20shared%20placement.md).
-Each image still admits one pinned release. Offering the other file to
-either image produced no copy requests and no application entry.
+The [shared disk](../Development/2026-12-28%20Windows%20x64%20shared%20disk.md)
+boots one kernel and selects a profile before receiving the file.
+Offering the other program to the selected profile produced no copy
+requests and no application entry. Each launch still needs a new boot.
 
 ## Current Android checkpoint — Bionic requests a stack guard region
 

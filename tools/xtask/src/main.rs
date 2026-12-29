@@ -2374,7 +2374,10 @@ fn run() -> Result<(), String> {
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             return ny_vessel_smoke::verify_transcript(&transcript);
         }
-        Some("verify-ny-live-filter-peer-transcript") => {
+        Some(
+            command @ ("verify-ny-live-filter-peer-transcript"
+            | "verify-ny-selected-live-filter-peer-transcript"),
+        ) => {
             let mut arguments = env::args_os().skip(2);
             let usage = "verify-ny-live-filter-peer-transcript requires PATH FIRST SECOND OUTPUT";
             let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
@@ -2388,9 +2391,13 @@ fn run() -> Result<(), String> {
                 first.to_str().ok_or("FIRST must be printable ASCII")?,
                 second.to_str().ok_or("SECOND must be printable ASCII")?,
                 output.to_str().ok_or("OUTPUT must be printable ASCII")?,
+                command.starts_with("verify-ny-selected-"),
             );
         }
-        Some("verify-ny-filter-peer-transcript") => {
+        Some(
+            command @ ("verify-ny-filter-peer-transcript"
+            | "verify-ny-selected-filter-peer-transcript"),
+        ) => {
             let mut arguments = env::args_os().skip(2);
             let usage = "verify-ny-filter-peer-transcript requires PATH INPUT OUTPUT";
             let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
@@ -2402,13 +2409,15 @@ fn run() -> Result<(), String> {
                 &transcript,
                 input.to_str().ok_or("INPUT must be printable ASCII")?,
                 output.to_str().ok_or("OUTPUT must be printable ASCII")?,
+                command.starts_with("verify-ny-selected-"),
             );
         }
         Some(
             command @ ("verify-ny-serial-peer-transcript"
             | "verify-ny-planned-peer-transcript"
             | "verify-ny-streamed-peer-transcript"
-            | "verify-ny-sectioned-peer-transcript"),
+            | "verify-ny-sectioned-peer-transcript"
+            | "verify-ny-selected-sectioned-peer-transcript"),
         ) => {
             let mut arguments = env::args_os().skip(2);
             let path = arguments
@@ -2433,8 +2442,14 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             return match command {
-                "verify-ny-sectioned-peer-transcript" => {
-                    ny_vessel_smoke::verify_sectioned_peer_transcript(&transcript, input, exit)
+                "verify-ny-sectioned-peer-transcript"
+                | "verify-ny-selected-sectioned-peer-transcript" => {
+                    ny_vessel_smoke::verify_sectioned_peer_transcript(
+                        &transcript,
+                        input,
+                        exit,
+                        command.starts_with("verify-ny-selected-"),
+                    )
                 }
                 "verify-ny-streamed-peer-transcript" => {
                     ny_vessel_smoke::verify_streamed_peer_transcript(&transcript, input, exit)
@@ -3269,14 +3284,21 @@ fn run() -> Result<(), String> {
             println!("Ny serial peer image inspected: {}", image.path.display());
             Ok(())
         }
-        Some(command @ ("ny-planned-peer-image" | "ny-filter-peer-image")) => {
+        Some(
+            command @ ("ny-planned-peer-image"
+            | "ny-filter-peer-image"
+            | "ny-selectable-peer-image"),
+        ) => {
             reject_extra_arguments(arguments)?;
             let mut features = vec![
                 ny_vessel_smoke::feature,
                 "ny_serial_peer_test",
                 "ny_planned_peer_test",
             ];
-            let profile = if command == "ny-filter-peer-image" {
+            let profile = if command == "ny-selectable-peer-image" {
+                features.extend(["ny_filter_peer_test", "ny_selectable_peer_test"]);
+                "selectable"
+            } else if command == "ny-filter-peer-image" {
                 features.push("ny_filter_peer_test");
                 "filter"
             } else {

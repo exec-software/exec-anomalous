@@ -197,6 +197,9 @@ def targets() -> dict[str, str]:
         "windows-x64-getkey-launch": "Boot a built image with a separate GetKey file and optional key",
         "windows-x64-getkey-smoke": "Verify independent file delivery, GetKey input, echo and exit",
         "windows-x64-getkey-wine": "Compare GetKey on the host with Wine",
+        "windows-x64-selectable-image": "Build one disk for both Windows utilities without their executables",
+        "windows-x64-selectable-launch": "Choose GetKey, ROT13 or live ROT13 on an existing two-profile disk",
+        "windows-x64-selectable-smoke": "Run both Windows utilities on one disk and check crossed files and invalid selections",
         "windows-x64-rot13": "Boot LTR Data ROT13 with up to 32 printable ASCII characters",
         "windows-x64-rot13-live": "Read a second line after the Windows ROT13 utility writes its first result",
         "windows-x64-rot13-live-launch": "Run live ROT13 with a built image, separate executable and first input",
@@ -927,6 +930,22 @@ def run(root: Path, name: str, args: list[str]) -> int:
             work.cargo(
                 name.removeprefix("crate-"), "--offline", "--package", "anomalous-" + args[0]
             )
+        elif name == "windows-x64-selectable-launch":
+            limits = {"getkey": 1, "rot13": 32, "live": 16}
+            if (
+                len(args) != 4
+                or not args[0]
+                or not args[2]
+                or not 1 <= len(args[3]) <= limits.get(args[1], 0)
+                or not args[3].isascii()
+                or not args[3].isprintable()
+            ):
+                print(
+                    f"Usage: ./djinn run -- {name} IMAGE_DIR getkey|rot13|live EXE TEXT",
+                    file=sys.stderr,
+                )
+                return 2
+            work.command("tools/windows-x64/selectable.sh", "launch", *args)
         elif name.removesuffix("-launch") in (
             "windows-x64-getkey",
             "windows-x64-rot13",
@@ -1003,7 +1022,9 @@ def run(root: Path, name: str, args: list[str]) -> int:
                 print(f"Run git submodule update --init {Path(script).parents[1]}", file=sys.stderr)
                 return 1
             work.command(script, action, env={"NIL_SDK": _nil_sdk(work)})
-        elif name.startswith(("windows-x64-getkey-", "windows-x64-rot13-")):
+        elif name.startswith(
+            ("windows-x64-getkey-", "windows-x64-rot13-", "windows-x64-selectable-")
+        ):
             program, mode = name.removeprefix("windows-x64-").split("-", 1)
             work.command(f"tools/windows-x64/{program}.sh", mode)
         elif name == "windows-x64-inspect":

@@ -615,8 +615,10 @@ not a fallback.
   [ADR 0268](../../docs/adr/0268-accept-windows-input-after-a-write.md)
   allows the second input to arrive after the first committed write.
   Both images use [shared placement checks](../../docs/adr/0270-share-windows-image-placement.md)
-  and a separate build-time profile. Files cannot select their own
-  bindings or copy policy.
+  with independently compiled profiles. On the
+  [shared disk](../../docs/adr/0271-select-a-windows-program-after-boot.md),
+  the supervisor selects one complete profile after boot and before
+  receiving a file. Files cannot select their own bindings or copy policy.
   General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and

@@ -48,6 +48,9 @@ class target_tests(unittest.TestCase):
             "archon-smoke",
             "windows-x64-getkey",
             "windows-x64-getkey-image",
+            "windows-x64-selectable-image",
+            "windows-x64-selectable-launch",
+            "windows-x64-selectable-smoke",
             "windows-x64-getkey-inspect",
             "windows-x64-getkey-launch",
             "windows-x64-getkey-wine",
@@ -264,6 +267,38 @@ class target_tests(unittest.TestCase):
                 self.process.assert_not_called()
                 self.assertEqual(self.invoke(target), 0)
                 self.assertEqual(self.commands(), [("tools/windows-x64/proof.sh", mode)])
+
+    def test_selectable_image_requires_a_profile_and_preserves_literal_paths(self):
+        script = "tools/windows-x64/selectable.sh"
+        for action in ("image", "smoke"):
+            name = f"windows-x64-selectable-{action}"
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, "unused"), 2)
+            self.process.assert_not_called()
+            self.assertEqual(self.invoke(name), 0)
+            self.assertEqual(self.commands(), [(script, action)])
+        name = "windows-x64-selectable-launch"
+        for profile, limit in (("getkey", 1), ("rot13", 32), ("live", 16)):
+            prefix = ("one disk", profile, "a file.exe")
+            for text in (" ", "X" * limit):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name, *prefix, text), 0)
+                self.assertEqual(self.commands(), [(script, "launch", *prefix, text)])
+            for text in ("", "X" * (limit + 1), "\n", "é"):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name, *prefix, text), 2)
+                self.process.assert_not_called()
+        for args in (
+            (),
+            ("dir", "getkey", "file"),
+            ("dir", "bad", "file", "A"),
+            ("", "rot13", "file", "A"),
+            ("dir", "live", "", "A"),
+            ("dir", "live", "file", "A", "extra"),
+        ):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *args), 2)
+            self.process.assert_not_called()
 
     def test_getkey_accepts_one_printable_input_and_no_executable_argument(self):
         for args in ((), ("A",), (" ",), ("~",)):

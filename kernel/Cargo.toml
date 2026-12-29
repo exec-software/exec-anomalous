@@ -29,6 +29,8 @@ ny_serial_peer_test = ["ny_vessel_test"]
 ny_planned_peer_test = ["ny_serial_peer_test", "dep:sha2"]
 # A separate bounded text filter with a zero-filled writable PE section.
 ny_filter_peer_test = ["ny_planned_peer_test"]
+# Choose one reviewed layout before receiving a planned peer.
+ny_selectable_peer_test = ["ny_filter_peer_test"]
 memory_test = ["smoke_test"]
 interrupt_test = ["smoke_test"]
 scheduler_test = ["smoke_test"]

@@ -185,6 +185,10 @@ pub(super) mod filter {
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum continuation {
+        // A key is a single unframed byte. Even a one-byte filter input
+        // must keep its distinct write, exit and transcript rules.
+        #[cfg(any(test, feature = "ny_selectable_peer_test"))]
+        key,
         waiting,
         closed,
         delivered(text),
@@ -198,6 +202,26 @@ pub(super) mod filter {
     }
 
     impl frame {
+        #[cfg(any(test, feature = "ny_selectable_peer_test"))]
+        pub(crate) fn receive_key(
+            mut read: impl FnMut(&mut [u8]) -> Result<(), &'static str>,
+        ) -> Result<Self, &'static str> {
+            let mut key = [0];
+            read(&mut key)?;
+            Ok(Self {
+                first: text::from_bytes(&key)?,
+                second: continuation::key,
+            })
+        }
+
+        pub(crate) const fn is_filter(&self) -> bool {
+            #[cfg(any(test, feature = "ny_selectable_peer_test"))]
+            if matches!(self.second, continuation::key) {
+                return false;
+            }
+            true
+        }
+
         pub(crate) fn receive(
             mut read: impl FnMut(&mut [u8]) -> Result<(), &'static str>,
         ) -> Result<Self, &'static str> {
@@ -409,6 +433,41 @@ mod frame_tests {
         })?;
         assert_eq!(input, b"!");
         Ok(value)
+    }
+
+    #[test]
+    fn key_consumes_exactly_one_printable_byte_and_cannot_resume() {
+        for byte in 0..=u8::MAX {
+            let mut reads = 0;
+            let received = filter::frame::receive_key(|bytes| {
+                reads += 1;
+                bytes.copy_from_slice(&[byte]);
+                Ok(())
+            });
+            assert_eq!(reads, 1);
+            if !(b' '..=b'~').contains(&byte) {
+                assert_eq!(received, Err("ny_vessel_peer_input_not_printable"));
+                continue;
+            }
+            let mut key = received.unwrap();
+            let filter = receive_filter(&[1, byte, b'!']).unwrap();
+            assert!(!key.is_filter());
+            assert!(filter.is_filter());
+            assert_eq!(key.delivery(1), filter.delivery(1));
+            assert_eq!(key.len(), 1);
+            assert_eq!(key.delivery_count(), 1);
+            assert_eq!(key.delivery(2), None);
+            assert_eq!(key.waiting_capacity(), None);
+            assert_eq!(
+                key.resume(|_| unreachable!()),
+                Err("ny_vessel_peer_not_waiting")
+            );
+            assert_eq!(key.finish(), Ok(()));
+        }
+        assert_eq!(
+            filter::frame::receive_key(|_| Err("short_read")),
+            Err("short_read")
+        );
     }
 
     #[test]

@@ -894,8 +894,10 @@ important state depends only on color, depth, animation, or pixels.
   after displaying the first write. [Separate console clients](adr/0269-close-windows-console-handles-independently.md)
   can close stdout and stderr independently and report stale handles.
   Both released images now use the [same placement checks](adr/0270-share-windows-image-placement.md).
-  Next, qualify more than one release on a single disk while preserving
-  the receiver's independent digest and layout checks.
+  A [single disk](adr/0271-select-a-windows-program-after-boot.md)
+  can now start either program after an explicit choice at boot.
+  Next, retire one program and launch the other without rebooting.
+  Check that no console input, writable state or grants survive the first task.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

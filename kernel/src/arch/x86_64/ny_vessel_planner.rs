@@ -1,5 +1,5 @@
 //! One-shot serial delivery for a planned peer. Only a digest, planner
-//! and empty native template travel in the boot image.
+//! and empty native template for each supported profile travel in the boot image.
 use super::super::ny_peer_plan::{admitted, bindings, input_length, offer_bytes, receive_image};
 use super::*;
 use sha2::{Digest, Sha256};
@@ -24,6 +24,24 @@ unsafe extern "C" {
     static x86_64_ny_plan_exit: u8;
 }
 
+pub(super) struct carrier {
+    pub(super) start: *const u8,
+    pub(super) end: *const u8,
+    pub(super) digest: *const u8,
+    pub(super) exit: *const u8,
+}
+
+impl carrier {
+    pub(super) fn primary() -> Self {
+        Self {
+            start: ptr::addr_of!(x86_64_ny_plan_code_start),
+            end: ptr::addr_of!(x86_64_ny_plan_code_end),
+            digest: ptr::addr_of!(x86_64_ny_plan_digest),
+            exit: ptr::addr_of!(x86_64_ny_plan_exit),
+        }
+    }
+}
+
 fn artifact(start: *const u8, end: *const u8, limit: u64) -> Result<&'static [u8], &'static str> {
     let length = (end as usize)
         .checked_sub(start as usize)
@@ -39,13 +57,14 @@ fn artifact(start: *const u8, end: *const u8, limit: u64) -> Result<&'static [u8
     Ok(unsafe { core::slice::from_raw_parts(start, length) })
 }
 
-fn input_base(writable: u64) -> u64 {
-    writable + native_writable_pages * page_size
+fn input_base(profile: layout, writable: u64) -> u64 {
+    writable + profile.writable_pages() * page_size
 }
 
 /// The caller owns both inactive, exclusive extents. They are not yet mapped
 /// in any user root. The original file stays in a separate supervisor lease.
 pub(super) unsafe fn populate(
+    profile: layout,
     image: &source<'_>,
     code: physical_range,
     writable: physical_range,
@@ -54,12 +73,12 @@ pub(super) unsafe fn populate(
     match image {
         source::native => Ok(()),
         source::planner { input, .. } => {
-            if writable.length != (native_writable_pages + input_pages) * page_size
+            if writable.length != (profile.writable_pages() + input_pages) * page_size
                 || input.len() as u64 > input_pages * page_size
             {
                 return Err("ny_plan_input_extent");
             }
-            let destination = input_base(writable.base) as *mut u8;
+            let destination = input_base(profile, writable.base) as *mut u8;
             // SAFETY: The checked extension of the private RW/NX lease fits
             // the complete input and is disjoint from the supervisor lease.
             unsafe { ptr::copy_nonoverlapping(input.as_ptr(), destination, input.len()) };
@@ -73,15 +92,18 @@ pub(super) unsafe fn populate(
                 return Err("ny_plan_code_extent");
             }
             #[cfg(feature = "ny_filter_peer_test")]
-            {
-                if writable.length != native_writable_pages * page_size {
+            if profile == layout::filter {
+                if writable.length != profile.writable_pages() * page_size {
                     return Err("ny_plan_filter_writable_extent");
                 }
                 // SAFETY: The inactive, cleared writable lease covers the
                 // prefix before the mailbox. Only the verified state area
                 // can receive a mode cell after this check.
                 let private = unsafe {
-                    core::slice::from_raw_parts(writable.base as *const u8, mailbox_offset as usize)
+                    core::slice::from_raw_parts(
+                        writable.base as *const u8,
+                        profile.mailbox_offset() as usize,
+                    )
                 };
                 plan.filter_data(private)?;
             }
@@ -100,17 +122,14 @@ fn prepare<'a>(
     screen: *mut screen_console,
     input: &'a [u8],
 ) -> Result<admitted<'a>, &'static str> {
-    let code = artifact(
-        ptr::addr_of!(x86_64_ny_plan_code_start),
-        ptr::addr_of!(x86_64_ny_plan_code_end),
-        code_pages * page_size,
-    )?;
+    let bundle = header.profile.carrier();
+    let code = artifact(bundle.plan.start, bundle.plan.end, code_pages * page_size)?;
     let template = artifact(
-        ptr::addr_of!(x86_64_ny_vessel_payload_start),
-        ptr::addr_of!(x86_64_ny_vessel_payload_end),
+        bundle.payload_start,
+        bundle.payload_end,
         header.image_length,
     )?;
-    let slot = ptr::addr_of!(x86_64_ny_plan_exit);
+    let slot = bundle.plan.exit;
     let exit_return = u64::from_le_bytes(
         artifact(slot, slot.wrapping_add(8), 8)?
             .try_into()
@@ -151,7 +170,7 @@ fn prepare<'a>(
     let unchanged = payload_matches(
         input.as_ptr(),
         input.len(),
-        input_base(task.space.writable_base),
+        input_base(header.profile, task.space.writable_base),
     );
     let mut offer = [0u8; offer_bytes];
     // SAFETY: The kernel root is restored. The inactive task still owns
@@ -211,7 +230,7 @@ pub(super) fn receive_peer(
         // separate NX copy. Even a valid offer cannot authorize changed code.
         let plan = prepare(allocator, kernel_cr3, header, screen, input)?;
         let digest: [u8; 32] = Sha256::digest(&*input).into();
-        let pin = ptr::addr_of!(x86_64_ny_plan_digest);
+        let pin = header.profile.carrier().plan.digest;
         if artifact(pin, pin.wrapping_add(32), 32)? != digest {
             return Err("ny_plan_digest_mismatch");
         }
@@ -221,6 +240,12 @@ pub(super) fn receive_peer(
             write!(serial, "{byte:02x}").map_err(|_| "ny_plan_report_failed")?;
         }
         writeln!(serial, "\"}}").map_err(|_| "ny_plan_report_failed")?;
+        #[cfg(feature = "ny_selectable_peer_test")]
+        let text = match header.profile {
+            layout::standard => receive_key_text(serial)?,
+            layout::filter => receive_peer_text(serial)?,
+        };
+        #[cfg(not(feature = "ny_selectable_peer_test"))]
         let text = receive_peer_text(serial)?;
         let peer = prepare_peer(
             allocator,
@@ -248,8 +273,10 @@ pub(super) fn receive_peer(
         input_bytes, copied_bytes, bindings
     ).map_err(|_| "ny_plan_report_failed")?;
     #[cfg(feature = "ny_filter_peer_test")]
-    write!(serial, r#","zeroed_bytes":{}"#, filter::zeroed_bytes)
-        .map_err(|_| "ny_plan_report_failed")?;
+    if header.profile == layout::filter {
+        write!(serial, r#","zeroed_bytes":{}"#, filter::zeroed_bytes)
+            .map_err(|_| "ny_plan_report_failed")?;
+    }
     writeln!(serial, "}}").map_err(|_| "ny_plan_report_failed")?;
     // Walk the peer's private tables independently of the mapping policy.
     // Both physical destinations and the effective rights must match.

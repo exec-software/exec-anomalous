@@ -38,6 +38,7 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 
 use super::address_space::{address_space, extent_permissions, mapping_evidence};
+use super::ny_vessel_layout::layout;
 use super::ny_vessel_links::link_session;
 use super::rite_transport::{
     call_size, clear_and_verify_bytes, copy_admitted_body, decode_display_patch,
@@ -75,16 +76,18 @@ const code_address: u64 = user_window_address + 0x1000;
 /// a circle admits rather than spending a second one on the pair.
 const code_pages: u64 = 2;
 const writable_address: u64 = user_window_address + 0x3000;
-// The filter's 8 KiB zero-fill starts partway into the state page.
-// Its final partial page would overlap the usual mailbox.
-const native_writable_pages: u64 = if cfg!(feature = "ny_filter_peer_test") {
-    4
-} else {
-    3
-};
 const arena_address: u64 = user_window_address + 0x4000;
-const mailbox_offset: u64 = (native_writable_pages - 1) * page_size;
-const mailbox_address: u64 = writable_address + mailbox_offset;
+
+impl layout {
+    const fn mailbox_offset(self) -> u64 {
+        (self.writable_pages() - 1) * page_size
+    }
+
+    const fn mailbox_address(self) -> u64 {
+        writable_address + self.mailbox_offset()
+    }
+}
+
 #[cfg(feature = "ny_planned_peer_test")]
 #[path = "ny_vessel_planner.rs"]
 mod planner;
@@ -150,9 +153,9 @@ impl<'a> task_image<'a> {
     fn writable_pages(&self) -> u64 {
         #[cfg(feature = "ny_planned_peer_test")]
         if matches!(self.source, planner::source::planner { .. }) {
-            return native_writable_pages + planner::input_pages;
+            return self.header.profile.writable_pages() + planner::input_pages;
         }
-        native_writable_pages
+        self.header.profile.writable_pages()
     }
 
     fn payload_start(&self) -> *const u8 {
@@ -160,7 +163,7 @@ impl<'a> task_image<'a> {
         if let planner::source::planner { code, .. } = self.source {
             return code.as_ptr();
         }
-        ptr::addr_of!(x86_64_ny_vessel_payload_start)
+        self.header.profile.carrier().payload_start
     }
 }
 
@@ -242,6 +245,14 @@ const drawing_phases: [gate_phase; 2] = [gate_phase::display_fill, gate_phase::t
 const max_call_count: usize = speaking_phases.len();
 
 impl vessel_mode {
+    const fn is_filter_peer(&self) -> bool {
+        #[cfg(feature = "ny_filter_peer_test")]
+        if let Self::peering(Some(frame)) = self {
+            return frame.is_filter();
+        }
+        false
+    }
+
     const fn cell_value(self) -> u64 {
         match self {
             #[cfg(feature = "ny_planned_peer_test")]
@@ -251,7 +262,7 @@ impl vessel_mode {
             // The filter binding uses the count to return EOF even when
             // the last delivery exactly fills a chunk.
             #[cfg(feature = "ny_filter_peer_test")]
-            Self::peering(Some(frame)) => frame.delivery_count() as u64,
+            Self::peering(Some(frame)) if frame.is_filter() => frame.delivery_count() as u64,
             Self::peering(_) => 0,
             Self::linking | Self::unattended | Self::revoked => 2,
             Self::drawing => 3,
@@ -351,7 +362,7 @@ impl vessel_mode {
             Self::speaking => expected_exit_code,
             Self::failing => expected_failure_exit_code,
             Self::peering(None) => expected_peer_exit_code,
-            Self::peering(Some(_)) if cfg!(feature = "ny_filter_peer_test") => 0,
+            Self::peering(Some(_)) if self.is_filter_peer() => 0,
             Self::peering(Some(_)) => return u8::try_from(code).is_ok(),
             Self::linking => expected_linking_exit_code,
             Self::unattended | Self::revoked => 22,
@@ -599,10 +610,7 @@ impl gate_phase {
     }
 
     fn accepts_text(self, mode: &vessel_mode, expected: &[u8], actual: &[u8]) -> bool {
-        if cfg!(feature = "ny_filter_peer_test")
-            && matches!(self, Self::peer_console_write(_))
-            && matches!(mode, vessel_mode::peering(Some(_)))
-        {
+        if matches!(self, Self::peer_console_write(_)) && mode.is_filter_peer() {
             return actual.len() == expected.len()
                 && actual.iter().all(|b| (b' '..=b'~').contains(b));
         }
@@ -619,6 +627,8 @@ fn phase_from_index(mode: vessel_mode, index: usize) -> Option<gate_phase> {
 /// described by this kernel's linker symbols.
 #[derive(Clone, Copy)]
 struct vessel_header {
+    // Chosen by the supervisor, never decoded from the header words.
+    profile: layout,
     image_length: u64,
     entry: u64,
     /// The door the second task is entered at, in the same code extent.
@@ -742,6 +752,7 @@ struct peer_handoff {
 }
 
 struct task_space {
+    profile: layout,
     root: address_space,
     code_page: u64,
     writable_base: u64,
@@ -753,7 +764,7 @@ struct task_space {
 impl task_space {
     /// The mailbox immediately precedes any planner input pages.
     const fn mailbox_alias(&self) -> u64 {
-        self.writable_base + mailbox_offset
+        self.writable_base + self.profile.mailbox_offset()
     }
 
     const fn arena_alias(&self) -> u64 {
@@ -795,11 +806,8 @@ const _: () = {
     assert!(reply_size == 40);
     assert!(mem::size_of::<rite_gate_frame>() == 22 * mem::size_of::<u64>());
     assert!(arena_address == writable_address + page_size);
-    #[cfg(feature = "ny_filter_peer_test")]
-    assert!(mailbox_address == user_window_address + 0x6000);
-    #[cfg(not(feature = "ny_filter_peer_test"))]
-    assert!(mailbox_address == user_window_address + 0x5000);
-    assert!(mailbox_address + page_size == writable_address + native_writable_pages * page_size);
+    assert!(layout::standard.mailbox_address() == user_window_address + 0x5000);
+    assert!(layout::filter.mailbox_address() == user_window_address + 0x6000);
     assert!(expected_first_text.len() < transport_payload_limit as usize);
     assert!(expected_second_text.len() <= console_capacity);
     assert!(expected_third_text.len() <= console_capacity);
@@ -851,6 +859,75 @@ unsafe extern "C" {
     static x86_64_ny_vessel_header_end: u8;
     static x86_64_ny_vessel_payload_start: u8;
     static x86_64_ny_vessel_payload_end: u8;
+}
+
+#[cfg(feature = "ny_selectable_peer_test")]
+unsafe extern "C" {
+    static x86_64_ny_key_header_start: u8;
+    static x86_64_ny_key_header_end: u8;
+    static x86_64_ny_key_payload_start: u8;
+    static x86_64_ny_key_payload_end: u8;
+    static x86_64_ny_key_code_start: u8;
+    static x86_64_ny_key_code_end: u8;
+    static x86_64_ny_key_digest: u8;
+    static x86_64_ny_key_exit: u8;
+}
+
+// This is the sole association between a profile and its linked artifacts.
+// A selection never supplies a pointer, length, binding or digest.
+struct vessel_carrier {
+    header_start: *const u8,
+    header_end: *const u8,
+    payload_start: *const u8,
+    payload_end: *const u8,
+    #[cfg(feature = "ny_planned_peer_test")]
+    plan: planner::carrier,
+}
+
+impl layout {
+    fn carrier(self) -> vessel_carrier {
+        #[cfg(feature = "ny_selectable_peer_test")]
+        if self == Self::standard {
+            return vessel_carrier {
+                header_start: ptr::addr_of!(x86_64_ny_key_header_start),
+                header_end: ptr::addr_of!(x86_64_ny_key_header_end),
+                payload_start: ptr::addr_of!(x86_64_ny_key_payload_start),
+                payload_end: ptr::addr_of!(x86_64_ny_key_payload_end),
+                plan: planner::carrier {
+                    start: ptr::addr_of!(x86_64_ny_key_code_start),
+                    end: ptr::addr_of!(x86_64_ny_key_code_end),
+                    digest: ptr::addr_of!(x86_64_ny_key_digest),
+                    exit: ptr::addr_of!(x86_64_ny_key_exit),
+                },
+            };
+        }
+        vessel_carrier {
+            header_start: ptr::addr_of!(x86_64_ny_vessel_header_start),
+            header_end: ptr::addr_of!(x86_64_ny_vessel_header_end),
+            payload_start: ptr::addr_of!(x86_64_ny_vessel_payload_start),
+            payload_end: ptr::addr_of!(x86_64_ny_vessel_payload_end),
+            #[cfg(feature = "ny_planned_peer_test")]
+            plan: planner::carrier::primary(),
+        }
+    }
+}
+
+#[cfg(feature = "ny_selectable_peer_test")]
+fn select_profile(serial: &mut serial_port) -> Result<layout, &'static str> {
+    writeln!(serial, r#"{{"schema":1,"event":"kernel.ny_vessel.select","level":"info","protocol":"NYS1","profiles":2}}"#)
+        .map_err(|_| "ny_plan_report_failed")?;
+    let profile = layout::receive(|frame| {
+        serial
+            .receive_bounded(frame, peer_polls)
+            .map_err(|_| "ny_plan_selection_failed")
+    })?;
+    writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.ny_vessel.selected","level":"info","profile":"{}"}}"#,
+        profile.label()
+    )
+    .map_err(|_| "ny_plan_report_failed")?;
+    Ok(profile)
 }
 
 pub(super) fn run(mut screen: screen_console) -> ! {
@@ -913,9 +990,17 @@ fn run_with_allocator(
         return Err("initial_accounting_invalid");
     }
 
-    let header = read_header()?;
     let mut serial = serial_port::com1();
     serial.initialize();
+    #[cfg(feature = "ny_selectable_peer_test")]
+    let profile = select_profile(&mut serial)?;
+    #[cfg(not(feature = "ny_selectable_peer_test"))]
+    let profile = if cfg!(feature = "ny_filter_peer_test") {
+        layout::filter
+    } else {
+        layout::standard
+    };
+    let header = read_header(profile)?;
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.ny_vessel.ready","level":"info","arch":"x86_64","vector":243,"grant":{},"image_bytes":{},"entry":{},"region_pages":1,"operations":3}}"#,
@@ -1288,15 +1373,18 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                         status,
                         peer_bytes(&output).len()
                     ).map_err(|_| "ny_vessel_peer_report_failed")?;
-                    #[cfg(feature = "ny_filter_peer_test")]
-                    write!(
-                        serial,
-                        r#""input_hex":"{input:x}","output_hex":"{output:x}","#
-                    )
+                    if context.mode.is_filter_peer() {
+                        write!(
+                            serial,
+                            r#""input_hex":"{input:x}","output_hex":"{output:x}","#
+                        )
+                    } else {
+                        let ([input], [output]) = (peer_bytes(input), peer_bytes(&output)) else {
+                            return Err("ny_vessel_peer_report_failed");
+                        };
+                        write!(serial, r#""input_byte":{input},"output_byte":{output},"#)
+                    }
                     .map_err(|_| "ny_vessel_peer_report_failed")?;
-                    #[cfg(not(feature = "ny_filter_peer_test"))]
-                    write!(serial, r#""input_byte":{input},"output_byte":{output},"#)
-                        .map_err(|_| "ny_vessel_peer_report_failed")?;
                     writeln!(
                         serial,
                         r#""grant":{},"delivery_sequence":{}}}"#,
@@ -1465,9 +1553,10 @@ fn validate_observations(
 
 /// Reads the payload header the build stage wrote, and refuses anything whose
 /// stated addresses do not lie inside the one code page this fixture maps.
-fn read_header() -> Result<vessel_header, &'static str> {
-    let start = ptr::addr_of!(x86_64_ny_vessel_header_start);
-    let end = ptr::addr_of!(x86_64_ny_vessel_header_end);
+fn read_header(profile: layout) -> Result<vessel_header, &'static str> {
+    let carrier = profile.carrier();
+    let start = carrier.header_start;
+    let end = carrier.header_end;
     let length = (end as usize)
         .checked_sub(start as usize)
         .ok_or("ny_vessel_header_extent_invalid")?;
@@ -1486,6 +1575,7 @@ fn read_header() -> Result<vessel_header, &'static str> {
         return Err("ny_vessel_header_magic_invalid");
     }
     let header = vessel_header {
+        profile,
         image_length: words[1],
         entry: words[2],
         peer_entry: words[3],
@@ -1500,8 +1590,8 @@ fn read_header() -> Result<vessel_header, &'static str> {
         send_return: words[12],
         receive_return: words[13],
     };
-    let payload_start = ptr::addr_of!(x86_64_ny_vessel_payload_start);
-    let payload_end = ptr::addr_of!(x86_64_ny_vessel_payload_end);
+    let payload_start = carrier.payload_start;
+    let payload_end = carrier.payload_end;
     let carried = (payload_end as usize)
         .checked_sub(payload_start as usize)
         .ok_or("ny_vessel_payload_extent_invalid")?;
@@ -1509,7 +1599,11 @@ fn read_header() -> Result<vessel_header, &'static str> {
         .checked_add(header.image_length)
         .ok_or("ny_vessel_image_extent_invalid")?;
     #[cfg(feature = "ny_filter_peer_test")]
-    let state_limit = filter::state_limit as u64;
+    let state_limit = if profile == layout::filter {
+        filter::state_limit as u64
+    } else {
+        page_size
+    };
     #[cfg(not(feature = "ny_filter_peer_test"))]
     let state_limit = page_size;
     if header.image_length == 0
@@ -1636,7 +1730,13 @@ fn prepare_task_space(
     // SAFETY: Both exclusive leases are clear apart from the template
     // just copied. No user mappings exist yet.
     unsafe {
-        planner::populate(&image.source, code_range, writable_range, payload_length)?
+        planner::populate(
+            header.profile,
+            &image.source,
+            code_range,
+            writable_range,
+            payload_length,
+        )?
     };
 
     // SAFETY: The published allocator serializes the proof, and the callback
@@ -1724,6 +1824,7 @@ fn prepare_task_space(
         return Err("ny_vessel_payload_copy_mismatch");
     }
     Ok(task_space {
+        profile: header.profile,
         root,
         code_page: code_range.base,
         writable_base: writable_range.base,
@@ -2019,6 +2120,15 @@ fn receive_peer_text(serial: &mut serial_port) -> Result<peer_input, &'static st
     })
 }
 
+#[cfg(feature = "ny_selectable_peer_test")]
+fn receive_key_text(serial: &mut serial_port) -> Result<peer_input, &'static str> {
+    peer_input::receive_key(|bytes| {
+        serial
+            .receive_bounded(bytes, peer_polls)
+            .map_err(|_| "ny_vessel_peer_input_failed")
+    })
+}
+
 /// Only the opt-in filter can stop here. The first console rite is settled
 /// and its bytes have been captured. No other task may enter this BSP's gate.
 /// Keep the line wait finite even if the host disappears.
@@ -2060,7 +2170,7 @@ fn resume_filter(context: &mut vessel_context) -> Result<(), &'static str> {
         // allocation. Its alias comes from the supervisor's task_space.
         let base = context
             .mailbox_alias
-            .checked_sub(mailbox_offset)
+            .checked_sub(context.header.profile.mailbox_offset())
             .ok_or("ny_vessel_mode_cell_alias_invalid")?;
         // SAFETY: The interrupted peer is the sole owner of this validated
         // extent. Its gate is exclusive, the task cannot run until return,
@@ -2740,7 +2850,7 @@ fn valid_gate_frame(context: &vessel_context, frame: &rite_gate_frame) -> bool {
         && frame.register_12 == 0
         && frame.register_13 == 0
         && frame.register_14 == 0
-        && frame.register_15 == mailbox_address
+        && frame.register_15 == context.header.profile.mailbox_address()
         && context.mailbox_alias != 0
         && context.mailbox_alias & (page_size - 1) == 0
         && context
@@ -2843,7 +2953,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                         unsafe {
                             copy_admitted_body(
                                 context.mailbox_alias,
-                                mailbox_address,
+                                context.header.profile.mailbox_address(),
                                 admission.payload_size(),
                                 &mut context.scratch,
                                 &mut context.body_copy_count,
@@ -2916,6 +3026,7 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
                 // live reference while the commit runs.
                 unsafe { &mut *context.screen },
                 context.mailbox_alias,
+                context.header.profile.mailbox_address(),
                 &mut context.scratch,
                 &mut context.console_copy,
                 &mut context.console_copy_length,
@@ -3019,6 +3130,7 @@ fn complete_admitted(
     tasks: &mut task_table,
     screen: &mut screen_console,
     mailbox: u64,
+    mailbox_address: u64,
     scratch: &mut rite_scratch,
     console_copy: &mut [u8; console_capacity],
     console_copy_length: &mut usize,
