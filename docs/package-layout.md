@@ -71,12 +71,14 @@ an external interface. Coordinate callers and tests when changing a symbol.
    **Every part repository declares `djinn.<name>.nildata` with `versionFile`
    and `licenseFile`.** That declaration and the file it names are what
    Covenant reads to select a release; the starter kit is a way to obtain
-   them, not the mechanism itself. Choose the route by toolchain: the full
-   starter for a project the Execute toolchain builds, where `code/` and the
-   bundled `djinn.an` are the build, and the external driver for a project
-   carrying its own Cargo, Python or native toolchain, so it keeps its layout
-   and lockfile. Neither is a lesser form of the other, and tooling reads the
-   declared file name rather than assuming one. See
+   them, not the mechanism itself. Choose the route by how the unit is built,
+   which is the question *can someone who clones this alone build it?* A unit
+   mounted here declares `driver is "project-unit"` and is built by this
+   repository's Djinn, so it does not vendor the kit. An independent guest
+   project builds standalone and vendors the full starter whenever the Execute
+   toolchain is its build; it uses the external driver only when it already
+   carries a self-sufficient toolchain, as a Cargo workspace does. Tooling
+   reads the declared file name rather than assuming one. See
    [ADR 0283](adr/0283-require-djinn-management-for-every-part-repository.md).
 2. Run Djinn inspection, the integrity and secret audit, and the component
    tests. Publish the component revision and verify a clean checkout.

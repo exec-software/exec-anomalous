@@ -33,18 +33,31 @@ repositories carry a vendored `.execute/` runtime and fifty-one do not.
   tools and license" and that no kit copy or setup script "is required in the
   selected repository".
 
-What the two routes are, as practised:
+The split tracks **how a unit is built**, which the inventory already records
+as `own`:
 
-| Route | Shape | Who uses it |
+| | Vendored kit | No vendored kit |
 | --- | --- | --- |
-| Full starter | `.execute/` vendored, sources under `code/` | The six Ny/NIL projects the Execute toolchain builds |
-| External driver | Manifest at the root, repository keeps its own layout | Every project with its own toolchain: all 22 `crates/*`, Oculus, Eidolon, the tool suites, HAG and Beholdd |
+| **Own units** (mounted parts of this repository) | 0 | 47 |
+| **Guest units** (independent projects) | 6 | 4 |
 
-No full-starter repository hosts a Cargo workspace. `vesper/radeon` contains
-Rust and still is not one: it drives `rustc` directly from `scripts/`. So
-"vendor the kit everywhere" would have pushed every Cargo project onto a path
-no part repository has ever used, and would have copied a 4.6 MB `djinn.an`
-into each of them.
+Not one of the 47 own units vendors the kit, and every public guest does. The
+four guests that do not are Effigy and Matrix, which stay uninitialized in
+both public selections, and HAG and Beholdd.
+
+The reason is buildability rather than policy. An own unit declares
+`driver is "project-unit"` and is built by this repository's Djinn —
+`./djinn run -- crate-test abi` — so a vendored kit would be a second copy of
+a toolchain it already reaches. A guest has to build standalone, and for the
+six Ny/NIL guests the Execute toolchain *is* the build, so the kit is what
+makes a lone clone buildable at all.
+
+That also explains why a Cargo guest is different: Cargo is already a
+self-sufficient build system, so the kit would add a toolchain the project
+does not need. No full-starter repository hosts a Cargo workspace; `vesper/radeon`
+contains Rust and still is not one, driving `rustc` directly from `scripts/`.
+"Vendor the kit everywhere" would therefore have put every Cargo project on a
+path no part repository has used, and copied a 4.6 MB `djinn.an` into each.
 
 The premise behind the rule was also slightly off. The starter kit is *a way
 to obtain* the manifest and version file; it is not what Covenant reads.
@@ -73,12 +86,16 @@ choose the packaging route by toolchain rather than by preference.**
    source of that version. Its spelling is the repository's to choose, and
    tooling reads the declaration rather than guessing the name.
 
-3. **The route follows the toolchain.** Use the full starter for a project the
-   Execute toolchain builds — Ny, NIL, Matrix — where `code/`, the bundled
-   `djinn.an` and the audit detectors are the build. Use the external driver
-   for a project that carries its own toolchain, so that Cargo, Python or a
-   native build keeps its own layout and lockfile. Neither route is a lesser
-   form of the other.
+3. **The route follows how the unit is built.** An **own unit** of this
+   repository declares `driver is "project-unit"` and is built by this
+   repository's Djinn; it does not vendor the kit. A **guest unit** builds
+   standalone, and so vendors the full starter when the Execute toolchain is
+   its build — which is every Ny, NIL or Matrix guest — and uses the external
+   driver only when it already carries a self-sufficient toolchain of its own,
+   as a Cargo workspace does. Neither route is a lesser form of the other.
+
+   Stated as a question: *can this repository be built by someone who clones
+   it alone?* If the answer depends on the Execute toolchain, vendor the kit.
 
 4. **Declare the audit block wherever the route allows it.** `secrets` and
    `integrity` detectors with `gateBuild`, as `vesper/radeon` does. An
@@ -91,10 +108,11 @@ choose the packaging route by toolchain rather than by preference.**
 
 ## Alternatives
 
-- **Require the vendored kit everywhere.** This was the original intent. It
-  mistakes the kit for the mechanism, puts Cargo projects on an untried path,
-  and adds roughly 9 MB per repository for a guarantee the manifest already
-  gives. Rejected on the evidence above.
+- **Require the vendored kit everywhere.** This was the original intent, and
+  for guest units it is very nearly what this record adopts. Rejected only as
+  a blanket rule: it mistakes the kit for the mechanism, would give all 47 own
+  units a second copy of a toolchain the parent already runs for them, and
+  would put Cargo projects on a path no part repository has used.
 - **Require nothing beyond a version tag.** Tags are not retained selections;
   Covenant needs an exact declared version inside the checkout, which is what
   the manifest provides.
@@ -109,10 +127,10 @@ The rule is now stated in terms that can be verified, and
 it reads each unit's manifest, resolves the declared `versionFile`, and
 compares it to the reviewed pin.
 
-The fifty-one external-driver repositories are compliant as they stand. No
-migration is owed by this record, and any future review of whether a
-particular unit would be better served by the full starter is a decision about
-that unit, not a correction of a defect.
+The 47 own units are compliant as they stand and no migration is owed. The
+rule does leave HAG and Beholdd as the only guests building standalone
+without the kit; that is sound because Cargo is their build, and it is the
+one place a future reviewer should check the reasoning rather than assume it.
 
 Choosing by toolchain means the two routes persist, and contributors must know
 which one a repository uses before adding files to it. The manifest answers
