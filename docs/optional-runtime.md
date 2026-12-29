@@ -175,7 +175,7 @@ Start with the checks that need no physical GPU or libdrm.
 ```
 
 The packet check uses the NIL SDK, a C compiler and binutils. It exercises
-the strict VM, native adapter and guest entry. The guest check also needs
+the strict VM, native adapter, transfer ordering and guest entry. The guest check also needs
 the Uniscreen build tools, GNU objcopy, Linux memfd, Python 3 and QEMU
 with Q35 and ivshmem-plain. It boots a CPU reference, then reads the
 actual requests from two queued boots. It replies with the wrong SDM1
@@ -193,8 +193,11 @@ without a GPU, render node, display server or QEMU.
 
 This links the same freestanding Ny policy and host adapter to a simulated
 DRM device. It changes each of the 36 layout and command words, tests
-failures during setup and rollback, and denies CPU access to both results
-until the last unmap succeeds.
+failures during setup and rollback, and interrupts the transfer at each
+step. The [Ny transfer policy](adr/0278-require-cpu-release-before-presentation.md)
+runs in the hosted Vesper renderer. It allows a temporary CPU mapping of
+the active destination only after the last GPU unmap. A missing address
+or an unconfirmed CPU release prevents publication.
 
 On the reference Radeon 8060S with SDMA 6.1.1, use the [QEMU setup](#booted-uniscreen-renderer)
 above plus the libdrm and libdrm_amdgpu development packages. Mesa must
@@ -207,17 +210,17 @@ render node and the PCI identification words in sysfs.
 ./djinn run -- uniscreen-sdma-run
 ```
 
-The hardware check starts with the simulated memory tests. Separate
-test renderers then withhold a successful fence and a successful final
-unmap. Each expected error must leave the previous receipt and pixels
-intact and be followed by five matching CPU scanouts. The second test
-also checks the mapping permissions, ranges and order of the real driver
-calls. The regular renderer checks alternating `sdma_slot` values in
+The hardware check starts with the simulated memory tests. Three separate
+test renderers then withhold the successful fence, final GPU unmap and
+CPU unmap results in turn. Each expected error must preserve the previous
+receipt and pixels and be followed by five matching CPU scanouts. The
+unmap tests check mapping permissions, ranges and the order of real
+driver calls. The regular renderer checks alternating `sdma_slot` values in
 `workspace.queue_complete` events and the guest's handling of a late reply.
 Use `ANOMALOUS_QEMU_ACCEL=kvm` and `ANOMALOUS_QEMU_ACCEL=tcg` to repeat
 the boots with each guest CPU backend.
 
-Look for `Vesper SDMA guarded arena, per-copy mappings enabled`, then
+Look for `Vesper SDMA Ny lifecycle, per-copy CPU mappings enabled`, then
 `Vesper SDMA 6.1.1 ready, two full copies verified` in the host terminal.
 **Settings → Display** still shows **Vesper / Radeon via QEMU**.
 The change affects readback after the compute shader. Unsupported hardware
@@ -244,7 +247,7 @@ The launcher refuses an unexpected profile.
 
 In the serial log, `workspace.queue_complete` reports `sdma_ib` as an
 integer. Expect 0x200904000 for slot 0 and 0x200906000 for slot 1.
-The smoke run checks each address, both failure paths, the late reply
+The smoke run checks each address, all three failure paths, the late reply
 and CPU scanout. Use the same KVM and TCG options as for SDM1.
 Physical GPU ownership, shader execution and display scanout stay
 unchanged.
