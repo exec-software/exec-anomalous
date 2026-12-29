@@ -15,8 +15,8 @@ pub(super) enum event {
     #[default]
     empty,
     refused([u64; 4]),
-    installed([u64; 4]),
-    verified([u64; 4], [u64; 4]),
+    // The installation ticket stays fixed. Advance only the last checked ticket.
+    active([u64; 4], [u64; 4]),
 }
 
 fn request_matches(state: &runtime) -> bool {
@@ -75,6 +75,7 @@ pub(super) fn reject(state: &mut runtime, result: u64) {
 pub(super) struct inspection<'a> {
     pub(super) images: &'a mut relro::images,
     pub(super) scratch: &'a mut [u8; 4096],
+    pub(super) terminal: bool,
     pub(super) circles: &'a circle_table,
 }
 
@@ -143,6 +144,7 @@ pub(super) fn clear(images: &mut relro::images) {
     for page in images.android_pages() {
         random::erase(page);
     }
+    random::erase(images.android_data.as_flattened_mut());
 }
 
 impl event {
@@ -168,15 +170,19 @@ impl event {
                 })
                 .unwrap_or_else(|e| fail(e.reason()));
                 check.compare(execution, prepared, true);
-                *self = Self::installed(ticket);
+                *self = Self::active(ticket, ticket);
             }
-            (Self::installed(original), None)
-                if follows_mapping(original, ticket, 1)
-                    && execution.android_relro_ticket() == Some(original) =>
-            {
+            (Self::active(original, last), None) => {
+                if !follows_mapping(last, ticket, 1)
+                    || execution.android_relro_ticket() != Some(original)
+                {
+                    fail("android_relro_successor");
+                }
                 check.compare(execution, prepared, true);
-                clear(check.images);
-                *self = Self::verified(original, ticket);
+                if check.terminal {
+                    clear(check.images);
+                }
+                *self = Self::active(original, ticket);
             }
             _ => fail("android_relro_phase"),
         }
@@ -186,7 +192,11 @@ impl event {
         if state.scenario < 15 {
             return *self == Self::empty && state.execution.android_relro_ticket().is_none();
         }
-        *self == Self::verified(state.reply_correlations[15], state.reply_correlations[16])
+        *self
+            == Self::active(
+                state.reply_correlations[15],
+                state.reply_correlations[state.raw_calls as usize - 1],
+            )
             && state.execution.android_relro_ticket() == Some(state.reply_correlations[15])
             && state.boundaries[15].result_bits == 0
             && request_matches(state)
@@ -196,7 +206,7 @@ impl event {
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.android.relro, event::verified(_, _))
+    if !matches!(state.android.relro, event::active(first, last) if first != last)
         || state.execution.has_android_mapping()
         || state.execution.android_relro_ticket().is_some()
     {

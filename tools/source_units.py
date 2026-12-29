@@ -65,7 +65,7 @@ UNITS = {
     "vessels/darwin-veil": unit("c82007d12dd63bef946b9d3a41288b923a386218", "v1-rc.1", True),
     "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
     "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
-    "vessels/linux-veil": unit("e7fa60662cf181e5c3a53704933e329f59898cf0", "v1-rc.5", True),
+    "vessels/linux-veil": unit("c8f07f40e845fbb09fa5d63dca22dee135d67361", "v1-rc.6", True),
     "vessels/native-client": unit("3d269dfcba391c6c1f457d717ffc4c48b6d11f31", "v1-rc.1", True),
     "vessels/native-document-client": unit(
         "b3e4ebcc8545f3c0490c1f6f687d93109ef0bd19", "v1-rc.1", True
@@ -103,7 +103,7 @@ UNITS = {
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),
-    "tools/android-ndk": unit("440c326dbfdb6ccc9175ee7ef0b9a6d8c343c0fb", "v1-rc.5", True),
+    "tools/android-ndk": unit("07d955be9f6b02e77925b11c25dabd9ea0e8d0ed", "v1-rc.6", True),
     "tools/darwin": unit("2c25b09e0a0ed464a4c6a59c7643016d391450f0", "v1-rc.1", True),
     "tools/windows-x64": unit("a811d4984623d6525d254be8de529d333e757a55", "v1-rc.1", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),

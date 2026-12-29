@@ -111,25 +111,53 @@ pub(super) fn qualified(state: &runtime) -> bool {
             .android
             .stack_name
             .qualified(state, 15, state.execution.android_stack_named())
+        && state
+            .android
+            .bss_name
+            .qualified(state, 17, state.execution.android_bss_named())
 }
 
-pub(super) fn emit(state: &runtime, serial: &mut serial_port, stack: bool) {
-    let (index, kind, label): (usize, _, &[u8]) = if stack {
-        let event::verified(label, _) = &state.android.stack_name else {
-            fail("android_stack_name_not_verified");
-        };
-        if state.execution.has_android_stack_mapping() || state.execution.android_stack_named() {
-            fail("android_stack_name_not_retired");
+#[derive(Clone, Copy)]
+pub(super) enum kind {
+    random_state,
+    stack,
+    bss,
+}
+
+impl<const size: usize> event<size> {
+    fn retired(&self, live: bool) -> &[u8] {
+        match self {
+            Self::verified(label, _) if !live => label,
+            _ => fail("android_name_not_retired"),
         }
-        (14, "stack_name_reply", label)
-    } else {
-        let event::verified(label, _) = &state.android.name else {
-            fail("android_name_not_verified");
-        };
-        if state.execution.has_android_state_mapping() || state.execution.android_state_named() {
-            fail("android_name_not_retired");
-        }
-        (9, "vma_name_reply", label)
+    }
+}
+
+pub(super) fn emit(state: &runtime, serial: &mut serial_port, which: kind) {
+    let (index, kind, label) = match which {
+        kind::random_state => (
+            9,
+            "vma_name_reply",
+            state.android.name.retired(
+                state.execution.has_android_state_mapping()
+                    || state.execution.android_state_named(),
+            ),
+        ),
+        kind::stack => (
+            14,
+            "stack_name_reply",
+            state.android.stack_name.retired(
+                state.execution.has_android_stack_mapping()
+                    || state.execution.android_stack_named(),
+            ),
+        ),
+        kind::bss => (
+            16,
+            "bss_name_reply",
+            state.android.bss_name.retired(
+                state.execution.has_android_mapping() || state.execution.android_bss_named(),
+            ),
+        ),
     };
     let call = &state.boundaries[index];
     let _ = write!(
@@ -151,7 +179,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port, stack: bool) {
         .into_iter()
         .zip(&state.reply_frames[index])
     {
-        if stack {
+        if !matches!(which, kind::random_state) {
             relro::emit_words(serial, key, &projection::frame(words, call.sequence));
         } else {
             relro::emit_words(serial, key, words);
@@ -163,7 +191,14 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port, stack: bool) {
         "next_correlation_hex",
         &state.reply_correlations[index + 1],
     );
-    if stack {
+    if matches!(which, kind::bss) {
+        let _ = writeln!(
+            serial,
+            r#","argument_count":5,"frame_projected":true,"pending_preserved":true,"owner_verified":true,"name_revalidated":true,"name_retired":true,"guard_preserved":true,"registration_preserved":true,"state_name_preserved":true,"stack_name_preserved":true,"relro_preserved":true,"initialized_page_excluded":true,"contents_preserved":true,"adjacent_writable":true,"resources_restored":true}}"#
+        );
+        return;
+    }
+    if matches!(which, kind::stack) {
         let _ = writeln!(
             serial,
             r#","argument_count":5,"frame_projected":true,"pending_preserved":true,"owner_verified":true,"name_revalidated":true,"name_retired":true,"guard_preserved":true,"registration_preserved":true,"state_name_preserved":true,"resources_restored":true}}"#
