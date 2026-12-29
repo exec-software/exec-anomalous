@@ -25,6 +25,7 @@ image = Path("build/uniscreen-queue-dev.img")
 queue_bytes = 4 * 1024 * 1024
 queue_signature = 0x31515256
 sdma_tag = b"SDM1"
+sdma_va_tag = b"SDM2"
 # Thresholded Settings → Display glyphs over the resized desk in this trace.
 renderer_labels = {
     # Oculus / CPU vectors
@@ -76,7 +77,7 @@ def exec_anomalous_uniscreen_queue_renderer(binary, mode):
                     if provider != (4 if reference else 3):
                         raise RuntimeError(f"wrong queue provider {provider}")
                     tag = os.pread(fd, 4, 28)
-                    if tag != bytes(4) and (reference or tag != sdma_tag):
+                    if tag != bytes(4) and (reference or tag not in (sdma_tag, sdma_va_tag)):
                         raise RuntimeError("incompatible transfer profile")
                     break
                 if time.monotonic() >= deadline:
@@ -212,6 +213,18 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
     return completed
 
 
+def exec_anomalous_uniscreen_queue_sdma_request(sequence, va):
+    slot = (sequence - 1) & 1
+    if va:
+        dst = 0x302000 + slot * 0x301000
+        ib = 0x904000 + slot * 0x2000
+        packet = (sequence, slot, 1, 0x2fffff, 0, 0x1000, 2, dst, 2, 0)
+        mappings = (0x1000, 2, 0x300000, 1, dst, 2, 0x300000, 2, ib, 2, 4096, 1)
+        return packet, mappings
+    return (sequence, slot, 1, 0x2fffff, 0, 0x10000000, 0,
+            0x20000000 + slot * 0x400000, 0, 0), ()
+
+
 def exec_anomalous_uniscreen_queue_check(vm, source, cpu, queue=None):
     completed = exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue)
     frame = "workspace_service.frame_presented"
@@ -227,7 +240,9 @@ def exec_anomalous_uniscreen_queue_check(vm, source, cpu, queue=None):
     if queue is None:
         return
     process, fd, provider = queue
-    sdma = os.pread(fd, 4, 28) == sdma_tag
+    tag = os.pread(fd, 4, 28)
+    va = tag == sdma_va_tag
+    sdma = va or tag == sdma_tag
     if process.poll() is not None:
         raise RuntimeError("renderer died during withdrawal test")
     lifecycle = [item for item in events if item["event"] != frame]
@@ -239,15 +254,21 @@ def exec_anomalous_uniscreen_queue_check(vm, source, cpu, queue=None):
         slot = (index - 1) & 1 if sdma else None
         if item.get("sdma_slot") != slot:
             raise RuntimeError(f"wrong readback slot at {index}")
+        ib = 0x200904000 + slot * 0x2000 if va else None
+        if item.get("sdma_ib") != ib:
+            raise RuntimeError(f"wrong command page at {index}")
     if sdma:
         # The renderer finishes the paused request, but that receipt may
         # neither reactivate the queue nor reach a new desktop session.
         sequence = completed + 1
         slot = completed & 1
-        expected = (sequence, slot, 1, 0x2fffff, 0, 0x10000000, 0,
-                    0x20000000 + slot * 0x400000, 0, 0, sequence, slot + 1)
-        if struct.unpack("<12I", os.pread(fd, 48, 48)) != expected:
-            raise RuntimeError("unexpected final logical transfer or receipt")
+        packet, mappings = exec_anomalous_uniscreen_queue_sdma_request(sequence, va)
+        if struct.unpack("<12I", os.pread(fd, 48, 48)) != packet + (sequence, slot + 1):
+            raise RuntimeError("unexpected final transfer or receipt")
+        if va:
+            if struct.unpack("<14I", os.pread(fd, 56, 96)) != mappings + mappings[8:10]:
+                raise RuntimeError("unexpected final GPU mapping or command page")
+            print(f"Verified {completed} guest GPU command addresses and the late reply")
         print(f"Guest selected alternating SDMA slots for {completed} frames")
     print(f"{source} completed {completed} frames, ignored a late reply "
           f"and matched {len(cpu) - 1} full CPU scanouts")
@@ -268,11 +289,13 @@ def exec_anomalous_uniscreen_queue_guest_check():
 
     with uniscreen.boot(image) as vm:
         expected = scanouts(vm, "cpu")
-    with exec_anomalous_uniscreen_queue_memory() as fd:
-        # Simulate a successful copy to the wrong slot. Fill the reply with
+    def refuse(fd, va):
+        tag = sdma_va_tag if va else sdma_tag
+        label = "wrong-page" if va else "wrong-slot"
+        # Claim success with a bad receipt. Fill the reply with
         # conspicuous pixels so any partial presentation changes the scanout.
         os.pwrite(fd, bytes([0xa5]) * (1024 * 768 * 3), 32768)
-        os.pwrite(fd, sdma_tag, 28)
+        os.pwrite(fd, tag, 28)
         os.pwrite(fd, struct.pack("<4I", queue_signature, 1, queue_bytes, 3), 0)
         with exec_anomalous_uniscreen_queue_boot(fd) as vm:
             deadline = time.monotonic() + 40
@@ -280,15 +303,20 @@ def exec_anomalous_uniscreen_queue_guest_check():
                 if vm.process.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError("missing guest SDMA request")
                 time.sleep(0.001)
-            packet = (1, 0, 1, 0x2fffff, 0, 0x10000000, 0, 0x20000000, 0, 0)
+            packet, mappings = exec_anomalous_uniscreen_queue_sdma_request(1, va)
             if (os.pread(fd, 4, 16) != struct.pack("<I", 1)
                     or struct.unpack("<10I", os.pread(fd, 40, 48)) != packet):
                 raise RuntimeError("unexpected first guest SDMA request")
-            # Publish the response last. A slot-zero receipt must say 1.
-            os.pwrite(fd, struct.pack("<2I", 1, 2), 88)
+            # SDM2 has a correct generation and slot but returns the other
+            # command page. A slot-only check would accept the bogus pixels.
+            if va:
+                if struct.unpack("<12I", os.pread(fd, 48, 96)) != mappings:
+                    raise RuntimeError("unexpected guest GPU mappings")
+                os.pwrite(fd, struct.pack("<Q", 0x200906000), 144)
+            os.pwrite(fd, struct.pack("<2I", 1, 1 if va else 2), 88)
             os.pwrite(fd, struct.pack("<I", 1), 24)
             os.pwrite(fd, struct.pack("<I", 1), 20)
-            actual = scanouts(vm, "wrong-slot")
+            actual = scanouts(vm, label)
             events = [json.loads(line) for line in vm.log.read_text().splitlines()
                       if '"event":"workspace.queue_' in line]
             if ([item["event"] for item in events] != ["workspace.queue_ready",
@@ -297,8 +325,12 @@ def exec_anomalous_uniscreen_queue_guest_check():
                     or os.pread(fd, 4, 16) != struct.pack("<I", 1)):
                 raise RuntimeError(f"incorrect SDMA withdrawal {events}")
             if actual != expected:
-                raise RuntimeError("wrong-slot replay differs from CPU scanout")
-    print("Guest SDMA request verified, wrong slot retired and two CPU scanouts matched")
+                raise RuntimeError(f"{label} replay differs from CPU scanout")
+
+    for va in (False, True):
+        with exec_anomalous_uniscreen_queue_memory() as fd:
+            refuse(fd, va)
+    print("Guest SDMA requests verified, wrong slot and wrong command page rejected, CPU scans matched")
 
 
 def main():
@@ -306,13 +338,16 @@ def main():
     parser.add_argument("mode", choices=("run", "smoke", "reference", "guest-check"),
                         help="open GTK, test Radeon or Mesa, or check the guest without a GPU")
     parser.add_argument("binary", type=Path, nargs="?", help="path to the Linux Vesper Radeon queue-host")
-    parser.add_argument("--require-sdma", action="store_true",
-                        help="require the guest-directed Radeon copy profile")
+    required = parser.add_mutually_exclusive_group()
+    required.add_argument("--require-sdma", action="store_true",
+                          help="require the logical SDM1 copy profile")
+    required.add_argument("--require-sdma-va", action="store_true",
+                          help="require SDM2 with guest GPU addresses")
     args = parser.parse_args()
     if not image.is_file():
         parser.error(f"missing guest image {image}")
     if args.mode == "guest-check":
-        if args.binary or args.require_sdma:
+        if args.binary or args.require_sdma or args.require_sdma_va:
             parser.error("guest-check takes no renderer or options")
         exec_anomalous_uniscreen_queue_guest_check()
         return 0
@@ -322,6 +357,8 @@ def main():
         _, fd, provider = queue
         if args.require_sdma and os.pread(fd, 4, 28) != sdma_tag:
             raise RuntimeError("the renderer did not offer guest-directed Radeon copies")
+        if args.require_sdma_va and os.pread(fd, 4, 28) != sdma_va_tag:
+            raise RuntimeError("the renderer did not offer guest GPU addresses")
         if args.mode == "run":
             print("Close the QEMU window to stop. The guest keeps its CPU renderer if the queue retires.",
                   flush=True)

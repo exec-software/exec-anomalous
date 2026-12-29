@@ -185,6 +185,8 @@ class djinn_cli_tests(unittest.TestCase):
             "uniscreen-queue-smoke",
             "uniscreen-queue-reference",
             "uniscreen-sdma-run",
+            "uniscreen-sdma-va-run",
+            "uniscreen-sdma-va-smoke",
             "uniscreen-sdma-smoke",
             "uniscreen-sdma-guest-smoke",
             "uniscreen-queue-image",

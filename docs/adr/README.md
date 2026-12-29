@@ -280,6 +280,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0273 — Use Radeon SDMA for queued readback](0273-use-radeon-sdma-for-queued-readback.md) — Verify Vesper copy commands on the 8060S with Linux-managed GPU resources.
 - [0274 — Direct Radeon readback from the guest](0274-direct-radeon-readback-from-the-guest.md) — Check each logical copy request and receipt across the workspace, supervisor and renderer.
 - [0275 — Scope SDMA mappings to one copy](0275-scope-sdma-mappings-to-one-copy.md) — Require confirmed removal of the active mappings before reading or publishing pixels.
+- [0276 — Verify guest GPU addresses before presentation](0276-verify-guest-gpu-addresses.md) — Bind each checked readback to the submitted Radeon command page.
 
 ### Decision numbers in earlier branches
 

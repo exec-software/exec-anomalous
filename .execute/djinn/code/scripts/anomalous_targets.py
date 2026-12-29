@@ -165,7 +165,15 @@ _uniscreen_radeon = {
 }
 _uniscreen_queue = {
     f"uniscreen-{mode}": mode
-    for mode in ("queue-run", "queue-smoke", "queue-reference", "sdma-run", "sdma-smoke")
+    for mode in (
+        "queue-run",
+        "queue-smoke",
+        "queue-reference",
+        "sdma-run",
+        "sdma-smoke",
+        "sdma-va-run",
+        "sdma-va-smoke",
+    )
 }
 _uniscreen_proofs = {
     f"uniscreen-{part}-smoke": part for part in ("drawer", "tooltip", "palette", "shortcut", "card")
@@ -203,6 +211,8 @@ def targets() -> dict[str, str]:
         "uniscreen-queue-run": "Boot Uniscreen with a shared-memory Radeon renderer",
         "uniscreen-queue-smoke": "Check QEMU scanout and recovery with Radeon",
         "uniscreen-queue-reference": "Check QEMU scanout and recovery with software Mesa",
+        "uniscreen-sdma-va-run": "Boot Uniscreen with guest-translated Radeon copy packets",
+        "uniscreen-sdma-va-smoke": "Verify guest GPU addresses, submission and CPU replay on Radeon",
         "uniscreen-sdma-run": "Boot Uniscreen with Radeon SDMA readback",
         "uniscreen-sdma-guest-smoke": "Check guest SDMA commands and CPU replay in QEMU without a GPU",
         "uniscreen-sdma-smoke": "Check Radeon SDMA readback and recovery in QEMU",

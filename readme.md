@@ -149,6 +149,9 @@ On the reference 8060S, use `./djinn run -- uniscreen-sdma-run` to try
 [Vesper's SDMA readback](docs/optional-runtime.md#radeon-sdma-readback).
 The guest selects a logical copy for each frame. Vesper maps only the
 three buffers that copy needs and removes the mappings before CPU readback.
+Use `./djinn run -- uniscreen-sdma-va-run` to let the
+[guest resolve the GPU addresses](docs/optional-runtime.md#guest-gpu-addresses)
+and verify which command page the renderer submitted.
 Without a GPU, run `./djinn run -- vesper-sdma-memory-smoke` to check the
 adapter and `./djinn run -- uniscreen-sdma-guest-smoke` to test guest recovery.
 

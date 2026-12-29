@@ -52,7 +52,10 @@ The [booted workspace](adr/0274-direct-radeon-readback-from-the-guest.md)
 selects alternating readback slots and the supervisor checks each receipt.
 The [guarded memory layout](adr/0275-scope-sdma-mappings-to-one-copy.md)
 limits SDMA mappings to the active copy. The adapter checks revocation
-before CPU readback.
+before CPU readback. The [guest address profile](adr/0276-verify-guest-gpu-addresses.md)
+submits the Ny packet without relocation and verifies the command page
+before presentation.
+
 Measure readback, staging and input latency separately
 before selecting a new presentation strategy.
 

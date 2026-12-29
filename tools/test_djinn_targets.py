@@ -76,6 +76,8 @@ class target_tests(unittest.TestCase):
             "uniscreen-queue-smoke",
             "uniscreen-queue-reference",
             "uniscreen-sdma-run",
+            "uniscreen-sdma-va-run",
+            "uniscreen-sdma-va-smoke",
             "uniscreen-sdma-smoke",
             "uniscreen-sdma-guest-smoke",
             "uniscreen-drawer-smoke",
@@ -165,6 +167,9 @@ class target_tests(unittest.TestCase):
             ("vesper-sdma-memory-smoke", ["extra"]),
             ("vesper-sdma-memory-probe", []),
             ("uniscreen-sdma-run", ["extra"]),
+            ("uniscreen-sdma-va-run", ["extra"]),
+            ("uniscreen-sdma-va-smoke", ["extra"]),
+            ("uniscreen-sdma-va-reference", []),
             ("uniscreen-sdma-guest-smoke", ["extra"]),
             ("uniscreen-sdma-reference", []),
         ):
@@ -365,7 +370,15 @@ class target_tests(unittest.TestCase):
         self.assertEqual(self.commands(), [(*xtask, "uniscreen-image")])
 
     def test_queue_uses_a_separate_image_and_requires_a_successful_build(self):
-        for mode in ("queue-run", "queue-smoke", "queue-reference", "sdma-run", "sdma-smoke"):
+        for mode in (
+            "queue-run",
+            "queue-smoke",
+            "queue-reference",
+            "sdma-run",
+            "sdma-smoke",
+            "sdma-va-run",
+            "sdma-va-smoke",
+        ):
             self.process.reset_mock()
             self.assertEqual(self.invoke(f"uniscreen-{mode}"), 0)
             self.assertEqual(
@@ -376,7 +389,13 @@ class target_tests(unittest.TestCase):
                 ],
             )
         self.process.side_effect = subprocess.CalledProcessError(19, "cargo")
-        for target in ("uniscreen-queue-run", "uniscreen-sdma-run", "uniscreen-sdma-smoke"):
+        for target in (
+            "uniscreen-queue-run",
+            "uniscreen-sdma-run",
+            "uniscreen-sdma-smoke",
+            "uniscreen-sdma-va-run",
+            "uniscreen-sdma-va-smoke",
+        ):
             self.process.reset_mock()
             self.assertEqual(self.invoke(target), 19)
             self.assertEqual(self.commands(), [(*xtask, "uniscreen-queue-image")])

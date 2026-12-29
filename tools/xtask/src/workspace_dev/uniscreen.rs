@@ -25,8 +25,10 @@ const imports: &[&str] = &[
 
 const sdma_entry: &str = "exec_anomalous_vesper_radeon_sdma_guest";
 const sdma_emit: &str = "exec_anomalous_vesper_radeon_sdma_guest_emit";
+const sdma_mode: &str = "exec_anomalous_vesper_radeon_sdma_guest_mode";
 const sdma_imports: &[&str] = &[
     sdma_emit,
+    sdma_mode,
     "nyrt_abi_version",
     "nyrt_context_begin",
     "nyrt_context_end",
@@ -249,7 +251,7 @@ fn check_registers(code: &str) -> Result<(), String> {
 }
 
 fn check_symbols(listing: &str, text: std::ops::Range<u64>, queued: bool) -> Result<(), String> {
-    let packet = [sdma_entry, sdma_emit];
+    let packet = [sdma_entry, sdma_emit, sdma_mode];
     if !queued
         && listing.lines().any(|line| {
             line.split_whitespace()
@@ -315,14 +317,15 @@ mod tests {
     }
 
     #[test]
-    fn guest_requires_both_sdma_symbols_in_text_only_for_the_queue() {
+    fn guest_requires_all_sdma_symbols_in_text_only_for_the_queue() {
         let desktop = desktop_symbols();
         let check = |table: &str| check_symbols(table, 0x1000..0x2000, true);
         assert!(check(&desktop).is_err());
-        let symbols = format!("{desktop}{sdma_entry} T 1100 2\n{sdma_emit} T 1200 2\n");
+        let symbols =
+            format!("{desktop}{sdma_entry} T 1100 2\n{sdma_emit} T 1200 2\n{sdma_mode} T 1300 2\n");
         assert!(check(&symbols).is_ok());
         assert!(check_symbols(&symbols, 0x1000..0x2000, false).is_err());
-        for name in [sdma_entry, sdma_emit] {
+        for name in [sdma_entry, sdma_emit, sdma_mode] {
             assert!(check(&symbols.replace(&format!("{name} T"), "absent T")).is_err());
             assert!(check(&symbols.replace(&format!("{name} T"), &format!("{name} W"))).is_err());
             assert!(
