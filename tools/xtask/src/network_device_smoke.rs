@@ -125,6 +125,105 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 /// This is the line the brick exists for. Opening a device and keeping it are
 /// different claims, and the difference only shows when a later call borrows
 /// it and the segment answers.
+/// The kernel's own event name for asking the segment for an address.
+const address_event: &str = "kernel.network_device.address";
+
+/// An address this kernel was granted rather than one it assumed.
+fn verify_address(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(address_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{address_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{address_event}`"));
+    };
+    let text = |name: &str| crate::record_string(&record, name).unwrap_or_default();
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    // Nothing held before asking. The point of the exchange is that the
+    // address is granted and not assumed, and a kernel that already held one
+    // would be proving nothing by then being given it.
+    if yes("held_before") {
+        return Err(
+            "this kernel already held an address before it asked for one, so \
+             the exchange that follows establishes nothing about where the \
+             address came from"
+                .to_string(),
+        );
+    }
+    if !yes("discovered") {
+        return Err(format!(
+            "no discover went out: {}. It is a broadcast from no address at \
+             all, which is the one send that cannot go through a lookup",
+            text("discover_refusal")
+        ));
+    }
+    let offered = text("offered");
+    if offered.is_empty() || offered == "0.0.0.0" {
+        return Err(format!("nothing was offered: {}", text("offer_refusal")));
+    }
+    if !yes("claimed") {
+        return Err(format!("no request went out: {}", text("claim_refusal")));
+    }
+
+    // The grant. An offer is not a grant: a host that starts using an offered
+    // address has taken one that was never given it, so this is the field
+    // that says an address is actually held.
+    let granted = text("granted");
+    if granted.is_empty() || granted == "0.0.0.0" {
+        return Err(format!(
+            "{offered} was offered and nothing was acknowledged: {}. An offer \
+             is not a grant",
+            text("claim_refusal")
+        ));
+    }
+    if granted != offered {
+        return Err(format!(
+            "{offered} was offered and {granted} acknowledged. A server that \
+             grants an address other than the one it offered has granted this \
+             host somebody else's"
+        ));
+    }
+    let by = text("granted_by");
+    if by.is_empty() || by == "0.0.0.0" {
+        return Err(
+            "an address was granted and nothing says by whom. A renewal has \
+             to go back to the server that granted it, so a grant with no \
+             grantor is one that can never be renewed"
+                .to_string(),
+        );
+    }
+    if !yes("held_after") {
+        return Err(format!(
+            "{granted} was acknowledged and this kernel does not hold it. \
+             Everything that sends from an address now sends from nothing"
+        ));
+    }
+
+    println!(
+        "The kernel held no address, broadcast a discover from none at all, \
+         was offered {offered}, requested that same address by name, and had \
+         it acknowledged by {by} -- in {} read(s) of the queue. It holds \
+         {granted} because the segment granted it, not because the source \
+         says so.",
+        crate::record_u64(&record, "polls").unwrap_or_default()
+    );
+    Ok(())
+}
+
 /// The kernel's own event name for sending by protocol address.
 const addressed_event: &str = "kernel.network_device.addressed";
 
@@ -495,6 +594,7 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          receive queue has buffers, so buffers were returned to the device \
          and filled again. Nothing that opened the device was involved."
     );
+    verify_address(transcript)?;
     verify_addressed(transcript)?;
     verify_recall(transcript, learned)?;
     Ok(())
@@ -515,7 +615,8 @@ mod tests {
             r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":true,"refusal":"","mac":"52:54:00:12:34:56","buffers":4,"kept":true}"#,
             r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":64,"received":64,"waited":2285,"sent_again":true,"bytes":64,"polls":777281,"learned":"52:55:0a:00:02:02","answered":true}
 {"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":"","known":1,"recalled":"52:55:0a:00:02:02","found":true,"unsolicited_refusal":"not_asked_for"}
-{"schema":1,"event":"kernel.network_device.addressed","level":"info","unknown_refusal":"address_unknown","sent":true,"sent_bytes":42,"sent_refusal":"","asked_after_refusal":"10.0.2.77","answered":true,"answered_fiction":true}"#,
+{"schema":1,"event":"kernel.network_device.addressed","level":"info","unknown_refusal":"address_unknown","sent":true,"sent_bytes":42,"sent_refusal":"","asked_after_refusal":"10.0.2.77","answered":true,"answered_fiction":true}
+{"schema":1,"event":"kernel.network_device.address","level":"info","held_before":false,"discovered":true,"discover_refusal":"","offered":"10.0.2.15","offer_refusal":"","claimed":true,"claim_refusal":"","granted":"10.0.2.15","granted_by":"10.0.2.2","held_after":true,"polls":2}"#,
         )
     }
 
@@ -881,5 +982,69 @@ mod tests {
                 "{left}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn a_transcript_with_no_address_exchange_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(address_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn holding_an_address_before_asking_is_refused() {
+        // A kernel that already held one would be proving nothing by then
+        // being given it.
+        let assumed = good().replace(r#""held_before":false"#, r#""held_before":true"#);
+        let error = verify_transcript(&assumed).unwrap_err();
+        assert!(error.contains("establishes nothing about where"), "{error}");
+    }
+
+    #[test]
+    fn an_offer_that_is_never_acknowledged_is_refused() {
+        // The real failure mode this guards: a host that starts using an
+        // offered address has taken one that was never given it.
+        let unacknowledged = good().replace(
+            r#""granted":"10.0.2.15","granted_by":"10.0.2.2","held_after":true"#,
+            r#""granted":"0.0.0.0","granted_by":"0.0.0.0","held_after":false"#,
+        );
+        let error = verify_transcript(&unacknowledged).unwrap_err();
+        assert!(error.contains("An offer is not a grant"), "{error}");
+    }
+
+    #[test]
+    fn being_granted_an_address_other_than_the_one_offered_is_refused() {
+        let swapped = good().replace(r#""granted":"10.0.2.15""#, r#""granted":"10.0.2.99""#);
+        let error = verify_transcript(&swapped).unwrap_err();
+        assert!(error.contains("somebody else's"), "{error}");
+    }
+
+    #[test]
+    fn a_grant_with_no_grantor_is_refused() {
+        // A renewal has to go back to the server that granted it.
+        let anonymous = good().replace(r#""granted_by":"10.0.2.2""#, r#""granted_by":"0.0.0.0""#);
+        let error = verify_transcript(&anonymous).unwrap_err();
+        assert!(error.contains("can never be renewed"), "{error}");
+    }
+
+    #[test]
+    fn an_acknowledged_address_that_is_not_held_is_refused() {
+        let dropped = good().replace(r#""held_after":true"#, r#""held_after":false"#);
+        let error = verify_transcript(&dropped).unwrap_err();
+        assert!(error.contains("sends from nothing"), "{error}");
+    }
+
+    #[test]
+    fn nothing_offered_is_refused_with_the_reason() {
+        let quiet = good().replace(
+            r#""offered":"10.0.2.15","offer_refusal":""#,
+            r#""offered":"0.0.0.0","offer_refusal":"nothing_offered"#,
+        );
+        let error = verify_transcript(&quiet).unwrap_err();
+        assert!(error.contains("nothing_offered"), "{error}");
     }
 }

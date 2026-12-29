@@ -787,11 +787,9 @@ mod virtqueue_rings;
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue_notify;
 // The sum every internet header carries.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod internet_checksum;
 // Asking the segment for an address instead of assuming one.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod dynamic_address;
 // Reading a file from a server, which is the first inbound data this kernel
@@ -808,6 +806,10 @@ mod address_resolution;
 // anything.
 #[cfg_attr(not(test), allow(dead_code))]
 mod neighbours;
+
+// The address this kernel was granted, rather than the one it assumed.
+#[cfg_attr(not(test), allow(dead_code))]
+mod own_address;
 
 // Sending to a host by its protocol address.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -833,11 +835,9 @@ mod published_network_device;
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtio_common;
 // The IPv4 header, written and read.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod internet_header;
 // A datagram with ports on it.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod internet_udp;
 // An IPv4 packet that asks to be echoed.
@@ -1035,7 +1035,11 @@ pub fn speak_to_network_device() -> network_speech_report {
         // was never asked is refused, so this has to happen first -- and the
         // ordering is the guard, not a formality.
         let _ = published_neighbours::with_neighbours(|known| known.ask(asking_after));
-        let Ok(length) = build(&mut asking, device.mac(), [10, 0, 2, 15], asking_after) else {
+        // The sender's protocol address, which used to be the constant
+        // 10.0.2.15 and is now whatever was granted -- or all zeroes when
+        // nothing has been, which is what a host with no address honestly is.
+        let ours = own_address::address_or_unassigned();
+        let Ok(length) = build(&mut asking, device.mac(), ours, asking_after) else {
             return (false, false, 0, 0, 0, 0, None);
         };
         if device.send(&asking[..length]).is_err() {
@@ -1174,6 +1178,271 @@ pub struct network_recall_report {
     pub unsolicited_refusal: &'static str,
 }
 
+/// What came of asking the segment for an address.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_address_report {
+    /// What this kernel held before asking. Must be nothing: the point of the
+    /// whole exchange is that the address is granted and not assumed.
+    pub held_before: bool,
+    pub discovered: bool,
+    pub discover_refusal: &'static str,
+    /// The address offered, and by whom.
+    pub offered: [u8; 4],
+    pub offer_refusal: &'static str,
+    pub claimed: bool,
+    pub claim_refusal: &'static str,
+    /// The address acknowledged, which is what this kernel then holds.
+    pub granted: [u8; 4],
+    pub granted_by: [u8; 4],
+    pub held_after: bool,
+    /// What the exchange cost, in reads of the receive queue.
+    pub polls: u32,
+}
+
+/// Ask the segment for an address, and keep what it grants.
+///
+/// Four messages: a broadcast asking for anything, an offer, a request naming
+/// the offer being accepted, and an acknowledgement. The third is the one that
+/// matters for correctness -- an offer is not a grant, and a host that starts
+/// using an offered address has taken one that was never given it.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn ask_for_an_address() -> network_address_report {
+    use dynamic_address::{
+        address_named, claim_bytes, claim_request, client_port, discover_request,
+        read_acknowledgement, read_offer, reply_bytes, request_bytes, server_port,
+    };
+    use published_network_device::with_network_device;
+
+    // Chosen so that a reply meant for this exchange can be told from one
+    // meant for anybody else. Fixed rather than random: there is no source of
+    // randomness here, and inventing one that is really a constant would be
+    // worse than a constant that says so.
+    const identity: u32 = 0x414e_4f4d;
+    // Measured: both replies arrived on the FIRST read of the queue, so the
+    // exchange costs two polls when the segment is answering. This is some
+    // seven times the slowest ARP answer seen on this backend (around
+    // seventeen thousand reads), which is the nearest thing to a comparable
+    // wait, and two of these fit inside the fifteen seconds QEMU is given
+    // where two of the previous 1 << 22 did not -- that budget was never
+    // reached, it was waited out, and the run was killed.
+    const most_polls: u32 = 1 << 17;
+
+    let mut report = network_address_report {
+        held_before: own_address::address().is_some(),
+        discovered: false,
+        discover_refusal: "",
+        offered: [0; 4],
+        offer_refusal: "",
+        claimed: false,
+        claim_refusal: "",
+        granted: [0; 4],
+        granted_by: [0; 4],
+        held_after: false,
+        polls: 0,
+    };
+
+    let Ok(mac) = with_network_device(|device| device.mac()) else {
+        report.discover_refusal = "no_device";
+        return report;
+    };
+
+    // Ask. Broadcast, from no address at all, because there is none to send
+    // from yet -- which is the whole reason for asking.
+    let mut message = [0u8; request_bytes];
+    if let Err(error) = discover_request(&mut message, mac, identity) {
+        report.discover_refusal = address_named(error);
+        return report;
+    }
+    match broadcast_datagram(&message, [0; 4], [0xff; 4], client_port, server_port) {
+        Ok(()) => report.discovered = true,
+        Err(refusal) => {
+            report.discover_refusal = refusal;
+            return report;
+        }
+    }
+
+    // Listen for the offer.
+    let mut reply = [0u8; reply_bytes];
+    let offer = match awaits_datagram(mac, client_port, &mut reply, most_polls) {
+        Some((length, polls)) => {
+            report.polls += polls;
+            match read_offer(&reply[..length], mac, identity) {
+                Ok(offer) => offer,
+                Err(error) => {
+                    report.offer_refusal = address_named(error);
+                    return report;
+                }
+            }
+        }
+        None => {
+            report.offer_refusal = "nothing_offered";
+            return report;
+        }
+    };
+    report.offered = offer.address;
+
+    // Accept it, naming the server whose offer this is. An offer is not a
+    // grant: a host that starts using an offered address has taken one that
+    // was never given it.
+    let mut claim = [0u8; claim_bytes];
+    if let Err(error) = claim_request(&mut claim, mac, identity, offer.address, offer.server) {
+        report.claim_refusal = address_named(error);
+        return report;
+    }
+    match broadcast_datagram(&claim, [0; 4], [0xff; 4], client_port, server_port) {
+        Ok(()) => report.claimed = true,
+        Err(refusal) => {
+            report.claim_refusal = refusal;
+            return report;
+        }
+    }
+
+    // And the acknowledgement, which is the grant.
+    match awaits_datagram(mac, client_port, &mut reply, most_polls) {
+        Some((length, polls)) => {
+            report.polls += polls;
+            match read_acknowledgement(&reply[..length], mac, identity, offer.address) {
+                Ok(_) => {
+                    report.granted = offer.address;
+                    report.granted_by = offer.server;
+                    own_address::keep(offer.address, offer.server);
+                }
+                Err(error) => {
+                    report.claim_refusal = address_named(error);
+                    return report;
+                }
+            }
+        }
+        None => {
+            report.claim_refusal = "nothing_acknowledged";
+            return report;
+        }
+    }
+
+    report.held_after = own_address::address().is_some();
+    report
+}
+
+/// Send one UDP datagram to every host on the segment.
+///
+/// Broadcast at both layers, because a host with no address can neither be
+/// replied to nor addressed: the hardware destination is every host and so is
+/// the protocol one. This is the one send in this kernel that does **not** go
+/// through [`send_to_neighbour`], and cannot -- there is nothing to look up.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn broadcast_datagram(
+    payload: &[u8],
+    from: [u8; 4],
+    to: [u8; 4],
+    from_port: u16,
+    to_port: u16,
+) -> Result<(), &'static str> {
+    use published_network_device::with_network_device;
+    use send_to_neighbour::{frame_to, most_frame_bytes};
+
+    let mut datagram = [0u8; 640];
+    let Ok(datagram_bytes) =
+        internet_udp::write(&mut datagram, from, to, from_port, to_port, payload)
+    else {
+        return Err("datagram_refused");
+    };
+
+    let mut packet = [0u8; 680];
+    // `write` returns the length of the HEADER, not of the packet -- the same
+    // convention `ethernet` uses, and the opposite of what this code assumed
+    // at first. Reading it as the whole made the subtraction below underflow,
+    // and the kernel panicked on a slice index of 18446744073709551382.
+    let Ok(header_bytes) =
+        internet_header::write(&mut packet, from, to, 17, datagram_bytes, 0x4e49)
+    else {
+        return Err("packet_refused");
+    };
+    let packet_bytes = header_bytes + datagram_bytes;
+    // Copied through a checked slice rather than an indexed one. `write` has
+    // already refused a buffer too small for both, so this cannot fail; it is
+    // written this way because the version that could not fail did, and a
+    // panic in a send path is a frame length deciding whether this kernel
+    // keeps running.
+    let Some(room) = packet.get_mut(header_bytes..packet_bytes) else {
+        return Err("packet_refused");
+    };
+    room.copy_from_slice(&datagram[..datagram_bytes]);
+
+    with_network_device(|device| {
+        let mut frame = [0u8; most_frame_bytes];
+        let Ok(length) = frame_to(
+            &mut frame,
+            [0xff; 6],
+            device.mac(),
+            ethernet_arrival::internet,
+            &packet[..packet_bytes],
+        ) else {
+            return Err("frame_refused");
+        };
+        match device.send(&frame[..length]) {
+            Ok(()) => Ok(()),
+            Err(_) => Err("device_refused"),
+        }
+    })
+    .unwrap_or(Err("no_device"))
+}
+
+/// Read until a UDP datagram addressed to `port` arrives.
+///
+/// Returns how many bytes of payload it carried and how many reads it took.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn awaits_datagram(
+    mac: [u8; 6],
+    port: u16,
+    into: &mut [u8],
+    most_polls: u32,
+) -> Option<(usize, u32)> {
+    use ethernet_arrival::{addressed, read as read_arrival};
+    use published_network_device::with_network_device;
+
+    with_network_device(|device| {
+        let mut frame = [0u8; 1522];
+        for polls in 0..most_polls {
+            let Ok(Some(read)) = device.receive(&mut frame) else {
+                continue;
+            };
+            let Ok(seen) = read_arrival(&frame[..read], mac) else {
+                continue;
+            };
+            // Addressed here or to everybody: the offer comes back as a
+            // broadcast, because this host has no address to receive it at.
+            if seen.to != addressed::to_us && seen.to != addressed::broadcast {
+                continue;
+            }
+            if seen.carrying != ethernet_arrival::internet {
+                continue;
+            }
+            let packet = &frame[seen.body_at..seen.body_at + seen.body_bytes];
+            let Ok(header) = internet_header::read(packet) else {
+                continue;
+            };
+            let datagram = &packet[header.payload_at..header.payload_at + header.payload_bytes];
+            // The addresses come from the header and are handed in, because a
+            // UDP sum covers them: a datagram checked against the wrong pair
+            // is a datagram whose sum was never really checked.
+            let Ok(datagram_read) = internet_udp::read(datagram, header.from, header.to, port)
+            else {
+                continue;
+            };
+            let at = datagram_read.payload_at;
+            let bytes = datagram_read.payload_bytes;
+            if bytes > into.len() || at + bytes > datagram.len() {
+                continue;
+            }
+            into[..bytes].copy_from_slice(&datagram[at..at + bytes]);
+            return Some((bytes, polls + 1));
+        }
+        None
+    })
+    .ok()
+    .flatten()
+}
+
 /// What came of sending to a host by its protocol address.
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub struct network_addressed_report {
@@ -1219,7 +1488,10 @@ pub fn send_to_network_neighbour() -> network_addressed_report {
     body[4] = 6;
     body[5] = 4;
     body[6..8].copy_from_slice(&1u16.to_be_bytes());
-    body[14..18].copy_from_slice(&[10, 0, 2, 15]);
+    // Likewise: the address this kernel was granted, not one it assumed. If
+    // the grant were dropped this would go out as all zeroes, which is what
+    // makes keeping it load-bearing rather than decorative.
+    body[14..18].copy_from_slice(&own_address::address_or_unassigned());
     body[24..28].copy_from_slice(&[10, 0, 2, 2]);
 
     let mut report = network_addressed_report {

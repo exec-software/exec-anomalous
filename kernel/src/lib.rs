@@ -273,6 +273,35 @@ pub unsafe extern "C" fn kernel_main(
                 spoken.answered
             );
 
+            // Before anything is sent, ask the segment for an address. Every
+            // protocol address in this kernel used to be a constant nobody
+            // granted.
+            let address = arch::ask_for_an_address();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.address","level":"info","held_before":{},"discovered":{},"discover_refusal":"{}","offered":"{}.{}.{}.{}","offer_refusal":"{}","claimed":{},"claim_refusal":"{}","granted":"{}.{}.{}.{}","granted_by":"{}.{}.{}.{}","held_after":{},"polls":{}}}"#,
+                address.held_before,
+                address.discovered,
+                address.discover_refusal,
+                address.offered[0],
+                address.offered[1],
+                address.offered[2],
+                address.offered[3],
+                address.offer_refusal,
+                address.claimed,
+                address.claim_refusal,
+                address.granted[0],
+                address.granted[1],
+                address.granted[2],
+                address.granted[3],
+                address.granted_by[0],
+                address.granted_by[1],
+                address.granted_by[2],
+                address.granted_by[3],
+                address.held_after,
+                address.polls
+            );
+
             // Then send to that host by its protocol address alone, with no
             // hardware address named anywhere in the call.
             let addressed = arch::send_to_network_neighbour();
