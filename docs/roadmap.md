@@ -54,7 +54,9 @@ The [guarded memory layout](adr/0275-scope-sdma-mappings-to-one-copy.md)
 limits SDMA mappings to the active copy. The adapter checks revocation
 before CPU readback. The [guest address profile](adr/0276-verify-guest-gpu-addresses.md)
 submits the Ny packet without relocation and verifies the command page
-before presentation.
+before presentation. [Ny transfer sequencing](adr/0278-require-cpu-release-before-presentation.md)
+now restricts CPU mapping to the selected result and requires successful
+release before the renderer publishes a frame.
 
 Measure readback, staging and input latency separately
 before selecting a new presentation strategy.

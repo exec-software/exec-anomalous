@@ -281,6 +281,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0274 — Direct Radeon readback from the guest](0274-direct-radeon-readback-from-the-guest.md) — Check each logical copy request and receipt across the workspace, supervisor and renderer.
 - [0275 — Scope SDMA mappings to one copy](0275-scope-sdma-mappings-to-one-copy.md) — Require confirmed removal of the active mappings before reading or publishing pixels.
 - [0276 — Verify guest GPU addresses before presentation](0276-verify-guest-gpu-addresses.md) — Bind each checked readback to the submitted Radeon command page.
+- [0278 — Require CPU release before Radeon presentation](0278-require-cpu-release-before-presentation.md) — Publish a staged frame only after releasing its temporary CPU mapping.
 
 ### Decision numbers in earlier branches
 

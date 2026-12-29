@@ -148,7 +148,9 @@ If the renderer stops responding, the guest replays the frame on CPU.
 On the reference 8060S, use `./djinn run -- uniscreen-sdma-run` to try
 [Vesper's SDMA readback](docs/optional-runtime.md#radeon-sdma-readback).
 The guest selects a logical copy for each frame. Vesper maps only the
-three buffers that copy needs and removes the mappings before CPU readback.
+three buffers that copy needs and removes the GPU mappings before CPU
+readback. Its [Ny transfer policy](docs/adr/0278-require-cpu-release-before-presentation.md)
+requires a successful CPU unmap before publishing the frame.
 Use `./djinn run -- uniscreen-sdma-va-run` to let the
 [guest resolve the GPU addresses](docs/optional-runtime.md#guest-gpu-addresses)
 and verify which command page the renderer submitted.
