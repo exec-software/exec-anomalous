@@ -144,35 +144,6 @@ pub unsafe extern "C" fn kernel_main(
         fault_path.nmi_masked
     );
 
-    // The probe must run on the bootstrap processor with interrupts masked,
-    // which is still true here: nothing above enables them. It reads
-    // configuration space and measures the regions one function describes,
-    // restoring every register it writes, and maps nothing.
-    #[cfg(all(feature = "virtio_network_probe", not(test)))]
-    {
-        let report = arch::probe_virtio_network();
-        let _ = writeln!(
-            serial,
-            r#"{{"schema":1,"event":"kernel.virtio_network_probe.function","level":"info","found":{},"refusal":"{}","refused_structure":"{}","address":{},"common_base":{},"common_length":{},"notify_base":{},"notify_length":{},"notify_multiplier":{},"decode_enabled_here":{},"handshake_refusal":"{}","agreed_features":{},"status":{},"bus_master_on":{},"queue_size":{},"queue_total_length":{}}}"#,
-            report.found,
-            report.refusal,
-            report.refused_structure,
-            report.address,
-            report.common_base,
-            report.common_length,
-            report.notify_base,
-            report.notify_length,
-            report.notify_multiplier,
-            report.decode_enabled_here,
-            report.handshake_refusal,
-            report.agreed_features,
-            report.status,
-            report.bus_master_on,
-            report.queue_size,
-            report.queue_total_length
-        );
-    }
-
     if omen_address.is_null() {
         let _ = writeln!(
             serial,
@@ -240,6 +211,48 @@ pub unsafe extern "C" fn kernel_main(
         memory.accounting.data_owned,
         memory.accounting.table_owned
     );
+
+    // The probe runs here rather than earlier because installing a queue needs
+    // frames, and the allocator has only just been published. Interrupts are
+    // still masked and this is still the only processor: ordinary IRQ
+    // initialization has not begun, so the device cannot interrupt anything it
+    // is about to be allowed to write to.
+    #[cfg(all(feature = "virtio_network_probe", not(test)))]
+    {
+        let report = arch::probe_virtio_network();
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.function","level":"info","found":{},"refusal":"{}","refused_structure":"{}","address":{},"common_base":{},"common_length":{},"notify_base":{},"notify_length":{},"notify_multiplier":{},"decode_enabled_here":{},"handshake_refusal":"{}","agreed_features":{},"status":{},"bus_master_on":{},"queue_size":{},"queue_total_length":{}}}"#,
+            report.found,
+            report.refusal,
+            report.refused_structure,
+            report.address,
+            report.common_base,
+            report.common_length,
+            report.notify_base,
+            report.notify_length,
+            report.notify_multiplier,
+            report.decode_enabled_here,
+            report.handshake_refusal,
+            report.agreed_features,
+            report.status,
+            report.bus_master_on,
+            report.queue_size,
+            report.queue_total_length
+        );
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.queue","level":"info","install_refusal":"{}","queue_frames":{},"descriptor_address":{},"available_address":{},"used_address":{},"queue_enabled":{},"bus_master_granted":{},"bus_master_on":{}}}"#,
+            report.install_refusal,
+            report.queue_frames,
+            report.descriptor_address,
+            report.available_address,
+            report.used_address,
+            report.queue_enabled,
+            report.bus_master_granted,
+            report.bus_master_on
+        );
+    }
 
     // SAFETY: Memory initialization accepted the optional diagnostic aperture,
     // IF remains clear, NMI remains masked, and this is the only BSP. The

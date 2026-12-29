@@ -131,12 +131,12 @@ pub(super) fn find(
     let mut first = None;
     let mut matching = 0;
     for offset in offsets.iter().take(count.min(capability_capacity)) {
-        if let Some(found) = decode(address, *offset, &mut read) {
-            if found.kind == kind {
-                matching += 1;
-                if first.is_none() {
-                    first = Some(found);
-                }
+        if let Some(found) = decode(address, *offset, &mut read)
+            && found.kind == kind
+        {
+            matching += 1;
+            if first.is_none() {
+                first = Some(found);
             }
         }
     }

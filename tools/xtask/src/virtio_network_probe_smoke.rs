@@ -13,6 +13,7 @@ use super::*;
 
 pub(super) const feature: &str = "virtio_network_probe";
 pub(super) const probe_event: &str = "kernel.virtio_network_probe.function";
+pub(super) const queue_event: &str = "kernel.virtio_network_probe.queue";
 pub(super) const transcript_byte_limit: usize = 1 << 16;
 
 pub(super) fn build() -> Result<built_image, String> {
@@ -168,7 +169,7 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
     if status & driver_ok != 0 {
         return Err(format!(
             "`{probe_event}` set driver_ok at status {status:#x}, claiming the driver was \
-             ready before any queue existed"
+             ready when nothing has yet driven the queue"
         ));
     }
     if status & failed != 0 {
@@ -176,13 +177,9 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
             "`{probe_event}` left the device failed at status {status:#x}"
         ));
     }
-    // Nothing here grants a device the means to reach host memory.
-    if record_bool(&record, "bus_master_on") == Some(true) {
-        return Err(format!(
-            "`{probe_event}` reports the device bus mastering, which this probe must \
-             never enable"
-        ));
-    }
+    // Bus mastering is now granted, but only by the gate and only after a
+    // queue is in place, so this record is not where it is judged: the queue
+    // record below carries the grant and the conditions it must satisfy.
     // The queue size comes from the device, so it must be a power of two the
     // specification allows; a zero would mean the register was never read.
     let queue_size = numbered("queue_size")?;
@@ -217,7 +214,338 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
     );
     println!(
         "Queue verified: the device offers {queue_size} descriptors, which one queue \
-         would occupy {queue_total} bytes to hold"
+         occupies {queue_total} bytes to hold"
+    );
+    verify_queue(transcript, queue_size, queue_total)
+}
+
+/// Check the record for the queue the kernel installed.
+///
+/// This is the record that matters most, because by the time it is written the
+/// device has been granted the means to write to host memory. Every number is
+/// recomputed here from the queue size the device reported, so the kernel
+/// agreeing with itself proves nothing: the addresses it handed over must be
+/// the ones the specification's layout puts at that base.
+fn verify_queue(transcript: &str, queue_size: u64, queue_total: u64) -> Result<(), String> {
+    let mut seen = None;
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!("malformed structured record on line {}: {error}", index + 1)
+        })?;
+        if record_string(&record, "event") != Some(queue_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{queue_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let record = seen.ok_or_else(|| format!("the transcript has no `{queue_event}`"))?;
+    require_control_header(
+        &record,
+        queue_event,
+        &[
+            "install_refusal",
+            "queue_frames",
+            "descriptor_address",
+            "available_address",
+            "used_address",
+            "queue_enabled",
+            "bus_master_granted",
+            "bus_master_on",
+        ],
+    )?;
+
+    let numbered = |field: &str| -> Result<u64, String> {
+        record_u64(&record, field).ok_or_else(|| {
+            format!("event `{queue_event}` has missing or invalid number field `{field}`")
+        })
+    };
+    let boolean = |field: &str| -> Result<bool, String> {
+        record_bool(&record, field).ok_or_else(|| format!("event `{queue_event}` has no `{field}`"))
+    };
+
+    let enabled = boolean("queue_enabled")?;
+    let granted = boolean("bus_master_granted")?;
+    let mastering = boolean("bus_master_on")?;
+    let refusal = record_string(&record, "install_refusal")
+        .ok_or_else(|| format!("event `{queue_event}` has no install_refusal"))?;
+
+    // The ordering property the gate exists to hold. A device that is bus
+    // mastering without a queue it has confirmed can write wherever its
+    // registers happen to point, which is the one outcome none of the host
+    // tests can rule out on real hardware.
+    if mastering && !enabled {
+        return Err(format!(
+            "`{queue_event}` reports the device bus mastering with no queue it \
+             confirmed; the grant must come after the queue, never before"
+        ));
+    }
+    if granted && !enabled {
+        return Err(format!(
+            "`{queue_event}` granted bus mastering without an enabled queue"
+        ));
+    }
+    if !refusal.is_empty() {
+        return Err(format!(
+            "`{queue_event}` refused to install a queue: {refusal}"
+        ));
+    }
+    if !enabled {
+        return Err(format!(
+            "`{queue_event}` reports no enabled queue and gave no reason"
+        ));
+    }
+    if !mastering {
+        return Err(format!(
+            "`{queue_event}` installed a queue but the device is not bus mastering, \
+             so it cannot reach the queue it was given"
+        ));
+    }
+
+    // The frames taken must be what that many bytes needs, no more.
+    let frame_bytes = 4096;
+    let frames = numbered("queue_frames")?;
+    let expected_frames = queue_total.div_ceil(frame_bytes);
+    if frames != expected_frames {
+        return Err(format!(
+            "`{queue_event}` took {frames} frames for {queue_total} bytes; \
+             {expected_frames} is what that needs"
+        ));
+    }
+
+    let descriptor = numbered("descriptor_address")?;
+    let available = numbered("available_address")?;
+    let used = numbered("used_address")?;
+    // Zero is how a virtio device reports that a queue is absent, so an
+    // address of zero would be indistinguishable from no queue at all.
+    for (name, address) in [
+        ("descriptor_address", descriptor),
+        ("available_address", available),
+        ("used_address", used),
+    ] {
+        if address == 0 {
+            return Err(format!("`{queue_event}` gave the device {name} of zero"));
+        }
+    }
+    // The base came from the frame allocator, so it is frame aligned, and that
+    // is what makes every structure's own alignment hold.
+    if descriptor % frame_bytes != 0 {
+        return Err(format!(
+            "`{queue_event}` placed the descriptor table at {descriptor:#x}, which is \
+             not frame aligned and so did not come from the frame allocator"
+        ));
+    }
+    // Recomputed from the specification, exactly as the total above was.
+    let descriptors = queue_size * 16;
+    let available_bytes = 6 + queue_size * 2;
+    let used_offset = (descriptors + available_bytes + 3) & !3;
+    if available != descriptor + descriptors {
+        return Err(format!(
+            "`{queue_event}` put the available ring at {available:#x}; the \
+             specification puts it {descriptors} bytes after the descriptor table"
+        ));
+    }
+    if used != descriptor + used_offset {
+        return Err(format!(
+            "`{queue_event}` put the used ring at {used:#x}; the specification puts \
+             it {used_offset} bytes after the descriptor table"
+        ));
+    }
+    // Every structure must lie inside the frames that were actually taken.
+    let Some(end) = used.checked_add(6 + queue_size * 8) else {
+        return Err(format!(
+            "`{queue_event}` describes a queue that wraps the address space"
+        ));
+    };
+    if end > descriptor + frames * frame_bytes {
+        return Err(format!(
+            "`{queue_event}` describes a queue reaching {end:#x}, past the \
+             {frames} frames it took"
+        ));
+    }
+
+    println!(
+        "Queue installed: {frames} frames at {descriptor:#x}, available at \
+         {available:#x}, used at {used:#x}"
+    );
+    println!(
+        "Bus mastering granted by this kernel: {granted}; device is bus mastering: \
+         {mastering}. The grant followed the queue."
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two records a passing run produces, taken from a real QEMU boot.
+    /// The numbers are a real device's, but no assertion depends on them:
+    /// every one is recomputed from the queue size, which is the point of the
+    /// mutations below.
+    fn valid_function() -> String {
+        concat!(
+            r#"{"schema":1,"event":"kernel.virtio_network_probe.function","level":"info","#,
+            r#""found":true,"refusal":"","refused_structure":"","address":2147487744,"#,
+            r#""common_base":4261412864,"common_length":4096,"notify_base":4261425152,"#,
+            r#""notify_length":4096,"notify_multiplier":4,"decode_enabled_here":false,"#,
+            r#""handshake_refusal":"","agreed_features":4294967328,"status":11,"#,
+            r#""bus_master_on":true,"queue_size":256,"queue_total_length":6670}"#
+        )
+        .to_string()
+    }
+
+    fn valid_queue() -> String {
+        concat!(
+            r#"{"schema":1,"event":"kernel.virtio_network_probe.queue","level":"info","#,
+            r#""install_refusal":"","queue_frames":2,"descriptor_address":1585152,"#,
+            r#""available_address":1589248,"used_address":1589768,"queue_enabled":true,"#,
+            r#""bus_master_granted":true,"bus_master_on":true}"#
+        )
+        .to_string()
+    }
+
+    fn valid_transcript() -> String {
+        format!("{}\n{}", valid_function(), valid_queue())
+    }
+
+    /// Replace fields' values in the queue record.
+    fn queue_fields(changes: &[(&str, &str)]) -> String {
+        let mut record = valid_queue();
+        for (field, value) in changes {
+            let at = record
+                .find(&format!("\"{field}\":"))
+                .unwrap_or_else(|| panic!("the valid record has no {field}"));
+            let start = at + field.len() + 3;
+            let end = record[start..]
+                .find([',', '}'])
+                .map(|offset| start + offset)
+                .unwrap();
+            record = format!("{}{value}{}", &record[..start], &record[end..]);
+        }
+        format!("{}\n{record}", valid_function())
+    }
+
+    fn queue_with(field: &str, value: &str) -> String {
+        queue_fields(&[(field, value)])
+    }
+
+    /// Assert the transcript is rejected, and rejected for the stated reason
+    /// rather than for some other fault the mutation happened to introduce.
+    fn rejected_because(transcript: &str, expected: &str) {
+        match verify_transcript(transcript) {
+            Ok(()) => panic!("accepted a transcript it should refuse: expected {expected}"),
+            Err(reason) => assert!(
+                reason.contains(expected),
+                "refused for the wrong reason: wanted {expected}, got {reason}"
+            ),
+        }
+    }
+
+    #[test]
+    fn accepts_a_real_passing_run_and_portable_line_endings() {
+        verify_transcript(&valid_transcript()).unwrap();
+        let windows = valid_transcript().replace('\n', "\r\n");
+        verify_transcript(&format!("\r\n{windows}\r\n")).unwrap();
+    }
+
+    #[test]
+    fn rejects_a_run_whose_queue_record_never_arrived_or_arrived_twice() {
+        // The function record alone used to be the whole proof, so a build
+        // that silently stopped installing queues would otherwise still pass.
+        assert!(verify_transcript(&valid_function()).is_err());
+        let doubled = format!("{}\n{}\n{}", valid_function(), valid_queue(), valid_queue());
+        assert!(verify_transcript(&doubled).is_err());
+    }
+
+    #[test]
+    fn rejects_bus_mastering_that_did_not_follow_an_enabled_queue() {
+        // This is the ordering property the gate exists to hold, and the one
+        // failure that would matter on real hardware: a device permitted to
+        // write to memory with no queue it confirmed.
+        rejected_because(
+            &queue_with("queue_enabled", "false"),
+            "the grant must come after the queue",
+        );
+        // The same fault seen from the other side: this kernel granted it,
+        // with no enabled queue to justify the grant. Reached only when the
+        // device is not currently mastering, so both branches are exercised.
+        rejected_because(
+            &queue_fields(&[
+                ("queue_enabled", "false"),
+                ("bus_master_on", "false"),
+                ("bus_master_granted", "true"),
+            ]),
+            "granted bus mastering without an enabled queue",
+        );
+    }
+
+    #[test]
+    fn rejects_a_queue_the_device_cannot_reach_or_refused() {
+        // Installed but not mastering: the device holds an address it is not
+        // permitted to use, which is a silent dead end rather than a success.
+        rejected_because(
+            &queue_with("bus_master_on", "false"),
+            "it cannot reach the queue it was given",
+        );
+        // A refusal alongside an enabled queue is two answers in one record.
+        rejected_because(
+            &queue_with("install_refusal", "\"region_too_short\""),
+            "refused to install a queue: region_too_short",
+        );
+    }
+
+    #[test]
+    fn rejects_addresses_that_are_not_where_the_specification_puts_them() {
+        // Each structure is checked against an offset recomputed from the
+        // queue size, so moving any one of them is caught.
+        rejected_because(
+            &queue_with("descriptor_address", "1585153"),
+            "not frame aligned",
+        );
+        rejected_because(
+            &queue_with("available_address", "1589249"),
+            "the specification puts it 4096 bytes after the descriptor table",
+        );
+        rejected_because(
+            &queue_with("used_address", "1589769"),
+            "the specification puts it 4616 bytes after the descriptor table",
+        );
+        // Zero is how a device reports no queue at all.
+        for field in ["descriptor_address", "available_address", "used_address"] {
+            rejected_because(&queue_with(field, "0"), "of zero");
+        }
+        // Aligned to sixteen bytes but not to a frame, so it cannot have come
+        // from the frame allocator however well it suits the descriptors.
+        rejected_because(
+            &queue_with("descriptor_address", "1585168"),
+            "not frame aligned",
+        );
+    }
+
+    #[test]
+    fn rejects_a_frame_count_that_does_not_match_the_bytes_needed() {
+        // Too few frames means the device was given a queue reaching past the
+        // memory that was actually taken for it.
+        rejected_because(&queue_with("queue_frames", "1"), "2 is what that needs");
+        // More frames than the queue needs is also wrong: the gate must not
+        // take memory it does not use.
+        rejected_because(&queue_with("queue_frames", "3"), "2 is what that needs");
+    }
+
+    #[test]
+    fn rejects_a_queue_size_the_addresses_no_longer_fit() {
+        // Changing the size in the function record changes every recomputed
+        // offset, so the queue record's addresses must stop agreeing. This is
+        // what proves the offsets are derived rather than read back.
+        let moved = valid_transcript()
+            .replace(r#""queue_size":256"#, r#""queue_size":128"#)
+            .replace(r#""queue_total_length":6670"#, r#""queue_total_length":3342"#);
+        assert!(verify_transcript(&moved).is_err());
+    }
 }

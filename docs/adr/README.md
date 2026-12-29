@@ -310,6 +310,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0312 — Bind the Darwin C client to a dylib](0312-bind-the-darwin-c-client-to-a-dylib.md) — Proposed eager resolution of three imports from one independently built Mach-O library.
 - [0313 — Initialize Darwin library dependencies](0313-initialize-darwin-library-dependencies.md) — Proposed dependency ordering, a chained rebase and user-mode initialization for two Mach-O libraries.
 - [0314 — Discover Darwin images at boot](0314-discover-darwin-images-at-boot.md) — Proposed external Mach-O clients, install-name discovery and deterministic placement on one disk.
+- [0315 — Grant a device the means to reach memory](0315-grant-a-device-the-means-to-reach-memory.md) — Accepted one installed queue, each address read back before the queue is enabled and bus mastering granted only after.
 
 ### Decision numbers in earlier branches
 

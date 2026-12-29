@@ -134,6 +134,33 @@ impl device_window {
             None => false,
         }
     }
+
+    /// Write a 64-bit register as two 32-bit halves, low first.
+    ///
+    /// A device register that holds an address is 64 bits wide, but the only
+    /// width this window guarantees is 32: a single 64-bit store to a device
+    /// is not required to arrive whole. Writing the low half first means that
+    /// if the device latches after either store it holds either the old
+    /// address or a low half with the old high half, never a high half that
+    /// points somewhere new. Both halves must land, so a refused half refuses
+    /// the whole write and reports which one by returning false.
+    pub(super) fn write64(&self, offset: u32, value: u64) -> bool {
+        let Some(high) = offset.checked_add(4) else {
+            return false;
+        };
+        // Check both halves before writing either, so a refusal never leaves
+        // half an address in a register the device may already be reading.
+        if self.at(offset, 4).is_none() || self.at(high, 4).is_none() {
+            return false;
+        }
+        self.write32(offset, value as u32) && self.write32(high, (value >> 32) as u32)
+    }
+
+    pub(super) fn read64(&self, offset: u32) -> Option<u64> {
+        let high = offset.checked_add(4)?;
+        let low = self.read32(offset)? as u64;
+        Some(low | ((self.read32(high)? as u64) << 32))
+    }
 }
 
 #[cfg(test)]
@@ -172,6 +199,29 @@ mod tests {
         assert!(!window.write32(32, 1));
         assert_eq!(window.read32(32), None);
         assert_eq!(window.read8(32), None);
+    }
+
+    #[test]
+    fn a_sixty_four_bit_register_is_written_low_half_first() {
+        let mut backing = [0u32; 8];
+        let window = device_window::over(&mut backing, 32);
+        assert!(window.write64(8, 0x1234_5678_9abc_def0));
+        // Low half at the register's own offset, high half four bytes on.
+        assert_eq!(window.read32(8), Some(0x9abc_def0));
+        assert_eq!(window.read32(12), Some(0x1234_5678));
+        assert_eq!(window.read64(8), Some(0x1234_5678_9abc_def0));
+    }
+
+    #[test]
+    fn a_sixty_four_bit_write_that_would_straddle_the_end_is_refused_whole() {
+        let mut backing = [0u32; 8];
+        let window = device_window::over(&mut backing, 32);
+        // The high half would land past the end, so neither half is written.
+        assert!(!window.write64(28, u64::MAX));
+        assert_eq!(window.read32(28), Some(0));
+        assert_eq!(window.read64(28), None);
+        // And an offset whose high half cannot even be formed.
+        assert!(!window.write64(u32::MAX - 1, 1));
     }
 
     #[test]
