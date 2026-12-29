@@ -2,12 +2,12 @@
 title: "Anomalous — Darwin Mach-O adapter and trap contract"
 date: 2026-12-27
 tags: [darwin, macos, mach-o, abi, x86-64, licensing]
-status: host-only
+status: dynamic-guest
 ---
 
 # Darwin Mach-O adapter and trap contract
 
-First work on macOS support. Nothing runs in a guest yet. This records an
+The first checkpoint on December 27 covered an
 inert host adapter for one thin x86-64 Mach-O image, the Darwin trap numbering
 and return contract, and the standing rule the work sits under.
 
@@ -416,12 +416,306 @@ class, the RIP-relative displacement landing exactly on the message, and the
 declared length matching it. The crate is `no_std`, forbids unsafe code and
 allocates nothing.
 
-## Not done
+## December 28 — first guest run
 
-No guest boot and no kernel change. No Apple binary has been read, and none is
-needed for anything above.
+The same 403-byte file now runs from its declared thread entry. Its SHA-256
+is `76032087260a25c47be9ccfec722ae3ad7a1d79bc47174170c3b8857074c2caa`.
+The host file utility recognized a Mach-O 64-bit x86_64 executable and
+LLVM independently agreed with both segments. The separate policy check
+passed all 14 cases. The linked Ny object has ten allowed imports, including
+the new terminal exit binding.
 
-The completion widening must land before a failing BSD call can be answered at
-all, and that is the next step rather than a larger fixture: a program that
-cannot be told its call failed cannot get far. `dyld` itself stays out of reach
-until then, and brings the shared cache with it.
+| QEMU accelerator and CPU | RAM | Free frames at boot | BSD write | Exit | Cleanup |
+| --- | ---: | ---: | ---: | ---: | --- |
+| TCG, Nehalem | 96 MiB | 24,167 | 10 | 0 | restored |
+| TCG, Nehalem | 320 MiB | 81,511 | 10 | 0 | restored |
+| KVM, host | 96 MiB | 24,167 | 10 | 0 | restored |
+| KVM, host | 320 MiB | 81,511 | 10 | 0 | restored |
+
+The first trap carried selector `0x2000004`, fd 1 and pointer
+`0x100000189`. The Ny service replied with RAX 10, RDX 0 and carry clear.
+The retained buffer was `616e6f6d616c6f75730a` (`anomalous` plus newline).
+The caller resumed at `0x100000180` and trapped with selector `0x2000001`
+and status zero. All four runs returned QEMU debug-exit status 33 and
+passed the same transcript verifier.
+
+KVM with the Nehalem model on this AMD host stopped at the existing
+`application_cpu_amd_error_pointers` check before entry. Using the host
+CPU exposed the required capability. The admission rule is unchanged.
+
+Before extraction, the Darwin kernel configuration passed 810 host tests, including 19
+matching `darwin`. The full xtask run uncovered eleven older selections that
+still claimed an image when paired with the new feature. The affected
+selectors now decline Darwin combinations. All 613 xtask tests passed,
+including 15 in the Darwin modules. Both the Linux application and the
+supervised veil passed their two-size QEMU checks.
+
+## Source unit migration
+
+The parent now selects the Mach-O adapter in `crates/macho-adapter`
+at `v1-rc.1`. The updated Ny service in `vessels/darwin-veil` and the
+suite in `tools/darwin` are separate `v1-rc.2` candidates. Setup and
+verification covered all 51 public units. The split configuration passed
+812 host kernel tests and 15 Darwin xtask tests. The existing guest SDK
+matched all five pins. The independent NIL checkout at `0e84b4e` passed
+online and offline setup for 21 units, and its 16 freestanding runtime
+checks passed against the installed guest SDK.
+
+At this checkpoint the caller had yet to branch on a live failure. The
+[guest design](../../docs/adr/0308-run-a-static-darwin-program-through-a-ny-veil.md)
+keeps this program fixed and the [run guide](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/5601f48409804957a52a29b979b703dd69673153/README.md)
+documents the build and replay commands.
+
+## The caller checks both BSD replies (2026-12-28)
+
+[ADR 0309](../../docs/adr/0309-check-darwin-bsd-replies-in-the-caller.md)
+extends the fixture to 446 bytes. Its SHA-256 is
+`e417c10b326f8d88a9a75be9b41a1368a11c53e8ca1c85c63008feddac246e03`.
+The GNU assembler reference matched the 76 bytes of code and ten bytes
+of data. LLVM agreed on both segment descriptions. The host checked 15
+Ny policy cases and ten imports. The kernel with the Darwin feature
+passed 816 tests and the Darwin xtask modules passed 14.
+
+The first version treated the empty secondary slot on a failed native
+completion as a zero value for RDX. The [x86-64 BSD return path](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/dev/i386/systemcalls.c#L383-L411)
+leaves the original register intact on error. The revised guest reuses
+that count directly, removing the second load of EDX.
+
+The caller cleared carry and tried descriptor -1. It observed
+`(9, 10, 1)` in RAX, RDX and CF. No bytes were accepted. The caller kept
+RSI at `0x1000001b4`, set carry and retried on descriptor 1. That reply
+was `(10, 0, 0)`. Each boot reported one line, status zero and restored
+resources. The 96 and 320 MiB runs reported 24,166 and 81,510 free frames
+respectively on both TCG (Nehalem) and KVM (host CPU).
+
+For an independent check after IRETQ, GDB stopped a fresh TCG guest at
+each return address in ring three. Both unmodified runs succeeded.
+Flipping carry, adding 2^32 to RAX or setting bit 32 in RDX on either
+return produced six vector 6 faults at `0x1000001b2`. Clearing RDX on
+the first return also trapped. None of these seven runs reported success.
+The disk and code were identical in all runs.
+
+The parent pins [tools](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md) at `v1-rc.4`
+and [veil](https://github.com/exec-software/exec-anomalous-vessels-darwin-veil/blob/321999e9ec04a32c478c12a4feb7c7ff2a7a5ba8/readme.md)
+at `v1-rc.3`. All five guest SDK hashes matched. A separate NIL checkout
+at `ef38b5d` verified its 21 units online and offline and packaged all 21
+source archives. The guest SDK stays at its existing generation.
+
+## 2026-12-28 — First static Darwin library caller
+
+The [Darwin dimension](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/39584df5a9b031558d2ced2c555e114ffb97df0e)
+ships the Ny result function and x86-64 bindings together. The archive
+has one external data dependency, the caller's errno slot. The caller
+imports three library functions and contains no syscall. Its Mach-O
+SHA-256 is `a503582eb0e7c9244d04f88f9ab79f635d1253d6e02eafeada67ae59b3a10449`.
+The pinned compiler and the [NIL-0236 assembler](https://github.com/exec-software/exec-nilf/commit/4be8eb5e6a2621c97211e92e3691c37daef4379a)
+produced a 54-byte function. A Linux harness verified its result above
+4 GiB, error and retry with guards on both sides of the slot.
+
+QEMU TCG (Nehalem) and KVM (host) each reported 24,165 and 81,509 free
+frames at 96 and 320 MiB. The invalid descriptor emitted no bytes.
+The library converted positive 9 and carry into a signed -1 with errno
+9. The retry wrote `anomalous` and a newline, returned 10 and preserved
+errno. Both tasks retired and accounting returned to its initial state.
+The old 446-byte image also passed, and neither verifier accepted the
+other profile's transcript.
+
+GDB stopped fresh TCG guests immediately after each library return at
+`0x10000019a` and `0x1000001cc`. Both untouched runs passed. Toggling
+bit 32 of the result, clearing errno or clearing the saved pointer at
+either return made the caller fault at `0x1000001f8`. Clearing the guard
+after the retry produced the same fault. All seven changed runs stopped
+without a pass record. The disk and executable stayed identical.
+
+The [Dimension kit](https://github.com/exec-software/exec-anomalous-dimension/commit/99369ad68112ac3aaf28549eae61a2432e28a16b)
+checks the C declarations and the x86-64 Mach-O import names. Running
+a caller compiled from that header, selecting storage for another
+thread and resolving dynamic imports remain open.
+
+## 2026-12-28 — The public C11 consumer
+
+[Anomalous](https://github.com/exec-software/exec-anomalous/commit/1e4631916b5881b87289334af9d03263155ea003)
+compiled the [Dimension client](https://github.com/exec-software/exec-anomalous-dimension/blob/fa3b8a3516798589b028517a5456bce19b7d67cb/code/tests/darwin.c)
+with Clang 18.1.3 for `x86_64-apple-macos11`. The object imports
+`_write`, `___error` and `__exit`. [NIL-0237](https://github.com/exec-software/exec-nilf/blob/8ca1ef5d4fd177c39d0cf52c877ba5c23417c47b/docs/design/NIL-0237-darwin-freestanding-export.md)
+lets the assembler emit a native Mach-O object for the same 54-byte Ny
+function. The [Darwin dimension](https://github.com/exec-software/exec-anomalous-grimoire-darwin/commit/2d4863490fe1eeb621b160d92345fd521767e207)
+archives it with the x86-64 bindings. LLD resolves the three imports.
+Only the linked code and constant enter the static guest at their
+original addresses. The image uses `LC_UNIXTHREAD` and has SHA-256
+`030e2df2ce317a31f9db28af72c4768c07f8b9fbfd9ea6f125bee51700e8d9b4`.
+
+The 1,025-byte executable ran on TCG (Nehalem) and KVM (host) with
+24,165 free frames at 96 MiB and 81,509 at 320 MiB. The C caller
+observed -1 and errno 9 with no output on the first write. The retry
+wrote `anomalous` and a newline, returned 10 and left errno at 9.
+The pointer stayed at `0x7ffeffeffff0`. All four runs reported caller
+`c11`, three traps, two replies, exit status zero and restored resources.
+
+GDB stopped independent guests at the two C continuations
+`0x1000002fe` and `0x10000032e`. Both unchanged runs passed. Changing
+bit 32 of the result, the errno value or the saved pointer made the C
+function return 1 after the refusal or 2 after the retry. Each return
+reached the entry shim's UD2 at `0x1000002c1`. Changing the adjacent
+guard after the retry caused a kernel `runtime_stack_shape` rejection
+at exit. The stack check depends on the reviewed Clang layout.
+
+The [kit verification target](https://github.com/exec-software/exec-anomalous-dimension/blob/55321207c0dde26feaf65e0ebf7f31e07d236665/code/interop/darwin/readme.md#boot-the-c-consumer)
+compared its own C object with the one used by the OS, replayed both
+guest logs and checked the executable digest. The kit records proven
+reach for `write`, `__error` and `_exit` in this one call sequence.
+
+[ADR 0311](../../docs/adr/0311-run-the-darwin-dimension-c-consumer.md)
+records the build and admission rules. A second thread needs an
+independent errno lifetime. Loading a program with imports left to
+resolve needs a separate loader design.
+
+The 446-byte raw and 768-byte assembly clients still match the earlier
+images byte for byte. Both booted at both memory sizes. All six logs
+passed their matching verifiers. The twelve attempts to replay a log
+as either other caller failed.
+
+## 2026-12-28 — Guest binding of a separate Ny dylib
+
+[Anomalous](https://github.com/exec-software/exec-anomalous/commit/1e546519bcffa8c8f54bbce2e478f6a22ed283d1)
+uses the same C object as the static proof. LLD requires PIE when
+emitting chained fixups. The client runs at its preferred address
+and the library at `0x100003000`. No Apple runtime or SDK was used.
+The two files have the following SHA-256 digests.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `consumer.macho` | 8,568 | `c646455e3e36e84df81a4e7a3d81946018757e198a6f27454fc0c6f47a8e9fa3` |
+| `libanomalous_darwin.dylib` | 4,424 | `818ea0ea83e0ecf70d2eab4abe28a6626a61146fd90b88b192cb83efc07d22cf` |
+
+Each file appeared once in the guest disk. LLVM found three bind
+records in the client and three matching exported functions in the
+library. The table on disk contained the chained words
+`0x8010000000000000`, `0x8010000000000001` and `0x8000000000000002`.
+Before the first client instruction GDB read `0x10000323f`,
+`0x100003257` and `0x100003210` in their places. Both text pages
+matched the original files. The debugger followed all six jumps into
+the separate library, including the three calls to `__error`.
+
+QEMU TCG (Nehalem) and KVM (host) each reported 24,158 and 81,502
+free frames at 96 and 320 MiB. The two write traps resumed at
+`0x100003225`. The client observed -1 and errno 9, then 10 with errno
+still 9. The exit saved `0x100003255` and the kernel restored every
+lease. Both unchanged debugger runs passed. Changing the result's
+upper bits, errno or the saved pointer made the C function return 1
+after refusal or 2 after retry. Both returns reached `0x1000003d1`.
+Changing the guard at exit produced `runtime_stack_shape`.
+
+Changing a link-edit byte in either embedded file on a copy of the
+disk triggered Threshold's kernel-load refusal on the VGA console
+before serial initialization. That experiment exercises the outer
+disk check. The [loader decision](../../docs/adr/0312-bind-the-darwin-c-client-to-a-dylib.md)
+separately describes the kernel's checks on both complete files.
+
+The [Dimension proof](https://github.com/exec-software/exec-anomalous-dimension/commit/1d86054e55f182c33f3d5103c272b205e089686a)
+compiled the same C object independently. It compared the import and
+export names, verified the executable and library digests, and replayed
+the two guest logs. Both dynamic runs failed static verification.
+Both static runs failed dynamic verification.
+
+The full four-profile rerun at both memory sizes passed. All eight
+transcripts passed their own verifier, and all 24 mismatched replays
+failed. The three earlier static executables stayed byte-identical.
+The normal disk contained neither dynamic file.
+
+## 2026-12-28 — Two dependent libraries and a local rebase
+
+The [startup controller](https://github.com/exec-software/exec-anomalous/commit/f527d9c4549b5ce37d4c497550dabb9726a31f28)
+runs the original Dimension C object. Bindings provides `_write` and
+`__exit`. Reply provides `___error` and the Ny function used by the
+write wrapper. The original Mach-O files occurred once each in the
+boot disk. Independent OS and kit builds produced identical disks.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `consumer.macho` | 8,568 | `9d569ce0db62b7d09eb59dfe0e535dd62522ae73a36be497102166deb8745202` |
+| `libanomalous_darwin.dylib` | 8,632 | `288691ab88d038f5ae2f319d445d894874e63e4fe6a91311225bdd07b5c2fe2e` |
+| `libanomalous_reply.dylib` | 8,584 | `f8534e61563c52db10e1bd27bf3f594cde5484a8021a4ac82f0fe38dca19122c` |
+
+In QEMU TCG, GDB compared all six live pages against the files after
+accounting for four binds and one rebase. It observed the reply
+initializer at `0x100006386` read the slid pointer to `0x1000063b0`.
+Bindings ran next at `0x1000033bf`. The marker progressed from zero to
+`0x7265706c79000001` and then `0x626f756e64000002`. The debugger
+followed all six C calls and both transfers to the Ny result function.
+
+Six additional guests checked what could prevent completion.
+
+| Change to the live test process | Observed result |
+| --- | --- |
+| Reverse the initializer order | User fault at `0x1000033e0` |
+| Skip bindings initialization | User fault at `0x10000042e` |
+| Put the original file offset in RAX immediately after loading the pointer | User fault at `0x1000063aa` before dereference |
+| Damage the final marker separately at the invalid write, retry and exit | All three reported `runtime_stack_shape` |
+
+The register substitution left the read-only page intact. In a separate
+disk check, changing one link-edit byte in each of three disposable
+copies triggered the Threshold refusal before kernel entry.
+
+TCG and KVM both showed 24,154 free frames at 96 MiB and 81,498 at
+320 MiB. The nine application records matched across all four boots.
+The client observed -1 and errno 9, wrote ten bytes, preserved errno
+and exited with status zero. Both roots and all leases were released.
+[ADR 0313](../../docs/adr/0313-initialize-darwin-library-dependencies.md)
+records the bounds of the private startup convention.
+
+The [Dimension kit](https://github.com/exec-software/exec-anomalous-dimension/commit/e46fcbec022bf158c0943f943f8989ae846f7bda)
+independently compiled the same C source and checked the four binds,
+two initializer offsets, rebase and three file digests. It replayed
+both startup transcripts and rejected them under the single-library
+profile. The public header and C object are unchanged.
+
+All 826 kernel tests for the startup profile passed. Both real-file
+adapter tests passed. The five Darwin profiles produced ten accepted
+logs and rejected all 40 mismatched replays. The four earlier programs
+and single-provider dylib remained byte-identical. Rebuilding the
+single-provider disk changed the embedded kernel and its manifest
+entry and hashes. Both independent builds agreed on the new disk.
+
+## 2026-12-28 — External executables and dependency discovery
+
+Two independent builds produced the same 16 MiB discovery disk with
+SHA-256 `8f0d20eed6534842de87244058f55d23ee7d8016443de74968b1316de5c5daf9`.
+Each library from the startup test occurs once. No client occurs on
+disk. The [public kit](https://github.com/exec-software/exec-anomalous-dimension/commit/2c2088af9847ed9cf75d05a08a14ce8832c73d6b)
+compiles both clients and independently checks their dependency graphs.
+A third object came from the [runtime example](https://github.com/exec-software/exec-anomalous-grimoire-darwin/blob/93e2377574ffc3664dea39d24b6873d5b6e8182c/readme.md#link-a-separate-c-object)
+compiled with `-O2` and linked with `make link-client`.
+
+| Client | Bytes | Entry offset | Direct libraries | Imports | Output before newline |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Original | 8,568 | `0x3f8` | 2 | 3 | `anomalous` |
+| Transitive | 8,520 | `0x3c0` | 1 | 2 | `relocated` |
+| Separate object | 8,568 | `0x400` | 2 | 3 | `third pie` |
+
+All three programs passed under TCG and KVM with 24,150 free frames
+at 96 MiB and 81,494 at 320 MiB. The application records matched
+across engines for each client and memory size. GDB compared six live
+pages for both public clients at both placements. The preferred base
+and all link edits stayed unmapped. It observed the rebased word,
+both initializer calls in dependency order and both transfers into Ny.
+The guest observed errno go from 0 to 9 and stay at 9, wrote ten bytes,
+exited with status zero and returned all leases.
+
+Initially `-O0` and `-O2` failed during admission. Both changed the
+text alignment exponent from 0 to 4. After checking the declared
+alignment and actual offset together, Clang 18.1.3 builds at `-O0`,
+`-O1`, `-O2`, `-O3`, `-Os` and `-Oz` passed in both link orders and at
+both memory sizes. All 24 TCG runs used the same disk. Eight distinct
+file digests occurred across the twelve links.
+
+Replay rejected 24 substitutions of another executable and 60 attempts
+to use an earlier profile. Changing each application field in turn
+produced 346 further rejections. Ten malformed firmware cases stopped
+before readiness, including incorrect sizes, a digest mismatch and
+two inconsistent bind chains supplied with matching digests. Threshold
+rejected each separately damaged provider before entering the kernel.
+
+The [discovery decision](../../docs/adr/0314-discover-darwin-images-at-boot.md)
+records the remaining dependencies on a private C shim, the two
+pinned libraries and a fixed call sequence.

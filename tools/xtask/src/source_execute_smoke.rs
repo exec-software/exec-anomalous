@@ -36,6 +36,12 @@ pub(super) fn selected(features: &[&str]) -> bool {
             matches!(
                 *value,
                 "fault_test"
+                    | darwin_application_smoke::feature
+                    | darwin_application_smoke::runtime_feature
+                    | darwin_application_smoke::c_feature
+                    | darwin_application_smoke::dynamic_feature
+                    | darwin_application_smoke::startup_feature
+                    | darwin_application_smoke::discovery_feature
                     | "circle_test"
                     | "control_test"
                     | "rite_test"

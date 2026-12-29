@@ -218,6 +218,21 @@ it. Searches and changes to the view preserve the file's identity and history.
   and names the next segment's 112 KiB zero-fill range `.bss`. The
   guest stops at the request to protect 16 KiB of libc globals.
   The dynamic program has yet to enter. Anomalous cannot launch APKs.
+- Five x86-64 Mach-O tests exercise Darwin calls from user
+  space. The [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
+  checks BSD registers. An assembly program and the public
+  [Dimension C11 client](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/tests/darwin.c)
+  link the [Ny runtime](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/17b1ca2b2697e29cc5328f60f4f80d067b200226)
+  statically. A [fourth test](docs/optional-runtime.md#darwin-dynamic-linking)
+  runs the same C client with a separate dylib. Anomalous resolves its
+  three imports at load time and seals the pointer table.
+  The [startup test](docs/optional-runtime.md#darwin-library-startup) splits
+  the runtime across two libraries, rebases a local pointer and runs both
+  initializers in dependency order before entering C.
+  All four library callers check that an invalid write returns -1 and sets errno to `EBADF`,
+  retry on stdout, write ten bytes and exit with status zero. A separate
+  Ny service handles the traps. Each test admits fixed project-built inputs.
+  General macOS applications remain unsupported.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.
@@ -348,7 +363,22 @@ Make and an initialized `grimoire/matrix` submodule. See the
 and [application kit decision](docs/adr/0177-name-a-library-a-dimension-and-publish-the-kit-alongside.md)
 for the division of responsibilities.
 
-### Android and native checks
+### Darwin, Android and native checks
+
+With the [pinned guest SDK](docs/optional-runtime.md#pinned-guest-sdk),
+run `./djinn run -- darwin-application-smoke` to boot the Mach-O test at
+96 and 320 MiB. For the library caller, follow the
+[additional assembler setup](docs/optional-runtime.md#darwin-runtime)
+and run `./djinn run -- darwin-runtime-smoke`. To compile and boot the
+public header consumer, follow the [C11 setup](docs/optional-runtime.md#darwin-c-consumer)
+and run `./djinn run -- darwin-c-smoke`. With the same inputs, run
+`./djinn run -- darwin-dynamic-smoke` to test guest binding. Run
+`./djinn run -- darwin-startup-smoke` to check both library initializers
+and the rebased pointer. To run two external programs on one disk,
+follow the [discovery setup](docs/optional-runtime.md#darwin-image-discovery)
+and run `./djinn run -- darwin-discovery-smoke`. The separate
+`./djinn run -- darwin-image-inspect` command
+checks the file format without an SDK or a guest boot.
 
 To exercise the ELF parser and the Android runtime planner on the host, run
 `cargo test --locked -p anomalous-elf-adapter --lib --features android_image`.

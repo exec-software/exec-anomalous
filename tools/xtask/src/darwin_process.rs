@@ -48,7 +48,7 @@ fn protection(value: u32) -> String {
     text
 }
 
-fn sha256(bytes: &[u8]) -> Result<String, String> {
+pub(super) fn sha256(bytes: &[u8]) -> Result<String, String> {
     let mut child = Command::new("sha256sum")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -92,46 +92,89 @@ fn segment_command(name: &[u8], entry: &segment) -> Vec<u8> {
     bytes
 }
 
-/// Raw BSD traps, with no library and no dynamic linker: `write` the fixed
-/// message to descriptor 1, then `exit(0)`. The displacement to the message is
-/// computed rather than written out, so editing the prologue cannot silently
-/// leave it pointing at the wrong bytes.
+/// The caller checks each BSD reply before making its next call. Set CF to
+/// the opposite of the expected result immediately before each SYSCALL, then
+/// branch on it before any instruction can overwrite the returned flags.
 fn fixture_code() -> Vec<u8> {
     let write = darwin_trap::unix_selector(darwin_trap::unix_number::write) as u32;
     let exit = darwin_trap::unix_selector(darwin_trap::unix_number::exit) as u32;
+    let count = fixture_message.len() as u32;
     let mut code = Vec::new();
-    // mov $write, %eax
-    code.push(0xb8);
-    code.extend_from_slice(&write.to_le_bytes());
-    // mov $1, %edi
-    code.extend_from_slice(&[0xbf, 0x01, 0x00, 0x00, 0x00]);
-    // lea message(%rip), %rsi
-    let lea = code.len();
-    code.extend_from_slice(&[0x48, 0x8d, 0x35, 0, 0, 0, 0]);
-    // mov $len, %edx
-    code.push(0xba);
-    code.extend_from_slice(&(fixture_message.len() as u32).to_le_bytes());
-    code.extend_from_slice(&[0x0f, 0x05]);
-    // mov $exit, %eax ; xor %edi, %edi ; syscall
+    let mut failures = Vec::new();
+    let mut lea = 0;
+    for (fd, set_flags, bad_carry, expected) in [
+        (u32::MAX, 0xf8, 0x73, 9), // write(-1, ...) with CLC, JNC on missing EBADF carry
+        (1, 0xf9, 0x72, count as u8), // write(1, ...) with STC, JC on error
+    ] {
+        code.push(0xb8); // mov $write, %eax
+        code.extend_from_slice(&write.to_le_bytes());
+        code.push(0xbf); // mov $fd, %edi
+        code.extend_from_slice(&fd.to_le_bytes());
+        if fd == u32::MAX {
+            // Retry directly with the RSI and RDX preserved across EBADF.
+            lea = code.len();
+            code.extend_from_slice(&[0x48, 0x8d, 0x35, 0, 0, 0, 0]); // lea message(%rip), %rsi
+            code.push(0xba); // mov $count, %edx
+            code.extend_from_slice(&count.to_le_bytes());
+        }
+        code.extend_from_slice(&[set_flags, 0x0f, 0x05]); // clc/stc, syscall
+
+        code.push(bad_carry);
+        failures.push(code.len());
+        code.push(0);
+        code.extend_from_slice(&[0x48, 0x83, 0xf8, expected, 0x75]); // cmp $expected, %rax; jne
+        failures.push(code.len());
+        code.push(0);
+        if fd == u32::MAX {
+            code.extend_from_slice(&[0x48, 0x83, 0xfa, count as u8]); // cmp $count, %rdx
+        } else {
+            code.extend_from_slice(&[0x48, 0x85, 0xd2]); // test %rdx, %rdx
+        }
+        code.push(0x75); // jne
+        failures.push(code.len());
+        code.push(0);
+    }
+    // mov $exit, %eax; xor %edi, %edi; syscall
     code.push(0xb8);
     code.extend_from_slice(&exit.to_le_bytes());
     code.extend_from_slice(&[0x31, 0xff, 0x0f, 0x05]);
 
-    let message_at = code.len();
-    let displacement = (message_at - (lea + 7)) as i32;
+    // A mismatched reply or a returning exit must never reach the message.
+    let fail = code.len();
+    code.extend_from_slice(&[0x0f, 0x0b]); // ud2
+    for offset in failures {
+        code[offset] = i8::try_from(fail - (offset + 1)).expect("short branch to ud2") as u8;
+    }
+    let displacement = (code.len() - (lea + 7)) as i32;
     code[lea + 3..lea + 7].copy_from_slice(&displacement.to_le_bytes());
     code.extend_from_slice(fixture_message);
     code
 }
 
-/// Compose the whole image. `LC_UNIXTHREAD` names the entry as an address, so
+pub(super) fn fixture() -> Vec<u8> {
+    image_with_code(&fixture_code())
+}
+
+const command_bytes: u32 = 72 + 72 + 184;
+const header_end: usize = 32 + command_bytes as usize;
+
+pub(super) fn image_with_code(code: &[u8]) -> Vec<u8> {
+    image_with_entry(code, text_base + header_end as u64)
+}
+
+/// Keep the linked caller at its own absolute address. Code includes all
+/// padding from the end of the Mach-O load commands through the first byte.
+pub(super) fn image_with_entry(code: &[u8], entry: u64) -> Vec<u8> {
+    let mut image = image_header(header_end + code.len(), entry);
+    image.extend_from_slice(code);
+    image
+}
+
+/// Compose the shared static image header. `LC_UNIXTHREAD` names the entry as an address, so
 /// the image is not position independent and must not claim to be: a loader
 /// that slid it would send control somewhere else entirely.
-pub(super) fn fixture() -> Vec<u8> {
-    let code = fixture_code();
-    let command_bytes: u32 = 72 + 72 + 184;
-    let header_end = 32 + command_bytes as usize;
-    let text_file_bytes = (header_end + code.len()) as u64;
+pub(super) fn image_header(image_bytes: usize, entry: u64) -> Vec<u8> {
+    let text_file_bytes = image_bytes as u64;
 
     let mut image = Vec::new();
     image.extend_from_slice(&macho::mh_magic_64.to_le_bytes());
@@ -168,7 +211,7 @@ pub(super) fn fixture() -> Vec<u8> {
     image.extend_from_slice(&x86_thread_state64.to_le_bytes());
     image.extend_from_slice(&x86_thread_state64_count.to_le_bytes());
     let mut state = [0u64; 21];
-    state[macho::thread_state_rip] = text_base + header_end as u64;
+    state[macho::thread_state_rip] = entry;
     // A stack the guest will supply; recorded so the entry state is complete.
     state[macho::thread_state_rsp] = 0x7ffe_fff0_0000;
     for register in state {
@@ -176,7 +219,6 @@ pub(super) fn fixture() -> Vec<u8> {
     }
 
     debug_assert_eq!(image.len(), header_end);
-    image.extend_from_slice(&code);
     image
 }
 
@@ -424,21 +466,41 @@ mod tests {
     }
 
     #[test]
-    fn the_embedded_traps_are_bsd_write_and_exit() {
+    fn the_guest_checks_carry_and_both_registers_and_retries_with_the_original_arguments() {
         let code = fixture_code();
-        let write = darwin_trap::classify(selector_at(&code, 0)).unwrap();
-        assert_eq!(write.class, darwin_trap::trap_class::unix);
-        assert_eq!(write.number, darwin_trap::unix_number::write);
-
-        // The exit sequence follows the write syscall.
-        let exit_at = code
-            .windows(2)
-            .position(|pair| pair == [0x0f, 0x05])
-            .expect("a syscall instruction")
-            + 2;
-        let exit = darwin_trap::classify(selector_at(&code, exit_at)).unwrap();
+        assert_eq!(fixture().len(), 446);
+        // Only the first write sets RSI and RDX. The retry proceeds directly
+        // from MOV fd to STC and SYSCALL with the original pointer and count.
+        assert_eq!(&code[10..13], &[0x48, 0x8d, 0x35]);
+        assert_eq!(code[17], 0xba);
+        assert_eq!(&code[18..22], &(fixture_message.len() as u32).to_le_bytes());
+        assert_eq!(&code[33..37], &[0x48, 0x83, 0xfa, 10]); // cmpq $10, %rdx
+        assert_eq!(&code[60..63], &[0x48, 0x85, 0xd2]); // testq %rdx, %rdx
+        for (at, fd, resume, flags, carry_branch, result, rdx_branch) in [
+            (0, u32::MAX, 25, 0xf8, 0x73, 9, 37),
+            (39, 1, 52, 0xf9, 0x72, 10, 63),
+        ] {
+            let write = darwin_trap::classify(selector_at(&code, at)).unwrap();
+            assert_eq!(write.class, darwin_trap::trap_class::unix);
+            assert_eq!(write.number, darwin_trap::unix_number::write);
+            assert_eq!(code[at + 5], 0xbf);
+            assert_eq!(&code[at + 6..at + 10], &fd.to_le_bytes());
+            assert_eq!(&code[resume - 3..resume], &[flags, 0x0f, 0x05]);
+            assert_eq!(&code[resume + 2..resume + 6], &[0x48, 0x83, 0xf8, result]);
+            for (branch, opcode) in [
+                (resume, carry_branch),
+                (resume + 6, 0x75),
+                (rdx_branch, 0x75),
+            ] {
+                assert_eq!(code[branch], opcode);
+                assert_eq!(branch as i32 + 2 + i32::from(code[branch + 1] as i8), 74);
+            }
+        }
+        let exit = darwin_trap::classify(selector_at(&code, 65)).unwrap();
         assert_eq!(exit.class, darwin_trap::trap_class::unix);
         assert_eq!(exit.number, darwin_trap::unix_number::exit);
+        assert_eq!(&code[70..74], &[0x31, 0xff, 0x0f, 0x05]);
+        assert_eq!(&code[74..76], &[0x0f, 0x0b]);
     }
 
     #[test]
@@ -453,22 +515,6 @@ mod tests {
         // RIP points past the instruction when the displacement is applied.
         let target = (lea + 7) as i64 + i64::from(displacement);
         assert_eq!(&code[target as usize..], fixture_message);
-    }
-
-    #[test]
-    fn the_declared_length_matches_the_message() {
-        let code = fixture_code();
-        let mov_edx = code
-            .windows(1)
-            .position(|byte| byte == [0xba])
-            .expect("a mov $imm32, %edx");
-        let length = u32::from_le_bytes([
-            code[mov_edx + 1],
-            code[mov_edx + 2],
-            code[mov_edx + 3],
-            code[mov_edx + 4],
-        ]);
-        assert_eq!(length as usize, fixture_message.len());
     }
 
     #[test]
