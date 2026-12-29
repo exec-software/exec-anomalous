@@ -225,6 +225,111 @@ fn verify_clock(transcript: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The kernel's own event name for giving up on packets that waited too long.
+const expiry_event: &str = "kernel.network_device.expiry";
+
+/// Whether packets that waited past answering are ever taken back.
+///
+/// The first use of the clock. A packet held for an address that never answers
+/// used to hold its slot for the whole of boot; this is whether a clock reading
+/// actually frees it, and -- the part that matters -- whether it is a clock
+/// reading doing the work rather than the sweep simply dropping whatever it
+/// finds.
+fn verify_expiry(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(expiry_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{expiry_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{expiry_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+
+    let waiting_before = count("waiting_before");
+    if waiting_before == 0 {
+        return Err(
+            "nothing was waiting for an address, so there was nothing to give \
+             up on and this measures nothing. The run above is supposed to \
+             leave a packet held for a stranger"
+                .to_string(),
+        );
+    }
+
+    // The control, carried in the record itself. A sweep taken before anything
+    // has waited long enough must free nothing: one that empties the table
+    // whatever the clock says is not an expiry, it is a drop.
+    let budget = count("waits_for");
+    let early = count("swept_early");
+    if early != 0 {
+        return Err(format!(
+            "a sweep taken after {} tick(s) gave up on {early} packet(s) against \
+             a budget of {budget}. Measured with the clock taken out of the \
+             comparison: this is exactly what that looks like, and it is a drop \
+             wearing an expiry's name",
+            count("longest_wait_before")
+        ));
+    }
+
+    let waited = count("waited_ticks");
+    if waited <= budget {
+        return Err(format!(
+            "only {waited} tick(s) passed against a budget of {budget}, so \
+             nothing had waited long enough yet and the sweep below proves \
+             nothing either way"
+        ));
+    }
+
+    let swept = count("swept");
+    if swept == 0 {
+        return Err(format!(
+            "{waiting_before} packet(s) waited {waited} tick(s), past a budget \
+             of {budget}, and none was given up on. Measured by freezing the \
+             clock the sweep reads: a packet held for an address that never \
+             answers then keeps its slot for the whole of boot"
+        ));
+    }
+    if swept > waiting_before {
+        return Err(format!(
+            "{swept} packet(s) were given up on but only {waiting_before} were \
+             waiting"
+        ));
+    }
+
+    let left = count("waiting_after");
+    if left + swept != waiting_before {
+        return Err(format!(
+            "{waiting_before} were waiting, {swept} given up on and {left} left: \
+             a slot went missing or appeared from nowhere"
+        ));
+    }
+
+    println!(
+        "Packets that waited past answering are taken back: {waiting_before} was \
+         waiting, a sweep at {} tick(s) old gave up on none of them against a \
+         budget of {budget} ({} ms), and after {waited} tick(s) had passed a \
+         second sweep gave up on {swept}, leaving {left}. The first sweep is the \
+         control and it is in the record: without a clock in the comparison it \
+         frees the packet immediately, and with the clock frozen the second one \
+         frees nothing though the world moved on.",
+        count("longest_wait_before"),
+        budget * 10
+    );
+    Ok(())
+}
+
 /// The kernel's own event name for arming the device's interrupt.
 const armed_event: &str = "kernel.network_device.armed";
 
@@ -1281,6 +1386,7 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          and filled again. Nothing that opened the device was involved."
     );
     verify_clock(transcript)?;
+    verify_expiry(transcript)?;
     verify_armed(transcript)?;
     verify_interrupts(transcript)?;
     verify_signals(transcript)?;
@@ -1312,6 +1418,7 @@ mod tests {
 {"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1,"pin_asserted_afterwards":false,"pin_checked_afterwards":true}
 {"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}
 {"schema":1,"event":"kernel.network_device.clock","level":"info","interrupts_were_on":true,"before":0,"after":1,"advanced":true,"reads":71100,"enabled_inside":false,"enabled_after":true,"ticks_a_second":99}
+{"schema":1,"event":"kernel.network_device.expiry","level":"info","waiting_before":1,"longest_wait_before":1,"swept_early":0,"waited_ticks":101,"reads":8589500,"swept":1,"waiting_after":0,"longest_wait_after":0,"waits_for":100}
 {"schema":1,"event":"kernel.network_device.armed","level":"info","published":true,"line":11,"unmasked":true,"serviced":1,"unreadable":0,"last_signal":1,"pin_asserted":false,"still_unmasked":true}"#,
         )
     }
@@ -2262,5 +2369,71 @@ mod tests {
         let still = good().replace(r#""ticks_a_second":99"#, r#""ticks_a_second":0"#);
         let error = verify_transcript(&still).unwrap_err();
         assert!(error.contains("stands for no span of time"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_expiry_reading_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(expiry_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn an_expiry_with_nothing_waiting_is_refused() {
+        // Otherwise sweeping an empty table passes for working expiry.
+        let empty = good().replace(r#""waiting_before":1"#, r#""waiting_before":0"#);
+        let error = verify_transcript(&empty).unwrap_err();
+        assert!(error.contains("measures nothing"), "{error}");
+    }
+
+    #[test]
+    fn an_early_sweep_that_freed_something_is_refused() {
+        // Controlled live by taking the clock out of the comparison: the packet
+        // is then dropped at one tick old against a budget of a hundred.
+        let eager = good().replace(r#""swept_early":0"#, r#""swept_early":1"#);
+        let error = verify_transcript(&eager).unwrap_err();
+        assert!(error.contains("drop wearing an expiry's name"), "{error}");
+    }
+
+    #[test]
+    fn an_expiry_measured_before_the_budget_elapsed_is_refused() {
+        let hasty = good().replace(r#""waited_ticks":101"#, r#""waited_ticks":100"#);
+        let error = verify_transcript(&hasty).unwrap_err();
+        assert!(error.contains("proves nothing either way"), "{error}");
+    }
+
+    #[test]
+    fn a_packet_that_waited_out_and_was_kept_is_refused() {
+        // Controlled live by freezing the clock the sweep reads: the packet
+        // keeps its slot for the whole of boot though 101 ticks passed.
+        let kept = good()
+            .replace(r#""swept":1"#, r#""swept":0"#)
+            .replace(r#""waiting_after":0"#, r#""waiting_after":1"#);
+        let error = verify_transcript(&kept).unwrap_err();
+        assert!(error.contains("whole of boot"), "{error}");
+    }
+
+    #[test]
+    fn giving_up_on_more_than_was_waiting_is_refused() {
+        let extra = good().replace(r#""swept":1"#, r#""swept":2"#);
+        let error = verify_transcript(&extra).unwrap_err();
+        assert!(error.contains("only 1 were waiting"), "{error}");
+    }
+
+    #[test]
+    fn slots_that_do_not_add_up_are_refused() {
+        // The three counts are checked against each other, so a slot that went
+        // missing or appeared from nowhere is caught even when each number
+        // looks reasonable alone.
+        let lost = good().replace(r#""waiting_before":1"#, r#""waiting_before":3"#);
+        let error = verify_transcript(&lost).unwrap_err();
+        assert!(
+            error.contains("went missing or appeared from nowhere"),
+            "{error}"
+        );
     }
 }

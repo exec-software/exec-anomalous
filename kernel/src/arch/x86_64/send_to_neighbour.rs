@@ -123,7 +123,7 @@ pub(super) fn send_to(protocol: [u8; 4], carrying: u16, body: &[u8]) -> Result<u
         // the address is unknown either way, and the packet is gone either
         // way. What changes is whether anything can finish the job later.
         let _ = super::published_waiting_packets::with_waiting_packets(|packets| {
-            packets.hold(protocol, carrying, body)
+            packets.hold(protocol, carrying, body, super::quiet_moment::tick_now())
         });
         return Err(unsent::address_unknown);
     };

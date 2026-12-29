@@ -349,6 +349,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0341 — Being pinged](0341-being-pinged.md) — Accepted answering an echo request addressed to this kernel, refusing one whose own checksum is wrong under a sound header, and named the gap that a packet is never queued behind an address this kernel has yet to ask about.
 - [0342 — A first word to a stranger](0342-a-first-word-to-a-stranger.md) — Accepted holding a packet's payload until the answer naming its destination arrives, closing the gap that every first word to a host this kernel had not already heard from was built and then dropped.
 - [0343 — A moment in which to read a clock](0343-a-moment-in-which-to-read-a-clock.md) — Accepted masking interrupts around a clock read so a caller outside an interrupt gate can take one soundly, correcting the claim that this kernel has no clock, and measured that forgetting to restore stops the clock dead.
+- [0344 — Giving up on what waited too long](0344-giving-up-on-what-waited-too-long.md) — Accepted giving up on a held packet once it has waited past answering, the first use of that clock, with the sweep declining to act and then acting with nothing changed but the time.
 
 ### Decision numbers in earlier branches
 

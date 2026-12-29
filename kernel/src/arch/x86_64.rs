@@ -1278,6 +1278,90 @@ pub fn ask_whether_a_clock_is_running() -> network_clock_report {
     }
 }
 
+/// What came of giving up on packets that waited past answering.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_expiry_report {
+    /// What was waiting, and how long the oldest had waited, before any of
+    /// this. These are the packets the stranger run left behind.
+    pub waiting_before: usize,
+    pub longest_wait_before: u64,
+    /// A sweep taken **before** anything had waited long enough. This must
+    /// free nothing: a sweep that empties the table whatever the clock says is
+    /// not an expiry, it is a drop.
+    pub swept_early: usize,
+    /// How far the clock moved while waiting for the budget to elapse, and how
+    /// many reads that took.
+    pub waited_ticks: u64,
+    pub reads: u32,
+    /// The sweep taken once the budget had elapsed, and what was left.
+    pub swept: usize,
+    pub waiting_after: usize,
+    pub longest_wait_after: u64,
+    /// The budget itself, in ticks, so the record carries the number it was
+    /// judged against rather than leaving a reader to look it up.
+    pub waits_for: u64,
+}
+
+/// Give up on packets that have waited past answering.
+///
+/// The first use of [ADR 0343](../../../docs/adr/0343-a-moment-in-which-to-read-a-clock.md)'s
+/// clock, and what it was built for. The stranger run leaves packets waiting
+/// for an address, and until now **nothing ever took them back**.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn give_up_on_what_waited_too_long() -> network_expiry_report {
+    use waiting_packets::waits_for;
+
+    // Bounded: a clock that stopped must not hang the run. Sized from the
+    // measured cost of one tick, with room to spare.
+    const most_reads: u32 = 1 << 26;
+
+    let began = quiet_moment::tick_now();
+
+    // Read what is waiting, and take the early sweep, under one borrow. The
+    // spin below takes none: holding the table while waiting a whole second
+    // would shut out the handler that is the only thing able to empty it.
+    let (waiting_before, longest_wait_before, swept_early) =
+        published_waiting_packets::with_waiting_packets(|packets| {
+            (
+                packets.held_count(),
+                packets.longest_wait(began).unwrap_or_default(),
+                packets.expire(began, waits_for),
+            )
+        })
+        .unwrap_or((0, 0, 0));
+
+    let mut reads = 0;
+    let mut now = began;
+    while now.saturating_sub(began) <= waits_for && reads < most_reads {
+        reads += 1;
+        now = quiet_moment::tick_now();
+        core::hint::spin_loop();
+    }
+
+    let (swept, waiting_after, longest_wait_after) =
+        published_waiting_packets::with_waiting_packets(|packets| {
+            let swept = packets.expire(now, waits_for);
+            (
+                swept,
+                packets.held_count(),
+                packets.longest_wait(now).unwrap_or_default(),
+            )
+        })
+        .unwrap_or((0, 0, 0));
+
+    network_expiry_report {
+        waiting_before,
+        longest_wait_before,
+        swept_early,
+        waited_ticks: now.saturating_sub(began),
+        reads,
+        swept,
+        waiting_after,
+        longest_wait_after,
+        waits_for,
+    }
+}
+
 /// What came of actually arming the device's interrupt.
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub struct network_armed_report {

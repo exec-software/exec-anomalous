@@ -741,6 +741,26 @@ pub unsafe extern "C" fn kernel_main(
             clock.ticks_a_second
         );
 
+        // And the first use of that clock: give up on packets that waited past
+        // answering. The stranger run above leaves some waiting, and until now
+        // nothing ever took them back.
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        let expiry = arch::give_up_on_what_waited_too_long();
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.network_device.expiry","level":"info","waiting_before":{},"longest_wait_before":{},"swept_early":{},"waited_ticks":{},"reads":{},"swept":{},"waiting_after":{},"longest_wait_after":{},"waits_for":{}}}"#,
+            expiry.waiting_before,
+            expiry.longest_wait_before,
+            expiry.swept_early,
+            expiry.waited_ticks,
+            expiry.reads,
+            expiry.swept,
+            expiry.waiting_after,
+            expiry.longest_wait_after,
+            expiry.waits_for
+        );
+
         let input_available = interrupts.input_status.available();
         let _ = writeln!(
             serial,
