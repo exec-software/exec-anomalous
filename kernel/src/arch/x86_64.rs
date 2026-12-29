@@ -680,6 +680,11 @@ mod virtio_pci;
 #[cfg(test)]
 mod virtio_device;
 
+// Measuring a region's extent, which writes to configuration space. Compiled
+// for its host tests here.
+#[cfg(test)]
+mod device_region;
+
 #[cfg(test)]
 mod workspace_mailbox;
 
