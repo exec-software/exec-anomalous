@@ -49,7 +49,21 @@ here, per [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourse
 and the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit).
 Keep the Apple feasibility review and Linux multi-read case open.
 
-## Darwin x86-64 — a static caller links the Ny runtime
+## Darwin x86-64 — the public C11 client runs in the guest
+
+`./djinn run -- darwin-c-smoke` boots the
+[Dimension C11 client](https://github.com/exec-software/exec-anomalous-dimension/blob/fa3b8a3516798589b028517a5456bce19b7d67cb/code/tests/darwin.c).
+Clang targets x86-64 Darwin. The [runtime archive](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/2d4863490fe1eeb621b160d92345fd521767e207)
+contains native Mach-O objects for the Ny result function and assembly
+bindings. The 1,025-byte executable enters at `0x1000002b0`. The C code
+checks both signed results, the errno value and the identity of the
+errno pointer before it calls `_exit(0)`. TCG and KVM passed at both
+96 and 320 MiB. This profile admits only the reviewed single-threaded
+program. Dynamic loading and per-thread errno remain open.
+[Build and run](../../docs/optional-runtime.md#darwin-c-consumer) ·
+[ADR 0275](../../docs/adr/0275-run-the-darwin-dimension-c-consumer.md)
+
+### Assembly caller regression
 
 `./djinn run -- darwin-runtime-smoke` boots a 768-byte Mach-O. A separate
 caller links the [Darwin dimension](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/39584df5a9b031558d2ced2c555e114ffb97df0e)

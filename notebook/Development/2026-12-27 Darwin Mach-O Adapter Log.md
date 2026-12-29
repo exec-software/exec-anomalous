@@ -531,3 +531,46 @@ The [Dimension kit](https://github.com/exec-software/exec-anomalous-dimension/co
 checks the C declarations and the x86-64 Mach-O import names. Running
 a caller compiled from that header, selecting storage for another
 thread and resolving dynamic imports remain open.
+
+## 2026-12-28 — The public C11 consumer
+
+[Anomalous](https://github.com/exec-software/exec-anomalous/commit/1e4631916b5881b87289334af9d03263155ea003)
+compiled the [Dimension client](https://github.com/exec-software/exec-anomalous-dimension/blob/fa3b8a3516798589b028517a5456bce19b7d67cb/code/tests/darwin.c)
+with Clang 18.1.3 for `x86_64-apple-macos11`. The object imports
+`_write`, `___error` and `__exit`. [NIL-0237](https://github.com/exec-software/exec-nilf/blob/8ca1ef5d4fd177c39d0cf52c877ba5c23417c47b/docs/design/NIL-0237-darwin-freestanding-export.md)
+lets the assembler emit a native Mach-O object for the same 54-byte Ny
+function. The [Darwin dimension](https://github.com/exec-software/exec-anomalous-grimoire-darwin/commit/2d4863490fe1eeb621b160d92345fd521767e207)
+archives it with the x86-64 bindings. LLD resolves the three imports.
+Only the linked code and constant enter the static guest at their
+original addresses. The image uses `LC_UNIXTHREAD` and has SHA-256
+`030e2df2ce317a31f9db28af72c4768c07f8b9fbfd9ea6f125bee51700e8d9b4`.
+
+The 1,025-byte executable ran on TCG (Nehalem) and KVM (host) with
+24,165 free frames at 96 MiB and 81,509 at 320 MiB. The C caller
+observed -1 and errno 9 with no output on the first write. The retry
+wrote `anomalous` and a newline, returned 10 and left errno at 9.
+The pointer stayed at `0x7ffeffeffff0`. All four runs reported caller
+`c11`, three traps, two replies, exit status zero and restored resources.
+
+GDB stopped independent guests at the two C continuations
+`0x1000002fe` and `0x10000032e`. Both unchanged runs passed. Changing
+bit 32 of the result, the errno value or the saved pointer made the C
+function return 1 after the refusal or 2 after the retry. Each return
+reached the entry shim's UD2 at `0x1000002c1`. Changing the adjacent
+guard after the retry caused a kernel `runtime_stack_shape` rejection
+at exit. The stack check depends on the reviewed Clang layout.
+
+The [kit verification target](https://github.com/exec-software/exec-anomalous-dimension/blob/55321207c0dde26feaf65e0ebf7f31e07d236665/code/interop/darwin/readme.md#boot-the-c-consumer)
+compared its own C object with the one used by the OS, replayed both
+guest logs and checked the executable digest. The kit records proven
+reach for `write`, `__error` and `_exit` in this one call sequence.
+
+[ADR 0275](../../docs/adr/0275-run-the-darwin-dimension-c-consumer.md)
+records the build and admission rules. A second thread needs an
+independent errno lifetime. Loading a program with imports left to
+resolve needs a separate loader design.
+
+The 446-byte raw and 768-byte assembly clients still match the earlier
+images byte for byte. Both booted at both memory sizes. All six logs
+passed their matching verifiers. The twelve attempts to replay a log
+as either other caller failed.

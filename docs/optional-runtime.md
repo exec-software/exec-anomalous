@@ -100,12 +100,21 @@ of Anomalous, run the following commands.
 
 ```sh
 git clone https://github.com/exec-software/exec-anomalous-dimension.git ../dimension-darwin
-git -C ../dimension-darwin checkout --detach fa3b8a3516798589b028517a5456bce19b7d67cb
+git -C ../dimension-darwin checkout --detach 55321207c0dde26feaf65e0ebf7f31e07d236665
 export ANOMALOUS_DARWIN_DIMENSION="$PWD/../dimension-darwin"
 export LLVM_BIN=/usr/lib/llvm-18/bin
 ./djinn run -- darwin-c-smoke
 ./djinn run -- verify-darwin-c-log build/qemu_darwin_c_96M.log
 ./djinn run -- verify-darwin-c-log build/qemu_darwin_c_320M.log
+```
+
+The kit can also [verify the guest against its public interface](https://github.com/exec-software/exec-anomalous-dimension/blob/55321207c0dde26feaf65e0ebf7f31e07d236665/code/interop/darwin/readme.md#boot-the-c-consumer).
+With `jq` available, run the following command from the Anomalous root.
+It compiles the C source independently, repeats both boots, replays the
+logs and compares the object and final image with the kit's evidence.
+
+```sh
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-guest
 ```
 
 To build without booting, run `./djinn run -- darwin-c-image`. The
