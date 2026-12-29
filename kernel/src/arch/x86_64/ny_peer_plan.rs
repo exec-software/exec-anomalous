@@ -243,7 +243,10 @@ pub(super) mod filter {
         // must keep its distinct write, exit and transcript rules.
         #[cfg(any(test, feature = "ny_selectable_peer_test"))]
         key,
-        waiting,
+        waiting {
+            supervised: bool,
+        },
+        read_failed,
         closed,
         delivered(text),
         refused(&'static str),
@@ -294,7 +297,7 @@ pub(super) mod filter {
             Ok(Self {
                 first: text::from_bytes(first)?,
                 second: if interactive {
-                    continuation::waiting
+                    continuation::waiting { supervised: false }
                 } else if rest.is_empty() {
                     continuation::closed
                 } else {
@@ -304,7 +307,23 @@ pub(super) mod filter {
         }
 
         pub(crate) fn waiting_capacity(&self) -> Option<usize> {
-            matches!(self.second, continuation::waiting).then_some(self.first.as_bytes().len())
+            matches!(self.second, continuation::waiting { .. })
+                .then_some(self.first.as_bytes().len())
+        }
+
+        /// Only the opening live filter in a supervised pair may receive
+        /// an explicit input device failure. It never carries into a new file.
+        #[cfg(any(test, feature = "ny_selectable_peer_test"))]
+        pub(crate) fn supervise(mut self) -> Result<Self, &'static str> {
+            if !matches!(self.second, continuation::waiting { supervised: false }) {
+                return Err("ny_vessel_peer_live_required");
+            }
+            self.second = continuation::waiting { supervised: true };
+            Ok(self)
+        }
+
+        pub(crate) const fn read_failed(&self) -> bool {
+            matches!(self.second, continuation::read_failed)
         }
 
         /// Resolve the live prompt once. The PE retries with the previous
@@ -320,6 +339,13 @@ pub(super) mod filter {
             let mut next = || {
                 let mut length = [0];
                 read(&mut length)?;
+                // This one-byte reply has no body. Malformed or missing
+                // input must still take the ordinary terminal refusal path.
+                if length[0] == 0xff
+                    && matches!(self.second, continuation::waiting { supervised: true })
+                {
+                    return Ok(continuation::read_failed);
+                }
                 if length[0] == 0 {
                     return Ok(continuation::closed);
                 }
@@ -336,7 +362,7 @@ pub(super) mod filter {
 
         pub(crate) fn finish(&self) -> Result<(), &'static str> {
             match self.second {
-                continuation::waiting => Err("ny_vessel_peer_unanswered"),
+                continuation::waiting { .. } => Err("ny_vessel_peer_unanswered"),
                 continuation::refused(reason) => Err(reason),
                 _ => Ok(()),
             }
@@ -595,6 +621,48 @@ mod frame_tests {
             assert_eq!(resume_filter(&mut rejected, &[first as u8 + 1]), Ok(1));
             assert_eq!(rejected.finish(), Err("ny_vessel_peer_input_length"));
             assert_eq!(rejected.delivery(2), None);
+        }
+    }
+
+    #[test]
+    fn read_failure_is_a_one_byte_decision_only_for_a_supervised_live_filter() {
+        let waiting = receive_filter(b"\x82AB!").unwrap();
+        for byte in 0..=u8::MAX {
+            let mut supervised = waiting.supervise().unwrap();
+            let mut ordinary = waiting;
+            let reply = [byte, b'A', b'B', b'!'];
+            let used = resume_filter(&mut supervised, &reply).unwrap();
+            let normal = resume_filter(&mut ordinary, &reply).unwrap();
+            assert_eq!(used, normal);
+            assert!(!ordinary.read_failed());
+            if byte == 0xff {
+                assert_eq!(used, 1);
+                assert_eq!(ordinary.finish(), Err("ny_vessel_peer_input_length"));
+                assert!(supervised.read_failed());
+                assert_eq!(supervised.delivery_count(), 1);
+                assert_eq!(supervised.delivery(1), waiting.delivery(1));
+                assert_eq!(supervised.delivery(2), None);
+                assert_eq!(supervised.finish(), Ok(()));
+            } else {
+                assert_eq!(supervised, ordinary);
+            }
+            assert_eq!(
+                resume_filter(&mut supervised, b"Z"),
+                Err("ny_vessel_peer_not_waiting")
+            );
+            assert_eq!(supervised.supervise(), Err("ny_vessel_peer_live_required"));
+        }
+        for input in [&b"\x02AB!"[..], b"\x11ABCDEFGHIJKLMNOPQ!"] {
+            assert_eq!(
+                receive_filter(input).unwrap().supervise(),
+                Err("ny_vessel_peer_live_required")
+            );
+        }
+        for bytes in [&b""[..], b"\x02A", b"\x01\xff"] {
+            let mut frame = waiting.supervise().unwrap();
+            resume_filter(&mut frame, bytes).unwrap();
+            assert!(frame.finish().is_err());
+            assert!(!frame.read_failed());
         }
     }
 

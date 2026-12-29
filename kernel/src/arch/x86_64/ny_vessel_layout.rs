@@ -41,6 +41,7 @@ pub(super) enum session {
     single,
     pair,
     recover,
+    failover,
 }
 
 #[cfg(any(test, feature = "ny_selectable_peer_test"))]
@@ -64,6 +65,7 @@ impl selection {
             (Self::first, b"NYS1") | (Self::next | Self::retry, b"NYN1") => session::single,
             (Self::first, b"NYP1") => session::pair,
             (Self::first, b"NYR1") => session::recover,
+            (Self::first, b"NYF1") if frame[4] == 2 => session::failover,
             _ => return Err("ny_plan_selection_invalid"),
         };
         let profile = match frame[4] {
@@ -86,6 +88,7 @@ mod tests {
             (selection::first, b"NYP1", session::pair),
             (selection::next, b"NYN1", session::single),
             (selection::first, b"NYR1", session::recover),
+            (selection::first, b"NYF1", session::failover),
             (selection::retry, b"NYN1", session::single),
         ] {
             for id in 0..=u8::MAX {
@@ -100,7 +103,7 @@ mod tests {
                 });
                 assert_eq!(remaining, b"NYI1");
                 let expected = match id {
-                    1 => Ok(request {
+                    1 if mode != session::failover => Ok(request {
                         profile: layout::standard,
                         mode,
                     }),
@@ -143,6 +146,7 @@ mod tests {
                 b"NYP2\x01",
                 b"NYN2\x02",
                 b"NYR2\x01",
+                b"NYF2\x02",
             ] {
                 rejected(invalid);
             }
@@ -153,6 +157,7 @@ mod tests {
                 }
                 selection::next | selection::retry => {
                     rejected(b"NYR1\x01");
+                    rejected(b"NYF1\x02");
                     rejected(b"NYP1\x01");
                     rejected(b"NYS1\x02");
                     b"NYN1\x02"

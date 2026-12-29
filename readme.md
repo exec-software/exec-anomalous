@@ -175,7 +175,7 @@ it. Searches and changes to the view preserve the file's identity and history.
   48 KiB for additional stacks and asks to protect the first 16 KiB.
   The guest holds that request. The dynamic program has yet to reach
   its entry point. Anomalous cannot launch APKs.
-- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/3ce5f79059ce1b5dd02262c29d072221c68a5d08/README.md#choose-a-program-after-boot)
+- The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/922a25c42ecd379f3921da2ad6846f41ed09176c/README.md#choose-a-program-after-boot)
   boots [one disk](docs/djinn.md#choose-either-windows-program-on-one-disk)
   for two LTR Data utilities. Choose a program after boot and supply
   the original executable. A Ny task [checks the file and resolves five imports](docs/adr/0270-share-windows-image-placement.md).
@@ -186,7 +186,9 @@ it. Searches and changes to the view preserve the file's identity and history.
   runs both programs in either order, or the same program twice, without
   rebooting. In [recovery mode](docs/djinn.md#replace-a-refused-windows-image)
   the guest can reject a file, release its pages and accept a replacement
-  before any application runs.
+  before any application runs. A [failed read](docs/djinn.md#launch-another-program-after-a-failed-read)
+  can also end ROT13 with exit code 1 and leave the guest ready to run
+  GetKey or a new ROT13 instance.
   [Separate compiled clients](docs/adr/0269-close-windows-console-handles-independently.md)
   test closing stdout and stderr independently and reporting invalid
   handles. General Windows application loading remains open.

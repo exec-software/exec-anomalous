@@ -278,6 +278,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0271 — Select a Windows program after boot](0271-select-a-windows-program-after-boot.md) — Choose GetKey or ROT13 on one disk before accepting an executable.
 - [0272 — Relaunch Windows programs in one boot](0272-relaunch-windows-programs-in-one-boot.md) — Retire the first program before accepting a second selection on the same disk and kernel.
 - [0273 — Replace a refused Windows image](0273-replace-a-refused-windows-image.md) — Permit one new selection after the planner and file buffer have been released.
+- [0274 — Relaunch after a Windows read failure](0274-relaunch-after-a-windows-read-failure.md) — Observe ROT13's error exit and full retirement before allowing another selection.
 
 
 ### Decision numbers in earlier branches

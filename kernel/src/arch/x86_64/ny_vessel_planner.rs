@@ -206,6 +206,7 @@ pub(super) fn receive_peer(
     header: &vessel_header,
     screen: *mut screen_console,
     serial: &mut serial_port,
+    #[cfg(feature = "ny_selectable_peer_test")] launch: session,
 ) -> Result<peer_handoff, image_error> {
     let initial = allocator.accounting();
     let mut lease = allocate_pages(allocator, input_pages, "ny_plan_source_allocation")?;
@@ -241,6 +242,9 @@ pub(super) fn receive_peer(
         #[cfg(feature = "ny_selectable_peer_test")]
         let text = match header.profile {
             layout::standard => receive_key_text(serial)?,
+            layout::filter if launch == session::failover => {
+                receive_peer_text(serial)?.supervise()?
+            }
             layout::filter => receive_peer_text(serial)?,
         };
         #[cfg(not(feature = "ny_selectable_peer_test"))]

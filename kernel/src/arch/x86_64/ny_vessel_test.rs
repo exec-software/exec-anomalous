@@ -263,8 +263,10 @@ impl vessel_mode {
             Self::planning => 0,
             Self::speaking => 0,
             Self::failing => 1,
-            // The filter binding uses the count to return EOF even when
-            // the last delivery exactly fills a chunk.
+            // The filter binding distinguishes one or two deliveries
+            // followed by EOF from a failed read after the first write.
+            #[cfg(feature = "ny_filter_peer_test")]
+            Self::peering(Some(frame)) if frame.read_failed() => 3,
             #[cfg(feature = "ny_filter_peer_test")]
             Self::peering(Some(frame)) if frame.is_filter() => frame.delivery_count() as u64,
             Self::peering(_) => 0,
@@ -357,8 +359,8 @@ impl vessel_mode {
         self.phases().len()
     }
 
-    /// The key reader chooses a byte-sized status. The filter must exit
-    /// successfully after all deliveries.
+    /// The key reader chooses a byte-sized status. A supervised failed
+    /// read must reach the filter's own ExitProcess(1) path.
     fn accepts_exit(self, code: i32) -> bool {
         code == match self {
             #[cfg(feature = "ny_planned_peer_test")]
@@ -366,7 +368,8 @@ impl vessel_mode {
             Self::speaking => expected_exit_code,
             Self::failing => expected_failure_exit_code,
             Self::peering(None) => expected_peer_exit_code,
-            Self::peering(Some(_)) if self.is_filter_peer() => 0,
+            #[cfg(feature = "ny_filter_peer_test")]
+            Self::peering(Some(frame)) if frame.is_filter() => i32::from(frame.read_failed()),
             Self::peering(Some(_)) => return u8::try_from(code).is_ok(),
             Self::linking => expected_linking_exit_code,
             Self::unattended | Self::revoked => 22,
@@ -1057,12 +1060,12 @@ fn run_with_allocator(
     // A pair adds exactly one speaking run. Nothing from its request
     // determines which carrier, file or input the next peer will use.
     #[cfg(feature = "ny_selectable_peer_test")]
-    if opening.mode == session::pair {
+    if matches!(opening.mode, session::pair | session::failover) {
         let (next_screen, deliveries) = run_once(
             allocator,
             kernel_cr3,
             &mut header,
-            false,
+            opening.mode,
             vessel_mode::speaking,
             screen,
             &mut serial,
@@ -1081,7 +1084,10 @@ fn run_with_allocator(
     }
 
     #[cfg(feature = "ny_selectable_peer_test")]
-    let retry_allowed = opening.mode == session::recover;
+    let final_launch = match opening.mode {
+        session::recover => session::recover,
+        _ => session::single,
+    };
     // Fresh state, mappings and channel on every launch, including the
     // three runs that execute exactly the same Ny linking branch.
     for mode in [
@@ -1097,7 +1103,7 @@ fn run_with_allocator(
             kernel_cr3,
             &mut header,
             #[cfg(feature = "ny_selectable_peer_test")]
-            retry_allowed,
+            final_launch,
             mode,
             screen,
             &mut serial,
@@ -1117,7 +1123,7 @@ fn run_once(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
     header: &mut vessel_header,
-    #[cfg(feature = "ny_selectable_peer_test")] retry_allowed: bool,
+    #[cfg(feature = "ny_selectable_peer_test")] launch: session,
     mode: vessel_mode,
     screen: screen_console,
     serial: &mut serial_port,
@@ -1134,13 +1140,21 @@ fn run_once(
     let mut peer = if mode == vessel_mode::speaking {
         #[cfg(feature = "ny_planned_peer_test")]
         let peer = {
-            let attempt = planner::receive_peer(allocator, kernel_cr3, header, screen_slot, serial);
+            let attempt = planner::receive_peer(
+                allocator,
+                kernel_cr3,
+                header,
+                screen_slot,
+                serial,
+                #[cfg(feature = "ny_selectable_peer_test")]
+                launch,
+            );
             // Only a clean refusal before application admission may spend
             // the one retry. The second call returns directly to the normal
             // path, so neither a second refusal nor a later fault can retry.
             #[cfg(feature = "ny_selectable_peer_test")]
             let attempt = match attempt {
-                Err(error @ image_error::refused(_)) if retry_allowed => {
+                Err(error @ image_error::refused(_)) if launch == session::recover => {
                     let restored = allocator.accounting();
                     if restored != initial || !ready_for_launch(kernel_cr3) {
                         return Err("ny_vessel_rollback_state_invalid");
@@ -1153,7 +1167,14 @@ fn run_once(
                     ).map_err(|_| "ny_plan_report_failed")?;
                     let next = select_profile(serial, selection::retry)?;
                     *header = announce_launch(serial, next.profile)?;
-                    planner::receive_peer(allocator, kernel_cr3, header, screen_slot, serial)
+                    planner::receive_peer(
+                        allocator,
+                        kernel_cr3,
+                        header,
+                        screen_slot,
+                        serial,
+                        session::single,
+                    )
                 }
                 other => other,
             };
@@ -1381,6 +1402,16 @@ fn run_prepared(
         && let vessel_mode::peering(Some(frame)) = &handoff.context.mode
     {
         frame.finish()?;
+        #[cfg(feature = "ny_selectable_peer_test")]
+        if frame.read_failed() {
+            // The exit gate and the independent run evidence both checked
+            // the application's actual status. Only report it after both
+            // address spaces, grants and stacks have been retired.
+            writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.ny_vessel.peer.failed","level":"info","launch":1,"profile":"rot13","operation":"ReadFile","code":1,"deliveries":1,"retired":true}}"#,
+            ).map_err(|_| "ny_vessel_peer_report_failed")?;
+        }
     }
     Ok(peer
         .as_ref()
@@ -2278,7 +2309,7 @@ fn resume_filter(context: &mut vessel_context) -> Result<(), &'static str> {
             .map_err(|_| "ny_vessel_peer_input_failed")
     })?;
 
-    if frame.delivery_count() == 2 {
+    if frame.delivery_count() == 2 || frame.read_failed() {
         // The mailbox follows the state pages within the same private
         // allocation. Its alias comes from the supervisor's task_space.
         let base = context

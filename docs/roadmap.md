@@ -899,8 +899,10 @@ important state depends only on color, depth, animation, or pixels.
   The second selection follows task retirement and restoration of the
   allocator baseline. A separate [recovery request](adr/0273-replace-a-refused-windows-image.md)
   permits one fresh selection after a rejected image and verified cleanup.
-  Next, test whether a program that fails after admission can retire
-  cleanly enough to launch a different program in the same boot.
+  A [supervised pair](adr/0274-relaunch-after-a-windows-read-failure.md)
+  can now launch another program after ROT13 handles a failed read
+  and exits 1. Next, exercise an output device error and distinguish
+  a failed write from a committed one before relaunch.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

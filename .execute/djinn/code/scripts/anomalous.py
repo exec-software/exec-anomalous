@@ -73,6 +73,7 @@ def dispatch(root: Path, command: str, args: list[str]) -> int:
             "windows-x64-selectable-smoke",
             "windows-x64-pair-smoke",
             "windows-x64-recover-smoke",
+            "windows-x64-failover-smoke",
             "windows-x64-getkey",
             "windows-x64-getkey-image",
             "windows-x64-getkey-smoke",

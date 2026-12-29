@@ -50,8 +50,10 @@ class target_tests(unittest.TestCase):
             "windows-x64-getkey-image",
             "windows-x64-pair",
             "windows-x64-recover",
+            "windows-x64-failover",
             "windows-x64-pair-smoke",
             "windows-x64-recover-smoke",
+            "windows-x64-failover-smoke",
             "windows-x64-selectable-image",
             "windows-x64-selectable-launch",
             "windows-x64-selectable-smoke",
@@ -358,6 +360,48 @@ class target_tests(unittest.TestCase):
             self.assertEqual(self.commands(), [(script, "recover", *args)])
         good = (*paths, "getkey", "rot13", "B")
         invalid = [(), good[:-1], (*good, "extra"), (*paths, "live", "rot13", "A")]
+        for index in range(len(good)):
+            invalid.append((*good[:index], "", *good[index + 1 :]))
+        for mode, text in (
+            ("other", "A"),
+            ("getkey", "AB"),
+            ("rot13", "x" * 33),
+            ("live", "x" * 17),
+            ("rot13", "\n"),
+            ("live", "é"),
+        ):
+            invalid.append((*paths, "rot13", mode, text))
+        for args in invalid:
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *args), 2)
+            self.process.assert_not_called()
+
+    def test_windows_failover_checks_first_write_and_second_launch_before_boot(self):
+        script = "tools/windows-x64/selectable.sh"
+        name = "windows-x64-failover"
+        self.assertEqual(self.invoke(name + "-smoke", "extra"), 2)
+        self.process.assert_not_called()
+        self.assertEqual(self.invoke(name + "-smoke"), 0)
+        self.assertEqual(self.commands(), [(script, "failover-smoke")])
+        paths = ("one disk", "GetKey x64.exe", "my filter.exe")
+        for first, mode, text in (
+            ("A" * 16, "rot13", "x" * 32),
+            ("rot13", "getkey", " "),
+            ("Hello, ", "live", "$x *" * 4),
+        ):
+            self.process.reset_mock()
+            args = (*paths, first, mode, text)
+            self.assertEqual(self.invoke(name, *args), 0)
+            self.assertEqual(self.commands(), [(script, "failover", *args)])
+        good = (*paths, "getkey", "rot13", "B")
+        invalid = [
+            (),
+            good[:-1],
+            (*good, "extra"),
+            (*paths, "A" * 17, "rot13", "A"),
+            (*paths, "é", "getkey", "Z"),
+            (*paths, "\n", "getkey", "Z"),
+        ]
         for index in range(len(good)):
             invalid.append((*good[:index], "", *good[index + 1 :]))
         for mode, text in (

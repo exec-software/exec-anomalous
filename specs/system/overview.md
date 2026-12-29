@@ -626,6 +626,10 @@ not a fallback.
   after planner retirement, source erasure and restoration of the boot
   baseline may the supervisor make one replacement selection. Files
   cannot select their own bindings or copy policy.
+  [ADR 0274](../../docs/adr/0274-relaunch-after-a-windows-read-failure.md)
+  allows a supervisor to signal an input device error after the first
+  ROT13 write. A fresh selection follows the application's error exit
+  and full retirement. Malformed input remains terminal.
   General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and

@@ -197,6 +197,8 @@ def targets() -> dict[str, str]:
         "windows-x64-getkey-launch": "Boot a built image with a separate GetKey file and optional key",
         "windows-x64-getkey-smoke": "Verify independent file delivery, GetKey input, echo and exit",
         "windows-x64-getkey-wine": "Compare GetKey on the host with Wine",
+        "windows-x64-failover": "Fail a live ROT13 read after one write, retire the program and launch a fresh selection",
+        "windows-x64-failover-smoke": "Check Windows application exit and relaunch after a failed read",
         "windows-x64-recover": "Reject a mismatched Windows image and run a fresh selection in the same boot",
         "windows-x64-recover-smoke": "Check Windows image rollback, successful replacement and terminal refusals",
         "windows-x64-pair": "Run two Windows applications in sequence on a single boot of the selectable disk",
@@ -934,7 +936,12 @@ def run(root: Path, name: str, args: list[str]) -> int:
             work.cargo(
                 name.removeprefix("crate-"), "--offline", "--package", "anomalous-" + args[0]
             )
-        elif name in ("windows-x64-selectable-launch", "windows-x64-pair", "windows-x64-recover"):
+        elif name in (
+            "windows-x64-selectable-launch",
+            "windows-x64-pair",
+            "windows-x64-recover",
+            "windows-x64-failover",
+        ):
             limits = {"getkey": 1, "rot13": 32, "live": 16}
 
             def valid_input(profile: str, text: str) -> bool:
@@ -944,13 +951,18 @@ def run(root: Path, name: str, args: list[str]) -> int:
                     and text.isprintable()
                 )
 
-            if name == "windows-x64-recover":
-                mode = "recover"
-                usage = "IMAGE_DIR GETKEY_EXE ROT13_EXE getkey|rot13 getkey|rot13|live TEXT"
+            if name in ("windows-x64-recover", "windows-x64-failover"):
+                mode = name.removeprefix("windows-x64-")
+                first = "FIRST_TEXT" if mode == "failover" else "getkey|rot13"
+                usage = f"IMAGE_DIR GETKEY_EXE ROT13_EXE {first} getkey|rot13|live TEXT"
                 valid = (
                     len(args) == 6
                     and all(args[:3])
-                    and args[3] in ("getkey", "rot13")
+                    and (
+                        valid_input("live", args[3])
+                        if mode == "failover"
+                        else args[3] in ("getkey", "rot13")
+                    )
                     and valid_input(args[4], args[5])
                 )
             elif name == "windows-x64-pair":
@@ -1046,7 +1058,11 @@ def run(root: Path, name: str, args: list[str]) -> int:
                 print(f"Run git submodule update --init {Path(script).parents[1]}", file=sys.stderr)
                 return 1
             work.command(script, action, env={"NIL_SDK": _nil_sdk(work)})
-        elif name in ("windows-x64-pair-smoke", "windows-x64-recover-smoke"):
+        elif name in (
+            "windows-x64-pair-smoke",
+            "windows-x64-recover-smoke",
+            "windows-x64-failover-smoke",
+        ):
             work.command("tools/windows-x64/selectable.sh", name.removeprefix("windows-x64-"))
         elif name.startswith(
             ("windows-x64-getkey-", "windows-x64-rot13-", "windows-x64-selectable-")
