@@ -12,7 +12,7 @@ gave up access to the active buffers before CPU readback.
 
 ## Decision
 
-Pin the [Vesper memory planner](https://github.com/exec-software/exec-anomalous-vesper-radeon/blob/ed8d6a0fb3ed51dc838af9305f6b5344b33a892e/docs/adr/0012-scope-radeon-mappings-to-a-copy.md).
+Pin the [Vesper memory planner](https://github.com/exec-software/exec-anomalous-vesper-radeon/blob/17d6e8ba65609c866f2f009b8fc86c2adc5bbbf3/docs/adr/0012-scope-radeon-mappings-to-a-copy.md).
 Freestanding Ny lays out a reserved GPU virtual address range with six
 unmapped guard pages. The Linux adapter checks every descriptor and both
 packets. The source, each destination and each command page have separate
