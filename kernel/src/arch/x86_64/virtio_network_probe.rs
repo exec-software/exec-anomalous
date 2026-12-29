@@ -10,11 +10,14 @@
 
 use super::device_memory::device_window;
 use super::device_region::{bus_master, configuration_access};
-use super::virtio_device::{common_configuration, negotiate, version_1, virtio_error};
+use super::virtio_device::{
+    common_configuration, driver_ok, failed, needs_reset, negotiate, ready, version_1, virtio_error,
+};
 use super::virtio_network::{prepare, prepare_error};
 use super::virtio_pci::structure_kind;
 use super::virtqueue::layout;
 use super::virtqueue_install::{install, install_bytes, install_named};
+use super::virtqueue_notify::{notify, notify_named, queue_notify_off};
 use super::virtqueue_rings::{buffer, fill, fill_named};
 
 /// Offsets within a virtio common configuration structure, which the
@@ -103,6 +106,33 @@ pub struct virtio_network_report {
     pub buffer_length: u32,
     /// The available ring's index after publication.
     pub available_index: u16,
+    /// Empty when the driver declared itself ready and announced the queue,
+    /// otherwise why it did not.
+    pub ready_refusal: &'static str,
+    /// Whether this kernel set DRIVER_OK, and the status the device reported
+    /// afterwards. Separate so the claim is the device's and not ours.
+    pub driver_ok: bool,
+    pub ready_status: u8,
+    /// Where the queue's doorbell was, and the offset the device published
+    /// for it, so the arithmetic can be rechecked rather than trusted.
+    pub notify_offset: u16,
+    pub notify_written_at: u32,
+    pub queue_announced: bool,
+    /// What the device had done when the probe stopped looking: the used
+    /// ring's index, and whether the first buffer still reads as cleared.
+    pub used_index: u16,
+    pub first_buffer_clear: bool,
+    /// The device's status after it was told the queue has entries.
+    ///
+    /// This is a tripwire, not a confirmation. A device that rejects a queue
+    /// raises NEEDS_RESET or FAILED, and that would show here. A clean status
+    /// does **not** mean the descriptors are well formed: publishing an
+    /// available index past the end of the queue was measured to leave the
+    /// status at 0xf, because a device with no traffic never examines the
+    /// ring at all. Read it as "the device has not complained", and nothing
+    /// more.
+    pub status_after_notify: u8,
+    pub device_rejected_queue: bool,
 }
 
 /// A virtio common configuration structure reached through the identity map.
@@ -209,6 +239,16 @@ fn reported(
             first_buffer_address: 0,
             buffer_length: 0,
             available_index: 0,
+            ready_refusal: "",
+            driver_ok: false,
+            ready_status: 0,
+            notify_offset: 0,
+            notify_written_at: 0,
+            queue_announced: false,
+            used_index: 0,
+            first_buffer_clear: false,
+            status_after_notify: 0,
+            device_rejected_queue: false,
         },
         Err(error) => {
             let (refusal, refused_structure) = refused(error);
@@ -242,6 +282,16 @@ fn reported(
                 first_buffer_address: 0,
                 buffer_length: 0,
                 available_index: 0,
+                ready_refusal: "",
+                driver_ok: false,
+                ready_status: 0,
+                notify_offset: 0,
+                notify_written_at: 0,
+                queue_announced: false,
+                used_index: 0,
+                first_buffer_clear: false,
+                status_after_notify: 0,
+                device_rejected_queue: false,
             }
         }
     }
@@ -449,7 +499,12 @@ fn gate(report: &mut virtio_network_report, access: &mut ports) {
         report.offer_refusal = "queue_unreachable";
         return;
     };
-    offer(report, &queue, laid);
+    let Some(registers) = device_window::new(report.common_base, report.common_length) else {
+        report.offer_refusal = "region_unreachable";
+        return;
+    };
+    let mut configuration = mapped_common { window: registers };
+    offer(report, &queue, laid, &mut configuration);
 }
 
 /// The number of receive buffers offered.
@@ -473,6 +528,7 @@ fn offer(
     report: &mut virtio_network_report,
     queue: &device_window,
     laid: super::virtqueue::queue_layout,
+    configuration: &mut mapped_common,
 ) {
     use crate::memory::{self, physical::frame_purpose, physical::frame_size};
 
@@ -522,8 +578,88 @@ fn offer(
             report.buffers_offered = done.descriptors;
             report.available_index = done.available_index;
         }
-        Err(error) => report.offer_refusal = fill_named(error),
+        Err(error) => {
+            report.offer_refusal = fill_named(error);
+            return;
+        }
     }
+    declare_ready(report, queue, &laid, configuration);
+}
+
+/// Declare the driver ready and announce the queue.
+///
+/// This is the step the specification has been holding back. Until `DRIVER_OK`
+/// is set a device must not look at a queue; after it, the device may read the
+/// descriptors, take the buffers and write into them whenever it likes. Every
+/// claim this sequence has made about those buffers being untouched stops
+/// being guaranteed here, which is why the state is read once more afterwards
+/// and reported rather than assumed.
+///
+/// `ready` itself was written and host-tested two records ago and has never
+/// run against a device until now.
+#[cfg(not(test))]
+fn declare_ready(
+    report: &mut virtio_network_report,
+    queue: &device_window,
+    laid: &super::virtqueue::queue_layout,
+    configuration: &mut mapped_common,
+) {
+    // The queue's own notification offset, which the device publishes per
+    // queue. Queue zero is still selected from the install.
+    let Some(offset) = configuration.window.read16(queue_notify_off) else {
+        report.ready_refusal = "notify_offset_unreadable";
+        return;
+    };
+    report.notify_offset = offset;
+
+    if let Err(error) = ready(configuration) {
+        report.ready_refusal = handshake_named(error);
+        return;
+    }
+    // The device's own account of its status, not this kernel's.
+    let status = configuration.status();
+    report.ready_status = status;
+    report.driver_ok = status & driver_ok != 0;
+    if !report.driver_ok {
+        report.ready_refusal = "driver_ok_not_held";
+        return;
+    }
+
+    let Some(region) = device_window::new(report.notify_base, report.notify_length) else {
+        report.ready_refusal = "notify_region_unreachable";
+        return;
+    };
+    match notify(&region, offset, report.notify_multiplier, 0) {
+        Ok(at) => {
+            report.notify_written_at = at;
+            report.queue_announced = true;
+        }
+        Err(error) => {
+            report.ready_refusal = notify_named(error);
+            return;
+        }
+    }
+
+    // What the device had done when this stopped looking. On a backend with
+    // no traffic nothing should have arrived, so the used ring should still
+    // count nothing and the first buffer should still read as cleared. Both
+    // are reported rather than asserted: this is the first moment the device
+    // is permitted to change either.
+    report.used_index = queue.read16(laid.used_offset + 2).unwrap_or(u16::MAX);
+    report.first_buffer_clear = match device_window::new(report.first_buffer_address, 8) {
+        Some(head) => head.read64(0) == Some(0),
+        None => false,
+    };
+
+    // Whether the device has complained. A device that rejects a queue raises
+    // NEEDS_RESET or FAILED, so this catches that; it does not establish the
+    // converse. A deliberately malformed available index was measured to leave
+    // the status at 0xf, because a device with no traffic never reads the
+    // ring. The descriptors are established by the host tests and by the
+    // verification recomputing every offset, not by this.
+    let after = configuration.status();
+    report.status_after_notify = after;
+    report.device_rejected_queue = after & (needs_reset | failed) != 0 || after & driver_ok == 0;
 }
 
 #[cfg(not(test))]

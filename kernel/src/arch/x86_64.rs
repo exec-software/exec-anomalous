@@ -788,6 +788,10 @@ mod virtqueue_install;
 #[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue_rings;
+// Where a device is told that one of its queues has entries.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtqueue_notify;
 
 // The one place in this sequence that touches a device: port I/O for the
 // preparation above, and a flat report the caller can write out.

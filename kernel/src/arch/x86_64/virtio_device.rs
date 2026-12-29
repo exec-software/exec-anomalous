@@ -14,10 +14,10 @@
 /// Status bits, in the order a driver sets them.
 const acknowledge: u8 = 1;
 const driver: u8 = 2;
-const driver_ok: u8 = 4;
+pub(super) const driver_ok: u8 = 4;
 const features_ok: u8 = 8;
-const needs_reset: u8 = 64;
-const failed: u8 = 128;
+pub(super) const needs_reset: u8 = 64;
+pub(super) const failed: u8 = 128;
 
 /// Feature bit 32 is how a device says it speaks the current specification
 /// rather than the legacy layout. A device that does not offer it cannot be

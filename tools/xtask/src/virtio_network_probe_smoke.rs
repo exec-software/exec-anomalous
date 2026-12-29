@@ -15,6 +15,7 @@ pub(super) const feature: &str = "virtio_network_probe";
 pub(super) const probe_event: &str = "kernel.virtio_network_probe.function";
 pub(super) const queue_event: &str = "kernel.virtio_network_probe.queue";
 pub(super) const buffers_event: &str = "kernel.virtio_network_probe.buffers";
+pub(super) const ready_event: &str = "kernel.virtio_network_probe.ready";
 pub(super) const transcript_byte_limit: usize = 1 << 16;
 
 pub(super) fn build() -> Result<built_image, String> {
@@ -500,8 +501,181 @@ fn verify_buffers(transcript: &str, queue_base: u64, queue_bytes: u64) -> Result
         "Buffers offered: {offered} of {length} bytes at {first:#x}..{buffer_end:#x}, \
          clear of the queue at {queue_base:#x}..{queue_end:#x}"
     );
-    println!("The driver is not ready, so the device may not yet read any of it.");
+    println!("At this point the driver is not yet ready, so the device may not read any of it.");
+    verify_ready(transcript, offered, first, buffer_end)
+}
+
+/// Check the record for the driver declaring itself ready.
+///
+/// After this the device is permitted to read the queue and write into the
+/// buffers whenever it likes, so what is checked here is the handover itself:
+/// that the device holds DRIVER_OK by its own account, that the doorbell this
+/// kernel wrote was the one the device published, and that the state read
+/// afterwards is consistent with a backend carrying no traffic.
+fn verify_ready(
+    transcript: &str,
+    offered: u64,
+    buffer_base: u64,
+    buffer_end: u64,
+) -> Result<(), String> {
+    let mut seen = None;
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!("malformed structured record on line {}: {error}", index + 1)
+        })?;
+        if record_string(&record, "event") != Some(ready_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{ready_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let record = seen.ok_or_else(|| format!("the transcript has no `{ready_event}`"))?;
+    require_control_header(
+        &record,
+        ready_event,
+        &[
+            "ready_refusal",
+            "driver_ok",
+            "status",
+            "notify_offset",
+            "notify_written_at",
+            "queue_announced",
+            "used_index",
+            "first_buffer_clear",
+            "status_after_notify",
+            "device_rejected_queue",
+        ],
+    )?;
+
+    let numbered = |field: &str| -> Result<u64, String> {
+        record_u64(&record, field).ok_or_else(|| {
+            format!("event `{ready_event}` has missing or invalid number field `{field}`")
+        })
+    };
+    let boolean = |field: &str| -> Result<bool, String> {
+        record_bool(&record, field).ok_or_else(|| format!("event `{ready_event}` has no `{field}`"))
+    };
+    let refusal = record_string(&record, "ready_refusal")
+        .ok_or_else(|| format!("event `{ready_event}` has no ready_refusal"))?;
+    if !refusal.is_empty() {
+        return Err(format!(
+            "`{ready_event}` refused to declare the driver ready: {refusal}"
+        ));
+    }
+
+    // The status bits the specification fixes. The driver sets each in turn,
+    // so a ready device holds all four and neither failure bit.
+    let acknowledge = 1;
+    let driver = 2;
+    let driver_ok = 4;
+    let features_ok = 8;
+    let needs_reset = 64;
+    let failed = 128;
+
+    let status = numbered("status")?;
+    if !boolean("driver_ok")? {
+        return Err(format!(
+            "`{ready_event}` reports the driver not ready and gave no reason"
+        ));
+    }
+    let wanted = acknowledge | driver | driver_ok | features_ok;
+    if status & wanted != wanted {
+        return Err(format!(
+            "`{ready_event}` reports status {status:#x}; a ready driver holds \
+             acknowledge, driver, features_ok and driver_ok, which is {wanted:#x}"
+        ));
+    }
+    if status & (needs_reset | failed) != 0 {
+        return Err(format!(
+            "`{ready_event}` reports status {status:#x}, in which the device has failed \
+             or asked to be reset"
+        ));
+    }
+
+    // The doorbell must be where the device said, not where this kernel would
+    // prefer. The multiplier comes from the function record, so the product is
+    // recomputed here from two values the device published.
+    if !boolean("queue_announced")? {
+        return Err(format!("`{ready_event}` did not announce the queue"));
+    }
+    let offset = numbered("notify_offset")?;
+    let written_at = numbered("notify_written_at")?;
+    let multiplier = multiplier_from(transcript)?;
+    let expected = offset
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("`{ready_event}` has a notify offset that cannot be scaled"))?;
+    if written_at != expected {
+        return Err(format!(
+            "`{ready_event}` wrote the doorbell at {written_at}; the device's offset \
+             {offset} times its multiplier {multiplier} is {expected}"
+        ));
+    }
+
+    // Nothing reaches this guest, so the device should have taken nothing and
+    // written nothing. Both are the device's doing, not the kernel's, which is
+    // why they are reported rather than asserted in the kernel.
+    let used = numbered("used_index")?;
+    if used > offered {
+        return Err(format!(
+            "`{ready_event}` reports the device used {used} of {offered} buffers, which \
+             is more than it was given"
+        ));
+    }
+    if used != 0 {
+        return Err(format!(
+            "`{ready_event}` reports the device consumed {used} buffers; the probe's \
+             backend carries no traffic, so a packet here is unexplained"
+        ));
+    }
+    if !boolean("first_buffer_clear")? {
+        return Err(format!(
+            "`{ready_event}` reports the first buffer at {buffer_base:#x}..{buffer_end:#x} \
+             no longer cleared, with the device having consumed nothing"
+        ));
+    }
+
+    // A tripwire only. A clean status does not establish that the descriptors
+    // are well formed: a deliberately malformed available index was measured
+    // to leave the status at 0xf, because a device with no traffic never reads
+    // the ring. So this refuses a rejection and claims nothing from its
+    // absence.
+    if boolean("device_rejected_queue")? {
+        let after = numbered("status_after_notify")?;
+        return Err(format!(
+            "`{ready_event}` reports the device rejected the queue at status {after:#x}"
+        ));
+    }
+
+    println!("Driver ready: status {status:#x}, queue announced at doorbell {written_at}.");
+    println!(
+        "The device has taken none of the {offered} buffers and raised no error, which \
+         is what a backend with no traffic should show."
+    );
     Ok(())
+}
+
+/// The notify multiplier the device published, from the function record.
+fn multiplier_from(transcript: &str) -> Result<u64, String> {
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if record_string(&record, "event") == Some(probe_event) {
+            return record_u64(&record, "notify_multiplier")
+                .ok_or_else(|| format!("`{probe_event}` has no notify_multiplier"));
+        }
+    }
+    Err(format!("the transcript has no `{probe_event}`"))
 }
 
 #[cfg(test)]
@@ -544,9 +718,41 @@ mod tests {
         .to_string()
     }
 
+    fn valid_ready() -> String {
+        concat!(
+            r#"{"schema":1,"event":"kernel.virtio_network_probe.ready","level":"info","#,
+            r#""ready_refusal":"","driver_ok":true,"status":15,"notify_offset":0,"#,
+            r#""notify_written_at":0,"queue_announced":true,"used_index":0,"#,
+            r#""first_buffer_clear":true,"status_after_notify":15,"#,
+            r#""device_rejected_queue":false}"#
+        )
+        .to_string()
+    }
+
     fn valid_transcript() -> String {
         format!(
-            "{}\n{}\n{}",
+            "{}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_ready()
+        )
+    }
+
+    /// Replace a field's value in the readiness record.
+    fn ready_with(field: &str, value: &str) -> String {
+        let mut record = valid_ready();
+        let at = record
+            .find(&format!("\"{field}\":"))
+            .unwrap_or_else(|| panic!("the valid record has no {field}"));
+        let start = at + field.len() + 3;
+        let end = record[start..]
+            .find([',', '}'])
+            .map(|offset| start + offset)
+            .unwrap();
+        record = format!("{}{value}{}", &record[..start], &record[end..]);
+        format!(
+            "{}\n{}\n{}\n{record}",
             valid_function(),
             valid_queue(),
             valid_buffers()
@@ -567,7 +773,12 @@ mod tests {
                 .unwrap();
             record = format!("{}{value}{}", &record[..start], &record[end..]);
         }
-        format!("{}\n{}\n{record}", valid_function(), valid_queue())
+        format!(
+            "{}\n{}\n{record}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_ready()
+        )
     }
 
     fn buffers_with(field: &str, value: &str) -> String {
@@ -612,6 +823,83 @@ mod tests {
         verify_transcript(&valid_transcript()).unwrap();
         let windows = valid_transcript().replace('\n', "\r\n");
         verify_transcript(&format!("\r\n{windows}\r\n")).unwrap();
+    }
+
+    #[test]
+    fn rejects_a_driver_that_did_not_reach_the_ready_status() {
+        // Every bit the specification has the driver set, in turn. A status
+        // missing any of them is a device that did not follow the handshake,
+        // whatever this kernel believes about it.
+        for missing in [1u64, 2, 4, 8] {
+            let status = 15 & !missing;
+            rejected_because(
+                &ready_with("status", &status.to_string()),
+                "a ready driver holds",
+            );
+        }
+        // Both failure bits, even alongside a status that otherwise looks ready.
+        rejected_because(&ready_with("status", "79"), "failed or asked to be reset");
+        rejected_because(&ready_with("status", "143"), "failed or asked to be reset");
+        rejected_because(
+            &ready_with("driver_ok", "false"),
+            "not ready and gave no reason",
+        );
+        rejected_because(
+            &ready_with("ready_refusal", "\"notify_region_unreachable\""),
+            "notify_region_unreachable",
+        );
+    }
+
+    #[test]
+    fn rejects_a_doorbell_that_is_not_where_the_device_published_it() {
+        // The multiplier comes from the function record and the offset from
+        // the readiness record, so the product is recomputed from two values
+        // the device published rather than read from one the kernel wrote.
+        rejected_because(
+            &ready_with("notify_written_at", "4"),
+            "wrote the doorbell at 4",
+        );
+        // An offset of one with the device's multiplier of four is four, so a
+        // written offset of four is right for that offset and wrong for zero.
+        let moved = ready_with("notify_offset", "1");
+        rejected_because(&moved, "times its multiplier 4 is 4");
+        rejected_because(
+            &ready_with("queue_announced", "false"),
+            "did not announce the queue",
+        );
+    }
+
+    #[test]
+    fn rejects_a_device_that_touched_what_it_was_not_given() {
+        // More used entries than buffers offered: the device reporting work on
+        // a descriptor that was never published.
+        rejected_because(&ready_with("used_index", "5"), "more than it was given");
+        // And any consumption at all, on a backend that carries no traffic.
+        rejected_because(
+            &ready_with("used_index", "1"),
+            "a packet here is unexplained",
+        );
+        rejected_because(
+            &ready_with("first_buffer_clear", "false"),
+            "no longer cleared",
+        );
+        rejected_because(
+            &ready_with("device_rejected_queue", "true"),
+            "rejected the queue",
+        );
+    }
+
+    #[test]
+    fn rejects_a_run_whose_readiness_record_never_arrived_or_arrived_twice() {
+        let without = format!(
+            "{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers()
+        );
+        assert!(verify_transcript(&without).is_err());
+        let doubled = format!("{}\n{}", valid_transcript(), valid_ready());
+        assert!(verify_transcript(&doubled).is_err());
     }
 
     #[test]
@@ -684,15 +972,9 @@ mod tests {
 
     #[test]
     fn rejects_a_run_whose_buffers_record_never_arrived_or_arrived_twice() {
-        let without = format!("{}\n{}", valid_function(), valid_queue());
+        let without = format!("{}\n{}\n{}", valid_function(), valid_queue(), valid_ready());
         assert!(verify_transcript(&without).is_err());
-        let doubled = format!(
-            "{}\n{}\n{}\n{}",
-            valid_function(),
-            valid_queue(),
-            valid_buffers(),
-            valid_buffers()
-        );
+        let doubled = format!("{}\n{}", valid_transcript(), valid_buffers());
         assert!(verify_transcript(&doubled).is_err());
     }
 
@@ -701,13 +983,7 @@ mod tests {
         // The function record alone used to be the whole proof, so a build
         // that silently stopped installing queues would otherwise still pass.
         assert!(verify_transcript(&valid_function()).is_err());
-        let doubled = format!(
-            "{}\n{}\n{}\n{}",
-            valid_function(),
-            valid_queue(),
-            valid_queue(),
-            valid_buffers()
-        );
+        let doubled = format!("{}\n{}", valid_transcript(), valid_queue());
         assert!(verify_transcript(&doubled).is_err());
     }
 

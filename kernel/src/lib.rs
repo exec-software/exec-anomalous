@@ -262,6 +262,20 @@ pub unsafe extern "C" fn kernel_main(
             report.buffer_length,
             report.available_index
         );
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.ready","level":"info","ready_refusal":"{}","driver_ok":{},"status":{},"notify_offset":{},"notify_written_at":{},"queue_announced":{},"used_index":{},"first_buffer_clear":{},"status_after_notify":{},"device_rejected_queue":{}}}"#,
+            report.ready_refusal,
+            report.driver_ok,
+            report.ready_status,
+            report.notify_offset,
+            report.notify_written_at,
+            report.queue_announced,
+            report.used_index,
+            report.first_buffer_clear,
+            report.status_after_notify,
+            report.device_rejected_queue
+        );
     }
 
     // SAFETY: Memory initialization accepted the optional diagnostic aperture,
