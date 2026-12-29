@@ -318,3 +318,4 @@ Windows utility and image planner keep 0255 and 0256.
 - [0288 — Measure a device region by writing to it](0288-measure-a-device-region-by-writing-to-it.md)
 - [0289 — Prepare a virtio network function](0289-prepare-a-virtio-network-function.md)
 - [0290 — Probe a virtio network function in a booted kernel](0290-probe-a-virtio-network-function-in-a-booted-kernel.md)
+- [0291 — Agree a feature set with a real device](0291-agree-a-feature-set-with-a-real-device.md)
