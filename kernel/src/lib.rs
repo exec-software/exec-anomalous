@@ -357,7 +357,7 @@ pub unsafe extern "C" fn kernel_main(
             let delivered = arch::deliver_what_arrives();
             let _ = writeln!(
                 serial,
-                r#"{{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":{},"duplicate_refusal":"{}","read":{},"delivered":{},"unclaimed":{},"not_for_us":{},"unreadable":{},"resolution_seen":{},"internet_seen":{},"handler_reached_device":{}}}"#,
+                r#"{{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":{},"duplicate_refusal":"{}","read":{},"delivered":{},"unclaimed":{},"not_for_us":{},"unreadable":{},"resolution_seen":{},"resolution_questions":{},"question_put_to_us":{},"resolution_answers":{},"resolution_answers_refused":{},"resolution_answers_declined":{},"internet_seen":{},"handler_reached_device":{}}}"#,
                 delivered.registered,
                 delivered.duplicate_refusal,
                 delivered.read,
@@ -366,6 +366,11 @@ pub unsafe extern "C" fn kernel_main(
                 delivered.not_for_us,
                 delivered.unreadable,
                 delivered.resolution_seen,
+                delivered.resolution_questions,
+                delivered.question_put_to_us,
+                delivered.resolution_answers,
+                delivered.resolution_answers_refused,
+                delivered.resolution_answers_declined,
                 delivered.internet_seen,
                 delivered.handler_reached_device
             );
@@ -685,6 +690,27 @@ pub unsafe extern "C" fn kernel_main(
         if !arch::enable_external_interrupts() || !arch::external_interrupts_enabled() {
             reject_interrupts(&mut serial, "enablement_failed", diagnostic_framebuffer);
         }
+        // Interrupts are live. Only now can the network line be unmasked: the
+        // device's pin is already asserted, so it arrives at once, and an
+        // unhandled vector is a triple fault rather than a wrong number. The
+        // device itself was brought up hundreds of lines earlier, so nothing
+        // about the order above had to change to make room for this.
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        let armed = arch::arm_the_device_interrupt();
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.network_device.armed","level":"info","published":{},"line":{},"unmasked":{},"serviced":{},"unreadable":{},"last_signal":{},"pin_asserted":{},"still_unmasked":{}}}"#,
+            armed.published,
+            armed.line,
+            armed.unmasked,
+            armed.serviced,
+            armed.unreadable,
+            armed.last_signal,
+            armed.pin_asserted,
+            armed.still_unmasked
+        );
+
         let input_available = interrupts.input_status.available();
         let _ = writeln!(
             serial,

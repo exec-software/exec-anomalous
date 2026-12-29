@@ -89,6 +89,36 @@ pub(super) fn read(address: u32, mut read_word: impl FnMut(u32) -> u32) -> deliv
     }
 }
 
+/// Where a line lands on the two cascaded controllers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct placement {
+    /// The vector the controller raises for this line.
+    pub(super) vector: u8,
+    /// Whether the line is on the second controller, which reaches the
+    /// processor only through the first.
+    pub(super) on_slave: bool,
+    /// Which bit of that controller's mask is this line. **Not the line**: on
+    /// the second controller line 11 is bit 3, and masking bit 11 of an
+    /// eight-bit register would mask nothing at all.
+    pub(super) bit: u8,
+}
+
+/// Where `line` lands, or `None` for a line these controllers do not have.
+///
+/// Refusing is the point. A line outside the range would otherwise be shifted
+/// by, and `1u8 << 11` is zero -- an unmask that silently unmasks nothing,
+/// which looks exactly like a device that never interrupts.
+pub(super) const fn placement_for(line: u8, master_vector: u8) -> Option<placement> {
+    if line >= 16 {
+        return None;
+    }
+    Some(placement {
+        vector: master_vector + line,
+        on_slave: line >= 8,
+        bit: line % 8,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +229,54 @@ mod tests {
         let extended = read(address, with_a_list(message_signalled_extended));
         assert!(extended.message_signalled_extended);
         assert!(extended.possible());
+    }
+
+    #[test]
+    fn a_line_on_the_second_controller_is_placed_by_its_bit_and_not_its_number() {
+        // Measured live: this device is on line 11. On the second controller
+        // that is bit 3, and `1u8 << 11` is zero -- an unmask that unmasks
+        // nothing, indistinguishable from a device that never interrupts.
+        let eleven = placement_for(11, 0x20).expect("a line these controllers have");
+        assert_eq!(eleven.vector, 0x2b);
+        assert!(eleven.on_slave);
+        assert_eq!(eleven.bit, 3);
+        assert_ne!(
+            1u8 << eleven.bit,
+            0,
+            "a bit that is actually in the register"
+        );
+    }
+
+    #[test]
+    fn the_first_controllers_lines_are_placed_on_it() {
+        for line in 0..8u8 {
+            let placed = placement_for(line, 0x20).expect("a line");
+            assert!(!placed.on_slave, "line {line}");
+            assert_eq!(placed.bit, line, "line {line}");
+            assert_eq!(placed.vector, 0x20 + line);
+        }
+    }
+
+    #[test]
+    fn the_second_controllers_lines_are_placed_on_it() {
+        for line in 8..16u8 {
+            let placed = placement_for(line, 0x20).expect("a line");
+            assert!(placed.on_slave, "line {line}");
+            assert_eq!(placed.bit, line - 8, "line {line}");
+            assert_eq!(placed.vector, 0x20 + line);
+            assert!(placed.bit < 8, "a bit of an eight-bit register");
+        }
+    }
+
+    #[test]
+    fn a_line_these_controllers_do_not_have_is_refused() {
+        // Including the value firmware writes for "no line assigned", which
+        // would otherwise be shifted by.
+        assert_eq!(placement_for(16, 0x20), None);
+        assert_eq!(placement_for(line_unassigned, 0x20), None);
+        for line in 16..=255u8 {
+            assert_eq!(placement_for(line, 0x20), None, "line {line}");
+        }
     }
 
     #[test]

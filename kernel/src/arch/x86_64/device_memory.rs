@@ -80,6 +80,14 @@ impl device_window {
 }
 
 impl device_window {
+    /// Where this window is, for a caller that must rebuild it somewhere the
+    /// window itself cannot be carried -- an interrupt handler reading from a
+    /// static rather than from a borrowed device.
+    #[cfg_attr(test, allow(dead_code))]
+    pub(super) fn extent(&self) -> (u64, u32) {
+        (self.base, self.length)
+    }
+
     pub(super) fn read8(&self, offset: u32) -> Option<u8> {
         let address = self.at(offset, 1)?;
         // SAFETY: the window admitted only identity-mapped bytes, so this

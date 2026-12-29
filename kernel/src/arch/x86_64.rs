@@ -807,8 +807,19 @@ mod address_resolution;
 #[cfg_attr(not(test), allow(dead_code))]
 mod neighbours;
 
+// Answering when another host asks who holds our address. The probe does not
+// deliver what arrives, so nothing in here is reached in that build.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+mod answer_resolution;
+
+// What an interrupt handler needs to service the network device.
+// The probe does not arm interrupts, so nothing in here is reached in that build.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+mod network_interrupt;
+
 // How a function on the bus can be made to interrupt, if it can.
-#[cfg_attr(not(test), allow(dead_code))]
+// As above: the probe reports the capability without acting on it.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
 mod device_interrupts;
 
 // Handing an arriving frame to whoever asked for that protocol.
@@ -1186,6 +1197,94 @@ pub struct network_recall_report {
     pub unsolicited_refusal: &'static str,
 }
 
+/// What came of actually arming the device's interrupt.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_armed_report {
+    /// Whether the handler was given what it needs to service the device.
+    pub published: bool,
+    pub line: u8,
+    /// Whether the line was unmasked, read back from the controllers rather
+    /// than assumed from the write having been issued.
+    pub unmasked: bool,
+    /// How many times a handler serviced the device, and how many of those
+    /// could not read its status byte. The second must be zero: a service that
+    /// cannot read the byte cannot lower the pin.
+    pub serviced: u32,
+    pub unreadable: u32,
+    /// What the last service read out of the byte. Bit zero is a queue the
+    /// device advanced -- evidence the handler saw a real signal rather than
+    /// merely ran.
+    pub last_signal: u8,
+    /// Whether the pin is still asserted now. If a handler ran and the pin is
+    /// down, the handler is what lowered it.
+    pub pin_asserted: bool,
+    /// Whether the line survived the mask policy being applied afterwards.
+    pub still_unmasked: bool,
+}
+
+/// Arm the device's interrupt, and see whether one arrives.
+///
+/// **Order matters and is the mitigation, not a check.** The handler is given
+/// what it needs *before* the line is unmasked, because the pin is already
+/// asserted and the interrupt arrives on the first instruction after the
+/// unmask. There is no window afterwards, and an unhandled vector is a triple
+/// fault rather than a wrong number.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn arm_the_device_interrupt() -> network_armed_report {
+    let mut report = network_armed_report {
+        published: false,
+        line: device_interrupts::line_unassigned,
+        unmasked: false,
+        serviced: 0,
+        unreadable: 0,
+        last_signal: 0,
+        pin_asserted: false,
+        still_unmasked: false,
+    };
+
+    let how = ask_how_the_device_interrupts();
+    if !how.found || !how.wired {
+        return report;
+    }
+    report.line = how.line;
+
+    // Where the status byte is. Read from the device rather than kept by this
+    // function, so that the handler and the driver cannot disagree about it.
+    let Ok(Some((base, length))) =
+        published_network_device::with_network_device(|device| device.interrupt_status_region())
+    else {
+        return report;
+    };
+
+    // First: make servicing possible.
+    report.published = network_interrupt::publish(base, length, how.line);
+    if !report.published {
+        return report;
+    }
+
+    // Only then: open the path.
+    report.unmasked = interrupts::unmask_network_line(how.line);
+    if !report.unmasked {
+        return report;
+    }
+
+    // The pin was asserted before this ran, so an interrupt is already due.
+    // Give it somewhere to land: a short window with interrupts enabled.
+    for _ in 0..(1u32 << 12) {
+        if network_interrupt::serviced_count() > 0 {
+            break;
+        }
+        core::hint::spin_loop();
+    }
+
+    report.serviced = network_interrupt::serviced_count();
+    report.unreadable = network_interrupt::unreadable_count();
+    report.last_signal = network_interrupt::last_signal_seen();
+    report.pin_asserted = ask_how_the_device_interrupts().pin_asserted;
+    report.still_unmasked = interrupts::network_line_is_unmasked(how.line);
+    report
+}
+
 /// How the device could be made to interrupt, if anything were listening.
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub struct network_interrupt_report {
@@ -1391,6 +1490,15 @@ pub struct network_delivery_report {
     /// count of what it *decided*; these are kept by the handlers, and are
     /// the only evidence that a decision turned into a call.
     pub resolution_seen: u32,
+    /// How many of those were questions, and what came of answering them.
+    pub resolution_questions: u32,
+    /// Whether a question built here -- not one that arrived -- was accepted by
+    /// the dispatcher. The segment never asks, so without this the answering
+    /// path has nothing to answer.
+    pub question_put_to_us: bool,
+    pub resolution_answers: u32,
+    pub resolution_answers_refused: u32,
+    pub resolution_answers_declined: u32,
     pub internet_seen: u32,
     /// Whether a handler could borrow the device while it ran. The whole
     /// reason dispatch happens outside the borrow: a handler called from
@@ -1401,6 +1509,19 @@ pub struct network_delivery_report {
 /// What the ARP handler counted.
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 static resolution_arrivals: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// How many arriving resolution messages were questions, how many were
+/// answered, how many answers the device refused, and how many questions this
+/// kernel declined because the claim would not have been true.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static resolution_questions: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static resolution_answers: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static resolution_answers_refused: core::sync::atomic::AtomicU32 =
+    core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static resolution_answers_declined: core::sync::atomic::AtomicU32 =
+    core::sync::atomic::AtomicU32::new(0);
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 static internet_arrivals: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
@@ -1423,6 +1544,40 @@ fn resolution_arrived(seen: &ethernet_arrival::arrival, frame: &[u8]) {
     }
     if let Ok(said) = address_resolution::read(frame, seen) {
         let _ = published_neighbours::with_neighbours(|known| known.learn(&said));
+
+        // And answer, if it was a question about us. Asking is how this kernel
+        // reaches others; answering is how others reach it, and until now only
+        // one of the two was built.
+        if said.operation == address_resolution::request {
+            resolution_questions.fetch_add(1, Ordering::Relaxed);
+        }
+        let Ok(mac) = published_network_device::with_network_device(|device| device.mac()) else {
+            return;
+        };
+        let mut reply = [0u8; 64];
+        match answer_resolution::answer_for(
+            &mut reply,
+            &said,
+            mac,
+            own_address::address_or_unassigned(),
+        ) {
+            Ok(length) => {
+                let sent = published_network_device::with_network_device(|device| {
+                    device.send(&reply[..length])
+                });
+                if matches!(sent, Ok(Ok(_))) {
+                    resolution_answers.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    resolution_answers_refused.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            // Not a question at all: the common case, and not a refusal to
+            // answer one.
+            Err(answer_resolution::unanswered::not_a_request) => {}
+            Err(_) => {
+                resolution_answers_declined.fetch_add(1, Ordering::Relaxed);
+            }
+        }
     }
 }
 
@@ -1454,6 +1609,11 @@ pub fn deliver_what_arrives() -> network_delivery_report {
         not_for_us: 0,
         unreadable: 0,
         resolution_seen: 0,
+        resolution_questions: 0,
+        question_put_to_us: false,
+        resolution_answers: 0,
+        resolution_answers_refused: 0,
+        resolution_answers_declined: 0,
         internet_seen: 0,
         handler_reached_device: false,
     };
@@ -1514,12 +1674,50 @@ pub fn deliver_what_arrives() -> network_delivery_report {
         }
     }
 
+    // Everything above came off the wire, and these tallies describe only
+    // that. They are read **before** the question below is put in, because
+    // `delivered + unclaimed + not_for_us + unreadable == read` is what proves
+    // no frame was lost, and a frame this kernel handed to its own dispatcher
+    // was never read from the device. Letting it into these numbers would
+    // break the invariant to make room for a measurement -- the wrong way
+    // round.
     report.delivered = table.delivered();
     report.unclaimed = table.unclaimed();
     report.not_for_us = table.not_for_us();
     report.unreadable = table.unreadable();
     report.resolution_seen = resolution_arrivals.load(Ordering::Relaxed);
     report.internet_seen = internet_arrivals.load(Ordering::Relaxed);
+
+    // Nothing on this segment ever asks who holds our address -- measured:
+    // every one of the messages above was a reply to a question of ours. So
+    // the answering path has no question to answer, and would sit unexercised
+    // on the one machine that could exercise it.
+    //
+    // This feeds it one. The frame below **did not arrive from the wire**: it
+    // is built here, as another host would build it, and handed to the *same*
+    // dispatcher the real frames went through. Calling the answering function
+    // directly would prove only that it works, and nothing about whether it is
+    // wired to anything.
+    let asker = [0x52, 0x54, 0x00, 0xaa, 0xbb, 0xcc];
+    let ours = own_address::address_or_unassigned();
+    let mut question = [0u8; 42];
+    question[0..6].copy_from_slice(&mac);
+    question[6..12].copy_from_slice(&asker);
+    question[12..14].copy_from_slice(&carries_resolution.to_be_bytes());
+    question[14..16].copy_from_slice(&[0, 1]);
+    question[16..18].copy_from_slice(&[0x08, 0x00]);
+    question[18] = 6;
+    question[19] = 4;
+    question[20..22].copy_from_slice(&address_resolution::request.to_be_bytes());
+    question[22..28].copy_from_slice(&asker);
+    question[28..32].copy_from_slice(&[10, 0, 2, 99]);
+    question[38..42].copy_from_slice(&ours);
+    report.question_put_to_us = matches!(table.deliver(&question, mac), delivery::delivered(_));
+
+    report.resolution_questions = resolution_questions.load(Ordering::Relaxed);
+    report.resolution_answers = resolution_answers.load(Ordering::Relaxed);
+    report.resolution_answers_refused = resolution_answers_refused.load(Ordering::Relaxed);
+    report.resolution_answers_declined = resolution_answers_declined.load(Ordering::Relaxed);
     report.handler_reached_device = handler_borrowed_device.load(Ordering::Relaxed);
     report
 }
