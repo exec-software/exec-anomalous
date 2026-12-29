@@ -807,6 +807,10 @@ mod address_resolution;
 #[cfg_attr(not(test), allow(dead_code))]
 mod neighbours;
 
+// Reading something the timer interrupt is allowed to change.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+mod quiet_moment;
+
 // The one table of packets waiting for an address.
 #[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
 mod published_waiting_packets;
@@ -1208,6 +1212,70 @@ pub struct network_recall_report {
     /// asked to believe it with no question outstanding. Reported because a
     /// refusal nothing observes is a refusal nobody knows is there.
     pub unsolicited_refusal: &'static str,
+}
+
+/// Whether a clock is running where the network stack can see it.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_clock_report {
+    /// Whether interrupts were on when this was asked -- which is what makes
+    /// the question necessary, since the clock's own accessor requires them off.
+    pub interrupts_were_on: bool,
+    /// The tick before and after waiting, and whether it moved.
+    pub before: u64,
+    pub after: u64,
+    pub advanced: bool,
+    /// How many times the tick was read while waiting for it to move. A large
+    /// number next to a small advance is the clock being coarse, not stopped.
+    pub reads: u32,
+    /// Whether interrupts were actually off **inside** the quiet moment, and
+    /// back on after it. The clock's contract is met by the first; the second
+    /// is what stops this from being a one-line way to leave the processor
+    /// with interrupts masked for the rest of boot.
+    pub enabled_inside: bool,
+    pub enabled_after: bool,
+    /// How many ticks the timer is meant to deliver a second, from the divisor
+    /// the kernel programmed. A tick is this coarse and no finer.
+    pub ticks_a_second: u32,
+}
+
+/// Ask whether a clock is running.
+///
+/// Two things are owed a clock and neither can be built without this answer:
+/// a lease that is never renewed and a held packet that never expires. The
+/// coarse monotonic clock is advanced by the timer interrupt, and **every
+/// caller in this kernel until now read it from inside an interrupt gate**,
+/// where its exclusion contract is already met. The network stack is the first
+/// that is not, so the question is not only "does it tick" but "can anything
+/// out here read it".
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn ask_whether_a_clock_is_running() -> network_clock_report {
+    // Generous, and bounded: if the clock is not running this is how long is
+    // spent finding that out, and it has to fit inside the run's deadline.
+    const most_reads: u32 = 1 << 22;
+
+    let before = quiet_moment::tick_now();
+    let mut after = before;
+    let mut reads = 0;
+    while after == before && reads < most_reads {
+        reads += 1;
+        after = quiet_moment::tick_now();
+        core::hint::spin_loop();
+    }
+    // Verified, not assumed: ask from inside the moment whether it is quiet.
+    // The assembly either masks interrupts or it does not, and reading the
+    // flag is the only way to tell from here.
+    let enabled_inside = quiet_moment::in_a_quiet_moment(quiet_moment::interrupts_are_enabled);
+
+    network_clock_report {
+        interrupts_were_on: quiet_moment::interrupts_are_enabled(),
+        before,
+        after,
+        advanced: after > before,
+        reads,
+        enabled_inside,
+        enabled_after: quiet_moment::interrupts_are_enabled(),
+        ticks_a_second: interrupts::ticks_a_second(),
+    }
 }
 
 /// What came of actually arming the device's interrupt.

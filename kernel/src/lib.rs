@@ -722,6 +722,25 @@ pub unsafe extern "C" fn kernel_main(
             armed.still_unmasked
         );
 
+        // And whether a clock is running out here, with interrupts on. Two
+        // things are owed one: a lease never renewed and a held packet that
+        // never expires.
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        let clock = arch::ask_whether_a_clock_is_running();
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.network_device.clock","level":"info","interrupts_were_on":{},"before":{},"after":{},"advanced":{},"reads":{},"enabled_inside":{},"enabled_after":{},"ticks_a_second":{}}}"#,
+            clock.interrupts_were_on,
+            clock.before,
+            clock.after,
+            clock.advanced,
+            clock.reads,
+            clock.enabled_inside,
+            clock.enabled_after,
+            clock.ticks_a_second
+        );
+
         let input_available = interrupts.input_status.available();
         let _ = writeln!(
             serial,

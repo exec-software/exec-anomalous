@@ -2035,6 +2035,14 @@ fn mask_all_pic_lines() {
 /// Existing masks are preserved rather than replaced: the timer and keyboard
 /// are a policy `restrict_to_*` owns, and writing a whole mask byte here would
 /// silently revoke whichever of them was armed.
+/// How many timer interrupts a second the divisor this kernel programmed asks
+/// for. A tick is this coarse and no finer, which is what anything timing
+/// against it has to live with.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+pub(super) fn ticks_a_second() -> u32 {
+    pit_input_hz / u32::from(pit_divisor)
+}
+
 #[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
 pub(super) fn unmask_network_line(line: u8) -> bool {
     use super::device_interrupts::placement_for;
