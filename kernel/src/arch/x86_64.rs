@@ -809,6 +809,11 @@ mod file_transfer;
 #[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod network_device;
+// The concrete common-configuration structure both the handshake and the
+// device driver need, which belongs to neither of them.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtio_common;
 // The IPv4 header, written and read.
 #[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]

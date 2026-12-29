@@ -330,6 +330,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0322 — Claim the address, and use it](0322-claim-the-address-and-use-it.md) — Accepted completing the exchange so the address is granted rather than reserved, and sending from it, with the echo refusing to fall back to a constant.
 - [0323 — Read a file from a server](0323-read-a-file-from-a-server.md) — Accepted reading a file in blocks, the first inbound data whose checksums a server computed, with three measured surprises recorded.
 - [0324 — A device a stack can speak to](0324-a-device-a-stack-can-speak-to.md) — Accepted a send/receive interface for the device, proven by every live exchange still passing through it and the probe shrinking by 189 lines.
+- [0325 — Open the device](0325-open-the-device.md) — Accepted moving bring-up into the device so it can be opened at all, with the record copied by a destructure that will not compile if a field is missed.
 
 ### Decision numbers in earlier branches
 
