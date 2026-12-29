@@ -670,6 +670,11 @@ mod display_pci;
 #[cfg(test)]
 mod device_pci;
 
+// Where a virtio function keeps its configuration structures, decoded from its
+// vendor capabilities. Compiled for its host tests here.
+#[cfg(test)]
+mod virtio_pci;
+
 #[cfg(test)]
 mod workspace_mailbox;
 
