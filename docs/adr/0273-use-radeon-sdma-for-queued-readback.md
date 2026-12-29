@@ -2,6 +2,9 @@
 
 Accepted 2026-12-28 for the opt-in Linux renderer on the reference 8060S.
 
+[ADR 0274](0274-direct-radeon-readback-from-the-guest.md) supersedes the
+host-only selection of copy commands. Physical submission remains on Linux.
+
 ## Context
 
 [ADR 0271](0271-queue-booted-uniscreen-scenes.md) lets a booted desktop

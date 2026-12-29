@@ -122,7 +122,7 @@ done
 ## Booted Uniscreen renderer
 
 Use the [hosted renderer prerequisites](#hosted-radeon-renderer) plus
-Linux memfd support, Python 3, QEMU x86-64 with Q35 and ivshmem-plain,
+GNU objcopy, Linux memfd support, Python 3, QEMU x86-64 with Q35 and ivshmem-plain,
 and a GTK display for interactive use. Headless checks need no GTK session.
 Use a trusted host and checkout. The renderer receives drawing commands
 and can see the desktop pixels.
@@ -161,6 +161,27 @@ RGB8 frame through Threshold.
 
 ## Radeon SDMA readback
 
+The [booted workspace](adr/0274-direct-radeon-readback-from-the-guest.md)
+chooses one of two logical copy destinations per scene. Vesper validates
+that choice and submits a matching private command. Keep the OS, workspace
+service and Vesper Radeon at the pinned revisions. The launcher requires
+the SDM1 profile and the supervisor checks the receipt before presentation.
+
+Start with the checks that need no physical GPU or libdrm.
+
+```sh
+./djinn run -- vesper-sdma-policy-smoke
+./djinn run -- uniscreen-sdma-guest-smoke
+```
+
+The packet check uses the NIL SDK, a C compiler and binutils. It exercises
+the strict VM, native adapter and guest entry. The guest check also needs
+the Uniscreen build tools, GNU objcopy, Linux memfd, Python 3 and QEMU
+with Q35 and ivshmem-plain. It boots twice, reads the actual request,
+returns a success for the wrong destination and requires the guest to
+retire the queue with `sdma_receipt`. Both the desk and the following
+tab change must match the CPU boot byte for byte.
+
 On the reference Radeon 8060S with SDMA 6.1.1, use the [QEMU setup](#booted-uniscreen-renderer)
 above plus the libdrm and libdrm_amdgpu development packages. Mesa must
 expose the EGL device's render node, `GL_EXT_memory_object` and
@@ -168,19 +189,17 @@ expose the EGL device's render node, `GL_EXT_memory_object` and
 render node and the PCI identification words in sysfs.
 
 ```sh
-./djinn run -- vesper-sdma-policy-smoke
 ./djinn run -- uniscreen-sdma-smoke
 ./djinn run -- uniscreen-sdma-run
 ```
 
-The first command needs the NIL SDK, a C compiler and binutils. It checks
-the Ny packet policy in the strict VM and in a native executable without
-a GPU or libdrm. The second checks simulated allocation and fence failures
-before starting the hardware tests. A separate test renderer then reports
-a missing completion after GPU work finishes. Its expected fence error
-must be followed by five matching CPU scanouts. The regular renderer
-runs the late-response test separately. Use `ANOMALOUS_QEMU_ACCEL=kvm` and
-`ANOMALOUS_QEMU_ACCEL=tcg` to repeat them with each guest CPU backend.
+The hardware check starts with simulated allocation and fence failures.
+A separate test renderer then reports a missing completion after GPU work
+finishes. Its expected fence error must be followed by five matching CPU
+scanouts. The regular renderer checks alternating `sdma_slot` values in
+`workspace.queue_complete` events and the guest's handling of a late reply.
+Use `ANOMALOUS_QEMU_ACCEL=kvm` and `ANOMALOUS_QEMU_ACCEL=tcg` to repeat
+the boots with each guest CPU backend.
 
 Look for `Vesper SDMA 6.1.1 ready, two full copies verified` in the host
 terminal. **Settings → Display** still shows **Vesper / Radeon via QEMU**.

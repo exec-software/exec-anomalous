@@ -287,7 +287,10 @@ fn run_owned(
             queue = workspace_queue::attach(&root, framebuffer, state == 1 && id == 0x1111_1234);
             if let Some(link) = &queue {
                 let provider = link.provider;
-                context.register_8 |= u64::from(provider) << 32;
+                // Private workspace selector 5 enables the two guest Ny
+                // packets. The visible rendering provider remains Radeon.
+                let selector = if link.sdma { 5 } else { provider };
+                context.register_8 |= u64::from(selector) << 32;
                 let _ = writeln!(
                     serial_port::com1(),
                     r#"{{"schema":1,"event":"workspace.queue_ready","level":"info","provider":{provider}}}"#
@@ -688,6 +691,14 @@ fn queue_chunk(
             .map_err(|_| "workspace_queue_row")?;
     }
     let (sequence, chunks) = link.finish()?;
+    if link.sdma {
+        let slot = (sequence - 1) & 1;
+        let _ = writeln!(
+            serial_port::com1(),
+            r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"sdma_slot":{slot}}}"#
+        );
+        return Ok(());
+    }
     let _ = writeln!(
         serial_port::com1(),
         r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks}}}"#

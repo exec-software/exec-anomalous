@@ -186,6 +186,7 @@ class djinn_cli_tests(unittest.TestCase):
             "uniscreen-queue-reference",
             "uniscreen-sdma-run",
             "uniscreen-sdma-smoke",
+            "uniscreen-sdma-guest-smoke",
             "uniscreen-queue-image",
         ):
             self.invoke(launcher, "run", "--", target, status=41)

@@ -77,6 +77,7 @@ class target_tests(unittest.TestCase):
             "uniscreen-queue-reference",
             "uniscreen-sdma-run",
             "uniscreen-sdma-smoke",
+            "uniscreen-sdma-guest-smoke",
             "uniscreen-drawer-smoke",
             "uniscreen-tooltip-smoke",
             "uniscreen-palette-smoke",
@@ -161,6 +162,7 @@ class target_tests(unittest.TestCase):
             ("vesper-sdma-policy-smoke", ["extra"]),
             ("vesper-sdma-policy-probe", []),
             ("uniscreen-sdma-run", ["extra"]),
+            ("uniscreen-sdma-guest-smoke", ["extra"]),
             ("uniscreen-sdma-reference", []),
         ):
             self.assertEqual(self.invoke(name, *args), 2)
@@ -375,6 +377,20 @@ class target_tests(unittest.TestCase):
             self.process.reset_mock()
             self.assertEqual(self.invoke(target), 19)
             self.assertEqual(self.commands(), [(*xtask, "uniscreen-queue-image")])
+
+    def test_sdma_guest_checks_the_booted_image_without_a_linux_gpu_helper(self):
+        self.assertEqual(self.invoke("uniscreen-sdma-guest-smoke"), 0)
+        self.assertEqual(
+            self.commands(),
+            [
+                (*xtask, "uniscreen-queue-image"),
+                ("python3", "-B", "scripts/uniscreen-queue.py", "guest-check"),
+            ],
+        )
+        self.process.reset_mock()
+        self.process.side_effect = subprocess.CalledProcessError(19, "cargo")
+        self.assertEqual(self.invoke("uniscreen-sdma-guest-smoke"), 19)
+        self.assertEqual(self.commands(), [(*xtask, "uniscreen-queue-image")])
 
     def test_sdma_policy_uses_only_the_driver_and_selected_sdk(self):
         script = "vesper/radeon/scripts/sdma-policy.sh"

@@ -22,6 +22,7 @@ def _required_units(root: Path, name: str) -> tuple[str, ...]:
         "uniscreen-smoke",
         *system._uniscreen_radeon,
         "uniscreen-queue-image",
+        "uniscreen-sdma-guest-smoke",
         *system._uniscreen_queue,
     ):
         # Cargo loads the whole workspace before running xtask. Follow its
