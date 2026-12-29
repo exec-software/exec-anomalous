@@ -37,6 +37,16 @@ pub(super) struct prepared {
     /// so its absence is not a refusal, and callers that want what it holds
     /// have to cope with not getting it.
     pub(super) device: Option<placement>,
+    /// Where the interrupt-status byte lives, when the device describes one
+    /// and it can be placed.
+    ///
+    /// Wanted and not required, for the same reason as `device`: a driver that
+    /// polls needs nothing from it. It is mapped because **the capability was
+    /// being decoded and then thrown away** -- `structure_kind` has named it
+    /// since the beginning and nothing ever asked the device for it, so
+    /// whether this device signals anything at all was unknown rather than
+    /// absent.
+    pub(super) interrupts: Option<placement>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -142,6 +152,14 @@ pub(super) fn prepare(access: &mut impl configuration_access) -> Result<prepared
         // published about itself.
         device: match find(address, structure_kind::device, |at| access.read(at)) {
             (Some(found), 1) => place(address, structure_kind::device, found, access)
+                .ok()
+                .map(|(placed, _)| placed),
+            _ => None,
+        },
+        interrupts: match find(address, structure_kind::interrupt_status, |at| {
+            access.read(at)
+        }) {
+            (Some(found), 1) => place(address, structure_kind::interrupt_status, found, access)
                 .ok()
                 .map(|(placed, _)| placed),
             _ => None,
@@ -599,6 +617,8 @@ pub(super) fn bring_up(
         notify_multiplier: ready.notify_multiplier,
         device_base: ready.device.map_or(0, |at| at.base),
         device_length: ready.device.map_or(0, |at| at.length),
+        interrupt_base: ready.interrupts.map_or(0, |at| at.base),
+        interrupt_length: ready.interrupts.map_or(0, |at| at.length),
         agreed_features: agreed,
         queue_size: size,
         queue_total_length: laid.total_length,

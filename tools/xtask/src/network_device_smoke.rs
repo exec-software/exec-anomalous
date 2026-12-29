@@ -125,6 +125,637 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 /// This is the line the brick exists for. Opening a device and keeping it are
 /// different claims, and the difference only shows when a later call borrows
 /// it and the segment answers.
+/// The kernel's own event name for how the device could interrupt.
+const interrupt_event: &str = "kernel.network_device.interrupts";
+
+/// How the device could be made to interrupt, if anything listened.
+///
+/// Delivery needs a mechanism, and **which mechanism is not a choice this
+/// kernel gets to make**: it is a property of the function, different for each
+/// of the three ways PCI delivers an interrupt. Building the wrong one is work
+/// spent on a mechanism the device does not have.
+fn verify_interrupts(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(interrupt_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{interrupt_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{interrupt_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    if !yes("found") {
+        return Err(
+            "the device was not on the bus when it was asked how it could \
+             interrupt, though the rest of this transcript drove it"
+                .to_string(),
+        );
+    }
+    if !yes("possible") {
+        return Err(
+            "the device has no pin and no message-signalled capability, so \
+             nothing can deliver an interrupt from it however its own status \
+             byte reads. A vector allocated for it would go unused"
+                .to_string(),
+        );
+    }
+
+    // A pin with no line is a pin nothing is listening to, and the two are
+    // read from different halves of one word -- so a reader that took them
+    // the wrong way round would report a function on INTA# wired to line 11
+    // as a function on pin 11, which is not a pin at all.
+    let pin = count("pin");
+    let line = count("line");
+    if yes("wired") && (pin == 0 || pin > 4 || line == 0xff) {
+        return Err(format!(
+            "wired delivery was claimed with pin {pin} and line {line}. A pin \
+             is 1 to 4 and a line of 255 is one firmware did not assign"
+        ));
+    }
+    if yes("pin_disabled") && yes("wired") {
+        return Err(
+            "the function is wired and forbidden from using its pin, so the \
+             line it is wired to will never be asserted"
+                .to_string(),
+        );
+    }
+
+    let how = if yes("wired") && yes("message_signalled_extended") {
+        "both a wired pin and message signalling"
+    } else if yes("wired") {
+        "a wired pin and no message signalling"
+    } else {
+        "message signalling and no usable pin"
+    };
+    println!(
+        "The device offers {how}: pin {pin}, line {line}, \
+         message-signalled {}, extended {}. This decides which mechanism a \
+         handler would be built on; nothing here builds one.",
+        yes("message_signalled"),
+        yes("message_signalled_extended"),
+    );
+    Ok(())
+}
+
+/// The kernel's own event name for what the device signals.
+const signal_event: &str = "kernel.network_device.signals";
+
+/// What the device has been signalling while nobody listened.
+///
+/// No interrupt is taken and none is configured. The narrower question, which
+/// has to be settled first: **is the device telling anybody?** A driver that
+/// polls cannot tell a device that signals from one that does not, and the
+/// case for wiring an interrupt rests on there being something to deliver.
+fn verify_signals(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(signal_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{signal_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{signal_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    if !yes("described") {
+        return Err(
+            "the device describes no interrupt-status byte. The capability \
+             that names one has been decoded since this driver was written and \
+             was never mapped, so its absence here would mean the decoding was \
+             of something that is not there"
+                .to_string(),
+        );
+    }
+    if !yes("before_read") || !yes("after_read") {
+        return Err(
+            "the interrupt-status byte is described and could not be read. A \
+             window was admitted over it at bring-up, so a read that fails is \
+             the region and not the device"
+                .to_string(),
+        );
+    }
+
+    // The finding. Bit zero is a queue the device advanced.
+    const queue_signalled: u64 = 1;
+    let before = count("before");
+    let after = count("after");
+    if after & queue_signalled == 0 {
+        return Err(format!(
+            "a frame was sent and read and the device signalled {after}. Bit \
+             zero is a queue it advanced, and it advanced one -- so either it \
+             does not signal, or something else read the byte first and \
+             cleared it"
+        ));
+    }
+    if before & queue_signalled == 0 {
+        return Err(format!(
+            "the device signalled {before} before anything was asked of it, \
+             where bit zero was expected. Bring-up advances both queues, so \
+             this is where the evidence is that the device has been signalling \
+             all along and nothing has ever read it"
+        ));
+    }
+
+    // Read-to-clear, which is what makes every reading of this register a
+    // statement about the past rather than the present.
+    let again = count("again");
+    if again != 0 {
+        return Err(format!(
+            "reading the interrupt-status byte twice in a row reported \
+             {again} the second time. It clears on read, so a second read \
+             that still shows a signal means it does not -- and every reading \
+             of it would be a lie about when the signal happened"
+        ));
+    }
+
+    // The acknowledgement question, which a handler cannot be written without.
+    // Measured: with every status read suppressed the pin stays asserted, and
+    // with them in place it goes down. So reading the byte is what lowers the
+    // line -- and on a level-triggered input a handler that does not read it
+    // will re-interrupt forever.
+    if yes("pin_checked_afterwards") && yes("pin_asserted_afterwards") {
+        return Err(
+            "the status byte was read down to zero and the interrupt pin is \
+             still asserted. Then reading the byte is not what acknowledges \
+             the interrupt, and a handler built on the assumption that it is \
+             would leave the line up and re-enter forever"
+                .to_string(),
+        );
+    }
+
+    let frames = count("frames");
+    if frames == 0 {
+        return Err(
+            "nothing was received, so the signal this reports cannot be \
+             attributed to a queue advancing"
+                .to_string(),
+        );
+    }
+
+    println!(
+        "The device describes an interrupt-status byte, and it has been using \
+         it: {before} was already set before anything was asked of it, and \
+         {after} after {frames} frame(s) moved -- bit zero, a queue it \
+         advanced. Read twice in a row the second read reports {again}, so it \
+         clears on read. Nothing in this kernel has ever listened to it, and \
+         nothing here listens yet: what is established is that there is \
+         something to deliver."
+    );
+    Ok(())
+}
+
+/// The kernel's own event name for dispatching what arrives.
+const delivery_event: &str = "kernel.network_device.delivery";
+
+/// Whatever arrives going to whoever registered for it.
+fn verify_delivery(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(delivery_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{delivery_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{delivery_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+
+    let registered = count("registered");
+    if registered != 2 {
+        return Err(format!(
+            "{registered} protocol(s) are handled, where two were registered"
+        ));
+    }
+    // Two handlers for one protocol is a question about which runs, and
+    // answering it silently either way is worse than refusing.
+    let duplicate = crate::record_string(&record, "duplicate_refusal").unwrap_or_default();
+    if duplicate != "already_handled" {
+        return Err(format!(
+            "registering a second handler for a protocol that already has one \
+             gave {duplicate:?}, where `already_handled` was expected. An \
+             empty refusal means two handlers are registered for one protocol \
+             and which of them runs is whatever the table's order happens to be"
+        ));
+    }
+
+    let read = count("read");
+    if read == 0 {
+        return Err("nothing was read, so nothing was dispatched".to_string());
+    }
+    let delivered = count("delivered");
+    let unclaimed = count("unclaimed");
+    let not_for_us = count("not_for_us");
+    let unreadable = count("unreadable");
+    let accounted = delivered + unclaimed + not_for_us + unreadable;
+    if accounted != read {
+        return Err(format!(
+            "{read} frame(s) were read and {accounted} accounted for \
+             ({delivered} delivered, {unclaimed} unclaimed, {not_for_us} for \
+             another host, {unreadable} unreadable). A frame that is read and \
+             not counted anywhere is one that was dropped quietly"
+        ));
+    }
+
+    // What the dispatcher decided against what the handler saw. The first is
+    // a count of decisions; only the second is evidence that a decision
+    // became a call.
+    let resolution_seen = count("resolution_seen");
+    if resolution_seen != delivered {
+        return Err(format!(
+            "the dispatcher counted {delivered} delivery(ies) and the handler \
+             counted {resolution_seen} call(s). The first is what was \
+             decided and the second is what happened, so they disagreeing \
+             means a frame was recorded as delivered and never handed over"
+        ));
+    }
+    if delivered == 0 {
+        return Err(
+            "frames were read and none reached a handler. Something was asked \
+             of the segment, and the answer carries a protocol that is \
+             registered"
+                .to_string(),
+        );
+    }
+
+    // The design claim. A handler called from inside the device borrow still
+    // runs and still counts -- only its attempt to use the device fails, and
+    // it fails silently. Nothing but this field distinguishes the two shapes.
+    if !crate::record_bool(&record, "handler_reached_device").unwrap_or(false) {
+        return Err(
+            "a handler could not borrow the device while it ran. That is what \
+             happens when dispatch is done from inside the borrow instead of \
+             after it: the handler is still called and still counted, so \
+             every other number here looks right, and a handler that wanted \
+             to answer the frame it was given would be refused by its own \
+             dispatcher"
+                .to_string(),
+        );
+    }
+
+    println!(
+        "Two protocols were registered, a third registration for one of them \
+         refused as already_handled, and {read} frame(s) read without knowing \
+         what would arrive: {delivered} delivered, {unclaimed} unclaimed, \
+         {not_for_us} for another host, {unreadable} unreadable -- every one \
+         accounted for. The handler itself counted {resolution_seen}, and \
+         borrowed the device from inside its own call, which only works \
+         because dispatch happens after the borrow is released."
+    );
+    Ok(())
+}
+
+/// The kernel's own event name for asking the segment for an address.
+const address_event: &str = "kernel.network_device.address";
+
+/// An address this kernel was granted rather than one it assumed.
+fn verify_address(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(address_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{address_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{address_event}`"));
+    };
+    let text = |name: &str| crate::record_string(&record, name).unwrap_or_default();
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    // Nothing held before asking. The point of the exchange is that the
+    // address is granted and not assumed, and a kernel that already held one
+    // would be proving nothing by then being given it.
+    if yes("held_before") {
+        return Err(
+            "this kernel already held an address before it asked for one, so \
+             the exchange that follows establishes nothing about where the \
+             address came from"
+                .to_string(),
+        );
+    }
+    if !yes("discovered") {
+        return Err(format!(
+            "no discover went out: {}. It is a broadcast from no address at \
+             all, which is the one send that cannot go through a lookup",
+            text("discover_refusal")
+        ));
+    }
+    let offered = text("offered");
+    if offered.is_empty() || offered == "0.0.0.0" {
+        return Err(format!("nothing was offered: {}", text("offer_refusal")));
+    }
+    if !yes("claimed") {
+        return Err(format!("no request went out: {}", text("claim_refusal")));
+    }
+
+    // The grant. An offer is not a grant: a host that starts using an offered
+    // address has taken one that was never given it, so this is the field
+    // that says an address is actually held.
+    let granted = text("granted");
+    if granted.is_empty() || granted == "0.0.0.0" {
+        return Err(format!(
+            "{offered} was offered and nothing was acknowledged: {}. An offer \
+             is not a grant",
+            text("claim_refusal")
+        ));
+    }
+    if granted != offered {
+        return Err(format!(
+            "{offered} was offered and {granted} acknowledged. A server that \
+             grants an address other than the one it offered has granted this \
+             host somebody else's"
+        ));
+    }
+    let by = text("granted_by");
+    if by.is_empty() || by == "0.0.0.0" {
+        return Err(
+            "an address was granted and nothing says by whom. A renewal has \
+             to go back to the server that granted it, so a grant with no \
+             grantor is one that can never be renewed"
+                .to_string(),
+        );
+    }
+    if !yes("held_after") {
+        return Err(format!(
+            "{granted} was acknowledged and this kernel does not hold it. \
+             Everything that sends from an address now sends from nothing"
+        ));
+    }
+
+    println!(
+        "The kernel held no address, broadcast a discover from none at all, \
+         was offered {offered}, requested that same address by name, and had \
+         it acknowledged by {by} -- in {} read(s) of the queue. It holds \
+         {granted} because the segment granted it, not because the source \
+         says so.",
+        crate::record_u64(&record, "polls").unwrap_or_default()
+    );
+    Ok(())
+}
+
+/// The kernel's own event name for sending by protocol address.
+const addressed_event: &str = "kernel.network_device.addressed";
+
+/// Sending to a host named only by its protocol address.
+///
+/// What this can and cannot establish is worth stating plainly, because one
+/// of its two findings is about the segment and not the kernel.
+///
+/// **Established:** sending to a host whose hardware address was never learned
+/// refuses with `address_unknown`, by lookup, before any device is borrowed;
+/// and sending to the host that answered earlier succeeds with nothing in the
+/// call naming a hardware address.
+///
+/// **Not established here:** that the learned address is what reached the
+/// host. The same frame sent to a hardware address no host holds is *also*
+/// answered by this backend -- measured, three runs of three, with the real
+/// send removed entirely so that a leftover reply could not explain it. The
+/// destination field is therefore not what gets a frame delivered on this
+/// segment, and no live run against it can tell a correctly addressed frame
+/// from a misaddressed one. That the destination holds the learned address is
+/// established by the seven host tests that read the bytes.
+fn verify_addressed(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(addressed_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{addressed_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{addressed_event}`"));
+    };
+
+    // The refusal, which is this brick's actual claim: a caller that asks to
+    // send to a host nobody has heard of is told so, rather than having a
+    // frame go out to whatever six bytes happened to be lying around.
+    let unknown = crate::record_string(&record, "unknown_refusal").unwrap_or_default();
+    if unknown != "address_unknown" {
+        return Err(format!(
+            "sending to a host that was never learned gave {unknown:?}, where \
+             `address_unknown` was expected. An empty refusal means a frame \
+             went out to an address this kernel does not have"
+        ));
+    }
+
+    // The refusal says "ask again later". This is what says there will be
+    // something to ask about: the refused send recorded the question on its
+    // way out, so an answer to it can be believed when it arrives.
+    let outstanding = crate::record_string(&record, "asked_after_refusal").unwrap_or_default();
+    if outstanding != "10.0.2.77" {
+        return Err(format!(
+            "after refusing to send to 10.0.2.77 the table has {outstanding:?} \
+             outstanding. The refusal tells a caller to try again once the \
+             address is known, and nothing will ever learn it if the question \
+             was not recorded -- so the advice would be a dead end"
+        ));
+    }
+
+    if !crate::record_bool(&record, "sent").unwrap_or(false) {
+        let refusal = crate::record_string(&record, "sent_refusal").unwrap_or_default();
+        return Err(format!(
+            "sending to the host that answered earlier, by its protocol \
+             address, refused with {refusal:?}. Its hardware address is in \
+             the table -- the recall says so -- so the lookup is what failed"
+        ));
+    }
+    let bytes = crate::record_u64(&record, "sent_bytes").unwrap_or_default();
+    // Fourteen of header and twenty-eight of body. Pinned exactly, because a
+    // frame reported as longer than it is has the device transmitting whatever
+    // followed the body.
+    const expected_bytes: u64 = 14 + 28;
+    if bytes != expected_bytes {
+        return Err(format!(
+            "{bytes} bytes were reported sent, where {expected_bytes} is a \
+             header and the body that was handed over. A frame longer than \
+             its contents is one with somebody else's bytes on the end"
+        ));
+    }
+    if !crate::record_bool(&record, "answered").unwrap_or(false) {
+        return Err(
+            "the frame addressed by lookup went out and nothing came back. \
+             The segment answers this question when it is broadcast, so a \
+             silence here is the frame"
+                .to_string(),
+        );
+    }
+
+    // A tripwire, not an assertion about the kernel. This backend answers a
+    // frame addressed to a host that does not exist, so the control cannot
+    // discriminate; if it ever stops doing so, the control becomes meaningful
+    // and this check should start requiring it to be false.
+    let fiction = crate::record_bool(&record, "answered_fiction").unwrap_or(false);
+    if !fiction {
+        return Err(
+            "a frame addressed to a hardware address no host holds was NOT \
+             answered. That is the better outcome, and it means this \
+             backend has begun honouring the destination field -- so the \
+             control can now tell a correctly addressed frame from a \
+             misaddressed one, and this check should require it. Change the \
+             check; do not change the kernel"
+                .to_string(),
+        );
+    }
+
+    println!(
+        "A host that was never learned refused with address_unknown, by \
+         lookup, before any device was borrowed, leaving {outstanding} \
+         outstanding so a later attempt has something to go on. The host that answered \
+         earlier was then sent {bytes} bytes addressed by lookup alone -- no \
+         hardware address named anywhere in the call -- and answered. The \
+         same frame to a host that does not exist is answered too, so this \
+         segment does not honour the destination field: that the learned \
+         address is in the frame is established by host tests reading the \
+         bytes, not by this run."
+    );
+    Ok(())
+}
+
+/// The kernel's own event name for what it still knows.
+const recall_event: &str = "kernel.network_device.recall";
+
+/// What survived the call that learned it.
+///
+/// The point of the whole brick, and the reason this is a separate event and
+/// not another field on the speech: it is emitted after the speech has
+/// returned, borrows no device and reads no frame. An address appearing here
+/// is one the kernel kept, because there is nowhere else it could come from.
+fn verify_recall(transcript: &str, learned: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(recall_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{recall_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!(
+            "the kernel learned an address and never reported \
+             `{recall_event}`, so nothing established that it kept it"
+        ));
+    };
+    if !crate::record_bool(&record, "borrowed").unwrap_or(false) {
+        let refusal = crate::record_string(&record, "refusal").unwrap_or_default();
+        return Err(format!(
+            "the neighbour table could not be borrowed after the speech: \
+             {refusal}. Nothing holds it by then, so this is the borrow \
+             protocol and not contention"
+        ));
+    }
+    if !crate::record_bool(&record, "found").unwrap_or(false) {
+        return Err(
+            "the kernel was asked for the address it learned and did not have \
+             it. The answer arrived and was read -- the speech says so -- so \
+             this is the keeping of it and nothing earlier"
+                .to_string(),
+        );
+    }
+    let recalled = crate::record_string(&record, "recalled").unwrap_or_default();
+    if recalled != learned {
+        return Err(format!(
+            "the kernel learned {learned} from the segment and recalled \
+             {recalled}. One of the two is not the address of the host that \
+             answered"
+        ));
+    }
+    let known = crate::record_u64(&record, "known")
+        .ok_or_else(|| format!("`{recall_event}` carried no `known`"))?;
+    if known != 1 {
+        return Err(format!(
+            "{known} host(s) are known, having asked about one and been \
+             answered once. More than one means something was believed that \
+             was never asked about"
+        ));
+    }
+    // The address was volunteered back to the table with no question
+    // outstanding, and had to be refused. A cache that believes what it is
+    // already holding can be talked into keeping it after the host has gone.
+    let refused = crate::record_string(&record, "unsolicited_refusal").unwrap_or_default();
+    if refused != "not_asked_for" {
+        return Err(format!(
+            "an answer nobody asked for was offered to the table and it \
+             refused with {refused:?}, where `not_asked_for` was expected. An \
+             empty refusal means it was believed"
+        ));
+    }
+    println!(
+        "After the speech returned, the kernel was asked what it knows -- no \
+         device borrowed, no frame read -- and answered with {recalled} for \
+         the one host it was told about. Offered that same answer again with \
+         nothing outstanding, it refused it as not_asked_for. The address \
+         outlived the call that learned it."
+    );
+    Ok(())
+}
+
 fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
     let mut seen = None;
     for line in transcript.lines() {
@@ -280,6 +911,12 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          receive queue has buffers, so buffers were returned to the device \
          and filled again. Nothing that opened the device was involved."
     );
+    verify_interrupts(transcript)?;
+    verify_signals(transcript)?;
+    verify_delivery(transcript)?;
+    verify_address(transcript)?;
+    verify_addressed(transcript)?;
+    verify_recall(transcript, learned)?;
     Ok(())
 }
 
@@ -296,7 +933,13 @@ mod tests {
             r#"{"schema":1,"event":"boot.ready","level":"info","framebuffer":true}"#,
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info"}"#,
             r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":true,"refusal":"","mac":"52:54:00:12:34:56","buffers":4,"kept":true}"#,
-            r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":64,"received":64,"waited":2285,"sent_again":true,"bytes":64,"polls":777281,"learned":"52:55:0a:00:02:02","answered":true}"#,
+            r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":64,"received":64,"waited":2285,"sent_again":true,"bytes":64,"polls":777281,"learned":"52:55:0a:00:02:02","answered":true}
+{"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":"","known":1,"recalled":"52:55:0a:00:02:02","found":true,"unsolicited_refusal":"not_asked_for"}
+{"schema":1,"event":"kernel.network_device.addressed","level":"info","unknown_refusal":"address_unknown","sent":true,"sent_bytes":42,"sent_refusal":"","asked_after_refusal":"10.0.2.77","answered":true,"answered_fiction":true}
+{"schema":1,"event":"kernel.network_device.address","level":"info","held_before":false,"discovered":true,"discover_refusal":"","offered":"10.0.2.15","offer_refusal":"","claimed":true,"claim_refusal":"","granted":"10.0.2.15","granted_by":"10.0.2.2","held_after":true,"polls":2}
+{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"internet_seen":0,"handler_reached_device":true}
+{"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1,"pin_asserted_afterwards":false,"pin_checked_afterwards":true}
+{"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}"#,
         )
     }
 
@@ -500,5 +1143,451 @@ mod tests {
         );
         let error = verify_transcript(&mirror).unwrap_err();
         assert!(error.contains("own question coming back"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_recall_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(recall_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(
+            error.contains("nothing established that it kept it"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_address_learned_and_then_not_held_is_refused() {
+        // The failure this whole brick is about: the answer arrived, was read,
+        // and was gone by the time anybody asked.
+        let forgotten = good().replace(
+            r#""known":1,"recalled":"52:55:0a:00:02:02","found":true"#,
+            r#""known":0,"recalled":"00:00:00:00:00:00","found":false"#,
+        );
+        let error = verify_transcript(&forgotten).unwrap_err();
+        assert!(error.contains("this is the keeping of it"), "{error}");
+    }
+
+    #[test]
+    fn recalling_an_address_other_than_the_one_learned_is_refused() {
+        let wrong = good().replace(
+            r#""recalled":"52:55:0a:00:02:02""#,
+            r#""recalled":"aa:bb:cc:dd:ee:ff""#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("is not the address of the host"), "{error}");
+    }
+
+    #[test]
+    fn knowing_more_hosts_than_were_asked_about_is_refused() {
+        // One question, one answer. A second host in the table is one that was
+        // believed without being asked about.
+        let extra = good().replace(r#""known":1"#, r#""known":2"#);
+        let error = verify_transcript(&extra).unwrap_err();
+        assert!(error.contains("never asked about"), "{error}");
+    }
+
+    #[test]
+    fn a_table_that_believes_an_unsolicited_answer_is_refused() {
+        for (refusal, hint) in [("", "means it was believed"), ("busy", "was expected")] {
+            let credulous = good().replace(
+                r#""unsolicited_refusal":"not_asked_for""#,
+                &format!(r#""unsolicited_refusal":"{refusal}""#),
+            );
+            let error = verify_transcript(&credulous).unwrap_err();
+            assert!(error.contains(hint), "{refusal:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_table_that_cannot_be_borrowed_after_the_speech_is_refused() {
+        let held = good().replace(
+            r#""event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":""#,
+            r#""event":"kernel.network_device.recall","level":"info","borrowed":false,"refusal":"busy"#,
+        );
+        let error = verify_transcript(&held).unwrap_err();
+        assert!(error.contains("not contention"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_addressed_send_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(addressed_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn sending_to_a_host_that_was_never_learned_must_refuse() {
+        // The failure this brick exists to prevent: a frame going out to
+        // whatever six bytes happened to be lying around.
+        let credulous = good().replace(
+            r#""unknown_refusal":"address_unknown""#,
+            r#""unknown_refusal":"""#,
+        );
+        let error = verify_transcript(&credulous).unwrap_err();
+        assert!(error.contains("does not have"), "{error}");
+    }
+
+    #[test]
+    fn refusing_for_the_wrong_reason_is_refused() {
+        // `no_device` would mean the device was borrowed and refused, which
+        // is not the same claim as the address not being known.
+        let wrong = good().replace(
+            r#""unknown_refusal":"address_unknown""#,
+            r#""unknown_refusal":"no_device""#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(
+            error.contains("where `address_unknown` was expected"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_lookup_that_fails_for_a_host_in_the_table_is_refused() {
+        let unsent = good().replace(
+            r#""sent":true,"sent_bytes":42,"sent_refusal":""#,
+            r#""sent":false,"sent_bytes":0,"sent_refusal":"address_unknown"#,
+        );
+        let error = verify_transcript(&unsent).unwrap_err();
+        assert!(error.contains("the lookup is what failed"), "{error}");
+    }
+
+    #[test]
+    fn a_frame_reported_longer_than_its_contents_is_refused() {
+        for length in ["64", "1522", "41"] {
+            let padded = good().replace(r#""sent_bytes":42"#, &format!(r#""sent_bytes":{length}"#));
+            let error = verify_transcript(&padded).unwrap_err();
+            assert!(error.contains("somebody else's bytes"), "{length}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_frame_addressed_by_lookup_that_goes_unanswered_is_refused() {
+        let quiet = good().replace(
+            r#""answered":true,"answered_fiction":true"#,
+            r#""answered":false,"answered_fiction":true"#,
+        );
+        let error = verify_transcript(&quiet).unwrap_err();
+        assert!(error.contains("a silence here is the frame"), "{error}");
+    }
+
+    #[test]
+    fn the_control_becoming_meaningful_asks_for_the_check_to_change() {
+        // Not a kernel failure: it is the better outcome, and the message says
+        // so. Pinned so that nobody reads the resulting red as a regression.
+        let honouring = good().replace(r#""answered_fiction":true"#, r#""answered_fiction":false"#);
+        let error = verify_transcript(&honouring).unwrap_err();
+        assert!(error.contains("do not change the kernel"), "{error}");
+        assert!(error.contains("better outcome"), "{error}");
+    }
+
+    #[test]
+    fn a_refusal_that_records_no_question_is_refused() {
+        // Removing the line that records it changed no live result until the
+        // transcript carried this field. The check is the only thing that
+        // makes that line load-bearing.
+        for left in ["0.0.0.0", "10.0.2.2"] {
+            let dead_end = good().replace(
+                r#""asked_after_refusal":"10.0.2.77""#,
+                &format!(r#""asked_after_refusal":"{left}""#),
+            );
+            let error = verify_transcript(&dead_end).unwrap_err();
+            assert!(
+                error.contains("the advice would be a dead end"),
+                "{left}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_transcript_with_no_address_exchange_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(address_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn holding_an_address_before_asking_is_refused() {
+        // A kernel that already held one would be proving nothing by then
+        // being given it.
+        let assumed = good().replace(r#""held_before":false"#, r#""held_before":true"#);
+        let error = verify_transcript(&assumed).unwrap_err();
+        assert!(error.contains("establishes nothing about where"), "{error}");
+    }
+
+    #[test]
+    fn an_offer_that_is_never_acknowledged_is_refused() {
+        // The real failure mode this guards: a host that starts using an
+        // offered address has taken one that was never given it.
+        let unacknowledged = good().replace(
+            r#""granted":"10.0.2.15","granted_by":"10.0.2.2","held_after":true"#,
+            r#""granted":"0.0.0.0","granted_by":"0.0.0.0","held_after":false"#,
+        );
+        let error = verify_transcript(&unacknowledged).unwrap_err();
+        assert!(error.contains("An offer is not a grant"), "{error}");
+    }
+
+    #[test]
+    fn being_granted_an_address_other_than_the_one_offered_is_refused() {
+        let swapped = good().replace(r#""granted":"10.0.2.15""#, r#""granted":"10.0.2.99""#);
+        let error = verify_transcript(&swapped).unwrap_err();
+        assert!(error.contains("somebody else's"), "{error}");
+    }
+
+    #[test]
+    fn a_grant_with_no_grantor_is_refused() {
+        // A renewal has to go back to the server that granted it.
+        let anonymous = good().replace(r#""granted_by":"10.0.2.2""#, r#""granted_by":"0.0.0.0""#);
+        let error = verify_transcript(&anonymous).unwrap_err();
+        assert!(error.contains("can never be renewed"), "{error}");
+    }
+
+    #[test]
+    fn an_acknowledged_address_that_is_not_held_is_refused() {
+        let dropped = good().replace(r#""held_after":true"#, r#""held_after":false"#);
+        let error = verify_transcript(&dropped).unwrap_err();
+        assert!(error.contains("sends from nothing"), "{error}");
+    }
+
+    #[test]
+    fn nothing_offered_is_refused_with_the_reason() {
+        let quiet = good().replace(
+            r#""offered":"10.0.2.15","offer_refusal":""#,
+            r#""offered":"0.0.0.0","offer_refusal":"nothing_offered"#,
+        );
+        let error = verify_transcript(&quiet).unwrap_err();
+        assert!(error.contains("nothing_offered"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_dispatch_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(delivery_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn two_handlers_for_one_protocol_must_be_refused() {
+        let ambiguous = good().replace(
+            r#""duplicate_refusal":"already_handled""#,
+            r#""duplicate_refusal":"""#,
+        );
+        let error = verify_transcript(&ambiguous).unwrap_err();
+        assert!(error.contains("whatever the table's order"), "{error}");
+    }
+
+    #[test]
+    fn a_frame_read_and_counted_nowhere_is_refused() {
+        // Dropped quietly is the failure: the frame arrived, nothing happened
+        // to it, and no count moved.
+        let lost = good().replace(r#""read":8,"delivered":8"#, r#""read":8,"delivered":6"#);
+        let error = verify_transcript(&lost).unwrap_err();
+        assert!(error.contains("dropped quietly"), "{error}");
+    }
+
+    #[test]
+    fn the_dispatchers_count_disagreeing_with_the_handlers_is_refused() {
+        // One is what was decided, the other is what happened.
+        let phantom = good().replace(r#""resolution_seen":8"#, r#""resolution_seen":7"#);
+        let error = verify_transcript(&phantom).unwrap_err();
+        assert!(
+            error.contains("recorded as delivered and never handed over"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn frames_read_that_reach_no_handler_are_refused() {
+        let none = good().replace(
+            r#""delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8"#,
+            r#""delivered":0,"unclaimed":8,"not_for_us":0,"unreadable":0,"resolution_seen":0"#,
+        );
+        let error = verify_transcript(&none).unwrap_err();
+        assert!(error.contains("none reached a handler"), "{error}");
+    }
+
+    #[test]
+    fn a_handler_that_cannot_borrow_the_device_is_refused() {
+        // The control that fired: dispatching inside the borrow leaves every
+        // other number looking right.
+        let nested = good().replace(
+            r#""handler_reached_device":true"#,
+            r#""handler_reached_device":false"#,
+        );
+        let error = verify_transcript(&nested).unwrap_err();
+        assert!(error.contains("refused by its own dispatcher"), "{error}");
+        assert!(
+            error.contains("every other number here looks right"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn registering_fewer_protocols_than_were_asked_for_is_refused() {
+        let short = good().replace(r#""registered":2"#, r#""registered":1"#);
+        let error = verify_transcript(&short).unwrap_err();
+        assert!(error.contains("where two were registered"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_signal_reading_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(signal_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn a_device_describing_no_status_byte_is_refused() {
+        let absent = good().replace(r#""described":true"#, r#""described":false"#);
+        let error = verify_transcript(&absent).unwrap_err();
+        assert!(
+            error.contains("decoding was of something that is not there"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_status_byte_that_cannot_be_read_is_refused() {
+        for field in [r#""before_read":true"#, r#""after_read":true"#] {
+            let unreadable = good().replace(field, &field.replace("true", "false"));
+            let error = verify_transcript(&unreadable).unwrap_err();
+            assert!(
+                error.contains("the region and not the device"),
+                "{field}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_queue_advancing_without_a_signal_is_refused() {
+        // Measured: with nothing sent and nothing received, `after` is 0. So
+        // a zero here alongside a frame means the device stopped signalling.
+        let quiet = good().replace(r#""after":1"#, r#""after":0"#);
+        let error = verify_transcript(&quiet).unwrap_err();
+        assert!(error.contains("either it does not signal"), "{error}");
+    }
+
+    #[test]
+    fn no_signal_before_anything_was_asked_is_refused() {
+        // This is where the evidence lives that the device has been signalling
+        // all along and nothing ever read it.
+        let fresh = good().replace(r#""before":1"#, r#""before":0"#);
+        let error = verify_transcript(&fresh).unwrap_err();
+        assert!(error.contains("signalling all along"), "{error}");
+    }
+
+    #[test]
+    fn a_status_byte_that_does_not_clear_on_read_is_refused() {
+        let sticky = good().replace(r#""again":0"#, r#""again":1"#);
+        let error = verify_transcript(&sticky).unwrap_err();
+        assert!(
+            error.contains("a lie about when the signal happened"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_signal_with_no_frame_to_attribute_it_to_is_refused() {
+        let nothing = good().replace(r#""again":0,"frames":1"#, r#""again":0,"frames":0"#);
+        let error = verify_transcript(&nothing).unwrap_err();
+        assert!(error.contains("cannot be attributed"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_interrupt_reading_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(interrupt_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn a_device_absent_from_the_bus_is_refused() {
+        let gone = good().replace(r#""found":true,"pin":1"#, r#""found":false,"pin":1"#);
+        let error = verify_transcript(&gone).unwrap_err();
+        assert!(
+            error.contains("the rest of this transcript drove it"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_device_that_cannot_deliver_an_interrupt_at_all_is_refused() {
+        let hopeless = good().replace(r#""possible":true"#, r#""possible":false"#);
+        let error = verify_transcript(&hopeless).unwrap_err();
+        assert!(error.contains("would go unused"), "{error}");
+    }
+
+    #[test]
+    fn a_pin_and_line_read_from_the_wrong_halves_are_refused() {
+        // Measured live: pin 1 on line 11. Read the halves the wrong way round
+        // and that becomes pin 11, which is not a pin at all.
+        let swapped = good().replace(r#""pin":1,"line":11"#, r#""pin":11,"line":1"#);
+        let error = verify_transcript(&swapped).unwrap_err();
+        assert!(error.contains("A pin is 1 to 4"), "{error}");
+
+        let unassigned = good().replace(r#""pin":1,"line":11"#, r#""pin":1,"line":255"#);
+        let error = verify_transcript(&unassigned).unwrap_err();
+        assert!(error.contains("firmware did not assign"), "{error}");
+    }
+
+    #[test]
+    fn a_wired_function_forbidden_from_using_its_pin_is_refused() {
+        let muzzled = good().replace(r#""pin_disabled":false"#, r#""pin_disabled":true"#);
+        let error = verify_transcript(&muzzled).unwrap_err();
+        assert!(error.contains("will never be asserted"), "{error}");
+    }
+
+    #[test]
+    fn a_pin_still_asserted_after_the_status_byte_was_read_is_refused() {
+        // THE control: with every status read suppressed the pin stays up, and
+        // with them in place it goes down. So reading the byte is what lowers
+        // the line, and this guard is what notices if that stops being true.
+        let stuck = good().replace(
+            r#""pin_asserted_afterwards":false"#,
+            r#""pin_asserted_afterwards":true"#,
+        );
+        let error = verify_transcript(&stuck).unwrap_err();
+        assert!(error.contains("re-enter forever"), "{error}");
+    }
+
+    #[test]
+    fn a_pin_not_checked_afterwards_does_not_fail_the_acknowledgement_guard() {
+        // The guard asks a question about the pin. If the pin could not be
+        // read at all there is no answer, and inventing one -- in either
+        // direction -- would be worse than having none.
+        let unchecked = good()
+            .replace(
+                r#""pin_asserted_afterwards":false"#,
+                r#""pin_asserted_afterwards":true"#,
+            )
+            .replace(
+                r#""pin_checked_afterwards":true"#,
+                r#""pin_checked_afterwards":false"#,
+            );
+        assert!(verify_transcript(&unchecked).is_ok());
     }
 }

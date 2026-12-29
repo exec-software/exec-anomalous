@@ -272,6 +272,123 @@ pub unsafe extern "C" fn kernel_main(
                 spoken.learned[5],
                 spoken.answered
             );
+
+            // Before anything is sent, ask the segment for an address. Every
+            // protocol address in this kernel used to be a constant nobody
+            // granted.
+            let address = arch::ask_for_an_address();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.address","level":"info","held_before":{},"discovered":{},"discover_refusal":"{}","offered":"{}.{}.{}.{}","offer_refusal":"{}","claimed":{},"claim_refusal":"{}","granted":"{}.{}.{}.{}","granted_by":"{}.{}.{}.{}","held_after":{},"polls":{}}}"#,
+                address.held_before,
+                address.discovered,
+                address.discover_refusal,
+                address.offered[0],
+                address.offered[1],
+                address.offered[2],
+                address.offered[3],
+                address.offer_refusal,
+                address.claimed,
+                address.claim_refusal,
+                address.granted[0],
+                address.granted[1],
+                address.granted[2],
+                address.granted[3],
+                address.granted_by[0],
+                address.granted_by[1],
+                address.granted_by[2],
+                address.granted_by[3],
+                address.held_after,
+                address.polls
+            );
+
+            // Then send to that host by its protocol address alone, with no
+            // hardware address named anywhere in the call.
+            let addressed = arch::send_to_network_neighbour();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.addressed","level":"info","unknown_refusal":"{}","sent":{},"sent_bytes":{},"sent_refusal":"{}","asked_after_refusal":"{}.{}.{}.{}","answered":{},"answered_fiction":{}}}"#,
+                addressed.unknown_refusal,
+                addressed.sent,
+                addressed.sent_bytes,
+                addressed.sent_refusal,
+                addressed.asked_after_refusal[0],
+                addressed.asked_after_refusal[1],
+                addressed.asked_after_refusal[2],
+                addressed.asked_after_refusal[3],
+                addressed.answered,
+                addressed.answered_fiction
+            );
+
+            // And ask how it could be made to interrupt, if anything listened.
+            let how = arch::ask_how_the_device_interrupts();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":{},"pin":{},"line":{},"pin_disabled":{},"pin_asserted":{},"message_signalled":{},"message_signalled_extended":{},"wired":{},"possible":{}}}"#,
+                how.found,
+                how.pin,
+                how.line,
+                how.pin_disabled,
+                how.pin_asserted,
+                how.message_signalled,
+                how.message_signalled_extended,
+                how.wired,
+                how.possible
+            );
+
+            // And ask whether the device has been signalling all along.
+            let signals = arch::ask_what_the_device_signals();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.signals","level":"info","described":{},"before":{},"before_read":{},"after":{},"after_read":{},"again":{},"frames":{},"pin_asserted_afterwards":{},"pin_checked_afterwards":{}}}"#,
+                signals.described,
+                signals.before,
+                signals.before_read,
+                signals.after,
+                signals.after_read,
+                signals.again,
+                signals.frames,
+                signals.pin_asserted_afterwards,
+                signals.pin_checked_afterwards
+            );
+
+            // And finally, the first receive that does not know what it is
+            // waiting for: whatever arrives goes to whoever registered for it.
+            let delivered = arch::deliver_what_arrives();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":{},"duplicate_refusal":"{}","read":{},"delivered":{},"unclaimed":{},"not_for_us":{},"unreadable":{},"resolution_seen":{},"internet_seen":{},"handler_reached_device":{}}}"#,
+                delivered.registered,
+                delivered.duplicate_refusal,
+                delivered.read,
+                delivered.delivered,
+                delivered.unclaimed,
+                delivered.not_for_us,
+                delivered.unreadable,
+                delivered.resolution_seen,
+                delivered.internet_seen,
+                delivered.handler_reached_device
+            );
+
+            // And then, with the speech finished and nothing borrowed, ask
+            // the kernel what it still knows. No device, no frame: an address
+            // that comes back here is one the kernel kept.
+            let recalled = arch::recall_network_neighbour([10, 0, 2, 2]);
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":{},"refusal":"{}","known":{},"recalled":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","found":{},"unsolicited_refusal":"{}"}}"#,
+                recalled.borrowed,
+                recalled.refusal,
+                recalled.known,
+                recalled.recalled[0],
+                recalled.recalled[1],
+                recalled.recalled[2],
+                recalled.recalled[3],
+                recalled.recalled[4],
+                recalled.recalled[5],
+                recalled.found,
+                recalled.unsolicited_refusal
+            );
         }
     }
 
