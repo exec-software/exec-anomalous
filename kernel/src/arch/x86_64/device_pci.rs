@@ -20,6 +20,9 @@ const multifunction: u32 = 0x0080_0000;
 /// makes a malformed or circular chain terminate rather than hang the boot.
 const capability_limit: u32 = 48;
 const capability_first: u32 = 0x40;
+/// The most capabilities of one identifier that `capabilities` reports. Virtio
+/// defines six configuration structure types, so this leaves room to spare.
+pub(super) const capability_capacity: usize = 16;
 const capability_pointer: u32 = 0x34;
 const status_capability_list: u32 = 0x0010_0000;
 const first_bar: u32 = 0x10;
@@ -176,12 +179,13 @@ pub(super) fn bar(
     }
 }
 
-/// Find a capability by its identifier, returning its aligned offset in
-/// configuration space. The walk is bounded, so a chain that points at itself
-/// or at the header terminates instead of spinning.
-pub(super) fn capability(address: u32, id: u8, mut read: impl FnMut(u32) -> u32) -> Option<u32> {
+/// Visit each capability in the chain until `visit` returns false. The walk is
+/// bounded, so a chain that points at itself or at the header terminates
+/// instead of spinning.
+fn walk(address: u32, read: &mut impl FnMut(u32) -> u32, mut visit: impl FnMut(u32, u32) -> bool) {
+    // Without the status bit the pointer is not meaningful, so it is not read.
     if read(address | 4) & status_capability_list == 0 {
-        return None;
+        return;
     }
     let mut offset = read(address | capability_pointer) & 0xfc;
     let mut remaining = capability_limit;
@@ -189,16 +193,54 @@ pub(super) fn capability(address: u32, id: u8, mut read: impl FnMut(u32) -> u32)
         // A capability cannot live inside the 64-byte header, and a zero
         // pointer ends the chain.
         if offset < capability_first {
-            return None;
+            return;
         }
         let word = read(address | offset);
-        if word & 0xff == id as u32 {
-            return Some(offset);
+        if !visit(offset, word) {
+            return;
         }
         offset = (word >> 8) & 0xfc;
         remaining -= 1;
     }
-    None
+}
+
+/// Find the first capability with `id`, as its aligned offset in configuration
+/// space. Stops at the match rather than walking the rest of the chain.
+pub(super) fn capability(address: u32, id: u8, mut read: impl FnMut(u32) -> u32) -> Option<u32> {
+    let mut found = None;
+    walk(address, &mut read, |offset, word| {
+        if word & 0xff == id as u32 {
+            found = Some(offset);
+            return false;
+        }
+        true
+    });
+    found
+}
+
+/// Find every capability with `id`. A device may describe itself with several
+/// capabilities of one identifier, distinguished by a field inside each —
+/// virtio does, with one vendor capability per configuration structure — so
+/// the first match is not enough to identify any of them.
+///
+/// Returns the offsets and how many were written. A chain carrying more than
+/// `capability_capacity` of one identifier is reported up to the capacity
+/// rather than growing a buffer this kernel has no heap for.
+pub(super) fn capabilities(
+    address: u32,
+    id: u8,
+    mut read: impl FnMut(u32) -> u32,
+) -> ([u32; capability_capacity], usize) {
+    let mut found = [0; capability_capacity];
+    let mut count = 0;
+    walk(address, &mut read, |offset, word| {
+        if word & 0xff == id as u32 && count < capability_capacity {
+            found[count] = offset;
+            count += 1;
+        }
+        true
+    });
+    (found, count)
 }
 
 #[cfg(test)]
@@ -414,6 +456,75 @@ mod tests {
         let mut denied = chain.to_vec();
         denied[0] = (4, 0);
         assert_eq!(capability(home, 0x09, one_device(&denied)), None);
+    }
+
+    #[test]
+    fn every_capability_of_one_identifier_is_reported_in_chain_order() {
+        let home = base_of(at_slot, 0);
+        // Three vendor capabilities with one other identifier between them,
+        // which is what a virtio function's chain looks like.
+        let chain = [
+            (4, status_capability_list),
+            (capability_pointer, 0x40),
+            (0x40, 0x0000_5009),
+            (0x50, 0x0000_6011),
+            (0x60, 0x0000_7009),
+            (0x70, 0x0000_0009),
+        ];
+        let (found, count) = capabilities(home, 0x09, one_device(&chain));
+        assert_eq!(count, 3);
+        assert_eq!(&found[..count], &[0x40, 0x60, 0x70]);
+        // The single-match helper still stops at the first one.
+        assert_eq!(capability(home, 0x09, one_device(&chain)), Some(0x40));
+        let (power, powers) = capabilities(home, 0x11, one_device(&chain));
+        assert_eq!(&power[..powers], &[0x50]);
+        let (absent, none) = capabilities(home, 0x12, one_device(&chain));
+        assert_eq!(none, 0);
+        assert_eq!(absent, [0; capability_capacity]);
+    }
+
+    #[test]
+    fn more_capabilities_than_the_capacity_are_reported_up_to_it() {
+        let home = base_of(at_slot, 0);
+        // A chain of capability_capacity + 4 entries, all the same identifier.
+        // Sized as an array because the kernel has no allocator, in tests or
+        // anywhere else.
+        const total: usize = capability_capacity + 4;
+        let mut chain = [(0u32, 0u32); total + 2];
+        chain[0] = (4, status_capability_list);
+        chain[1] = (capability_pointer, 0x40);
+        for step in 0..total {
+            let here = 0x40 + (step as u32) * 4;
+            let next = if step + 1 == total { 0 } else { here + 4 };
+            chain[step + 2] = (here, next << 8 | 0x09);
+        }
+        let (found, count) = capabilities(home, 0x09, one_device(&chain));
+        assert_eq!(count, capability_capacity, "capacity was exceeded");
+        assert_eq!(found[0], 0x40);
+        assert_eq!(
+            found[capability_capacity - 1],
+            0x40 + (capability_capacity as u32 - 1) * 4
+        );
+    }
+
+    #[test]
+    fn a_circular_chain_does_not_fill_the_capacity_forever() {
+        let home = base_of(at_slot, 0);
+        let loops = [
+            (4, status_capability_list),
+            (capability_pointer, 0x40),
+            (0x40, 0x0000_5009),
+            (0x50, 0x0000_4009),
+        ];
+        let mut reads = 0;
+        let (_, count) = capabilities(home, 0x09, |address| {
+            reads += 1;
+            one_device(&loops)(address)
+        });
+        // The walk is bounded, so a two-entry loop fills the capacity and
+        // stops rather than spinning; what matters is that it returns at all.
+        assert!(count <= capability_capacity);
+        assert!(reads <= 50, "walk was not bounded: {reads} reads");
     }
 
     #[test]

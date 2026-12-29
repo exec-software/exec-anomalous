@@ -57,6 +57,13 @@ Four properties are deliberate, and each is a refusal rather than a best guess:
   the 64-byte header, terminates instead of spinning. Configuration space is
   256 bytes, so 48 aligned offsets above the header is a sufficient bound. A
   malformed device cannot hang the boot.
+- **Several capabilities may share one identifier.** A device can describe
+  itself with more than one capability of the same identifier, distinguished by
+  a field inside each; virtio does exactly this, with one vendor capability per
+  configuration structure. Returning only the first would identify none of
+  them, so `capabilities` reports every match into a fixed array, up to a
+  capacity this kernel has no heap to exceed. `capability` remains for the
+  single-match case and still stops at the first.
 - **Reserved encodings are refused.** A memory base address register with type
   3 yields nothing, a 64-bit region cannot begin in the last register because
   its upper half would fall outside the header, and a register reading as zero
@@ -89,7 +96,7 @@ only, which keeps the boot artifact unchanged until a driver asks for it.
 
 ## Verification
 
-`cargo test --package kernel --lib device_pci` runs ten tests covering the
+`cargo test --package kernel --lib device_pci` runs thirteen tests covering the
 identity match, a multifunction header, ambiguity, instability, a bridge
 header, each base address register kind, the reserved type, an unassigned
 register, the 64-bit tail, the status bit gate, and a circular chain.
