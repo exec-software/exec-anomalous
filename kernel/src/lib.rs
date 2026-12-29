@@ -357,7 +357,7 @@ pub unsafe extern "C" fn kernel_main(
             let delivered = arch::deliver_what_arrives();
             let _ = writeln!(
                 serial,
-                r#"{{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":{},"duplicate_refusal":"{}","read":{},"delivered":{},"unclaimed":{},"not_for_us":{},"unreadable":{},"resolution_seen":{},"internet_seen":{},"handler_reached_device":{}}}"#,
+                r#"{{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":{},"duplicate_refusal":"{}","read":{},"delivered":{},"unclaimed":{},"not_for_us":{},"unreadable":{},"resolution_seen":{},"resolution_questions":{},"question_put_to_us":{},"resolution_answers":{},"resolution_answers_refused":{},"resolution_answers_declined":{},"internet_seen":{},"handler_reached_device":{}}}"#,
                 delivered.registered,
                 delivered.duplicate_refusal,
                 delivered.read,
@@ -366,6 +366,11 @@ pub unsafe extern "C" fn kernel_main(
                 delivered.not_for_us,
                 delivered.unreadable,
                 delivered.resolution_seen,
+                delivered.resolution_questions,
+                delivered.question_put_to_us,
+                delivered.resolution_answers,
+                delivered.resolution_answers_refused,
+                delivered.resolution_answers_declined,
                 delivered.internet_seen,
                 delivered.handler_reached_device
             );

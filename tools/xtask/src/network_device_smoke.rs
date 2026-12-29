@@ -527,6 +527,56 @@ fn verify_delivery(transcript: &str) -> Result<(), String> {
         );
     }
 
+    // Answering. Until this, the kernel could ask who holds an address and
+    // learn the answer, but nothing on the segment could ever find it -- and a
+    // host that never answers is one nothing can send a first frame to.
+    //
+    // Measured: the segment never asks. Every resolution message that arrives
+    // is a reply to a question of ours, so a question is built and handed to
+    // the *same* dispatcher, which is the only way to exercise the wiring
+    // rather than just the function.
+    if !crate::record_bool(&record, "question_put_to_us").unwrap_or(false) {
+        return Err(
+            "the dispatcher did not accept a question put to this kernel. \
+             Nothing on this segment ever asks, so without that question the \
+             answering path has nothing to answer and would go unexercised"
+                .to_string(),
+        );
+    }
+    let tally = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+    let questions = tally("resolution_questions");
+    let answers = tally("resolution_answers");
+    let refused = tally("resolution_answers_refused");
+    let declined = tally("resolution_answers_declined");
+    if questions == 0 {
+        return Err(
+            "a question was put to this kernel and none was counted as a \
+             question, so whatever the dispatcher accepted was not read as one"
+                .to_string(),
+        );
+    }
+    if answers == 0 {
+        return Err(format!(
+            "{questions} question(s) about this kernel's own address, and no \
+             answer went out: {refused} the device refused and {declined} this \
+             kernel declined to make. Nothing on the segment can discover this \
+             machine"
+        ));
+    }
+    if refused != 0 {
+        return Err(format!(
+            "{refused} answer(s) were built and the device would not send \
+             them. The claim was made and never left the machine"
+        ));
+    }
+    if declined != 0 {
+        return Err(format!(
+            "{declined} question(s) were declined. Each is this kernel \
+             refusing to claim an address -- correct when the question is \
+             about somebody else's, a fault when it is about its own"
+        ));
+    }
+
     // The design claim. A handler called from inside the device borrow still
     // runs and still counts -- only its attempt to use the device fails, and
     // it fails silently. Nothing but this field distinguishes the two shapes.
@@ -1050,7 +1100,7 @@ mod tests {
 {"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":"","known":1,"recalled":"52:55:0a:00:02:02","found":true,"unsolicited_refusal":"not_asked_for"}
 {"schema":1,"event":"kernel.network_device.addressed","level":"info","unknown_refusal":"address_unknown","sent":true,"sent_bytes":42,"sent_refusal":"","asked_after_refusal":"10.0.2.77","answered":true,"answered_fiction":true}
 {"schema":1,"event":"kernel.network_device.address","level":"info","held_before":false,"discovered":true,"discover_refusal":"","offered":"10.0.2.15","offer_refusal":"","claimed":true,"claim_refusal":"","granted":"10.0.2.15","granted_by":"10.0.2.2","held_after":true,"polls":2}
-{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"internet_seen":0,"handler_reached_device":true}
+{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"resolution_questions":1,"question_put_to_us":true,"resolution_answers":1,"resolution_answers_refused":0,"resolution_answers_declined":0,"internet_seen":0,"handler_reached_device":true}
 {"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1,"pin_asserted_afterwards":false,"pin_checked_afterwards":true}
 {"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}
 {"schema":1,"event":"kernel.network_device.armed","level":"info","published":true,"line":11,"unmasked":true,"serviced":1,"unreadable":0,"last_signal":1,"pin_asserted":false,"still_unmasked":true}"#,
@@ -1780,5 +1830,55 @@ mod tests {
         let revoked = good().replace(r#""still_unmasked":true"#, r#""still_unmasked":false"#);
         let error = verify_transcript(&revoked).unwrap_err();
         assert!(error.contains("revoked this line"), "{error}");
+    }
+
+    #[test]
+    fn a_question_the_dispatcher_never_accepted_is_refused() {
+        let ignored = good().replace(
+            r#""question_put_to_us":true"#,
+            r#""question_put_to_us":false"#,
+        );
+        let error = verify_transcript(&ignored).unwrap_err();
+        assert!(error.contains("would go unexercised"), "{error}");
+    }
+
+    #[test]
+    fn a_question_not_read_as_one_is_refused() {
+        let unread = good().replace(r#""resolution_questions":1"#, r#""resolution_questions":0"#);
+        let error = verify_transcript(&unread).unwrap_err();
+        assert!(error.contains("was not read as one"), "{error}");
+    }
+
+    #[test]
+    fn a_question_about_our_own_address_that_went_unanswered_is_refused() {
+        // Controlled live: ask about an address this kernel does not hold and
+        // answers stays 0 with declined 1. So a 0 here, with nothing declined,
+        // is the answering path failing on a question that was about us.
+        let silent = good().replace(r#""resolution_answers":1"#, r#""resolution_answers":0"#);
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("can discover this machine"), "{error}");
+    }
+
+    #[test]
+    fn an_answer_the_device_would_not_send_is_refused() {
+        let stuck = good().replace(
+            r#""resolution_answers_refused":0"#,
+            r#""resolution_answers_refused":1"#,
+        );
+        let error = verify_transcript(&stuck).unwrap_err();
+        assert!(error.contains("never left the machine"), "{error}");
+    }
+
+    #[test]
+    fn a_question_about_our_own_address_that_was_declined_is_refused() {
+        // Controlled live: this is exactly what asking about somebody else's
+        // address produces, which is correct. Here the question was about ours,
+        // so declining it is the fault.
+        let declined = good().replace(
+            r#""resolution_answers_declined":0"#,
+            r#""resolution_answers_declined":1"#,
+        );
+        let error = verify_transcript(&declined).unwrap_err();
+        assert!(error.contains("refusing to claim an address"), "{error}");
     }
 }
