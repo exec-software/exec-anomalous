@@ -165,7 +165,7 @@ The [booted workspace](adr/0274-direct-radeon-readback-from-the-guest.md)
 chooses one of two logical copy destinations per scene. Vesper validates
 that choice and submits a matching private command. Keep the OS, workspace
 service and Vesper Radeon at the pinned revisions. The launcher requires
-the SDM1 profile and the supervisor checks the receipt before presentation.
+the selected profile and the supervisor checks the receipt before presentation.
 
 Start with the checks that need no physical GPU or libdrm.
 
@@ -177,10 +177,11 @@ Start with the checks that need no physical GPU or libdrm.
 The packet check uses the NIL SDK, a C compiler and binutils. It exercises
 the strict VM, native adapter and guest entry. The guest check also needs
 the Uniscreen build tools, GNU objcopy, Linux memfd, Python 3 and QEMU
-with Q35 and ivshmem-plain. It boots twice, reads the actual request,
-returns a success for the wrong destination and requires the guest to
-retire the queue with `sdma_receipt`. Both the desk and the following
-tab change must match the CPU boot byte for byte.
+with Q35 and ivshmem-plain. It boots a CPU reference, then reads the
+actual requests from two queued boots. It replies with the wrong SDM1
+destination and, separately, the wrong SDM2 command page with a correct
+slot. Both guests must retire the queue with `sdma_receipt` and match the
+reference desk and following tab change byte for byte.
 
 With libdrm and libdrm_amdgpu development headers and pkg-config, check
 the [mapping lifecycle](adr/0275-scope-sdma-mappings-to-one-copy.md)
@@ -224,6 +225,29 @@ or software GL fails startup. Use the standard queue or CPU launcher on
 other machines. Close QEMU and check the copy count and teardown message.
 See [ADR 0273](adr/0273-use-radeon-sdma-for-queued-readback.md) for the
 ownership and recovery boundaries.
+
+### Guest GPU addresses
+
+To run the [guest-translated profile](adr/0276-verify-guest-gpu-addresses.md)
+on the same 8060S, use these targets.
+
+```sh
+./djinn run -- uniscreen-sdma-va-smoke
+./djinn run -- uniscreen-sdma-va-run
+```
+
+The booted Ny driver resolves source, destination and command ranges.
+The renderer must announce `Vesper SDMA guest VA reserved, relocation disabled`.
+If the exact 0x908000-byte reservation at GPU virtual address 0x200000000
+is unavailable, use `uniscreen-sdma-run` for host-selected addresses.
+The launcher refuses an unexpected profile.
+
+In the serial log, `workspace.queue_complete` reports `sdma_ib` as an
+integer. Expect 0x200904000 for slot 0 and 0x200906000 for slot 1.
+The smoke run checks each address, both failure paths, the late reply
+and CPU scanout. Use the same KVM and TCG options as for SDM1.
+Physical GPU ownership, shader execution and display scanout stay
+unchanged.
 
 ## Refresh the shared runtime
 
