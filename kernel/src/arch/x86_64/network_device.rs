@@ -40,8 +40,9 @@ use super::virtqueue_install::install_bytes;
 use super::virtqueue_install::{install, install_named};
 use super::virtqueue_notify::notify;
 use super::virtqueue_notify::{notify_named, queue_notify_off};
-use super::virtqueue_rings::republish;
-use super::virtqueue_rings::{buffer, fill, fill_named, place};
+use super::virtqueue_rings::{
+    buffer, descriptor_length, descriptor_stride, fill, fill_named, place, republish,
+};
 use super::virtqueue_used::entry;
 
 /// What finding the device established, which opening it needs.
@@ -226,6 +227,8 @@ pub(super) struct network_device {
     /// apart: zero across a run means the device was always finished, and
     /// anything else is the overwrite that did not happen.
     pub(super) waited: u32,
+    /// How many frames this device can have in flight.
+    pub(super) sending_slots: u16,
     /// How many frames have been handed to the device to send.
     ///
     /// Counted against what the device has finished, which is what says
@@ -275,17 +278,23 @@ impl network_device {
     /// device to drain before returning would make every send cost a full
     /// transmit even when nothing else is sending.
     pub(super) fn send(&mut self, frame: &[u8]) -> Result<(), send_error> {
-        // The frame buffer and the descriptor are only free once the device
-        // has returned every frame it was given. Nothing below this line may
-        // touch either until it has.
+        // Which of the frames in flight this send gets. The slots are reused
+        // in order, so the one wanted now is the oldest, and it is free once
+        // the device has returned every frame but the ones still in the other
+        // slots.
+        let slot = self.sends_issued % self.sending_slots;
+
         let mut waits = 0;
         loop {
             let Some(done) = super::virtqueue_used::published(&self.sending, &self.transmit_window)
             else {
                 return Err(send_error::ring_refused);
             };
-            // By difference, because both counts wrap at sixteen bits.
-            if self.sends_issued.wrapping_sub(done) == 0 {
+            // By difference, because both counts wrap at sixteen bits. Waiting
+            // only when every slot is outstanding is what makes a burst a
+            // burst: with one slot this waited out the whole of each transmit
+            // before the next, which was the measured cost of having one.
+            if self.sends_issued.wrapping_sub(done) < self.sending_slots {
                 break;
             }
             if waits >= Self::most_waits {
@@ -300,7 +309,8 @@ impl network_device {
         {
             return Err(send_error::wrong_size);
         }
-        let Some(into) = device_window::new(self.frame_address, self.buffer_length) else {
+        let at = self.frame_address + u64::from(slot) * u64::from(self.buffer_length);
+        let Some(into) = device_window::new(at, self.buffer_length) else {
             return Err(send_error::frame_refused);
         };
         // The device header first, cleared: every field in it is something
@@ -317,13 +327,17 @@ impl network_device {
             }
         }
         let sent = (header_bytes + frame.len()) as u32;
+        // This slot's descriptor, not the first: the device is told how much
+        // of *this* frame to read, and writing the length into descriptor
+        // zero would have it transmit whatever that slot last held.
+        let describes = self.sending.descriptor_offset + u32::from(slot) * descriptor_stride;
         if !self
             .transmit_window
-            .write32(self.sending.descriptor_offset + 8, sent)
+            .write32(describes + descriptor_length, sent)
         {
             return Err(send_error::descriptor_refused);
         }
-        if republish(&self.sending, &self.transmit_window, 0).is_err() {
+        if republish(&self.sending, &self.transmit_window, slot).is_err() {
             return Err(send_error::ring_refused);
         }
         if notify(
@@ -535,7 +549,7 @@ fn transmit(
         seen.transmit_refusal = "queue_allocation_refused";
         return None;
     };
-    let Ok(frame_range) = memory.take_cleared(1) else {
+    let Ok(frame_range) = memory.take_cleared(sending_buffers) else {
         seen.transmit_refusal = "frame_allocation_refused";
         return None;
     };
@@ -561,7 +575,9 @@ fn transmit(
     // device is told the frame's length and not the buffer's, or it would
     // transmit whatever followed.
     seen.frame_address = frame_range.0;
-    seen.frame_length = frame_range.1;
+    // One frame's worth, not the whole extent: it is what a send may write,
+    // and reporting the extent would say a frame may be four times its size.
+    seen.frame_length = frame_range.1 / sending_buffers as u32;
 
     let Some(queue_window) = device_window::new(queue_range.0, queue_range.1) else {
         seen.transmit_refusal = "queue_unreachable";
@@ -577,11 +593,22 @@ fn transmit(
     // same constants three later bricks worked to get rid of, sitting in the
     // one place nothing had looked at: a device being opened has no business
     // knowing an address, let alone asking after one.
-    let sending = [buffer {
-        address: frame_range.0,
-        length: frame_range.1,
+    // One descriptor per frame in flight, each over its own frame. Described
+    // and not offered, for the reason `place` exists: an offered transmit
+    // descriptor means "send this", and none of them holds anything yet.
+    let mut sending = [buffer {
+        address: 0,
+        length: 0,
         writable: false,
-    }];
+    }; sending_buffers];
+    let each = frame_range.1 / sending_buffers as u32;
+    for (index, slot) in sending.iter_mut().enumerate() {
+        *slot = buffer {
+            address: frame_range.0 + index as u64 * each as u64,
+            length: each,
+            writable: false,
+        };
+    }
     if let Err(error) = place(&laid, &sending, &queue_window) {
         seen.transmit_refusal = fill_named(error);
         return None;
@@ -761,6 +788,21 @@ pub(super) fn open(
 /// filled from zero, so this leaves most of the table empty and says so.
 pub(super) const offered_buffers: usize = 4;
 
+/// How many frames can be in flight at once.
+///
+/// One was enough to send an ARP request and wait for the answer, and it cost
+/// every later send a wait: sixty-four frames handed over back to back spent
+/// around fifty thousand reads of the used index waiting for the one buffer to
+/// come back, because each send had to wait out the whole of the transmit
+/// before it.
+///
+/// Four, matching the receive side. Not because four is the right number for
+/// anything in particular -- it is the smallest number that makes a burst a
+/// burst rather than a queue of one, and raising it further is a change whose
+/// effect can be measured when something wants to send more than four frames
+/// without stopping.
+pub(super) const sending_buffers: usize = 4;
+
 /// The feature that says the device publishes its own address.
 ///
 /// Asked for and not required: a device that does not offer it still
@@ -863,6 +905,7 @@ fn offer(
         mac: seen.mac,
         taken: 0,
         last_descriptor: 0,
+        sending_slots: sending_buffers as u16,
         waited: 0,
         sends_issued: 0,
     })

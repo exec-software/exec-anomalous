@@ -211,9 +211,27 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
                 .to_string(),
         );
     }
+    // More frames than the queue has buffers. Deliberately a claim about this
+    // driver and not about the segment: how many answers a backend chooses to
+    // send is its business, but a queue that was never refilled could not
+    // report a fifth frame however many were sent to it.
+    const receive_buffers: u64 = 4;
+    if received <= receive_buffers {
+        return Err(format!(
+            "only {received} frame(s) came back, which a queue of \
+             {receive_buffers} buffers could hold without ever giving one \
+             back. Nothing here establishes that a used buffer is returned to \
+             the device"
+        ));
+    }
+    let bytes = crate::record_u64(&record, "bytes")
+        .ok_or_else(|| format!("`{speech_event}` carried no `bytes`"))?;
+    if bytes == 0 {
+        return Err("a frame was counted with no bytes in it".to_string());
+    }
     if !crate::record_bool(&record, "answered").unwrap_or(false) {
         return Err(format!(
-            "{received} bytes came back, but not an answer to what was asked: \
+            "{bytes} bytes came back, but not an answer to what was asked: \
              an ARP reply addressed to {mac}. A frame arriving is not the \
              segment answering -- a broadcast from somebody else would have \
              satisfied a byte count"
@@ -230,9 +248,11 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
     }
     println!(
         "The kept device was borrowed by a later call, asked the segment who \
-         holds the gateway's address, and was answered in {polls} poll(s) \
-         with {received} bytes: an ARP reply addressed to {mac}. Nothing that \
-         opened the device was involved."
+         holds the gateway's address {sends} times over, and read back \
+         {received} frames in {polls} poll(s) -- the first of them an ARP \
+         reply addressed to {mac}, in {bytes} bytes. More frames than the \
+         receive queue has buffers, so buffers were returned to the device \
+         and filled again. Nothing that opened the device was involved."
     );
     Ok(())
 }
@@ -250,7 +270,7 @@ mod tests {
             r#"{"schema":1,"event":"boot.ready","level":"info","framebuffer":true}"#,
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info"}"#,
             r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":true,"refusal":"","mac":"52:54:00:12:34:56","buffers":4,"kept":true}"#,
-            r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":9,"waited":2285,"sent_again":true,"received":64,"polls":1,"answered":true}"#,
+            r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":64,"received":64,"waited":2285,"sent_again":true,"bytes":64,"polls":777281,"answered":true}"#,
         )
     }
 
@@ -361,8 +381,8 @@ mod tests {
     #[test]
     fn a_question_with_no_answer_is_refused() {
         let unanswered = good().replace(
-            r#""received":64,"polls":1,"answered":true"#,
-            r#""received":0,"polls":4096,"answered":false"#,
+            r#""received":64,"waited":2285,"sent_again":true,"bytes":64"#,
+            r#""received":0,"waited":2285,"sent_again":true,"bytes":0"#,
         );
         let error = verify_transcript(&unanswered).unwrap_err();
         assert!(error.contains("nothing came back"), "{error}");
@@ -380,7 +400,7 @@ mod tests {
 
     #[test]
     fn an_answer_that_arrived_before_it_was_asked_for_is_refused() {
-        let impossible = good().replace(r#""polls":1"#, r#""polls":0"#);
+        let impossible = good().replace(r#""polls":777281"#, r#""polls":0"#);
         let error = verify_transcript(&impossible).unwrap_err();
         assert!(error.contains("before it was asked for"), "{error}");
     }
@@ -396,7 +416,7 @@ mod tests {
 
     #[test]
     fn a_single_send_does_not_establish_the_wait() {
-        let once = good().replace(r#""sends":9"#, r#""sends":1"#);
+        let once = good().replace(r#""sends":64"#, r#""sends":1"#);
         let error = verify_transcript(&once).unwrap_err();
         assert!(error.contains("cannot exercise waiting"), "{error}");
     }
@@ -414,5 +434,21 @@ mod tests {
         // exercise the wait should not read like one that did.
         let kept_up = good().replace(r#""waited":2285"#, r#""waited":0"#);
         assert_eq!(verify_transcript(&kept_up), Ok(()));
+    }
+
+    #[test]
+    fn frames_a_queue_could_hold_without_refilling_are_refused() {
+        // Four buffers, four frames: nothing here says a used buffer was ever
+        // handed back, whatever the sender did.
+        let shallow = good().replace(r#""received":64"#, r#""received":4"#);
+        let error = verify_transcript(&shallow).unwrap_err();
+        assert!(error.contains("without ever giving one back"), "{error}");
+    }
+
+    #[test]
+    fn a_counted_frame_with_no_bytes_is_refused() {
+        let empty = good().replace(r#""bytes":64"#, r#""bytes":0"#);
+        let error = verify_transcript(&empty).unwrap_err();
+        assert!(error.contains("no bytes in it"), "{error}");
     }
 }

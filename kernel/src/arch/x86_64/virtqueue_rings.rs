@@ -38,11 +38,13 @@ use super::virtqueue::queue_layout;
 
 /// Field offsets within one descriptor, which the specification fixes.
 const descriptor_address: u32 = 0;
-const descriptor_length: u32 = 8;
+pub(super) const descriptor_length: u32 = 8;
 const descriptor_flags: u32 = 12;
 const descriptor_next: u32 = 14;
 /// Bytes per descriptor, repeated from the layout it must agree with.
-const descriptor_stride: u32 = 16;
+/// How far apart two descriptors sit. Public because a driver with more than
+/// one buffer in a queue has to say which one it means.
+pub(super) const descriptor_stride: u32 = 16;
 
 /// Offsets within the available ring: a flags word, then the index, then the
 /// array of descriptor indices.

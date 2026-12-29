@@ -922,6 +922,11 @@ pub struct network_speech_report {
     pub sent: bool,
     /// How many frames were handed over back to back.
     pub sends: u32,
+    /// How many frames came back, over a receive queue of four buffers.
+    ///
+    /// More than four is the point: a queue that was never refilled could not
+    /// report a fifth, whoever was sending.
+    pub received: u32,
     /// How many reads of the used index those sends spent waiting for the
     /// frame buffer to come back.
     ///
@@ -936,8 +941,9 @@ pub struct network_speech_report {
     /// nothing outstanding before it. A driver that sent once would leave that
     /// wait unexercised and call it supported.
     pub sent_again: bool,
-    /// How many bytes came back, and from how many polls.
-    pub received: usize,
+    /// How many bytes the first frame held, and how many polls the whole
+    /// drain took.
+    pub bytes: usize,
     pub polls: u32,
     /// Whether what came back is an answer to what was asked: addressed to
     /// this interface, carrying ARP, and an answer rather than a question.
@@ -975,13 +981,31 @@ pub fn speak_to_network_device() -> network_speech_report {
     /// the worst observed.
     const most_polls: u32 = 1 << 24;
 
+    /// How long to keep reading once answers have started arriving.
+    ///
+    /// Separate from the wait for the *first* answer, and much shorter. The
+    /// first may take some eighteen thousand reads; once they are coming, the
+    /// gap between them is far smaller, and waiting the full budget again
+    /// after the last one took most of the fifteen seconds QEMU is given and
+    /// occasionally all of it -- which is a check failing on its own patience
+    /// rather than on anything the kernel did.
+    const quiet_between: u32 = 1 << 20;
+
+    /// How many frames to hand over back to back.
+    ///
+    /// Enough to be a burst rather than a queue: it is sixteen times the
+    /// number that can be in flight, so most of these must wait for a slot,
+    /// which is what the waiting figure is measuring. One send cannot exercise
+    /// the wait at all, and two did not reproduce it.
+    const sends_in_a_burst: u32 = 64;
+
     let spoken = with_network_device(|device: &mut network_device| {
         let mut asking = [0u8; transmit_bytes];
         let Ok(length) = build(&mut asking, device.mac(), [10, 0, 2, 15], [10, 0, 2, 2]) else {
-            return (false, false, 0, 0, 0, false);
+            return (false, false, 0, 0, 0, 0, false);
         };
         if device.send(&asking[..length]).is_err() {
-            return (false, false, 0, 0, 0, false);
+            return (false, false, 0, 0, 0, 0, false);
         }
         // Asked again at once, with nothing in between. This is the send that
         // has to wait for the frame buffer back, and the measured case: eight
@@ -989,37 +1013,60 @@ pub fn speak_to_network_device() -> network_speech_report {
         // A receive poll between the two would hide it, by giving the device
         // all the time it needs without anybody having asked for it.
         let mut again = true;
-        // Eight more, back to back. One send cannot exercise the wait -- there
+        // The rest of the burst, back to back. One send cannot exercise the wait -- there
         // is nothing outstanding before it -- and two found the device always
         // finished. This is the shape the hazard was measured in.
-        for _ in 0..8 {
+        for _ in 1..sends_in_a_burst {
             if device.send(&asking[..length]).is_err() {
                 again = false;
                 break;
             }
         }
         let mut frame = [0u8; 1522];
-        for poll in 0..most_polls {
+        let mut seen = 0u32;
+        let mut quiet = 0u32;
+        let mut first = 0usize;
+        let mut polls = 0u32;
+        let mut answered_first = false;
+        // Drain until the segment has been quiet. Patient for the first
+        // answer and brisk after it, because those are two different waits:
+        // one is the segment deciding to answer, and the other is the gap
+        // between answers it has already decided to send.
+        while quiet < if seen == 0 { most_polls } else { quiet_between } {
+            polls += 1;
             match device.receive(&mut frame) {
                 Ok(Some(read)) => {
-                    let answered = answers(&frame[..read], device.mac());
-                    return (true, again, device.waited(), read, poll + 1, answered);
+                    if seen == 0 {
+                        first = read;
+                        answered_first = answers(&frame[..read], device.mac());
+                    }
+                    seen += 1;
+                    quiet = 0;
                 }
-                Ok(None) => continue,
-                Err(_) => return (true, again, device.waited(), 0, poll + 1, false),
+                Ok(None) => quiet += 1,
+                Err(_) => break,
             }
         }
-        (true, again, device.waited(), 0, most_polls, false)
+        (
+            true,
+            again,
+            device.waited(),
+            seen,
+            first,
+            polls,
+            answered_first,
+        )
     });
     match spoken {
-        Ok((sent, sent_again, waited, received, polls, answered)) => network_speech_report {
+        Ok((sent, sent_again, waited, received, bytes, polls, answered)) => network_speech_report {
             borrowed: true,
             refusal: "",
             sent,
-            sends: 9,
+            sends: sends_in_a_burst,
+            received,
             waited,
             sent_again,
-            received,
+            bytes,
             polls,
             answered,
         },
@@ -1028,9 +1075,10 @@ pub fn speak_to_network_device() -> network_speech_report {
             refusal: borrow_named(error),
             sent: false,
             sends: 0,
+            received: 0,
             waited: 0,
             sent_again: false,
-            received: 0,
+            bytes: 0,
             polls: 0,
             answered: false,
         },

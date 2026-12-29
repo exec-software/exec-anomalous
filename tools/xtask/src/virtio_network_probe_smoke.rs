@@ -846,13 +846,20 @@ fn verify_transmit(
             "`{transmit_event}` reports the device never finished a frame"
         ));
     }
-    // One descriptor is offered on the transmit queue and offered again each
-    // round, so every completion must name it and no other.
+    // The transmit queue holds one descriptor per frame that can be in flight,
+    // and the driver uses them in turn, so a completion must name one of
+    // those and no other. It used to be descriptor 0 and only 0, which was
+    // true while there was one frame buffer; it stopped being true the moment
+    // a burst could have four of them outstanding, and this check failed
+    // before anything else noticed -- which is the check doing its job.
+    const frames_in_flight: u64 = 4;
     let returned = numbered("transmit_descriptor_returned")?;
-    if returned != 0 {
+    if returned >= frames_in_flight {
         return Err(format!(
-            "`{transmit_event}` reports the device finished descriptor {returned}; one \
-             frame was offered, as descriptor 0"
+            "`{transmit_event}` reports the device finished descriptor \
+             {returned}; only {frames_in_flight} frames are offered, as \
+             descriptors 0 to {}",
+            frames_in_flight - 1
         ));
     }
     // A transmit buffer is read-only, so a device reporting bytes written into
@@ -1778,8 +1785,8 @@ mod tests {
             "published 7 transmit completions but this kernel finished 8 exchanges",
         );
         rejected_because(
-            &transmit_with("transmit_descriptor_returned", "1"),
-            "finished descriptor 1",
+            &transmit_with("transmit_descriptor_returned", "4"),
+            "finished descriptor 4",
         );
         rejected_because(
             &transmit_with("transmit_polls", "0"),
