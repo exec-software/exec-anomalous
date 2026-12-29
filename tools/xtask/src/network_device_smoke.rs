@@ -160,34 +160,30 @@ fn verify_clock(transcript: &str) -> Result<(), String> {
     let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
     let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
 
-    if !yes("interrupts_were_on") {
+    if !yes("reading_available") {
         return Err(
-            "the clock was asked for with interrupts already off, which is the \
-             case its accessor was written for and not the one the network \
-             stack is in. This measures nothing"
+            "no clock reading could be taken at all, so nothing that needs to \
+             expire or be renewed can be built"
                 .to_string(),
         );
     }
 
-    // The bracket, checked from inside itself. The assembly either masks
-    // interrupts or it does not, and reading the flag is the only way to tell.
-    if yes("enabled_inside") {
+    // The control. A reader that always answers cannot tell "the clock stands
+    // at zero" from "there is no clock", and the second is the truth during
+    // network bring-up. Refusals are counted, so this is a path the run takes
+    // rather than one that is merely written.
+    if !yes("refused_before_arming") || count("refusals") == 0 {
         return Err(
-            "interrupts were still on inside the quiet moment, so the clock \
-             was read with the timer free to change it. Measured with the mask \
-             removed: this is exactly what that looks like, and the tick still \
-             advanced -- so an advancing tick is no evidence the read was sound"
+            "every clock reading was granted, including those taken during \
+             bring-up before the timer was armed. A reader that always answers \
+             hands back 0 there -- not a clock standing at zero but NO CLOCK, \
+             indistinguishable from the real thing, and that is what made a \
+             packet held moments earlier look ancient"
                 .to_string(),
         );
     }
-    if !yes("enabled_after") {
-        return Err(
-            "interrupts were left masked after the quiet moment. Measured with \
-             the restore removed: the tick then stops advancing at all, \
-             because the first read masks the timer and nothing puts it back. \
-             Restoring is what keeps the clock running, not hygiene"
-                .to_string(),
-        );
+    if count("grants") == 0 {
+        return Err("no clock reading was ever granted".to_string());
     }
 
     let before = count("before");
@@ -214,13 +210,169 @@ fn verify_clock(transcript: &str) -> Result<(), String> {
 
     println!(
         "A clock is running and the network stack can read it: the tick went \
-         {before} to {after} across {reads} read(s), taken with interrupts on \
-         and read inside a moment where they were verified off and restored \
-         after. The timer is programmed for {a_second} tick(s) a second, so a \
-         tick is about {} ms and nothing can be timed finer. A first tick of \
-         {before} is this clock starting when interrupts were armed, which is \
-         after every bit of network bring-up above.",
+         {before} to {after} across {reads} read(s), through the kernel's own \
+         bridge for its interrupt-owned state, which granted {} reading(s) and \
+         **refused {}** -- the refusals taken during bring-up, before the timer \
+         was armed, where the honest answer is that there is no clock rather \
+         than that it stands at zero. The timer is programmed for {a_second} \
+         tick(s) a second, so a tick is about {} ms and nothing can be timed \
+         finer. A first tick of {before} is this clock starting when interrupts \
+         were armed, which is after every bit of network bring-up above.",
+        count("grants"),
+        count("refusals"),
         1000 / a_second.max(1)
+    );
+    Ok(())
+}
+
+/// The kernel's own event name for giving up on packets that waited too long.
+const expiry_event: &str = "kernel.network_device.expiry";
+
+/// Whether packets that waited past answering are ever taken back.
+///
+/// The first use of the clock. A packet held for an address that never answers
+/// used to hold its slot for the whole of boot; this is whether a clock reading
+/// actually frees it, and -- the part that matters -- whether it is a clock
+/// reading doing the work rather than the sweep simply dropping whatever it
+/// finds.
+fn verify_expiry(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(expiry_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{expiry_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{expiry_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+
+    let waiting_before = count("waiting_before");
+    if waiting_before == 0 {
+        return Err(
+            "nothing was waiting for an address, so there was nothing to give \
+             up on and this measures nothing. The run above is supposed to \
+             leave a packet held for a stranger"
+                .to_string(),
+        );
+    }
+
+    // The control, carried in the record itself. A sweep taken before anything
+    // has waited long enough must free nothing: one that empties the table
+    // whatever the clock says is not an expiry, it is a drop.
+    let budget = count("waits_for");
+    let early = count("swept_early");
+    if early != 0 {
+        return Err(format!(
+            "a sweep taken after {} tick(s) gave up on {early} packet(s) against \
+             a budget of {budget}. Measured with the clock taken out of the \
+             comparison: this is exactly what that looks like, and it is a drop \
+             wearing an expiry's name",
+            count("longest_wait_before")
+        ));
+    }
+
+    let waited = count("waited_ticks");
+    if waited <= budget {
+        return Err(format!(
+            "only {waited} tick(s) passed against a budget of {budget}, so \
+             nothing had waited long enough yet and the sweep below proves \
+             nothing either way"
+        ));
+    }
+
+    // Nothing held at an unmeasurable time may be given up on. This is the
+    // guard the whole record exists for: the delivery run holds packets before
+    // the timer is armed, and recording a zero for their time made them look
+    // ancient the moment a clock started.
+    let unknown = count("unknown_time_before");
+    let measurable = waiting_before.saturating_sub(unknown);
+    if !crate::record_bool(&record, "held_with_a_time").unwrap_or(false) {
+        return Err(format!(
+            "nothing was held with a knowable age -- {waiting_before} waiting, \
+             {unknown} of them at a time nobody can measure -- so a sweep that \
+             frees something would be freeing it against an age nobody read"
+        ));
+    }
+
+    // And the cross-check that actually catches a lying reader.
+    //
+    // The guard below compares the sweep against the measurable count -- but if
+    // the clock reader fabricates a time instead of refusing, **both numbers
+    // move together** and the comparison passes. Measured: with the refusal
+    // substituted for a zero, `unknown_time_before` reads 0 and the sweep takes
+    // both packets without tripping it.
+    //
+    // What does not move is the fact that the delivery run holds packets at
+    // `lib.rs:357`, before the timer is armed at 681. At least one waiting
+    // packet must therefore have no knowable age. If none does, either that
+    // ordering changed -- which is worth stopping for -- or something handed
+    // out a time it never read.
+    if unknown == 0 {
+        return Err(
+            "every waiting packet had a knowable age, but the delivery run \
+             holds packets before the timer is armed, so at least one cannot \
+             have. Measured with a reader that substitutes zero for a refusal: \
+             this is exactly what that looks like, and the sweep then takes \
+             both packets without tripping any count"
+                .to_string(),
+        );
+    }
+
+    let swept = count("swept");
+    if swept > measurable {
+        return Err(format!(
+            "{swept} packet(s) were given up on but only {measurable} had a \
+             measurable age ({waiting_before} waiting, {unknown} held before the \
+             timer was armed). Something was dropped against an age nobody read, \
+             which is exactly the bug: a packet held moments earlier looks \
+             ancient the instant a clock starts"
+        ));
+    }
+    if swept == 0 {
+        return Err(format!(
+            "{waiting_before} packet(s) waited {waited} tick(s), past a budget \
+             of {budget}, and none was given up on. Measured by freezing the \
+             clock the sweep reads: a packet held for an address that never \
+             answers then keeps its slot for the whole of boot"
+        ));
+    }
+    if swept > waiting_before {
+        return Err(format!(
+            "{swept} packet(s) were given up on but only {waiting_before} were \
+             waiting"
+        ));
+    }
+
+    let left = count("waiting_after");
+    if left + swept != waiting_before {
+        return Err(format!(
+            "{waiting_before} were waiting, {swept} given up on and {left} left: \
+             a slot went missing or appeared from nowhere"
+        ));
+    }
+
+    println!(
+        "Packets that waited past answering are taken back: {waiting_before} was \
+         waiting, a sweep at {} tick(s) old gave up on none of them against a \
+         budget of {budget} ({} ms), and after {waited} tick(s) had passed a \
+         second sweep gave up on {swept}, leaving {left}. The first sweep is the \
+         control and it is in the record: without a clock in the comparison it \
+         frees the packet immediately, and with the clock frozen the second one \
+         frees nothing though the world moved on.",
+        count("longest_wait_before"),
+        budget * 10
     );
     Ok(())
 }
@@ -1281,6 +1433,7 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          and filled again. Nothing that opened the device was involved."
     );
     verify_clock(transcript)?;
+    verify_expiry(transcript)?;
     verify_armed(transcript)?;
     verify_interrupts(transcript)?;
     verify_signals(transcript)?;
@@ -1311,7 +1464,8 @@ mod tests {
 {"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"resolution_questions":1,"question_put_to_us":true,"resolution_answers":1,"resolution_answers_refused":0,"resolution_answers_declined":0,"echo_questions":1,"ping_put_to_us":true,"echo_answers":1,"echo_answers_refused":0,"echo_answers_declined":0,"held_for_a_stranger":true,"waiting_now":2,"answer_put_to_us":true,"waited_for_an_address":1,"sent_after_waiting":1,"unsent_after_waiting":0,"internet_seen":0,"handler_reached_device":true}
 {"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1,"pin_asserted_afterwards":false,"pin_checked_afterwards":true}
 {"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}
-{"schema":1,"event":"kernel.network_device.clock","level":"info","interrupts_were_on":true,"before":0,"after":1,"advanced":true,"reads":71100,"enabled_inside":false,"enabled_after":true,"ticks_a_second":99}
+{"schema":1,"event":"kernel.network_device.clock","level":"info","reading_available":true,"refused_before_arming":true,"refusals":2,"grants":54272,"before":0,"after":1,"advanced":true,"reads":54271,"ticks_a_second":99}
+{"schema":1,"event":"kernel.network_device.expiry","level":"info","reading_available":true,"held_with_a_time":true,"waiting_before":2,"unknown_time_before":1,"longest_wait_before":0,"swept_early":0,"waited_ticks":101,"reads":7357024,"swept":1,"waiting_after":1,"longest_wait_after":0,"waits_for":100}
 {"schema":1,"event":"kernel.network_device.armed","level":"info","published":true,"line":11,"unmasked":true,"serviced":1,"unreadable":0,"last_signal":1,"pin_asserted":false,"still_unmasked":true}"#,
         )
     }
@@ -2206,36 +2360,6 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_asked_for_with_interrupts_already_off_is_refused() {
-        let moot = good().replace(
-            r#""interrupts_were_on":true"#,
-            r#""interrupts_were_on":false"#,
-        );
-        let error = verify_transcript(&moot).unwrap_err();
-        assert!(error.contains("measures nothing"), "{error}");
-    }
-
-    #[test]
-    fn a_quiet_moment_that_was_not_quiet_is_refused() {
-        // Controlled live by removing the mask: this is exactly what that
-        // looks like -- and the tick still advanced, so an advancing tick is
-        // no evidence the read was sound.
-        let noisy = good().replace(r#""enabled_inside":false"#, r#""enabled_inside":true"#);
-        let error = verify_transcript(&noisy).unwrap_err();
-        assert!(error.contains("no evidence the read was sound"), "{error}");
-    }
-
-    #[test]
-    fn interrupts_left_masked_afterwards_are_refused() {
-        // Controlled live by removing the restore: the tick then stops
-        // advancing at all, because the first read masks the timer and nothing
-        // puts it back.
-        let masked = good().replace(r#""enabled_after":true"#, r#""enabled_after":false"#);
-        let error = verify_transcript(&masked).unwrap_err();
-        assert!(error.contains("not hygiene"), "{error}");
-    }
-
-    #[test]
     fn a_tick_that_never_advanced_is_refused() {
         let frozen = good().replace(
             r#""after":1,"advanced":true"#,
@@ -2262,5 +2386,153 @@ mod tests {
         let still = good().replace(r#""ticks_a_second":99"#, r#""ticks_a_second":0"#);
         let error = verify_transcript(&still).unwrap_err();
         assert!(error.contains("stands for no span of time"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_expiry_reading_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(expiry_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn an_expiry_with_nothing_waiting_is_refused() {
+        // Otherwise sweeping an empty table passes for working expiry.
+        let empty = good().replace(r#""waiting_before":2"#, r#""waiting_before":0"#);
+        let error = verify_transcript(&empty).unwrap_err();
+        assert!(error.contains("measures nothing"), "{error}");
+    }
+
+    #[test]
+    fn an_early_sweep_that_freed_something_is_refused() {
+        // Controlled live by taking the clock out of the comparison: the packet
+        // is then dropped at one tick old against a budget of a hundred.
+        let eager = good().replace(r#""swept_early":0"#, r#""swept_early":1"#);
+        let error = verify_transcript(&eager).unwrap_err();
+        assert!(error.contains("drop wearing an expiry's name"), "{error}");
+    }
+
+    #[test]
+    fn an_expiry_measured_before_the_budget_elapsed_is_refused() {
+        let hasty = good().replace(r#""waited_ticks":101"#, r#""waited_ticks":100"#);
+        let error = verify_transcript(&hasty).unwrap_err();
+        assert!(error.contains("proves nothing either way"), "{error}");
+    }
+
+    #[test]
+    fn a_packet_that_waited_out_and_was_kept_is_refused() {
+        // Controlled live by freezing the clock the sweep reads: the packet
+        // keeps its slot for the whole of boot though 101 ticks passed.
+        let kept = good()
+            .replace(r#""swept":1"#, r#""swept":0"#)
+            .replace(r#""waiting_after":0"#, r#""waiting_after":1"#);
+        let error = verify_transcript(&kept).unwrap_err();
+        assert!(error.contains("whole of boot"), "{error}");
+    }
+
+    #[test]
+    fn giving_up_on_more_than_was_waiting_is_refused() {
+        let extra = good().replace(r#""swept":1"#, r#""swept":3"#);
+        let error = verify_transcript(&extra).unwrap_err();
+        // Caught by the stronger guard that came with the unmeasurable-age
+        // fix: giving up on more than was waiting necessarily means giving up
+        // on more than had an age.
+        assert!(error.contains("against an age nobody read"), "{error}");
+    }
+
+    #[test]
+    fn slots_that_do_not_add_up_are_refused() {
+        // The three counts are checked against each other, so a slot that went
+        // missing or appeared from nowhere is caught even when each number
+        // looks reasonable alone.
+        let lost = good().replace(r#""waiting_before":2"#, r#""waiting_before":4"#);
+        let error = verify_transcript(&lost).unwrap_err();
+        assert!(
+            error.contains("went missing or appeared from nowhere"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_clock_with_no_reading_available_is_refused() {
+        let none = good().replace(
+            r#""reading_available":true,"refused"#,
+            r#""reading_available":false,"refused"#,
+        );
+        let error = verify_transcript(&none).unwrap_err();
+        assert!(error.contains("no clock reading could be taken"), "{error}");
+    }
+
+    #[test]
+    fn a_reader_that_never_refused_anything_is_refused() {
+        // The control for the whole design. A reader that always answers hands
+        // back 0 during bring-up -- not a clock standing at zero but no clock
+        // at all -- and that is what made a packet held moments earlier look
+        // ancient enough to drop.
+        let always = good()
+            .replace(
+                r#""refused_before_arming":true"#,
+                r#""refused_before_arming":false"#,
+            )
+            .replace(r#""refusals":2"#, r#""refusals":0"#);
+        let error = verify_transcript(&always).unwrap_err();
+        assert!(
+            error.contains("indistinguishable from the real thing"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_refusal_count_of_zero_is_refused_even_when_the_flag_says_otherwise() {
+        // The flag and the count are checked against each other.
+        let lying = good().replace(r#""refusals":2"#, r#""refusals":0"#);
+        let error = verify_transcript(&lying).unwrap_err();
+        assert!(
+            error.contains("indistinguishable from the real thing"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_reader_that_granted_nothing_is_refused() {
+        let never = good().replace(r#""grants":54272"#, r#""grants":0"#);
+        let error = verify_transcript(&never).unwrap_err();
+        assert!(
+            error.contains("no clock reading was ever granted"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_expiry_with_nothing_held_at_a_knowable_time_is_refused() {
+        let ageless = good().replace(r#""held_with_a_time":true"#, r#""held_with_a_time":false"#);
+        let error = verify_transcript(&ageless).unwrap_err();
+        assert!(error.contains("knowable age"), "{error}");
+    }
+
+    #[test]
+    fn an_expiry_that_reached_an_unmeasurable_packet_is_refused() {
+        // The one held before the timer was armed must survive the sweep. If
+        // it does not, something gave it an age nobody read -- which is the
+        // bug this whole record exists to catch.
+        let reached = good()
+            .replace(r#""swept":1"#, r#""swept":2"#)
+            .replace(r#""waiting_after":1"#, r#""waiting_after":0"#);
+        let error = verify_transcript(&reached).unwrap_err();
+        assert!(error.contains("age nobody read"), "{error}");
+    }
+
+    #[test]
+    fn a_run_where_everything_had_a_knowable_age_is_refused() {
+        // The control's own signature. A reader that fabricates a time instead
+        // of refusing makes both the unknown count and the sweep consistent
+        // with each other, so only this cross-check catches it.
+        let lying = good().replace(r#""unknown_time_before":1"#, r#""unknown_time_before":0"#);
+        let error = verify_transcript(&lying).unwrap_err();
+        assert!(error.contains("before the timer is armed"), "{error}");
     }
 }
