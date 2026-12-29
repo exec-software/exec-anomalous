@@ -341,6 +341,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0333 — Send to an address, not a wire](0333-send-to-an-address-not-a-wire.md) — Accepted sending by protocol address with the hardware address found by lookup, refusing rather than queueing, after a control showed this backend answers a frame addressed to a host that does not exist.
 - [0334 — An address of its own](0334-an-address-of-its-own.md) — Accepted asking the segment for an address in the plain kernel instead of assuming the constant 10.0.2.15, keeping the grant but not a lease there is no clock to measure, after a panic from reading a header length as a packet length.
 - [0335 — Whatever arrives goes somewhere](0335-whatever-arrives-goes-somewhere.md) — Accepted a registration table that hands an arriving frame to whoever asked for its protocol, dispatching outside the device borrow after a control showed a handler inside one still runs and still counts while silently losing the device.
+- [0336 — A device with no manners](0336-a-device-with-no-manners.md) — Accepted an in-process device double, reached by handing the driver its buffer extent as one window instead of building one per frame, which closed four of the five properties the polite live segment made unmeasurable.
 
 ### Decision numbers in earlier branches
 

@@ -202,6 +202,18 @@ pub(super) struct network_device {
     /// Where the receive buffers start, how long each is, and the single
     /// frame transmitted from.
     pub(super) first_buffer_address: u64,
+    /// The whole receive-buffer extent, as one window.
+    ///
+    /// Handed over once, rather than a window made per frame. `copy_out` used
+    /// to call `device_window::new` on every single receive -- a bounds check
+    /// against the identity map for each frame that arrives, to produce a
+    /// window over memory the device was given at bring-up and has not moved
+    /// since.
+    ///
+    /// It also means the buffers are something the device was **handed**
+    /// rather than an address it re-derives, which is the difference between
+    /// a region it holds and a number it trusts.
+    pub(super) buffers: device_window,
     pub(super) buffer_length: u32,
     pub(super) frame_address: u64,
     /// This interface's hardware address, as the device reported it.
@@ -435,7 +447,6 @@ impl network_device {
     ) -> Result<Option<usize>, receive_error> {
         use crate::memory::physical::frame_size;
 
-        let at = self.first_buffer_address + u64::from(descriptor) * frame_size;
         let start = header_bytes as u32;
         // A completion shorter than the device's own header carries no frame.
         if written <= start {
@@ -445,11 +456,24 @@ impl network_device {
         if length > into.len() {
             return Err(receive_error::no_room);
         }
-        let Some(arrived) = device_window::new(at, written) else {
+        // Where this buffer begins within the extent the device was handed,
+        // rather than an address rebuilt from a base each time. The window
+        // bounds-checks every read, so a descriptor the device invented, or a
+        // written length longer than a buffer, is refused here as a read that
+        // falls outside -- which is what `new` was being asked to catch.
+        let Some(at) = u32::try_from(u64::from(descriptor) * frame_size)
+            .ok()
+            .and_then(|at| at.checked_add(start))
+        else {
             return Err(receive_error::frame_refused);
         };
+        // `at`, not `start`: the window now spans every buffer, so the offset
+        // has to carry which buffer this is. Reading at `start` was right
+        // while the window began at the buffer and would now return buffer
+        // zero's bytes for every descriptor -- the frame would arrive, be the
+        // right length, and be the wrong frame.
         for (index, byte) in into[..length].iter_mut().enumerate() {
-            match arrived.read8(start + index as u32) {
+            match self.buffers.read8(at + index as u32) {
                 Some(read) => *byte = read,
                 None => return Err(receive_error::frame_refused),
             }
@@ -880,6 +904,21 @@ fn offer(
     seen.first_buffer_address = buffers[0].address;
     seen.buffer_length = frame_size as u32;
 
+    // One window over every buffer, admitted once. Refused here rather than
+    // per frame, so a region the identity map does not cover is a bring-up
+    // failure with a name on it and not a frame that quietly never arrives.
+    let whole = offered_buffers as u64 * frame_size;
+    let buffers_window = match u32::try_from(whole)
+        .ok()
+        .and_then(|length| device_window::new(buffers[0].address, length))
+    {
+        Some(window) => window,
+        None => {
+            seen.offer_refusal = "buffers_outside_region";
+            return None;
+        }
+    };
+
     match fill(&laid, &buffers, queue) {
         Ok(done) => {
             seen.buffers_offered = done.descriptors;
@@ -920,6 +959,7 @@ fn offer(
         transmit_window,
         transmit_doorbell,
         first_buffer_address: seen.first_buffer_address,
+        buffers: buffers_window,
         buffer_length: seen.buffer_length,
         frame_address: seen.frame_address,
         mac: seen.mac,
@@ -1044,5 +1084,399 @@ impl frame_source for published_frames {
         // and a caller that assumed frames times frame size would be guessing.
         let _ = frame_size;
         Ok((range.base, length))
+    }
+}
+
+/// Driving the receive path against a device this test writes itself.
+///
+/// Five properties of this driver were recorded across
+/// [ADRs 0330](../../../../docs/adr/0330-four-frames-in-flight.md)–[0335](../../../../docs/adr/0335-whatever-arrives-goes-somewhere.md)
+/// as unmeasurable, because the only segment available answers politely: it
+/// applies back-pressure rather than overrunning a queue, sends nothing
+/// unsolicited, and addresses nothing elsewhere. Those are properties of the
+/// peer, and no amount of care with the peer makes them reachable.
+///
+/// A device written here has no manners. It publishes completions the driver
+/// did not ask for, overruns the queue, names descriptors that do not exist,
+/// and claims lengths longer than the buffer it wrote into -- none of which
+/// needs a network, a privilege, or a host interface.
+///
+/// This became possible when the buffer extent became a window the device is
+/// handed rather than an address rebuilt per frame: `device_window::new`
+/// refuses host memory, and `over` does not.
+#[cfg(test)]
+mod receives_from_a_rude_device {
+    extern crate std;
+
+    use super::super::virtqueue::layout;
+    use super::*;
+    use crate::memory::physical::frame_size;
+    use std::vec;
+
+    const us: [u8; 6] = [0x52, 0x54, 0x00, 0x12, 0x34, 0x56];
+    const buffers_in_the_queue: u16 = 4;
+
+    /// Everything a device would have been given, in host memory.
+    struct segment {
+        ring: vec::Vec<u32>,
+        buffers: vec::Vec<u32>,
+        doorbells: vec::Vec<u32>,
+        laid: queue_layout,
+    }
+
+    impl segment {
+        fn new() -> Self {
+            let laid = layout(buffers_in_the_queue).expect("a layout");
+            Self {
+                ring: vec![0u32; (laid.total_length as usize).div_ceil(4)],
+                // One frame per buffer, as bring-up gives out.
+                buffers: vec![0u32; (buffers_in_the_queue as usize * frame_size as usize) / 4],
+                doorbells: vec![0u32; 64],
+                laid,
+            }
+        }
+
+        /// A driver pointed at that memory.
+        fn driver(&mut self) -> network_device {
+            let total = self.laid.total_length;
+            let buffer_bytes = buffers_in_the_queue as u32 * frame_size as u32;
+            network_device {
+                region: device_window::over(&mut self.doorbells, 256),
+                notify_multiplier: 4,
+                receiving: self.laid,
+                receive_window: device_window::over(&mut self.ring, total),
+                receive_doorbell: 0,
+                sending: self.laid,
+                transmit_window: device_window::over(&mut self.ring, total),
+                transmit_doorbell: 1,
+                first_buffer_address: 0,
+                buffers: device_window::over(&mut self.buffers, buffer_bytes),
+                buffer_length: frame_size as u32,
+                frame_address: 0,
+                mac: us,
+                taken: 0,
+                last_descriptor: 0,
+                sends_issued: 0,
+                sending_slots: 1,
+                waited: 0,
+            }
+        }
+    }
+
+    /// Write a frame into a buffer and publish a completion naming it, exactly
+    /// as a device would. `written` is passed separately so a test can lie
+    /// about it.
+    fn arrives(piece: &mut segment, slot: u16, descriptor: u16, body: &[u8], written: u32) {
+        let laid = piece.laid;
+        let buffer_bytes = buffers_in_the_queue as u32 * frame_size as u32;
+        {
+            let window = device_window::over(&mut piece.buffers, buffer_bytes);
+            let at = u32::from(descriptor) * frame_size as u32 + header_bytes as u32;
+            for (index, byte) in body.iter().enumerate() {
+                assert!(window.write8(at + index as u32, *byte));
+            }
+        }
+        let total = laid.total_length;
+        let window = device_window::over(&mut piece.ring, total);
+        let entry_at = laid.used_offset + 4 + u32::from(slot) * 8;
+        assert!(window.write32(entry_at, u32::from(descriptor)));
+        assert!(window.write32(entry_at + 4, written));
+    }
+
+    /// How many buffers the driver has offered, from the available ring.
+    ///
+    /// A device that publishes completions without reading this is a device
+    /// that cannot notice a buffer it was never given back -- which is how
+    /// the first draft of these tests failed to catch a driver that stopped
+    /// returning them. Reading it is what makes this a model of the protocol
+    /// rather than a replay of one side of it.
+    fn offered_to_the_device(piece: &mut segment) -> u16 {
+        let laid = piece.laid;
+        let total = laid.total_length;
+        let window = device_window::over(&mut piece.ring, total);
+        window.read16(laid.available_offset + 2).expect("the ring")
+    }
+
+    /// Start with every buffer offered, as bring-up leaves the queue.
+    fn offer_everything(piece: &mut segment) {
+        let laid = piece.laid;
+        let total = laid.total_length;
+        let window = device_window::over(&mut piece.ring, total);
+        for slot in 0..buffers_in_the_queue {
+            let at = laid.available_offset + 4 + u32::from(slot) * 2;
+            assert!(window.write16(at, slot));
+        }
+        assert!(window.write16(laid.available_offset + 2, buffers_in_the_queue));
+    }
+
+    /// Publish a completion and write no frame for it.
+    ///
+    /// Separate from [`arrives`] because a descriptor the queue does not have
+    /// has no buffer to write into: the first attempt wrote the body first and
+    /// the test failed on its own setup rather than on the driver.
+    fn claims(piece: &mut segment, slot: u16, descriptor: u16, written: u32) {
+        let laid = piece.laid;
+        let total = laid.total_length;
+        let window = device_window::over(&mut piece.ring, total);
+        let entry_at = laid.used_offset + 4 + u32::from(slot) * 8;
+        assert!(window.write32(entry_at, u32::from(descriptor)));
+        assert!(window.write32(entry_at + 4, written));
+    }
+
+    /// Say how many completions the device has ever made.
+    fn published_count(piece: &mut segment, count: u16) {
+        let total = piece.laid.total_length;
+        let window = device_window::over(&mut piece.ring, total);
+        assert!(window.write16(piece.laid.used_offset + 2, count));
+    }
+
+    /// An Ethernet frame to `to`, carrying `protocol`, marked with `tag` so a
+    /// test can tell which frame it got.
+    fn frame(to: [u8; 6], protocol: u16, tag: u8) -> [u8; 60] {
+        let mut out = [0u8; 60];
+        out[..6].copy_from_slice(&to);
+        out[6..12].copy_from_slice(&[0x52, 0x55, 0x0a, 0x00, 0x02, 0x02]);
+        out[12..14].copy_from_slice(&protocol.to_be_bytes());
+        out[14] = tag;
+        out
+    }
+
+    #[test]
+    fn a_frame_the_device_wrote_is_read_back_from_the_buffer_it_names() {
+        // The property the live run cannot show on its own: which buffer a
+        // frame came out of. Here each buffer holds a different frame, so
+        // reading the wrong one is visible in the bytes.
+        let mut piece = segment::new();
+        for descriptor in 0..buffers_in_the_queue {
+            let body = frame(us, 0x0806, 0xa0 + descriptor as u8);
+            arrives(
+                &mut piece,
+                descriptor,
+                descriptor,
+                &body,
+                header_bytes as u32 + body.len() as u32,
+            );
+        }
+        published_count(&mut piece, buffers_in_the_queue);
+
+        let mut driver = piece.driver();
+        let mut into = [0u8; 1522];
+        for descriptor in 0..buffers_in_the_queue {
+            let read = driver.receive(&mut into).expect("a read").expect("a frame");
+            assert_eq!(read, 60, "descriptor {descriptor}");
+            assert_eq!(
+                into[14],
+                0xa0 + descriptor as u8,
+                "descriptor {descriptor} came out of the wrong buffer"
+            );
+        }
+    }
+
+    #[test]
+    fn more_frames_than_the_queue_has_buffers_are_all_taken() {
+        // Recorded as unreachable in ADR 0330, because the live segment
+        // applies back-pressure. This device does not: it publishes sixteen
+        // completions over a queue of four, reusing each buffer four times.
+        let mut piece = segment::new();
+        let mut driver_taken = 0;
+        let mut into = [0u8; 1522];
+
+        for round in 0..4u16 {
+            for descriptor in 0..buffers_in_the_queue {
+                let body = frame(us, 0x0806, (round * 4 + descriptor) as u8);
+                arrives(
+                    &mut piece,
+                    descriptor,
+                    descriptor,
+                    &body,
+                    header_bytes as u32 + body.len() as u32,
+                );
+            }
+            published_count(&mut piece, (round + 1) * buffers_in_the_queue);
+            let mut driver = piece.driver();
+            driver.taken = round * buffers_in_the_queue;
+            for _ in 0..buffers_in_the_queue {
+                if driver.receive(&mut into).expect("a read").is_some() {
+                    driver_taken += 1;
+                }
+            }
+        }
+        assert_eq!(
+            driver_taken, 16,
+            "sixteen frames over four buffers: the queue was not refilled"
+        );
+    }
+
+    #[test]
+    fn a_completion_naming_a_descriptor_the_queue_does_not_have_is_refused() {
+        // A device that invents a descriptor. The live one never does.
+        let mut piece = segment::new();
+        claims(
+            &mut piece,
+            0,
+            buffers_in_the_queue,
+            60 + header_bytes as u32,
+        );
+        published_count(&mut piece, 1);
+        let mut driver = piece.driver();
+        let mut into = [0u8; 1522];
+        assert_eq!(
+            driver.receive(&mut into),
+            Err(receive_error::completion_refused)
+        );
+    }
+
+    #[test]
+    fn a_completion_longer_than_the_buffer_it_names_is_refused() {
+        // A device that claims it wrote more than a buffer holds. Believed,
+        // this is a read past the extent the driver was handed.
+        let mut piece = segment::new();
+        claims(&mut piece, 0, 0, frame_size as u32 + 1);
+        published_count(&mut piece, 1);
+        let mut driver = piece.driver();
+        let mut into = [0u8; 1522];
+        assert_eq!(
+            driver.receive(&mut into),
+            Err(receive_error::completion_refused)
+        );
+    }
+
+    #[test]
+    fn a_completion_shorter_than_the_devices_own_header_carries_no_frame() {
+        let mut piece = segment::new();
+        let body = frame(us, 0x0806, 1);
+        for written in 0..=header_bytes as u32 {
+            arrives(&mut piece, 0, 0, &body, written);
+            published_count(&mut piece, 1);
+            let mut driver = piece.driver();
+            let mut into = [0u8; 1522];
+            assert_eq!(
+                driver.receive(&mut into),
+                Ok(None),
+                "a completion of {written} byte(s) was read as a frame"
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_too_long_for_the_caller_is_refused_and_the_buffer_given_back() {
+        // The comment on `receive` says a frame the caller had no room for is
+        // still the device's buffer, and keeping it would shrink the queue by
+        // one every time.
+        //
+        // The first version of this test read two frames with a queue of four
+        // and passed even when the driver never handed a buffer back -- there
+        // was slack, so nothing stalled. It takes **exhausting** the queue to
+        // see it: refuse as many frames as there are buffers, and count what
+        // the driver has offered the device afterwards.
+        let mut piece = segment::new();
+        offer_everything(&mut piece);
+        let offered_before = offered_to_the_device(&mut piece);
+        assert_eq!(offered_before, buffers_in_the_queue);
+
+        let body = frame(us, 0x0806, 1);
+        for descriptor in 0..buffers_in_the_queue {
+            arrives(
+                &mut piece,
+                descriptor,
+                descriptor,
+                &body,
+                header_bytes as u32 + body.len() as u32,
+            );
+        }
+        published_count(&mut piece, buffers_in_the_queue);
+
+        let mut driver = piece.driver();
+        let mut tiny = [0u8; 8];
+        for descriptor in 0..buffers_in_the_queue {
+            assert_eq!(
+                driver.receive(&mut tiny),
+                Err(receive_error::no_room),
+                "descriptor {descriptor}"
+            );
+        }
+
+        // Every refused frame's buffer went back, so the device has been
+        // offered four more than it started with. A driver that kept them
+        // would have offered none.
+        let offered_after = offered_to_the_device(&mut piece);
+        assert_eq!(
+            offered_after.wrapping_sub(offered_before),
+            buffers_in_the_queue,
+            "the queue shrank: {} buffer(s) were handed back out of {}",
+            offered_after.wrapping_sub(offered_before),
+            buffers_in_the_queue
+        );
+    }
+
+    #[test]
+    fn an_unsolicited_frame_is_read_like_any_other() {
+        // Recorded as unreachable in ADR 0332: nothing unsolicited ever
+        // arrives from the live segment. Here it does, and the point is that
+        // the driver reads it without complaint -- deciding whether to believe
+        // it is the neighbour table's business, not this layer's.
+        let mut piece = segment::new();
+        let body = frame(us, 0x0806, 0x77);
+        arrives(
+            &mut piece,
+            0,
+            0,
+            &body,
+            header_bytes as u32 + body.len() as u32,
+        );
+        published_count(&mut piece, 1);
+        let mut driver = piece.driver();
+        let mut into = [0u8; 1522];
+        assert_eq!(driver.receive(&mut into), Ok(Some(60)));
+        assert_eq!(into[14], 0x77);
+    }
+
+    #[test]
+    fn a_frame_addressed_elsewhere_is_handed_over_for_a_higher_layer_to_refuse() {
+        // Recorded as unreachable in ADR 0335. The driver does not filter:
+        // it reports what arrived, and `deliveries` is what refuses it. Both
+        // halves of that split are worth pinning, because a driver that
+        // silently dropped these would make the dispatcher's count a lie.
+        let mut piece = segment::new();
+        let elsewhere = [0x02, 0x00, 0x00, 0x00, 0x00, 0x09];
+        let body = frame(elsewhere, 0x0800, 0x55);
+        arrives(
+            &mut piece,
+            0,
+            0,
+            &body,
+            header_bytes as u32 + body.len() as u32,
+        );
+        published_count(&mut piece, 1);
+        let mut driver = piece.driver();
+        let mut into = [0u8; 1522];
+        assert_eq!(driver.receive(&mut into), Ok(Some(60)));
+        assert_eq!(&into[..6], &elsewhere, "the driver filtered it");
+
+        // And the dispatcher refuses it, which is where the decision belongs.
+        let mut table = super::super::deliveries::deliveries::new();
+        assert_eq!(
+            table.deliver(&into[..60], us),
+            super::super::deliveries::delivery::not_for_us
+        );
+    }
+
+    #[test]
+    fn nothing_published_reads_as_nothing_rather_than_as_a_stale_frame() {
+        let mut piece = segment::new();
+        let body = frame(us, 0x0806, 1);
+        // A frame sitting in a buffer with no completion naming it: what the
+        // previous frame left behind.
+        arrives(
+            &mut piece,
+            0,
+            0,
+            &body,
+            header_bytes as u32 + body.len() as u32,
+        );
+        published_count(&mut piece, 0);
+        let mut driver = piece.driver();
+        let mut into = [0u8; 1522];
+        assert_eq!(driver.receive(&mut into), Ok(None));
     }
 }
