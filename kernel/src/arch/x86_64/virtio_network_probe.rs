@@ -13,6 +13,7 @@ use super::device_region::{bus_master, configuration_access};
 use super::virtio_device::{common_configuration, negotiate, version_1, virtio_error};
 use super::virtio_network::{prepare, prepare_error};
 use super::virtio_pci::structure_kind;
+use super::virtqueue::layout;
 
 /// Offsets within a virtio common configuration structure, which the
 /// specification fixes.
@@ -21,9 +22,13 @@ const device_feature: u32 = 0x04;
 const driver_feature_select: u32 = 0x08;
 const driver_feature: u32 = 0x0c;
 const device_status: u32 = 0x14;
+const queue_select: u32 = 0x16;
+const queue_size: u32 = 0x18;
 /// The bytes the handshake needs. The structure is longer, but everything past
-/// this belongs to the queues, which this does not touch.
+/// this belongs to the queues.
 const handshake_bytes: u32 = 0x16;
+/// The bytes needed to also select a queue and read its size.
+const queue_query_bytes: u32 = 0x1a;
 
 /// The one optional feature asked for, so that reading the upper half of the
 /// feature set is proved by something other than bit 32 alone. A device that
@@ -62,6 +67,12 @@ pub struct virtio_network_report {
     /// Whether the device is bus mastering. The probe never sets this; it is
     /// reported so that the claim can be checked rather than believed.
     pub bus_master_on: bool,
+    /// The number of descriptors the device offers on its first queue, zero
+    /// when it was not read.
+    pub queue_size: u16,
+    /// What one queue of that size would occupy, zero when there is no such
+    /// layout. Nothing is allocated: this is what an allocation would need.
+    pub queue_total_length: u32,
 }
 
 /// A virtio common configuration structure reached through the identity map.
@@ -153,6 +164,8 @@ fn reported(
             agreed_features: 0,
             status: 0,
             bus_master_on: false,
+            queue_size: 0,
+            queue_total_length: 0,
         },
         Err(error) => {
             let (refusal, refused_structure) = refused(error);
@@ -171,6 +184,8 @@ fn reported(
                 agreed_features: 0,
                 status: 0,
                 bus_master_on: false,
+                queue_size: 0,
+                queue_total_length: 0,
             }
         }
     }
@@ -249,6 +264,19 @@ fn agree(report: &mut virtio_network_report, access: &mut ports) {
         Err(error) => report.handshake_refusal = handshake_named(error),
     }
     report.status = configuration.status();
+    if !report.handshake_refusal.is_empty() {
+        return;
+    }
+    // The queue registers are readable once the driver has declared itself,
+    // which the handshake has just done. Selecting a queue and reading its
+    // size tells a driver how large a region it would have to find; nothing
+    // is allocated here and the device is told nothing.
+    if report.common_length >= queue_query_bytes && configuration.window.write16(queue_select, 0) {
+        if let Some(size) = configuration.window.read16(queue_size) {
+            report.queue_size = size;
+            report.queue_total_length = layout(size).map_or(0, |laid| laid.total_length);
+        }
+    }
 }
 
 #[cfg(not(test))]
