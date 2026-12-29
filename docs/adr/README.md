@@ -309,6 +309,13 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0305 — Relaunch Windows programs in one boot](0305-relaunch-windows-programs-in-one-boot.md) — Retire the first program before accepting a second selection on the same disk and kernel.
 - [0306 — Replace a refused Windows image](0306-replace-a-refused-windows-image.md) — Permit one new selection after the planner and file buffer have been released.
 - [0307 — Relaunch after a Windows read failure](0307-relaunch-after-a-windows-read-failure.md) — Observe ROT13's error exit and full retirement before allowing another selection.
+- [0308 — Run a static Darwin program through a Ny veil](0308-run-a-static-darwin-program-through-a-ny-veil.md) — Proposed a fixed x86-64 Mach-O guest with a checked BSD write reply, terminal exit and full resource cleanup.
+- [0309 — Check Darwin BSD replies in the caller](0309-check-darwin-bsd-replies-in-the-caller.md) — Proposed testing carry and both return registers in a static Mach-O that recovers from EBADF and retries on stdout.
+- [0310 — Link an independent Darwin runtime](0310-link-an-independent-darwin-runtime.md) — Proposed a separate Ny dimension and static Mach-O caller that translate a BSD failure into -1 and errno, then retry through the same library entry.
+- [0311 — Run the Darwin dimension C consumer](0311-run-the-darwin-dimension-c-consumer.md) — Proposed running the public C11 client with a native Mach-O archive built from Ny and x86-64 bindings.
+- [0312 — Bind the Darwin C client to a dylib](0312-bind-the-darwin-c-client-to-a-dylib.md) — Proposed eager resolution of three imports from one independently built Mach-O library.
+- [0313 — Initialize Darwin library dependencies](0313-initialize-darwin-library-dependencies.md) — Proposed dependency ordering, a chained rebase and user-mode initialization for two Mach-O libraries.
+- [0314 — Discover Darwin images at boot](0314-discover-darwin-images-at-boot.md) — Proposed external Mach-O clients, install-name discovery and deterministic placement on one disk.
 
 ### Decision numbers in earlier branches
 
@@ -332,6 +339,10 @@ The Android mapping name and scheduler records were 0255 and 0256
 on their original review branches. They are now 0261 and 0262. The
 Windows utility and image planner keep 0255 and 0256.
 
+The Darwin guest, BSD return and static runtime records were numbered
+0266 through 0268 on the original Darwin branches, then 0272 through 0274.
+They are now 0308 through 0310, in the same order throughout.
+
 The Uniscreen queued-frame record was written as 0282 on its review branch
 while 0282 through 0284 were being taken on the mainline. It is now 0293.
 The number was never carried by an accepted decision under the old value.
@@ -341,3 +352,8 @@ their review branch while those numbers were being taken on the mainline by the
 Covenant, Uniscreen, Android linker and Radeon readback decisions. They are now
 0298 through 0307, in the same order. No accepted decision ever carried them
 under the old numbers.
+
+The seven Darwin records were written as 0272 through 0278 on their review
+branch while those numbers were being taken on the mainline by the Android
+linker and Radeon readback decisions. They are now 0308 through 0314, in the
+same order. No accepted decision ever carried them under the old numbers.

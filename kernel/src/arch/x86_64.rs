@@ -102,8 +102,28 @@ mod circle_test;
     not(test)
 ))]
 mod control_test;
+// The all-features lint/link job runs the higher-priority presentation proof.
+// A dispatcher build must select exactly one foreign SYSCALL personality.
+#[cfg(all(
+    feature = "darwin_application_test",
+    feature = "linux_application_test",
+    not(feature = "semantic_surface_presentation_test")
+))]
+compile_error!("select either the Darwin or the Linux application personality");
 #[cfg(feature = "darwin_application_test")]
 mod darwin_application_fixture;
+#[cfg(feature = "darwin_discovery_test")]
+mod darwin_discovery;
+#[cfg(all(feature = "darwin_dynamic_test", not(feature = "darwin_startup_test")))]
+mod darwin_dynamic_fixture;
+#[cfg(feature = "darwin_startup_test")]
+mod darwin_startup_fixture;
+#[cfg(feature = "darwin_startup_test")]
+use darwin_startup_fixture as darwin_dynamic_fixture;
+#[cfg(feature = "darwin_application_test")]
+mod darwin_mapping;
+#[cfg(feature = "darwin_runtime_test")]
+mod darwin_runtime_fixture;
 mod descriptors;
 #[cfg(all(
     feature = "dispatcher_test",
@@ -293,7 +313,14 @@ mod dispatcher_runtime;
     path = "x86_64/source_mapping_write_runtime.rs"
 )]
 #[cfg_attr(
-    not(feature = "linux_loader_entry_test"),
+    feature = "darwin_application_test",
+    path = "x86_64/darwin_application_profile.rs"
+)]
+#[cfg_attr(
+    not(any(
+        feature = "linux_loader_entry_test",
+        feature = "darwin_application_test"
+    )),
     path = "x86_64/native_application_runtime.rs"
 )]
 mod dispatcher_runtime;
@@ -305,6 +332,32 @@ mod dispatcher_runtime;
 ))]
 mod display_vessel_test;
 mod exceptions;
+#[cfg(any(
+    test,
+    feature = "darwin_discovery_test",
+    feature = "native_program_test",
+    feature = "native_manifest_test",
+    all(
+        feature = "linux_loader_entry_test",
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    )
+))]
+mod fw_cfg;
 mod idt;
 #[cfg(all(
     feature = "input_wait_test",
@@ -345,7 +398,10 @@ mod linux_loader_reply;
     )
 ))]
 mod linux_loader_source;
-#[cfg(feature = "linux_application_test")]
+#[cfg(any(
+    feature = "linux_application_test",
+    feature = "darwin_application_test"
+))]
 mod linux_syscall;
 #[cfg(any(
     test,

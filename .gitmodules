@@ -163,6 +163,9 @@
 [submodule "assets/frames"]
 	path = assets/frames
 	url = https://github.com/exec-software/exec-anomalous-assets-frames.git
+[submodule "grimoire/darwin"]
+	path = grimoire/darwin
+	url = https://github.com/exec-software/exec-anomalous-grimoire-darwin.git
 [submodule "grimoire/hag"]
 	path = grimoire/hag
 	url = https://github.com/exec-software/exec-hag.git

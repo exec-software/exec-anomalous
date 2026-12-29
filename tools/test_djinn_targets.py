@@ -135,12 +135,39 @@ class target_tests(unittest.TestCase):
             ("native-setup-state-image", "build-native-setup-state"),
             ("native-renderer-replies-smoke", "smoke-native-renderer-replies"),
             ("source-mapping-execute-smoke", "source-mapping-execute-smoke"),
+            ("darwin-application-image", "darwin-application-image"),
+            ("darwin-application-smoke", "darwin-application-smoke"),
+            ("darwin-runtime-image", "darwin-runtime-image"),
+            ("darwin-runtime-smoke", "darwin-runtime-smoke"),
+            ("verify-darwin-runtime-log", "verify-darwin-runtime-log"),
+            ("darwin-c-image", "darwin-c-image"),
+            ("darwin-dynamic-image", "darwin-dynamic-image"),
+            ("darwin-startup-image", "darwin-startup-image"),
+            ("darwin-c-smoke", "darwin-c-smoke"),
+            ("darwin-dynamic-smoke", "darwin-dynamic-smoke"),
+            ("darwin-startup-smoke", "darwin-startup-smoke"),
+            ("verify-darwin-c-log", "verify-darwin-c-log"),
+            ("verify-darwin-dynamic-log", "verify-darwin-dynamic-log"),
+            ("verify-darwin-startup-log", "verify-darwin-startup-log"),
             ("elf-relaunch-image", "elf-relaunch-image"),
         ):
             self.process.reset_mock()
             argument = "one value; $HOME *"
             self.assertEqual(self.invoke(name, argument), 0)
             self.assertEqual(self.commands(), [(*xtask, verb, argument)])
+
+    def test_darwin_discovery_forwards_the_program_and_log_as_separate_paths(self):
+        program, log = "my program/$HOME *.macho", "guest logs/test;96M.log"
+        for name, args in (
+            ("darwin-discovery-image", ()),
+            ("darwin-discovery-smoke", ()),
+            ("darwin-discovery-run", (program,)),
+            ("verify-darwin-discovery-log", (program, log)),
+        ):
+            with self.subTest(name=name):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name, *args), 0)
+                self.assertEqual(self.commands(), [(*xtask, name, *args)])
 
     def test_library_recipes_use_the_root_lock_and_mounted_package(self):
         library = self.root / "crates/desktop-theme"
@@ -202,11 +229,19 @@ class target_tests(unittest.TestCase):
                 (*cargo, "anomalous-abi"),
                 (*cargo, "anomalous-elf-adapter"),
                 (*cargo, "anomalous-macho-adapter", "--features", "darwin_trap"),
+                (*cargo, "anomalous-macho-adapter", "--features", "darwin_link"),
+                (*cargo, "anomalous-macho-adapter", "--features", "darwin_startup"),
+                (*cargo, "anomalous-macho-adapter", "--features", "darwin_discovery"),
                 (*cargo, "kernel", "--lib"),
                 # The Darwin personality is feature-exclusive (ADR 0259): its
                 # host expectations do not compile unless it is selected, so a
                 # featureless kernel run is not coverage of them.
                 (*cargo, "kernel", "--lib", "--features", "darwin_application_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_runtime_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_c_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_dynamic_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_startup_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_discovery_test"),
                 (*cargo, "xtask"),
             ],
         )
@@ -245,6 +280,23 @@ class target_tests(unittest.TestCase):
             },
         )
         self.assertIn((*xtask, "semantic-presentation-all-features-link"), commands)
+        adapter = ("--locked", "--package", "anomalous-macho-adapter")
+        for feature in ("darwin_discovery", "darwin_trap,darwin_discovery"):
+            flags = ("--features", feature)
+            self.assertIn(("cargo", "test", *adapter, *flags), commands)
+            for target in (("--all-targets",), ("--target", "x86_64-unknown-none")):
+                self.assertIn(
+                    ("cargo", "clippy", *adapter, *target, *flags, "--", "-D", "warnings"),
+                    commands,
+                )
+        for profile in ("application", "runtime", "c", "dynamic", "startup", "discovery"):
+            for target in ("image", "smoke"):
+                self.assertNotIn((*xtask, f"darwin-{profile}-{target}"), commands)
+            for action in ("test", "clippy"):
+                self.assertTrue(any(
+                    args[:5] == ("cargo", action, "--locked", "--package", "kernel")
+                    and f"darwin_{profile}_test" in args for args in commands
+                ))
         loader = next(i for i, args in enumerate(commands) if "anomalous-elf-loader" in args)
         self.assertLess(commands.index((*xtask, "elf-application-image")), loader)
         env = self.process.call_args_list[loader].kwargs["env"]

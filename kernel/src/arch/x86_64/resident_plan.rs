@@ -88,7 +88,11 @@ impl resident_plan {
     /// ancestry. Append missing low ancestors before the required supervisor
     /// leaf tables, preserving every user index. This is still geometry,
     /// not ownership of the resident pages or the borrowed physical alias.
-    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    #[cfg(any(
+        test,
+        feature = "owned_multi_region_test",
+        feature = "darwin_application_test"
+    ))]
     pub(super) fn new_with_ancestry(
         user: &mapping_plan,
         requests: &[resident_request],

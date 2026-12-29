@@ -44,6 +44,228 @@ assembler, linker, matching native archive and SDK manifest. The
 [native test](https://github.com/exec-software/exec-anomalous-grimoire-eidolon/blob/main/tests/test_ny_native_cli.py) verifies the
 manifest and the files it names.
 
+## Pinned guest SDK
+
+The Ny rite vessel, Uniscreen and the [Darwin veil](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
+all read `runtime/` at the Anomalous root, independently of the host
+override `NY_RUNTIME_DIR`. The [artifact checker](../tools/xtask/src/ny_vessel_artifact.rs)
+expects manifest SHA-256
+`5ce04b9c771b5f2e159336433cecdd075eea1b35753401950a6f6e0da93d9551`
+and checks the compiler, interpreter, assembler and freestanding archive
+individually. The matching manifest records clean NIL Framework revision
+`8445a2de58d4b0b26d15faa13a4444c97dc6d607`. The Darwin guest build uses
+the same checks through `./djinn run -- darwin-application-smoke`.
+
+## Darwin runtime
+
+The raw Darwin test above needs only the vessel SDK. The library test
+adds GNU Make, GNU binutils and a second NIL assembler capable of
+exporting a callable Ny function without a program entry. Leave
+`runtime/` intact. The following commands use the tested NIL Framework
+revision and LLVM 18.1.3 on x86-64 Linux. Run them from the Anomalous root.
+
+```sh
+git clone https://github.com/exec-software/exec-nilf.git ../nil-darwin
+git -C ../nil-darwin checkout --detach 8ca1ef5d4fd177c39d0cf52c877ba5c23417c47b
+git -C ../nil-darwin submodule update --init --recursive
+cmake -S ../nil-darwin -B ../nil-darwin-build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
+    -DCMAKE_CXX_COMPILER=clang++ -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm \
+    -DNIL_ENABLE_LLVM=ON -DBUILD_TESTING=ON
+cmake --build ../nil-darwin-build --target nilassembler
+export ANOMALOUS_DARWIN_NILASSEMBLER="$PWD/../nil-darwin-build/bin/nilassembler"
+make -C grimoire/darwin check NILCOMPILER="$PWD/runtime/nilcompiler" \
+    NILASSEMBLER="$ANOMALOUS_DARWIN_NILASSEMBLER" OUT="$PWD/build/darwin-host-check"
+./djinn run -- darwin-runtime-smoke
+./djinn run -- verify-darwin-runtime-log build/qemu_darwin_runtime_96M.log
+```
+
+The host harness exercises only the result function. The boot test
+builds `build/darwin-runtime/fixture.macho` and embeds it in
+`build/darwin-runtime-test.img`. To build without booting, run
+`./djinn run -- darwin-runtime-image`. The assembler path is explicit.
+The host and the kernel each check the 408 resolved bytes against
+`30682c437f0df18f7d120d3206ef4ebf8a838bf319e2b33c677f1847c316b33b`.
+An SDK or linker producing different bytes needs review before use.
+The [design record](adr/0310-link-an-independent-darwin-runtime.md)
+describes the expected results and single-thread limit.
+
+## Darwin C consumer
+
+Use the export-capable assembler built above and the original vessel
+SDK. This test adds Clang, LLD and LLVM tools from LLVM 18.1.3, plus
+two pinned source files from the public Dimension kit. No Apple SDK,
+runtime libraries or operating system image are used. From the root
+of Anomalous, run the following commands.
+
+```sh
+git clone https://github.com/exec-software/exec-anomalous-dimension.git ../dimension-darwin
+git -C ../dimension-darwin checkout --detach e46fcbec022bf158c0943f943f8989ae846f7bda
+export ANOMALOUS_DARWIN_DIMENSION="$PWD/../dimension-darwin"
+export LLVM_BIN=/usr/lib/llvm-18/bin
+./djinn run -- darwin-c-smoke
+./djinn run -- verify-darwin-c-log build/qemu_darwin_c_96M.log
+./djinn run -- verify-darwin-c-log build/qemu_darwin_c_320M.log
+```
+
+The kit can also [verify the guest against its public interface](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/interop/darwin/readme.md#boot-the-c-consumer).
+With `jq` available, run the following command from the Anomalous root.
+It compiles the C source independently, repeats both boots, replays the
+logs and compares the object and final image with the kit's evidence.
+
+```sh
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-guest
+```
+
+To build without booting, run `./djinn run -- darwin-c-image`. The
+`build/darwin-c/` directory contains the compiled `consumer.o`, the
+Mach-O archive `libanomalous_darwin_macho.a`, the private linker output
+`linked.macho` and the final guest `fixture.macho`. Only the final file
+is embedded in `build/darwin-c-test.img`. The build verifies the source,
+object and link digests and stops on a mismatch. The guest checks the
+payload independently. See [ADR 0311](adr/0311-run-the-darwin-dimension-c-consumer.md)
+for the required frame and symbol layout.
+
+## Darwin dynamic linking
+
+Use the same compiler, separate NIL assembler, LLVM tools and Dimension
+checkout as the [static C test](#darwin-c-consumer). From the Anomalous
+root, build and boot the two files with the following commands.
+
+```sh
+./djinn run -- darwin-dynamic-smoke
+./djinn run -- verify-darwin-dynamic-log build/qemu_darwin_dynamic_96M.log
+./djinn run -- verify-darwin-dynamic-log build/qemu_darwin_dynamic_320M.log
+"$LLVM_BIN/llvm-objdump" --macho --dyld-info build/darwin-dynamic/consumer.macho
+"$LLVM_BIN/llvm-objdump" --macho --exports-trie build/darwin-dynamic/libanomalous_darwin.dylib
+```
+
+Use `./djinn run -- darwin-dynamic-image` for a build without QEMU.
+The disk is `build/darwin-dynamic-test.img`. The two original files
+under `build/darwin-dynamic/` are embedded intact. The executable still
+has three binds on disk. The guest's `bound` event gives their resolved
+addresses before the C client runs. The later `runtime` event must
+identify the caller as `c11-dynamic`. The static and dynamic transcript
+verifiers reject each other's records.
+
+The [Dimension kit](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/interop/darwin/readme.md#executable-with-one-dynamic-library)
+can check the public interface against both linked files. With `jq`
+installed, run this command from the same Anomalous checkout.
+
+```sh
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-dynamic-guest
+```
+
+The [loader decision](adr/0312-bind-the-darwin-c-client-to-a-dylib.md)
+covers one fixed pair. No Apple SDK, shared cache or dyld binary is
+required. Changes to either file require review of both the independent
+digest checks and the mapped layout.
+
+## Darwin library startup
+
+Use the [C11 environment](#darwin-c-consumer) with the same NIL and LLVM
+tools. Run these commands from the Anomalous root.
+
+```sh
+./djinn run -- darwin-startup-smoke
+./djinn run -- verify-darwin-startup-log build/qemu_darwin_startup_96M.log
+./djinn run -- verify-darwin-startup-log build/qemu_darwin_startup_320M.log
+for file in build/darwin-startup/consumer.macho build/darwin-startup/*.dylib
+do
+    "$LLVM_BIN/llvm-objdump" --macho --dyld-info "$file"
+done
+```
+
+Use `./djinn run -- darwin-startup-image` to build
+`build/darwin-startup-test.img` without booting it. The three original
+files remain under `build/darwin-startup/`. The executable lists
+`libanomalous_darwin.dylib` before `libanomalous_reply.dylib`. Since
+the first library imports the Ny function from the second, reply must
+initialize first. Its local pointer moves from `0x3b0` to `0x1000063b0`.
+
+Check the `bound` record for the three C imports and the `initialized`
+record for the Ny target, rebased pointer, both initializer PCs and
+the marker observed on the user stack. The runtime record identifies
+`c11-startup`. Both runs must report errno 9 after the failed write,
+ten bytes on retry, exit status zero and restored resources.
+
+The [Dimension check](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/interop/darwin/readme.md#executable-with-two-dynamic-libraries)
+independently compiles the C object, checks all four imports, the
+initializer records and the rebase, then replays both logs. With
+`jq` installed, run it from the same checkout.
+
+```sh
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-startup-guest
+```
+
+To exercise the parser with both real file sets, build the
+[single-library guest](#darwin-dynamic-linking) too, then run the
+adapter's opt-in tests.
+
+```sh
+DARWIN_PAIR_DIR="$PWD/build/darwin-dynamic" \
+DARWIN_STARTUP_DIR="$PWD/build/darwin-startup" \
+cargo test --locked -p anomalous-macho-adapter --features darwin_startup --test linked -- --ignored
+```
+
+[ADR 0313](adr/0313-initialize-darwin-library-dependencies.md) describes
+the private startup convention and the limits of this two-library graph.
+
+## Darwin image discovery
+
+Start with the [C11 environment](#darwin-c-consumer). Use a Dimension
+revision that includes both public clients. From the Anomalous root,
+run the following commands with a clean kit checkout.
+
+```sh
+git -C "$ANOMALOUS_DARWIN_DIMENSION" fetch origin codex/darwin-discovery
+git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach 2c2088af9847ed9cf75d05a08a14ce8832c73d6b
+./djinn run -- darwin-discovery-smoke
+for ram in 96M 320M
+do
+    ./djinn run -- verify-darwin-discovery-log build/darwin-startup/consumer.macho \
+        "build/qemu_darwin_discovery_direct_${ram}.log"
+    ./djinn run -- verify-darwin-discovery-log build/darwin-discovery/consumer.macho \
+        "build/qemu_darwin_discovery_transitive_${ram}.log"
+done
+```
+
+The direct client prints `anomalous`. The second prints `relocated`.
+It imports only `_write` and `__exit` from bindings. The guest still
+finds reply through bindings and runs reply's initializer first.
+Compare the `discovered` records across the two memory sizes. All three
+bases must move, while the client digest stays the same. Swapping the
+programs during log replay must fail. Keep the two checked libraries
+in `build/darwin-discovery/` for replay.
+
+With `jq` installed, the [Dimension harness](https://github.com/exec-software/exec-anomalous-dimension/blob/2c2088af9847ed9cf75d05a08a14ce8832c73d6b/code/interop/darwin/readme.md#two-external-programs-on-one-disk)
+also checks both C objects, the two graphs, the contents of the disk
+and rejection of logs for the wrong executable or profile.
+
+```sh
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-discovery-guest
+```
+
+Use `./djinn run -- darwin-discovery-image` to package the catalog disk
+alone. To try a separate program, follow the runtime's
+[example and link instructions](https://github.com/exec-software/exec-anomalous-grimoire-darwin/blob/93e2377574ffc3664dea39d24b6873d5b6e8182c/readme.md#link-a-separate-c-object).
+For example, compile the example with `-O2` in place of `-Os` to exercise
+the 16-byte code alignment. With LLVM 18.1.3 the entry offset changes
+from `0x3f8` to `0x400`. From the Anomalous root, set `program` to the
+resulting absolute path.
+
+```sh
+./djinn run -- darwin-discovery-run "$program"
+./djinn run -- verify-darwin-discovery-log "$program" build/qemu_darwin_discovery_external_96M.log
+```
+
+The run command builds the same catalog profile and supplies the raw
+program at boot. The demo uses the project's entry shim, a ten-byte
+constant, a failed write to descriptor -1, a retry to stdout and
+`_exit(0)`. Use only test inputs you intend to execute in the guest.
+[ADR 0314](adr/0314-discover-darwin-images-at-boot.md) explains the
+bounded loader and the distinction between file identity and trust.
+
 ## Uniscreen guest
 
 Run `./setup.sh --components` to initialize the workspace with the
@@ -281,8 +503,10 @@ checkout explicitly. The refresh executes that checkout's own builder and
 validator. The [NIL Framework parent](https://github.com/exec-software/exec-nilf)
 selects independently versioned sources in
 [`nilf.units.json`](https://github.com/exec-software/exec-nilf/blob/master/nilf.units.json).
-Initialize the submodules at the commits selected by that checkout before
-running the builder. A shared release label alone cannot identify the exact
+For the split framework, run `./djinn setup` from its root to initialize
+the pinned units and Execute kit. Check them with
+`python3 -I -B scripts/nilf_units.py verify`. A newly built SDK may differ
+from the guest pins even when verification succeeds. A shared release label alone cannot identify the exact
 sources. Run the refresh from the Anomalous root.
 
 ```sh

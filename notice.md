@@ -63,7 +63,11 @@ implementation.
 - **Apple, Darwin** — XNU, dyld and Libc, published under the Apple Public
   Source License 2.0, together with the macOS SDK headers, are the reference
   for the Mach-O format, the Mach and BSD trap interfaces and the Darwin
-  startup contract. Anomalous includes no APSL-covered file. The APSL is
+  startup contract. The independent Darwin dimension also uses the
+  [write](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/write.2.html)
+  and [_exit](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/_exit.2.html)
+  manual pages and the [errno interface](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/sys/errno.h).
+  Anomalous includes no APSL-covered file. The APSL is
   GPL-incompatible and carries per-file source availability on external
   deployment, so inclusion is not available to an MIT distribution by
   attribution alone.

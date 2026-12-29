@@ -141,6 +141,19 @@ configuration it exercises.
 ./djinn run -- smoke                   # require boot.ready and kernel.interrupts.ready
 ./djinn run -- fault-smoke             # check attribution of an invalid opcode
 ./djinn run -- threshold-stream-smoke  # exercise BIOS transfer sizes and rejection paths
+./djinn run -- darwin-application-smoke # raw BSD traps with the pinned Ny SDK
+./djinn run -- darwin-runtime-smoke # static Ny library with the additional assembler
+./djinn run -- verify-darwin-runtime-log build/qemu_darwin_runtime_96M.log
+./djinn run -- darwin-c-smoke          # compile and boot the Dimension C11 consumer
+./djinn run -- verify-darwin-c-log build/qemu_darwin_c_96M.log
+./djinn run -- darwin-dynamic-smoke    # bind the C client's three imports in the guest
+./djinn run -- verify-darwin-dynamic-log build/qemu_darwin_dynamic_96M.log
+./djinn run -- darwin-startup-smoke    # initialize two dependent libraries before C
+./djinn run -- verify-darwin-startup-log build/qemu_darwin_startup_96M.log
+./djinn run -- darwin-discovery-image  # package only the two runtime libraries
+./djinn run -- darwin-discovery-smoke  # run both external clients at two placements
+./djinn run -- darwin-discovery-run /absolute/path/to/consumer.macho
+./djinn run -- verify-darwin-discovery-log build/darwin-discovery/consumer.macho build/qemu_darwin_discovery_transitive_96M.log
 ./djinn run -- desktop-smoke           # verify desktop rendering and shell handoff
 ./djinn run -- workspace-smoke         # test the workspace in QEMU
 ```
