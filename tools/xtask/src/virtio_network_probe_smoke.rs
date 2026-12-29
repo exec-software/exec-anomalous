@@ -14,6 +14,7 @@ use super::*;
 pub(super) const feature: &str = "virtio_network_probe";
 pub(super) const probe_event: &str = "kernel.virtio_network_probe.function";
 pub(super) const queue_event: &str = "kernel.virtio_network_probe.queue";
+pub(super) const buffers_event: &str = "kernel.virtio_network_probe.buffers";
 pub(super) const transcript_byte_limit: usize = 1 << 16;
 
 pub(super) fn build() -> Result<built_image, String> {
@@ -377,6 +378,129 @@ fn verify_queue(transcript: &str, queue_size: u64, queue_total: u64) -> Result<(
         "Bus mastering granted by this kernel: {granted}; device is bus mastering: \
          {mastering}. The grant followed the queue."
     );
+    verify_buffers(transcript, descriptor, frames * frame_bytes)
+}
+
+/// Check the record for the buffers offered to the device.
+///
+/// The device is bus mastering by the time this is written, so the addresses
+/// here are memory it will be permitted to write into as soon as the driver
+/// declares itself ready. The property that matters is where they are not: a
+/// buffer overlapping the queue's own structures would have the device
+/// writing packets over the descriptors that tell it where to write.
+fn verify_buffers(transcript: &str, queue_base: u64, queue_bytes: u64) -> Result<(), String> {
+    let mut seen = None;
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!("malformed structured record on line {}: {error}", index + 1)
+        })?;
+        if record_string(&record, "event") != Some(buffers_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{buffers_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let record = seen.ok_or_else(|| format!("the transcript has no `{buffers_event}`"))?;
+    require_control_header(
+        &record,
+        buffers_event,
+        &[
+            "offer_refusal",
+            "buffers_offered",
+            "buffer_frames",
+            "first_buffer_address",
+            "buffer_length",
+            "available_index",
+            "driver_ok",
+        ],
+    )?;
+
+    let numbered = |field: &str| -> Result<u64, String> {
+        record_u64(&record, field).ok_or_else(|| {
+            format!("event `{buffers_event}` has missing or invalid number field `{field}`")
+        })
+    };
+    let refusal = record_string(&record, "offer_refusal")
+        .ok_or_else(|| format!("event `{buffers_event}` has no offer_refusal"))?;
+    if !refusal.is_empty() {
+        return Err(format!(
+            "`{buffers_event}` refused to offer buffers: {refusal}"
+        ));
+    }
+    // The driver must not have declared itself ready: until it does, the
+    // device is forbidden from looking at the queue, which is what makes the
+    // claim that nothing has been written into these buffers checkable.
+    if record_bool(&record, "driver_ok") != Some(false) {
+        return Err(format!(
+            "`{buffers_event}` reports the driver ready, which no step has yet declared"
+        ));
+    }
+
+    let offered = numbered("buffers_offered")?;
+    let buffer_frames = numbered("buffer_frames")?;
+    let first = numbered("first_buffer_address")?;
+    let length = numbered("buffer_length")?;
+    let published = numbered("available_index")?;
+
+    if offered == 0 {
+        return Err(format!(
+            "`{buffers_event}` offered no buffers and gave no reason"
+        ));
+    }
+    // Every buffer the ring counts must be one that was described.
+    if published != offered {
+        return Err(format!(
+            "`{buffers_event}` published {published} entries for {offered} descriptors; \
+             the available index must count exactly what was written"
+        ));
+    }
+    // One frame per buffer, which is what makes the extent below exact.
+    let frame_bytes = 4096;
+    if length != frame_bytes || buffer_frames != offered {
+        return Err(format!(
+            "`{buffers_event}` offered {offered} buffers of {length} bytes from \
+             {buffer_frames} frames; one whole frame each is what the kernel claims"
+        ));
+    }
+    if first == 0 || first % frame_bytes != 0 {
+        return Err(format!(
+            "`{buffers_event}` placed the first buffer at {first:#x}, which did not \
+             come from the frame allocator"
+        ));
+    }
+
+    // The buffers and the queue must not overlap. This is the one failure that
+    // a device permitted to write could not be recovered from: packets landing
+    // on the descriptor table that directs them.
+    let Some(buffer_end) = first.checked_add(buffer_frames * frame_bytes) else {
+        return Err(format!(
+            "`{buffers_event}` describes buffers that wrap the address space"
+        ));
+    };
+    let Some(queue_end) = queue_base.checked_add(queue_bytes) else {
+        return Err(format!(
+            "`{queue_event}` describes a queue that wraps the address space"
+        ));
+    };
+    if first < queue_end && queue_base < buffer_end {
+        return Err(format!(
+            "`{buffers_event}` offers {first:#x}..{buffer_end:#x}, which overlaps the \
+             queue at {queue_base:#x}..{queue_end:#x}: the device would write packets \
+             over the descriptors that direct it"
+        ));
+    }
+
+    println!(
+        "Buffers offered: {offered} of {length} bytes at {first:#x}..{buffer_end:#x}, \
+         clear of the queue at {queue_base:#x}..{queue_end:#x}"
+    );
+    println!("The driver is not ready, so the device may not yet read any of it.");
     Ok(())
 }
 
@@ -410,8 +534,44 @@ mod tests {
         .to_string()
     }
 
+    fn valid_buffers() -> String {
+        concat!(
+            r#"{"schema":1,"event":"kernel.virtio_network_probe.buffers","level":"info","#,
+            r#""offer_refusal":"","buffers_offered":4,"buffer_frames":4,"#,
+            r#""first_buffer_address":1593344,"buffer_length":4096,"available_index":4,"#,
+            r#""driver_ok":false}"#
+        )
+        .to_string()
+    }
+
     fn valid_transcript() -> String {
-        format!("{}\n{}", valid_function(), valid_queue())
+        format!(
+            "{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers()
+        )
+    }
+
+    /// Replace fields' values in the buffers record.
+    fn buffers_fields(changes: &[(&str, &str)]) -> String {
+        let mut record = valid_buffers();
+        for (field, value) in changes {
+            let at = record
+                .find(&format!("\"{field}\":"))
+                .unwrap_or_else(|| panic!("the valid record has no {field}"));
+            let start = at + field.len() + 3;
+            let end = record[start..]
+                .find([',', '}'])
+                .map(|offset| start + offset)
+                .unwrap();
+            record = format!("{}{value}{}", &record[..start], &record[end..]);
+        }
+        format!("{}\n{}\n{record}", valid_function(), valid_queue())
+    }
+
+    fn buffers_with(field: &str, value: &str) -> String {
+        buffers_fields(&[(field, value)])
     }
 
     /// Replace fields' values in the queue record.
@@ -455,11 +615,99 @@ mod tests {
     }
 
     #[test]
+    fn rejects_buffers_that_overlap_the_queue_they_are_offered_through() {
+        // The queue in the valid records sits at 0x182000 for two frames, so a
+        // buffer at its base would have the device writing packets over the
+        // descriptor table that directs it. This is the failure a device that
+        // is already bus mastering could not be talked out of.
+        rejected_because(
+            &buffers_with("first_buffer_address", "1585152"),
+            "over the descriptors that direct it",
+        );
+        // Also caught when the buffers start below the queue and run into it.
+        rejected_because(
+            &buffers_with("first_buffer_address", "1581056"),
+            "over the descriptors that direct it",
+        );
+        // Abutting the queue exactly is allowed, and is what the kernel does.
+        verify_transcript(&buffers_with("first_buffer_address", "1593344")).unwrap();
+    }
+
+    #[test]
+    fn rejects_an_offer_the_ring_does_not_match_or_the_kernel_refused() {
+        // The index is the publication: counting more or fewer entries than
+        // were described would offer the device a descriptor never written.
+        rejected_because(
+            &buffers_with("available_index", "3"),
+            "must count exactly what was written",
+        );
+        rejected_because(
+            &buffers_with("available_index", "5"),
+            "must count exactly what was written",
+        );
+        rejected_because(
+            &buffers_with("offer_refusal", "\"ring_refused\""),
+            "refused to offer buffers: ring_refused",
+        );
+        rejected_because(&buffers_with("buffers_offered", "0"), "offered no buffers");
+    }
+
+    #[test]
+    fn rejects_an_offer_that_does_not_account_for_the_frames_it_took() {
+        // Frames taken but not offered would be memory handed to the device
+        // and never described, which the record would not otherwise show.
+        rejected_because(&buffers_with("buffer_frames", "8"), "one whole frame each");
+        rejected_because(
+            &buffers_with("buffer_length", "2048"),
+            "one whole frame each",
+        );
+        rejected_because(
+            &buffers_with("first_buffer_address", "1593345"),
+            "did not come from the frame allocator",
+        );
+        rejected_because(
+            &buffers_with("first_buffer_address", "0"),
+            "did not come from",
+        );
+    }
+
+    #[test]
+    fn rejects_a_driver_that_declared_itself_ready() {
+        // Nothing in this sequence sets DRIVER_OK. While it is clear the
+        // device may not read the queue, which is what makes the claim that
+        // these buffers are untouched checkable at all.
+        rejected_because(
+            &buffers_with("driver_ok", "true"),
+            "reports the driver ready",
+        );
+    }
+
+    #[test]
+    fn rejects_a_run_whose_buffers_record_never_arrived_or_arrived_twice() {
+        let without = format!("{}\n{}", valid_function(), valid_queue());
+        assert!(verify_transcript(&without).is_err());
+        let doubled = format!(
+            "{}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_buffers()
+        );
+        assert!(verify_transcript(&doubled).is_err());
+    }
+
+    #[test]
     fn rejects_a_run_whose_queue_record_never_arrived_or_arrived_twice() {
         // The function record alone used to be the whole proof, so a build
         // that silently stopped installing queues would otherwise still pass.
         assert!(verify_transcript(&valid_function()).is_err());
-        let doubled = format!("{}\n{}\n{}", valid_function(), valid_queue(), valid_queue());
+        let doubled = format!(
+            "{}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_queue(),
+            valid_buffers()
+        );
         assert!(verify_transcript(&doubled).is_err());
     }
 
@@ -545,7 +793,10 @@ mod tests {
         // what proves the offsets are derived rather than read back.
         let moved = valid_transcript()
             .replace(r#""queue_size":256"#, r#""queue_size":128"#)
-            .replace(r#""queue_total_length":6670"#, r#""queue_total_length":3342"#);
+            .replace(
+                r#""queue_total_length":6670"#,
+                r#""queue_total_length":3342"#,
+            );
         assert!(verify_transcript(&moved).is_err());
     }
 }

@@ -15,6 +15,7 @@ use super::virtio_network::{prepare, prepare_error};
 use super::virtio_pci::structure_kind;
 use super::virtqueue::layout;
 use super::virtqueue_install::{install, install_bytes, install_named};
+use super::virtqueue_rings::{buffer, fill, fill_named};
 
 /// Offsets within a virtio common configuration structure, which the
 /// specification fixes.
@@ -91,6 +92,17 @@ pub struct virtio_network_report {
     /// already on. Reported separately from `bus_master_on` so the grant can
     /// be attributed rather than assumed.
     pub bus_master_granted: bool,
+    /// Empty when receive buffers were offered, otherwise why they were not.
+    pub offer_refusal: &'static str,
+    /// How many buffers were described and offered, and the frames they take.
+    pub buffers_offered: u16,
+    pub buffer_frames: u32,
+    /// The first buffer's address and each buffer's length, so the extent the
+    /// device may write into can be checked rather than assumed.
+    pub first_buffer_address: u64,
+    pub buffer_length: u32,
+    /// The available ring's index after publication.
+    pub available_index: u16,
 }
 
 /// A virtio common configuration structure reached through the identity map.
@@ -191,6 +203,12 @@ fn reported(
             used_address: 0,
             queue_enabled: false,
             bus_master_granted: false,
+            offer_refusal: "",
+            buffers_offered: 0,
+            buffer_frames: 0,
+            first_buffer_address: 0,
+            buffer_length: 0,
+            available_index: 0,
         },
         Err(error) => {
             let (refusal, refused_structure) = refused(error);
@@ -218,6 +236,12 @@ fn reported(
                 used_address: 0,
                 queue_enabled: false,
                 bus_master_granted: false,
+                offer_refusal: "",
+                buffers_offered: 0,
+                buffer_frames: 0,
+                first_buffer_address: 0,
+                buffer_length: 0,
+                available_index: 0,
             }
         }
     }
@@ -390,18 +414,19 @@ fn gate(report: &mut virtio_network_report, access: &mut ports) {
         report.install_refusal = "extent_too_long";
         return;
     };
-    match install(0, report.queue_size, range.base, length, &window) {
+    let laid = match install(0, report.queue_size, range.base, length, &window) {
         Ok(ready) => {
             report.descriptor_address = ready.descriptor_address;
             report.available_address = ready.available_address;
             report.used_address = ready.used_address;
             report.queue_enabled = true;
+            ready.laid
         }
         Err(error) => {
             report.install_refusal = install_named(error);
             return;
         }
-    }
+    };
 
     // The queue is in place and the device has confirmed it. Only now may the
     // device be allowed to reach memory at all.
@@ -411,6 +436,94 @@ fn gate(report: &mut virtio_network_report, access: &mut ports) {
         report.bus_master_granted = true;
     }
     report.bus_master_on = access.read(report.address | command) & bus_master != 0;
+    if !report.bus_master_on {
+        // Describing buffers for a device that cannot reach them would be
+        // writing a table nothing will ever read.
+        report.offer_refusal = "not_bus_mastering";
+        return;
+    }
+    // The queue's three structures live in the frames taken above, not in the
+    // device's configuration region: a window over the wrong one aims the
+    // descriptor writes at the device's own registers.
+    let Some(queue) = device_window::new(range.base, length) else {
+        report.offer_refusal = "queue_unreachable";
+        return;
+    };
+    offer(report, &queue, laid);
+}
+
+/// The number of receive buffers offered.
+///
+/// One frame each, and few of them: this is the first offer and nothing yet
+/// consumes what arrives, so a deep ring would only mean more memory a device
+/// may write into for no more evidence. The queue holds 256, and the ring is
+/// filled from zero, so this leaves most of the table empty and says so.
+#[cfg(not(test))]
+const offered_buffers: usize = 4;
+
+/// Give the device somewhere to put a packet.
+///
+/// The descriptors and the ring are written, but `DRIVER_OK` is still unset,
+/// so the device is not permitted to look at any of it yet. That is what keeps
+/// this step inert: the buffers are described and offered, and nothing can
+/// have been written into them, which is why the record can say they are
+/// empty and be believed.
+#[cfg(not(test))]
+fn offer(
+    report: &mut virtio_network_report,
+    queue: &device_window,
+    laid: super::virtqueue::queue_layout,
+) {
+    use crate::memory::{self, physical::frame_purpose, physical::frame_size};
+
+    // Each buffer is one frame: more than a packet needs, and the smallest
+    // extent the allocator hands out, so the two agree without arithmetic.
+    let taken = memory::with_frame_allocator(|allocator| {
+        // SAFETY: the extent is handed to the clearing callback alone, which
+        // clears it completely and verifies the clear by reading it back.
+        unsafe {
+            allocator.allocate_with(offered_buffers, 1, frame_purpose::data, |range| {
+                memory::clear_and_verify(range)
+            })
+        }
+    });
+    let lease = match taken {
+        Ok(Ok(lease)) => lease,
+        Ok(Err(_)) => {
+            report.offer_refusal = "allocation_refused";
+            return;
+        }
+        Err(_) => {
+            report.offer_refusal = "allocator_unavailable";
+            return;
+        }
+    };
+    let Some(range) = lease.range() else {
+        report.offer_refusal = "lease_inactive";
+        return;
+    };
+    report.buffer_frames = offered_buffers as u32;
+
+    let mut buffers = [buffer {
+        address: 0,
+        length: 0,
+    }; offered_buffers];
+    for (index, slot) in buffers.iter_mut().enumerate() {
+        *slot = buffer {
+            address: range.base + index as u64 * frame_size,
+            length: frame_size as u32,
+        };
+    }
+    report.first_buffer_address = buffers[0].address;
+    report.buffer_length = frame_size as u32;
+
+    match fill(&laid, &buffers, queue) {
+        Ok(done) => {
+            report.buffers_offered = done.descriptors;
+            report.available_index = done.available_index;
+        }
+        Err(error) => report.offer_refusal = fill_named(error),
+    }
 }
 
 #[cfg(not(test))]

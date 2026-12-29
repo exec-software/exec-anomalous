@@ -777,6 +777,11 @@ mod virtqueue;
 #[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue_install;
+// Filling the descriptor table and offering its entries: the first data this
+// kernel puts where a device will read it.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtqueue_rings;
 
 // The one place in this sequence that touches a device: port I/O for the
 // preparation above, and a flat report the caller can write out.
