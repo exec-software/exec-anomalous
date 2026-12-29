@@ -252,6 +252,87 @@ pub unsafe extern "C" fn kernel_main(
             report.bus_master_granted,
             report.bus_master_on
         );
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.buffers","level":"info","offer_refusal":"{}","buffers_offered":{},"buffer_frames":{},"first_buffer_address":{},"buffer_length":{},"available_index":{},"driver_ok":false}}"#,
+            report.offer_refusal,
+            report.buffers_offered,
+            report.buffer_frames,
+            report.first_buffer_address,
+            report.buffer_length,
+            report.available_index
+        );
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.ready","level":"info","ready_refusal":"{}","driver_ok":{},"status":{},"notify_offset":{},"notify_written_at":{},"queue_announced":{},"used_index":{},"first_buffer_clear":{},"status_after_notify":{},"device_rejected_queue":{}}}"#,
+            report.ready_refusal,
+            report.driver_ok,
+            report.ready_status,
+            report.notify_offset,
+            report.notify_written_at,
+            report.queue_announced,
+            report.used_index,
+            report.first_buffer_clear,
+            report.status_after_notify,
+            report.device_rejected_queue
+        );
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.transmit","level":"info","transmit_refusal":"{}","mac_known":{},"mac":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","transmit_queue_size":{},"transmit_queue_enabled":{},"transmit_descriptor_address":{},"transmit_used_address":{},"frame_address":{},"frame_length":{},"transmit_notify_offset":{},"transmit_notify_written_at":{},"transmit_used_index":{},"transmit_completed":{},"transmit_descriptor_returned":{},"transmit_bytes_written":{},"transmit_used_refusal":"{}","transmit_polls":{},"receive_completed":{},"receive_descriptor":{},"receive_written":{},"receive_used_refusal":"{}","receive_addressed_to_us":{},"receive_ethertype":{},"receive_arp_operation":{},"exchanges_wanted":{},"exchanges_completed":{},"replies_received":{},"buffers_in_use":{},"descriptors_reused":{}}}"#,
+            report.transmit_refusal,
+            report.mac_known,
+            report.mac[0],
+            report.mac[1],
+            report.mac[2],
+            report.mac[3],
+            report.mac[4],
+            report.mac[5],
+            report.transmit_queue_size,
+            report.transmit_queue_enabled,
+            report.transmit_descriptor_address,
+            report.transmit_used_address,
+            report.frame_address,
+            report.frame_length,
+            report.transmit_notify_offset,
+            report.transmit_notify_written_at,
+            report.transmit_used_index,
+            report.transmit_completed,
+            report.transmit_descriptor_returned,
+            report.transmit_bytes_written,
+            report.transmit_used_refusal,
+            report.transmit_polls,
+            report.receive_completed,
+            report.receive_descriptor,
+            report.receive_written,
+            report.receive_used_refusal,
+            report.receive_addressed_to_us,
+            report.receive_ethertype,
+            report.receive_arp_operation,
+            report.exchanges_wanted,
+            report.exchanges_completed,
+            report.replies_received,
+            report.buffers_in_use,
+            report.descriptors_reused
+        );
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.echo","level":"info","echo_refusal":"{}","gateway_known":{},"gateway":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","echo_sent":{},"echo_answered":{},"echo_identifier":{},"echo_sequence":{},"echo_payload_intact":{},"echo_bytes_returned":{},"echo_polls":{}}}"#,
+            report.echo_refusal,
+            report.gateway_known,
+            report.gateway[0],
+            report.gateway[1],
+            report.gateway[2],
+            report.gateway[3],
+            report.gateway[4],
+            report.gateway[5],
+            report.echo_sent,
+            report.echo_answered,
+            report.echo_identifier,
+            report.echo_sequence,
+            report.echo_payload_intact,
+            report.echo_bytes_returned,
+            report.echo_polls
+        );
     }
 
     // SAFETY: Memory initialization accepted the optional diagnostic aperture,

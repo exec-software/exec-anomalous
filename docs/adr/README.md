@@ -321,6 +321,11 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0313 — Initialize Darwin library dependencies](0313-initialize-darwin-library-dependencies.md) — Proposed dependency ordering, a chained rebase and user-mode initialization for two Mach-O libraries.
 - [0314 — Discover Darwin images at boot](0314-discover-darwin-images-at-boot.md) — Proposed external Mach-O clients, install-name discovery and deterministic placement on one disk.
 - [0315 — Grant a device the means to reach memory](0315-grant-a-device-the-means-to-reach-memory.md) — Accepted one installed queue, each address read back before the queue is enabled and bus mastering granted only after.
+- [0316 — Offer a device somewhere to put a packet](0316-offer-a-device-somewhere-to-put-a-packet.md) — Accepted four device-writable receive buffers, published by moving the available index after a fence, with the driver still not ready.
+- [0317 — Declare the driver ready](0317-declare-the-driver-ready.md) — Accepted setting DRIVER_OK and announcing the queue at the doorbell the device published, with the device's own status read back.
+- [0318 — Send a frame and read the answer](0318-send-a-frame-and-read-the-answer.md) — Accepted one ARP request on the transmit queue, described read-only, and the reply read back out of the receive buffer it landed in.
+- [0319 — Give the buffer back](0319-give-the-buffer-back.md) — Accepted advancing the available index to reclaim a returned buffer, proven by eight exchanges over four buffers and a control that stalls at five.
+- [0320 — Ask a host to echo](0320-ask-a-host-to-echo.md) — Accepted an ICMP echo request over IPv4 to the gateway learned by ARP, with both checksums confirmed by controls that produce silence.
 
 ### Decision numbers in earlier branches
 

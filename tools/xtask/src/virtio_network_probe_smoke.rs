@@ -14,6 +14,10 @@ use super::*;
 pub(super) const feature: &str = "virtio_network_probe";
 pub(super) const probe_event: &str = "kernel.virtio_network_probe.function";
 pub(super) const queue_event: &str = "kernel.virtio_network_probe.queue";
+pub(super) const buffers_event: &str = "kernel.virtio_network_probe.buffers";
+pub(super) const ready_event: &str = "kernel.virtio_network_probe.ready";
+pub(super) const transmit_event: &str = "kernel.virtio_network_probe.transmit";
+pub(super) const echo_event: &str = "kernel.virtio_network_probe.echo";
 pub(super) const transcript_byte_limit: usize = 1 << 16;
 
 pub(super) fn build() -> Result<built_image, String> {
@@ -377,7 +381,730 @@ fn verify_queue(transcript: &str, queue_size: u64, queue_total: u64) -> Result<(
         "Bus mastering granted by this kernel: {granted}; device is bus mastering: \
          {mastering}. The grant followed the queue."
     );
+    verify_buffers(transcript, descriptor, frames * frame_bytes)
+}
+
+/// Check the record for the buffers offered to the device.
+///
+/// The device is bus mastering by the time this is written, so the addresses
+/// here are memory it will be permitted to write into as soon as the driver
+/// declares itself ready. The property that matters is where they are not: a
+/// buffer overlapping the queue's own structures would have the device
+/// writing packets over the descriptors that tell it where to write.
+fn verify_buffers(transcript: &str, queue_base: u64, queue_bytes: u64) -> Result<(), String> {
+    let mut seen = None;
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!("malformed structured record on line {}: {error}", index + 1)
+        })?;
+        if record_string(&record, "event") != Some(buffers_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{buffers_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let record = seen.ok_or_else(|| format!("the transcript has no `{buffers_event}`"))?;
+    require_control_header(
+        &record,
+        buffers_event,
+        &[
+            "offer_refusal",
+            "buffers_offered",
+            "buffer_frames",
+            "first_buffer_address",
+            "buffer_length",
+            "available_index",
+            "driver_ok",
+        ],
+    )?;
+
+    let numbered = |field: &str| -> Result<u64, String> {
+        record_u64(&record, field).ok_or_else(|| {
+            format!("event `{buffers_event}` has missing or invalid number field `{field}`")
+        })
+    };
+    let refusal = record_string(&record, "offer_refusal")
+        .ok_or_else(|| format!("event `{buffers_event}` has no offer_refusal"))?;
+    if !refusal.is_empty() {
+        return Err(format!(
+            "`{buffers_event}` refused to offer buffers: {refusal}"
+        ));
+    }
+    // The driver must not have declared itself ready: until it does, the
+    // device is forbidden from looking at the queue, which is what makes the
+    // claim that nothing has been written into these buffers checkable.
+    if record_bool(&record, "driver_ok") != Some(false) {
+        return Err(format!(
+            "`{buffers_event}` reports the driver ready, which no step has yet declared"
+        ));
+    }
+
+    let offered = numbered("buffers_offered")?;
+    let buffer_frames = numbered("buffer_frames")?;
+    let first = numbered("first_buffer_address")?;
+    let length = numbered("buffer_length")?;
+    let published = numbered("available_index")?;
+
+    if offered == 0 {
+        return Err(format!(
+            "`{buffers_event}` offered no buffers and gave no reason"
+        ));
+    }
+    // Every buffer the ring counts must be one that was described.
+    if published != offered {
+        return Err(format!(
+            "`{buffers_event}` published {published} entries for {offered} descriptors; \
+             the available index must count exactly what was written"
+        ));
+    }
+    // One frame per buffer, which is what makes the extent below exact.
+    let frame_bytes = 4096;
+    if length != frame_bytes || buffer_frames != offered {
+        return Err(format!(
+            "`{buffers_event}` offered {offered} buffers of {length} bytes from \
+             {buffer_frames} frames; one whole frame each is what the kernel claims"
+        ));
+    }
+    if first == 0 || first % frame_bytes != 0 {
+        return Err(format!(
+            "`{buffers_event}` placed the first buffer at {first:#x}, which did not \
+             come from the frame allocator"
+        ));
+    }
+
+    // The buffers and the queue must not overlap. This is the one failure that
+    // a device permitted to write could not be recovered from: packets landing
+    // on the descriptor table that directs them.
+    let Some(buffer_end) = first.checked_add(buffer_frames * frame_bytes) else {
+        return Err(format!(
+            "`{buffers_event}` describes buffers that wrap the address space"
+        ));
+    };
+    let Some(queue_end) = queue_base.checked_add(queue_bytes) else {
+        return Err(format!(
+            "`{queue_event}` describes a queue that wraps the address space"
+        ));
+    };
+    if first < queue_end && queue_base < buffer_end {
+        return Err(format!(
+            "`{buffers_event}` offers {first:#x}..{buffer_end:#x}, which overlaps the \
+             queue at {queue_base:#x}..{queue_end:#x}: the device would write packets \
+             over the descriptors that direct it"
+        ));
+    }
+
+    println!(
+        "Buffers offered: {offered} of {length} bytes at {first:#x}..{buffer_end:#x}, \
+         clear of the queue at {queue_base:#x}..{queue_end:#x}"
+    );
+    println!("At this point the driver is not yet ready, so the device may not read any of it.");
+    verify_ready(transcript, offered, first, buffer_end)
+}
+
+/// Check the record for the driver declaring itself ready.
+///
+/// After this the device is permitted to read the queue and write into the
+/// buffers whenever it likes, so what is checked here is the handover itself:
+/// that the device holds DRIVER_OK by its own account, that the doorbell this
+/// kernel wrote was the one the device published, and that the state read
+/// afterwards is consistent with a backend carrying no traffic.
+fn verify_ready(
+    transcript: &str,
+    offered: u64,
+    buffer_base: u64,
+    buffer_end: u64,
+) -> Result<(), String> {
+    let mut seen = None;
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!("malformed structured record on line {}: {error}", index + 1)
+        })?;
+        if record_string(&record, "event") != Some(ready_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{ready_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let record = seen.ok_or_else(|| format!("the transcript has no `{ready_event}`"))?;
+    require_control_header(
+        &record,
+        ready_event,
+        &[
+            "ready_refusal",
+            "driver_ok",
+            "status",
+            "notify_offset",
+            "notify_written_at",
+            "queue_announced",
+            "used_index",
+            "first_buffer_clear",
+            "status_after_notify",
+            "device_rejected_queue",
+        ],
+    )?;
+
+    let numbered = |field: &str| -> Result<u64, String> {
+        record_u64(&record, field).ok_or_else(|| {
+            format!("event `{ready_event}` has missing or invalid number field `{field}`")
+        })
+    };
+    let boolean = |field: &str| -> Result<bool, String> {
+        record_bool(&record, field).ok_or_else(|| format!("event `{ready_event}` has no `{field}`"))
+    };
+    let refusal = record_string(&record, "ready_refusal")
+        .ok_or_else(|| format!("event `{ready_event}` has no ready_refusal"))?;
+    if !refusal.is_empty() {
+        return Err(format!(
+            "`{ready_event}` refused to declare the driver ready: {refusal}"
+        ));
+    }
+
+    // The status bits the specification fixes. The driver sets each in turn,
+    // so a ready device holds all four and neither failure bit.
+    let acknowledge = 1;
+    let driver = 2;
+    let driver_ok = 4;
+    let features_ok = 8;
+    let needs_reset = 64;
+    let failed = 128;
+
+    let status = numbered("status")?;
+    if !boolean("driver_ok")? {
+        return Err(format!(
+            "`{ready_event}` reports the driver not ready and gave no reason"
+        ));
+    }
+    let wanted = acknowledge | driver | driver_ok | features_ok;
+    if status & wanted != wanted {
+        return Err(format!(
+            "`{ready_event}` reports status {status:#x}; a ready driver holds \
+             acknowledge, driver, features_ok and driver_ok, which is {wanted:#x}"
+        ));
+    }
+    if status & (needs_reset | failed) != 0 {
+        return Err(format!(
+            "`{ready_event}` reports status {status:#x}, in which the device has failed \
+             or asked to be reset"
+        ));
+    }
+
+    // The doorbell must be where the device said, not where this kernel would
+    // prefer. The multiplier comes from the function record, so the product is
+    // recomputed here from two values the device published.
+    if !boolean("queue_announced")? {
+        return Err(format!("`{ready_event}` did not announce the queue"));
+    }
+    let offset = numbered("notify_offset")?;
+    let written_at = numbered("notify_written_at")?;
+    let multiplier = multiplier_from(transcript)?;
+    let expected = offset
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("`{ready_event}` has a notify offset that cannot be scaled"))?;
+    if written_at != expected {
+        return Err(format!(
+            "`{ready_event}` wrote the doorbell at {written_at}; the device's offset \
+             {offset} times its multiplier {multiplier} is {expected}"
+        ));
+    }
+
+    // Nothing reaches this guest, so the device should have taken nothing and
+    // written nothing. Both are the device's doing, not the kernel's, which is
+    // why they are reported rather than asserted in the kernel.
+    // The used index counts every completion the device has ever published,
+    // not the buffers outstanding, so over several exchanges it passes the
+    // number of buffers and that is not an error. What it must equal is the
+    // number of exchanges, which is checked against the transmit record below,
+    // where that count is.
+    let used = numbered("used_index")?;
+    // A reply is expected, because this kernel now transmits. What arrived is
+    // checked in the transmit record, where the frame's own fields are; here
+    // only the count is bounded. `first_buffer_clear` is no longer evidence of
+    // anything either way: a received frame begins with the device's header,
+    // which is twelve zero bytes, so a buffer holding a packet still reads as
+    // cleared at its head. It is reported and not asserted on.
+    let _ = (buffer_base, buffer_end);
+
+    // A tripwire only. A clean status does not establish that the descriptors
+    // are well formed: a deliberately malformed available index was measured
+    // to leave the status at 0xf, because a device with no traffic never reads
+    // the ring. So this refuses a rejection and claims nothing from its
+    // absence.
+    if boolean("device_rejected_queue")? {
+        let after = numbered("status_after_notify")?;
+        return Err(format!(
+            "`{ready_event}` reports the device rejected the queue at status {after:#x}"
+        ));
+    }
+
+    println!("Driver ready: status {status:#x}, queue announced at doorbell {written_at}.");
+    verify_transmit(transcript, offered, buffer_base, buffer_end, used)
+}
+
+/// Check the record for the frame this kernel sent and the reply it drew.
+///
+/// This is the first step whose evidence is the device acting rather than
+/// answering: a completion in the used ring can only have been written by a
+/// device that read the descriptor table, the available ring and the buffer.
+fn verify_transmit(
+    transcript: &str,
+    offered: u64,
+    buffer_base: u64,
+    buffer_end: u64,
+    receive_used: u64,
+) -> Result<(), String> {
+    let mut seen = None;
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!("malformed structured record on line {}: {error}", index + 1)
+        })?;
+        if record_string(&record, "event") != Some(transmit_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{transmit_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let record = seen.ok_or_else(|| format!("the transcript has no `{transmit_event}`"))?;
+    require_control_header(
+        &record,
+        transmit_event,
+        &[
+            "transmit_refusal",
+            "mac_known",
+            "mac",
+            "transmit_queue_size",
+            "transmit_queue_enabled",
+            "transmit_descriptor_address",
+            "transmit_used_address",
+            "frame_address",
+            "frame_length",
+            "transmit_notify_offset",
+            "transmit_notify_written_at",
+            "transmit_used_index",
+            "transmit_completed",
+            "transmit_descriptor_returned",
+            "transmit_bytes_written",
+            "transmit_used_refusal",
+            "transmit_polls",
+            "receive_completed",
+            "receive_descriptor",
+            "receive_written",
+            "receive_used_refusal",
+            "receive_addressed_to_us",
+            "receive_ethertype",
+            "receive_arp_operation",
+            "exchanges_wanted",
+            "exchanges_completed",
+            "replies_received",
+            "buffers_in_use",
+            "descriptors_reused",
+        ],
+    )?;
+
+    let numbered = |field: &str| -> Result<u64, String> {
+        record_u64(&record, field).ok_or_else(|| {
+            format!("event `{transmit_event}` has missing or invalid number field `{field}`")
+        })
+    };
+    let boolean = |field: &str| -> Result<bool, String> {
+        record_bool(&record, field)
+            .ok_or_else(|| format!("event `{transmit_event}` has no `{field}`"))
+    };
+    for (field, what) in [
+        ("transmit_refusal", "send a frame"),
+        ("transmit_used_refusal", "read what the device did with it"),
+        ("receive_used_refusal", "read what arrived"),
+    ] {
+        let refusal = record_string(&record, field)
+            .ok_or_else(|| format!("event `{transmit_event}` has no {field}"))?;
+        if !refusal.is_empty() {
+            return Err(format!("`{transmit_event}` refused to {what}: {refusal}"));
+        }
+    }
+
+    // A frame whose source is not this interface is one a receiver may discard
+    // and one this kernel has no business sending.
+    if !boolean("mac_known")? {
+        return Err(format!(
+            "`{transmit_event}` sent a frame without knowing this interface's address"
+        ));
+    }
+    let mac = record_string(&record, "mac")
+        .ok_or_else(|| format!("event `{transmit_event}` has no mac"))?;
+    if mac.len() != 17 || mac.split(':').count() != 6 {
+        return Err(format!(
+            "`{transmit_event}` reports `{mac}`, which is not six hex octets"
+        ));
+    }
+    if mac == "00:00:00:00:00:00" || mac == "ff:ff:ff:ff:ff:ff" {
+        return Err(format!(
+            "`{transmit_event}` reports `{mac}`, which no interface has"
+        ));
+    }
+
+    // The frame and the queue must be in different memory from each other and
+    // from the receive queue's buffers, or the device would be reading a frame
+    // out of a structure something else is using.
+    if !boolean("transmit_queue_enabled")? {
+        return Err(format!(
+            "`{transmit_event}` did not enable the transmit queue"
+        ));
+    }
+    let frame_at = numbered("frame_address")?;
+    let frame_length = numbered("frame_length")?;
+    // A minimal ARP request: twelve bytes of device header, fourteen of
+    // Ethernet and twenty-eight of ARP.
+    if frame_length != 54 {
+        return Err(format!(
+            "`{transmit_event}` told the device to read {frame_length} bytes; a header \
+             and an ARP request is 54"
+        ));
+    }
+    if frame_at % 4096 != 0 {
+        return Err(format!(
+            "`{transmit_event}` put the frame at {frame_at:#x}, which did not come from \
+             the frame allocator"
+        ));
+    }
+    let frame_end = frame_at + frame_length;
+    if frame_at < buffer_end && buffer_base < frame_end {
+        return Err(format!(
+            "`{transmit_event}` put the frame at {frame_at:#x}..{frame_end:#x}, inside \
+             the receive buffers at {buffer_base:#x}..{buffer_end:#x}"
+        ));
+    }
+
+    // The completion. Nothing but a device that read the descriptor table and
+    // the available ring could have written this.
+    if !boolean("transmit_completed")? {
+        return Err(format!(
+            "`{transmit_event}` reports the device never finished with the frame"
+        ));
+    }
+    // One completion per frame sent, counted by the device. This is checked
+    // against the exchange count below, once that has been read.
+    let used = numbered("transmit_used_index")?;
+    if used == 0 {
+        return Err(format!(
+            "`{transmit_event}` reports the device never finished a frame"
+        ));
+    }
+    // One descriptor is offered on the transmit queue and offered again each
+    // round, so every completion must name it and no other.
+    let returned = numbered("transmit_descriptor_returned")?;
+    if returned != 0 {
+        return Err(format!(
+            "`{transmit_event}` reports the device finished descriptor {returned}; one \
+             frame was offered, as descriptor 0"
+        ));
+    }
+    // A transmit buffer is read-only, so a device reporting bytes written into
+    // it either wrote where it should not have or is miscounting.
+    let written_into = numbered("transmit_bytes_written")?;
+    if written_into != 0 {
+        return Err(format!(
+            "`{transmit_event}` reports the device wrote {written_into} bytes into a \
+             buffer it was given read-only"
+        ));
+    }
+    let polls = numbered("transmit_polls")?;
+    if polls == 0 {
+        return Err(format!(
+            "`{transmit_event}` reports the used ring was never read"
+        ));
+    }
+
+    // The reply. Transmitting gave the segment something to answer, so this is
+    // traffic this kernel caused, and what came back is checked rather than
+    // assumed to be the answer.
+    if !boolean("receive_completed")? {
+        return Err(format!(
+            "`{transmit_event}` reports nothing arrived in answer to the frame"
+        ));
+    }
+    let arrived = numbered("receive_written")?;
+    if !(26..=4096).contains(&arrived) {
+        return Err(format!(
+            "`{transmit_event}` reports an arrival of {arrived} bytes, which is either \
+             too short for a header and an Ethernet frame or longer than the buffer"
+        ));
+    }
+    let descriptor = numbered("receive_descriptor")?;
+    if descriptor >= offered {
+        return Err(format!(
+            "`{transmit_event}` reports the device filled descriptor {descriptor}; only \
+             {offered} were offered"
+        ));
+    }
+    if !boolean("receive_addressed_to_us")? {
+        return Err(format!(
+            "`{transmit_event}` reports an arrival addressed to another interface"
+        ));
+    }
+    let ethertype = numbered("receive_ethertype")?;
+    if ethertype != 0x0806 {
+        return Err(format!(
+            "`{transmit_event}` reports an arrival carrying {ethertype:#x}; the frame \
+             sent was ARP, which is 0x806"
+        ));
+    }
+    let operation = numbered("receive_arp_operation")?;
+    if operation != 2 {
+        return Err(format!(
+            "`{transmit_event}` reports ARP operation {operation}; a reply is 2, and a \
+             request would mean this kernel heard its own frame"
+        ));
+    }
+
+    println!(
+        "Frame sent: {frame_length} bytes from {mac} at {frame_at:#x}, which the device \
+         finished with after {polls} read(s) of the used ring, writing nothing into it."
+    );
+    // The exchanges. This is where a queue that works once is told apart from
+    // a queue that keeps working, so the shape of the test is checked before
+    // its result: more exchanges than buffers, or the result proves nothing.
+    let wanted = numbered("exchanges_wanted")?;
+    let completed = numbered("exchanges_completed")?;
+    let replies = numbered("replies_received")?;
+    let in_use = numbered("buffers_in_use")?;
+    let reused = numbered("descriptors_reused")?;
+
+    if wanted <= offered {
+        return Err(format!(
+            "`{transmit_event}` ran {wanted} exchanges over {offered} buffers; with no \
+             more exchanges than buffers, finishing them proves nothing about refilling"
+        ));
+    }
+    if completed != wanted {
+        return Err(format!(
+            "`{transmit_event}` finished {completed} of {wanted} exchanges, so the \
+             datapath stalled"
+        ));
+    }
+    if replies != completed {
+        return Err(format!(
+            "`{transmit_event}` reports {replies} replies to {completed} exchanges"
+        ));
+    }
+    // The device's own count of receive completions, from the other record,
+    // against this kernel's count of exchanges. They are written by different
+    // parties about the same events, so disagreement means one of them is
+    // miscounting.
+    if used != u64::from(completed as u32) {
+        return Err(format!(
+            "the device published {used} transmit completions but this kernel finished \
+             {completed} exchanges"
+        ));
+    }
+    if receive_used != completed {
+        return Err(format!(
+            "the device published {receive_used} receive completions but this kernel \
+             finished {completed} exchanges"
+        ));
+    }
+    if in_use != offered {
+        return Err(format!(
+            "`{transmit_event}` reports the device filled {in_use} of {offered} buffers; \
+             over {wanted} exchanges it should have come round to all of them"
+        ));
+    }
+    // Every exchange past the first pass through the buffers had to land in a
+    // buffer that was given back, so this is the count refilling is worth.
+    let expected_reuse = wanted - offered;
+    if reused != expected_reuse {
+        return Err(format!(
+            "`{transmit_event}` reports {reused} buffers refilled and reused; \
+             {wanted} exchanges over {offered} buffers needs {expected_reuse}"
+        ));
+    }
+
+    println!(
+        "Reply received: {arrived} bytes into descriptor {descriptor}, an ARP reply \
+         addressed to this interface. The device read what this kernel wrote."
+    );
+    println!(
+        "{completed} of {wanted} exchanges completed, all answered, over {offered} \
+         buffers: {reused} of the replies landed in a buffer that had been used and \
+         given back, which only a refilled queue can do."
+    );
+    verify_echo(transcript, mac)
+}
+
+/// Check the record for the echo request and the answer to it.
+///
+/// This is the first exchange that is not about the segment. A host that
+/// answers an echo request has read an IPv4 header, checked two separate sums
+/// and routed a reply back, so an answer that matches what was asked is
+/// evidence of rather more than a working queue.
+fn verify_echo(transcript: &str, mac: &str) -> Result<(), String> {
+    let mut seen = None;
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!("malformed structured record on line {}: {error}", index + 1)
+        })?;
+        if record_string(&record, "event") != Some(echo_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{echo_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let record = seen.ok_or_else(|| format!("the transcript has no `{echo_event}`"))?;
+    require_control_header(
+        &record,
+        echo_event,
+        &[
+            "echo_refusal",
+            "gateway_known",
+            "gateway",
+            "echo_sent",
+            "echo_answered",
+            "echo_identifier",
+            "echo_sequence",
+            "echo_payload_intact",
+            "echo_bytes_returned",
+            "echo_polls",
+        ],
+    )?;
+
+    let numbered = |field: &str| -> Result<u64, String> {
+        record_u64(&record, field).ok_or_else(|| {
+            format!("event `{echo_event}` has missing or invalid number field `{field}`")
+        })
+    };
+    let boolean = |field: &str| -> Result<bool, String> {
+        record_bool(&record, field).ok_or_else(|| format!("event `{echo_event}` has no `{field}`"))
+    };
+    let refusal = record_string(&record, "echo_refusal")
+        .ok_or_else(|| format!("event `{echo_event}` has no echo_refusal"))?;
+    if !refusal.is_empty() {
+        return Err(format!(
+            "`{echo_event}` refused to exchange an echo: {refusal}"
+        ));
+    }
+
+    // The gateway's address must have been learned, and must not be this
+    // interface's own: a packet addressed to ourselves never leaves, and would
+    // make the whole exchange a loopback dressed as a round trip.
+    if !boolean("gateway_known")? {
+        return Err(format!(
+            "`{echo_event}` reports the gateway's address was never learned"
+        ));
+    }
+    let gateway = record_string(&record, "gateway")
+        .ok_or_else(|| format!("event `{echo_event}` has no gateway"))?;
+    if gateway.len() != 17 || gateway.split(':').count() != 6 {
+        return Err(format!(
+            "`{echo_event}` reports a gateway of `{gateway}`, which is not six hex octets"
+        ));
+    }
+    if gateway == "00:00:00:00:00:00" || gateway == "ff:ff:ff:ff:ff:ff" {
+        return Err(format!(
+            "`{echo_event}` reports a gateway of `{gateway}`, which no host has"
+        ));
+    }
+    if gateway == mac {
+        return Err(format!(
+            "`{echo_event}` reports the gateway at `{gateway}`, which is this interface's \
+             own address, so nothing left the machine"
+        ));
+    }
+
+    if !boolean("echo_sent")? {
+        return Err(format!("`{echo_event}` never sent the request"));
+    }
+    if !boolean("echo_answered")? {
+        return Err(format!(
+            "`{echo_event}` reports the request was never answered"
+        ));
+    }
+    // The answer has to answer *this* question. A reply carrying someone
+    // else's identifier is a reply and not an answer.
+    let identifier = numbered("echo_identifier")?;
+    let sequence = numbered("echo_sequence")?;
+    if identifier != 0x4558 {
+        return Err(format!(
+            "`{echo_event}` reports an answer to identifier {identifier:#x}; this kernel \
+             asked as 0x4558"
+        ));
+    }
+    if sequence != 1 {
+        return Err(format!(
+            "`{echo_event}` reports an answer to sequence {sequence}; this kernel asked 1"
+        ));
+    }
+    // Echo means the payload comes back unchanged. A reply with the right
+    // headers and a mangled payload is the one failure that would otherwise
+    // read as success.
+    if !boolean("echo_payload_intact")? {
+        return Err(format!(
+            "`{echo_event}` reports the payload did not come back unchanged, so the \
+             host replied without echoing"
+        ));
+    }
+    // Twelve bytes of device header, fourteen of Ethernet, twenty of IPv4,
+    // eight of ICMP and sixteen of payload.
+    let returned = numbered("echo_bytes_returned")?;
+    if returned != 70 {
+        return Err(format!(
+            "`{echo_event}` reports {returned} bytes back; a header, a frame and a \
+             forty-four byte packet is 70"
+        ));
+    }
+    let polls = numbered("echo_polls")?;
+    if polls == 0 {
+        return Err(format!(
+            "`{echo_event}` reports the reply was never waited for"
+        ));
+    }
+
+    println!(
+        "Echo answered by {gateway}, learned by asking: identifier {identifier:#x}, \
+         sequence {sequence}, {returned} bytes back after {polls} read(s), payload \
+         unchanged. The gateway parsed an IPv4 header this kernel wrote and checked \
+         both its sums."
+    );
     Ok(())
+}
+
+/// The notify multiplier the device published, from the function record.
+fn multiplier_from(transcript: &str) -> Result<u64, String> {
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if record_string(&record, "event") == Some(probe_event) {
+            return record_u64(&record, "notify_multiplier")
+                .ok_or_else(|| format!("`{probe_event}` has no notify_multiplier"));
+        }
+    }
+    Err(format!("the transcript has no `{probe_event}`"))
 }
 
 #[cfg(test)]
@@ -410,8 +1137,168 @@ mod tests {
         .to_string()
     }
 
+    fn valid_buffers() -> String {
+        concat!(
+            r#"{"schema":1,"event":"kernel.virtio_network_probe.buffers","level":"info","#,
+            r#""offer_refusal":"","buffers_offered":4,"buffer_frames":4,"#,
+            r#""first_buffer_address":1593344,"buffer_length":4096,"available_index":4,"#,
+            r#""driver_ok":false}"#
+        )
+        .to_string()
+    }
+
+    fn valid_ready() -> String {
+        concat!(
+            r#"{"schema":1,"event":"kernel.virtio_network_probe.ready","level":"info","#,
+            r#""ready_refusal":"","driver_ok":true,"status":15,"notify_offset":0,"#,
+            r#""notify_written_at":0,"queue_announced":true,"used_index":8,"#,
+            r#""first_buffer_clear":true,"status_after_notify":15,"#,
+            r#""device_rejected_queue":false}"#
+        )
+        .to_string()
+    }
+
     fn valid_transcript() -> String {
-        format!("{}\n{}", valid_function(), valid_queue())
+        format!(
+            "{}\n{}\n{}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_ready(),
+            valid_transmit(),
+            valid_echo()
+        )
+    }
+
+    fn valid_echo() -> String {
+        concat!(
+            r#"{"schema":1,"event":"kernel.virtio_network_probe.echo","level":"info","#,
+            r#""echo_refusal":"","gateway_known":true,"gateway":"52:55:0a:00:02:02","#,
+            r#""echo_sent":true,"echo_answered":true,"echo_identifier":17752,"#,
+            r#""echo_sequence":1,"echo_payload_intact":true,"echo_bytes_returned":70,"#,
+            r#""echo_polls":1}"#
+        )
+        .to_string()
+    }
+
+    /// Replace a field's value in the echo record.
+    fn echo_with(field: &str, value: &str) -> String {
+        let mut record = valid_echo();
+        let at = record
+            .find(&format!("\"{field}\":"))
+            .unwrap_or_else(|| panic!("the valid record has no {field}"));
+        let start = at + field.len() + 3;
+        let end = record[start..]
+            .find([',', '}'])
+            .map(|offset| start + offset)
+            .unwrap();
+        record = format!("{}{value}{}", &record[..start], &record[end..]);
+        format!(
+            "{}\n{}\n{}\n{}\n{}\n{record}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_ready(),
+            valid_transmit()
+        )
+    }
+
+    fn valid_transmit() -> String {
+        concat!(
+            r#"{"schema":1,"event":"kernel.virtio_network_probe.transmit","level":"info","#,
+            r#""transmit_refusal":"","mac_known":true,"mac":"52:54:00:12:34:56","#,
+            r#""transmit_queue_size":256,"transmit_queue_enabled":true,"#,
+            r#""transmit_descriptor_address":1617920,"transmit_used_address":1622536,"#,
+            r#""frame_address":1626112,"frame_length":54,"transmit_notify_offset":1,"#,
+            r#""transmit_notify_written_at":4,"transmit_completed":true,"#,
+            r#""transmit_descriptor_returned":0,"#,
+            r#""transmit_bytes_written":0,"transmit_used_refusal":"","transmit_used_index":8,"#,
+            r#""transmit_polls":394,"#,
+            r#""receive_completed":true,"receive_descriptor":0,"receive_written":76,"#,
+            r#""receive_used_refusal":"","receive_addressed_to_us":true,"#,
+            r#""receive_ethertype":2054,"receive_arp_operation":2,"exchanges_wanted":8,"#,
+            r#""exchanges_completed":8,"replies_received":8,"buffers_in_use":4,"#,
+            r#""descriptors_reused":4}"#
+        )
+        .to_string()
+    }
+
+    fn transmit_with(field: &str, value: &str) -> String {
+        transmit_fields(&[(field, value)])
+    }
+
+    /// Replace fields' values in the transmit record.
+    fn transmit_fields(changes: &[(&str, &str)]) -> String {
+        let mut record = valid_transmit();
+        for (field, value) in changes {
+            let at = record
+                .find(&format!("\"{field}\":"))
+                .unwrap_or_else(|| panic!("the valid record has no {field}"));
+            let start = at + field.len() + 3;
+            let end = record[start..]
+                .find([',', '}'])
+                .map(|offset| start + offset)
+                .unwrap();
+            record = format!("{}{value}{}", &record[..start], &record[end..]);
+        }
+        format!(
+            "{}\n{}\n{}\n{}\n{record}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_ready(),
+            valid_echo()
+        )
+    }
+
+    /// Replace a field's value in the readiness record.
+    fn ready_with(field: &str, value: &str) -> String {
+        let mut record = valid_ready();
+        let at = record
+            .find(&format!("\"{field}\":"))
+            .unwrap_or_else(|| panic!("the valid record has no {field}"));
+        let start = at + field.len() + 3;
+        let end = record[start..]
+            .find([',', '}'])
+            .map(|offset| start + offset)
+            .unwrap();
+        record = format!("{}{value}{}", &record[..start], &record[end..]);
+        format!(
+            "{}\n{}\n{}\n{record}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_transmit(),
+            valid_echo()
+        )
+    }
+
+    /// Replace fields' values in the buffers record.
+    fn buffers_fields(changes: &[(&str, &str)]) -> String {
+        let mut record = valid_buffers();
+        for (field, value) in changes {
+            let at = record
+                .find(&format!("\"{field}\":"))
+                .unwrap_or_else(|| panic!("the valid record has no {field}"));
+            let start = at + field.len() + 3;
+            let end = record[start..]
+                .find([',', '}'])
+                .map(|offset| start + offset)
+                .unwrap();
+            record = format!("{}{value}{}", &record[..start], &record[end..]);
+        }
+        format!(
+            "{}\n{}\n{record}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_ready(),
+            valid_transmit(),
+            valid_echo()
+        )
+    }
+
+    fn buffers_with(field: &str, value: &str) -> String {
+        buffers_fields(&[(field, value)])
     }
 
     /// Replace fields' values in the queue record.
@@ -455,11 +1342,445 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_frame_the_device_never_finished_with() {
+        // The completion is the whole evidence that the device read anything
+        // this kernel wrote, so each way of not having one is refused.
+        rejected_because(
+            &transmit_with("transmit_completed", "false"),
+            "never finished with the frame",
+        );
+        rejected_because(
+            &transmit_with("transmit_used_index", "0"),
+            "never finished a frame",
+        );
+        // The device's count of transmit completions against this kernel's
+        // count of exchanges: one frame goes out per exchange.
+        rejected_because(
+            &transmit_with("transmit_used_index", "7"),
+            "published 7 transmit completions but this kernel finished 8 exchanges",
+        );
+        rejected_because(
+            &transmit_with("transmit_descriptor_returned", "1"),
+            "finished descriptor 1",
+        );
+        rejected_because(
+            &transmit_with("transmit_polls", "0"),
+            "used ring was never read",
+        );
+    }
+
+    #[test]
+    fn rejects_a_device_that_wrote_into_a_buffer_given_read_only() {
+        // A transmit descriptor carries no write flag, so any byte the device
+        // reports writing into it is either a write it should not have made or
+        // a count that cannot be trusted. Both are worth stopping on.
+        rejected_because(
+            &transmit_with("transmit_bytes_written", "1"),
+            "into a buffer it was given read-only",
+        );
+        rejected_because(
+            &transmit_with("transmit_bytes_written", "76"),
+            "into a buffer it was given read-only",
+        );
+    }
+
+    #[test]
+    fn rejects_a_frame_sent_from_an_address_no_interface_has() {
+        rejected_because(
+            &transmit_with("mac_known", "false"),
+            "without knowing this interface's address",
+        );
+        rejected_because(
+            &transmit_with("mac", "\"00:00:00:00:00:00\""),
+            "which no interface has",
+        );
+        rejected_because(
+            &transmit_with("mac", "\"ff:ff:ff:ff:ff:ff\""),
+            "which no interface has",
+        );
+        rejected_because(&transmit_with("mac", "\"52:54:00\""), "six hex octets");
+        rejected_because(
+            &transmit_with("transmit_refusal", "\"mac_unknown\""),
+            "refused to send a frame: mac_unknown",
+        );
+    }
+
+    #[test]
+    fn rejects_a_frame_placed_where_something_else_is_already_working() {
+        // The receive buffers in the valid records run 0x186000..0x18a000, so
+        // a frame inside them would have the device reading what it is also
+        // being asked to fill.
+        rejected_because(
+            &transmit_with("frame_address", "1597440"),
+            "inside the receive buffers",
+        );
+        rejected_because(
+            &transmit_with("frame_address", "1593345"),
+            "did not come from the frame allocator",
+        );
+        // And the length must be the frame's, not the buffer's: a device told
+        // to read more would transmit whatever followed.
+        rejected_because(
+            &transmit_with("frame_length", "4096"),
+            "a header \
+             and an ARP request is 54",
+        );
+        rejected_because(
+            &transmit_with("transmit_queue_enabled", "false"),
+            "did not enable the transmit queue",
+        );
+    }
+
+    #[test]
+    fn rejects_an_arrival_that_is_not_the_answer_to_what_was_sent() {
+        rejected_because(
+            &transmit_with("receive_completed", "false"),
+            "nothing arrived in answer",
+        );
+        // Operation 1 is a request: hearing one back would mean the device
+        // looped this kernel's own frame into its receive queue.
+        rejected_because(&transmit_with("receive_arp_operation", "1"), "a reply is 2");
+        rejected_because(
+            &transmit_with("receive_ethertype", "2048"),
+            "which is 0x806",
+        );
+        rejected_because(
+            &transmit_with("receive_addressed_to_us", "false"),
+            "addressed to another interface",
+        );
+        // Too short to hold a header and an Ethernet frame, or longer than the
+        // buffer the device was given.
+        rejected_because(&transmit_with("receive_written", "25"), "too short");
+        rejected_because(
+            &transmit_with("receive_written", "4097"),
+            "longer than the buffer",
+        );
+        rejected_because(
+            &transmit_with("receive_descriptor", "4"),
+            "only 4 were offered",
+        );
+        rejected_because(
+            &transmit_with("receive_used_refusal", "\"length_too_long\""),
+            "refused to read what arrived: length_too_long",
+        );
+    }
+
+    #[test]
+    fn rejects_an_echo_that_was_never_sent_or_never_answered() {
+        rejected_because(&echo_with("echo_sent", "false"), "never sent the request");
+        rejected_because(&echo_with("echo_answered", "false"), "never answered");
+        // What a host that discarded the packet looks like: it checks the sums
+        // and says nothing, which is the quietest failure in the stack.
+        rejected_because(
+            &echo_with("echo_refusal", "\"never_answered\""),
+            "refused to exchange an echo: never_answered",
+        );
+        rejected_because(
+            &echo_with("echo_refusal", "\"gateway_unknown\""),
+            "gateway_unknown",
+        );
+        rejected_because(&echo_with("echo_polls", "0"), "never waited for");
+    }
+
+    #[test]
+    fn rejects_an_answer_to_a_question_this_kernel_did_not_ask() {
+        // A reply carrying someone else's identifier is a reply, not an
+        // answer. On a shared segment both exist.
+        rejected_because(
+            &echo_with("echo_identifier", "4660"),
+            "answer to identifier 0x1234; this kernel asked as 0x4558",
+        );
+        rejected_because(
+            &echo_with("echo_sequence", "2"),
+            "answer to sequence 2; this kernel asked 1",
+        );
+        // Right headers, mangled payload: the one failure that would read as
+        // success if the payload were not checked.
+        rejected_because(
+            &echo_with("echo_payload_intact", "false"),
+            "replied without echoing",
+        );
+        rejected_because(
+            &echo_with("echo_bytes_returned", "64"),
+            "64 bytes back; a header, a frame and a forty-four byte packet is 70",
+        );
+    }
+
+    #[test]
+    fn rejects_a_gateway_that_is_nobody_or_is_us() {
+        rejected_because(
+            &echo_with("gateway_known", "false"),
+            "gateway's address was never learned",
+        );
+        rejected_because(
+            &echo_with("gateway", "\"00:00:00:00:00:00\""),
+            "which no host has",
+        );
+        rejected_because(&echo_with("gateway", "\"52:55:0a\""), "six hex octets");
+        // The interface's own address: a packet addressed to ourselves never
+        // leaves the machine, which would make the whole exchange a loopback
+        // wearing a round trip's clothes.
+        rejected_because(
+            &echo_with("gateway", "\"52:54:00:12:34:56\""),
+            "this interface's own address, so nothing left the machine",
+        );
+    }
+
+    #[test]
+    fn rejects_a_run_whose_echo_record_never_arrived_or_arrived_twice() {
+        let without = format!(
+            "{}\n{}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_ready(),
+            valid_transmit()
+        );
+        assert!(verify_transcript(&without).is_err());
+        let doubled = format!("{}\n{}", valid_transcript(), valid_echo());
+        assert!(verify_transcript(&doubled).is_err());
+    }
+
+    #[test]
+    fn rejects_a_datapath_that_stalled_partway_through() {
+        // Finishing fewer exchanges than were wanted is what a queue that
+        // works once looks like: it runs until the buffers are gone.
+        rejected_because(
+            &transmit_with("exchanges_completed", "5"),
+            "finished 5 of 8 exchanges, so the datapath stalled",
+        );
+        rejected_because(
+            &transmit_with("exchanges_completed", "0"),
+            "finished 0 of 8 exchanges",
+        );
+        rejected_because(
+            &transmit_with("receive_used_refusal", "\"receive_never_arrived\""),
+            "receive_never_arrived",
+        );
+    }
+
+    #[test]
+    fn rejects_a_test_too_small_to_prove_refilling() {
+        // The shape of the test before its result: with no more exchanges than
+        // buffers, every reply fits in a buffer that was never given back, so
+        // finishing them all would say nothing about refilling. This refuses
+        // the measurement, not the device.
+        for wanted in ["4", "3", "1"] {
+            rejected_because(
+                &transmit_fields(&[
+                    ("exchanges_wanted", wanted),
+                    ("exchanges_completed", wanted),
+                    ("replies_received", wanted),
+                ]),
+                "proves nothing about refilling",
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_counts_that_do_not_add_up_to_a_refilled_queue() {
+        // Eight exchanges over four buffers needs four reuses; fewer means
+        // replies landed somewhere other than a buffer that came back.
+        rejected_because(
+            &transmit_with("descriptors_reused", "0"),
+            "0 buffers refilled and reused; 8 exchanges over 4 buffers needs 4",
+        );
+        rejected_because(
+            &transmit_with("descriptors_reused", "3"),
+            "3 buffers refilled and reused",
+        );
+        // And over eight exchanges the device should have come round to every
+        // buffer, not favoured a few.
+        rejected_because(
+            &transmit_with("buffers_in_use", "2"),
+            "filled 2 of 4 buffers",
+        );
+        rejected_because(
+            &transmit_with("replies_received", "7"),
+            "reports 7 replies to 8 exchanges",
+        );
+    }
+
+    #[test]
+    fn rejects_a_run_whose_transmit_record_never_arrived_or_arrived_twice() {
+        let without = format!(
+            "{}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_ready()
+        );
+        assert!(verify_transcript(&without).is_err());
+        let doubled = format!("{}\n{}", valid_transcript(), valid_transmit());
+        assert!(verify_transcript(&doubled).is_err());
+    }
+
+    #[test]
+    fn rejects_a_driver_that_did_not_reach_the_ready_status() {
+        // Every bit the specification has the driver set, in turn. A status
+        // missing any of them is a device that did not follow the handshake,
+        // whatever this kernel believes about it.
+        for missing in [1u64, 2, 4, 8] {
+            let status = 15 & !missing;
+            rejected_because(
+                &ready_with("status", &status.to_string()),
+                "a ready driver holds",
+            );
+        }
+        // Both failure bits, even alongside a status that otherwise looks ready.
+        rejected_because(&ready_with("status", "79"), "failed or asked to be reset");
+        rejected_because(&ready_with("status", "143"), "failed or asked to be reset");
+        rejected_because(
+            &ready_with("driver_ok", "false"),
+            "not ready and gave no reason",
+        );
+        rejected_because(
+            &ready_with("ready_refusal", "\"notify_region_unreachable\""),
+            "notify_region_unreachable",
+        );
+    }
+
+    #[test]
+    fn rejects_a_doorbell_that_is_not_where_the_device_published_it() {
+        // The multiplier comes from the function record and the offset from
+        // the readiness record, so the product is recomputed from two values
+        // the device published rather than read from one the kernel wrote.
+        rejected_because(
+            &ready_with("notify_written_at", "4"),
+            "wrote the doorbell at 4",
+        );
+        // An offset of one with the device's multiplier of four is four, so a
+        // written offset of four is right for that offset and wrong for zero.
+        let moved = ready_with("notify_offset", "1");
+        rejected_because(&moved, "times its multiplier 4 is 4");
+        rejected_because(
+            &ready_with("queue_announced", "false"),
+            "did not announce the queue",
+        );
+    }
+
+    #[test]
+    fn rejects_a_device_that_touched_what_it_was_not_given() {
+        // More used entries than buffers offered: the device reporting work on
+        // a descriptor that was never published.
+        // The used index counts completions, not outstanding buffers, so it
+        // passes the buffer count over several exchanges. What it must match is
+        // this kernel's own count of exchanges, written in the other record.
+        rejected_because(
+            &ready_with("used_index", "5"),
+            "published 5 receive completions but this kernel finished 8 exchanges",
+        );
+        // Any count that is not the exchange count is a disagreement between
+        // the device and this kernel about the same events.
+        rejected_because(
+            &ready_with("used_index", "9"),
+            "published 9 receive completions but this kernel finished 8 exchanges",
+        );
+        // The first buffer's head is no longer evidence either way: a received
+        // frame begins with twelve zero bytes of device header, so a buffer
+        // holding a packet still reads as cleared at its head.
+        verify_transcript(&ready_with("first_buffer_clear", "false")).unwrap();
+        rejected_because(
+            &ready_with("device_rejected_queue", "true"),
+            "rejected the queue",
+        );
+    }
+
+    #[test]
+    fn rejects_a_run_whose_readiness_record_never_arrived_or_arrived_twice() {
+        let without = format!(
+            "{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers()
+        );
+        assert!(verify_transcript(&without).is_err());
+        let doubled = format!("{}\n{}", valid_transcript(), valid_ready());
+        assert!(verify_transcript(&doubled).is_err());
+    }
+
+    #[test]
+    fn rejects_buffers_that_overlap_the_queue_they_are_offered_through() {
+        // The queue in the valid records sits at 0x182000 for two frames, so a
+        // buffer at its base would have the device writing packets over the
+        // descriptor table that directs it. This is the failure a device that
+        // is already bus mastering could not be talked out of.
+        rejected_because(
+            &buffers_with("first_buffer_address", "1585152"),
+            "over the descriptors that direct it",
+        );
+        // Also caught when the buffers start below the queue and run into it.
+        rejected_because(
+            &buffers_with("first_buffer_address", "1581056"),
+            "over the descriptors that direct it",
+        );
+        // Abutting the queue exactly is allowed, and is what the kernel does.
+        verify_transcript(&buffers_with("first_buffer_address", "1593344")).unwrap();
+    }
+
+    #[test]
+    fn rejects_an_offer_the_ring_does_not_match_or_the_kernel_refused() {
+        // The index is the publication: counting more or fewer entries than
+        // were described would offer the device a descriptor never written.
+        rejected_because(
+            &buffers_with("available_index", "3"),
+            "must count exactly what was written",
+        );
+        rejected_because(
+            &buffers_with("available_index", "5"),
+            "must count exactly what was written",
+        );
+        rejected_because(
+            &buffers_with("offer_refusal", "\"ring_refused\""),
+            "refused to offer buffers: ring_refused",
+        );
+        rejected_because(&buffers_with("buffers_offered", "0"), "offered no buffers");
+    }
+
+    #[test]
+    fn rejects_an_offer_that_does_not_account_for_the_frames_it_took() {
+        // Frames taken but not offered would be memory handed to the device
+        // and never described, which the record would not otherwise show.
+        rejected_because(&buffers_with("buffer_frames", "8"), "one whole frame each");
+        rejected_because(
+            &buffers_with("buffer_length", "2048"),
+            "one whole frame each",
+        );
+        rejected_because(
+            &buffers_with("first_buffer_address", "1593345"),
+            "did not come from the frame allocator",
+        );
+        rejected_because(
+            &buffers_with("first_buffer_address", "0"),
+            "did not come from",
+        );
+    }
+
+    #[test]
+    fn rejects_a_driver_that_declared_itself_ready() {
+        // Nothing in this sequence sets DRIVER_OK. While it is clear the
+        // device may not read the queue, which is what makes the claim that
+        // these buffers are untouched checkable at all.
+        rejected_because(
+            &buffers_with("driver_ok", "true"),
+            "reports the driver ready",
+        );
+    }
+
+    #[test]
+    fn rejects_a_run_whose_buffers_record_never_arrived_or_arrived_twice() {
+        let without = format!("{}\n{}\n{}", valid_function(), valid_queue(), valid_ready());
+        assert!(verify_transcript(&without).is_err());
+        let doubled = format!("{}\n{}", valid_transcript(), valid_buffers());
+        assert!(verify_transcript(&doubled).is_err());
+    }
+
+    #[test]
     fn rejects_a_run_whose_queue_record_never_arrived_or_arrived_twice() {
         // The function record alone used to be the whole proof, so a build
         // that silently stopped installing queues would otherwise still pass.
         assert!(verify_transcript(&valid_function()).is_err());
-        let doubled = format!("{}\n{}\n{}", valid_function(), valid_queue(), valid_queue());
+        let doubled = format!("{}\n{}", valid_transcript(), valid_queue());
         assert!(verify_transcript(&doubled).is_err());
     }
 
@@ -545,7 +1866,10 @@ mod tests {
         // what proves the offsets are derived rather than read back.
         let moved = valid_transcript()
             .replace(r#""queue_size":256"#, r#""queue_size":128"#)
-            .replace(r#""queue_total_length":6670"#, r#""queue_total_length":3342"#);
+            .replace(
+                r#""queue_total_length":6670"#,
+                r#""queue_total_length":3342"#,
+            );
         assert!(verify_transcript(&moved).is_err());
     }
 }

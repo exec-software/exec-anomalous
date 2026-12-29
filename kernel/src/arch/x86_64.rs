@@ -783,6 +783,31 @@ mod virtqueue;
 #[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue_install;
+// Filling the descriptor table and offering its entries: the first data this
+// kernel puts where a device will read it.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtqueue_rings;
+// Where a device is told that one of its queues has entries.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtqueue_notify;
+// The sum every internet header carries.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod internet_checksum;
+// An IPv4 packet that asks to be echoed.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod internet_echo;
+// What a device reports it has finished with.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtqueue_used;
+// The bytes handed to a network device to transmit.
+#[cfg(any(test, feature = "virtio_network_probe"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtio_network_frame;
 
 // The one place in this sequence that touches a device: port I/O for the
 // preparation above, and a flat report the caller can write out.

@@ -30,6 +30,12 @@ pub(super) struct prepared {
     pub(super) common: placement,
     pub(super) notify: placement,
     pub(super) notify_multiplier: u32,
+    /// The device-specific configuration, when the device describes one and
+    /// it can be placed. A driver can work without it -- it holds what this
+    /// kind of device chooses to publish, not anything the transport needs --
+    /// so its absence is not a refusal, and callers that want what it holds
+    /// have to cope with not getting it.
+    pub(super) device: Option<placement>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -129,6 +135,16 @@ pub(super) fn prepare(access: &mut impl configuration_access) -> Result<prepared
         notify_multiplier: notify_structure
             .notify_multiplier
             .ok_or(prepare_error::structure_absent(structure_kind::notify))?,
+        // Wanted, not required. A device that describes none, describes more
+        // than one, or places one outside the region it named is still a
+        // device this kernel can drive; it just cannot be asked what it
+        // published about itself.
+        device: match find(address, structure_kind::device, |at| access.read(at)) {
+            (Some(found), 1) => place(address, structure_kind::device, found, access)
+                .ok()
+                .map(|(placed, _)| placed),
+            _ => None,
+        },
     })
 }
 
