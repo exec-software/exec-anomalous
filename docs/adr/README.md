@@ -284,6 +284,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0278 — Require CPU release before Radeon presentation](0278-require-cpu-release-before-presentation.md) — Publish a staged frame only after releasing its temporary CPU mapping.
 - [0280 — Use GPU-packed RGB for Uniscreen](0280-use-gpu-packed-rgb-for-uniscreen.md) — Pack the queue payload during the final paint pass and retain independent alpha checks.
 - [0281 — Present queued RGB8 frames in aligned words](0281-present-queued-rgb8-in-aligned-words.md) — Group Q35 VGA transfers and verify the complete frame before acknowledging it.
+- [0282 — Stage queued RGB8 directly in private memory](0282-stage-queued-rgb8-directly.md) — Copy the atomic payload once and recheck the receipt before presentation.
 
 ### Decision numbers in earlier branches
 
