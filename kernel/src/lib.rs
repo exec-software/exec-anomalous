@@ -272,6 +272,26 @@ pub unsafe extern "C" fn kernel_main(
                 spoken.learned[5],
                 spoken.answered
             );
+
+            // And then, with the speech finished and nothing borrowed, ask
+            // the kernel what it still knows. No device, no frame: an address
+            // that comes back here is one the kernel kept.
+            let recalled = arch::recall_network_neighbour([10, 0, 2, 2]);
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":{},"refusal":"{}","known":{},"recalled":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","found":{},"unsolicited_refusal":"{}"}}"#,
+                recalled.borrowed,
+                recalled.refusal,
+                recalled.known,
+                recalled.recalled[0],
+                recalled.recalled[1],
+                recalled.recalled[2],
+                recalled.recalled[3],
+                recalled.recalled[4],
+                recalled.recalled[5],
+                recalled.found,
+                recalled.unsolicited_refusal
+            );
         }
     }
 

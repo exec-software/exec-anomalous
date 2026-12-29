@@ -239,44 +239,64 @@ pub(super) struct network_device {
 }
 
 impl network_device {
-    /// This interface's hardware address.
-    /// How long this device has spent waiting to reuse its frame buffer.
+    /// How long this device has spent waiting for a frame slot.
     pub(super) fn waited(&self) -> u32 {
         self.waited
     }
 
+    /// This interface's hardware address.
     pub(super) fn mac(&self) -> [u8; 6] {
         self.mac
     }
 
-    /// Send one Ethernet frame.
+    /// How many polls `send` will spend waiting for a slot before giving up.
     ///
-    /// The device header is written here rather than by the caller: it is the
-    /// device's business and a stack above should not know of it.
-    /// How many polls `send` will spend waiting for the device to give the
-    /// frame buffer back.
+    /// **Per send.** [`waited`](Self::waited) is a running total across every
+    /// send, so the two are not comparable and a run can report a total well
+    /// above this budget with no single send having come near it. Measured:
+    /// at a budget of 8,192 two runs totalled 11,616 and 11,353 and passed.
+    /// Nearly read the one as the other, which is the only reason it is the
+    /// first thing said here.
     ///
-    /// Measured rather than guessed: a backend that answers at once returns
-    /// the descriptor within a few hundred reads of the used index, and this
-    /// is an order of magnitude above the worst observed. A device that has
-    /// not finished by then is one this driver stops asking.
-    const most_waits: u32 = 1 << 16;
+    /// Raised from `1 << 16`, **after that figure was observed refusing a
+    /// burst**. A run gave up partway through, reported `still_sending`, and
+    /// failed with its total sitting at exactly 65,536 -- a single send having
+    /// spent the whole budget, which is what a budget looks like when it is
+    /// the thing being measured. Twelve runs then passed without reaching it,
+    /// so the tail is perhaps one in twenty: often enough to see, rare enough
+    /// to dismiss, which is the worst kind.
+    ///
+    /// The comment that figure carried said it was an order of magnitude above
+    /// the worst observed wait. Nothing recorded supported that, and the
+    /// refusal above contradicted it.
+    ///
+    /// Controlled, because a budget that never refuses and a budget that
+    /// refuses too early look alike from a passing run: at `1 << 13` one run
+    /// in three fails, with the same signature.
+    ///
+    /// A million now, which is not derived from a per-send measurement because
+    /// there is no instrument for one -- `waited` is a total. It is two orders
+    /// of magnitude above the largest total any run has reported, so a single
+    /// send reaching it would have to wait longer than every send of a
+    /// 64-frame burst put together. A device that has not freed a slot by then
+    /// is not slow, it is not answering, and that is what the refusal is for.
+    const most_waits: u32 = 1 << 20;
 
     /// Send a frame.
     ///
-    /// There is one frame buffer and one transmit descriptor, so sending
-    /// twice means reusing both. **The device is not finished with them when
-    /// the doorbell returns.** Measured, against a backend that answers an ARP
-    /// request in one poll: eight back-to-back sends found the device holding
-    /// between one and eight frames outstanding each time, and it had
-    /// completed none of the nine at the moment each reuse overwrote the
-    /// buffer. Given time it completed all nine.
+    /// There are four frame buffers and four transmit descriptors, used in
+    /// turn, so the fifth send reuses the first of them. **The device is not
+    /// finished with a buffer when the doorbell returns.** Measured against a
+    /// backend that answers an ARP request in one poll: back-to-back sends
+    /// found the device holding between one and eight frames outstanding, and
+    /// it had completed none of them at the moment each reuse overwrote a
+    /// buffer. Given time it completed all of them.
     ///
-    /// So this waits for the previous frame to come back before it writes the
-    /// next one over it. Not for its own frame: a caller that has handed a
-    /// frame over has no further use for the buffer, and waiting for the
-    /// device to drain before returning would make every send cost a full
-    /// transmit even when nothing else is sending.
+    /// So this waits for a slot before writing into one. Only when *every*
+    /// slot is outstanding, which is what makes a burst a burst: a caller that
+    /// has handed a frame over has no further use for the buffer, and waiting
+    /// for the device to drain before returning would make every send cost a
+    /// full transmit even when nothing else is sending.
     pub(super) fn send(&mut self, frame: &[u8]) -> Result<(), send_error> {
         // Which of the frames in flight this send gets. The slots are reused
         // in order, so the one wanted now is the oldest, and it is free once

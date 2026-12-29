@@ -125,6 +125,93 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 /// This is the line the brick exists for. Opening a device and keeping it are
 /// different claims, and the difference only shows when a later call borrows
 /// it and the segment answers.
+/// The kernel's own event name for what it still knows.
+const recall_event: &str = "kernel.network_device.recall";
+
+/// What survived the call that learned it.
+///
+/// The point of the whole brick, and the reason this is a separate event and
+/// not another field on the speech: it is emitted after the speech has
+/// returned, borrows no device and reads no frame. An address appearing here
+/// is one the kernel kept, because there is nowhere else it could come from.
+fn verify_recall(transcript: &str, learned: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(recall_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{recall_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!(
+            "the kernel learned an address and never reported \
+             `{recall_event}`, so nothing established that it kept it"
+        ));
+    };
+    if !crate::record_bool(&record, "borrowed").unwrap_or(false) {
+        let refusal = crate::record_string(&record, "refusal").unwrap_or_default();
+        return Err(format!(
+            "the neighbour table could not be borrowed after the speech: \
+             {refusal}. Nothing holds it by then, so this is the borrow \
+             protocol and not contention"
+        ));
+    }
+    if !crate::record_bool(&record, "found").unwrap_or(false) {
+        return Err(
+            "the kernel was asked for the address it learned and did not have \
+             it. The answer arrived and was read -- the speech says so -- so \
+             this is the keeping of it and nothing earlier"
+                .to_string(),
+        );
+    }
+    let recalled = crate::record_string(&record, "recalled").unwrap_or_default();
+    if recalled != learned {
+        return Err(format!(
+            "the kernel learned {learned} from the segment and recalled \
+             {recalled}. One of the two is not the address of the host that \
+             answered"
+        ));
+    }
+    let known = crate::record_u64(&record, "known")
+        .ok_or_else(|| format!("`{recall_event}` carried no `known`"))?;
+    if known != 1 {
+        return Err(format!(
+            "{known} host(s) are known, having asked about one and been \
+             answered once. More than one means something was believed that \
+             was never asked about"
+        ));
+    }
+    // The address was volunteered back to the table with no question
+    // outstanding, and had to be refused. A cache that believes what it is
+    // already holding can be talked into keeping it after the host has gone.
+    let refused = crate::record_string(&record, "unsolicited_refusal").unwrap_or_default();
+    if refused != "not_asked_for" {
+        return Err(format!(
+            "an answer nobody asked for was offered to the table and it \
+             refused with {refused:?}, where `not_asked_for` was expected. An \
+             empty refusal means it was believed"
+        ));
+    }
+    println!(
+        "After the speech returned, the kernel was asked what it knows -- no \
+         device borrowed, no frame read -- and answered with {recalled} for \
+         the one host it was told about. Offered that same answer again with \
+         nothing outstanding, it refused it as not_asked_for. The address \
+         outlived the call that learned it."
+    );
+    Ok(())
+}
+
 fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
     let mut seen = None;
     for line in transcript.lines() {
@@ -280,6 +367,7 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          receive queue has buffers, so buffers were returned to the device \
          and filled again. Nothing that opened the device was involved."
     );
+    verify_recall(transcript, learned)?;
     Ok(())
 }
 
@@ -296,7 +384,8 @@ mod tests {
             r#"{"schema":1,"event":"boot.ready","level":"info","framebuffer":true}"#,
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info"}"#,
             r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":true,"refusal":"","mac":"52:54:00:12:34:56","buffers":4,"kept":true}"#,
-            r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":64,"received":64,"waited":2285,"sent_again":true,"bytes":64,"polls":777281,"learned":"52:55:0a:00:02:02","answered":true}"#,
+            r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":64,"received":64,"waited":2285,"sent_again":true,"bytes":64,"polls":777281,"learned":"52:55:0a:00:02:02","answered":true}
+{"schema":1,"event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":"","known":1,"recalled":"52:55:0a:00:02:02","found":true,"unsolicited_refusal":"not_asked_for"}"#,
         )
     }
 
@@ -500,5 +589,72 @@ mod tests {
         );
         let error = verify_transcript(&mirror).unwrap_err();
         assert!(error.contains("own question coming back"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_recall_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(recall_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(
+            error.contains("nothing established that it kept it"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_address_learned_and_then_not_held_is_refused() {
+        // The failure this whole brick is about: the answer arrived, was read,
+        // and was gone by the time anybody asked.
+        let forgotten = good().replace(
+            r#""known":1,"recalled":"52:55:0a:00:02:02","found":true"#,
+            r#""known":0,"recalled":"00:00:00:00:00:00","found":false"#,
+        );
+        let error = verify_transcript(&forgotten).unwrap_err();
+        assert!(error.contains("this is the keeping of it"), "{error}");
+    }
+
+    #[test]
+    fn recalling_an_address_other_than_the_one_learned_is_refused() {
+        let wrong = good().replace(
+            r#""recalled":"52:55:0a:00:02:02""#,
+            r#""recalled":"aa:bb:cc:dd:ee:ff""#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("is not the address of the host"), "{error}");
+    }
+
+    #[test]
+    fn knowing_more_hosts_than_were_asked_about_is_refused() {
+        // One question, one answer. A second host in the table is one that was
+        // believed without being asked about.
+        let extra = good().replace(r#""known":1"#, r#""known":2"#);
+        let error = verify_transcript(&extra).unwrap_err();
+        assert!(error.contains("never asked about"), "{error}");
+    }
+
+    #[test]
+    fn a_table_that_believes_an_unsolicited_answer_is_refused() {
+        for (refusal, hint) in [("", "means it was believed"), ("busy", "was expected")] {
+            let credulous = good().replace(
+                r#""unsolicited_refusal":"not_asked_for""#,
+                &format!(r#""unsolicited_refusal":"{refusal}""#),
+            );
+            let error = verify_transcript(&credulous).unwrap_err();
+            assert!(error.contains(hint), "{refusal:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_table_that_cannot_be_borrowed_after_the_speech_is_refused() {
+        let held = good().replace(
+            r#""event":"kernel.network_device.recall","level":"info","borrowed":true,"refusal":""#,
+            r#""event":"kernel.network_device.recall","level":"info","borrowed":false,"refusal":"busy"#,
+        );
+        let error = verify_transcript(&held).unwrap_err();
+        assert!(error.contains("not contention"), "{error}");
     }
 }

@@ -337,6 +337,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0329 — The device is not done when the doorbell returns](0329-the-device-is-not-done-when-the-doorbell-returns.md) — Accepted waiting for the one frame buffer before reusing it, after measuring nine back-to-back sends overwriting frames the device was still reading, and fixing a poll budget that was a third of a flake.
 - [0330 — Four frames in flight](0330-four-frames-in-flight.md) — Accepted a transmit ring of four, measured at 15x less waiting over a 64-frame burst and 97x in the best case, with the receive-exhaustion test recorded as unreachable against a back-pressuring backend.
 - [0331 — The frame says what it is](0331-the-frame-says-what-it-is.md) — Accepted two frame readers above the device, the first part of this work wholly host-tested, which let the kernel check that the host which answered is the one it asked about and report the address it learned.
+- [0332 — Only what was asked for](0332-only-what-was-asked-for.md) — Accepted a neighbour table that remembers an answer only if it answers an outstanding question, with no expiry because the network work runs 330 lines before interrupts are armed, and fixed a send budget its own measurements contradicted.
 
 ### Decision numbers in earlier branches
 
