@@ -58,10 +58,13 @@ before presentation. [Ny transfer sequencing](adr/0278-require-cpu-release-befor
 now restricts CPU mapping to the selected result and requires successful
 release before the renderer publishes a frame. The final paint shader
 [packs RGB8 for the queue](adr/0280-use-gpu-packed-rgb-for-uniscreen.md)
-so the host can publish directly from private staging.
+so the host can publish directly from private staging. On Q35, the
+[guest presenter](adr/0281-present-queued-rgb8-in-aligned-words.md)
+groups aligned 24-bit VGA transfers and verifies the entire frame.
 
-Measure readback, staging and input latency separately
-before selecting a new presentation strategy.
+Measure the cost of copying the shared payload into private staging
+separately from presentation. Preserve receipt checks on both sides of
+the copy and compare complete scanouts after recovery.
 
 For the first native offscreen frame, qualify memory isolation, completion
 and recovery on a dedicated adapter. Compare readback against the same

@@ -283,6 +283,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0276 — Verify guest GPU addresses before presentation](0276-verify-guest-gpu-addresses.md) — Bind each checked readback to the submitted Radeon command page.
 - [0278 — Require CPU release before Radeon presentation](0278-require-cpu-release-before-presentation.md) — Publish a staged frame only after releasing its temporary CPU mapping.
 - [0280 — Use GPU-packed RGB for Uniscreen](0280-use-gpu-packed-rgb-for-uniscreen.md) — Pack the queue payload during the final paint pass and retain independent alpha checks.
+- [0281 — Present queued RGB8 frames in aligned words](0281-present-queued-rgb8-in-aligned-words.md) — Group Q35 VGA transfers and verify the complete frame before acknowledging it.
 
 ### Decision numbers in earlier branches
 

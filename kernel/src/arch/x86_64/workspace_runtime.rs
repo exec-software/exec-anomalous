@@ -821,14 +821,20 @@ fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
         } else {
             let stage = state.stage.as_mut().ok_or("workspace_stage_missing")?;
             if stage.is_complete() {
-                if !state
+                let prepared = state
                     .presenter
                     .prepare_complete_rgb8_frame(
                         stage.completion().map_err(|_| "workspace_stage_complete")?,
                     )
-                    .map_err(|_| "workspace_present_preflight")?
-                    .commit_and_verify()
-                {
+                    .map_err(|_| "workspace_present_preflight")?;
+                let verified = match patch.version() {
+                    // Only a successful Q35 queue submission reaches this arm.
+                    // Local rows, withdrawal and CPU replay use the generic presenter.
+                    #[cfg(feature = "workspace_gpu_queue")]
+                    2 if state.queue.is_some() => prepared.commit_and_verify_queue(),
+                    _ => prepared.commit_and_verify(),
+                };
+                if !verified {
                     return Err("workspace_frame_readback");
                 }
                 state.frames = state
