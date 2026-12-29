@@ -574,3 +574,51 @@ The 446-byte raw and 768-byte assembly clients still match the earlier
 images byte for byte. Both booted at both memory sizes. All six logs
 passed their matching verifiers. The twelve attempts to replay a log
 as either other caller failed.
+
+## 2026-12-28 — Guest binding of a separate Ny dylib
+
+[Anomalous](https://github.com/exec-software/exec-anomalous/commit/1e546519bcffa8c8f54bbce2e478f6a22ed283d1)
+uses the same C object as the static proof. LLD requires PIE when
+emitting chained fixups. The client runs at its preferred address
+and the library at `0x100003000`. No Apple runtime or SDK was used.
+The two files have the following SHA-256 digests.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `consumer.macho` | 8,568 | `c646455e3e36e84df81a4e7a3d81946018757e198a6f27454fc0c6f47a8e9fa3` |
+| `libanomalous_darwin.dylib` | 4,424 | `818ea0ea83e0ecf70d2eab4abe28a6626a61146fd90b88b192cb83efc07d22cf` |
+
+Each file appeared once in the guest disk. LLVM found three bind
+records in the client and three matching exported functions in the
+library. The table on disk contained the chained words
+`0x8010000000000000`, `0x8010000000000001` and `0x8000000000000002`.
+Before the first client instruction GDB read `0x10000323f`,
+`0x100003257` and `0x100003210` in their places. Both text pages
+matched the original files. The debugger followed all six jumps into
+the separate library, including the three calls to `__error`.
+
+QEMU TCG (Nehalem) and KVM (host) each reported 24,158 and 81,502
+free frames at 96 and 320 MiB. The two write traps resumed at
+`0x100003225`. The client observed -1 and errno 9, then 10 with errno
+still 9. The exit saved `0x100003255` and the kernel restored every
+lease. Both unchanged debugger runs passed. Changing the result's
+upper bits, errno or the saved pointer made the C function return 1
+after refusal or 2 after retry. Both returns reached `0x1000003d1`.
+Changing the guard at exit produced `runtime_stack_shape`.
+
+Changing a link-edit byte in either embedded file on a copy of the
+disk triggered Threshold's kernel-load refusal on the VGA console
+before serial initialization. That experiment exercises the outer
+disk check. The [loader decision](../../docs/adr/0276-bind-the-darwin-c-client-to-a-dylib.md)
+separately describes the kernel's checks on both complete files.
+
+The [Dimension proof](https://github.com/exec-software/exec-anomalous-dimension/commit/1d86054e55f182c33f3d5103c272b205e089686a)
+compiled the same C object independently. It compared the import and
+export names, verified the executable and library digests, and replayed
+the two guest logs. Both dynamic runs failed static verification.
+Both static runs failed dynamic verification.
+
+The full four-profile rerun at both memory sizes passed. All eight
+transcripts passed their own verifier, and all 24 mismatched replays
+failed. The three earlier static executables stayed byte-identical.
+The normal disk contained neither dynamic file.

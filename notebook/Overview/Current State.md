@@ -49,7 +49,21 @@ here, per [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourse
 and the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit).
 Keep the Apple feasibility review and Linux multi-read case open.
 
-## Darwin x86-64 — the public C11 client runs in the guest
+## Darwin x86-64 — the guest binds the C client to a separate dylib
+
+`./djinn run -- darwin-dynamic-smoke` embeds an unresolved executable
+and a separate [Darwin library](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/5a062b502aa3633b2e9c6766bca8ebba06235e3a).
+The [adapter](https://github.com/exec-software/exec-anomalous-crates-macho-adapter/tree/edf6bba0323b19439ed21fed1318ea2f8e41b3fb)
+matches the three chained imports to the library's export trie. The guest
+installs the addresses before entering user mode. GDB observed the live
+pointer table and followed all six calls into the library. TCG and KVM
+passed at both memory sizes with the same signed results, errno and exit
+status as the static C client. Both files remain pinned. Searching for
+libraries, additional providers and general macOS startup remain open.
+[Build and run](../../docs/optional-runtime.md#darwin-dynamic-linking) ·
+[ADR 0276](../../docs/adr/0276-bind-the-darwin-c-client-to-a-dylib.md)
+
+### Static C11 regression
 
 `./djinn run -- darwin-c-smoke` boots the
 [Dimension C11 client](https://github.com/exec-software/exec-anomalous-dimension/blob/fa3b8a3516798589b028517a5456bce19b7d67cb/code/tests/darwin.c).

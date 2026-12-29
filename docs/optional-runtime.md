@@ -100,7 +100,7 @@ of Anomalous, run the following commands.
 
 ```sh
 git clone https://github.com/exec-software/exec-anomalous-dimension.git ../dimension-darwin
-git -C ../dimension-darwin checkout --detach 55321207c0dde26feaf65e0ebf7f31e07d236665
+git -C ../dimension-darwin checkout --detach 1d86054e55f182c33f3d5103c272b205e089686a
 export ANOMALOUS_DARWIN_DIMENSION="$PWD/../dimension-darwin"
 export LLVM_BIN=/usr/lib/llvm-18/bin
 ./djinn run -- darwin-c-smoke
@@ -108,7 +108,7 @@ export LLVM_BIN=/usr/lib/llvm-18/bin
 ./djinn run -- verify-darwin-c-log build/qemu_darwin_c_320M.log
 ```
 
-The kit can also [verify the guest against its public interface](https://github.com/exec-software/exec-anomalous-dimension/blob/55321207c0dde26feaf65e0ebf7f31e07d236665/code/interop/darwin/readme.md#boot-the-c-consumer).
+The kit can also [verify the guest against its public interface](https://github.com/exec-software/exec-anomalous-dimension/blob/1d86054e55f182c33f3d5103c272b205e089686a/code/interop/darwin/readme.md#boot-the-c-consumer).
 With `jq` available, run the following command from the Anomalous root.
 It compiles the C source independently, repeats both boots, replays the
 logs and compares the object and final image with the kit's evidence.
@@ -147,6 +147,14 @@ has three binds on disk. The guest's `bound` event gives their resolved
 addresses before the C client runs. The later `runtime` event must
 identify the caller as `c11-dynamic`. The static and dynamic transcript
 verifiers reject each other's records.
+
+The [Dimension kit](https://github.com/exec-software/exec-anomalous-dimension/blob/1d86054e55f182c33f3d5103c272b205e089686a/code/interop/darwin/readme.md#executable-with-one-dynamic-library)
+can check the public interface against both linked files. With `jq`
+installed, run this command from the same Anomalous checkout.
+
+```sh
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-dynamic-guest
+```
 
 The [loader decision](adr/0276-bind-the-darwin-c-client-to-a-dylib.md)
 covers one fixed pair. No Apple SDK, shared cache or dyld binary is
