@@ -17,13 +17,13 @@ open.
 
 ### Android linker
 
-[The Android linker](adr/0270-register-the-android-linker-signal-stack.md) now registers
-the 32 KiB above the stack guard for its initial thread. Next, handle
-Bionic's `prctl` request for the name `thread signal stack`. Validate
-the live label and attach it to just the registered range. Preserve
-the guard, the earlier `arc4random data` name and the thread binding
-as the linker resumes. Signal delivery and application entry remain
-separate milestones.
+[The Android linker](adr/0272-name-the-android-linker-signal-stack.md) now names the
+registered 32 KiB signal stack. Next, honor Bionic's request to make
+its ten RELRO pages read-only. Verify that the range belongs to the
+interpreter, preserve its relocated contents and check that adjacent
+writable data remains usable. Keep the four-page stack guard, both
+names and the thread registration live through the transition.
+Signal delivery and application entry remain separate milestones.
 
 ### Desktop and file model
 

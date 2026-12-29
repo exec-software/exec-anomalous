@@ -53,6 +53,7 @@ pub(super) struct retained {
 
 struct sibling {
     name: Option<name::binding>,
+    stack_name: Option<name::stack_binding>,
     proposal: proposal,
     owner: runtime_mapping<()>,
     graft: Option<anonymous_graft>,
@@ -61,6 +62,18 @@ struct sibling {
 }
 
 impl sibling {
+    fn guarded_span(&self) -> Option<[u64; 2]> {
+        let (graft, _) = self.admitted().ok()?;
+        (self.proposal.address == stack_start
+            && self.proposal.requested == stack_length
+            && graft.phase() == graft_phase::published
+            && graft.guard_length() == stack_guard_length)
+            .then_some([
+                stack_start + stack_guard_length,
+                stack_length - stack_guard_length,
+            ])
+    }
+
     fn attached(&self, parent: proposal, before: frame_accounting) -> bool {
         self.committed
             && self.proposal.caller == parent.caller
@@ -143,9 +156,13 @@ impl retained {
                 None => self.stack.is_none(),
                 Some(state) => {
                     state.attached(self.proposal, self.live)
+                        && state.stack_name.is_none()
                         && self.stack.as_ref().is_none_or(|stack| {
                             state.name.is_some()
                                 && stack.name.is_none()
+                                && stack
+                                    .stack_name
+                                    .is_none_or(|name| stack.guarded_span() == Some(name.span))
                                 && stack.attached(self.proposal, state.live)
                         })
                 }
@@ -201,18 +218,17 @@ impl owned_execution_group<3> {
     ) -> Option<[u64; 2]> {
         let slot = self.android_mapping.as_ref()?;
         let stack = slot.stack.as_ref()?;
-        if !slot.attached(call.caller(), 0, self.root(0).ok()?)
-            || !slot.successor(call)
-            || !self.has_android_stack_guard()
-            || stack.proposal.address != stack_start
-            || stack.proposal.requested != stack_length
-        {
+        if !slot.attached(call.caller(), 0, self.root(0).ok()?) || !slot.successor(call) {
             return None;
         }
-        Some([
-            stack_start + stack_guard_length,
-            stack_length - stack_guard_length,
-        ])
+        stack.guarded_span()
+    }
+
+    pub(in crate::arch::x86_64) fn android_stack_named(&self) -> bool {
+        self.android_mapping
+            .as_ref()
+            .and_then(|slot| slot.stack.as_ref())
+            .is_some_and(|stack| stack.stack_name.is_some())
     }
 
     pub(in crate::arch::x86_64) fn android_state_named(&self) -> bool {
@@ -282,6 +298,37 @@ impl owned_execution_group<3> {
         (state, checked)
     }
 
+    // The successful name reply and its held successor each advance both
+    // names under one transition. The suffix has no independent copy rights.
+    pub(in crate::arch::x86_64) fn commit_android_stack_name(
+        &mut self,
+        prepared: prepared_scheduler_call_reply<'_>,
+        fresh: [u8; name::width],
+        request: Option<[u64; 2]>,
+        label: [u8; name::stack_width],
+    ) {
+        let call = prepared.authorization();
+        let ticket = call.correlation_words();
+        let span = self
+            .android_guarded_span(call)
+            .unwrap_or_else(|| fail("android_stack_name_span"));
+        let (_, checked) = self.next_android_name(&prepared, fresh);
+        let slot = self.android_mapping.as_mut().unwrap();
+        let state = slot.state.as_mut().unwrap();
+        let stack = slot.stack.as_mut().unwrap();
+        let named = match (stack.stack_name, request) {
+            (None, Some(range)) => {
+                name::stack_binding::prepare(span, range, stack.proposal.correlation, ticket, label)
+            }
+            (Some(binding), None) => binding.successor(span, ticket, label),
+            _ => None,
+        }
+        .unwrap_or_else(|| fail("android_stack_name_transition"));
+        prepared.commit();
+        state.name = Some(checked);
+        stack.stack_name = Some(named);
+    }
+
     // Consume the next ticket only at commit. A refused result must leave
     // the live name anchored to the preceding publication.
     pub(in crate::arch::x86_64) fn commit_android_named_successor(
@@ -289,6 +336,9 @@ impl owned_execution_group<3> {
         prepared: prepared_scheduler_call_reply<'_>,
         fresh: [u8; name::width],
     ) {
+        if self.android_stack_named() {
+            fail("android_stack_name_required");
+        }
         let (state, checked) = self.next_android_name(&prepared, fresh);
         prepared.commit();
         state.name = Some(checked);
@@ -767,6 +817,7 @@ impl retained {
         let primary_mapping = self.owner.mapping();
         let entry = target.insert(sibling {
             name: None,
+            stack_name: None,
             proposal: staged,
             owner: runtime_mapping::new(plan, ()),
             graft: None,

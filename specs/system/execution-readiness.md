@@ -1,8 +1,8 @@
 # Native execution and compatibility readiness
 
-## Android 16 linker alternate signal stack (2026-12-28)
+## Android 16 linker signal stack name (2026-12-28)
 
-The pinned x86-64 `linker64` runs fourteen times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs fifteen times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -77,6 +77,15 @@ Bionic requests `prctl` with five arguments to name the same range
 the page permissions before retiring the thread. The name request
 remains pending. Signal delivery, replacement and disabling remain open.
 
+The fifteenth launch refuses result 1 on the naming request and then
+returns zero. The supervisor reads all 20 bytes at `0x600089c6` under
+the prepared reply, including the NUL. Only the registered suffix
+receives the label. The guard and the original random-state label
+remain in place. The next call revalidates the thread, both names and
+the guarded allocation. Bionic requests
+`mprotect(0x60180000, 40960, PROT_READ)` on its RELRO range. Three
+inputs are visible. This call remains pending until retirement.
+
 From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
@@ -102,8 +111,9 @@ loading, APKs and framework services remain open.
 [ADR 0263](../../docs/adr/0263-map-the-android-linker-additional-stacks.md) ·
 [ADR 0267](../../docs/adr/0267-protect-the-android-linker-stack-prefix.md) ·
 [ADR 0270](../../docs/adr/0270-register-the-android-linker-signal-stack.md) ·
-[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/317280ca446f224c0a0a29f25936c910e876bc07/README.md) ·
-[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Signal%20Stack.md)
+[ADR 0272](../../docs/adr/0272-name-the-android-linker-signal-stack.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a417407d5d580c2526723fc1e23ec9632fc12200/README.md) ·
+[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20Signal%20Stack%20Name.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

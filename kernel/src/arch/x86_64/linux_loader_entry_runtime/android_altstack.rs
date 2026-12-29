@@ -105,6 +105,23 @@ pub(super) fn reject(state: &mut runtime, result: u64) {
         .unwrap_or_else(|| fail("android_altstack_refusal"));
 }
 
+pub(super) fn can_name(state: &runtime) -> bool {
+    let call = state.pending.as_ref().unwrap();
+    let who = thread(&state.execution, call, state.incarnation, state.fs.after);
+    let args = state.boundaries[14].arguments;
+    state
+        .android
+        .altstack
+        .advance(who, call.correlation_words(), [args[2], args[3]])
+        .is_some()
+}
+
+pub(super) enum action {
+    register(u64),
+    name,
+    retire([u64; 2]),
+}
+
 pub(super) fn prepare(
     binding: &stack_registration,
     execution: &mut owned_execution_group<3>,
@@ -112,33 +129,36 @@ pub(super) fn prepare(
     prepared: &prepared_scheduler_call_reply<'_>,
     request: &boundary,
     incarnation: u64,
-    result: Option<u64>,
+    operation: action,
 ) -> stack_registration {
     let call = prepared.authorization();
     let who = thread(execution, call, incarnation, request.fs_base);
     let ticket = call.correlation_words();
-    if let Some(bits) = result {
-        let mut fresh = [0; width];
-        let address = source(execution, request);
-        execution
-            .copy_from_suspended_caller(
-                prepared.tasks(),
-                circles,
-                prepared.scheduler(),
-                call,
-                address,
-                &mut fresh,
-            )
-            .unwrap_or_else(|_| fail("android_altstack_reread"));
-        let next = binding.prepare(who, ticket, &fresh, bits);
-        random::erase(&mut fresh);
-        next.unwrap_or_else(|| fail("android_altstack_prepare"))
-    } else {
-        // The descriptor is ordinary caller memory again. Use the live
-        // thread binding and the new request, never the old input pointer.
-        binding
-            .retire(who, ticket, [request.arguments[2], request.arguments[3]])
-            .unwrap_or_else(|| fail("android_altstack_retire"))
+    match operation {
+        action::register(bits) => {
+            let mut fresh = [0; width];
+            let address = source(execution, request);
+            execution
+                .copy_from_suspended_caller(
+                    prepared.tasks(),
+                    circles,
+                    prepared.scheduler(),
+                    call,
+                    address,
+                    &mut fresh,
+                )
+                .unwrap_or_else(|_| fail("android_altstack_reread"));
+            let next = binding.prepare(who, ticket, &fresh, bits);
+            random::erase(&mut fresh);
+            next.unwrap_or_else(|| fail("android_altstack_prepare"))
+        }
+        // Once registered, never consult the old stack_t pointer again.
+        action::name => binding
+            .advance(who, ticket, [request.arguments[2], request.arguments[3]])
+            .unwrap_or_else(|| fail("android_altstack_name")),
+        action::retire(span) => binding
+            .retire(who, ticket, span)
+            .unwrap_or_else(|| fail("android_altstack_retire")),
     }
 }
 

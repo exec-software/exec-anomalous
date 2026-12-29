@@ -20,6 +20,10 @@ pub(in crate::arch::x86_64) fn arguments(sequence: u64, raw: [u64; 6]) -> Option
         15 if matches!(raw, [0x5356_4d41, 0, 0x1_8000_4000, 0x8000, 0x6000_89c6, _]) => {
             Some([raw[0], raw[1], raw[2], raw[3], raw[4], 0])
         }
+        // Only the three inputs of the linker's read-only RELRO request.
+        16 if matches!(raw, [0x6018_0000, 0xa000, 1, ..]) => {
+            Some([raw[0], raw[1], raw[2], 0, 0, 0])
+        }
         _ => None,
     }
 }
@@ -28,7 +32,7 @@ pub(super) fn argument_count(sequence: u64) -> u64 {
     match sequence {
         11 => 1,
         12 => 6,
-        13 => 3,
+        13 | 16 => 3,
         14 => 2,
         15 => 5,
         _ => unreachable!(),
@@ -129,6 +133,23 @@ mod tests {
             ]
         );
         assert_eq!(arguments(16, raw), None);
+    }
+
+    #[test]
+    fn relro_hold_exposes_only_the_exact_read_only_request() {
+        let raw = [0x6018_0000, 0xa000, 1, 11, 22, 33];
+        assert_eq!(arguments(16, raw), Some([raw[0], raw[1], 1, 0, 0, 0]));
+        for i in 0..3 {
+            for bit in 0..64 {
+                let mut changed = raw;
+                changed[i] ^= 1 << bit;
+                assert_eq!(arguments(16, changed), None);
+            }
+        }
+        assert_eq!(arguments(13, raw), None);
+        assert_eq!(arguments(17, raw), None);
+        let words = core::array::from_fn(|i| i as u64 + 1);
+        assert_eq!(frame(&words, 16), frame(&words, 13));
     }
 
     #[test]
