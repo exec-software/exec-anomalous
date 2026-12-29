@@ -287,7 +287,9 @@ fn run_owned(
             queue = workspace_queue::attach(&root, framebuffer, state == 1 && id == 0x1111_1234);
             if let Some(link) = &queue {
                 let provider = link.provider;
-                context.register_8 |= u64::from(provider) << 32;
+                // Private selectors 5 and 6 enable logical and guarded
+                // copies respectively. Both keep the Radeon provider.
+                context.register_8 |= u64::from(link.selector()) << 32;
                 let _ = writeln!(
                     serial_port::com1(),
                     r#"{{"schema":1,"event":"workspace.queue_ready","level":"info","provider":{provider}}}"#
@@ -688,6 +690,21 @@ fn queue_chunk(
             .map_err(|_| "workspace_queue_row")?;
     }
     let (sequence, chunks) = link.finish()?;
+    if let Some(mode) = link.sdma {
+        let slot = (sequence - 1) & 1;
+        if let Some(ib) = mode.command_page(slot) {
+            let _ = writeln!(
+                serial_port::com1(),
+                r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"sdma_slot":{slot},"sdma_ib":{ib}}}"#
+            );
+            return Ok(());
+        }
+        let _ = writeln!(
+            serial_port::com1(),
+            r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"sdma_slot":{slot}}}"#
+        );
+        return Ok(());
+    }
     let _ = writeln!(
         serial_port::com1(),
         r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks}}}"#

@@ -22,6 +22,7 @@ def _required_units(root: Path, name: str) -> tuple[str, ...]:
         "uniscreen-smoke",
         *system._uniscreen_radeon,
         "uniscreen-queue-image",
+        "uniscreen-sdma-guest-smoke",
         *system._uniscreen_queue,
     ):
         # Cargo loads the whole workspace before running xtask. Follow its
@@ -32,6 +33,8 @@ def _required_units(root: Path, name: str) -> tuple[str, ...]:
             raise ValueError("expected a workspace.members list in Cargo.toml")
         mounts = (m for m in members if m.startswith(("crates/", "vessels/")))
         return ("oculus", "vesper/radeon", "vesper/edid", "vessels/atoma", *mounts)
+    if name in ("vesper-sdma-policy-smoke", "vesper-sdma-memory-smoke"):
+        return ("vesper/radeon",)
     if name == "uniscreen-render-smoke":
         # rustc compiles the standalone rasterizer without Cargo.
         return ("vessels/workspace-service",)
