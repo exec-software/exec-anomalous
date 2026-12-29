@@ -9,7 +9,7 @@ default branch leaves that selection unchanged.
 | Selection | Contents |
 | --- | --- |
 | `./setup.sh` | 47 projects including 21 libraries, 19 vessels, four tool suites, the frame references, Oculus and Eidolon |
-| `./setup.sh --components` | All 53 public projects, adding Radeon, EDID, Atoma, Cleanup and both [Covenant units](#covenant) |
+| `./setup.sh --components` | All 55 public projects, adding Radeon, EDID, Atoma, Cleanup, both [Covenant units](#covenant) and both [guest projects](#hag-and-beholdd) |
 | Separate private checkout | Effigy and Matrix stay uninitialized in both public selections |
 
 The [inventory](../tools/source_units.py) records each version and commit.
@@ -54,6 +54,36 @@ The example changes `nilf-compiler` from `v1-rc.1` to `v1` and keeps
 `nilf-interpreter` at `v1`. The sample digests are illustrative. The
 [hosted manager](../specs/system/package-management.md#operator-workflow)
 checks signed releases and actual objects before installation.
+
+## HAG and Beholdd
+
+Two guest projects are pinned from the repositories their consumers already
+reference rather than from the `exec-anomalous-<area>-<project>` scheme, so the
+inventory names each one in the unit's `repo` field. Both are independent
+Cargo workspaces packaged through the Execute Starter Kit's external project
+driver, and neither is a build input of this repository.
+
+| Unit | Repository | Release | What it is |
+| --- | --- | --- | --- |
+| `grimoire/hag` | `exec-hag` | `v4` | Budgeted native hardware resources and experimental GPU execution |
+| `vessels/beholdd` | `exec-beholdd` | `v6` | The first [augur](nomenclature.md): a vessel that serves model inference |
+
+```sh
+python3 -I -B tools/source_units.py init grimoire/hag vessels/beholdd
+python3 -I -B tools/source_units.py verify grimoire/hag vessels/beholdd
+```
+
+Mounting either one adds a path, a pin and an inventory entry. It creates no
+dependency: nothing in the kernel or any vessel links against HAG, and the
+engineering sequence stays the one in
+[ADR 0179](adr/0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md)
+— the `no_std` portable core, then the transport trait, then a governed device
+grant. Anomalous still draws its desktop in software.
+
+Beholdd vendors HAG `v3` in `vessels/beholdd/vendor/exec-hag/` while
+`grimoire/hag` pins `v4`, so the workspace carries two HAG revisions and a
+reader must not assume they agree. See
+[ADR 0284](adr/0284-mount-hag-and-beholdd-in-the-gigarepo.md).
 
 ## Get the sources
 

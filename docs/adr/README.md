@@ -287,6 +287,9 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0279 — Name the Android linker's BSS](0279-name-the-android-linker-bss.md) — Bind a label to the zero-fill suffix and verify the request to protect libc globals.
 - [0280 — Use GPU-packed RGB for Uniscreen](0280-use-gpu-packed-rgb-for-uniscreen.md) — Pack the queue payload during the final paint pass and retain independent alpha checks.
 - [0281 — Present queued RGB8 frames in aligned words](0281-present-queued-rgb8-in-aligned-words.md) — Group Q35 VGA transfers and verify the complete frame before acknowledging it.
+- [0282 — Name the inference vessel Augur](0282-name-the-inference-vessel-augur.md) — Name the vessel kind that serves model inference and keep it distinct from an oracle, a familiar and an agent.
+- [0283 — Require Djinn management for every part repository](0283-require-djinn-management-for-every-part-repository.md) — Require the manifest and declared version Covenant reads, and choose the packaging route by toolchain.
+- [0284 — Mount HAG and Beholdd in the gigarepo](0284-mount-hag-and-beholdd-in-the-gigarepo.md) — Pin both as guest units at their area paths without creating a source dependency.
 
 ### Decision numbers in earlier branches
 
