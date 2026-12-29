@@ -163,6 +163,7 @@ pub(crate) struct circle_table {
         feature = "native_runtime_test",
         feature = "mixed_workspace_test",
         feature = "owned_multi_region_test",
+        feature = "darwin_dynamic_test",
         feature = "linux_loader_entry_test"
     ))]
     mapping_capacity: u16,
@@ -177,6 +178,7 @@ impl circle_table {
                 feature = "native_runtime_test",
                 feature = "mixed_workspace_test",
                 feature = "owned_multi_region_test",
+                feature = "darwin_dynamic_test",
                 feature = "linux_loader_entry_test"
             ))]
             mapping_capacity: circle_mapping_capacity,
@@ -195,6 +197,20 @@ impl circle_table {
         Self {
             records: [circle_record::empty(); circle_capacity],
             mapping_capacity: 4,
+        }
+    }
+
+    /// Bound the linked caller to the chosen file set and stack.
+    /// The native veil still owns three mappings.
+    #[cfg(feature = "darwin_dynamic_test")]
+    pub(crate) const fn new_darwin_dynamic() -> Self {
+        Self {
+            records: [circle_record::empty(); circle_capacity],
+            mapping_capacity: if cfg!(feature = "darwin_startup_test") {
+                7
+            } else {
+                4
+            },
         }
     }
 
@@ -328,6 +344,7 @@ impl circle_table {
             feature = "native_runtime_test",
             feature = "mixed_workspace_test",
             feature = "owned_multi_region_test",
+            feature = "darwin_dynamic_test",
             feature = "linux_loader_entry_test"
         )))]
         let mapping_limit = circle_mapping_capacity;
@@ -336,6 +353,7 @@ impl circle_table {
             feature = "native_runtime_test",
             feature = "mixed_workspace_test",
             feature = "owned_multi_region_test",
+            feature = "darwin_dynamic_test",
             feature = "linux_loader_entry_test"
         ))]
         let mapping_limit = self.mapping_capacity;

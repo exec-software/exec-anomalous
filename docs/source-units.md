@@ -8,8 +8,8 @@ default branch leaves that selection unchanged.
 
 | Selection | Contents |
 | --- | --- |
-| `./setup.sh` | 47 projects including 21 libraries, 19 vessels, four tool suites, the frame references, Oculus and Eidolon |
-| `./setup.sh --components` | All 55 public projects, adding Radeon, EDID, Atoma, Cleanup, both [Covenant units](#covenant) and both [guest projects](#hag-and-beholdd) |
+| `./setup.sh` | 48 projects including 21 libraries, 19 vessels, four tool suites, the frame references, the Darwin grimoire, Oculus and Eidolon |
+| `./setup.sh --components` | All 56 public projects, adding Radeon, EDID, Atoma, Cleanup, both [Covenant units](#covenant) and both [guest projects](#hag-and-beholdd) |
 | Separate private checkout | Effigy and Matrix stay uninitialized in both public selections |
 
 The [inventory](../tools/source_units.py) records each version and commit.

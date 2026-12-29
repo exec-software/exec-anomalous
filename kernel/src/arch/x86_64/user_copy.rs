@@ -133,6 +133,22 @@ pub(super) fn validate_copy_binding(
     validate_profile_copy_binding::<3>(retained, bounds, tasks, circles, scheduler, identity)
 }
 
+/// A Darwin caller owns text and stack, plus a GOT and dylib when linked.
+/// Only that retained caller uses this check. The veil owns three mappings.
+#[cfg(feature = "darwin_application_test")]
+pub(super) fn validate_darwin_copy_binding(
+    retained: task_identity,
+    bounds: task_bounds,
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    identity: task_identity,
+) -> Result<(), user_copy_error> {
+    validate_profile_copy_binding::<{ super::darwin_mapping::region_count }>(
+        retained, bounds, tasks, circles, scheduler, identity,
+    )
+}
+
 /// Explicit controller-selected nine-region profile; an observed circle count
 /// or user request cannot select this validator.
 #[cfg(any(test, feature = "owned_source_test"))]
@@ -695,6 +711,44 @@ mod tests {
         task_bounds,
     ) {
         live_group::<2>()
+    }
+
+    #[cfg(feature = "darwin_application_test")]
+    #[test]
+    fn darwin_copy_binding_keeps_the_native_veil_on_its_own_profile() {
+        #[cfg(not(feature = "darwin_dynamic_test"))]
+        let (tasks, mut circles, scheduler, [current, peer], bounds) = live_pair();
+        #[cfg(feature = "darwin_dynamic_test")]
+        let (tasks, mut circles, scheduler, [current, peer], bounds) =
+            live_group_with_circles(circle_table::new_darwin_dynamic());
+        assert_eq!(
+            validate_darwin_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
+            Err(user_copy_error::circle_binding)
+        );
+        #[cfg(not(feature = "darwin_dynamic_test"))]
+        circles
+            .detach_child(current.circle(), circle_child_kind::mapping)
+            .unwrap();
+        #[cfg(feature = "darwin_dynamic_test")]
+        circles
+            .attach_children(
+                current.circle(),
+                circle_child_kind::mapping,
+                super::super::darwin_mapping::region_count - 3,
+            )
+            .unwrap();
+        assert_eq!(
+            validate_darwin_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
+            Ok(())
+        );
+        assert_eq!(
+            validate_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
+            Err(user_copy_error::circle_binding)
+        );
+        assert_eq!(
+            validate_darwin_copy_binding(peer, bounds, &tasks, &circles, &scheduler, current),
+            Err(user_copy_error::task_binding)
+        );
     }
 
     #[test]

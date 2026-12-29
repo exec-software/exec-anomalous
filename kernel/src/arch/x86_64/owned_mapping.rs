@@ -2581,6 +2581,137 @@ mod tests {
         finish(&mut owner, &mut allocator, &mut memory);
     }
 
+    #[cfg(feature = "darwin_application_test")]
+    #[test]
+    fn darwin_user_text_and_stack_preserve_the_supervisor_only_low_branch() {
+        use super::super::darwin_mapping::{darwin_stack_top, plan};
+        use super::super::prepared_launch::prepared_launch;
+        #[cfg(not(feature = "darwin_dynamic_test"))]
+        use super::super::user_entry_plan::user_entry_plan;
+        use crate::circle::circle_table;
+        use crate::task::task_table;
+
+        let user = plan().unwrap();
+        let alias = (frame_count as u64 + 8) * page_size | present | writable | paging::no_execute;
+        let resident = resident_plan::new_with_ancestry(
+            &user,
+            &[resident_request {
+                virtual_address: 0x100000,
+                page_count: 1,
+                permissions: page_permissions {
+                    user: false,
+                    ..read_execute
+                },
+            }],
+            alias,
+            9,
+        )
+        .unwrap();
+        #[cfg(not(feature = "darwin_dynamic_test"))]
+        let admission =
+            user_entry_plan::new(&user, 0, 400, 0x1_0000_0168, 1, darwin_stack_top).unwrap();
+        #[cfg(feature = "darwin_dynamic_test")]
+        let admission = super::super::darwin_dynamic_fixture::admission(&user).unwrap();
+        let entry = admission.bounds().entry();
+        let mapping = staged_mapping::new_resident(user, resident).unwrap();
+        let mut launch = prepared_launch::new_darwin(mapping, admission);
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let baseline = allocator.accounting();
+        let mut memory = fake_memory::new();
+        #[cfg(not(feature = "darwin_dynamic_test"))]
+        let mut circles = circle_table::new();
+        #[cfg(feature = "darwin_dynamic_test")]
+        let mut circles = circle_table::new_darwin_dynamic();
+        // SAFETY: Only the isolated vector backs this inactive launch.
+        // No synthetic page will be executed.
+        unsafe {
+            launch.prepare(
+                &mut allocator,
+                &mut memory,
+                &mut circles,
+                |mapping, memory| {
+                    mapping
+                        .plan()
+                        .regions()
+                        .enumerate()
+                        .filter(|(_, region)| region.permissions().executable)
+                        .all(|(index, _)| {
+                            let words = memory.bounds(mapping.data_range(index).unwrap()).unwrap();
+                            memory.words[words.clone()].fill(0x9090_9090_9090_9090);
+                            memory.words[words]
+                                .iter()
+                                .all(|word| *word == 0x9090_9090_9090_9090)
+                        })
+                },
+            )
+        }
+        .unwrap();
+        assert!(launch.is_darwin_caller());
+        let count = super::super::darwin_mapping::region_count;
+        assert_eq!(launch.stack_region(), usize::from(count) - 1);
+        assert_eq!(allocator.accounting().table_owned, 9);
+        assert_eq!(allocator.accounting().data_owned, usize::from(count) + 1);
+        assert_eq!(circles.accounting().mappings, usize::from(count));
+        let root = launch.mapping().root_address().unwrap();
+        for (address, user, can_write, executable) in [
+            (0x100000, false, false, true),
+            (entry, true, false, true),
+            #[cfg(feature = "darwin_dynamic_test")]
+            (0x1_0000_1000, true, false, false),
+            #[cfg(feature = "darwin_dynamic_test")]
+            (0x1_0000_3210, true, false, true),
+            #[cfg(feature = "darwin_startup_test")]
+            (0x1_0000_4000, true, false, false),
+            #[cfg(feature = "darwin_startup_test")]
+            (0x1_0000_6386, true, false, true),
+            #[cfg(feature = "darwin_startup_test")]
+            (0x1_0000_7000, true, false, false),
+            (darwin_stack_top - 2 * page_size, true, true, false),
+            (darwin_stack_top - 1, true, true, false),
+        ] {
+            let path = memory.path(root, address).unwrap();
+            assert_eq!(
+                paging::effective_permissions_from_path(&path),
+                effective_permissions {
+                    present: true,
+                    user,
+                    writable: can_write,
+                    executable
+                }
+            );
+        }
+        for gap in [
+            0,
+            0x400000,
+            0x800000,
+            0xffff_ffff,
+            #[cfg(not(feature = "darwin_dynamic_test"))]
+            0x1_0000_1000,
+            0x1_0000_2000,
+            #[cfg(not(feature = "darwin_startup_test"))]
+            0x1_0000_4000,
+            0x1_0000_5000,
+            0x1_0000_8000,
+            darwin_stack_top - 2 * page_size - 1,
+            darwin_stack_top,
+        ] {
+            assert!(memory.path(root, gap).is_none(), "gap {gap:x}");
+        }
+        // SAFETY: No root, task or continuation has consumed these mappings.
+        unsafe {
+            launch.cancel(
+                &mut allocator,
+                &mut memory,
+                &mut task_table::new(),
+                &mut circles,
+            )
+        }
+        .unwrap();
+        assert_eq!(allocator.accounting(), baseline);
+        assert_eq!(circles.accounting(), circle_table::new().accounting());
+    }
+
     #[test]
     fn supplemental_supervisor_paths_preserve_permissions_gaps_and_hardware_bits() {
         for high_only in [false, true] {

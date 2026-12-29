@@ -14,10 +14,15 @@ use anomalous_desktop_transport::{
     retained_host_transaction_fixture, surface_snapshot_v1_byte_count,
 };
 
+use darwin_application_smoke::profile as darwin_profile;
+
 mod android_process;
 mod application_profile_smoke;
 mod conversation_preferences_proof;
+mod darwin_application_smoke;
 mod darwin_process;
+mod darwin_runtime_artifact;
+mod darwin_veil_artifact;
 mod desktop_dev;
 mod desktop_preferences_proof;
 mod dispatcher_smoke;
@@ -869,6 +874,12 @@ const all_kernel_features: &[&str] = &[
     native_relaunch_smoke::feature,
     elf_relaunch_smoke::feature,
     elf_application_smoke::feature,
+    darwin_application_smoke::feature,
+    darwin_application_smoke::runtime_feature,
+    darwin_application_smoke::c_feature,
+    darwin_application_smoke::dynamic_feature,
+    darwin_application_smoke::startup_feature,
+    darwin_application_smoke::discovery_feature,
     linux_application_smoke::feature,
     veil_application_smoke::feature,
     shared_veil_smoke::feature,
@@ -2352,6 +2363,39 @@ fn run() -> Result<(), String> {
         Some("darwin-image-inspect") => {
             return darwin_process::inspect_image(env::args_os().skip(2).collect());
         }
+        Some(
+            command @ ("verify-darwin-application-log"
+            | "verify-darwin-application"
+            | "verify-darwin-runtime-log"
+            | "verify-darwin-c-log"
+            | "verify-darwin-dynamic-log"
+            | "verify-darwin-startup-log"),
+        ) => {
+            let kind = match command {
+                "verify-darwin-c-log" => darwin_profile::c,
+                "verify-darwin-dynamic-log" => darwin_profile::dynamic,
+                "verify-darwin-startup-log" => darwin_profile::startup,
+                "verify-darwin-runtime-log" => darwin_profile::runtime,
+                _ => darwin_profile::application,
+            };
+            let mut args = env::args_os().skip(2);
+            let path = args
+                .next()
+                .ok_or_else(|| format!("verify-darwin-{}-log requires a log path", kind.name()))?;
+            reject_extra_arguments(args)?;
+            return darwin_application_smoke::replay(kind, Path::new(&path));
+        }
+        Some("verify-darwin-discovery-log") => {
+            let mut arguments = env::args_os().skip(2);
+            let usage = "verify-darwin-discovery-log requires PROGRAM LOG";
+            let program = arguments.next().ok_or(usage)?;
+            let log = arguments.next().ok_or(usage)?;
+            reject_extra_arguments(arguments)?;
+            return darwin_application_smoke::discovery::replay(
+                Path::new(&program),
+                Path::new(&log),
+            );
+        }
         Some("linux-image-inspect") => {
             return linux_process::inspect_image(env::args_os().skip(2).collect());
         }
@@ -3164,6 +3208,61 @@ fn run() -> Result<(), String> {
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             veil_application_smoke::verify_transcript(&transcript)
         }
+        Some("darwin-application-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::application).map(|_| ())
+        }
+        Some("darwin-application-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke(darwin_profile::application)
+        }
+        Some("darwin-runtime-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::runtime).map(|_| ())
+        }
+        Some("darwin-runtime-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke(darwin_profile::runtime)
+        }
+        Some("darwin-c-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::c).map(|_| ())
+        }
+        Some("darwin-c-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke(darwin_profile::c)
+        }
+        Some("darwin-dynamic-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::dynamic).map(|_| ())
+        }
+        Some("darwin-dynamic-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke(darwin_profile::dynamic)
+        }
+        Some("darwin-startup-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::startup).map(|_| ())
+        }
+        Some("darwin-startup-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::smoke(darwin_profile::startup)
+        }
+        Some("darwin-discovery-image") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::build(darwin_profile::discovery).map(|_| ())
+        }
+        Some("darwin-discovery-smoke") => {
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::discovery::smoke()
+        }
+        Some("darwin-discovery-run") => {
+            let program = arguments
+                .next()
+                .ok_or("darwin-discovery-run requires PROGRAM")?;
+            reject_extra_arguments(arguments)?;
+            darwin_application_smoke::discovery::run(Path::new(&program))
+        }
         Some("linux-application-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3904,6 +4003,36 @@ fn build_semantic_presentation_image(
 
 fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     let mut expanded = features.to_vec();
+    // The standalone selections use dependency order, including when
+    // callers supply only the most specific feature.
+    for (child, parent) in [
+        (
+            darwin_application_smoke::discovery_feature,
+            darwin_application_smoke::startup_feature,
+        ),
+        (
+            darwin_application_smoke::startup_feature,
+            darwin_application_smoke::dynamic_feature,
+        ),
+        (
+            darwin_application_smoke::dynamic_feature,
+            darwin_application_smoke::c_feature,
+        ),
+        (
+            darwin_application_smoke::c_feature,
+            darwin_application_smoke::runtime_feature,
+        ),
+        (
+            darwin_application_smoke::runtime_feature,
+            darwin_application_smoke::feature,
+        ),
+    ] {
+        if let Some(index) = expanded.iter().position(|&f| f == child)
+            && !expanded.contains(&parent)
+        {
+            expanded.insert(index, parent);
+        }
+    }
     if expanded.contains(&native_setup_bridge_smoke::baseline::feature)
         && !expanded.contains(&native_setup_bridge_smoke::persistence::feature)
     {
@@ -4094,6 +4223,17 @@ fn build_image_for_service(
     } else {
         None
     };
+    let (darwin_payload, darwin_veil) =
+        if let Some(kind) = darwin_application_smoke::selected(kernel_features) {
+            (
+                Some(darwin_application_smoke::package_image(
+                    &root, &build, kind,
+                )?),
+                Some(darwin_veil_artifact::package_image(&root, &build)?),
+            )
+        } else {
+            (None, None)
+        };
     let linux_payload = if linux_application_smoke::selected(kernel_features) {
         Some(linux_application_artifact::package_image(&root, &build)?)
     } else {
@@ -4268,9 +4408,14 @@ fn build_image_for_service(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        source_write_payload
+        darwin_payload
             .as_ref()
             .map(|artifact| artifact.object.as_path())
+            .or_else(|| {
+                source_write_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
             .or_else(|| {
                 source_execute_payload
                     .as_ref()
@@ -4372,8 +4517,10 @@ fn build_image_for_service(
                     .map(|artifact| artifact.object.as_path())
             }),
         kernel_link_options {
+            companion_payload: darwin_veil,
             resident_padding,
             discard_unreferenced_sections: service.is_uniscreen()
+                || darwin_payload.is_some()
                 || native_editor_workspace::selected(kernel_features)
                 || shared_veil_smoke::selected(kernel_features)
                 || linux_tls_smoke::selected(kernel_features)
@@ -4394,6 +4541,9 @@ fn build_image_for_service(
                 || elf_relaunch_smoke::selected(kernel_features),
         },
     )?;
+    if let Some(artifact) = &darwin_payload {
+        darwin_application_smoke::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
     if let Some(artifact) = source_write_payload.as_ref() {
         source_write_artifact::inspect_image(&root, &kernel_elf, artifact)?;
     }
@@ -4547,7 +4697,16 @@ fn build_image_for_service(
         .map_err(|error| format!("write {}: {error}", manifest_path.display()))?;
 
     let stage_1 = build_stage_1(&root, &build)?;
-    let image = build.join(if source_zero_smoke::selected(kernel_features) {
+    let image = build.join(if let Some(artifact) = &darwin_payload {
+        match artifact.kind {
+            darwin_profile::application => "darwin-application-test.img",
+            darwin_profile::runtime => "darwin-runtime-test.img",
+            darwin_profile::c => "darwin-c-test.img",
+            darwin_profile::dynamic => "darwin-dynamic-test.img",
+            darwin_profile::startup => "darwin-startup-test.img",
+            darwin_profile::discovery => "darwin-discovery-test.img",
+        }
+    } else if source_zero_smoke::selected(kernel_features) {
         "source-mapping-zero-test.img"
     } else if source_write_smoke::selected(kernel_features) {
         "source-mapping-write-test.img"
@@ -4715,6 +4874,7 @@ fn build_kernel(root: &Path, kernel_features: &[&str]) -> Result<(), String> {
 }
 
 struct kernel_link_options {
+    companion_payload: Option<PathBuf>,
     discard_unreferenced_sections: bool,
     resident_padding: Option<u32>,
 }
@@ -4758,6 +4918,9 @@ fn link_kernel(
     }
     if let Some(payload) = application_payload {
         arguments.push(payload.to_path_buf().into_os_string());
+    }
+    if let Some(companion) = options.companion_payload {
+        arguments.push(companion.into_os_string());
     }
     if let Some(payload) = workspace_payload {
         arguments.push(payload.to_path_buf().into_os_string());
@@ -7567,6 +7730,7 @@ fn inspect_normal_feature_exclusion(
     native_relaunch_artifact::verify_absent(&symbol_listing, &bytes)?;
     elf_relaunch_artifact::verify_absent(&symbol_listing, &bytes)?;
     elf_application_artifact::verify_absent(&symbol_listing, &bytes)?;
+    darwin_application_smoke::verify_absent(&symbol_listing, &bytes)?;
     linux_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     veil_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     linux_tls_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -17248,6 +17412,25 @@ Usage:\n\
   cargo xtask linux-application-inspect inspect the Linux producer and deployment image\n\
   cargo xtask android-image-inspect PROGRAM inspect a native API 35 Android PIE\n\
   cargo xtask darwin-fixture-build OUTPUT write the self-built Mach-O fixture\n\
+  cargo xtask darwin-application-image build the fixed x86-64 Mach-O guest image\n\
+  cargo xtask darwin-application-smoke verify Darwin write and exit at 96M and 320M\n\
+  cargo xtask verify-darwin-application-log LOG replay the Darwin guest evidence\n\
+  cargo xtask darwin-runtime-image build the statically linked Darwin runtime guest\n\
+  cargo xtask darwin-runtime-smoke verify write, errno and exit at 96M and 320M\n\
+  cargo xtask verify-darwin-runtime-log LOG replay the Darwin runtime evidence\n\
+  cargo xtask darwin-c-image build the freestanding Darwin C consumer\n\
+  cargo xtask darwin-c-smoke verify the static C caller at 96M and 320M\n\
+  cargo xtask verify-darwin-c-log LOG replay the Darwin C guest evidence\n\
+  cargo xtask darwin-dynamic-image build an unresolved PIE and separate Ny dylib\n\
+  cargo xtask darwin-dynamic-smoke verify guest binding at 96M and 320M\n\
+  cargo xtask verify-darwin-dynamic-log LOG replay the dynamic Darwin guest evidence\n\
+  cargo xtask darwin-startup-image build a PIE and two dependent dylibs\n\
+  cargo xtask darwin-startup-smoke verify binding, rebasing and initialization\n\
+  cargo xtask verify-darwin-startup-log LOG replay the Darwin library startup evidence\n\
+  cargo xtask darwin-discovery-image build the Darwin guest with a two-library catalog\n\
+  cargo xtask darwin-discovery-smoke verify dependency discovery and sliding at 96M and 320M\n\
+  cargo xtask darwin-discovery-run PROGRAM boot a separate Darwin PIE with the library catalog\n\
+  cargo xtask verify-darwin-discovery-log PROGRAM LOG verify the guest transcript against the PIE\n\
   cargo xtask darwin-image-inspect PROGRAM inspect one thin x86-64 Mach-O image\n\
   cargo xtask android-process-inspect PROGRAM LINKER64 LIBC LIBDL RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan Bionic startup without execution\n\
   cargo xtask linux-image-inspect PATH BIAS executable|shared-object inspect an unchanged Linux ELF\n\
@@ -21429,6 +21612,40 @@ mod tests {
     }
 
     #[test]
+    fn darwin_discovery_selects_only_the_complete_standalone_profile() {
+        use darwin_application_smoke::{
+            c_feature, discovery_feature, dynamic_feature, feature, runtime_feature, selected,
+            startup_feature,
+        };
+
+        let chain = [
+            feature,
+            runtime_feature,
+            c_feature,
+            dynamic_feature,
+            startup_feature,
+            discovery_feature,
+        ];
+        assert_eq!(build_feature_dependencies(&[discovery_feature]), chain);
+        assert_eq!(build_feature_dependencies(&chain), chain);
+        assert_eq!(selected(&chain), Some(darwin_profile::discovery));
+        assert_eq!(selected(&chain[..5]), Some(darwin_profile::startup));
+        for index in 0..chain.len() - 1 {
+            let mut incomplete = chain.to_vec();
+            incomplete.remove(index);
+            assert_eq!(selected(&incomplete), None);
+            let mut reordered = chain;
+            reordered.swap(index, index + 1);
+            assert_eq!(selected(&reordered), None);
+        }
+        for &extra in all_kernel_features {
+            let mut mixed = chain.to_vec();
+            mixed.push(extra);
+            assert_eq!(selected(&mixed), None, "{extra}");
+        }
+    }
+
+    #[test]
     fn all_feature_link_sets_are_exact_cumulative_terminal_tiers() {
         const older_features: &[&str] = &[
             "smoke_test",
@@ -21497,6 +21714,12 @@ mod tests {
             native_relaunch_smoke::feature,
             elf_relaunch_smoke::feature,
             elf_application_smoke::feature,
+            darwin_application_smoke::feature,
+            darwin_application_smoke::runtime_feature,
+            darwin_application_smoke::c_feature,
+            darwin_application_smoke::dynamic_feature,
+            darwin_application_smoke::startup_feature,
+            darwin_application_smoke::discovery_feature,
             linux_application_smoke::feature,
             veil_application_smoke::feature,
             shared_veil_smoke::feature,

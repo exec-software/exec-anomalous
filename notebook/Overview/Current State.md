@@ -50,28 +50,104 @@ here, per [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourse
 and the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit).
 Keep the Apple feasibility review and Linux multi-read case open.
 
-## macOS — host adapter only, nothing runs
+## Darwin x86-64 — external clients on one disk
 
-An inert host adapter admits one thin x86-64 Mach-O program or dynamic
-linker and describes what loading it would require. It maps, relocates
-and executes nothing, and no Apple binary has been read. The Darwin trap
-classes and the carry-flag return contract are implemented and tested
-beside it.
+`./djinn run -- darwin-discovery-smoke` boots two Dimension clients
+against the same two libraries. The guest resolves the transitive
+provider even when the client omits it. All three image bases change
+between 96 and 320 MiB. A third C client linked outside the build also
+passed under TCG and KVM. Its compiler checks cover six optimization
+levels and both orders of the library arguments.
 
-Run `./djinn run -- darwin-image-inspect`, which also runs inside
-`./djinn check`. It writes a self-built 403-byte `LC_UNIXTHREAD` image
-whose only code is raw `write` and `exit` traps, reads it back, and where
-an `llvm-readobj` is reachable compares every segment against that
-independent reader. No Apple software, hardware, SDK or binary is needed.
+Use `./djinn run -- darwin-discovery-run PROGRAM` for another client
+that follows the private startup and call contract. The test still
+expects a failed write, a ten-byte retry and a clean exit. Open work
+includes a general process entry stack, variable-length output and
+additional runtime services.
+[Build and run](../../docs/optional-runtime.md#darwin-image-discovery) ·
+[ADR 0314](../../docs/adr/0314-discover-darwin-images-at-boot.md)
 
-A Darwin caller cannot yet be answered at all: the veil completion writes
-one register and never the caller's saved flags, so every BSD failure and
-every two-value success is inexpressible. Closing that is a kernel
-boundary change needing its own record, and it is the next step — a
-program that cannot be told its call failed cannot get far.
+### Two-library startup regression
 
-[ADR 0241](../../docs/adr/0241-admit-a-bounded-thin-mach-o-subset.md) ·
-[Run the checks](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/main/README.md) ·
+`./djinn run -- darwin-startup-smoke` runs the same public C11 object
+against two libraries. The executable lists bindings first. Its
+dependency on reply makes reply the first initializer to run. The
+guest resolves the three C imports, a fourth import into Ny and a
+local pointer in reply. The debugger observed that pointer move from
+`0x3b0` to `0x1000063b0` and the stack marker advance twice before C.
+
+TCG and KVM passed at 96 and 320 MiB. Reversing the two calls,
+skipping the second or supplying the original offset after the load
+stopped the client before C. The normal execution path still uses the
+separate Ny veil and releases every lease. This profile admits one
+fixed graph. Library search, general process startup, other dependency
+graphs and thread-local errno remain open.
+[Build and run](../../docs/optional-runtime.md#darwin-library-startup) ·
+[ADR 0313](../../docs/adr/0313-initialize-darwin-library-dependencies.md)
+
+### Single-library regression
+
+`./djinn run -- darwin-dynamic-smoke` embeds an unresolved executable
+and a separate [Darwin library](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/5a062b502aa3633b2e9c6766bca8ebba06235e3a).
+The [adapter](https://github.com/exec-software/exec-anomalous-crates-macho-adapter/tree/edf6bba0323b19439ed21fed1318ea2f8e41b3fb)
+matches the three chained imports to the library's export trie. The guest
+installs the addresses before entering user mode. GDB observed the live
+pointer table and followed all six calls into the library. TCG and KVM
+passed at both memory sizes with the same signed results, errno and exit
+status as the static C client. Both files remain pinned in this profile.
+[Build and run](../../docs/optional-runtime.md#darwin-dynamic-linking) ·
+[ADR 0312](../../docs/adr/0312-bind-the-darwin-c-client-to-a-dylib.md)
+
+### Static C11 regression
+
+`./djinn run -- darwin-c-smoke` boots the
+[Dimension C11 client](https://github.com/exec-software/exec-anomalous-dimension/blob/fa3b8a3516798589b028517a5456bce19b7d67cb/code/tests/darwin.c).
+Clang targets x86-64 Darwin. The [runtime archive](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/2d4863490fe1eeb621b160d92345fd521767e207)
+contains native Mach-O objects for the Ny result function and assembly
+bindings. The 1,025-byte executable enters at `0x1000002b0`. The C code
+checks both signed results, the errno value and the identity of the
+errno pointer before it calls `_exit(0)`. TCG and KVM passed at both
+96 and 320 MiB. This profile admits only the reviewed single-threaded
+program. Dynamic loading and per-thread errno remain open.
+[Build and run](../../docs/optional-runtime.md#darwin-c-consumer) ·
+[ADR 0311](../../docs/adr/0311-run-the-darwin-dimension-c-consumer.md)
+
+### Assembly caller regression
+
+`./djinn run -- darwin-runtime-smoke` boots a 768-byte Mach-O. A separate
+caller links the [Darwin dimension](https://github.com/exec-software/exec-anomalous-grimoire-darwin/tree/39584df5a9b031558d2ced2c555e114ffb97df0e)
+and calls `write`, `__error` and `_exit`. It sees -1 with errno 9 on the
+invalid descriptor, then 10 with errno still 9. The guest has one
+thread and a private stack slot. Both sizes passed on TCG and KVM.
+The [additional assembler](../../docs/optional-runtime.md#darwin-runtime)
+provides a standalone Ny function with a full-width result. The installed
+guest SDK and the service protocol stay unchanged.
+[ADR 0310](../../docs/adr/0310-link-an-independent-darwin-runtime.md)
+records the boundary.
+
+### Raw syscall regression
+
+`./djinn run -- darwin-application-smoke` runs a self-built 446-byte
+`LC_UNIXTHREAD` executable in ring three. A Ny veil in a separate address
+space handles its BSD calls. The caller checks carry, RAX and RDX after
+both an invalid write and a successful retry. The first call returns
+`EBADF` without output and preserves the pointer and count for the retry.
+The second writes `anomalous` and a newline. The program then exits with
+status zero.
+
+The same disk passed at 96 and 320 MiB under both TCG and KVM. Changing
+any one of the three return values on either path made the caller trap.
+The [pinned guest SDK](../../docs/optional-runtime.md#pinned-guest-sdk)
+is required to rebuild the disk.
+
+`./djinn run -- darwin-image-inspect` checks the guest bytes against an
+independent assembly and can compare both segments with `llvm-readobj`.
+Supplied files stay on the host. The test needs no Apple binary. External
+programs, dynamic linking, Mach IPC and arm64 remain open.
+
+[ADR 0308](../../docs/adr/0308-run-a-static-darwin-program-through-a-ny-veil.md) ·
+[ADR 0309](../../docs/adr/0309-check-darwin-bsd-replies-in-the-caller.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md) ·
 [Adapter log](../Development/2026-12-27%20Darwin%20Mach-O%20Adapter%20Log.md)
 
 ## Current Linux ELF checkpoint — cat copies standard input and exits
