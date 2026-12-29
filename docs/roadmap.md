@@ -17,7 +17,7 @@ open.
 
 ### Android linker
 
-[The Android linker](adr/0276-protect-the-android-linker-relro-pages.md) now makes its ten
+[The Android linker](adr/0277-protect-the-android-linker-relro-pages.md) now makes its ten
 RELRO pages read-only. Next, handle Bionic's request to name the
 112 KiB zero-fill portion of the following data segment `.bss`.
 Verify the initialized first page stays outside the label, keep the

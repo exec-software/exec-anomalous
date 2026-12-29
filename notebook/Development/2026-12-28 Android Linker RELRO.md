@@ -11,7 +11,7 @@ The sixteenth launch makes the interpreter's ten RELRO pages read-only.
 Bionic then asks to name the next load's zero-fill range `.bss`. The
 guest retires all three tasks with that request pending.
 
-[Decision](../../docs/adr/0276-protect-the-android-linker-relro-pages.md) ·
+[Decision](../../docs/adr/0277-protect-the-android-linker-relro-pages.md) ·
 [Previous launch](2026-12-28%20Android%20Linker%20Signal%20Stack%20Name.md) ·
 [Fixture guide](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/440c326dbfdb6ccc9175ee7ef0b9a6d8c343c0fb/README.md) ·
 [Code tested](https://github.com/exec-software/exec-anomalous/commit/bcd218a646f6891b81c1fb6013615b24a428a82d)

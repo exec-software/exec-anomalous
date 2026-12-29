@@ -127,7 +127,7 @@ loading, APKs and framework services remain open.
 [ADR 0267](../../docs/adr/0267-protect-the-android-linker-stack-prefix.md) ·
 [ADR 0270](../../docs/adr/0270-register-the-android-linker-signal-stack.md) ·
 [ADR 0272](../../docs/adr/0272-name-the-android-linker-signal-stack.md) ·
-[ADR 0276](../../docs/adr/0276-protect-the-android-linker-relro-pages.md) ·
+[ADR 0277](../../docs/adr/0277-protect-the-android-linker-relro-pages.md) ·
 [Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/440c326dbfdb6ccc9175ee7ef0b9a6d8c343c0fb/README.md) ·
 [Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20RELRO.md)
 

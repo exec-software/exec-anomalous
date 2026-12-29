@@ -38,7 +38,7 @@ Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0276](../../docs/adr/0276-protect-the-android-linker-relro-pages.md) ·
+[ADR 0277](../../docs/adr/0277-protect-the-android-linker-relro-pages.md) ·
 [Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/440c326dbfdb6ccc9175ee7ef0b9a6d8c343c0fb/README.md) ·
 [Linker measurements](../Development/2026-12-28%20Android%20Linker%20RELRO.md)
 

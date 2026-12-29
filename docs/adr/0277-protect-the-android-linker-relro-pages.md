@@ -1,4 +1,4 @@
-# ADR 0276 — Protect the Android linker's RELRO pages
+# ADR 0277 — Protect the Android linker's RELRO pages
 
 - Status — Accepted for the pinned Android 16 x86-64 test
 - Date — 2026-12-28
