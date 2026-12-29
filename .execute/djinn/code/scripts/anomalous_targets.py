@@ -164,7 +164,16 @@ _uniscreen_radeon = {
     "uniscreen-radeon-reference": "reference",
 }
 _uniscreen_queue = {
-    f"uniscreen-queue-{mode}": f"queue-{mode}" for mode in ("run", "smoke", "reference")
+    f"uniscreen-{mode}": mode
+    for mode in (
+        "queue-run",
+        "queue-smoke",
+        "queue-reference",
+        "sdma-run",
+        "sdma-smoke",
+        "sdma-va-run",
+        "sdma-va-smoke",
+    )
 }
 _uniscreen_proofs = {
     f"uniscreen-{part}-smoke": part for part in ("drawer", "tooltip", "palette", "shortcut", "card")
@@ -172,6 +181,8 @@ _uniscreen_proofs = {
 _vesper = {
     "vesper": "vesper/radeon/scripts/amd-display.sh",
     "vesper-edid": "vesper/edid/scripts/edid.sh",
+    "vesper-sdma-policy": "vesper/radeon/scripts/sdma-policy.sh",
+    "vesper-sdma-memory": "vesper/radeon/scripts/sdma-test.sh",
 }
 _virtualbox = {
     "virtualbox": "image",
@@ -200,6 +211,11 @@ def targets() -> dict[str, str]:
         "uniscreen-queue-run": "Boot Uniscreen with a shared-memory Radeon renderer",
         "uniscreen-queue-smoke": "Check QEMU scanout and recovery with Radeon",
         "uniscreen-queue-reference": "Check QEMU scanout and recovery with software Mesa",
+        "uniscreen-sdma-va-run": "Boot Uniscreen with guest-translated Radeon copy packets",
+        "uniscreen-sdma-va-smoke": "Verify guest GPU addresses, submission and CPU replay on Radeon",
+        "uniscreen-sdma-run": "Boot Uniscreen with Radeon SDMA readback",
+        "uniscreen-sdma-guest-smoke": "Check guest SDMA commands and CPU replay in QEMU without a GPU",
+        "uniscreen-sdma-smoke": "Check Radeon SDMA readback and recovery in QEMU",
         "uniscreen-render-smoke": "Run the guest rasterizer tests on the host",
         "uniscreen-smoke": "Test the renderer and exercise the Uniscreen guest in QEMU",
         **{
@@ -239,6 +255,13 @@ def targets() -> dict[str, str]:
         "proof": "Run the {} proof",
     }
     for name, script in _vesper.items():
+        if name in ("vesper-sdma-policy", "vesper-sdma-memory"):
+            descriptions[f"{name}-smoke"] = (
+                "Test Radeon SDMA packets and address layout without a GPU"
+                if name == "vesper-sdma-policy"
+                else "Check Radeon mapping, rollback and revocation with simulated DRM"
+            )
+            continue
         driver = Path(script).parts[1]
         descriptions[f"{name}-smoke"] = f"Test the Vesper {driver} driver with fixtures"
         descriptions[f"{name}-probe"] = f"Run the read-only Vesper {driver} host probe"
@@ -976,6 +999,9 @@ def run(root: Path, name: str, args: list[str]) -> int:
             # first so a failed import check can never reuse a stale image.
             work.xtask("uniscreen-image")
             work.command("vesper/radeon/scripts/uniscreen.sh", _uniscreen_radeon[name])
+        elif name == "uniscreen-sdma-guest-smoke":
+            work.xtask("uniscreen-queue-image")
+            work.command("python3", "-B", "scripts/uniscreen-queue.py", "guest-check")
         elif name in _uniscreen_queue:
             work.xtask("uniscreen-queue-image")
             work.command("vesper/radeon/scripts/uniscreen.sh", _uniscreen_queue[name])
