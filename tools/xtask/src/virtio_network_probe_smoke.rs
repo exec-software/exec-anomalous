@@ -17,6 +17,7 @@ pub(super) const queue_event: &str = "kernel.virtio_network_probe.queue";
 pub(super) const buffers_event: &str = "kernel.virtio_network_probe.buffers";
 pub(super) const ready_event: &str = "kernel.virtio_network_probe.ready";
 pub(super) const transmit_event: &str = "kernel.virtio_network_probe.transmit";
+pub(super) const echo_event: &str = "kernel.virtio_network_probe.echo";
 pub(super) const transcript_byte_limit: usize = 1 << 16;
 
 pub(super) fn build() -> Result<built_image, String> {
@@ -943,6 +944,148 @@ fn verify_transmit(
          buffers: {reused} of the replies landed in a buffer that had been used and \
          given back, which only a refilled queue can do."
     );
+    verify_echo(transcript, mac)
+}
+
+/// Check the record for the echo request and the answer to it.
+///
+/// This is the first exchange that is not about the segment. A host that
+/// answers an echo request has read an IPv4 header, checked two separate sums
+/// and routed a reply back, so an answer that matches what was asked is
+/// evidence of rather more than a working queue.
+fn verify_echo(transcript: &str, mac: &str) -> Result<(), String> {
+    let mut seen = None;
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!("malformed structured record on line {}: {error}", index + 1)
+        })?;
+        if record_string(&record, "event") != Some(echo_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{echo_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let record = seen.ok_or_else(|| format!("the transcript has no `{echo_event}`"))?;
+    require_control_header(
+        &record,
+        echo_event,
+        &[
+            "echo_refusal",
+            "gateway_known",
+            "gateway",
+            "echo_sent",
+            "echo_answered",
+            "echo_identifier",
+            "echo_sequence",
+            "echo_payload_intact",
+            "echo_bytes_returned",
+            "echo_polls",
+        ],
+    )?;
+
+    let numbered = |field: &str| -> Result<u64, String> {
+        record_u64(&record, field).ok_or_else(|| {
+            format!("event `{echo_event}` has missing or invalid number field `{field}`")
+        })
+    };
+    let boolean = |field: &str| -> Result<bool, String> {
+        record_bool(&record, field).ok_or_else(|| format!("event `{echo_event}` has no `{field}`"))
+    };
+    let refusal = record_string(&record, "echo_refusal")
+        .ok_or_else(|| format!("event `{echo_event}` has no echo_refusal"))?;
+    if !refusal.is_empty() {
+        return Err(format!(
+            "`{echo_event}` refused to exchange an echo: {refusal}"
+        ));
+    }
+
+    // The gateway's address must have been learned, and must not be this
+    // interface's own: a packet addressed to ourselves never leaves, and would
+    // make the whole exchange a loopback dressed as a round trip.
+    if !boolean("gateway_known")? {
+        return Err(format!(
+            "`{echo_event}` reports the gateway's address was never learned"
+        ));
+    }
+    let gateway = record_string(&record, "gateway")
+        .ok_or_else(|| format!("event `{echo_event}` has no gateway"))?;
+    if gateway.len() != 17 || gateway.split(':').count() != 6 {
+        return Err(format!(
+            "`{echo_event}` reports a gateway of `{gateway}`, which is not six hex octets"
+        ));
+    }
+    if gateway == "00:00:00:00:00:00" || gateway == "ff:ff:ff:ff:ff:ff" {
+        return Err(format!(
+            "`{echo_event}` reports a gateway of `{gateway}`, which no host has"
+        ));
+    }
+    if gateway == mac {
+        return Err(format!(
+            "`{echo_event}` reports the gateway at `{gateway}`, which is this interface's \
+             own address, so nothing left the machine"
+        ));
+    }
+
+    if !boolean("echo_sent")? {
+        return Err(format!("`{echo_event}` never sent the request"));
+    }
+    if !boolean("echo_answered")? {
+        return Err(format!(
+            "`{echo_event}` reports the request was never answered"
+        ));
+    }
+    // The answer has to answer *this* question. A reply carrying someone
+    // else's identifier is a reply and not an answer.
+    let identifier = numbered("echo_identifier")?;
+    let sequence = numbered("echo_sequence")?;
+    if identifier != 0x4558 {
+        return Err(format!(
+            "`{echo_event}` reports an answer to identifier {identifier:#x}; this kernel \
+             asked as 0x4558"
+        ));
+    }
+    if sequence != 1 {
+        return Err(format!(
+            "`{echo_event}` reports an answer to sequence {sequence}; this kernel asked 1"
+        ));
+    }
+    // Echo means the payload comes back unchanged. A reply with the right
+    // headers and a mangled payload is the one failure that would otherwise
+    // read as success.
+    if !boolean("echo_payload_intact")? {
+        return Err(format!(
+            "`{echo_event}` reports the payload did not come back unchanged, so the \
+             host replied without echoing"
+        ));
+    }
+    // Twelve bytes of device header, fourteen of Ethernet, twenty of IPv4,
+    // eight of ICMP and sixteen of payload.
+    let returned = numbered("echo_bytes_returned")?;
+    if returned != 70 {
+        return Err(format!(
+            "`{echo_event}` reports {returned} bytes back; a header, a frame and a \
+             forty-four byte packet is 70"
+        ));
+    }
+    let polls = numbered("echo_polls")?;
+    if polls == 0 {
+        return Err(format!(
+            "`{echo_event}` reports the reply was never waited for"
+        ));
+    }
+
+    println!(
+        "Echo answered by {gateway}, learned by asking: identifier {identifier:#x}, \
+         sequence {sequence}, {returned} bytes back after {polls} read(s), payload \
+         unchanged. The gateway parsed an IPv4 header this kernel wrote and checked \
+         both its sums."
+    );
     Ok(())
 }
 
@@ -1017,7 +1160,41 @@ mod tests {
 
     fn valid_transcript() -> String {
         format!(
-            "{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_ready(),
+            valid_transmit(),
+            valid_echo()
+        )
+    }
+
+    fn valid_echo() -> String {
+        concat!(
+            r#"{"schema":1,"event":"kernel.virtio_network_probe.echo","level":"info","#,
+            r#""echo_refusal":"","gateway_known":true,"gateway":"52:55:0a:00:02:02","#,
+            r#""echo_sent":true,"echo_answered":true,"echo_identifier":17752,"#,
+            r#""echo_sequence":1,"echo_payload_intact":true,"echo_bytes_returned":70,"#,
+            r#""echo_polls":1}"#
+        )
+        .to_string()
+    }
+
+    /// Replace a field's value in the echo record.
+    fn echo_with(field: &str, value: &str) -> String {
+        let mut record = valid_echo();
+        let at = record
+            .find(&format!("\"{field}\":"))
+            .unwrap_or_else(|| panic!("the valid record has no {field}"));
+        let start = at + field.len() + 3;
+        let end = record[start..]
+            .find([',', '}'])
+            .map(|offset| start + offset)
+            .unwrap();
+        record = format!("{}{value}{}", &record[..start], &record[end..]);
+        format!(
+            "{}\n{}\n{}\n{}\n{}\n{record}",
             valid_function(),
             valid_queue(),
             valid_buffers(),
@@ -1065,11 +1242,12 @@ mod tests {
             record = format!("{}{value}{}", &record[..start], &record[end..]);
         }
         format!(
-            "{}\n{}\n{}\n{}\n{record}",
+            "{}\n{}\n{}\n{}\n{record}\n{}",
             valid_function(),
             valid_queue(),
             valid_buffers(),
-            valid_ready()
+            valid_ready(),
+            valid_echo()
         )
     }
 
@@ -1086,11 +1264,12 @@ mod tests {
             .unwrap();
         record = format!("{}{value}{}", &record[..start], &record[end..]);
         format!(
-            "{}\n{}\n{}\n{record}\n{}",
+            "{}\n{}\n{}\n{record}\n{}\n{}",
             valid_function(),
             valid_queue(),
             valid_buffers(),
-            valid_transmit()
+            valid_transmit(),
+            valid_echo()
         )
     }
 
@@ -1109,11 +1288,12 @@ mod tests {
             record = format!("{}{value}{}", &record[..start], &record[end..]);
         }
         format!(
-            "{}\n{}\n{record}\n{}\n{}",
+            "{}\n{}\n{record}\n{}\n{}\n{}",
             valid_function(),
             valid_queue(),
             valid_ready(),
-            valid_transmit()
+            valid_transmit(),
+            valid_echo()
         )
     }
 
@@ -1283,6 +1463,82 @@ mod tests {
             &transmit_with("receive_used_refusal", "\"length_too_long\""),
             "refused to read what arrived: length_too_long",
         );
+    }
+
+    #[test]
+    fn rejects_an_echo_that_was_never_sent_or_never_answered() {
+        rejected_because(&echo_with("echo_sent", "false"), "never sent the request");
+        rejected_because(&echo_with("echo_answered", "false"), "never answered");
+        // What a host that discarded the packet looks like: it checks the sums
+        // and says nothing, which is the quietest failure in the stack.
+        rejected_because(
+            &echo_with("echo_refusal", "\"never_answered\""),
+            "refused to exchange an echo: never_answered",
+        );
+        rejected_because(
+            &echo_with("echo_refusal", "\"gateway_unknown\""),
+            "gateway_unknown",
+        );
+        rejected_because(&echo_with("echo_polls", "0"), "never waited for");
+    }
+
+    #[test]
+    fn rejects_an_answer_to_a_question_this_kernel_did_not_ask() {
+        // A reply carrying someone else's identifier is a reply, not an
+        // answer. On a shared segment both exist.
+        rejected_because(
+            &echo_with("echo_identifier", "4660"),
+            "answer to identifier 0x1234; this kernel asked as 0x4558",
+        );
+        rejected_because(
+            &echo_with("echo_sequence", "2"),
+            "answer to sequence 2; this kernel asked 1",
+        );
+        // Right headers, mangled payload: the one failure that would read as
+        // success if the payload were not checked.
+        rejected_because(
+            &echo_with("echo_payload_intact", "false"),
+            "replied without echoing",
+        );
+        rejected_because(
+            &echo_with("echo_bytes_returned", "64"),
+            "64 bytes back; a header, a frame and a forty-four byte packet is 70",
+        );
+    }
+
+    #[test]
+    fn rejects_a_gateway_that_is_nobody_or_is_us() {
+        rejected_because(
+            &echo_with("gateway_known", "false"),
+            "gateway's address was never learned",
+        );
+        rejected_because(
+            &echo_with("gateway", "\"00:00:00:00:00:00\""),
+            "which no host has",
+        );
+        rejected_because(&echo_with("gateway", "\"52:55:0a\""), "six hex octets");
+        // The interface's own address: a packet addressed to ourselves never
+        // leaves the machine, which would make the whole exchange a loopback
+        // wearing a round trip's clothes.
+        rejected_because(
+            &echo_with("gateway", "\"52:54:00:12:34:56\""),
+            "this interface's own address, so nothing left the machine",
+        );
+    }
+
+    #[test]
+    fn rejects_a_run_whose_echo_record_never_arrived_or_arrived_twice() {
+        let without = format!(
+            "{}\n{}\n{}\n{}\n{}",
+            valid_function(),
+            valid_queue(),
+            valid_buffers(),
+            valid_ready(),
+            valid_transmit()
+        );
+        assert!(verify_transcript(&without).is_err());
+        let doubled = format!("{}\n{}", valid_transcript(), valid_echo());
+        assert!(verify_transcript(&doubled).is_err());
     }
 
     #[test]

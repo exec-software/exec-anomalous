@@ -40,6 +40,40 @@ pub(super) enum frame_error {
     too_short,
 }
 
+/// The ethertypes this kernel writes.
+pub(super) const arp_type: [u8; 2] = [0x08, 0x06];
+pub(super) const internet_type: [u8; 2] = [0x08, 0x00];
+
+/// Write the device header and an Ethernet header, and say where the payload
+/// begins.
+///
+/// Everything a frame carries sits after the same two headers, so this writes
+/// them once and leaves the payload to whoever knows what it means. The
+/// returned offset is where that payload starts, which is the only thing a
+/// caller needs to know about either header.
+pub(super) fn envelope(
+    into: &mut [u8],
+    to: [u8; 6],
+    from: [u8; 6],
+    carrying: [u8; 2],
+    payload_bytes: usize,
+) -> Result<usize, frame_error> {
+    let wanted = header_bytes + ethernet_header_bytes + payload_bytes;
+    if into.len() < wanted {
+        return Err(frame_error::too_short);
+    }
+    // The device's header. Every field zero: no offload is asked for, so the
+    // device transmits the frame as it stands.
+    for byte in into[..header_bytes].iter_mut() {
+        *byte = 0;
+    }
+    let frame = &mut into[header_bytes..];
+    frame[..address_bytes].copy_from_slice(&to);
+    frame[address_bytes..address_bytes * 2].copy_from_slice(&from);
+    frame[address_bytes * 2..ethernet_header_bytes].copy_from_slice(&carrying);
+    Ok(header_bytes + ethernet_header_bytes)
+}
+
 /// Write an ARP request from `mac` asking who has `target`, into `into`.
 ///
 /// Returns how many bytes the device should be told to read, which is the
@@ -51,24 +85,11 @@ pub(super) fn build(
     sender: [u8; 4],
     target: [u8; 4],
 ) -> Result<usize, frame_error> {
-    if into.len() < transmit_bytes {
-        return Err(frame_error::too_short);
-    }
-    // The device's header. Every field zero: no checksum offload is being
-    // asked for, and no segmentation, so the device transmits the frame as
-    // it stands.
-    for byte in into[..header_bytes].iter_mut() {
-        *byte = 0;
-    }
-
-    let frame = &mut into[header_bytes..transmit_bytes];
-    // Ethernet: to everyone, from us, carrying ARP.
-    frame[..address_bytes].copy_from_slice(&[0xff; address_bytes]);
-    frame[address_bytes..address_bytes * 2].copy_from_slice(&mac);
-    frame[address_bytes * 2..ethernet_header_bytes].copy_from_slice(&[0x08, 0x06]);
+    // Broadcast, because the answer is not known yet: that is what asking is.
+    let at = envelope(into, [0xff; address_bytes], mac, arp_type, arp_bytes)?;
 
     // ARP: a request, over Ethernet, about IPv4.
-    let arp = &mut frame[ethernet_header_bytes..];
+    let arp = &mut into[at..at + arp_bytes];
     arp[0..2].copy_from_slice(&[0x00, 0x01]);
     arp[2..4].copy_from_slice(&[0x08, 0x00]);
     arp[4] = address_bytes as u8;

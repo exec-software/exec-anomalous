@@ -187,6 +187,21 @@ pub struct virtio_network_report {
     /// reuse count of zero would mean the buffers were never given back.
     pub buffers_in_use: u16,
     pub descriptors_reused: u16,
+    /// The gateway's hardware address, learned from the ARP reply rather than
+    /// assumed. Without it there is nobody to address a packet to.
+    pub gateway_known: bool,
+    pub gateway: [u8; 6],
+    /// Empty when a reply to the echo request was read, otherwise why not.
+    pub echo_refusal: &'static str,
+    pub echo_sent: bool,
+    pub echo_answered: bool,
+    /// What the answer said about itself, matched against what was asked.
+    pub echo_identifier: u16,
+    pub echo_sequence: u16,
+    pub echo_payload_intact: bool,
+    /// How many bytes of reply arrived, and how many reads it took.
+    pub echo_bytes_returned: u32,
+    pub echo_polls: u32,
 }
 
 /// A virtio common configuration structure reached through the identity map.
@@ -337,6 +352,16 @@ fn reported(
             replies_received: 0,
             buffers_in_use: 0,
             descriptors_reused: 0,
+            gateway_known: false,
+            gateway: [0; 6],
+            echo_refusal: "",
+            echo_sent: false,
+            echo_answered: false,
+            echo_identifier: 0,
+            echo_sequence: 0,
+            echo_payload_intact: false,
+            echo_bytes_returned: 0,
+            echo_polls: 0,
         },
         Err(error) => {
             let (refusal, refused_structure) = refused(error);
@@ -411,6 +436,16 @@ fn reported(
                 replies_received: 0,
                 buffers_in_use: 0,
                 descriptors_reused: 0,
+                gateway_known: false,
+                gateway: [0; 6],
+                echo_refusal: "",
+                echo_sent: false,
+                echo_answered: false,
+                echo_identifier: 0,
+                echo_sequence: 0,
+                echo_payload_intact: false,
+                echo_bytes_returned: 0,
+                echo_polls: 0,
             }
         }
     }
@@ -1161,6 +1196,209 @@ fn exchange(
     }
     report.buffers_in_use = seen.iter().filter(|used| **used).count() as u16;
     report.exchanges_wanted = exchanges;
+
+    // With the gateway's address learned, there is somebody to address a
+    // packet to, which is what the exchange above was for.
+    if report.exchanges_completed == exchanges {
+        echo(
+            report,
+            receive_window,
+            receive,
+            sending,
+            &transmit_window,
+            region,
+            transmit_doorbell,
+            received,
+        );
+    }
+}
+
+/// Ask the gateway to echo a packet, and read what it sends back.
+///
+/// This is the first thing this kernel says that is not about the segment it
+/// is on. An ARP request asks a question only a neighbour can answer; an echo
+/// request is addressed to a host, carried by IPv4, and a host that answers
+/// one has parsed a header, checked two sums and routed a reply back.
+///
+/// The gateway's hardware address comes from the ARP reply read above, which
+/// is the whole reason for having asked.
+#[cfg(not(test))]
+#[allow(clippy::too_many_arguments)]
+fn echo(
+    report: &mut virtio_network_report,
+    receive_window: &device_window,
+    receive: &super::virtqueue::queue_layout,
+    sending: &super::virtqueue::queue_layout,
+    transmit_window: &device_window,
+    region: &device_window,
+    transmit_doorbell: u16,
+    already_received: u16,
+) {
+    use super::internet_echo::{asked, echo_named, packet_bytes, reply, request};
+    use super::virtio_network_frame::{envelope, header_bytes, internet_type};
+    use super::virtqueue_rings::republish;
+    use crate::memory::physical::frame_size;
+
+    const attempts: u32 = 2_000_000;
+    /// 10.0.2.15 and its gateway: what a user-mode backend hands out. Neither
+    /// is reachable off this machine.
+    const here: [u8; 4] = [10, 0, 2, 15];
+    const there: [u8; 4] = [10, 0, 2, 2];
+
+    if !report.gateway_known {
+        report.echo_refusal = "gateway_unknown";
+        return;
+    }
+    let ask = asked {
+        identifier: 0x4558,
+        sequence: 1,
+    };
+    report.echo_identifier = ask.identifier;
+    report.echo_sequence = ask.sequence;
+
+    // The frame: the device's header, an Ethernet header to the gateway, and
+    // the packet. Written into the same buffer the ARP request used, which the
+    // device has finished with.
+    let Some(into) = device_window::new(report.frame_address, frame_size as u32) else {
+        report.echo_refusal = "frame_unreachable";
+        return;
+    };
+    let mut bytes = [0u8; header_bytes + 14 + packet_bytes];
+    let at = match envelope(
+        &mut bytes,
+        report.gateway,
+        report.mac,
+        internet_type,
+        packet_bytes,
+    ) {
+        Ok(at) => at,
+        Err(_) => {
+            report.echo_refusal = "envelope_too_short";
+            return;
+        }
+    };
+    if let Err(error) = request(&mut bytes[at..], here, there, ask) {
+        report.echo_refusal = echo_named(error);
+        return;
+    }
+    for (index, byte) in bytes.iter().enumerate() {
+        if !into.write8(index as u32, *byte) {
+            report.echo_refusal = "frame_write_refused";
+            return;
+        }
+    }
+    // The descriptor still names this buffer; only its length changes, because
+    // the packet is longer than the ARP request was.
+    let sent_bytes = (bytes.len() - header_bytes + header_bytes) as u32;
+    if !transmit_window.write32(sending.descriptor_offset + 8, sent_bytes) {
+        report.echo_refusal = "descriptor_refused";
+        return;
+    }
+    if let Err(error) = republish(sending, transmit_window, 0) {
+        report.echo_refusal = fill_named(error);
+        return;
+    }
+    match notify(region, transmit_doorbell, report.notify_multiplier, 1) {
+        Ok(_) => report.echo_sent = true,
+        Err(error) => {
+            report.echo_refusal = notify_named(error);
+            return;
+        }
+    }
+
+    // The answer. A gateway that answers has done rather more than a
+    // neighbour answering an ARP request, so this is worth waiting for and
+    // worth reading carefully.
+    let mut waited = already_received;
+    for _ in 0..attempts {
+        report.echo_polls = report.echo_polls.wrapping_add(1);
+        let Some(index) = published(receive, receive_window) else {
+            report.echo_refusal = "receive_used_unreadable";
+            return;
+        };
+        if index.wrapping_sub(waited) == 0 {
+            core::hint::spin_loop();
+            continue;
+        }
+        let done = match entry(
+            receive,
+            receive_window,
+            waited % receive.size,
+            report.buffer_length,
+        ) {
+            Ok(done) => done,
+            Err(error) => {
+                report.echo_refusal = used_named(error);
+                return;
+            }
+        };
+        waited = waited.wrapping_add(1);
+        report.echo_bytes_returned = done.written;
+
+        // Read the packet out of the buffer the device filled. Anything that
+        // is not the answer -- another ARP request, a neighbour's traffic --
+        // is passed over rather than refused: arriving at all is not a fault.
+        let at = report.first_buffer_address + u64::from(done.descriptor) * frame_size;
+        let mut packet = [0u8; packet_bytes];
+        let read = read_packet(at, done.written, &mut packet);
+        let _ = republish(receive, receive_window, done.descriptor);
+        let _ = notify(region, report.notify_offset, report.notify_multiplier, 0);
+        if !read {
+            continue;
+        }
+        match reply(&packet, ask) {
+            Ok(answer) => {
+                report.echo_identifier = answer.identifier;
+                report.echo_sequence = answer.sequence;
+                report.echo_payload_intact = answer.payload_intact;
+                report.echo_answered = true;
+                return;
+            }
+            // Not an answer to this question. Keep waiting rather than
+            // refusing: a segment carries other people's packets.
+            Err(_) => continue,
+        }
+    }
+    report.echo_refusal = "never_answered";
+}
+
+/// Copy an arrived IPv4 packet out of the buffer the device filled.
+///
+/// Returns whether the frame carried IPv4 and was long enough to hold a
+/// packet. The Ethernet header is skipped, and the device's own header before
+/// it, neither of which the internet layer knows about.
+#[cfg(not(test))]
+fn read_packet(at: u64, written: u32, into: &mut [u8]) -> bool {
+    use super::virtio_network_frame::{ethernet_header_bytes, header_bytes, internet_type};
+
+    let start = (header_bytes + ethernet_header_bytes) as u32;
+    if written < start {
+        return false;
+    }
+    let Some(arrived) = device_window::new(at, written) else {
+        return false;
+    };
+    let frame = header_bytes as u32;
+    // Only IPv4 frames hold a packet this can read.
+    if arrived.read8(frame + 12) != Some(internet_type[0])
+        || arrived.read8(frame + 13) != Some(internet_type[1])
+    {
+        return false;
+    }
+    for (index, byte) in into.iter_mut().enumerate() {
+        let offset = start + index as u32;
+        if offset >= written {
+            // Shorter than a whole packet: what was read is left in place and
+            // the sums will refuse it, which is the right answer for a frame
+            // that does not hold what it claims.
+            return index > 0;
+        }
+        match arrived.read8(offset) {
+            Some(read) => *byte = read,
+            None => return false,
+        }
+    }
+    true
 }
 
 /// A queue's notification offset, read with that queue selected.
@@ -1240,6 +1478,25 @@ fn read_arrival(report: &mut virtio_network_report, descriptor: u16, written: u3
         && let (Some(high), Some(low)) = (arrived.read8(frame + 20), arrived.read8(frame + 21))
     {
         report.receive_arp_operation = u16::from(high) << 8 | u16::from(low);
+        // An ARP reply names the sender's hardware address, which is the
+        // whole reason for asking: it is the address a packet to that host
+        // has to be sent to. Taking it from the ARP body rather than from the
+        // Ethernet header is what the protocol intends, and the two can
+        // legitimately differ when something answers on another's behalf.
+        if report.receive_arp_operation == 2 {
+            let mut learned = [0u8; 6];
+            let mut whole = true;
+            for (index, byte) in learned.iter_mut().enumerate() {
+                match arrived.read8(frame + 22 + index as u32) {
+                    Some(read) => *byte = read,
+                    None => whole = false,
+                }
+            }
+            if whole && learned != [0; 6] && learned != [0xff; 6] {
+                report.gateway = learned;
+                report.gateway_known = true;
+            }
+        }
     }
 }
 

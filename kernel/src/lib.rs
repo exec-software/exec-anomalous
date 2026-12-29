@@ -314,6 +314,25 @@ pub unsafe extern "C" fn kernel_main(
             report.buffers_in_use,
             report.descriptors_reused
         );
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.echo","level":"info","echo_refusal":"{}","gateway_known":{},"gateway":"{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}","echo_sent":{},"echo_answered":{},"echo_identifier":{},"echo_sequence":{},"echo_payload_intact":{},"echo_bytes_returned":{},"echo_polls":{}}}"#,
+            report.echo_refusal,
+            report.gateway_known,
+            report.gateway[0],
+            report.gateway[1],
+            report.gateway[2],
+            report.gateway[3],
+            report.gateway[4],
+            report.gateway[5],
+            report.echo_sent,
+            report.echo_answered,
+            report.echo_identifier,
+            report.echo_sequence,
+            report.echo_payload_intact,
+            report.echo_bytes_returned,
+            report.echo_polls
+        );
     }
 
     // SAFETY: Memory initialization accepted the optional diagnostic aperture,
