@@ -84,6 +84,7 @@ mod source_zero_smoke;
 mod supervised_renderer_oracle;
 mod veil_application_artifact;
 mod veil_application_smoke;
+mod virtio_network_probe_smoke;
 mod workspace_dev;
 
 const sector_size: u64 = 512;
@@ -879,6 +880,7 @@ const all_kernel_features: &[&str] = &[
     source_execute_smoke::feature,
     source_write_smoke::feature,
     source_zero_smoke::feature,
+    virtio_network_probe_smoke::feature,
 ];
 const semantic_surface_target_name: &str = "x86_64-anomalous-semantic-surface";
 const semantic_surface_target_spec: &str = "targets/x86_64-anomalous-semantic-surface.json";
@@ -2906,6 +2908,26 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_program_smoke::verify_transcript(&transcript)
+        }
+        Some("virtio-network-probe-image") => {
+            reject_extra_arguments(arguments)?;
+            virtio_network_probe_smoke::build().map(|_| ())
+        }
+        Some("virtio-network-probe-smoke") => {
+            reject_extra_arguments(arguments)?;
+            virtio_network_probe_smoke::smoke()
+        }
+        Some("verify-virtio-network-probe-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-virtio-network-probe-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = read_bounded_optional_utf8_file(
+                &path,
+                virtio_network_probe_smoke::transcript_byte_limit,
+            )?;
+            virtio_network_probe_smoke::verify_transcript(&transcript)
         }
         Some("source-mapping-zero-image") => {
             reject_extra_arguments(arguments)?;
@@ -8429,6 +8451,45 @@ fn run_qemu_circle_smoke(
     run_qemu_with_transcript(command, smoke_timeout, move |status, transcript| {
         verify_circle_smoke_output(status, transcript, fault_addresses)
     })
+}
+
+fn run_qemu_virtio_network_probe_smoke(image: &Path) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04")
+        // The backend is restricted, so nothing the guest sends could reach
+        // the host or any network. The guest has no network stack and this
+        // adds none: the device exists to be described, not spoken to.
+        .arg("-netdev")
+        .arg("user,id=probe0,restrict=on")
+        // disable-legacy forces the modern layout, which is the one the
+        // decode expects; a transitional device carries a different
+        // identity and would be a different proof.
+        .arg("-device")
+        .arg("virtio-net-pci,netdev=probe0,disable-legacy=on,disable-modern=off");
+    run_qemu_with_transcript(
+        command,
+        smoke_timeout,
+        verify_virtio_network_probe_smoke_output,
+    )
+}
+
+fn verify_virtio_network_probe_smoke_output(
+    status: ExitStatus,
+    transcript: &str,
+) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report virtio network probe success (process status: {:?})",
+            status.code()
+        ));
+    }
+    virtio_network_probe_smoke::verify_transcript(transcript)
 }
 
 fn run_qemu_control_smoke(image: &Path) -> Result<(), String> {
