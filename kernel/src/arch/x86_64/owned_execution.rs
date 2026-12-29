@@ -2260,13 +2260,14 @@ impl<const task_count: usize> owned_execution_group<task_count> {
 
 #[cfg(feature = "darwin_application_test")]
 impl owned_execution_group<2> {
-    /// Prepare one fixed Mach-O caller and one native veil in disjoint roots.
+    /// Prepare one admitted Mach-O caller and one native veil in disjoint roots.
     /// Payloads supply no role, address-space authority or page budget.
     ///
     /// # Safety
-    /// Same exclusive bootstrap, immutable linked rodata and retained-owner
-    /// contract as `prepare`. The controller has admitted the exact Mach-O
-    /// layout against the fixed plan and the native veil at user_code_base.
+    /// Same exclusive bootstrap and retained-owner contract as `prepare`.
+    /// Inputs are immutable linked rodata or the sealed Darwin BSS copy.
+    /// The controller admitted the exact Mach-O layout against the selected
+    /// plan and the native veil at user_code_base.
     pub(super) unsafe fn prepare_darwin(
         &mut self,
         allocator: &mut frame_allocator<'_>,
@@ -2274,10 +2275,24 @@ impl owned_execution_group<2> {
         image: &'static [u8],
         entry: u64,
         veil: &'static [u8],
-        #[cfg(feature = "darwin_dynamic_test")] link: &super::darwin_dynamic_fixture::linked_image,
+        #[cfg(feature = "darwin_discovery_test")] link: &super::darwin_discovery::linked_image,
+        #[cfg(all(
+            feature = "darwin_dynamic_test",
+            not(feature = "darwin_discovery_test")
+        ))]
+        link: &super::darwin_dynamic_fixture::linked_image,
     ) -> Result<(), &'static str> {
-        use super::darwin_mapping::{darwin_stack_top, plan};
+        use super::darwin_mapping::darwin_stack_top;
+        #[cfg(not(feature = "darwin_discovery_test"))]
+        use super::darwin_mapping::plan;
+        #[cfg(feature = "darwin_discovery_test")]
+        if !super::darwin_discovery::is_provisioned(link.client)
+            || !core::ptr::eq(image, &link.client[..page_size as usize])
+        {
+            return Err("darwin_unsealed_client");
+        }
         for (bytes, limit) in [
+            #[cfg(not(feature = "darwin_discovery_test"))]
             (image, page_size),
             (veil, 2 * page_size),
             #[cfg(feature = "darwin_dynamic_test")]
@@ -2285,7 +2300,10 @@ impl owned_execution_group<2> {
                 link.library,
                 super::darwin_dynamic_fixture::library_size as u64,
             ),
-            #[cfg(feature = "darwin_startup_test")]
+            #[cfg(all(
+                feature = "darwin_startup_test",
+                not(feature = "darwin_discovery_test")
+            ))]
             (
                 link.client,
                 super::darwin_dynamic_fixture::fixture_size as u64,
@@ -2310,6 +2328,13 @@ impl owned_execution_group<2> {
             let (mapping, rip, rsp) = if index == 0 {
                 // The caller's first user page is above the low supervisor
                 // directory. Append the missing supervisor-only ancestry.
+                #[cfg(feature = "darwin_discovery_test")]
+                let plan = link
+                    .selected
+                    .geometry
+                    .mapping()
+                    .map_err(|_| "darwin_mapping_plan")?;
+                #[cfg(not(feature = "darwin_discovery_test"))]
                 let plan = plan().map_err(|_| "darwin_mapping_plan")?;
                 (
                     make_resident_stage(&self.access, self.bootstrap_stack, plan, true)?,
@@ -2338,13 +2363,27 @@ impl owned_execution_group<2> {
             let admission = admit_prefix();
             #[cfg(feature = "darwin_dynamic_test")]
             let admission = if index == 0 {
-                super::darwin_dynamic_fixture::admission(mapping.plan())
+                #[cfg(feature = "darwin_discovery_test")]
+                {
+                    link.selected.geometry.admission(mapping.plan())
+                }
+                #[cfg(not(feature = "darwin_discovery_test"))]
+                {
+                    super::darwin_dynamic_fixture::admission(mapping.plan())
+                }
             } else {
                 admit_prefix()
             };
             let admission = admission.map_err(|_| "darwin_entry_plan")?;
             self.launches[index] = Some(if index == 0 {
-                prepared_launch::new_darwin(mapping, admission)
+                #[cfg(feature = "darwin_discovery_test")]
+                {
+                    prepared_launch::new_discovered(mapping, admission, link.selected.geometry)
+                }
+                #[cfg(not(feature = "darwin_discovery_test"))]
+                {
+                    prepared_launch::new_darwin(mapping, admission)
+                }
             } else {
                 prepared_launch::new_with_code_pages(mapping, admission, 8)
             });
@@ -2362,25 +2401,31 @@ impl owned_execution_group<2> {
                         // Only the supervisor can patch the inactive data leases.
                         let files: [&[u8]; 3] = [link.client, link.library, link.reply];
                         if !files.into_iter().enumerate().all(|(i, file)| {
-                            file.chunks_exact(page_size as usize)
-                                .take(2)
-                                .enumerate()
-                                .all(|(j, page)| {
-                                    populate(
-                                        mapping,
-                                        access,
-                                        2 * i + j,
-                                        page.as_ptr() as u64,
-                                        page_size,
-                                    )
-                                })
+                            file.len() >= 2 * page_size as usize
+                                && file
+                                    .chunks_exact(page_size as usize)
+                                    .take(2)
+                                    .enumerate()
+                                    .all(|(j, page)| {
+                                        populate(
+                                            mapping,
+                                            access,
+                                            2 * i + j,
+                                            page.as_ptr() as u64,
+                                            page_size,
+                                        )
+                                    })
                         }) || !populate(mapping, access, 6, 0, 0)
                         {
                             return false;
                         }
                         // Admission proved the slot order and each page-relative offset.
+                        #[cfg(feature = "darwin_discovery_test")]
+                        let pointers = &link.targets[..link.selected.plan.client().len()];
+                        #[cfg(not(feature = "darwin_discovery_test"))]
+                        let pointers = &link.targets;
                         let tables: [(usize, &[u64]); 3] = [
-                            (1, &link.targets),
+                            (1, pointers),
                             (3, core::slice::from_ref(&link.startup.ny_target)),
                             (5, core::slice::from_ref(&link.startup.rebase_target)),
                         ];
@@ -3394,7 +3439,8 @@ fn populate<const task_count: usize>(
         let mut bytes = [0; 8];
         for (index, byte) in bytes.iter_mut().enumerate() {
             if offset + (index as u64) < length {
-                // SAFETY: Caller validated the immutable linked rodata interval.
+                // SAFETY: The caller retained this initialized immutable range
+                // in linker storage or the one-shot Darwin boot buffer.
                 *byte =
                     unsafe { ptr::read_volatile((source + offset + index as u64) as *const u8) };
             }

@@ -21,7 +21,21 @@ pub(super) const region_count: u16 = if cfg!(feature = "darwin_startup_test") {
     2
 };
 
+#[cfg(any(test, not(feature = "darwin_discovery_test")))]
 pub(super) fn plan() -> Result<mapping_plan, plan_error> {
+    image_plan(
+        #[cfg(feature = "darwin_startup_test")]
+        [
+            pagezero_limit,
+            super::darwin_dynamic_fixture::library_base,
+            super::darwin_dynamic_fixture::reply_base,
+        ],
+    )
+}
+
+pub(super) fn image_plan(
+    #[cfg(feature = "darwin_startup_test")] bases: [u64; 3],
+) -> Result<mapping_plan, plan_error> {
     let page = |virtual_address, executable| mapping_request {
         virtual_address,
         page_count: 1,
@@ -32,17 +46,24 @@ pub(super) fn plan() -> Result<mapping_plan, plan_error> {
         },
     };
     let regions = [
+        #[cfg(not(feature = "darwin_startup_test"))]
         page(pagezero_limit, true),
-        #[cfg(feature = "darwin_dynamic_test")]
+        #[cfg(all(feature = "darwin_dynamic_test", not(feature = "darwin_startup_test")))]
         page(super::darwin_dynamic_fixture::got, false),
-        #[cfg(feature = "darwin_dynamic_test")]
+        #[cfg(all(feature = "darwin_dynamic_test", not(feature = "darwin_startup_test")))]
         page(super::darwin_dynamic_fixture::library_base, true),
         #[cfg(feature = "darwin_startup_test")]
-        page(super::darwin_dynamic_fixture::library_got, false),
+        page(bases[0], true),
         #[cfg(feature = "darwin_startup_test")]
-        page(super::darwin_dynamic_fixture::reply_base, true),
+        page(bases[0] + page_size, false),
         #[cfg(feature = "darwin_startup_test")]
-        page(super::darwin_dynamic_fixture::rebase_slot, false),
+        page(bases[1], true),
+        #[cfg(feature = "darwin_startup_test")]
+        page(bases[1] + page_size, false),
+        #[cfg(feature = "darwin_startup_test")]
+        page(bases[2], true),
+        #[cfg(feature = "darwin_startup_test")]
+        page(bases[2] + page_size, false),
         mapping_request {
             virtual_address: stack_base,
             page_count: darwin_stack_bytes / page_size,

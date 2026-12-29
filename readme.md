@@ -328,7 +328,9 @@ public header consumer, follow the [C11 setup](docs/optional-runtime.md#darwin-c
 and run `./djinn run -- darwin-c-smoke`. With the same inputs, run
 `./djinn run -- darwin-dynamic-smoke` to test guest binding. Run
 `./djinn run -- darwin-startup-smoke` to check both library initializers
-and the rebased pointer. The separate
+and the rebased pointer. To run two external programs on one disk,
+follow the [discovery setup](docs/optional-runtime.md#darwin-image-discovery)
+and run `./djinn run -- darwin-discovery-smoke`. The separate
 `./djinn run -- darwin-image-inspect` command
 checks the file format without an SDK or a guest boot.
 

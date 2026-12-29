@@ -53,7 +53,7 @@ UNITS = {
     "crates/document-protocol": unit("1dcd0934a432a27034507932db12d0968e4d5183", "v1-rc.1", True),
     "crates/editor-contract": unit("82668bd8495b3ffb3b30397d9ad78a4cc2c6de79", "v1-rc.1", True),
     "crates/elf-adapter": unit("36a6c808fd56de542ca050040617d95107aacd5b", "v1-rc.1", True),
-    "crates/macho-adapter": unit("c6b96264252712ad0f3e2fe0c67ead9b1ce7921f", "v1-rc.3", True),
+    "crates/macho-adapter": unit("c9d4210c3d6d37f2847cea97350805b8681ae2cd", "v1-rc.4", True),
     "crates/native-runtime": unit("e87ae9e5098214640ce930055f8fccd0bef1cb9c", "v1-rc.1", True),
     "crates/program-executor": unit("f435f044c42543aacfc8cce5c7ea88701ee5e2ee", "v1-rc.1", True),
     "crates/program-flow": unit("13dc368b237f6973f5359ed127d22f481c56eacc", "v1-rc.1", True),
@@ -108,7 +108,7 @@ UNITS = {
     "tools/windows-x64": unit("a811d4984623d6525d254be8de529d333e757a55", "v1-rc.1", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
-    "grimoire/darwin": unit("17b1ca2b2697e29cc5328f60f4f80d067b200226", "v1-rc.5", True),
+    "grimoire/darwin": unit("93e2377574ffc3664dea39d24b6873d5b6e8182c", "v1-rc.6", True),
 }
 PINNED_GITLINKS = {name: entry.pin for name, entry in UNITS.items()}
 # This repository's own units, which the integrated checks mount.

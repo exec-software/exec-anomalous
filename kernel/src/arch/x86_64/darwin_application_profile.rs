@@ -1,10 +1,12 @@
-//! One fixed Mach-O caller and one Ny veil in independent user roots.
+//! One admitted Mach-O caller and one Ny veil in independent user roots.
 //! Only the caller owns SYSCALL. The native gate belongs to the veil and can
 //! consume only the invocation sealed by the current scheduler (ADR 0259).
 use super::application_cpu::{
     cpu_session, x86_64_application_enter, x86_64_application_resume_kernel,
 };
 use super::darwin_application_fixture::{self as fixture, write_site};
+#[cfg(feature = "darwin_discovery_test")]
+use super::darwin_discovery as discovery;
 #[cfg(feature = "darwin_dynamic_test")]
 use super::darwin_dynamic_fixture as dynamic;
 use super::darwin_mapping::darwin_stack_top;
@@ -39,6 +41,7 @@ unsafe extern "C" {
     static anomalous_darwin_library: [u8; dynamic::library_size];
     #[cfg(feature = "darwin_startup_test")]
     static anomalous_darwin_reply: [u8; dynamic::reply_size];
+    #[cfg(not(feature = "darwin_discovery_test"))]
     static anomalous_darwin_fixture: [u8; fixture::fixture_size];
     static anomalous_darwin_veil_info: [u64; 4];
     static anomalous_darwin_veil: u8;
@@ -54,8 +57,17 @@ struct write_completion {
     stdout: Option<[u8; 10]>,
 }
 
-#[cfg(feature = "darwin_runtime_test")]
-use super::darwin_runtime_fixture as library;
+#[cfg(all(
+    feature = "darwin_runtime_test",
+    not(feature = "darwin_discovery_test")
+))]
+use super::darwin_runtime_fixture::{self as library, observation};
+#[cfg(feature = "darwin_discovery_test")]
+#[derive(Clone, Copy)]
+struct observation {
+    errno: u32,
+    marker: u64,
+}
 
 struct runtime {
     #[cfg(feature = "darwin_dynamic_test")]
@@ -63,7 +75,9 @@ struct runtime {
     #[cfg(feature = "darwin_startup_test")]
     startup: dynamic::startup_info,
     #[cfg(feature = "darwin_runtime_test")]
-    observations: [Option<library::observation>; 3],
+    observations: [Option<observation>; 3],
+    #[cfg(feature = "darwin_discovery_test")]
+    discovered: discovery::selection,
     circles: circle_table,
     tasks: task_table,
     scheduler: scheduler_table,
@@ -127,8 +141,8 @@ fn checked<T>(result: Result<T, &'static str>) -> T {
 }
 
 fn payloads() -> (&'static [u8], &'static [u8], [u64; 3]) {
-    // SAFETY: The wrapper supplies four aligned words and a fixed Mach-O
-    // array in immutable linker storage. Validate the variable RX extent
+    // SAFETY: The wrapper supplies four aligned words in immutable
+    // linker storage. Validate the variable RX extent
     // before forming a slice over the separately linked Ny payload.
     let [length, request, complete, exit] = unsafe { anomalous_darwin_veil_info };
     let start = ptr::addr_of!(anomalous_darwin_veil) as u64;
@@ -140,14 +154,15 @@ fn payloads() -> (&'static [u8], &'static [u8], [u64; 3]) {
     {
         fail("veil_extent");
     }
-    // SAFETY: The checked read-only range outlives this boot. The host also
-    // compares both linked payloads with the originals before building a disk.
-    let (image, native) = unsafe {
-        (
-            &anomalous_darwin_fixture,
-            core::slice::from_raw_parts(start as *const u8, length as usize),
-        )
-    };
+    // SAFETY: The checked read-only range outlives this boot.
+    let native = unsafe { core::slice::from_raw_parts(start as *const u8, length as usize) };
+    #[cfg(not(feature = "darwin_discovery_test"))]
+    // SAFETY: The host checks the exact fixed-size, read-only symbol.
+    let image = unsafe { &anomalous_darwin_fixture };
+    #[cfg(feature = "darwin_discovery_test")]
+    // SAFETY: One-shot latch held, sole BSP before task publication. Both
+    // interrupts and NMI are excluded while reading the firmware directory.
+    let image = checked(unsafe { discovery::provision() });
     let sites = [request, complete, exit];
     for (index, site) in sites.into_iter().enumerate() {
         if !(user_code_base + 7..user_code_base + length).contains(&site) {
@@ -321,7 +336,15 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
     {
         // Read the actual table under the selected caller root before each
         // handoff, independently of the supervisor's preparation alias.
+        #[cfg(feature = "darwin_discovery_test")]
+        let (got, count) = (
+            state.discovered.plan.client()[0].slot,
+            state.discovered.plan.client().len(),
+        );
+        #[cfg(not(feature = "darwin_discovery_test"))]
+        let (got, count) = (dynamic::got, 3);
         let mut table = [0; 24];
+        let table = &mut table[..8 * count];
         state
             .execution
             .copy_from_user(
@@ -329,8 +352,8 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
                 &state.circles,
                 &state.scheduler,
                 client,
-                dynamic::got,
-                &mut table,
+                got,
+                table,
             )
             .unwrap_or_else(|_| fail("dynamic_table_copy"));
         if table
@@ -340,11 +363,21 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         {
             fail("dynamic_table_changed");
         }
+        #[cfg(feature = "darwin_discovery_test")]
+        let slots = [
+            state.discovered.plan.ny.slot,
+            state.discovered.plan.rebase.slot,
+        ];
+        #[cfg(all(
+            feature = "darwin_startup_test",
+            not(feature = "darwin_discovery_test")
+        ))]
+        let slots = [dynamic::library_got, dynamic::rebase_slot];
         #[cfg(feature = "darwin_startup_test")]
-        for (address, target) in [
-            (dynamic::library_got, state.startup.ny_target),
-            (dynamic::rebase_slot, state.startup.rebase_target),
-        ] {
+        for (address, target) in slots
+            .into_iter()
+            .zip([state.startup.ny_target, state.startup.rebase_target])
+        {
             let mut word = [0; 8];
             state
                 .execution
@@ -362,15 +395,23 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
             }
         }
     }
+    #[cfg(feature = "darwin_discovery_test")]
+    let (is_write, is_exit, message) = (
+        |site| state.discovered.matches_write(value, site),
+        state.discovered.matches_exit(value),
+        &state.discovered.message,
+    );
+    #[cfg(not(feature = "darwin_discovery_test"))]
+    let (is_write, is_exit, message) = (
+        |site| fixture::matches_write(value, site),
+        fixture::matches_exit(value),
+        fixture::message,
+    );
     let expected_context = match state.calls {
         // Forward all seven register words to Ny. The first call has no
         // output buffer in the controller and never reads the message.
-        0 if fixture::matches_write(value, write_site::invalid_descriptor) => {
-            scheduler_context::initial
-        }
-        1 if state.replies[0].is_some()
-            && fixture::matches_write(value, write_site::standard_output) =>
-        {
+        0 if is_write(write_site::invalid_descriptor) => scheduler_context::initial,
+        1 if state.replies[0].is_some() && is_write(write_site::standard_output) => {
             // Read only the retry, under the caller's root. Keep it private
             // until the reply is committed and the returned frame verified.
             let mut bytes = [0; 10];
@@ -385,16 +426,56 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
                     &mut bytes,
                 )
                 .unwrap_or_else(|_| fail("message_copy"));
-            if &bytes != fixture::message {
+            if &bytes != message {
                 fail("message_content");
             }
             state.staged = Some(bytes);
             scheduler_context::saved
         }
-        2 if state.replies[1].is_some() && fixture::matches_exit(value) => scheduler_context::saved,
+        2 if state.replies[1].is_some() && is_exit => scheduler_context::saved,
         _ => fail("trap_shape"),
     };
-    #[cfg(feature = "darwin_runtime_test")]
+    #[cfg(feature = "darwin_discovery_test")]
+    {
+        // Only the 16-byte shim guard, errno and marker are a stable ABI.
+        // Check the caller's saved return PC without assuming a C prologue.
+        let mut bytes = [0; 16];
+        let mut saved = [0; 8];
+        for (address, out) in [
+            (darwin_stack_top - 16, bytes.as_mut_slice()),
+            (value.stack_pointer, saved.as_mut_slice()),
+        ] {
+            state
+                .execution
+                .copy_from_user(
+                    &state.tasks,
+                    &state.circles,
+                    &state.scheduler,
+                    client,
+                    address,
+                    out,
+                )
+                .unwrap_or_else(|_| fail("runtime_stack_copy"));
+        }
+        let words = core::array::from_fn(|i| {
+            u64::from_le_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap())
+        });
+        if !discovery::stack_matches(state.calls, value.stack_pointer, words)
+            || !state
+                .discovered
+                .observes_call(state.calls, u64::from_le_bytes(saved))
+        {
+            fail("runtime_stack_shape");
+        }
+        state.observations[state.calls] = Some(observation {
+            errno: words[0] as u32,
+            marker: words[1],
+        });
+    }
+    #[cfg(all(
+        feature = "darwin_runtime_test",
+        not(feature = "darwin_discovery_test")
+    ))]
     {
         // Read the live caller's frame only after checking the trap and RSP,
         // before scheduling the veil. No guest address is dereferenced here.
@@ -603,7 +684,10 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
     let (image, native, sites) = payloads();
     #[cfg(not(feature = "darwin_dynamic_test"))]
     let entry = checked(fixture::admit_fixture(image));
-    #[cfg(feature = "darwin_dynamic_test")]
+    #[cfg(all(
+        feature = "darwin_dynamic_test",
+        not(feature = "darwin_discovery_test")
+    ))]
     // SAFETY: The linker wrapper contributes this exact, immutable array.
     // The host compares the whole read-only symbol with the input dylib.
     let link = checked(dynamic::admit(
@@ -615,11 +699,30 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
             &anomalous_darwin_reply
         },
     ));
-    #[cfg(feature = "darwin_dynamic_test")]
+    #[cfg(all(
+        feature = "darwin_dynamic_test",
+        not(feature = "darwin_discovery_test")
+    ))]
     let (image, entry) = (&image[..paging::page_size as usize], fixture::entry_rip);
     let pointer = storage.0.get().cast::<runtime>();
     memory::with_frame_allocator(|allocator| {
         let initial = allocator.accounting();
+        #[cfg(feature = "darwin_discovery_test")]
+        // SAFETY: The linker symbols are complete read-only libraries whose
+        // content the image builder compared with the original inputs.
+        let link = checked(unsafe {
+            discovery::admit(
+                image,
+                &anomalous_darwin_library,
+                &anomalous_darwin_reply,
+                initial.free,
+            )
+        });
+        #[cfg(feature = "darwin_discovery_test")]
+        let (image, entry) = (
+            &image[..paging::page_size as usize],
+            link.selected.plan.entry,
+        );
         // SAFETY: The boot latch owns uninitialized BSS exclusively. Do not
         // form a whole-runtime reference before both identities are written.
         let state = unsafe {
@@ -631,6 +734,8 @@ fn initialize() -> (*mut runtime, crate::memory::physical::frame_accounting) {
                 ptr::addr_of_mut!((*pointer).targets).write(link.targets);
                 #[cfg(feature = "darwin_startup_test")]
                 ptr::addr_of_mut!((*pointer).startup).write(link.startup);
+                #[cfg(feature = "darwin_discovery_test")]
+                ptr::addr_of_mut!((*pointer).discovered).write(link.selected);
             }
             ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
             ptr::addr_of_mut!((*pointer).scheduler)
@@ -741,17 +846,65 @@ pub(super) fn run() -> ! {
     let _aperture = unsafe { crate::console::withdraw_interrupt_failure_surface() }
         .unwrap_or_else(|| fail("framebuffer"));
     let (pointer, initial) = initialize();
+    #[cfg(feature = "darwin_discovery_test")]
+    // SAFETY: initialized the sole retained owner above. Copy the plan
+    // before the first mutable borrow or task publication.
+    let selected = unsafe { (*pointer).discovered };
+    #[cfg(feature = "darwin_discovery_test")]
+    let (entry, length) = (selected.plan.entry, selected.client.len());
+    #[cfg(not(feature = "darwin_discovery_test"))]
+    let (entry, length) = (fixture::entry_rip, fixture::fixture_size);
     let _ = writeln!(
         serial_port::com1(),
         r#"{{"schema":1,"event":"kernel.darwin_application_test.ready","level":"info","entry":"{:#x}","stack":"{darwin_stack_top:#x}","image_bytes":{},"reserved_bytes":{}}}"#,
-        fixture::entry_rip,
-        fixture::fixture_size,
+        entry,
+        length,
         fixture::pagezero_limit
     );
     let frame = {
         // SAFETY: Sole unpublished, initialized owner. Its address stays fixed.
         let state = unsafe { &mut *pointer };
-        #[cfg(feature = "darwin_dynamic_test")]
+        #[cfg(feature = "darwin_discovery_test")]
+        {
+            let mut port = serial_port::com1();
+            let [app, calls, reply] = selected.plan.images;
+            let imports = selected.plan.client();
+            let _ = write!(
+                port,
+                r#"{{"schema":1,"event":"kernel.darwin_application_test.discovered","level":"info","seed":{},"client_base":"{:#x}","library_base":"{:#x}","reply_base":"{:#x}","direct":{},"imports":{},"sha256":""#,
+                selected.seed,
+                app.base,
+                calls.base,
+                reply.base,
+                selected.plan.direct_count,
+                imports.len()
+            );
+            for byte in selected.digest {
+                let _ = write!(port, "{byte:02x}");
+            }
+            let _ = writeln!(port, "\"}}");
+            let _ = write!(
+                port,
+                r#"{{"schema":1,"event":"kernel.darwin_application_test.bound","level":"info","library_base":"{:#x}","library_bytes":{},"got":"{:#x}""#,
+                calls.base,
+                dynamic::library_size,
+                imports[0].slot
+            );
+            for b in imports {
+                use anomalous_macho_adapter::darwin_link::symbol;
+                let label = match b.symbol {
+                    symbol::exit => "__exit",
+                    symbol::error => "___error",
+                    symbol::write => "_write",
+                };
+                let _ = write!(port, r#","{label}":"{:#x}""#, b.target);
+            }
+            let _ = writeln!(port, "}}");
+        }
+        #[cfg(all(
+            feature = "darwin_dynamic_test",
+            not(feature = "darwin_discovery_test")
+        ))]
         {
             let [exit, error, write] = state.targets;
             let _ = writeln!(
@@ -862,13 +1015,20 @@ fn report(state: &runtime) {
             .unwrap_or_else(|| fail("startup_observation"))
             .marker;
         let [first_init, second_init] = state.startup.initializers;
+        #[cfg(feature = "darwin_discovery_test")]
+        let (reply_base, rebase_slot) = (
+            state.discovered.plan.images[2].base,
+            state.discovered.plan.rebase.slot,
+        );
+        #[cfg(not(feature = "darwin_discovery_test"))]
+        let (reply_base, rebase_slot) = (dynamic::reply_base, dynamic::rebase_slot);
         let _ = writeln!(
             port,
             r#"{{"schema":1,"event":"kernel.darwin_application_test.initialized","level":"info","reply_base":"{:#x}","reply_bytes":{},"ny_target":"{:#x}","rebase_slot":"{:#x}","rebase_target":"{:#x}","first_init":"{first_init:#x}","second_init":"{second_init:#x}","marker":"{marker:#x}"}}"#,
-            dynamic::reply_base,
+            reply_base,
             dynamic::reply_size,
             state.startup.ny_target,
-            dynamic::rebase_slot,
+            rebase_slot,
             state.startup.rebase_target
         );
     }
@@ -912,7 +1072,24 @@ fn report(state: &runtime) {
         r#"{{"schema":1,"event":"kernel.darwin_application_test.exit","level":"info","selector":"{:#x}","status":{status},"return_rip":"{:#x}"}}"#,
         exit.accumulator, exit.instruction_pointer
     );
-    #[cfg(feature = "darwin_runtime_test")]
+    #[cfg(feature = "darwin_discovery_test")]
+    {
+        let [Some(before), Some(error), Some(success)] = state.observations else {
+            fail("runtime_observations");
+        };
+        let _ = writeln!(
+            port,
+            r#"{{"schema":1,"event":"kernel.darwin_application_test.runtime","level":"info","errno_address":"{:#x}","errno_before":{},"errno_after_error":{},"errno_after_success":{},"caller":"c11-discovery"}}"#,
+            darwin_stack_top - 16,
+            before.errno,
+            error.errno,
+            success.errno
+        );
+    }
+    #[cfg(all(
+        feature = "darwin_runtime_test",
+        not(feature = "darwin_discovery_test")
+    ))]
     {
         let caller_field = if cfg!(feature = "darwin_startup_test") {
             r#","caller":"c11-startup""#

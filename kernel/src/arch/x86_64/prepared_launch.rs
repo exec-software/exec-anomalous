@@ -58,6 +58,8 @@ pub(super) struct prepared_launch {
     expected_code_pages: u64,
     #[cfg(feature = "darwin_application_test")]
     darwin_caller: bool,
+    #[cfg(feature = "darwin_discovery_test")]
+    darwin_geometry: Option<super::darwin_discovery::geometry>,
     #[cfg(any(test, feature = "mixed_workspace_test"))]
     mixed_workspace_profile: bool,
     #[cfg(any(test, feature = "owned_workspace_test"))]
@@ -107,6 +109,8 @@ impl prepared_launch {
             expected_code_pages: code_pages,
             #[cfg(feature = "darwin_application_test")]
             darwin_caller: false,
+            #[cfg(feature = "darwin_discovery_test")]
+            darwin_geometry: None,
             #[cfg(any(test, feature = "mixed_workspace_test"))]
             mixed_workspace_profile: false,
             #[cfg(any(test, feature = "owned_workspace_test"))]
@@ -139,6 +143,17 @@ impl prepared_launch {
     pub(super) fn new_darwin(mapping: staged_mapping, admission: user_entry_plan) -> Self {
         let mut launch = Self::new(mapping, admission);
         launch.darwin_caller = true;
+        launch
+    }
+
+    #[cfg(feature = "darwin_discovery_test")]
+    pub(super) fn new_discovered(
+        mapping: staged_mapping,
+        admission: user_entry_plan,
+        geometry: super::darwin_discovery::geometry,
+    ) -> Self {
+        let mut launch = Self::new_darwin(mapping, admission);
+        launch.darwin_geometry = Some(geometry);
         launch
     }
 
@@ -563,9 +578,24 @@ impl prepared_launch {
                 // Rebuild all executable intervals independently. The generic
                 // single-prefix check would admit the gap or lose the dylib.
                 let plan = self.mapping.plan();
-                return if self.mapping.residency().is_some()
-                    && self.expected_code_pages == 1
-                    && super::darwin_mapping::plan().as_ref() == Ok(plan)
+                if self.mapping.residency().is_none() || self.expected_code_pages != 1 {
+                    return Err(launch_error::invalid_profile);
+                }
+                #[cfg(feature = "darwin_discovery_test")]
+                if let Some(selected) = self.darwin_geometry {
+                    return if selected.mapping().as_ref() == Ok(plan)
+                        && selected.admission(plan).as_ref() == Ok(&self.admission)
+                    {
+                        Ok(())
+                    } else {
+                        Err(launch_error::invalid_profile)
+                    };
+                }
+                #[cfg(all(feature = "darwin_discovery_test", not(test)))]
+                return Err(launch_error::invalid_profile);
+                // Host fixtures also exercise the earlier pinned mapping.
+                #[cfg(any(test, not(feature = "darwin_discovery_test")))]
+                return if super::darwin_mapping::plan().as_ref() == Ok(plan)
                     && super::darwin_dynamic_fixture::admission(plan).as_ref()
                         == Ok(&self.admission)
                 {

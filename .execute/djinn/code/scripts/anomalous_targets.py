@@ -26,6 +26,7 @@ def _xtask_commands() -> dict[str, str]:
         "verify-darwin-c-log": "verify-darwin-c-log",
         "verify-darwin-dynamic-log": "verify-darwin-dynamic-log",
         "verify-darwin-startup-log": "verify-darwin-startup-log",
+        "verify-darwin-discovery-log": "verify-darwin-discovery-log",
         "display-demo": "display-demo",
         "supervised-renderer-demo": "supervised-renderer-demo",
         "native-renderer-replies-smoke": "smoke-native-renderer-replies",
@@ -72,7 +73,7 @@ def _xtask_commands() -> dict[str, str]:
         "image",
         "smoke",
     )
-    register(("desktop", "workspace"), "image", "run", "smoke")
+    register(("desktop", "workspace", "darwin-discovery"), "image", "run", "smoke")
     register(("uniscreen",), "image", "run")
     register(("uniscreen-queue",), "image")
     register(
@@ -229,6 +230,10 @@ def targets() -> dict[str, str]:
         "verify-darwin-c-log": "Replay the retained Darwin C consumer transcript",
         "verify-darwin-dynamic-log": "Replay the retained dynamically linked Darwin C consumer transcript",
         "verify-darwin-startup-log": "Replay the retained Darwin library startup transcript",
+        "darwin-discovery-image": "Build the Darwin guest with a two-library catalog",
+        "darwin-discovery-smoke": "Verify Darwin dependency discovery and sliding at 96M and 320M",
+        "darwin-discovery-run": "Boot PROGRAM with the Darwin guest library catalog in QEMU",
+        "verify-darwin-discovery-log": "Check PROGRAM against the Darwin discovery transcript in LOG",
         "darwin-image-inspect": "Test the self-built Mach-O fixture and its inert plan",
         "darwin-veil-policy": "Check the Darwin veil's Ny call policy and vessel imports",
         "branches": "Report local branches holding commits that reach no remote",
@@ -259,7 +264,7 @@ def targets() -> dict[str, str]:
         for action, description in actions.items():
             if name.endswith("-" + action):
                 subject = name.removesuffix("-" + action).replace("-", " ")
-                descriptions[name] = description.format(subject)
+                descriptions.setdefault(name, description.format(subject))
                 break
     return descriptions
 
@@ -312,6 +317,16 @@ def _features(feature):
 
 
 _bare = "x86_64-unknown-none"
+_macho_features = (
+    None,
+    "darwin_trap",
+    "darwin_link",
+    "darwin_trap,darwin_link",
+    "darwin_startup",
+    "darwin_trap,darwin_startup",
+    "darwin_discovery",
+    "darwin_trap,darwin_discovery",
+)
 _renderer_features = (
     "native_renderer_desktop",
     "native_renderer_sidebar",
@@ -471,6 +486,7 @@ _kernel_tests = (
     "darwin_c_test",
     "darwin_dynamic_test",
     "darwin_startup_test",
+    "darwin_discovery_test",
     "linux_application_test",
     *_loader_features,
     "shared_veil_test",
@@ -539,6 +555,7 @@ _kernel_lints = (
     "darwin_c_test",
     "darwin_dynamic_test",
     "darwin_startup_test",
+    "darwin_discovery_test",
     "linux_application_test",
     "linux_application_test,workspace_dev",
     *_loader_features,
@@ -568,6 +585,7 @@ def _quick_tests(work: _workspace):
     work.tests("anomalous-macho-adapter", "darwin_trap")
     work.tests("anomalous-macho-adapter", "darwin_link")
     work.tests("anomalous-macho-adapter", "darwin_startup")
+    work.tests("anomalous-macho-adapter", "darwin_discovery")
     # The kernel opts out of implicit testing. --lib explicitly enables its tests.
     work.tests("kernel", library=True)
     # The Darwin personality is feature-exclusive (ADR 0259), so its host
@@ -577,6 +595,7 @@ def _quick_tests(work: _workspace):
     work.tests("kernel", "darwin_c_test", library=True)
     work.tests("kernel", "darwin_dynamic_test", library=True)
     work.tests("kernel", "darwin_startup_test", library=True)
+    work.tests("kernel", "darwin_discovery_test", library=True)
     work.tests("xtask")
 
 
@@ -611,7 +630,7 @@ def _host_tests(work: _workspace):
         work.command("python3", f"scripts/program_{proof}_proof.py", "--self-test")
     work.tests("anomalous-document-protocol", None, "remote_workspace")
     work.tests("anomalous-elf-adapter", None, "linux_image", "android_image")
-    work.tests("anomalous-macho-adapter", None, "darwin_trap", "darwin_link", "darwin_trap,darwin_link", "darwin_startup", "darwin_trap,darwin_startup")
+    work.tests("anomalous-macho-adapter", *_macho_features)
     work.tests(
         "anomalous-veil-protocol",
         None,
@@ -698,7 +717,7 @@ def _lint(work: _workspace):
     for feature in (None, "linux_image", "android_image"):
         work.lint_host("anomalous-elf-adapter", feature)
         work.lint_guest("anomalous-elf-adapter", feature)
-    for feature in (None, "darwin_trap", "darwin_link", "darwin_trap,darwin_link", "darwin_startup", "darwin_trap,darwin_startup"):
+    for feature in _macho_features:
         work.lint_host("anomalous-macho-adapter", feature)
         work.lint_guest("anomalous-macho-adapter", feature)
 

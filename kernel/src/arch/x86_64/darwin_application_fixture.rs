@@ -249,8 +249,10 @@ mod program {
     }
 }
 
+#[cfg(any(test, not(feature = "darwin_discovery_test")))]
+pub(super) use program::fixture_size;
+pub(super) use program::message_address;
 use program::{exit_return, exit_source, refused_return, trap_stack, write_return};
-pub(super) use program::{fixture_size, message_address};
 
 /// Only the project-generated static fixture may enter this controller.
 /// The general image inspector also accepts layouts needing dyld or a slide.

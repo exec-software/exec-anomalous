@@ -150,6 +150,10 @@ configuration it exercises.
 ./djinn run -- verify-darwin-dynamic-log build/qemu_darwin_dynamic_96M.log
 ./djinn run -- darwin-startup-smoke    # initialize two dependent libraries before C
 ./djinn run -- verify-darwin-startup-log build/qemu_darwin_startup_96M.log
+./djinn run -- darwin-discovery-image  # package only the two runtime libraries
+./djinn run -- darwin-discovery-smoke  # run both external clients at two placements
+./djinn run -- darwin-discovery-run /absolute/path/to/consumer.macho
+./djinn run -- verify-darwin-discovery-log build/darwin-discovery/consumer.macho build/qemu_darwin_discovery_transitive_96M.log
 ./djinn run -- desktop-smoke           # verify desktop rendering and shell handoff
 ./djinn run -- workspace-smoke         # test the workspace in QEMU
 ```

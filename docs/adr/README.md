@@ -283,6 +283,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0275 — Run the Darwin dimension C consumer](0275-run-the-darwin-dimension-c-consumer.md) — Proposed running the public C11 client with a native Mach-O archive built from Ny and x86-64 bindings.
 - [0276 — Bind the Darwin C client to a dylib](0276-bind-the-darwin-c-client-to-a-dylib.md) — Proposed eager resolution of three imports from one independently built Mach-O library.
 - [0277 — Initialize Darwin library dependencies](0277-initialize-darwin-library-dependencies.md) — Proposed dependency ordering, a chained rebase and user-mode initialization for two Mach-O libraries.
+- [0278 — Discover Darwin images at boot](0278-discover-darwin-images-at-boot.md) — Proposed external Mach-O clients, install-name discovery and deterministic placement on one disk.
 
 ### Decision numbers in earlier branches
 

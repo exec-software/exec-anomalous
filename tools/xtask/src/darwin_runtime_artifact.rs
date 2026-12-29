@@ -1,7 +1,9 @@
-//! Build pinned Darwin executables and optional dylibs (ADRs 0274–0277).
+//! Build pinned Darwin executables and optional dylibs (ADRs 0274–0278).
 //! Only the Ny leaf needs a second assembler. Leave the vessel SDK intact.
 
-use super::{darwin_process, ny_vessel_artifact, remove_optional_file};
+use super::{
+    darwin_application_smoke::profile, darwin_process, ny_vessel_artifact, remove_optional_file,
+};
 use std::{env, fs, path::Path, process::Command};
 
 const assembler_var: &str = "ANOMALOUS_DARWIN_NILASSEMBLER";
@@ -62,25 +64,32 @@ pub(super) struct linked_files {
     pub reply: Option<Vec<u8>>,
 }
 
-pub(super) fn linked(root: &Path, build: &Path, startup: bool) -> Result<linked_files, String> {
+pub(super) fn linked(root: &Path, build: &Path, kind: profile) -> Result<linked_files, String> {
     let kit = env::var_os(dimension_var)
         .ok_or_else(|| format!("set {dimension_var} to the Dimension kit root"))?;
     let kit = fs::canonicalize(kit).map_err(|e| format!("resolve {dimension_var}: {e}"))?;
-    let (directory, target, client_pin, binding_pin) = if startup {
-        (
+    let (directory, target, client_pin, binding_pin) = match kind {
+        profile::discovery => (
+            "darwin-discovery",
+            "check-discovery",
+            discovery_executable_pin,
+            startup_library_pin,
+        ),
+        profile::startup => (
             "darwin-startup",
             "check-startup",
             startup_executable_pin,
             startup_library_pin,
-        )
-    } else {
-        (
+        ),
+        profile::dynamic => (
             "darwin-dynamic",
             "check-dynamic",
             executable_pin,
             library_pin,
-        )
+        ),
+        _ => return Err("expected a linked Darwin profile".into()),
     };
+    let startup = kind != profile::dynamic;
     let out = build.join(directory);
     remove_optional_file(&out.join(dylib))?;
     if startup {
@@ -88,18 +97,24 @@ pub(super) fn linked(root: &Path, build: &Path, startup: bool) -> Result<linked_
     }
     let client = link(root, &out, target, "consumer.macho", Some(&kit))?;
     check_dynamic_file(&client, client_pin)?;
-    let read_library = |file: &str, pin: file_pin| -> Result<_, String> {
-        let bytes = fs::read(out.join(file)).map_err(|e| format!("read {file}: {e}"))?;
-        check_dynamic_file(&bytes, pin)?;
-        Ok(bytes)
-    };
     Ok(linked_files {
         client,
-        library: read_library(dylib, binding_pin)?,
-        reply: startup
-            .then(|| read_library(reply_dylib, reply_pin))
-            .transpose()?,
+        library: read_library(&out, binding_pin)?,
+        reply: startup.then(|| read_library(&out, reply_pin)).transpose()?,
     })
+}
+
+fn read_library(directory: &Path, pin: file_pin) -> Result<Vec<u8>, String> {
+    let bytes = super::linux_process::read_bounded(&directory.join(pin.0), pin.1 as u64)?;
+    check_dynamic_file(&bytes, pin)?;
+    Ok(bytes)
+}
+
+pub(super) fn catalog(directory: &Path) -> Result<[Vec<u8>; 2], String> {
+    Ok([
+        read_library(directory, startup_library_pin)?,
+        read_library(directory, reply_pin)?,
+    ])
 }
 
 type file_pin = (&'static str, usize, &'static str);
@@ -109,11 +124,16 @@ const executable_pin: file_pin = (
     "c646455e3e36e84df81a4e7a3d81946018757e198a6f27454fc0c6f47a8e9fa3",
 );
 const library_pin: file_pin = (
-    "dylib",
+    dylib,
     4424,
     "818ea0ea83e0ecf70d2eab4abe28a6626a61146fd90b88b192cb83efc07d22cf",
 );
 
+const discovery_executable_pin: file_pin = (
+    "consumer.macho",
+    8520,
+    "66ee05ec0d0721a5598d31c6395e8a7cb069bf58acf6bd4b19e66b51ffecf082",
+);
 const startup_executable_pin: file_pin = (
     "consumer.macho",
     8568,

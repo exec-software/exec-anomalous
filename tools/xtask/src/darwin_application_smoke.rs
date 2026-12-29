@@ -1,6 +1,8 @@
 //! Package the raw or runtime-linked Mach-O alongside the Ny veil. All
 //! profiles share the boot and ELF checks, with distinct transcript contracts.
 use super::*;
+pub(super) mod discovery;
+pub(super) const discovery_feature: &str = "darwin_discovery_test";
 
 pub(super) const feature: &str = "darwin_application_test";
 pub(super) const runtime_feature: &str = "darwin_runtime_test";
@@ -19,19 +21,21 @@ pub(super) enum profile {
     c,
     dynamic,
     startup,
+    discovery,
 }
 
-const profiles: [profile; 5] = [
+const profiles: [profile; 6] = [
     profile::application,
     profile::runtime,
     profile::c,
     profile::dynamic,
     profile::startup,
+    profile::discovery,
 ];
 
 impl profile {
     fn linked(self) -> bool {
-        matches!(self, Self::dynamic | Self::startup)
+        matches!(self, Self::dynamic | Self::startup | Self::discovery)
     }
 
     pub(super) fn name(self) -> &'static str {
@@ -41,6 +45,7 @@ impl profile {
             Self::c => "c",
             Self::dynamic => "dynamic",
             Self::startup => "startup",
+            Self::discovery => "discovery",
         }
     }
 
@@ -50,6 +55,14 @@ impl profile {
             Self::runtime => &[feature, runtime_feature],
             Self::c => &[feature, runtime_feature, c_feature],
             Self::dynamic => &[feature, runtime_feature, c_feature, dynamic_feature],
+            Self::discovery => &[
+                feature,
+                runtime_feature,
+                c_feature,
+                dynamic_feature,
+                startup_feature,
+                discovery_feature,
+            ],
             Self::startup => &[
                 feature,
                 runtime_feature,
@@ -66,6 +79,7 @@ impl profile {
             Self::runtime => 768,
             Self::c => 1025,
             Self::dynamic | Self::startup => 8568,
+            Self::discovery => unreachable!("external client has no fixed size"),
         }
     }
 
@@ -75,6 +89,7 @@ impl profile {
             Self::c => 0x1_0000_02b0,
             Self::dynamic => 0x1_0000_03c0,
             Self::startup => 0x1_0000_03f8,
+            Self::discovery => unreachable!("external client has no fixed entry"),
         }
     }
 }
@@ -107,8 +122,8 @@ pub(super) fn package_image(
         profile::application => darwin_process::fixture(),
         profile::runtime => darwin_runtime_artifact::fixture(root, build)?,
         profile::c => darwin_runtime_artifact::c_fixture(root, build)?,
-        profile::dynamic | profile::startup => {
-            let files = darwin_runtime_artifact::linked(root, build, kind == profile::startup)?;
+        profile::dynamic | profile::startup | profile::discovery => {
+            let files = darwin_runtime_artifact::linked(root, build, kind)?;
             libraries.push((library_symbol, files.library));
             if let Some(reply) = files.reply {
                 libraries.push((reply_symbol, reply));
@@ -157,17 +172,24 @@ pub(super) fn package_image(
 "#
         ));
     }
-    fs::write(
-        directory.join("fixture.S"),
+    let client_wrapper = if kind == profile::discovery {
+        String::new()
+    } else {
         format!(
-            r#".section .rodata.darwin_application,"a",@progbits
-.balign 16
+            r#".balign 16
 .global {payload}
 .type {payload},@object
 {payload}:
 .incbin "{client_file}"
 .size {payload},.-{payload}
-{library_wrapper}.section .note.GNU-stack,"",@progbits
+"#
+        )
+    };
+    fs::write(
+        directory.join("fixture.S"),
+        format!(
+            r#".section .rodata.darwin_application,"a",@progbits
+{client_wrapper}{library_wrapper}.section .note.GNU-stack,"",@progbits
 "#
         ),
     )
@@ -204,10 +226,16 @@ pub(super) fn inspect_linked(
         .flat_map(u64::to_le_bytes)
         .collect();
     let mut inputs = vec![
-        (payload, &artifact.image, 16),
         ("anomalous_darwin_veil", &veil, 16),
         ("anomalous_darwin_veil_info", &info, 8),
     ];
+    if artifact.kind == profile::discovery {
+        if symbols.contains(payload) || count_subslice(&bytes, &artifact.image) != 0 {
+            return Err("discovery kernel contains a built-in client".into());
+        }
+    } else {
+        inputs.push((payload, &artifact.image, 16));
+    }
     for (symbol, library) in &artifact.libraries {
         inputs.push((*symbol, library, 16));
     }
@@ -321,6 +349,8 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         "darwin_c_fixture",
         "darwin_dynamic",
         "darwin_startup",
+        "darwin_discovery",
+        "opt/anomalous-darwin-",
         reply_symbol,
         "@rpath/libanomalous_reply.dylib",
         library_symbol,
@@ -370,8 +400,18 @@ pub(super) fn smoke(kind: profile) -> Result<(), String> {
     }
     build_and_inspect_normal_image()?;
     let image = self::build(kind)?;
-    let (small, first) = run_size(kind, &image.path, sizes[0])?;
-    let (large, second) = run_size(kind, &image.path, sizes[1])?;
+    run_pair(kind, &image.path, sizes, &logs, None)
+}
+
+fn run_pair(
+    kind: profile,
+    image: &Path,
+    sizes: [&str; 2],
+    logs: &[PathBuf; 2],
+    program: Option<&discovery::program>,
+) -> Result<(), String> {
+    let (small, first) = run_size(kind, image, sizes[0], program)?;
+    let (large, second) = run_size(kind, image, sizes[1], program)?;
     // Each verified boot already requires free + unavailable == total and
     // free frames * frame size == the supplied usable memory.
     if large.free_frames.checked_sub(small.free_frames)
@@ -381,17 +421,24 @@ pub(super) fn smoke(kind: profile) -> Result<(), String> {
     }
     for (path, transcript) in logs.iter().zip([first, second]) {
         if let Err(error) = fs::write(path, transcript) {
-            for log in &logs {
+            for log in logs {
                 remove_optional_file(log)?;
             }
             return Err(format!("retain {}: {error}", path.display()));
         }
     }
-    std::io::stdout()
-        .lock()
-        .write_all(&small.stdout)
-        .map_err(|e| format!("display verified Darwin stdout: {e}"))?;
+    if small.stdout[..9].iter().all(|b| matches!(b, 0x20..=0x7e)) && small.stdout[9] == b'\n' {
+        std::io::stdout()
+            .lock()
+            .write_all(&small.stdout)
+            .map_err(|e| format!("display verified Darwin stdout: {e}"))?;
+    } else {
+        println!("Darwin stdout bytes {:02x?}", small.stdout);
+    }
     let check = match kind {
+        profile::discovery => {
+            "external C11 consumer initialized the discovered catalog and checked errno 9"
+        }
         profile::application => "x86-64 checked EBADF",
         profile::runtime => "runtime checked errno 9",
         profile::c => "C11 consumer checked errno 9",
@@ -409,7 +456,12 @@ struct run_evidence {
     stdout: [u8; 10],
 }
 
-fn run_size(kind: profile, image: &Path, size: &str) -> Result<(run_evidence, String), String> {
+fn run_size(
+    kind: profile,
+    image: &Path,
+    size: &str,
+    program: Option<&discovery::program>,
+) -> Result<(run_evidence, String), String> {
     let mut command = qemu_command_with_memory(image, size)?;
     command.args([
         "-cpu",
@@ -421,6 +473,9 @@ fn run_size(kind: profile, image: &Path, size: &str) -> Result<(run_evidence, St
         "-device",
         "isa-debug-exit,iobase=0xf4,iosize=0x04",
     ]);
+    if let Some(client) = program {
+        client.attach(&mut command)?;
+    }
     println!("Darwin {} QEMU RAM: {size}", kind.name());
     let mut evidence = None;
     run_qemu_with_transcript(command, smoke_timeout, |status, transcript| {
@@ -429,7 +484,10 @@ fn run_size(kind: profile, image: &Path, size: &str) -> Result<(run_evidence, St
                 "Darwin guest did not report success at {size}: {status}"
             ));
         }
-        evidence = Some((verify_records(kind, transcript)?, transcript.to_owned()));
+        evidence = Some((
+            verify_evidence(kind, transcript, program)?,
+            transcript.to_owned(),
+        ));
         Ok(())
     })?;
     evidence.ok_or_else(|| format!("missing Darwin evidence at {size}"))
@@ -442,6 +500,14 @@ pub(super) fn replay(kind: profile, path: &Path) -> Result<(), String> {
 }
 
 fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, String> {
+    verify_evidence(kind, transcript, None)
+}
+
+fn verify_evidence(
+    kind: profile,
+    transcript: &str,
+    program: Option<&discovery::program>,
+) -> Result<run_evidence, String> {
     if transcript.len() > transcript_limit {
         return Err("Darwin transcript exceeds 16 KiB".into());
     }
@@ -450,6 +516,7 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
         profile::runtime | profile::c => 15,
         profile::dynamic => 16,
         profile::startup => 17,
+        profile::discovery => 18,
     };
     let mut records = Vec::with_capacity(record_count);
     for line in transcript.lines() {
@@ -470,87 +537,113 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
     // These are fixed expectations from the reviewed image, independent of
     // what the kernel decodes. Each resume address immediately follows a
     // SYSCALL. Library callers use the same write wrapper twice.
-    let (buffer, refused_rip, write_rip, exit_rip) = match kind {
-        profile::application => ("0x1000001b4", "0x100000181", "0x10000019c", "0x1000001b2"),
-        profile::runtime => ("0x100000230", "0x100000255", "0x100000255", "0x100000286"),
-        profile::c => ("0x1000003f6", "0x100000374", "0x100000374", "0x1000003a4"),
-        profile::startup => ("0x1000004de", "0x10000338d", "0x10000338d", "0x1000033bd"),
-        profile::dynamic => ("0x100000482", "0x100003225", "0x100003225", "0x100003255"),
-    };
-    let ready = &records[8];
-    let event = "kernel.darwin_application_test.ready";
-    require_control_header(
-        ready,
-        event,
-        &["entry", "stack", "image_bytes", "reserved_bytes"],
-    )?;
-    require_string(ready, event, "entry", &format!("{:#x}", kind.entry()))?;
-    require_string(ready, event, "stack", "0x7ffefff00000")?;
-    require_number(ready, event, "image_bytes", kind.image_bytes() as u64)?;
-    require_number(ready, event, "reserved_bytes", 1 << 32)?;
-
-    if kind.linked() {
-        let record = &records[9];
-        let event = "kernel.darwin_application_test.bound";
-        require_control_header(
-            record,
-            event,
-            &[
-                "library_base",
-                "library_bytes",
-                "got",
-                "__exit",
-                "___error",
-                "_write",
-            ],
-        )?;
-        let (size, exit, error, write) = if kind == profile::startup {
-            (8632, "0x1000033a7", "0x100006340", "0x100003378")
-        } else {
-            (4424, "0x10000323f", "0x100003257", "0x100003210")
+    let discovered;
+    let (buffer, refused_rip, write_rip, exit_rip, expected, calls) = if kind == profile::discovery
+    {
+        discovered = program
+            .ok_or("missing Darwin discovery client")?
+            .check(&records)?;
+        (
+            discovered.buffer.as_str(),
+            discovered.write.as_str(),
+            discovered.write.as_str(),
+            discovered.exit.as_str(),
+            &discovered.message,
+            &records[12..],
+        )
+    } else {
+        let (buffer, refused_rip, write_rip, exit_rip) = match kind {
+            profile::discovery => unreachable!(),
+            profile::application => ("0x1000001b4", "0x100000181", "0x10000019c", "0x1000001b2"),
+            profile::runtime => ("0x100000230", "0x100000255", "0x100000255", "0x100000286"),
+            profile::c => ("0x1000003f6", "0x100000374", "0x100000374", "0x1000003a4"),
+            profile::startup => ("0x1000004de", "0x10000338d", "0x10000338d", "0x1000033bd"),
+            profile::dynamic => ("0x100000482", "0x100003225", "0x100003225", "0x100003255"),
         };
-        require_number(record, event, "library_bytes", size)?;
-        for (key, expected) in [
-            ("library_base", "0x100003000"),
-            ("got", "0x100001000"),
-            ("__exit", exit),
-            ("___error", error),
-            ("_write", write),
-        ] {
-            require_string(record, event, key, expected)?;
-        }
-    }
-    if kind == profile::startup {
-        let record = &records[10];
-        let event = "kernel.darwin_application_test.initialized";
+        let ready = &records[8];
+        let event = "kernel.darwin_application_test.ready";
         require_control_header(
-            record,
+            ready,
             event,
-            &[
-                "reply_base",
-                "reply_bytes",
-                "ny_target",
-                "rebase_slot",
-                "rebase_target",
-                "first_init",
-                "second_init",
-                "marker",
-            ],
+            &["entry", "stack", "image_bytes", "reserved_bytes"],
         )?;
-        require_number(record, event, "reply_bytes", 8584)?;
-        for (key, expected) in [
-            ("reply_base", "0x100006000"),
-            ("ny_target", "0x100006350"),
-            ("rebase_slot", "0x100007000"),
-            ("rebase_target", "0x1000063b0"),
-            ("first_init", "0x100006386"),
-            ("second_init", "0x1000033bf"),
-            ("marker", "0x626f756e64000002"),
-        ] {
-            require_string(record, event, key, expected)?;
+        require_string(ready, event, "entry", &format!("{:#x}", kind.entry()))?;
+        require_string(ready, event, "stack", "0x7ffefff00000")?;
+        require_number(ready, event, "image_bytes", kind.image_bytes() as u64)?;
+        require_number(ready, event, "reserved_bytes", 1 << 32)?;
+
+        if kind.linked() {
+            let record = &records[9];
+            let event = "kernel.darwin_application_test.bound";
+            require_control_header(
+                record,
+                event,
+                &[
+                    "library_base",
+                    "library_bytes",
+                    "got",
+                    "__exit",
+                    "___error",
+                    "_write",
+                ],
+            )?;
+            let (size, exit, error, write) = if kind == profile::startup {
+                (8632, "0x1000033a7", "0x100006340", "0x100003378")
+            } else {
+                (4424, "0x10000323f", "0x100003257", "0x100003210")
+            };
+            require_number(record, event, "library_bytes", size)?;
+            for (key, expected) in [
+                ("library_base", "0x100003000"),
+                ("got", "0x100001000"),
+                ("__exit", exit),
+                ("___error", error),
+                ("_write", write),
+            ] {
+                require_string(record, event, key, expected)?;
+            }
         }
-    }
-    let calls = &records[9 + usize::from(kind.linked()) + usize::from(kind == profile::startup)..];
+        if kind == profile::startup {
+            let record = &records[10];
+            let event = "kernel.darwin_application_test.initialized";
+            require_control_header(
+                record,
+                event,
+                &[
+                    "reply_base",
+                    "reply_bytes",
+                    "ny_target",
+                    "rebase_slot",
+                    "rebase_target",
+                    "first_init",
+                    "second_init",
+                    "marker",
+                ],
+            )?;
+            require_number(record, event, "reply_bytes", 8584)?;
+            for (key, expected) in [
+                ("reply_base", "0x100006000"),
+                ("ny_target", "0x100006350"),
+                ("rebase_slot", "0x100007000"),
+                ("rebase_target", "0x1000063b0"),
+                ("first_init", "0x100006386"),
+                ("second_init", "0x1000033bf"),
+                ("marker", "0x626f756e64000002"),
+            ] {
+                require_string(record, event, key, expected)?;
+            }
+        }
+        let calls =
+            &records[9 + usize::from(kind.linked()) + usize::from(kind == profile::startup)..];
+        (
+            buffer,
+            refused_rip,
+            write_rip,
+            exit_rip,
+            b"anomalous\n",
+            calls,
+        )
+    };
     // An error preserves the caller's RDX (count). Only the successful
     // write returns a secondary result, which the caller expects to be zero.
     let refused = &calls[0];
@@ -632,7 +725,7 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
         *byte =
             u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| "invalid Darwin stdout")?;
     }
-    if &stdout != b"anomalous\n" {
+    if &stdout != expected {
         return Err("Darwin stdout differs from the fixture message".into());
     }
 
@@ -651,9 +744,10 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
             "errno_before",
             "errno_after_error",
             "errno_after_success",
-            "failure_result",
-            "success_result",
         ];
+        if kind != profile::discovery {
+            fields.extend(["failure_result", "success_result"]);
+        }
         if kind == profile::c || kind.linked() {
             fields.push("caller");
         }
@@ -663,7 +757,9 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
                 runtime,
                 event,
                 "caller",
-                if kind == profile::startup {
+                if kind == profile::discovery {
+                    "c11-discovery"
+                } else if kind == profile::startup {
                     "c11-startup"
                 } else if kind == profile::dynamic {
                     "c11-dynamic"
@@ -676,8 +772,10 @@ fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, Strin
         require_number(runtime, event, "errno_before", 0)?;
         require_number(runtime, event, "errno_after_error", 9)?;
         require_number(runtime, event, "errno_after_success", 9)?;
-        require_string(runtime, event, "failure_result", "0xffffffffffffffff")?;
-        require_number(runtime, event, "success_result", 10)?;
+        if kind != profile::discovery {
+            require_string(runtime, event, "failure_result", "0xffffffffffffffff")?;
+            require_number(runtime, event, "success_result", 10)?;
+        }
     }
 
     let passed = &records[record_count - 1];
@@ -1140,6 +1238,8 @@ mod tests {
                 [other, c_feature],
                 [dynamic_feature, other],
                 [other, dynamic_feature],
+                [discovery_feature, other],
+                [other, discovery_feature],
                 [startup_feature, other],
                 [other, startup_feature],
             ] {
@@ -1200,6 +1300,8 @@ mod tests {
         assert!(selected(&[feature, linux_application_smoke::feature]).is_none());
         verify_absent("kernel_main T 1000 10", b"normal").unwrap();
         assert!(verify_absent(payload, b"normal").is_err());
+        assert!(verify_absent("", b"opt/anomalous-darwin-client").is_err());
+        assert!(verify_absent("kernel::darwin_discovery", b"normal").is_err());
         assert!(verify_absent("", b"kernel.darwin_application_test.held").is_err());
         assert!(verify_absent("", &darwin_process::fixture()).is_err());
         assert!(verify_absent("kernel::darwin_runtime_test", b"normal").is_err());

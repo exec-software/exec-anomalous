@@ -132,6 +132,19 @@ class target_tests(unittest.TestCase):
             self.assertEqual(self.invoke(name, argument), 0)
             self.assertEqual(self.commands(), [(*xtask, verb, argument)])
 
+    def test_darwin_discovery_forwards_the_program_and_log_as_separate_paths(self):
+        program, log = "my program/$HOME *.macho", "guest logs/test;96M.log"
+        for name, args in (
+            ("darwin-discovery-image", ()),
+            ("darwin-discovery-smoke", ()),
+            ("darwin-discovery-run", (program,)),
+            ("verify-darwin-discovery-log", (program, log)),
+        ):
+            with self.subTest(name=name):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name, *args), 0)
+                self.assertEqual(self.commands(), [(*xtask, name, *args)])
+
     def test_library_recipes_use_the_root_lock_and_mounted_package(self):
         library = self.root / "crates/desktop-theme"
         library.mkdir(parents=True)
@@ -184,6 +197,7 @@ class target_tests(unittest.TestCase):
                 (*cargo, "anomalous-macho-adapter", "--features", "darwin_trap"),
                 (*cargo, "anomalous-macho-adapter", "--features", "darwin_link"),
                 (*cargo, "anomalous-macho-adapter", "--features", "darwin_startup"),
+                (*cargo, "anomalous-macho-adapter", "--features", "darwin_discovery"),
                 (*cargo, "kernel", "--lib"),
                 # The Darwin personality is feature-exclusive (ADR 0259): its
                 # host expectations do not compile unless it is selected, so a
@@ -193,6 +207,7 @@ class target_tests(unittest.TestCase):
                 (*cargo, "kernel", "--lib", "--features", "darwin_c_test"),
                 (*cargo, "kernel", "--lib", "--features", "darwin_dynamic_test"),
                 (*cargo, "kernel", "--lib", "--features", "darwin_startup_test"),
+                (*cargo, "kernel", "--lib", "--features", "darwin_discovery_test"),
                 (*cargo, "xtask"),
             ],
         )
@@ -231,7 +246,16 @@ class target_tests(unittest.TestCase):
             },
         )
         self.assertIn((*xtask, "semantic-presentation-all-features-link"), commands)
-        for profile in ("application", "runtime", "c"):
+        adapter = ("--locked", "--package", "anomalous-macho-adapter")
+        for feature in ("darwin_discovery", "darwin_trap,darwin_discovery"):
+            flags = ("--features", feature)
+            self.assertIn(("cargo", "test", *adapter, *flags), commands)
+            for target in (("--all-targets",), ("--target", "x86_64-unknown-none")):
+                self.assertIn(
+                    ("cargo", "clippy", *adapter, *target, *flags, "--", "-D", "warnings"),
+                    commands,
+                )
+        for profile in ("application", "runtime", "c", "dynamic", "startup", "discovery"):
             for target in ("image", "smoke"):
                 self.assertNotIn((*xtask, f"darwin-{profile}-{target}"), commands)
             for action in ("test", "clippy"):

@@ -211,6 +211,50 @@ cargo test --locked -p anomalous-macho-adapter --features darwin_startup --test 
 [ADR 0277](adr/0277-initialize-darwin-library-dependencies.md) describes
 the private startup convention and the limits of this two-library graph.
 
+## Darwin image discovery
+
+Start with the [C11 environment](#darwin-c-consumer). Use a Dimension
+revision that includes both public clients. From the Anomalous root,
+run the following commands with a clean kit checkout.
+
+```sh
+git -C "$ANOMALOUS_DARWIN_DIMENSION" fetch origin codex/darwin-discovery
+git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach 13ca7f0dcd24b753687579347c9c839930f27e28
+./djinn run -- darwin-discovery-smoke
+for ram in 96M 320M
+do
+    ./djinn run -- verify-darwin-discovery-log build/darwin-startup/consumer.macho \
+        "build/qemu_darwin_discovery_direct_${ram}.log"
+    ./djinn run -- verify-darwin-discovery-log build/darwin-discovery/consumer.macho \
+        "build/qemu_darwin_discovery_transitive_${ram}.log"
+done
+```
+
+The direct client prints `anomalous`. The second prints `relocated`.
+It imports only `_write` and `__exit` from bindings. The guest still
+finds reply through bindings and runs reply's initializer first.
+Compare the `discovered` records across the two memory sizes. All three
+bases must move, while the client digest stays the same. Swapping the
+programs during log replay must fail. Keep the two checked libraries
+in `build/darwin-discovery/` for replay.
+
+Use `./djinn run -- darwin-discovery-image` to package the catalog disk
+alone. To try a separate program, follow the runtime's
+[example and link instructions](https://github.com/exec-software/exec-anomalous-grimoire-darwin/blob/93e2377574ffc3664dea39d24b6873d5b6e8182c/readme.md#link-a-separate-c-object).
+From the Anomalous root, set `program` to the resulting absolute path.
+
+```sh
+./djinn run -- darwin-discovery-run "$program"
+./djinn run -- verify-darwin-discovery-log "$program" build/qemu_darwin_discovery_external_96M.log
+```
+
+The run command builds the same catalog profile and supplies the raw
+program at boot. The demo uses the project's entry shim, a ten-byte
+constant, a failed write to descriptor -1, a retry to stdout and
+`_exit(0)`. Use only test inputs you intend to execute in the guest.
+[ADR 0278](adr/0278-discover-darwin-images-at-boot.md) explains the
+bounded loader and the distinction between file identity and trust.
+
 ## Uniscreen guest
 
 Run `./setup.sh --components` to initialize the workspace with the

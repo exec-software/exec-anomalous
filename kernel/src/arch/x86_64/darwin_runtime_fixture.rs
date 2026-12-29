@@ -1,6 +1,8 @@
 //! Library callers from ADRs 0274–0277. Both writes enter the same stub.
 //! The saved return PC and caller-owned words distinguish the call sites.
 #![forbid(unsafe_code)]
+// Discovery checks a stable shim frame instead of compiler-specific C locals.
+#![cfg_attr(feature = "darwin_discovery_test", allow(dead_code))]
 
 use super::scheduler_test::scheduler_frame;
 use super::{darwin_application_fixture::pagezero_limit, darwin_mapping::darwin_stack_top};
@@ -11,6 +13,7 @@ const c_caller: bool = cfg!(feature = "darwin_c_test");
 const startup: bool = cfg!(feature = "darwin_startup_test");
 const dynamic: bool = cfg!(feature = "darwin_dynamic_test");
 #[cfg(feature = "darwin_dynamic_test")]
+#[cfg(any(test, not(feature = "darwin_discovery_test")))]
 pub(super) use super::darwin_dynamic_fixture::fixture_size;
 #[cfg(not(feature = "darwin_dynamic_test"))]
 pub(super) const fixture_size: usize = if c_caller { 1025 } else { 768 };

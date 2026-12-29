@@ -1,5 +1,43 @@
 # Native execution and compatibility readiness
 
+## Darwin x86-64 image discovery (2026-12-28)
+
+The opt-in profile from [ADR 0278](../../docs/adr/0278-discover-darwin-images-at-boot.md)
+requires one copy of each startup dylib and no embedded client.
+`opt/anomalous-darwin-info` is an eight-byte little-endian file length
+and 32 raw SHA-256 bytes. `opt/anomalous-darwin-client` must contain
+exactly the indicated 8,193 to 12,288 bytes. Require a matching digest
+and complete structural admission before publishing the caller. Missing,
+ambiguous, malformed or inconsistent inputs fail closed.
+
+Match the two authenticated providers by exact catalog identity.
+The executable uses two or three ordered import slots. Bindings must
+resolve its Ny function in reply even when reply appears only as a
+transitive dependency. Read the executable entry, code, stubs and
+constant ranges from the image. Resolve a separate RX page and
+read-only NX page per image within one 2 MiB window above the 4 GiB
+reservation. Leave the preferred base, gaps and link edits unmapped.
+Preserve the startup profile's stack, guard pages and authority.
+
+The seed equals eight times the free 4 KiB frame count rounded up in
+groups of 2,048. In pages above 4 GiB the offsets are
+`1 + seed % 167`, `171 + (3 * seed) % 163` and `341 + (5 * seed) % 157`.
+
+| QEMU RAM | Client | Bindings | Reply |
+| --- | --- | --- | --- |
+| 96 MiB | `0x100061000` | `0x100128000` | `0x10015e000` |
+| 320 MiB | `0x10009a000` | `0x10013c000` | `0x100173000` |
+
+Run reply before bindings. At all three traps validate the live fixups,
+cleared initializer registers, shim words, aligned stack and saved
+call site through the expected stub and slot. The observed errno sequence
+must be 0, 9, 9. Compare stdout to the ten bytes preceding the single
+terminating NUL in the client constant. Require status zero and full
+resource restoration. Log replay requires the original program and the
+two providers. The 18 records include the client digest, placements,
+dependency and import counts, exact bindings and initialized addresses.
+Reject a swapped program, a stale placement or any missing or extra field.
+
 ## Darwin x86-64 library startup (2026-12-28)
 
 The opt-in `darwin_startup_test` profile admits the complete 8,568-byte
