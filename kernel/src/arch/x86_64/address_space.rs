@@ -43,10 +43,51 @@ pub(super) struct mapping_evidence {
     pub permissions: effective_permissions,
 }
 
+/// Adjacent read-only sections can share one lease. The code prefix
+/// executes, the remaining pages hold data, and both retire together.
+#[derive(Clone, Copy)]
+pub(super) enum extent_permissions {
+    uniform(page_permissions),
+    user_image { code_pages: u16 },
+}
+
+impl From<page_permissions> for extent_permissions {
+    fn from(permissions: page_permissions) -> Self {
+        Self::uniform(permissions)
+    }
+}
+
+impl extent_permissions {
+    pub(super) fn page(self, index: usize) -> page_permissions {
+        match self {
+            Self::uniform(permissions) => permissions,
+            Self::user_image { code_pages } => page_permissions {
+                user: true,
+                writable: false,
+                executable: index < usize::from(code_pages),
+            },
+        }
+    }
+
+    /// Encode the flags before binding the lease. The only permitted
+    /// transition within an extent is from RX to read-only NX.
+    fn leaf_flags(self) -> Result<impl Fn(usize) -> u64, address_space_error> {
+        let first = paging::leaf_flags(self.page(0)).ok_or(address_space_error::write_execute)?
+            | ownership_marker;
+        Ok(move |index| {
+            if self.page(index).executable {
+                first
+            } else {
+                first | no_execute
+            }
+        })
+    }
+}
+
 struct mapped_extent {
     virtual_address: u64,
     data_lease: frame_lease,
-    permissions: page_permissions,
+    permissions: extent_permissions,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -253,8 +294,9 @@ impl address_space {
         allocator: &mut frame_allocator<'_>,
         virtual_address: u64,
         data_lease: frame_lease,
-        permissions: page_permissions,
+        permissions: impl Into<extent_permissions>,
     ) -> Result<(), (address_space_error, frame_lease)> {
+        let permissions = permissions.into();
         let virtual_extent =
             match validate_virtual_extent(virtual_address, &data_lease, permissions) {
                 Ok(extent) => extent,
@@ -301,17 +343,17 @@ impl address_space {
             Err(error) => return Err((error, data_lease)),
         };
         let parent_flags = branch_flags(
-            permissions.user
+            permissions.page(0).user
                 || self
                     .mappings
                     .iter()
                     .flatten()
-                    .any(|mapping| mapping.permissions.user),
+                    .any(|mapping| mapping.permissions.page(0).user),
         );
-        let Some(leaf_flags) = paging::leaf_flags(permissions) else {
-            return Err((address_space_error::write_execute, data_lease));
+        let leaf_flags = match permissions.leaf_flags() {
+            Ok(flags) => flags,
+            Err(error) => return Err((error, data_lease)),
         };
-        let leaf_flags = leaf_flags | ownership_marker;
         let Some(page_count) = virtual_extent.page_count() else {
             return Err((address_space_error::invalid_virtual_address, data_lease));
         };
@@ -464,10 +506,11 @@ impl address_space {
             self.mappings
                 .iter()
                 .flatten()
-                .any(|mapping| mapping.permissions.user),
+                .any(|mapping| mapping.permissions.page(0).user),
         );
-        let leaf_flags = paging::leaf_flags(mapping.permissions)
-            .ok_or(address_space_error::write_execute)?
+        let index = ((virtual_address - mapping.virtual_address) / page_size) as usize;
+        let expected = mapping.permissions.page(index);
+        let leaf_flags = paging::leaf_flags(expected).ok_or(address_space_error::write_execute)?
             | ownership_marker;
 
         // SAFETY: The live table lease owns four identity-mapped frames.
@@ -489,9 +532,9 @@ impl address_space {
         let permissions = paging::effective_permissions_from_path(&path);
         let expected_permissions = effective_permissions {
             present: true,
-            user: mapping.permissions.user,
-            writable: mapping.permissions.writable,
-            executable: mapping.permissions.executable,
+            user: expected.user,
+            writable: expected.writable,
+            executable: expected.executable,
         };
         if permissions != expected_permissions {
             return Err(address_space_error::corrupt_tables);
@@ -602,11 +645,9 @@ impl address_space {
             index != mapping_index
                 && mapping
                     .as_ref()
-                    .is_some_and(|mapping| mapping.permissions.user)
+                    .is_some_and(|mapping| mapping.permissions.page(0).user)
         });
-        let leaf_flags = paging::leaf_flags(mapping.permissions)
-            .ok_or(address_space_error::write_execute)?
-            | ownership_marker;
+        let leaf_flags = mapping.permissions.leaf_flags()?;
 
         // SAFETY: The root is inactive and all four table frames are
         // exclusively owned. Remove every leaf first. Parent entries remain
@@ -774,7 +815,7 @@ impl address_space {
             self.mappings
                 .iter()
                 .flatten()
-                .any(|mapping| mapping.permissions.user),
+                .any(|mapping| mapping.permissions.page(0).user),
         );
 
         // SAFETY: The live table lease owns all four identity-mapped frames.
@@ -963,8 +1004,15 @@ fn validate_virtual_mapping(
 fn validate_virtual_extent(
     virtual_address: u64,
     lease: &frame_lease,
-    permissions: page_permissions,
+    permissions: impl Into<extent_permissions>,
 ) -> Result<virtual_extent, address_space_error> {
+    let permissions = permissions.into();
+    if let extent_permissions::user_image { code_pages } = permissions
+        && !(1..lease.frame_count()).contains(&usize::from(code_pages))
+    {
+        return Err(address_space_error::invalid_data_lease);
+    }
+    let permissions = permissions.page(0);
     if !paging::is_canonical(virtual_address) || virtual_address & (page_size - 1) != 0 {
         return Err(address_space_error::invalid_virtual_address);
     }
@@ -1069,7 +1117,7 @@ unsafe fn install_extent_leaves(
     table: u64,
     extent: virtual_extent,
     physical: physical_range,
-    leaf_flags: u64,
+    leaf_flags: impl Fn(usize) -> u64,
     page_count: usize,
 ) {
     for page in 0..page_count {
@@ -1082,7 +1130,7 @@ unsafe fn install_extent_leaves(
             write_table_entry(
                 table,
                 paging::indexes(virtual_page).table,
-                physical_page | leaf_flags,
+                physical_page | leaf_flags(page),
             )
         };
     }
@@ -1101,7 +1149,7 @@ unsafe fn restore_extent_leaves(
     table: u64,
     extent: virtual_extent,
     physical: physical_range,
-    leaf_flags: u64,
+    leaf_flags: impl Fn(usize) -> u64,
     runtime_bits: &[u8; entries_per_table],
     page_count: usize,
 ) {
@@ -1115,7 +1163,7 @@ unsafe fn restore_extent_leaves(
             write_table_entry(
                 table,
                 paging::indexes(virtual_page).table,
-                physical_page | leaf_flags | u64::from(*runtime_bits_for_page),
+                physical_page | leaf_flags(page) | u64::from(*runtime_bits_for_page),
             )
         };
     }
@@ -1177,6 +1225,64 @@ mod tests {
             attributes: 1,
         }];
         frame_allocator::initialize(ledger, &regions, &[]).expect("test allocator")
+    }
+
+    #[test]
+    fn image_requires_both_code_and_data_within_one_owned_extent() {
+        let mut ledger = [0; 4];
+        let mut allocator = test_allocator(&mut ledger);
+        // SAFETY: Only the ledger is modeled. No physical memory is accessed.
+        let data = unsafe { allocator.allocate_with(3, 1, frame_purpose::data, |_| true) }.unwrap();
+        for code_pages in [0, 1, 2, 3, 4, u16::MAX] {
+            let policy = extent_permissions::user_image { code_pages };
+            assert_eq!(
+                validate_virtual_extent(test_virtual_base, &data, policy).is_ok(),
+                matches!(code_pages, 1 | 2)
+            );
+        }
+    }
+
+    #[test]
+    fn image_leaf_permissions_survive_withdrawal_rollback() {
+        let extent = test_extent(test_virtual_base + 7 * page_size, 3);
+        let physical = physical_range {
+            base: 0x80_000,
+            length: extent.length,
+        };
+        let mut table = aligned_test_table([0; entries_per_table]);
+        let target = table.0.as_mut_ptr() as u64;
+        let mut bits = [0; entries_per_table];
+        bits[..3].copy_from_slice(&[accessed as u8, 0, (accessed | dirty) as u8]);
+        for code_pages in [1, 2] {
+            let policy = extent_permissions::user_image { code_pages };
+            let flags = policy.leaf_flags().unwrap();
+            // SAFETY: The entire aligned test table is local and exclusive.
+            unsafe { install_extent_leaves(target, extent, physical, &flags, 3) };
+            for (page, runtime) in bits[..3].iter().enumerate() {
+                let leaf = table.0[7 + page];
+                let executable = page < usize::from(code_pages);
+                assert_eq!(
+                    leaf & page_address_mask,
+                    physical.base + page as u64 * page_size
+                );
+                let required = user_accessible | present | ownership_marker;
+                assert_eq!(leaf & required, required);
+                assert_eq!(leaf & writable, 0);
+                assert_eq!(leaf & no_execute == 0, executable);
+                assert_eq!(policy.page(page).executable, executable);
+                table.0[7 + page] |= u64::from(*runtime);
+            }
+            let installed = table.0;
+            // SAFETY: Model a failed unbind in the same inactive test table.
+            unsafe {
+                clear_extent_leaves(target, extent, 3);
+                restore_extent_leaves(target, extent, physical, flags, &bits, 3);
+            }
+            assert_eq!(table.0, installed);
+            // SAFETY: All three installed leaves are still exclusively owned.
+            unsafe { clear_extent_leaves(target, extent, 3) };
+            assert_eq!(table.0, [0; entries_per_table]);
+        }
     }
 
     #[test]
@@ -1517,7 +1623,9 @@ mod tests {
         // table, and the validated test extent stays inside its leaf indexes.
         assert!(unsafe { extent_leaves_are_absent(table_address, extent, page_count) });
         // SAFETY: The same exclusive aligned table and valid extent apply.
-        unsafe { install_extent_leaves(table_address, extent, physical, leaf_flags, page_count) };
+        unsafe {
+            install_extent_leaves(table_address, extent, physical, |_| leaf_flags, page_count)
+        };
         for page in 0..page_count {
             let (virtual_page, physical_page) = extent_page_pair(extent, physical, page).unwrap();
             assert_eq!(
@@ -1552,7 +1660,7 @@ mod tests {
                 table_address,
                 extent,
                 physical,
-                leaf_flags,
+                |_| leaf_flags,
                 &runtime_bits,
                 page_count,
             )

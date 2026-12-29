@@ -111,8 +111,10 @@ UNITS = {
     # Each shared pin takes the higher rolling version of the two sides:
     # main advanced the NDK to v1-rc.6, this branch advanced Darwin to v1-rc.4.
     "tools/android-ndk": unit("07d955be9f6b02e77925b11c25dabd9ea0e8d0ed", "v1-rc.6", True),
+    # Higher rolling version of each side: main advanced Darwin to v1-rc.4,
+    # this branch advanced the Windows tools to v1-rc.10.
     "tools/darwin": unit("6185e6610318c714295665de7a0156e5f7b68fb4", "v1-rc.4", True),
-    "tools/windows-x64": unit("a811d4984623d6525d254be8de529d333e757a55", "v1-rc.1", True),
+    "tools/windows-x64": unit("922a25c42ecd379f3921da2ad6846f41ed09176c", "v1-rc.10", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
     "grimoire/darwin": unit("93e2377574ffc3664dea39d24b6873d5b6e8182c", "v1-rc.6", True),

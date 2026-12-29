@@ -47,6 +47,16 @@ def _required_units(root: Path, name: str) -> tuple[str, ...]:
         "windows-x64-getkey",
         "windows-x64-getkey-image",
         "windows-x64-getkey-smoke",
+        "windows-x64-selectable-image",
+        "windows-x64-selectable-smoke",
+        "windows-x64-pair-smoke",
+        "windows-x64-recover-smoke",
+        "windows-x64-failover-smoke",
+        "windows-x64-rot13",
+        "windows-x64-rot13-image",
+        "windows-x64-rot13-live",
+        "windows-x64-rot13-live-smoke",
+        "windows-x64-rot13-smoke",
     ):
         return ("oculus",)
     return ()

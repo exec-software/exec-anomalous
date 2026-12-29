@@ -2326,6 +2326,12 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     // These host-only inspectors never build, map, or execute foreign images.
     match env::args_os().nth(1).as_deref().and_then(OsStr::to_str) {
+        Some("ny-vessel-sdk-path") => {
+            reject_extra_arguments(env::args_os().skip(2))?;
+            let sdk = ny_vessel_artifact::checked_sdk(&repository_root()?)?;
+            println!("{}", sdk.display());
+            return Ok(());
+        }
         Some("program-manifest-pack") => {
             let mut arguments = env::args_os().skip(2);
             let input = arguments
@@ -2414,10 +2420,114 @@ fn run() -> Result<(), String> {
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             return ny_vessel_smoke::verify_transcript(&transcript);
         }
+        Some("verify-ny-failover-transcript") => {
+            let mut arguments = env::args_os().skip(2);
+            let usage = "verify-ny-failover-transcript requires PATH FIRST_TEXT MODE TEXT EXTRA";
+            let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
+            let fields = arguments.collect::<Vec<_>>();
+            let [first_text, mode, text, extra] = fields.as_slice() else {
+                return Err(usage.into());
+            };
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
+            return ny_vessel_smoke::verify_failover_transcript(
+                &transcript,
+                first_text.to_str().ok_or(usage)?,
+                [
+                    mode.to_str().ok_or(usage)?,
+                    text.to_str().ok_or(usage)?,
+                    extra.to_str().ok_or(usage)?,
+                ],
+            );
+        }
+        Some("verify-ny-recovery-transcript") => {
+            let mut arguments = env::args_os().skip(2);
+            let usage =
+                "verify-ny-recovery-transcript requires PATH FIRST_PROFILE REASON MODE TEXT EXTRA";
+            let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
+            let fields = arguments.collect::<Vec<_>>();
+            let [profile, reason, mode, text, extra] = fields.as_slice() else {
+                return Err(usage.into());
+            };
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
+            return ny_vessel_smoke::verify_recovery_transcript(
+                &transcript,
+                profile.to_str().ok_or(usage)?,
+                reason.to_str().ok_or(usage)?,
+                [
+                    mode.to_str().ok_or(usage)?,
+                    text.to_str().ok_or(usage)?,
+                    extra.to_str().ok_or(usage)?,
+                ],
+            );
+        }
+        Some("verify-ny-pair-transcript") => {
+            let mut arguments = env::args_os().skip(2);
+            let usage =
+                "verify-ny-pair-transcript requires PATH MODE1 TEXT1 EXTRA1 MODE2 TEXT2 EXTRA2";
+            let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
+            let fields = arguments.collect::<Vec<_>>();
+            let [mode1, text1, extra1, mode2, text2, extra2] = fields.as_slice() else {
+                return Err(usage.into());
+            };
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
+            return ny_vessel_smoke::verify_pair_transcript(
+                &transcript,
+                [
+                    mode1.to_str().ok_or(usage)?,
+                    text1.to_str().ok_or(usage)?,
+                    extra1.to_str().ok_or(usage)?,
+                ],
+                [
+                    mode2.to_str().ok_or(usage)?,
+                    text2.to_str().ok_or(usage)?,
+                    extra2.to_str().ok_or(usage)?,
+                ],
+            );
+        }
+        Some(
+            command @ ("verify-ny-live-filter-peer-transcript"
+            | "verify-ny-selected-live-filter-peer-transcript"),
+        ) => {
+            let mut arguments = env::args_os().skip(2);
+            let usage = "verify-ny-live-filter-peer-transcript requires PATH FIRST SECOND OUTPUT";
+            let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
+            let first = arguments.next().ok_or(usage)?;
+            let second = arguments.next().ok_or(usage)?;
+            let output = arguments.next().ok_or(usage)?;
+            reject_extra_arguments(arguments)?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
+            return ny_vessel_smoke::verify_live_filter_peer_transcript(
+                &transcript,
+                first.to_str().ok_or("FIRST must be printable ASCII")?,
+                second.to_str().ok_or("SECOND must be printable ASCII")?,
+                output.to_str().ok_or("OUTPUT must be printable ASCII")?,
+                command.starts_with("verify-ny-selected-"),
+            );
+        }
+        Some(
+            command @ ("verify-ny-filter-peer-transcript"
+            | "verify-ny-selected-filter-peer-transcript"),
+        ) => {
+            let mut arguments = env::args_os().skip(2);
+            let usage = "verify-ny-filter-peer-transcript requires PATH INPUT OUTPUT";
+            let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
+            let input = arguments.next().ok_or(usage)?;
+            let output = arguments.next().ok_or(usage)?;
+            reject_extra_arguments(arguments)?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
+            return ny_vessel_smoke::verify_filter_peer_transcript(
+                &transcript,
+                input.to_str().ok_or("INPUT must be printable ASCII")?,
+                output.to_str().ok_or("OUTPUT must be printable ASCII")?,
+                command.starts_with("verify-ny-selected-"),
+            );
+        }
         Some(
             command @ ("verify-ny-serial-peer-transcript"
             | "verify-ny-planned-peer-transcript"
-            | "verify-ny-streamed-peer-transcript"),
+            | "verify-ny-streamed-peer-transcript"
+            | "verify-ny-sectioned-peer-transcript"
+            | "verify-ny-selected-sectioned-peer-transcript"),
         ) => {
             let mut arguments = env::args_os().skip(2);
             let path = arguments
@@ -2442,6 +2552,15 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             return match command {
+                "verify-ny-sectioned-peer-transcript"
+                | "verify-ny-selected-sectioned-peer-transcript" => {
+                    ny_vessel_smoke::verify_sectioned_peer_transcript(
+                        &transcript,
+                        input,
+                        exit,
+                        command.starts_with("verify-ny-selected-"),
+                    )
+                }
                 "verify-ny-streamed-peer-transcript" => {
                     ny_vessel_smoke::verify_streamed_peer_transcript(&transcript, input, exit)
                 }
@@ -3384,17 +3503,31 @@ fn run() -> Result<(), String> {
             println!("Ny serial peer image inspected: {}", image.path.display());
             Ok(())
         }
-        Some("ny-planned-peer-image") => {
+        Some(
+            command @ ("ny-planned-peer-image"
+            | "ny-filter-peer-image"
+            | "ny-selectable-peer-image"),
+        ) => {
             reject_extra_arguments(arguments)?;
-            let image = build_image_with_context(
-                &[
-                    ny_vessel_smoke::feature,
-                    "ny_serial_peer_test",
-                    "ny_planned_peer_test",
-                ],
-                None,
-            )?;
-            println!("Ny planned peer image inspected: {}", image.path.display());
+            let mut features = vec![
+                ny_vessel_smoke::feature,
+                "ny_serial_peer_test",
+                "ny_planned_peer_test",
+            ];
+            let profile = if command == "ny-selectable-peer-image" {
+                features.extend(["ny_filter_peer_test", "ny_selectable_peer_test"]);
+                "selectable"
+            } else if command == "ny-filter-peer-image" {
+                features.push("ny_filter_peer_test");
+                "filter"
+            } else {
+                "planned"
+            };
+            let image = build_image_with_context(&features, None)?;
+            println!(
+                "Ny {profile} peer image inspected: {}",
+                image.path.display()
+            );
             Ok(())
         }
         Some("ny-vessel-smoke") => {

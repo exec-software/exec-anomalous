@@ -49,18 +49,21 @@ pub(super) fn run(
             serial,
             r#"{{"schema":1,"event":"kernel.console_loader.request","level":"info","index":{index}}}"#
         ).map_err(|_| "console_loader_report")?;
-        let (header, space) = prepare(allocator, kernel_cr3, serial, catalog, index)?;
+        let (mut header, space) = prepare(allocator, kernel_cr3, serial, catalog, index)?;
         console_ready(serial, &header)?;
-        screen = run_once(
+        // run_once also reports the deliveries its peer observed; a console
+        // launch has no peer, so the count is not read here.
+        let (next_screen, _) = run_once(
             allocator,
             kernel_cr3,
-            &header,
+            &mut header,
             vessel_mode::console,
             screen,
             serial,
             initial,
             Some(space),
         )?;
+        screen = next_screen;
         // run_once has already checked the allocator, mappings and channel.
         // Do not start receiving the next image in a task's address space.
         if paging::read_cr3() != kernel_cr3 || !maskable_interrupts_are_disabled() {
@@ -149,7 +152,7 @@ fn prepare(
         allocator,
         |allocator, buffer| {
             let file = receive(catalog, buffer, |part| serial.receive_raw(part))?;
-            let header = checked_header(file.words, file.rx.len())?;
+            let header = checked_header(file.words, file.rx.len(), profile::standard)?;
             if header.console_return == header.exit_return {
                 return Err("console_vessel_profile_invalid");
             }

@@ -29,7 +29,13 @@ record captured from Linux sysfs. The guest reported one AMD render node.
 All 283 output bytes matched the hosted reference. The test read device
 metadata without opening the render node.
 
-## Windows x64 checkpoint — GetKey
+## Windows x64 checkpoint — GetKey and ROT13
+
+LTR Data's [ROT13 utility](../Development/2026-12-28%20Windows%20x64%20text%20filter.md)
+runs in a second opt-in image. It can now [display the first result](../../docs/adr/0301-accept-windows-input-after-a-write.md)
+before the user enters a second line. The first input takes 1–16 printable
+ASCII bytes and sets the next read's capacity. The [buffered command](../../docs/adr/0300-repeat-windows-console-input.md)
+still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/922a25c42ecd379f3921da2ad6846f41ed09176c/README.md#run-rot13).
 
 The publisher's x64 `getkey.exe` now runs as a separate user task.
 All 95 printable inputs matched Wine for echo and exit status. The
@@ -40,7 +46,30 @@ reads the PE and resolves the five imports after boot. Only GetKey's
 task receives the populated pages. The [loader now builds without the file](../Development/2026-12-27%20GetKey%20external%20image.md).
 The host sends it after boot, and the guest checks its digest before
 accepting a key. The [first two clients](../Development/2026-12-27%20Windows%20x64%20Console.md)
-still check the console call and refusal paths.
+still check the console call and refusal paths. [Two more clients](../Development/2026-12-28%20Windows%20x64%20handle%20lifetimes.md)
+close stdout and stderr in opposite orders. Each writes once through
+the survivor and reports error 6 for a stale write and repeated close.
+These tests use the Ny vessel's console grant.
+
+The two released utilities now [share the Ny placement implementation](../Development/2026-12-28%20Windows%20x64%20shared%20placement.md).
+The [shared disk](../Development/2026-12-28%20Windows%20x64%20shared%20disk.md)
+boots one kernel and selects a profile before receiving the file.
+Offering the other program to the selected profile produced no copy
+requests and no application entry. A [paired session](../Development/2026-12-28%20Windows%20x64%20paired%20launches.md)
+can now run either program twice or switch programs in the same boot.
+The second prompt follows both exits, full task retirement and a return
+to the original free frame count. [Run a pair](../../docs/djinn.md#run-two-programs-without-rebooting).
+
+In a [recovery session](../Development/2026-12-28%20Windows%20x64%20image%20recovery.md)
+the guest can now reject a file, return the planner and source pages
+and [accept one replacement](../../docs/djinn.md#replace-a-refused-windows-image).
+An incomplete transfer or a second refusal ends the session.
+
+The [failed read test](../Development/2026-12-28%20Windows%20x64%20read%20failure.md)
+starts the unmodified ROT13 program and simulates an input failure after
+its first write. ROT13 exits 1. After full retirement, the guest can
+[launch another program](../../docs/djinn.md#launch-another-program-after-a-failed-read)
+in the same boot. Recovery from a processor exception remains open.
 
 ## Current Android checkpoint — Bionic names the linker's BSS
 

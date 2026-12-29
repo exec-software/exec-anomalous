@@ -281,6 +281,10 @@ The checker also verifies the compiler, interpreter, assembler and
 `nillib/native/libnilruntime_freestanding.a`. The older Ny object test has
 a separate [generation pin](../tools/xtask/src/ny_object_artifact.rs).
 
+The Windows planners use the same verifier. Run
+`cargo xtask ny-vessel-sdk-path` to check the installation and print its
+resolved directory.
+
 The Uniscreen image also needs `clang-18` on PATH. The build asks the
 pinned assembler to emit LLVM IR and uses the host compiler to optimize
 that IR for the workspace's 256 KiB executable allocation. Both objects
@@ -290,6 +294,7 @@ generation. See [ADR 0268](adr/0268-fit-guest-card-motion-in-the-workspace.md).
 Check the installed generation and build the guest from the Anomalous root.
 
 ```sh
+cargo xtask ny-vessel-sdk-path
 sha256sum runtime/manifest.json
 clang-18 --version
 ./djinn run -- ny-vessel-inspect
@@ -505,6 +510,7 @@ from the guest pins even when verification succeeds. A shared release label alon
 sources. Run the refresh from the Anomalous root.
 
 ```sh
+git -C /absolute/path/to/exec-nilf submodule update --init --recursive
 NY_REPO_DIR=/absolute/path/to/exec-nilf ./djinn run -- eidolon-sdk
 ```
 

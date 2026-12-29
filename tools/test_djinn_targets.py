@@ -48,10 +48,27 @@ class target_tests(unittest.TestCase):
             "archon-smoke",
             "windows-x64-getkey",
             "windows-x64-getkey-image",
+            "windows-x64-pair",
+            "windows-x64-recover",
+            "windows-x64-failover",
+            "windows-x64-pair-smoke",
+            "windows-x64-recover-smoke",
+            "windows-x64-failover-smoke",
+            "windows-x64-selectable-image",
+            "windows-x64-selectable-launch",
+            "windows-x64-selectable-smoke",
             "windows-x64-getkey-inspect",
             "windows-x64-getkey-launch",
             "windows-x64-getkey-wine",
             "windows-x64-getkey-smoke",
+            "windows-x64-rot13",
+            "windows-x64-rot13-image",
+            "windows-x64-rot13-live",
+            "windows-x64-rot13-live-launch",
+            "windows-x64-rot13-live-smoke",
+            "windows-x64-rot13-launch",
+            "windows-x64-rot13-smoke",
+            "windows-x64-rot13-wine",
             "windows-x64-inspect",
             "windows-x64-wine-reference",
             "windows-x64-guest-smoke",
@@ -332,6 +349,150 @@ class target_tests(unittest.TestCase):
                 self.assertEqual(self.invoke(target), 0)
                 self.assertEqual(self.commands(), [("tools/windows-x64/proof.sh", mode)])
 
+    def test_selectable_image_requires_a_profile_and_preserves_literal_paths(self):
+        script = "tools/windows-x64/selectable.sh"
+        for action in ("image", "smoke"):
+            name = f"windows-x64-selectable-{action}"
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, "unused"), 2)
+            self.process.assert_not_called()
+            self.assertEqual(self.invoke(name), 0)
+            self.assertEqual(self.commands(), [(script, action)])
+        name = "windows-x64-selectable-launch"
+        for profile, limit in (("getkey", 1), ("rot13", 32), ("live", 16)):
+            prefix = ("one disk", profile, "a file.exe")
+            for text in (" ", "X" * limit):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name, *prefix, text), 0)
+                self.assertEqual(self.commands(), [(script, "launch", *prefix, text)])
+            for text in ("", "X" * (limit + 1), "\n", "é"):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(name, *prefix, text), 2)
+                self.process.assert_not_called()
+        for args in (
+            (),
+            ("dir", "getkey", "file"),
+            ("dir", "bad", "file", "A"),
+            ("", "rot13", "file", "A"),
+            ("dir", "live", "", "A"),
+            ("dir", "live", "file", "A", "extra"),
+        ):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *args), 2)
+            self.process.assert_not_called()
+
+    def test_windows_pair_checks_both_requests_before_boot(self):
+        script = "tools/windows-x64/selectable.sh"
+        name = "windows-x64-pair"
+        self.assertEqual(self.invoke(name + "-smoke", "extra"), 2)
+        self.process.assert_not_called()
+        self.assertEqual(self.invoke(name + "-smoke"), 0)
+        self.assertEqual(self.commands(), [(script, "pair-smoke")])
+        paths = ("one disk", "GetKey x64.exe", "my filter.exe")
+        for first, second in (
+            (("getkey", " "), ("rot13", "x" * 32)),
+            (("live", "A" * 16), ("getkey", "-")),
+            (("live", "a b"), ("live", "$x *")),
+        ):
+            self.process.reset_mock()
+            args = (*paths, *first, *second)
+            self.assertEqual(self.invoke(name, *args), 0)
+            self.assertEqual(self.commands(), [(script, "pair", *args)])
+        good = (*paths, "getkey", "A", "rot13", "B")
+        invalid = [(), good[:-1], (*good, "extra")]
+        for index in range(len(good)):
+            invalid.append((*good[:index], "", *good[index + 1 :]))
+        for bad in (
+            ("other", "A"),
+            ("getkey", "AB"),
+            ("rot13", "x" * 33),
+            ("live", "x" * 17),
+            ("rot13", "\n"),
+            ("live", "é"),
+        ):
+            invalid.extend([(*paths, *bad, "getkey", "Z"), (*paths, "rot13", "B", *bad)])
+        for args in invalid:
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *args), 2)
+            self.process.assert_not_called()
+
+    def test_windows_recovery_checks_refused_profile_and_replacement_before_boot(self):
+        script = "tools/windows-x64/selectable.sh"
+        name = "windows-x64-recover"
+        self.assertEqual(self.invoke(name + "-smoke", "extra"), 2)
+        self.process.assert_not_called()
+        self.assertEqual(self.invoke(name + "-smoke"), 0)
+        self.assertEqual(self.commands(), [(script, "recover-smoke")])
+        paths = ("one disk", "GetKey x64.exe", "my filter.exe")
+        for first, mode, text in (
+            ("getkey", "rot13", "x" * 32),
+            ("rot13", "getkey", " "),
+            ("getkey", "live", "$x *" * 4),
+        ):
+            self.process.reset_mock()
+            args = (*paths, first, mode, text)
+            self.assertEqual(self.invoke(name, *args), 0)
+            self.assertEqual(self.commands(), [(script, "recover", *args)])
+        good = (*paths, "getkey", "rot13", "B")
+        invalid = [(), good[:-1], (*good, "extra"), (*paths, "live", "rot13", "A")]
+        for index in range(len(good)):
+            invalid.append((*good[:index], "", *good[index + 1 :]))
+        for mode, text in (
+            ("other", "A"),
+            ("getkey", "AB"),
+            ("rot13", "x" * 33),
+            ("live", "x" * 17),
+            ("rot13", "\n"),
+            ("live", "é"),
+        ):
+            invalid.append((*paths, "rot13", mode, text))
+        for args in invalid:
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *args), 2)
+            self.process.assert_not_called()
+
+    def test_windows_failover_checks_first_write_and_second_launch_before_boot(self):
+        script = "tools/windows-x64/selectable.sh"
+        name = "windows-x64-failover"
+        self.assertEqual(self.invoke(name + "-smoke", "extra"), 2)
+        self.process.assert_not_called()
+        self.assertEqual(self.invoke(name + "-smoke"), 0)
+        self.assertEqual(self.commands(), [(script, "failover-smoke")])
+        paths = ("one disk", "GetKey x64.exe", "my filter.exe")
+        for first, mode, text in (
+            ("A" * 16, "rot13", "x" * 32),
+            ("rot13", "getkey", " "),
+            ("Hello, ", "live", "$x *" * 4),
+        ):
+            self.process.reset_mock()
+            args = (*paths, first, mode, text)
+            self.assertEqual(self.invoke(name, *args), 0)
+            self.assertEqual(self.commands(), [(script, "failover", *args)])
+        good = (*paths, "getkey", "rot13", "B")
+        invalid = [
+            (),
+            good[:-1],
+            (*good, "extra"),
+            (*paths, "A" * 17, "rot13", "A"),
+            (*paths, "é", "getkey", "Z"),
+            (*paths, "\n", "getkey", "Z"),
+        ]
+        for index in range(len(good)):
+            invalid.append((*good[:index], "", *good[index + 1 :]))
+        for mode, text in (
+            ("other", "A"),
+            ("getkey", "AB"),
+            ("rot13", "x" * 33),
+            ("live", "x" * 17),
+            ("rot13", "\n"),
+            ("live", "é"),
+        ):
+            invalid.append((*paths, "rot13", mode, text))
+        for args in invalid:
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *args), 2)
+            self.process.assert_not_called()
+
     def test_getkey_accepts_one_printable_input_and_no_executable_argument(self):
         for args in ((), ("A",), (" ",), ("~",)):
             self.process.reset_mock()
@@ -375,6 +536,65 @@ class target_tests(unittest.TestCase):
                 self.process.reset_mock()
                 self.assertEqual(self.invoke(name, *args), 2)
                 self.process.assert_not_called()
+
+    def test_rot13_accepts_one_bounded_printable_text_argument(self):
+        script = "tools/windows-x64/rot13.sh"
+        target = "windows-x64-rot13"
+        paths = ("guest image", "Publisher's files/$HOME *.exe")
+        for name, mode, prefix in [(target, "run", ()), (target + "-launch", "launch", paths)]:
+            for args in (
+                (),
+                (" ",),
+                ("~",),
+                ("Hello, Ny!",),
+                (" 0123456789ABCD ",),
+                ("Z" * 17,),
+                (" " * 32,),
+            ):
+                with self.subTest(name=name, args=args):
+                    self.process.reset_mock()
+                    self.assertEqual(self.invoke(name, *prefix, *args), 0)
+                    self.assertEqual(self.commands(), [(script, mode, *prefix, *args)])
+            for args in (("",), ("A" * 33,), ("ø",), ("a\nb",), ("\x7f",), ("A", "B")):
+                with self.subTest(name=name, args=args):
+                    self.process.reset_mock()
+                    self.assertEqual(self.invoke(name, *prefix, *args), 2)
+                    self.process.assert_not_called()
+        for args in ((), ("guest image",), ("", paths[1]), (paths[0], "")):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(target + "-launch", *args), 2)
+            self.process.assert_not_called()
+        for mode in ("image", "smoke", "wine"):
+            self.process.reset_mock()
+            name = f"{target}-{mode}"
+            self.assertEqual(self.invoke(name, "extra"), 2)
+            self.process.assert_not_called()
+            self.assertEqual(self.invoke(name), 0)
+            self.assertEqual(self.commands(), [(script, mode)])
+
+    def test_rot13_live_requires_one_short_first_input(self):
+        target = "windows-x64-rot13-live"
+        script = "tools/windows-x64/rot13.sh"
+        paths = ("path to image", "Publisher's files/ROT13.exe")
+        for suffix, action, prefix in (("", "live", ()), ("-launch", "live-launch", paths)):
+            for first in [" ", "Az!", "ABCDEFGHIJKLMNOP"]:
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(target + suffix, *prefix, first), 0)
+                self.assertEqual(self.commands(), [(script, action, *prefix, first)])
+            for args in ((), ("",), ("A" * 17,), ("ø",), ("\n",), ("A", "B")):
+                self.process.reset_mock()
+                self.assertEqual(self.invoke(target + suffix, *prefix, *args), 2)
+                self.process.assert_not_called()
+        for args in ((), ("dir",), ("", "exe", "A"), ("dir", "", "A")):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(target + "-launch", *args), 2)
+            self.process.assert_not_called()
+        self.process.reset_mock()
+        self.assertEqual(self.invoke(target + "-smoke"), 0)
+        self.assertEqual(self.commands(), [(script, "live-smoke")])
+        self.process.reset_mock()
+        self.assertEqual(self.invoke(target + "-smoke", "A"), 2)
+        self.process.assert_not_called()
 
     def test_guest_launch_modes_and_stream_validation(self):
         for mode in ("desktop", "workspace"):

@@ -303,6 +303,16 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0295 — Deliver reviewed console programs after boot](0295-deliver-reviewed-console-programs-after-boot.md) — Receive one to eight files in sequence using an approved catalog.
 - [0296 — Bind a snapshot to one console launch](0296-bind-a-snapshot-to-one-console-launch.md) — Deliver bounded input to an approved task without host file or device authority.
 - [0297 — Select a console memory layout per program](0297-select-a-console-memory-layout-per-program.md) — Admit compact and large tasks in one reviewed catalog.
+- [0298 — Separate Windows code and imports](0298-separate-windows-code-and-imports.md) — Accepted a split read-only image extent, checked console buffers and a shared NIL vessel SDK check.
+- [0299 — Run a Windows text filter](0299-run-a-windows-text-filter.md) — Accepted an independent ROT13 image with writable zero-fill, counted console I/O and end-of-file.
+- [0300 — Repeat Windows console input](0300-repeat-windows-console-input.md) — Deliver up to two 16-byte chunks to ROT13 and check each write and the final EOF.
+- [0301 — Accept Windows input after a write](0301-accept-windows-input-after-a-write.md) — Display the first ROT13 result before reading one follow-up, preserve committed output and release both tasks on a late refusal.
+- [0302 — Close Windows console handles independently](0302-close-windows-console-handles-independently.md) — Exercise both close orders, stale writes, repeated close and last-error reporting in a Ny vessel.
+- [0303 — Share Windows image placement](0303-share-windows-image-placement.md) — Compile one Ny implementation with the selected release's layout, unwind checks and binding name.
+- [0304 — Select a Windows program after boot](0304-select-a-windows-program-after-boot.md) — Choose GetKey or ROT13 on one disk before accepting an executable.
+- [0305 — Relaunch Windows programs in one boot](0305-relaunch-windows-programs-in-one-boot.md) — Retire the first program before accepting a second selection on the same disk and kernel.
+- [0306 — Replace a refused Windows image](0306-replace-a-refused-windows-image.md) — Permit one new selection after the planner and file buffer have been released.
+- [0307 — Relaunch after a Windows read failure](0307-relaunch-after-a-windows-read-failure.md) — Observe ROT13's error exit and full retirement before allowing another selection.
 - [0308 — Run a static Darwin program through a Ny veil](0308-run-a-static-darwin-program-through-a-ny-veil.md) — Proposed a fixed x86-64 Mach-O guest with a checked BSD write reply, terminal exit and full resource cleanup.
 - [0309 — Check Darwin BSD replies in the caller](0309-check-darwin-bsd-replies-in-the-caller.md) — Proposed testing carry and both return registers in a static Mach-O that recovers from EBADF and retries on stdout.
 - [0310 — Link an independent Darwin runtime](0310-link-an-independent-darwin-runtime.md) — Proposed a separate Ny dimension and static Mach-O caller that translate a BSD failure into -1 and errno, then retry through the same library entry.
@@ -350,6 +360,12 @@ Android linker and Radeon readback decisions. They are now 0294 through 0297,
 in the same order. No accepted decision ever carried them under the old
 numbers. This is their second renumbering; the move from 0269 to 0272 is
 recorded above.
+
+The ten Windows x64 records were written as 0264 and 0266 through 0274 on
+their review branch while those numbers were being taken on the mainline by the
+Covenant, Uniscreen, Android linker and Radeon readback decisions. They are now
+0298 through 0307, in the same order. No accepted decision ever carried them
+under the old numbers.
 
 The seven Darwin records were written as 0272 through 0278 on their review
 branch while those numbers were being taken on the mainline by the Android
