@@ -685,6 +685,12 @@ mod virtio_device;
 #[cfg(test)]
 mod device_region;
 
+// Where the pieces have to agree: locating a virtio network function and
+// checking its claims against its measured regions. Compiled for its host
+// tests here.
+#[cfg(test)]
+mod virtio_network;
+
 #[cfg(test)]
 mod workspace_mailbox;
 
