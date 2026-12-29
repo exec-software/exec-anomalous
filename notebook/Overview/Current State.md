@@ -8,6 +8,27 @@ domain: foundations
 
 # Anomalous — Current State
 
+## Native console checkpoint
+
+The [console vessel profile](../../docs/adr/0294-run-reviewed-console-vessels.md)
+ran the archived HAG Info C entry in QEMU with a no-device provider. Its
+6,622 executable bytes produced four writes totalling 172 bytes and exit 0.
+The same profile ran C++ output, a silent C storage test and a C program
+returning −37 after fifteen writes. A sixteenth write failed the run.
+No application-specific comparison is built into this kernel profile.
+
+The [post-boot loader](../../docs/adr/0295-deliver-reviewed-console-programs-after-boot.md)
+ran C hello, C++ hello, HAG Info, the C storage test and a GNU C++ algorithm
+example in a single QEMU boot. All five returned 0 and restored the original
+free-frame count. Separate runs rejected changes inside and outside RX,
+a broken trailer and a file length of 65,537 before entering a second task.
+
+With [per-launch input](../../docs/adr/0296-bind-a-snapshot-to-one-console-launch.md),
+the same HAG Info source and an alternate provider consumed a six-byte
+record captured from Linux sysfs. The guest reported one AMD render node.
+All 283 output bytes matched the hosted reference. The test read device
+metadata without opening the render node.
+
 ## Windows x64 checkpoint — GetKey and ROT13
 
 LTR Data's [ROT13 utility](../Development/2026-12-28%20Windows%20x64%20text%20filter.md)

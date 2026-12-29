@@ -200,7 +200,7 @@ fn inspection_report(image: &[u8], policy: Option<u64>) -> Result<String, String
     ))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     let mut result = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         write!(result, "{byte:02x}").expect("writing to a String cannot fail");

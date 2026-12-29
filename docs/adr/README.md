@@ -299,6 +299,10 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0291 — Agree a feature set with a real device](0291-agree-a-feature-set-with-a-real-device.md)
 - [0292 — Lay out a split virtqueue](0292-lay-out-a-split-virtqueue.md)
 - [0293 — Stage queued RGB8 directly in private memory](0293-stage-queued-rgb8-directly.md) — Copy the atomic payload once and recheck the receipt before presentation.
+- [0294 — Run reviewed console vessels](0294-run-reviewed-console-vessels.md) — Boot one Dimension ELF with console write and task exit rights in a dedicated test image.
+- [0295 — Deliver reviewed console programs after boot](0295-deliver-reviewed-console-programs-after-boot.md) — Receive one to eight files in sequence using an approved catalog.
+- [0296 — Bind a snapshot to one console launch](0296-bind-a-snapshot-to-one-console-launch.md) — Deliver bounded input to an approved task without host file or device authority.
+- [0297 — Select a console memory layout per program](0297-select-a-console-memory-layout-per-program.md) — Admit compact and large tasks in one reviewed catalog.
 - [0298 — Separate Windows code and imports](0298-separate-windows-code-and-imports.md) — Accepted a split read-only image extent, checked console buffers and a shared NIL vessel SDK check.
 - [0299 — Run a Windows text filter](0299-run-a-windows-text-filter.md) — Accepted an independent ROT13 image with writable zero-fill, counted console I/O and end-of-file.
 - [0300 — Repeat Windows console input](0300-repeat-windows-console-input.md) — Deliver up to two 16-byte chunks to ROT13 and check each write and the final EOF.
@@ -318,6 +322,9 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0314 — Discover Darwin images at boot](0314-discover-darwin-images-at-boot.md) — Proposed external Mach-O clients, install-name discovery and deterministic placement on one disk.
 
 ### Decision numbers in earlier branches
+
+The console vessel record moved from 0269 to 0272 when the Radeon record
+landed on main as 0269.
 
 The native NIL and Antimatter records originally numbered 0171 through
 0186 on the ELF branch are now 0214 through 0229, in the same order.
@@ -346,6 +353,13 @@ They are now 0308 through 0310, in the same order throughout.
 The Uniscreen queued-frame record was written as 0282 on its review branch
 while 0282 through 0284 were being taken on the mainline. It is now 0293.
 The number was never carried by an accepted decision under the old value.
+
+The four console-vessel records were written as 0272 through 0275 on their
+review branch while 0272 through 0275 were being taken on the mainline by the
+Android linker and Radeon readback decisions. They are now 0294 through 0297,
+in the same order. No accepted decision ever carried them under the old
+numbers. This is their second renumbering; the move from 0269 to 0272 is
+recorded above.
 
 The ten Windows x64 records were written as 0264 and 0266 through 0274 on
 their review branch while those numbers were being taken on the mainline by the
