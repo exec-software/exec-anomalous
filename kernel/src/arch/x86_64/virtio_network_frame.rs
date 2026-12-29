@@ -67,11 +67,34 @@ pub(super) fn envelope(
     for byte in into[..header_bytes].iter_mut() {
         *byte = 0;
     }
-    let frame = &mut into[header_bytes..];
-    frame[..address_bytes].copy_from_slice(&to);
-    frame[address_bytes..address_bytes * 2].copy_from_slice(&from);
-    frame[address_bytes * 2..ethernet_header_bytes].copy_from_slice(&carrying);
-    Ok(header_bytes + ethernet_header_bytes)
+    let at = ethernet(&mut into[header_bytes..], to, from, carrying, payload_bytes)?;
+    Ok(header_bytes + at)
+}
+
+/// Write just the Ethernet header, without the device's.
+///
+/// The device header belongs to the device, and a caller that hands its frame
+/// to [`network_device::send`] should not be writing one. That is what this is
+/// for: the same fourteen bytes [`envelope`] writes, at the start of the
+/// buffer rather than twelve bytes into it. `envelope` is written in terms of
+/// it, so the two cannot disagree about the layout.
+///
+/// [`network_device::send`]: super::network_device::network_device::send
+pub(super) fn ethernet(
+    into: &mut [u8],
+    to: [u8; 6],
+    from: [u8; 6],
+    carrying: [u8; 2],
+    payload_bytes: usize,
+) -> Result<usize, frame_error> {
+    let wanted = ethernet_header_bytes + payload_bytes;
+    if into.len() < wanted {
+        return Err(frame_error::too_short);
+    }
+    into[..address_bytes].copy_from_slice(&to);
+    into[address_bytes..address_bytes * 2].copy_from_slice(&from);
+    into[address_bytes * 2..ethernet_header_bytes].copy_from_slice(&carrying);
+    Ok(ethernet_header_bytes)
 }
 
 /// Write an ARP request from `mac` asking who has `target`, into `into`.
@@ -111,6 +134,38 @@ mod tests {
     const mac: [u8; 6] = [0x52, 0x54, 0x00, 0x12, 0x34, 0x56];
     const sender: [u8; 4] = [10, 0, 2, 15];
     const target: [u8; 4] = [10, 0, 2, 2];
+
+    #[test]
+    fn the_ethernet_header_is_the_same_bytes_with_and_without_the_device_header() {
+        // `envelope` is written in terms of `ethernet`, so this asserts they
+        // agree rather than hoping two copies stay in step: a frame built for
+        // the device interface and one built for a raw queue carry the same
+        // fourteen bytes, at a different offset.
+        let to = [1, 2, 3, 4, 5, 6];
+        let from = [7, 8, 9, 10, 11, 12];
+
+        let mut whole = [0xaau8; header_bytes + ethernet_header_bytes + 4];
+        let at = envelope(&mut whole, to, from, arp_type, 4).unwrap();
+        assert_eq!(at, header_bytes + ethernet_header_bytes);
+
+        let mut bare = [0xaau8; ethernet_header_bytes + 4];
+        let bare_at = ethernet(&mut bare, to, from, arp_type, 4).unwrap();
+        assert_eq!(bare_at, ethernet_header_bytes);
+
+        assert_eq!(
+            &whole[header_bytes..header_bytes + ethernet_header_bytes],
+            &bare[..ethernet_header_bytes]
+        );
+        // And the device header is cleared by the one that writes it, while
+        // the bare one does not touch anything before the frame.
+        assert!(whole[..header_bytes].iter().all(|byte| *byte == 0));
+
+        let mut small = [0u8; ethernet_header_bytes];
+        assert_eq!(
+            ethernet(&mut small, to, from, arp_type, 4),
+            Err(frame_error::too_short)
+        );
+    }
 
     #[test]
     fn the_device_is_told_to_read_the_header_and_the_frame_and_no_more() {

@@ -329,6 +329,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0321 — Ask the segment for an address](0321-ask-the-segment-for-an-address.md) — Accepted obtaining an address over UDP, whose pseudo-header checksum only a real server can confirm, and two surviving mutations that proved it.
 - [0322 — Claim the address, and use it](0322-claim-the-address-and-use-it.md) — Accepted completing the exchange so the address is granted rather than reserved, and sending from it, with the echo refusing to fall back to a constant.
 - [0323 — Read a file from a server](0323-read-a-file-from-a-server.md) — Accepted reading a file in blocks, the first inbound data whose checksums a server computed, with three measured surprises recorded.
+- [0324 — A device a stack can speak to](0324-a-device-a-stack-can-speak-to.md) — Accepted a send/receive interface for the device, proven by every live exchange still passing through it and the probe shrinking by 189 lines.
 
 ### Decision numbers in earlier branches
 

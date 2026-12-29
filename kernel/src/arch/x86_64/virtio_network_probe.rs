@@ -10,6 +10,7 @@
 
 use super::device_memory::device_window;
 use super::device_region::{bus_master, configuration_access};
+use super::network_device::{network_device, receive_named, send_named};
 use super::virtio_device::{
     common_configuration, driver_ok, failed, needs_reset, negotiate, ready, version_1, virtio_error,
 };
@@ -1168,6 +1169,25 @@ fn exchange(
     };
     report.transmit_notify_offset = transmit_doorbell;
 
+    // Everything the protocol phases below need, in one place. They used to
+    // take six or seven pieces each and do the queue bookkeeping themselves;
+    // now they take this, which is also what a network stack would be handed.
+    let mut interface = network_device {
+        region: *region,
+        notify_multiplier: report.notify_multiplier,
+        receiving: *receive,
+        receive_window: *receive_window,
+        receive_doorbell: report.notify_offset,
+        sending: *sending,
+        transmit_window,
+        transmit_doorbell,
+        first_buffer_address: report.first_buffer_address,
+        buffer_length: report.buffer_length,
+        frame_address: report.frame_address,
+        mac: report.mac,
+        taken: 0,
+    };
+
     let mut sent = 0u16;
     let mut received = 0u16;
     let mut seen = [false; offered_buffers];
@@ -1275,47 +1295,21 @@ fn exchange(
     // echo because the echo should use what was offered rather than a
     // constant, and because it is the first thing a host does.
     if report.exchanges_completed == exchanges {
-        obtain_address(
-            report,
-            receive_window,
-            receive,
-            sending,
-            &transmit_window,
-            region,
-            transmit_doorbell,
-            received,
-        );
+        interface.taken = received;
+        obtain_address(report, &mut interface);
     }
 
     // With the gateway's address learned, there is somebody to address a
     // packet to, which is what the exchange above was for.
     if report.exchanges_completed == exchanges {
-        echo(
-            report,
-            receive_window,
-            receive,
-            sending,
-            &transmit_window,
-            region,
-            transmit_doorbell,
-            received,
-        );
+        echo(report, &mut interface);
     }
 
     // And last, read a file. This is the only exchange where the server
     // decides what arrives, so it is the only one that checks a sum somebody
     // else computed over bytes this kernel had not seen.
     if report.echo_answered {
-        read_file(
-            report,
-            sending,
-            &transmit_window,
-            receive,
-            receive_window,
-            region,
-            transmit_doorbell,
-            received,
-        );
+        read_file(report, &mut interface);
     }
 }
 
@@ -1333,21 +1327,11 @@ fn exchange(
 /// implementation against itself; a server that ignores the request can.
 #[cfg(not(test))]
 #[allow(clippy::too_many_arguments)]
-fn obtain_address(
-    report: &mut virtio_network_report,
-    receive_window: &device_window,
-    receive: &super::virtqueue::queue_layout,
-    sending: &super::virtqueue::queue_layout,
-    transmit_window: &device_window,
-    region: &device_window,
-    transmit_doorbell: u16,
-    already_received: u16,
-) {
+fn obtain_address(report: &mut virtio_network_report, interface: &mut network_device) {
     use super::dynamic_address::{
-        address_named, claim_bytes, claim_request, client_port, discover_request, request_bytes,
-        server_port,
+        address_named, claim_bytes, claim_request, client_port, discover_request, reply_bytes,
+        request_bytes, server_port,
     };
-    use super::virtqueue_rings::republish;
 
     const attempts: u32 = 2_000_000;
     /// A host with no address sends from nowhere to everyone. These are the
@@ -1366,11 +1350,7 @@ fn obtain_address(
     // Sent by the same function the claim below uses: one implementation of
     // the layering -- Ethernet, IPv4, UDP, message -- rather than two.
     if let Err(refusal) = send_datagram(
-        report,
-        sending,
-        transmit_window,
-        region,
-        transmit_doorbell,
+        interface,
         [0xff; 6],
         nowhere,
         everyone,
@@ -1386,34 +1366,28 @@ fn obtain_address(
     // The offer. Anything that is not one is passed over: a segment carries
     // other hosts' traffic, and this kernel's own ARP replies are still
     // arriving behind it.
-    let mut waited = already_received;
+    //
+    // One buffer, reused for every frame: the interface copies into it and
+    // hands the device's own back, so nothing here holds a device buffer
+    // while it reads.
+    let mut frame = [0u8; 14 + 20 + 8 + reply_bytes];
     for _ in 0..attempts {
         report.address_polls = report.address_polls.wrapping_add(1);
-        let Some(index) = published(receive, receive_window) else {
-            report.address_refusal = "receive_used_unreadable";
-            return;
-        };
-        if index.wrapping_sub(waited) == 0 {
-            core::hint::spin_loop();
-            continue;
-        }
-        let done = match entry(
-            receive,
-            receive_window,
-            waited % receive.size,
-            report.buffer_length,
-        ) {
-            Ok(done) => done,
+        let arrived = match interface.receive(&mut frame) {
+            Ok(Some(length)) => length,
+            // Nothing has arrived yet, which is not a failure: a
+            // caller polls, and this loop is the polling.
+            Ok(None) => {
+                core::hint::spin_loop();
+                continue;
+            }
             Err(error) => {
-                report.address_refusal = used_named(error);
+                report.address_refusal = receive_named(error);
                 return;
             }
         };
-        waited = waited.wrapping_add(1);
 
-        let found = read_datagram(report, done.descriptor, done.written, identity, false);
-        let _ = republish(receive, receive_window, done.descriptor);
-        let _ = notify(region, report.notify_offset, report.notify_multiplier, 0);
+        let found = read_datagram(report, &frame[..arrived], identity, false);
         if found {
             report.address_offered = true;
             break;
@@ -1439,11 +1413,7 @@ fn obtain_address(
         return;
     }
     if let Err(refusal) = send_datagram(
-        report,
-        sending,
-        transmit_window,
-        region,
-        transmit_doorbell,
+        interface,
         [0xff; 6],
         nowhere,
         everyone,
@@ -1458,30 +1428,20 @@ fn obtain_address(
 
     for _ in 0..attempts {
         report.address_polls = report.address_polls.wrapping_add(1);
-        let Some(index) = published(receive, receive_window) else {
-            report.address_refusal = "receive_used_unreadable";
-            return;
-        };
-        if index.wrapping_sub(waited) == 0 {
-            core::hint::spin_loop();
-            continue;
-        }
-        let done = match entry(
-            receive,
-            receive_window,
-            waited % receive.size,
-            report.buffer_length,
-        ) {
-            Ok(done) => done,
+        let arrived = match interface.receive(&mut frame) {
+            Ok(Some(length)) => length,
+            // Nothing has arrived yet, which is not a failure: a
+            // caller polls, and this loop is the polling.
+            Ok(None) => {
+                core::hint::spin_loop();
+                continue;
+            }
             Err(error) => {
-                report.address_refusal = used_named(error);
+                report.address_refusal = receive_named(error);
                 return;
             }
         };
-        waited = waited.wrapping_add(1);
-        let granted = read_datagram(report, done.descriptor, done.written, identity, true);
-        let _ = republish(receive, receive_window, done.descriptor);
-        let _ = notify(region, report.notify_offset, report.notify_multiplier, 0);
+        let granted = read_datagram(report, &frame[..arrived], identity, true);
         if granted {
             report.address_acknowledged = true;
             return;
@@ -1502,22 +1462,12 @@ fn obtain_address(
 /// [ADR 0321]: ../../../../docs/adr/0321-ask-the-segment-for-an-address.md
 #[cfg(not(test))]
 #[allow(clippy::too_many_arguments)]
-fn read_file(
-    report: &mut virtio_network_report,
-    sending: &super::virtqueue::queue_layout,
-    transmit_window: &device_window,
-    receive: &super::virtqueue::queue_layout,
-    receive_window: &device_window,
-    region: &device_window,
-    transmit_doorbell: u16,
-    already_received: u16,
-) {
+fn read_file(report: &mut virtio_network_report, interface: &mut network_device) {
     use super::file_transfer::{
         acknowledgement, header_bytes as transfer_header, request, request_port, take, transfer,
         transfer_named,
     };
     use super::internet_checksum::checksum;
-    use super::virtqueue_rings::republish;
 
     const attempts: u32 = 2_000_000;
     /// The server a user-mode backend serves files from, which is also its
@@ -1551,11 +1501,7 @@ fn read_file(
         }
     };
     if let Err(refusal) = send_datagram(
-        report,
-        sending,
-        transmit_window,
-        region,
-        transmit_doorbell,
+        interface,
         report.gateway,
         report.internet_address,
         server,
@@ -1570,38 +1516,28 @@ fn read_file(
 
     let mut file = [0u8; room];
     let mut going = transfer::new();
-    let mut waited = already_received;
+    let mut frame = [0u8; 14 + 20 + 8 + 4 + 512];
     for _ in 0..attempts {
         if going.complete {
             break;
         }
         report.file_polls = report.file_polls.wrapping_add(1);
-        let Some(index) = published(receive, receive_window) else {
-            report.file_refusal = "receive_used_unreadable";
-            return;
-        };
-        if index.wrapping_sub(waited) == 0 {
-            core::hint::spin_loop();
-            continue;
-        }
-        let done = match entry(
-            receive,
-            receive_window,
-            waited % receive.size,
-            report.buffer_length,
-        ) {
-            Ok(done) => done,
+        let arrived = match interface.receive(&mut frame) {
+            Ok(Some(length)) => length,
+            // Nothing has arrived yet, which is not a failure: a
+            // caller polls, and this loop is the polling.
+            Ok(None) => {
+                core::hint::spin_loop();
+                continue;
+            }
             Err(error) => {
-                report.file_refusal = used_named(error);
+                report.file_refusal = receive_named(error);
                 return;
             }
         };
-        waited = waited.wrapping_add(1);
 
         let mut message = [0u8; transfer_header + 512];
-        let carried = read_block(report, done.descriptor, done.written, ours, &mut message);
-        let _ = republish(receive, receive_window, done.descriptor);
-        let _ = notify(region, report.notify_offset, report.notify_multiplier, 0);
+        let carried = read_block(&frame[..arrived], ours, &mut message);
         let Some(carried) = carried else {
             continue;
         };
@@ -1630,11 +1566,7 @@ fn read_file(
             return;
         }
         if let Err(refusal) = send_datagram(
-            report,
-            sending,
-            transmit_window,
-            region,
-            transmit_doorbell,
+            interface,
             report.gateway,
             report.internet_address,
             server,
@@ -1664,49 +1596,30 @@ fn read_file(
 /// and how many bytes of the block were copied out.
 #[cfg(not(test))]
 fn read_block(
-    report: &virtio_network_report,
-    descriptor: u16,
-    written: u32,
+    frame: &[u8],
     ours: u16,
     into: &mut [u8],
 ) -> Option<(super::internet_udp::received, usize)> {
     use super::internet_header;
     use super::internet_udp;
-    use super::virtio_network_frame::{ethernet_header_bytes, header_bytes, internet_type};
-    use crate::memory::physical::frame_size;
+    use super::virtio_network_frame::{ethernet_header_bytes, internet_type};
 
-    let at = report.first_buffer_address + u64::from(descriptor) * frame_size;
-    let start = (header_bytes + ethernet_header_bytes) as u32;
-    if written <= start {
+    if frame.len() <= ethernet_header_bytes {
         return None;
     }
-    let arrived = device_window::new(at, written)?;
-    let frame = header_bytes as u32;
-    if arrived.read8(frame + 12) != Some(internet_type[0])
-        || arrived.read8(frame + 13) != Some(internet_type[1])
-    {
+    if frame[12] != internet_type[0] || frame[13] != internet_type[1] {
         return None;
     }
+    let packet = &frame[ethernet_header_bytes..];
 
-    let mut packet = [0u8; 20 + 8 + 4 + 512];
-    let available = (written - start) as usize;
-    let length = if available < packet.len() {
-        available
-    } else {
-        packet.len()
-    };
-    for (index, byte) in packet[..length].iter_mut().enumerate() {
-        *byte = arrived.read8(start + index as u32)?;
-    }
-
-    let head = internet_header::read(&packet[..length]).ok()?;
+    let head = internet_header::read(packet).ok()?;
     if head.protocol != 17 {
         return None;
     }
     let body = &packet[head.payload_at..head.payload_at + head.payload_bytes];
     // The sum the server computed, checked against the pseudo-header rebuilt
     // from the header that carried it. This is the first datagram whose sum
-    // this kernel did not compute, over bytes it had not seen.
+    // this kernel did not compute, over bytes it had not seen before.
     let datagram = internet_udp::read(body, head.from, head.to, ours).ok()?;
     let message = &body[datagram.payload_at..datagram.payload_at + datagram.payload_bytes];
     let copied = if message.len() < into.len() {
@@ -1727,11 +1640,7 @@ fn read_block(
 #[cfg(not(test))]
 #[allow(clippy::too_many_arguments)]
 fn send_datagram(
-    report: &mut virtio_network_report,
-    sending: &super::virtqueue::queue_layout,
-    transmit_window: &device_window,
-    region: &device_window,
-    transmit_doorbell: u16,
+    interface: &mut network_device,
     to_mac: [u8; 6],
     from: [u8; 4],
     to: [u8; 4],
@@ -1742,13 +1651,13 @@ fn send_datagram(
     use super::dynamic_address::reply_bytes;
     use super::internet_header::{self, header_bytes as internet_bytes};
     use super::internet_udp::{self, datagram_header_bytes};
-    use super::virtio_network_frame::{envelope, internet_type};
-    use super::virtqueue_rings::republish;
-    use crate::memory::physical::frame_size;
+    use super::virtio_network_frame::{ethernet, internet_type};
 
-    let mut bytes = [0u8; 14 + 12 + 20 + 8 + reply_bytes];
+    // Just the frame: the device's own header is written by the interface,
+    // which is whose business it is.
+    let mut bytes = [0u8; 14 + 20 + 8 + reply_bytes];
     let whole = internet_bytes + datagram_header_bytes + message.len();
-    let at = match envelope(&mut bytes, to_mac, report.mac, internet_type, whole) {
+    let at = match ethernet(&mut bytes, to_mac, interface.mac(), internet_type, whole) {
         Ok(at) => at,
         Err(_) => return Err("envelope_too_short"),
     };
@@ -1770,24 +1679,7 @@ fn send_datagram(
     }
     let sent = at + internet_bytes + datagram_length;
 
-    let Some(into) = device_window::new(report.frame_address, frame_size as u32) else {
-        return Err("frame_unreachable");
-    };
-    for (index, byte) in bytes[..sent].iter().enumerate() {
-        if !into.write8(index as u32, *byte) {
-            return Err("frame_write_refused");
-        }
-    }
-    if !transmit_window.write32(sending.descriptor_offset + 8, sent as u32) {
-        return Err("descriptor_refused");
-    }
-    if let Err(error) = republish(sending, transmit_window, 0) {
-        return Err(fill_named(error));
-    }
-    if let Err(error) = notify(region, transmit_doorbell, report.notify_multiplier, 1) {
-        return Err(notify_named(error));
-    }
-    Ok(())
+    interface.send(&bytes[..sent]).map_err(send_named)
 }
 
 /// Read an arrived frame as an offer, if that is what it is.
@@ -1798,50 +1690,26 @@ fn send_datagram(
 #[cfg(not(test))]
 fn read_datagram(
     report: &mut virtio_network_report,
-    descriptor: u16,
-    written: u32,
+    frame: &[u8],
     identity: u32,
     claiming: bool,
 ) -> bool {
-    use super::dynamic_address::{client_port, read_acknowledgement, read_offer, reply_bytes};
+    use super::dynamic_address::{client_port, read_acknowledgement, read_offer};
     use super::internet_header;
     use super::internet_udp;
-    use super::virtio_network_frame::{ethernet_header_bytes, header_bytes, internet_type};
-    use crate::memory::physical::frame_size;
+    use super::virtio_network_frame::{ethernet_header_bytes, internet_type};
 
-    let at = report.first_buffer_address + u64::from(descriptor) * frame_size;
-    let start = (header_bytes + ethernet_header_bytes) as u32;
-    if written <= start {
+    // The frame arrives whole, past the device's own header, which the
+    // interface took care of: what is left to do here is read it.
+    if frame.len() <= ethernet_header_bytes {
         return false;
     }
-    let Some(arrived) = device_window::new(at, written) else {
-        return false;
-    };
-    let frame = header_bytes as u32;
-    if arrived.read8(frame + 12) != Some(internet_type[0])
-        || arrived.read8(frame + 13) != Some(internet_type[1])
-    {
+    if frame[12] != internet_type[0] || frame[13] != internet_type[1] {
         return false;
     }
+    let packet = &frame[ethernet_header_bytes..];
 
-    // Copy the packet out before reading it: the sums cover bytes that have to
-    // be read more than once, and a window read per byte per pass is slower
-    // than one pass into memory this kernel owns.
-    let mut packet = [0u8; reply_bytes];
-    let available = (written - start) as usize;
-    let length = if available < packet.len() {
-        available
-    } else {
-        packet.len()
-    };
-    for (index, byte) in packet[..length].iter_mut().enumerate() {
-        match arrived.read8(start + index as u32) {
-            Some(read) => *byte = read,
-            None => return false,
-        }
-    }
-
-    let Ok(head) = internet_header::read(&packet[..length]) else {
+    let Ok(head) = internet_header::read(packet) else {
         return false;
     };
     if head.protocol != 17 {
@@ -1890,20 +1758,9 @@ fn read_datagram(
 /// is the whole reason for having asked.
 #[cfg(not(test))]
 #[allow(clippy::too_many_arguments)]
-fn echo(
-    report: &mut virtio_network_report,
-    receive_window: &device_window,
-    receive: &super::virtqueue::queue_layout,
-    sending: &super::virtqueue::queue_layout,
-    transmit_window: &device_window,
-    region: &device_window,
-    transmit_doorbell: u16,
-    already_received: u16,
-) {
+fn echo(report: &mut virtio_network_report, interface: &mut network_device) {
     use super::internet_echo::{asked, echo_named, packet_bytes, reply, request};
-    use super::virtio_network_frame::{envelope, header_bytes, internet_type};
-    use super::virtqueue_rings::republish;
-    use crate::memory::physical::frame_size;
+    use super::virtio_network_frame::{ethernet, header_bytes, internet_type};
 
     const attempts: u32 = 2_000_000;
     /// The gateway a user-mode backend puts at the second address of its
@@ -1931,18 +1788,13 @@ fn echo(
     report.echo_identifier = ask.identifier;
     report.echo_sequence = ask.sequence;
 
-    // The frame: the device's header, an Ethernet header to the gateway, and
-    // the packet. Written into the same buffer the ARP request used, which the
-    // device has finished with.
-    let Some(into) = device_window::new(report.frame_address, frame_size as u32) else {
-        report.echo_refusal = "frame_unreachable";
-        return;
-    };
-    let mut bytes = [0u8; header_bytes + 14 + packet_bytes];
-    let at = match envelope(
+    // The frame: an Ethernet header to the gateway and the packet. The
+    // device's own header is the interface's business, not this function's.
+    let mut bytes = [0u8; 14 + packet_bytes];
+    let at = match ethernet(
         &mut bytes,
         report.gateway,
-        report.mac,
+        interface.mac(),
         internet_type,
         packet_bytes,
     ) {
@@ -1956,27 +1808,10 @@ fn echo(
         report.echo_refusal = echo_named(error);
         return;
     }
-    for (index, byte) in bytes.iter().enumerate() {
-        if !into.write8(index as u32, *byte) {
-            report.echo_refusal = "frame_write_refused";
-            return;
-        }
-    }
-    // The descriptor still names this buffer; only its length changes, because
-    // the packet is longer than the ARP request was.
-    let sent_bytes = (bytes.len() - header_bytes + header_bytes) as u32;
-    if !transmit_window.write32(sending.descriptor_offset + 8, sent_bytes) {
-        report.echo_refusal = "descriptor_refused";
-        return;
-    }
-    if let Err(error) = republish(sending, transmit_window, 0) {
-        report.echo_refusal = fill_named(error);
-        return;
-    }
-    match notify(region, transmit_doorbell, report.notify_multiplier, 1) {
-        Ok(_) => report.echo_sent = true,
+    match interface.send(&bytes) {
+        Ok(()) => report.echo_sent = true,
         Err(error) => {
-            report.echo_refusal = notify_named(error);
+            report.echo_refusal = send_named(error);
             return;
         }
     }
@@ -1984,43 +1819,32 @@ fn echo(
     // The answer. A gateway that answers has done rather more than a
     // neighbour answering an ARP request, so this is worth waiting for and
     // worth reading carefully.
-    let mut waited = already_received;
+    let mut frame = [0u8; 1522];
     for _ in 0..attempts {
         report.echo_polls = report.echo_polls.wrapping_add(1);
-        let Some(index) = published(receive, receive_window) else {
-            report.echo_refusal = "receive_used_unreadable";
-            return;
-        };
-        if index.wrapping_sub(waited) == 0 {
-            core::hint::spin_loop();
-            continue;
-        }
-        let done = match entry(
-            receive,
-            receive_window,
-            waited % receive.size,
-            report.buffer_length,
-        ) {
-            Ok(done) => done,
+        let arrived = match interface.receive(&mut frame) {
+            Ok(Some(length)) => length,
+            // Nothing has arrived yet, which is not a failure: a
+            // caller polls, and this loop is the polling.
+            Ok(None) => {
+                core::hint::spin_loop();
+                continue;
+            }
             Err(error) => {
-                report.echo_refusal = used_named(error);
+                report.echo_refusal = receive_named(error);
                 return;
             }
         };
-        waited = waited.wrapping_add(1);
-        report.echo_bytes_returned = done.written;
+        // Reported as the device wrote it, device header included, which is
+        // what this field has always meant and what the verification reads.
+        report.echo_bytes_returned = (arrived + header_bytes) as u32;
 
-        // Read the packet out of the buffer the device filled. Anything that
-        // is not the answer -- another ARP request, a neighbour's traffic --
-        // is passed over rather than refused: arriving at all is not a fault.
-        let at = report.first_buffer_address + u64::from(done.descriptor) * frame_size;
-        let mut packet = [0u8; packet_bytes];
-        let read = read_packet(at, done.written, &mut packet);
-        let _ = republish(receive, receive_window, done.descriptor);
-        let _ = notify(region, report.notify_offset, report.notify_multiplier, 0);
-        if !read {
+        // Anything that is not the answer -- another ARP request, a
+        // neighbour's traffic -- is passed over rather than refused: arriving
+        // at all is not a fault.
+        let Some(packet) = read_packet(&frame[..arrived]) else {
             continue;
-        }
+        };
         match reply(&packet, ask) {
             Ok(answer) => {
                 report.echo_identifier = answer.identifier;
@@ -2043,37 +1867,24 @@ fn echo(
 /// packet. The Ethernet header is skipped, and the device's own header before
 /// it, neither of which the internet layer knows about.
 #[cfg(not(test))]
-fn read_packet(at: u64, written: u32, into: &mut [u8]) -> bool {
-    use super::virtio_network_frame::{ethernet_header_bytes, header_bytes, internet_type};
+fn read_packet(frame: &[u8]) -> Option<[u8; 20 + 8 + 56]> {
+    use super::virtio_network_frame::{ethernet_header_bytes, internet_type};
 
-    let start = (header_bytes + ethernet_header_bytes) as u32;
-    if written < start {
-        return false;
+    if frame.len() <= ethernet_header_bytes {
+        return None;
     }
-    let Some(arrived) = device_window::new(at, written) else {
-        return false;
+    if frame[12] != internet_type[0] || frame[13] != internet_type[1] {
+        return None;
+    }
+    let packet = &frame[ethernet_header_bytes..];
+    let mut into = [0u8; 20 + 8 + 56];
+    let copied = if packet.len() < into.len() {
+        packet.len()
+    } else {
+        into.len()
     };
-    let frame = header_bytes as u32;
-    // Only IPv4 frames hold a packet this can read.
-    if arrived.read8(frame + 12) != Some(internet_type[0])
-        || arrived.read8(frame + 13) != Some(internet_type[1])
-    {
-        return false;
-    }
-    for (index, byte) in into.iter_mut().enumerate() {
-        let offset = start + index as u32;
-        if offset >= written {
-            // Shorter than a whole packet: what was read is left in place and
-            // the sums will refuse it, which is the right answer for a frame
-            // that does not hold what it claims.
-            return index > 0;
-        }
-        match arrived.read8(offset) {
-            Some(read) => *byte = read,
-            None => return false,
-        }
-    }
-    true
+    into[..copied].copy_from_slice(&packet[..copied]);
+    Some(into)
 }
 
 /// A queue's notification offset, read with that queue selected.
