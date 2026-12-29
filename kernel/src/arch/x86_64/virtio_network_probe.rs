@@ -210,6 +210,17 @@ pub struct virtio_network_report {
     pub internet_address: [u8; 4],
     pub address_transaction: u32,
     pub address_polls: u32,
+    /// The server that made the offer, and whether it named itself.
+    pub address_server: [u8; 4],
+    pub address_server_named: bool,
+    /// Whether the offer was claimed and the claim granted. An offer alone is
+    /// a reservation: until it is claimed and acknowledged a server may give
+    /// the address to somebody else.
+    pub address_claimed: bool,
+    pub address_acknowledged: bool,
+    /// Whether the echo below was sent from the granted address rather than
+    /// from a constant.
+    pub echo_from_granted: bool,
 }
 
 /// A virtio common configuration structure reached through the identity map.
@@ -376,6 +387,11 @@ fn reported(
             internet_address: [0; 4],
             address_transaction: 0,
             address_polls: 0,
+            address_server: [0; 4],
+            address_server_named: false,
+            address_claimed: false,
+            address_acknowledged: false,
+            echo_from_granted: false,
         },
         Err(error) => {
             let (refusal, refused_structure) = refused(error);
@@ -466,6 +482,11 @@ fn reported(
                 internet_address: [0; 4],
                 address_transaction: 0,
                 address_polls: 0,
+                address_server: [0; 4],
+                address_server_named: false,
+                address_claimed: false,
+                address_acknowledged: false,
+                echo_from_granted: false,
             }
         }
     }
@@ -1274,7 +1295,8 @@ fn obtain_address(
     already_received: u16,
 ) {
     use super::dynamic_address::{
-        address_named, client_port, discover_request, request_bytes, server_port,
+        address_named, claim_bytes, claim_request, client_port, discover_request, request_bytes,
+        server_port,
     };
     use super::internet_header::{self, header_bytes as internet_bytes};
     use super::internet_udp::{self, datagram_header_bytes};
@@ -1393,15 +1415,164 @@ fn obtain_address(
         };
         waited = waited.wrapping_add(1);
 
-        let found = read_datagram(report, done.descriptor, done.written, identity);
+        let found = read_datagram(report, done.descriptor, done.written, identity, false);
         let _ = republish(receive, receive_window, done.descriptor);
         let _ = notify(region, report.notify_offset, report.notify_multiplier, 0);
         if found {
             report.address_offered = true;
+            break;
+        }
+    }
+    if !report.address_offered {
+        report.address_refusal = "never_offered";
+        return;
+    }
+
+    // An offer is a reservation, not a grant. Claiming it is what makes the
+    // address this interface's, and a server is free to give an unclaimed
+    // address to somebody else.
+    let mut claim = [0u8; claim_bytes];
+    if let Err(error) = claim_request(
+        &mut claim,
+        report.mac,
+        identity,
+        report.internet_address,
+        report.address_server,
+    ) {
+        report.address_refusal = address_named(error);
+        return;
+    }
+    if !send_datagram(
+        report,
+        sending,
+        transmit_window,
+        region,
+        transmit_doorbell,
+        nowhere,
+        everyone,
+        client_port,
+        server_port,
+        &claim,
+    ) {
+        return;
+    }
+    report.address_claimed = true;
+
+    for _ in 0..attempts {
+        report.address_polls = report.address_polls.wrapping_add(1);
+        let Some(index) = published(receive, receive_window) else {
+            report.address_refusal = "receive_used_unreadable";
+            return;
+        };
+        if index.wrapping_sub(waited) == 0 {
+            core::hint::spin_loop();
+            continue;
+        }
+        let done = match entry(
+            receive,
+            receive_window,
+            waited % receive.size,
+            report.buffer_length,
+        ) {
+            Ok(done) => done,
+            Err(error) => {
+                report.address_refusal = used_named(error);
+                return;
+            }
+        };
+        waited = waited.wrapping_add(1);
+        let granted = read_datagram(report, done.descriptor, done.written, identity, true);
+        let _ = republish(receive, receive_window, done.descriptor);
+        let _ = notify(region, report.notify_offset, report.notify_multiplier, 0);
+        if granted {
+            report.address_acknowledged = true;
             return;
         }
     }
-    report.address_refusal = "never_offered";
+    report.address_refusal = "never_acknowledged";
+}
+
+/// Put one UDP datagram on the transmit queue and announce it.
+///
+/// The address exchange sends two datagrams that differ only in their
+/// contents, so the layering -- Ethernet, IPv4, UDP, message -- is written
+/// once here. Each layer's length is the one above it plus its own, and each
+/// sum covers what is already written, so the order cannot be rearranged.
+#[cfg(not(test))]
+#[allow(clippy::too_many_arguments)]
+fn send_datagram(
+    report: &mut virtio_network_report,
+    sending: &super::virtqueue::queue_layout,
+    transmit_window: &device_window,
+    region: &device_window,
+    transmit_doorbell: u16,
+    from: [u8; 4],
+    to: [u8; 4],
+    from_port: u16,
+    to_port: u16,
+    message: &[u8],
+) -> bool {
+    use super::dynamic_address::reply_bytes;
+    use super::internet_header::{self, header_bytes as internet_bytes};
+    use super::internet_udp::{self, datagram_header_bytes};
+    use super::virtio_network_frame::{envelope, internet_type};
+    use super::virtqueue_rings::republish;
+    use crate::memory::physical::frame_size;
+
+    let mut bytes = [0u8; 14 + 12 + 20 + 8 + reply_bytes];
+    let whole = internet_bytes + datagram_header_bytes + message.len();
+    let at = match envelope(&mut bytes, [0xff; 6], report.mac, internet_type, whole) {
+        Ok(at) => at,
+        Err(_) => {
+            report.address_refusal = "envelope_too_short";
+            return false;
+        }
+    };
+    let datagram_length = match internet_udp::write(
+        &mut bytes[at + internet_bytes..],
+        from,
+        to,
+        from_port,
+        to_port,
+        message,
+    ) {
+        Ok(length) => length,
+        Err(_) => {
+            report.address_refusal = "datagram_too_short";
+            return false;
+        }
+    };
+    // Protocol 17 is UDP, which the pseudo-header also carries: the two must
+    // agree or a server computes a different sum and says nothing.
+    if internet_header::write(&mut bytes[at..], from, to, 17, datagram_length, 1).is_err() {
+        report.address_refusal = "header_too_short";
+        return false;
+    }
+    let sent = at + internet_bytes + datagram_length;
+
+    let Some(into) = device_window::new(report.frame_address, frame_size as u32) else {
+        report.address_refusal = "frame_unreachable";
+        return false;
+    };
+    for (index, byte) in bytes[..sent].iter().enumerate() {
+        if !into.write8(index as u32, *byte) {
+            report.address_refusal = "frame_write_refused";
+            return false;
+        }
+    }
+    if !transmit_window.write32(sending.descriptor_offset + 8, sent as u32) {
+        report.address_refusal = "descriptor_refused";
+        return false;
+    }
+    if let Err(error) = republish(sending, transmit_window, 0) {
+        report.address_refusal = fill_named(error);
+        return false;
+    }
+    if let Err(error) = notify(region, transmit_doorbell, report.notify_multiplier, 1) {
+        report.address_refusal = notify_named(error);
+        return false;
+    }
+    true
 }
 
 /// Read an arrived frame as an offer, if that is what it is.
@@ -1415,8 +1586,9 @@ fn read_datagram(
     descriptor: u16,
     written: u32,
     identity: u32,
+    claiming: bool,
 ) -> bool {
-    use super::dynamic_address::{client_port, read_offer, reply_bytes};
+    use super::dynamic_address::{client_port, read_acknowledgement, read_offer, reply_bytes};
     use super::internet_header;
     use super::internet_udp;
     use super::virtio_network_frame::{ethernet_header_bytes, header_bytes, internet_type};
@@ -1467,12 +1639,28 @@ fn read_datagram(
         return false;
     };
     let message = &body[datagram.payload_at..datagram.payload_at + datagram.payload_bytes];
-    match read_offer(message, report.mac, identity) {
-        Ok(offer) => {
-            report.internet_address = offer.address;
-            true
+    if claiming {
+        match read_acknowledgement(message, report.mac, identity, report.internet_address) {
+            Ok(granted) => {
+                // The address is this interface's only now. Reading it back
+                // from the grant rather than keeping what was offered means a
+                // server that granted something else cannot pass unnoticed:
+                // `read_acknowledgement` refuses that outright.
+                report.internet_address = granted.address;
+                true
+            }
+            Err(_) => false,
         }
-        Err(_) => false,
+    } else {
+        match read_offer(message, report.mac, identity) {
+            Ok(offer) => {
+                report.internet_address = offer.address;
+                report.address_server = offer.server;
+                report.address_server_named = offer.server_named;
+                true
+            }
+            Err(_) => false,
+        }
     }
 }
 
@@ -1503,15 +1691,24 @@ fn echo(
     use crate::memory::physical::frame_size;
 
     const attempts: u32 = 2_000_000;
-    /// 10.0.2.15 and its gateway: what a user-mode backend hands out. Neither
-    /// is reachable off this machine.
-    const here: [u8; 4] = [10, 0, 2, 15];
+    /// The gateway a user-mode backend puts at the second address of its
+    /// range. Not reachable off this machine.
     const there: [u8; 4] = [10, 0, 2, 2];
 
     if !report.gateway_known {
         report.echo_refusal = "gateway_unknown";
         return;
     }
+    // Send from the address a server granted, not from a constant. Without
+    // this the address exchange above is decorative, which is the same
+    // objection that had the gateway's hardware address learned rather than
+    // assumed.
+    if !report.address_acknowledged {
+        report.echo_refusal = "no_granted_address";
+        return;
+    }
+    let here = report.internet_address;
+    report.echo_from_granted = true;
     let ask = asked {
         identifier: 0x4558,
         sequence: 1,

@@ -335,7 +335,7 @@ pub unsafe extern "C" fn kernel_main(
         );
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.virtio_network_probe.address","level":"info","address_refusal":"{}","address_asked":{},"address_offered":{},"address":"{}.{}.{}.{}","address_transaction":{},"address_polls":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.virtio_network_probe.address","level":"info","address_refusal":"{}","address_asked":{},"address_offered":{},"address":"{}.{}.{}.{}","address_transaction":{},"address_polls":{},"address_server":"{}.{}.{}.{}","address_server_named":{},"address_claimed":{},"address_acknowledged":{},"echo_from_granted":{}}}"#,
             report.address_refusal,
             report.address_asked,
             report.address_offered,
@@ -344,7 +344,15 @@ pub unsafe extern "C" fn kernel_main(
             report.internet_address[2],
             report.internet_address[3],
             report.address_transaction,
-            report.address_polls
+            report.address_polls,
+            report.address_server[0],
+            report.address_server[1],
+            report.address_server[2],
+            report.address_server[3],
+            report.address_server_named,
+            report.address_claimed,
+            report.address_acknowledged,
+            report.echo_from_granted
         );
     }
 

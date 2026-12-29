@@ -29,6 +29,10 @@ pub(super) const request_bytes: usize = fixed_bytes + cookie.len() + 6;
 /// nothing to pass over.
 pub(super) const reply_bytes: usize = 576;
 
+/// The request that claims an offer: longer than a discover, because it names
+/// the address and the server as well as its own type.
+pub(super) const claim_bytes: usize = fixed_bytes + cookie.len() + 16;
+
 const operation: usize = 0;
 const hardware_type: usize = 1;
 const hardware_length: usize = 2;
@@ -50,12 +54,21 @@ const broadcast: u16 = 0x8000;
 
 /// Option codes, of which three matter here.
 const option_message_type: u8 = 53;
+/// The address a client is asking to be given, and the server it is asking.
+/// A request carries both: the first because the client has no address yet to
+/// say it from, the second so that other servers which made offers know
+/// theirs was declined.
+const option_requested_address: u8 = 50;
+const option_server: u8 = 54;
 const option_end: u8 = 255;
 const option_pad: u8 = 0;
 
 /// Message types.
 const discover: u8 = 1;
 const offer: u8 = 2;
+const request: u8 = 3;
+const acknowledge: u8 = 5;
+const refuse: u8 = 6;
 
 /// The ports a client and a server listen on.
 pub(super) const client_port: u16 = 68;
@@ -66,6 +79,11 @@ pub(super) const server_port: u16 = 67;
 pub(super) struct offered {
     pub(super) address: [u8; 4],
     pub(super) transaction: u32,
+    /// Which server offered it, from the option that names one. A request has
+    /// to say which offer it is accepting, and the address in the IPv4 header
+    /// is not it: a relay may have forwarded the offer.
+    pub(super) server: [u8; 4],
+    pub(super) server_named: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,6 +103,12 @@ pub(super) enum address_error {
     offered_nothing,
     /// The hardware address in the reply is not this interface's.
     addressed_elsewhere,
+    /// The server refused the request outright.
+    refused,
+    /// A reply that is neither an acknowledgement nor a refusal.
+    not_an_acknowledgement,
+    /// The server acknowledged an address other than the one asked for.
+    acknowledged_elsewhere,
 }
 
 /// Write a discover message asking for an address.
@@ -152,35 +176,7 @@ pub(super) fn read_offer(
         return Err(address_error::addressed_elsewhere);
     }
 
-    // Walk the options for the message type. They are a list of
-    // code-length-value, with two codes that carry neither length nor value,
-    // so the walk cannot assume a stride.
-    let mut at = fixed_bytes + cookie.len();
-    let mut kind = None;
-    while at < message.len() {
-        let code = message[at];
-        if code == option_end {
-            break;
-        }
-        if code == option_pad {
-            at += 1;
-            continue;
-        }
-        // A code with no length byte after it is a truncated list, not an
-        // option; reading a length from past the end would be reading
-        // whatever followed the message.
-        let Some(&length) = message.get(at + 1) else {
-            return Err(address_error::truncated);
-        };
-        let value_at = at + 2;
-        let Some(value) = message.get(value_at..value_at + length as usize) else {
-            return Err(address_error::truncated);
-        };
-        if code == option_message_type {
-            kind = value.first().copied();
-        }
-        at = value_at + length as usize;
-    }
+    let (kind, server) = walk_options(message)?;
     if kind != Some(offer) {
         return Err(address_error::not_an_offer);
     }
@@ -193,6 +189,159 @@ pub(super) fn read_offer(
     Ok(offered {
         address,
         transaction: said,
+        server: server.unwrap_or([0; 4]),
+        server_named: server.is_some(),
+    })
+}
+
+/// Walk the options, returning the message type and the server named, if any.
+///
+/// The options are a list of code-length-value, with two codes that carry
+/// neither a length nor a value, so the walk cannot assume a stride. A code
+/// with no length byte after it, or a length longer than what remains, is a
+/// truncated list rather than an option; reading either would read whatever
+/// followed the message in the buffer.
+fn walk_options(message: &[u8]) -> Result<(Option<u8>, Option<[u8; 4]>), address_error> {
+    let mut at = fixed_bytes + cookie.len();
+    let mut kind = None;
+    let mut server = None;
+    while at < message.len() {
+        let code = message[at];
+        if code == option_end {
+            break;
+        }
+        if code == option_pad {
+            at += 1;
+            continue;
+        }
+        let Some(&length) = message.get(at + 1) else {
+            return Err(address_error::truncated);
+        };
+        let value_at = at + 2;
+        let Some(value) = message.get(value_at..value_at + length as usize) else {
+            return Err(address_error::truncated);
+        };
+        match code {
+            option_message_type => kind = value.first().copied(),
+            option_server if value.len() == 4 => {
+                let mut named = [0u8; 4];
+                named.copy_from_slice(value);
+                server = Some(named);
+            }
+            _ => {}
+        }
+        at = value_at + length as usize;
+    }
+    Ok((kind, server))
+}
+
+/// Write a request claiming the address a server offered.
+///
+/// This is the half of the exchange that makes the offer real. Until a client
+/// asks for what it was offered and is acknowledged, the address is only
+/// reserved, and a server is free to give it to somebody else. The request is
+/// still broadcast, and still from no address: the claim is not settled until
+/// the acknowledgement arrives, so the client may not use the address to send
+/// the very message that claims it.
+pub(super) fn claim_request(
+    into: &mut [u8],
+    mac: [u8; 6],
+    identity: u32,
+    address: [u8; 4],
+    server: [u8; 4],
+) -> Result<usize, address_error> {
+    if into.len() < claim_bytes {
+        return Err(address_error::too_short);
+    }
+    let message = &mut into[..claim_bytes];
+    for byte in message.iter_mut() {
+        *byte = 0;
+    }
+    message[operation] = from_client;
+    message[hardware_type] = ethernet;
+    message[hardware_length] = ethernet_bytes;
+    message[transaction..transaction + 4].copy_from_slice(&identity.to_be_bytes());
+    message[flags..flags + 2].copy_from_slice(&broadcast.to_be_bytes());
+    message[client_hardware..client_hardware + 6].copy_from_slice(&mac);
+
+    let options = &mut message[fixed_bytes..];
+    options[..cookie.len()].copy_from_slice(&cookie);
+    let mut at = cookie.len();
+    options[at] = option_message_type;
+    options[at + 1] = 1;
+    options[at + 2] = request;
+    at += 3;
+    // The address being claimed. It goes in an option and not in the client
+    // address field, which stays zero until the claim is acknowledged.
+    options[at] = option_requested_address;
+    options[at + 1] = 4;
+    options[at + 2..at + 6].copy_from_slice(&address);
+    at += 6;
+    // Which server's offer is being accepted, so that any other server which
+    // offered knows its own was declined.
+    options[at] = option_server;
+    options[at + 1] = 4;
+    options[at + 2..at + 6].copy_from_slice(&server);
+    at += 6;
+    options[at] = option_end;
+    Ok(claim_bytes)
+}
+
+/// Read an acknowledgement, checking it grants the address that was claimed.
+pub(super) fn read_acknowledgement(
+    message: &[u8],
+    mac: [u8; 6],
+    identity: u32,
+    claimed: [u8; 4],
+) -> Result<offered, address_error> {
+    if message.len() < fixed_bytes + cookie.len() {
+        return Err(address_error::truncated);
+    }
+    if message[operation] != from_server {
+        return Err(address_error::not_a_reply);
+    }
+    if message[fixed_bytes..fixed_bytes + cookie.len()] != cookie {
+        return Err(address_error::not_dynamic);
+    }
+    let said = u32::from_be_bytes([
+        message[transaction],
+        message[transaction + 1],
+        message[transaction + 2],
+        message[transaction + 3],
+    ]);
+    if said != identity {
+        return Err(address_error::answers_a_different_request);
+    }
+    if message[client_hardware..client_hardware + 6] != mac {
+        return Err(address_error::addressed_elsewhere);
+    }
+
+    let (kind, server) = walk_options(message)?;
+    // A refusal is a real answer and a different one from silence, so it is
+    // named rather than lumped in with everything that is not an
+    // acknowledgement.
+    if kind == Some(refuse) {
+        return Err(address_error::refused);
+    }
+    if kind != Some(acknowledge) {
+        return Err(address_error::not_an_acknowledgement);
+    }
+
+    let mut address = [0u8; 4];
+    address.copy_from_slice(&message[your_address..your_address + 4]);
+    if address == [0, 0, 0, 0] {
+        return Err(address_error::offered_nothing);
+    }
+    // A server may acknowledge a different address than was asked for, and a
+    // client that assumed otherwise would configure one it was not granted.
+    if address != claimed {
+        return Err(address_error::acknowledged_elsewhere);
+    }
+    Ok(offered {
+        address,
+        transaction: said,
+        server: server.unwrap_or([0; 4]),
+        server_named: server.is_some(),
     })
 }
 
@@ -206,6 +355,9 @@ pub(super) const fn address_named(error: address_error) -> &'static str {
         address_error::not_an_offer => "not_an_offer",
         address_error::offered_nothing => "offered_nothing",
         address_error::addressed_elsewhere => "addressed_elsewhere",
+        address_error::refused => "refused",
+        address_error::not_an_acknowledgement => "not_an_acknowledgement",
+        address_error::acknowledged_elsewhere => "acknowledged_elsewhere",
     }
 }
 
@@ -266,6 +418,8 @@ mod tests {
             Ok(offered {
                 address: [10, 0, 2, 15],
                 transaction: identity,
+                server: [0; 4],
+                server_named: false,
             })
         );
     }
@@ -359,14 +513,137 @@ mod tests {
         );
     }
 
+    /// What a server would send to grant a claim.
+    fn an_acknowledgement(address: [u8; 4]) -> [u8; reply_bytes] {
+        let mut bytes = [0u8; reply_bytes];
+        bytes[..claim_bytes].copy_from_slice(&{
+            let mut claim = [0u8; claim_bytes];
+            claim_request(&mut claim, mac, identity, address, [10, 0, 2, 2]).unwrap();
+            claim
+        });
+        bytes[operation] = from_server;
+        bytes[your_address..your_address + 4].copy_from_slice(&address);
+        bytes[fixed_bytes + cookie.len() + 2] = acknowledge;
+        bytes
+    }
+
+    #[test]
+    fn an_offer_names_the_server_that_made_it() {
+        // The server identifier option, which a request has to echo back so
+        // that any other server which offered knows it was declined. The
+        // address in the IPv4 header is not it: a relay may have forwarded
+        // the offer on the server's behalf.
+        let mut named = an_offer([10, 0, 2, 15]);
+        let options = &mut named[fixed_bytes + cookie.len()..];
+        options[0] = option_message_type;
+        options[1] = 1;
+        options[2] = offer;
+        options[3] = option_server;
+        options[4] = 4;
+        options[5..9].copy_from_slice(&[10, 0, 2, 2]);
+        options[9] = option_end;
+        assert_eq!(
+            read_offer(&named, mac, identity),
+            Ok(offered {
+                address: [10, 0, 2, 15],
+                transaction: identity,
+                server: [10, 0, 2, 2],
+                server_named: true,
+            })
+        );
+        // An offer that names none is still an offer; the caller has to cope
+        // with not knowing, rather than this refusing a legal message.
+        let read = read_offer(&an_offer([10, 0, 2, 15]), mac, identity).unwrap();
+        assert!(!read.server_named);
+    }
+
+    #[test]
+    fn a_claim_names_the_address_and_the_server_it_asks() {
+        let mut bytes = [0xaau8; claim_bytes];
+        assert_eq!(
+            claim_request(&mut bytes, mac, identity, [10, 0, 2, 15], [10, 0, 2, 2]),
+            Ok(claim_bytes)
+        );
+        assert_eq!(bytes[operation], from_client);
+        let options = &bytes[fixed_bytes + cookie.len()..];
+        assert_eq!(&options[..3], &[option_message_type, 1, request]);
+        assert_eq!(&options[3..9], &[option_requested_address, 4, 10, 0, 2, 15]);
+        assert_eq!(&options[9..15], &[option_server, 4, 10, 0, 2, 2]);
+        assert_eq!(options[15], option_end);
+        // The client address field stays zero: the claim is not settled until
+        // it is acknowledged, so the address may not be used to send the very
+        // message that claims it.
+        assert_eq!(&bytes[12..16], &[0, 0, 0, 0]);
+        // And the reply is still asked for as a broadcast, for the same
+        // reason: there is no address yet to receive it at.
+        assert_eq!(&bytes[flags..flags + 2], &[0x80, 0x00]);
+    }
+
+    #[test]
+    fn an_acknowledgement_grants_the_address_that_was_claimed() {
+        let granted = an_acknowledgement([10, 0, 2, 15]);
+        assert_eq!(
+            read_acknowledgement(&granted, mac, identity, [10, 0, 2, 15]).map(|read| read.address),
+            Ok([10, 0, 2, 15])
+        );
+    }
+
+    #[test]
+    fn a_server_granting_a_different_address_than_was_claimed_is_refused() {
+        // A server may do this, and a client that assumed otherwise would
+        // configure an address it was never granted -- which looks like
+        // success and is a duplicate address on the segment.
+        let elsewhere = an_acknowledgement([10, 0, 2, 99]);
+        assert_eq!(
+            read_acknowledgement(&elsewhere, mac, identity, [10, 0, 2, 15]),
+            Err(address_error::acknowledged_elsewhere)
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_told_apart_from_anything_else_that_is_not_a_grant() {
+        // A refusal is a real answer, and a different one from silence or
+        // from a message of some other type: the address is gone and asking
+        // again for it will not help.
+        let mut refused_claim = an_acknowledgement([10, 0, 2, 15]);
+        refused_claim[fixed_bytes + cookie.len() + 2] = refuse;
+        assert_eq!(
+            read_acknowledgement(&refused_claim, mac, identity, [10, 0, 2, 15]),
+            Err(address_error::refused)
+        );
+
+        let mut still_offering = an_acknowledgement([10, 0, 2, 15]);
+        still_offering[fixed_bytes + cookie.len() + 2] = offer;
+        assert_eq!(
+            read_acknowledgement(&still_offering, mac, identity, [10, 0, 2, 15]),
+            Err(address_error::not_an_acknowledgement)
+        );
+
+        // And an acknowledgement to somebody else's transaction is not ours.
+        assert_eq!(
+            read_acknowledgement(
+                &an_acknowledgement([10, 0, 2, 15]),
+                mac,
+                0x1111,
+                [10, 0, 2, 15]
+            ),
+            Err(address_error::answers_a_different_request)
+        );
+        let mut small = [0u8; 100];
+        assert_eq!(
+            claim_request(&mut small, mac, identity, [10, 0, 2, 15], [10, 0, 2, 2]),
+            Err(address_error::too_short)
+        );
+    }
+
     #[test]
     fn every_other_refusal_is_reachable_and_named() {
         let good = an_offer([10, 0, 2, 15]);
 
-        let mut request = good;
-        request[operation] = from_client;
+        let mut sent_by_a_client = good;
+        sent_by_a_client[operation] = from_client;
         assert_eq!(
-            read_offer(&request, mac, identity),
+            read_offer(&sent_by_a_client, mac, identity),
             Err(address_error::not_a_reply)
         );
 
@@ -400,6 +677,9 @@ mod tests {
         );
 
         let named = [
+            address_error::refused,
+            address_error::not_an_acknowledgement,
+            address_error::acknowledged_elsewhere,
             address_error::too_short,
             address_error::truncated,
             address_error::not_a_reply,

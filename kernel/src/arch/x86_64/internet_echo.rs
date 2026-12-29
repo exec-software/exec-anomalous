@@ -13,6 +13,7 @@
 //! exercised by one exchange.
 
 use super::internet_checksum::{checksum, verified};
+use super::internet_header::{self, header_error};
 
 /// The IPv4 header this kernel writes: the fixed twenty bytes, no options.
 pub(super) const internet_header_bytes: usize = 20;
@@ -100,26 +101,12 @@ pub(super) fn request(
         *byte = 0;
     }
 
-    // IPv4, five 32-bit words of header, which is the twenty bytes written
-    // here and no options.
-    packet[version_and_length] = 0x45;
-    packet[total_length..total_length + 2].copy_from_slice(&(packet_bytes as u16).to_be_bytes());
-    // Nothing here fragments, so the identification may be anything and the
-    // "don't fragment" bit says what this kernel would do about a reply that
-    // needed to be fragmented, which is nothing.
-    packet[identification..identification + 2].copy_from_slice(&ask.identifier.to_be_bytes());
-    packet[flags_and_offset] = 0x40;
-    // Enough hops for a segment and a gateway, and no more than is useful: a
-    // packet this kernel cannot route a reply for should die rather than
-    // wander.
-    packet[time_to_live] = 64;
-    packet[protocol] = icmp;
-    packet[source_address..source_address + 4].copy_from_slice(&from);
-    packet[destination_address..destination_address + 4].copy_from_slice(&to);
-    // The header's sum covers the header alone, with the field zero while it
-    // is taken, which it is because the packet was cleared.
-    let header_sum = checksum(&packet[..internet_header_bytes]);
-    packet[header_checksum..header_checksum + 2].copy_from_slice(&header_sum.to_be_bytes());
+    // The header is written by the module that owns it, which is also what
+    // the UDP path uses: one implementation of those twenty bytes rather than
+    // two that could drift apart.
+    if internet_header::write(packet, from, to, icmp, echo_bytes, ask.identifier).is_err() {
+        return Err(echo_error::too_short);
+    }
 
     let message = &mut packet[internet_header_bytes..];
     message[message_type] = echo_request;
@@ -149,29 +136,26 @@ pub(super) fn request(
 /// Everything here was written by another host, so each field is checked
 /// before the next is read from an offset that depends on it.
 pub(super) fn reply(packet: &[u8], ask: asked) -> Result<answered, echo_error> {
-    if packet.len() < internet_header_bytes {
-        return Err(echo_error::truncated);
-    }
-    // Version four, and exactly five words of header. A header with options is
-    // legal and longer, and reading the message at a fixed offset past it
-    // would read the options as a message.
-    if packet[version_and_length] != 0x45 {
-        return Err(echo_error::not_plain_internet);
-    }
-    if !verified(&packet[..internet_header_bytes]) {
-        return Err(echo_error::header_sum_wrong);
-    }
-    if packet[protocol] != icmp {
+    // Read by the module that owns the header, which checks its version, its
+    // own sum and its claimed length before any of its fields are used.
+    let head = match internet_header::read(packet) {
+        Ok(head) => head,
+        Err(header_error::not_plain_internet) => {
+            return Err(echo_error::not_plain_internet);
+        }
+        Err(header_error::sum_wrong) => return Err(echo_error::header_sum_wrong),
+        Err(_) => return Err(echo_error::truncated),
+    };
+    if head.protocol != icmp {
         return Err(echo_error::not_icmp);
     }
-    // The header says how long the whole packet is. Trusting the buffer's
-    // length instead would read whatever padding a device left after it.
-    let claimed = u16::from_be_bytes([packet[total_length], packet[total_length + 1]]) as usize;
-    if claimed < internet_header_bytes + echo_header_bytes || claimed > packet.len() {
+    // Long enough to hold a message, which the header's own length check does
+    // not establish: it knows nothing about what it carries.
+    if head.payload_bytes < echo_header_bytes {
         return Err(echo_error::truncated);
     }
 
-    let message = &packet[internet_header_bytes..claimed];
+    let message = &packet[head.payload_at..head.payload_at + head.payload_bytes];
     if !verified(message) {
         return Err(echo_error::message_sum_wrong);
     }

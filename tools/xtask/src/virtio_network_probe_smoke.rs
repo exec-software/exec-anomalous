@@ -986,6 +986,11 @@ fn verify_address(transcript: &str) -> Result<(), String> {
             "address",
             "address_transaction",
             "address_polls",
+            "address_server",
+            "address_server_named",
+            "address_claimed",
+            "address_acknowledged",
+            "echo_from_granted",
         ],
     )?;
 
@@ -1056,10 +1061,56 @@ fn verify_address(transcript: &str) -> Result<(), String> {
         ));
     }
 
+    // An offer is a reservation. Until it is claimed and the claim granted,
+    // the server may give the address to somebody else, so a run that stopped
+    // at the offer has not obtained an address -- it has been promised one.
+    if !boolean("address_claimed")? {
+        return Err(format!(
+            "`{address_event}` never claimed the offer, so the address is only reserved"
+        ));
+    }
+    if !boolean("address_acknowledged")? {
+        return Err(format!(
+            "`{address_event}` reports the claim was never acknowledged"
+        ));
+    }
+    // A claim has to name the server whose offer it accepts, so that any other
+    // server which offered knows it was declined.
+    if !boolean("address_server_named")? {
+        return Err(format!(
+            "`{address_event}` reports the server never named itself, so the claim could \
+             not say whose offer it accepted"
+        ));
+    }
+    let server = record_string(&record, "address_server")
+        .ok_or_else(|| format!("event `{address_event}` has no address_server"))?;
+    if server == "0.0.0.0" || server == "255.255.255.255" {
+        return Err(format!(
+            "`{address_event}` reports a server at {server}, which is no server"
+        ));
+    }
+    if server == offered {
+        return Err(format!(
+            "`{address_event}` reports the server at {server}, which is the address it \
+             offered, so one of the two was read from the wrong field"
+        ));
+    }
+    // And the address has to be used, or obtaining it was decorative -- the
+    // same objection that had the gateway's hardware address learned.
+    if !boolean("echo_from_granted")? {
+        return Err(format!(
+            "`{address_event}` reports the echo was not sent from the granted address, \
+             so obtaining one changed nothing"
+        ));
+    }
+
     println!(
-        "Address offered by a server on the segment: {offered}, asked for from 0.0.0.0 and \
-         matched by transaction. A server that answered checked the datagram's sum over a \
-         pseudo-header it rebuilt itself."
+        "Address obtained from the server at {server}: offered {offered}, claimed, and \
+         granted. A server that answered checked the datagram's sum over a pseudo-header \
+         it rebuilt itself."
+    );
+    println!(
+        "The echo above was sent from {offered}, which this kernel was granted rather than told."
     );
     Ok(())
 }
@@ -1292,7 +1343,9 @@ mod tests {
         concat!(
             r#"{"schema":1,"event":"kernel.virtio_network_probe.address","level":"info","#,
             r#""address_refusal":"","address_asked":true,"address_offered":true,"#,
-            r#""address":"10.0.2.15","address_transaction":1163395073,"address_polls":127}"#
+            r#""address":"10.0.2.15","address_transaction":1163395073,"address_polls":127,"#,
+            r#""address_server":"10.0.2.2","address_server_named":true,"#,
+            r#""address_claimed":true,"address_acknowledged":true,"echo_from_granted":true}"#
         )
         .to_string()
     }
@@ -1633,6 +1686,52 @@ mod tests {
             "refused to obtain an address: never_offered",
         );
         rejected_because(&address_with("address_polls", "0"), "never waited for");
+    }
+
+    #[test]
+    fn rejects_a_run_that_stopped_at_the_offer() {
+        // An offer is a reservation: until it is claimed and granted, the
+        // server may give the address to somebody else. A run that stopped
+        // there has been promised an address, not given one.
+        rejected_because(
+            &address_with("address_claimed", "false"),
+            "never claimed the offer, so the address is only reserved",
+        );
+        rejected_because(
+            &address_with("address_acknowledged", "false"),
+            "claim was never acknowledged",
+        );
+        rejected_because(
+            &address_with("address_refusal", "\"never_acknowledged\""),
+            "never_acknowledged",
+        );
+        // A claim must name whose offer it accepts, so other servers that
+        // offered know they were declined.
+        rejected_because(
+            &address_with("address_server_named", "false"),
+            "never named itself",
+        );
+        rejected_because(
+            &address_with("address_server", "\"0.0.0.0\""),
+            "which is no server",
+        );
+        // The server and the address it offered are different fields; reading
+        // one from the other's place would make them equal.
+        rejected_because(
+            &address_with("address_server", "\"10.0.2.15\""),
+            "one of the two was read from the wrong field",
+        );
+    }
+
+    #[test]
+    fn rejects_an_address_that_was_obtained_and_then_ignored() {
+        // The objection that had the gateway's hardware address learned rather
+        // than assumed, applied to this: an address obtained and not used
+        // leaves the exchange decorative.
+        rejected_because(
+            &address_with("echo_from_granted", "false"),
+            "not sent from the granted address, so obtaining one changed nothing",
+        );
     }
 
     #[test]
