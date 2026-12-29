@@ -10,6 +10,7 @@
 //! Nothing here maps a region, performs the handshake, or enables decoding. It
 //! reports a description and the reasons it would not.
 
+use super::device_memory::device_window;
 use super::device_pci::{bar_kind, locate, located};
 use super::device_region::{configuration_access, contains, measure, region};
 use super::virtio_pci::{find, network_device, structure, structure_kind, vendor};
@@ -338,6 +339,81 @@ mod tests {
         assert_eq!(prepare(&mut empty), Err(prepare_error::absent));
     }
 
+    /// A source that hands out nothing, and counts being asked.
+    ///
+    /// Enough to run `bring_up` as far as the point where it would want
+    /// memory, which is further than it gets in any of these: every one of
+    /// them is refused before a frame is wanted, and the count is what says
+    /// so. A source that cannot be built without an allocator would have made
+    /// even that unobservable.
+    struct asks_nothing {
+        asked: usize,
+    }
+
+    impl super::super::network_device::frame_source for asks_nothing {
+        fn take_cleared(
+            &mut self,
+            _: usize,
+        ) -> Result<(u64, u32), super::super::network_device::frame_refusal> {
+            self.asked += 1;
+            Err(super::super::network_device::frame_refusal::unavailable)
+        }
+    }
+
+    #[test]
+    fn bringing_up_a_bus_with_no_device_on_it_names_the_refusal() {
+        let mut empty = function::with(&[(0, 0xffff_ffff)]);
+        let mut memory = asks_nothing { asked: 0 };
+        let came = bring_up(&mut empty, &mut memory);
+        assert_eq!(came.refusal, "absent");
+        assert!(came.device.is_none());
+        // Nothing was observed, because nothing was opened: a record here
+        // would be a record of a device that was never found.
+        assert!(came.seen.is_none());
+        // And no memory was wanted. A device that is not there is refused
+        // before anything is taken on its behalf.
+        assert_eq!(memory.asked, 0);
+    }
+
+    #[test]
+    fn bringing_up_a_device_missing_a_structure_names_the_same_refusal_prepare_does() {
+        // A capability list holding only the common structure, which is the
+        // case `prepare` already refuses by name.
+        let mut device = function::with(&[(0x40, header(0, 16, 1))]);
+        let mut memory = asks_nothing { asked: 0 };
+        let came = bring_up(&mut device, &mut memory);
+        // The same word, because it comes from the same function: a refusal
+        // cannot be called one thing by `prepare` and another by `bring_up`.
+        let mut again = function::with(&[(0x40, header(0, 16, 1))]);
+        let direct = prepare(&mut again).unwrap_err();
+        assert_eq!(came.refusal, prepare_named(direct));
+        assert_eq!(came.refusal, "structure_absent");
+        assert!(came.device.is_none());
+        assert_eq!(memory.asked, 0);
+    }
+
+    #[test]
+    fn bringing_up_a_device_whose_region_cannot_be_reached_is_refused_before_the_handshake() {
+        // The standard fixture, whose 64-bit region sits at 0x1_0000_0000 --
+        // above the identity map, which stops at 4 GiB. `prepare` admits it,
+        // because it checks that the structure fits inside the region and not
+        // where the region is; a window is what will not have it.
+        let mut device = function::new();
+        let mut memory = asks_nothing { asked: 0 };
+        let came = bring_up(&mut device, &mut memory);
+        assert!(came.device.is_none());
+        // Not a discovery refusal: the device was found and its structures
+        // placed, and it is the window that refuses. Checked by name, because
+        // a test that only asked for *a* refusal passed just as happily when
+        // discovery refused it for an unrelated reason -- which is how this
+        // one was written the first time.
+        assert_eq!(came.refusal, "common_unreachable");
+        // Refused before a handshake is run against a region that cannot be
+        // read, and before memory is taken for a device that will not open.
+        assert_eq!(memory.asked, 0);
+        assert!(came.seen.is_none());
+    }
+
     #[test]
     fn a_missing_structure_names_the_kind_that_is_missing() {
         // A capability list holding only the common structure.
@@ -402,4 +478,162 @@ mod tests {
             Err(prepare_error::outside_region(structure_kind::common))
         );
     }
+}
+
+/// Name a refusal from `prepare`.
+///
+/// The probe pairs each of these with the structure it was about; this is the
+/// first half of that pair, kept here so the word belongs to the module that
+/// owns the error rather than to whichever caller reports it.
+pub(super) const fn prepare_named(error: prepare_error) -> &'static str {
+    match error {
+        prepare_error::absent => "absent",
+        prepare_error::ambiguous => "ambiguous",
+        prepare_error::unstable => "unstable",
+        prepare_error::structure_absent(_) => "structure_absent",
+        prepare_error::structure_ambiguous(_) => "structure_ambiguous",
+        prepare_error::region_absent(_) => "region_absent",
+        prepare_error::region_not_memory(_) => "region_not_memory",
+        prepare_error::outside_region(_) => "outside_region",
+    }
+}
+
+/// What came of bringing a device up.
+///
+/// A record and not a `Result`, for the reason [`open`] returns one: the
+/// stages are worth knowing about whether or not the last one worked, and the
+/// device is there only when all of them did. Putting the record inside an
+/// error variant made the error thirty-three fields wide and meant a caller
+/// could only read it by first establishing that nothing worked.
+///
+/// [`open`]: super::network_device::open
+pub(super) struct outcome {
+    /// The device, when every stage succeeded.
+    pub(super) device: Option<super::network_device::network_device>,
+    /// What bringing it up observed -- present once the device was found and
+    /// the handshake had run, which is when there is something to observe.
+    pub(super) seen: Option<super::network_device::brought_up>,
+    /// Empty when it worked, and otherwise which step refused.
+    pub(super) refusal: &'static str,
+}
+
+/// Find a network device and bring it up.
+///
+/// This is the whole of it from a plain kernel's point of view: locate the
+/// function, agree a feature set, work out how big the queue is and hand all
+/// of that to [`open`]. Everything it needs was already here -- `prepare`
+/// finds the device and `negotiate` runs the handshake -- and what was missing
+/// was only somebody to put the two together and ask for a device at the end.
+///
+/// The probe keeps its own path through the same steps, because it reports
+/// every one of them and a verification reads each report. This is the path
+/// for a caller that wants a working device rather than an account of how it
+/// came to work.
+///
+/// Frames come from the caller. This kernel lends its allocator to one proof
+/// at a time and a plain build cannot reach it, so a caller that has frames
+/// says where they are; nothing here goes looking.
+///
+/// [`open`]: super::network_device::open
+pub(super) fn bring_up(
+    access: &mut impl configuration_access,
+    memory: &mut impl super::network_device::frame_source,
+) -> outcome {
+    use super::network_device::{found, open};
+    use super::virtio_common::{
+        handshake_named, mapped_common, queue_select, queue_size as queue_size_offset,
+    };
+    use super::virtio_device::{negotiate, version_1};
+    use super::virtqueue::layout;
+
+    let stopped = |refusal| outcome {
+        device: None,
+        seen: None,
+        refusal,
+    };
+
+    let ready = match prepare(access) {
+        Ok(ready) => ready,
+        Err(error) => return stopped(prepare_named(error)),
+    };
+    let Some(window) = device_window::new(ready.common.base, ready.common.length) else {
+        return stopped("common_unreachable");
+    };
+    let mut configuration = mapped_common { window };
+
+    // Version 1 is required. The address feature is asked for and not
+    // required, because a device that will not publish its address can still
+    // be brought up -- it just cannot be sent from, and the record says so
+    // when the time comes. Asking for only version 1 is what the first version
+    // of this did, and the device then refused at `mac_unknown`: bring-up
+    // stopped one step from the end because it had not asked for the one
+    // thing a sender needs.
+    let agreed = match negotiate(
+        version_1 | super::network_device::network_mac,
+        version_1,
+        &mut configuration,
+    ) {
+        Ok(agreed) => agreed,
+        Err(error) => return stopped(handshake_named(error)),
+    };
+
+    // The receive queue's size is the device's to state. Selecting it first is
+    // what makes the size the right queue's, which is a mistake this tree has
+    // made before: the register answers for whichever queue is selected.
+    if !configuration.window.write16(queue_select, 0) {
+        return stopped("queue_select_refused");
+    }
+    let Some(size) = configuration.window.read16(queue_size_offset) else {
+        return stopped("queue_size_unreadable");
+    };
+    let Some(laid) = layout(size) else {
+        return stopped("queue_size_unusable");
+    };
+
+    let about = found {
+        address: ready.address,
+        common_base: ready.common.base,
+        common_length: ready.common.length,
+        notify_base: ready.notify.base,
+        notify_length: ready.notify.length,
+        notify_multiplier: ready.notify_multiplier,
+        device_base: ready.device.map_or(0, |at| at.base),
+        device_length: ready.device.map_or(0, |at| at.length),
+        agreed_features: agreed,
+        queue_size: size,
+        queue_total_length: laid.total_length,
+    };
+    let (device, seen) = open(access, memory, &about);
+    outcome {
+        // The step that refused, and not the word "not_opened": bringing a
+        // device up observes which stage stopped, and the first version of
+        // this reported only that one had. That told a reader a device did not
+        // open, which they already knew from the absence of a device.
+        refusal: if device.is_some() {
+            ""
+        } else {
+            stage_refusal(&seen)
+        },
+        device,
+        seen: Some(seen),
+    }
+}
+
+/// The first stage of bring-up that refused.
+///
+/// In the order they run, so the answer is the step that stopped rather than
+/// the last one left empty. A record with none of them set and no device is
+/// `unknown`, which would be a defect in the record and says so.
+fn stage_refusal(seen: &super::network_device::brought_up) -> &'static str {
+    for refusal in [
+        seen.install_refusal,
+        seen.offer_refusal,
+        seen.transmit_refusal,
+        seen.ready_refusal,
+    ] {
+        if !refusal.is_empty() {
+            return refusal;
+        }
+    }
+    "unknown"
 }

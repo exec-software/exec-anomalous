@@ -329,6 +329,14 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0321 — Ask the segment for an address](0321-ask-the-segment-for-an-address.md) — Accepted obtaining an address over UDP, whose pseudo-header checksum only a real server can confirm, and two surviving mutations that proved it.
 - [0322 — Claim the address, and use it](0322-claim-the-address-and-use-it.md) — Accepted completing the exchange so the address is granted rather than reserved, and sending from it, with the echo refusing to fall back to a constant.
 - [0323 — Read a file from a server](0323-read-a-file-from-a-server.md) — Accepted reading a file in blocks, the first inbound data whose checksums a server computed, with three measured surprises recorded.
+- [0324 — A device a stack can speak to](0324-a-device-a-stack-can-speak-to.md) — Accepted a send/receive interface for the device, proven by every live exchange still passing through it and the probe shrinking by 189 lines.
+- [0325 — Open the device](0325-open-the-device.md) — Accepted moving bring-up into the device so it can be opened at all, with the record copied by a destructure that will not compile if a field is missed.
+- [0326 — Hand the device its memory](0326-hand-the-device-its-memory.md) — Accepted asking a caller for frames instead of taking them, which un-gated eleven modules so a plain kernel build holds the whole device, and took the hardcoded ARP request out of bring-up.
+- [0327 — The kernel opens the device](0327-the-kernel-opens-the-device.md) — Accepted removing the proof-only gate on the frame allocator so the kernel brings its network device up at boot, measured live at 52:54:00:12:34:56 with a no-device control.
+- [0328 — Keep the device that was opened](0328-keep-the-device-that-was-opened.md) — Accepted publishing the opened device behind a single borrow, proven by a later call borrowing it and being answered by the segment, with controls on both the keeping and the answer.
+- [0329 — The device is not done when the doorbell returns](0329-the-device-is-not-done-when-the-doorbell-returns.md) — Accepted waiting for the one frame buffer before reusing it, after measuring nine back-to-back sends overwriting frames the device was still reading, and fixing a poll budget that was a third of a flake.
+- [0330 — Four frames in flight](0330-four-frames-in-flight.md) — Accepted a transmit ring of four, measured at 15x less waiting over a 64-frame burst and 97x in the best case, with the receive-exhaustion test recorded as unreachable against a back-pressuring backend.
+- [0331 — The frame says what it is](0331-the-frame-says-what-it-is.md) — Accepted two frame readers above the device, the first part of this work wholly host-tested, which let the kernel check that the host which answered is the one it asked about and report the address it learned.
 
 ### Decision numbers in earlier branches
 

@@ -1,0 +1,504 @@
+//! Boot a plain kernel next to a network device and read what it says.
+//!
+//! Not the probe. The probe is built with a feature, brings a device up
+//! itself, and reports every step of it; this boots the image this repository
+//! ships, with nothing turned on, and checks the one line the kernel writes
+//! about the device it opened with its own memory.
+//!
+//! That distinction is the whole point of the check. "The kernel can open a
+//! device" and "a build with the probe's feature can open a device" are
+//! different claims, and only the second was ever measured before.
+
+use crate::json_parser;
+
+/// The record a plain kernel writes about its network device.
+pub(super) const event: &str = "kernel.network_device";
+
+/// The record it writes about speaking to the device it kept.
+pub(super) const speech_event: &str = "kernel.network_device.speech";
+
+/// Check the line, and say what it proves.
+pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            // A plain boot writes lines this check has no opinion about, and
+            // one of them failing to parse is not this check's business.
+            continue;
+        };
+        let Some(found) = crate::record_string(&record, "event") else {
+            continue;
+        };
+        if found != event {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!(
+            "the kernel never reported `{event}`. A plain build brings the \
+             device up outside any feature, so the absence of this line means \
+             the call was compiled out, not that no device was found"
+        ));
+    };
+
+    let refusal = crate::record_string(&record, "refusal").unwrap_or_default();
+    let opened = crate::record_bool(&record, "opened")
+        .ok_or_else(|| format!("`{event}` carried no `opened`, so nothing it says can be read"))?;
+    if !opened {
+        return Err(format!(
+            "the kernel did not open the network device: it refused with \
+             `{refusal}`. When this run attaches one, a refusal is the \
+             kernel's answer about a device that is there"
+        ));
+    }
+    if !refusal.is_empty() {
+        return Err(format!(
+            "the kernel reported a device *and* the refusal `{refusal}`, \
+             which cannot both be true of one attempt"
+        ));
+    }
+
+    let mac = crate::record_string(&record, "mac").unwrap_or_default();
+    if mac.len() != 17 || mac.split(':').count() != 6 {
+        return Err(format!("`mac` is not six octets: {mac:?}"));
+    }
+    if mac == "00:00:00:00:00:00" {
+        return Err(
+            "the device published no address. An opened device that names \
+             itself as nothing was not read, it was assumed"
+                .to_string(),
+        );
+    }
+    // The device chooses its own address and this check does not know which,
+    // so what is asserted is that one was read: the first octet of a unicast
+    // address has its low bit clear, and a device that handed back zeroes or
+    // a multicast address was not read correctly.
+    let first = u8::from_str_radix(&mac[..2], 16)
+        .map_err(|_| format!("`mac` does not begin with an octet: {mac:?}"))?;
+    if first & 1 != 0 {
+        return Err(format!(
+            "the device's address {mac} is a multicast address, which no \
+             device has: the bytes were read wrong"
+        ));
+    }
+
+    let buffers = crate::record_u64(&record, "buffers")
+        .ok_or_else(|| format!("`{event}` carried no `buffers`"))?;
+    if buffers == 0 {
+        return Err(
+            "the device was opened with no buffers to receive into, which is \
+             an open device that cannot be spoken to"
+                .to_string(),
+        );
+    }
+
+    if !crate::record_bool(&record, "kept").unwrap_or(false) {
+        return Err(
+            "the kernel opened the device and did not keep it. An opened \
+             device that is dropped reads exactly like one that was kept, \
+             right up until something tries to send"
+                .to_string(),
+        );
+    }
+    verify_speech(transcript, mac)?;
+
+    println!(
+        "A plain kernel opened the network device at {mac} with {} receive \
+         buffer(s), taking frames from its own published allocator. The only \
+         feature built in is the exit harness that lets the kernel stop so this \
+         transcript can be read; the network path is the shipped one.",
+        buffers
+    );
+    Ok(())
+}
+
+/// Check that something other than the opener reached the device.
+///
+/// This is the line the brick exists for. Opening a device and keeping it are
+/// different claims, and the difference only shows when a later call borrows
+/// it and the segment answers.
+fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(speech_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{speech_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!(
+            "the kernel kept the device and never reported `{speech_event}`, \
+             so nothing established that the device it kept can still be \
+             reached"
+        ));
+    };
+
+    let refusal = crate::record_string(&record, "refusal").unwrap_or_default();
+    if !crate::record_bool(&record, "borrowed").unwrap_or(false) {
+        return Err(format!(
+            "the kept device could not be borrowed: `{refusal}`. It was \
+             published by the call that opened it, so this is the publication \
+             failing and not the bus"
+        ));
+    }
+    if !crate::record_bool(&record, "sent").unwrap_or(false) {
+        return Err("the device was borrowed and would not take a frame to send".to_string());
+    }
+    let sends = crate::record_u64(&record, "sends")
+        .ok_or_else(|| format!("`{speech_event}` carried no `sends`"))?;
+    if sends < 2 {
+        return Err(format!(
+            "only {sends} frame(s) were sent. One send cannot exercise waiting \
+             for the frame buffer to come back, because nothing is \
+             outstanding before it"
+        ));
+    }
+    if !crate::record_bool(&record, "sent_again").unwrap_or(false) {
+        return Err(
+            "a later send refused. There is one frame buffer and one transmit \
+             descriptor, so every send after the first reuses both, and a \
+             refusal here is the device still holding them"
+                .to_string(),
+        );
+    }
+    let waited = crate::record_u64(&record, "waited")
+        .ok_or_else(|| format!("`{speech_event}` carried no `waited`"))?;
+    // Reported and not asserted. How long the device takes is the device's
+    // business; what is checked is that every send went through. A run where
+    // it waited for nothing is a run where the device kept up, which is not a
+    // fault -- but it is worth saying, because then this run did not exercise
+    // the wait and somebody reading a green result should know.
+    if waited == 0 {
+        println!(
+            "Note: the device kept up with all {sends} sends and nothing \
+             waited, so this run did not exercise the wait for the frame \
+             buffer. Runs that do have spent 1,861 to 37,935 reads there."
+        );
+    } else {
+        println!(
+            "{sends} frames handed over back to back, and {waited} read(s) of \
+             the used index spent waiting for the one frame buffer to come \
+             back. Each of those is a frame that would have been overwritten \
+             while the device was still reading it."
+        );
+    }
+
+    let received = crate::record_u64(&record, "received")
+        .ok_or_else(|| format!("`{speech_event}` carried no `received`"))?;
+    if received == 0 {
+        return Err(
+            "the device sent a question and nothing came back. The backend \
+             attached to this run answers one, so silence here is the \
+             receive path and not the segment"
+                .to_string(),
+        );
+    }
+    // More frames than the queue has buffers. Deliberately a claim about this
+    // driver and not about the segment: how many answers a backend chooses to
+    // send is its business, but a queue that was never refilled could not
+    // report a fifth frame however many were sent to it.
+    const receive_buffers: u64 = 4;
+    if received <= receive_buffers {
+        return Err(format!(
+            "only {received} frame(s) came back, which a queue of \
+             {receive_buffers} buffers could hold without ever giving one \
+             back. Nothing here establishes that a used buffer is returned to \
+             the device"
+        ));
+    }
+    let bytes = crate::record_u64(&record, "bytes")
+        .ok_or_else(|| format!("`{speech_event}` carried no `bytes`"))?;
+    if bytes == 0 {
+        return Err("a frame was counted with no bytes in it".to_string());
+    }
+    // The answer itself: the hardware address of the host that was asked
+    // about. A kernel that only counted frames could not report this, and a
+    // stack cannot send a packet anywhere without it.
+    let learned = crate::record_string(&record, "learned").unwrap_or_default();
+    for (unusable, why) in [
+        ("00:00:00:00:00:00", "no address at all"),
+        (
+            "ff:ff:ff:ff:ff:ff",
+            "the broadcast address, which no host holds",
+        ),
+    ] {
+        if learned == unusable {
+            return Err(format!(
+                "the segment was reported as having answered, and what was \
+                 learned from it is {why}. Nothing can be sent to that"
+            ));
+        }
+    }
+    if learned == mac {
+        return Err(format!(
+            "what was learned from the segment is this interface's own \
+             address {mac}, so the reply is this kernel's own question \
+             coming back rather than an answer to it"
+        ));
+    }
+    if !crate::record_bool(&record, "answered").unwrap_or(false) {
+        return Err(format!(
+            "{bytes} bytes came back, but not an answer to what was asked: \
+             an ARP reply addressed to {mac}. A frame arriving is not the \
+             segment answering -- a broadcast from somebody else would have \
+             satisfied a byte count"
+        ));
+    }
+    let polls = crate::record_u64(&record, "polls")
+        .ok_or_else(|| format!("`{speech_event}` carried no `polls`"))?;
+    if polls == 0 {
+        return Err(
+            "the device answered in no polls at all, which means the reply \
+             was read before it was asked for"
+                .to_string(),
+        );
+    }
+    println!(
+        "The kept device was borrowed by a later call, asked the segment who \
+         holds the gateway's address {sends} times over, and read back \
+         {received} frames in {polls} poll(s) -- the first of them an ARP \
+         reply addressed to {mac}, in {bytes} bytes, naming {learned} as the \
+         holder of the address that was asked about. More frames than the \
+         receive queue has buffers, so buffers were returned to the device \
+         and filled again. Nothing that opened the device was involved."
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A transcript a passing run produces, with the surrounding boot lines a
+    /// plain kernel actually writes: the check has to find its one line in
+    /// amongst them, and ignore the rest rather than trip over them.
+    fn good() -> String {
+        format!(
+            "{}\n{}\n{}\n{}\n",
+            r#"{"schema":1,"event":"boot.ready","level":"info","framebuffer":true}"#,
+            r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info"}"#,
+            r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":true,"refusal":"","mac":"52:54:00:12:34:56","buffers":4,"kept":true}"#,
+            r#"{"schema":1,"event":"kernel.network_device.speech","level":"info","borrowed":true,"refusal":"","sent":true,"sends":64,"received":64,"waited":2285,"sent_again":true,"bytes":64,"polls":777281,"learned":"52:55:0a:00:02:02","answered":true}"#,
+        )
+    }
+
+    #[test]
+    fn a_run_that_opened_the_device_passes() {
+        assert_eq!(verify_transcript(&good()), Ok(()));
+    }
+
+    #[test]
+    fn a_transcript_without_the_line_is_refused() {
+        let without = good()
+            .lines()
+            .filter(|line| !line.contains(event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&without).unwrap_err();
+        // Named for the likeliest cause, which is that the call was compiled
+        // out: the line is written by a plain build, so its absence says more
+        // about the build than about the bus.
+        assert!(error.contains("compiled out"), "{error}");
+    }
+
+    #[test]
+    fn a_refusal_is_reported_with_the_word_the_kernel_used() {
+        let refused = good().replace(
+            r#""opened":true,"refusal":"","mac":"52:54:00:12:34:56""#,
+            r#""opened":false,"refusal":"mac_unknown","mac":"00:00:00:00:00:00""#,
+        );
+        let error = verify_transcript(&refused).unwrap_err();
+        // The word itself, not a summary of it: `mac_unknown` is what the
+        // kernel reported the first time this ran for real, and reading it is
+        // what said which step to fix.
+        assert!(error.contains("mac_unknown"), "{error}");
+    }
+
+    #[test]
+    fn an_opened_device_with_no_address_is_refused() {
+        let silent = good().replace("52:54:00:12:34:56", "00:00:00:00:00:00");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("published no address"), "{error}");
+    }
+
+    #[test]
+    fn an_address_no_device_could_have_is_refused() {
+        // The low bit of the first octet set, which marks a multicast address.
+        // No device has one, so reading one back means the bytes were read
+        // wrong -- and the six-octet shape alone would not have noticed.
+        let wrong = good().replace("52:54:00", "53:54:00");
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("multicast"), "{error}");
+    }
+
+    #[test]
+    fn an_opened_device_with_nothing_to_receive_into_is_refused() {
+        let empty = good().replace(r#""buffers":4"#, r#""buffers":0"#);
+        let error = verify_transcript(&empty).unwrap_err();
+        assert!(error.contains("cannot be spoken to"), "{error}");
+    }
+
+    #[test]
+    fn a_device_reported_twice_is_refused() {
+        let twice = format!("{}{}", good(), good());
+        let error = verify_transcript(&twice).unwrap_err();
+        assert!(error.contains("more than once"), "{error}");
+    }
+
+    #[test]
+    fn a_device_and_a_refusal_together_are_refused() {
+        // Both cannot be true of one attempt, and a record saying so is a
+        // record that has stopped tracking what happened.
+        let both = good().replace(r#""refusal":"""#, r#""refusal":"mac_unknown""#);
+        let error = verify_transcript(&both).unwrap_err();
+        assert!(error.contains("cannot both be true"), "{error}");
+    }
+
+    #[test]
+    fn a_device_that_was_opened_and_not_kept_is_refused() {
+        let dropped = good().replace(r#""kept":true"#, r#""kept":false"#);
+        let error = verify_transcript(&dropped).unwrap_err();
+        assert!(error.contains("did not keep it"), "{error}");
+    }
+
+    #[test]
+    fn a_kept_device_that_is_never_spoken_to_is_refused() {
+        let silent = good()
+            .lines()
+            .filter(|line| !line.contains(speech_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("can still be reached"), "{error}");
+    }
+
+    #[test]
+    fn a_device_that_cannot_be_borrowed_back_is_refused() {
+        let lost = good().replace(
+            r#""borrowed":true,"refusal":"""#,
+            r#""borrowed":false,"refusal":"absent""#,
+        );
+        let error = verify_transcript(&lost).unwrap_err();
+        // Named for where the fault is: the call that opened the device is
+        // the one that published it, so failing to borrow it back is that
+        // publication and not the bus.
+        assert!(error.contains("publication failing"), "{error}");
+        assert!(error.contains("absent"), "{error}");
+    }
+
+    #[test]
+    fn a_question_with_no_answer_is_refused() {
+        let unanswered = good().replace(
+            r#""received":64,"waited":2285,"sent_again":true,"bytes":64"#,
+            r#""received":0,"waited":2285,"sent_again":true,"bytes":0"#,
+        );
+        let error = verify_transcript(&unanswered).unwrap_err();
+        assert!(error.contains("nothing came back"), "{error}");
+    }
+
+    #[test]
+    fn a_frame_that_is_not_the_answer_is_refused() {
+        // The guard this one exists for: bytes arrived, so every count-based
+        // check passes, and what arrived is not an answer to anything.
+        let other = good().replace(r#""answered":true"#, r#""answered":false"#);
+        let error = verify_transcript(&other).unwrap_err();
+        assert!(error.contains("not an answer to what was asked"), "{error}");
+        assert!(error.contains("52:54:00:12:34:56"), "{error}");
+    }
+
+    #[test]
+    fn an_answer_that_arrived_before_it_was_asked_for_is_refused() {
+        let impossible = good().replace(r#""polls":777281"#, r#""polls":0"#);
+        let error = verify_transcript(&impossible).unwrap_err();
+        assert!(error.contains("before it was asked for"), "{error}");
+    }
+
+    #[test]
+    fn speech_reported_twice_is_refused() {
+        let twice = format!("{}{}", good(), good());
+        let error = verify_transcript(&twice).unwrap_err();
+        // The device line is doubled too and is checked first, so this says
+        // only that doubling is caught -- which both guards do.
+        assert!(error.contains("more than once"), "{error}");
+    }
+
+    #[test]
+    fn a_single_send_does_not_establish_the_wait() {
+        let once = good().replace(r#""sends":64"#, r#""sends":1"#);
+        let error = verify_transcript(&once).unwrap_err();
+        assert!(error.contains("cannot exercise waiting"), "{error}");
+    }
+
+    #[test]
+    fn a_later_send_that_refused_is_refused() {
+        let stuck = good().replace(r#""sent_again":true"#, r#""sent_again":false"#);
+        let error = verify_transcript(&stuck).unwrap_err();
+        assert!(error.contains("still holding them"), "{error}");
+    }
+
+    #[test]
+    fn a_run_where_nothing_waited_still_passes_and_says_so() {
+        // Not a fault: the device kept up. But a green result that did not
+        // exercise the wait should not read like one that did.
+        let kept_up = good().replace(r#""waited":2285"#, r#""waited":0"#);
+        assert_eq!(verify_transcript(&kept_up), Ok(()));
+    }
+
+    #[test]
+    fn frames_a_queue_could_hold_without_refilling_are_refused() {
+        // Four buffers, four frames: nothing here says a used buffer was ever
+        // handed back, whatever the sender did.
+        let shallow = good().replace(r#""received":64"#, r#""received":4"#);
+        let error = verify_transcript(&shallow).unwrap_err();
+        assert!(error.contains("without ever giving one back"), "{error}");
+    }
+
+    #[test]
+    fn a_counted_frame_with_no_bytes_is_refused() {
+        let empty = good().replace(r#""bytes":64"#, r#""bytes":0"#);
+        let error = verify_transcript(&empty).unwrap_err();
+        assert!(error.contains("no bytes in it"), "{error}");
+    }
+
+    #[test]
+    fn an_address_nothing_can_be_sent_to_is_refused() {
+        for (learned, expected) in [
+            ("00:00:00:00:00:00", "no address at all"),
+            ("ff:ff:ff:ff:ff:ff", "the broadcast address"),
+        ] {
+            let bad = good().replace("52:55:0a:00:02:02", learned);
+            let error = verify_transcript(&bad).unwrap_err();
+            assert!(error.contains(expected), "{learned}: {error}");
+        }
+    }
+
+    #[test]
+    fn learning_this_interfaces_own_address_is_refused() {
+        // The shape a loopback or a reflected question would take: the answer
+        // names us, so nothing was learned about anybody else.
+        let mirror = good().replace(
+            r#""learned":"52:55:0a:00:02:02""#,
+            r#""learned":"52:54:00:12:34:56""#,
+        );
+        let error = verify_transcript(&mirror).unwrap_err();
+        assert!(error.contains("own question coming back"), "{error}");
+    }
+}

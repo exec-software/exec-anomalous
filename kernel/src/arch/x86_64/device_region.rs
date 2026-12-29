@@ -23,7 +23,9 @@ use super::device_pci::{bar_count, bar_kind};
 const io_space: u32 = 1 << 0;
 const memory_space: u32 = 1 << 1;
 pub(super) const bus_master: u32 = 1 << 2;
-const command: u32 = 4;
+/// The command register, where bus mastering is granted. Three copies of this
+/// four exist in this tree; collapsing them onto this one is follow-up.
+pub(super) const command: u32 = 4;
 const first_bar: u32 = 0x10;
 /// All ones, which a device answers by clearing the bits its region spans.
 const probe_pattern: u32 = 0xffff_ffff;

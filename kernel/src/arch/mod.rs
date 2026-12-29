@@ -7,6 +7,14 @@ pub use x86_64::run_bootstrap_presentation;
 #[allow(unused_imports)]
 pub use x86_64::{probe_virtio_network, virtio_network_report};
 
+// Brought up by the kernel proper and behind no feature, so re-exported
+// beside the probe rather than under its gate.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+#[allow(unused_imports)]
+pub use x86_64::{
+    network_device_report, network_speech_report, open_network_device, speak_to_network_device,
+};
+
 #[allow(unused_imports)]
 pub use x86_64::qemu_exit_success;
 #[cfg(all(

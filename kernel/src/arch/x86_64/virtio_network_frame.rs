@@ -31,8 +31,9 @@ const arp_bytes: usize = 28;
 /// A frame this kernel is willing to put on the wire.
 pub(super) const frame_bytes: usize = ethernet_header_bytes + arp_bytes;
 
-/// The whole transmit buffer: the device's header, then the frame.
-pub(super) const transmit_bytes: usize = header_bytes + frame_bytes;
+/// The frame this kernel transmits, with no device header: that is written by
+/// the interface, which is whose business it is.
+pub(super) const transmit_bytes: usize = frame_bytes;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum frame_error {
@@ -67,18 +68,48 @@ pub(super) fn envelope(
     for byte in into[..header_bytes].iter_mut() {
         *byte = 0;
     }
-    let frame = &mut into[header_bytes..];
-    frame[..address_bytes].copy_from_slice(&to);
-    frame[address_bytes..address_bytes * 2].copy_from_slice(&from);
-    frame[address_bytes * 2..ethernet_header_bytes].copy_from_slice(&carrying);
-    Ok(header_bytes + ethernet_header_bytes)
+    let at = ethernet(&mut into[header_bytes..], to, from, carrying, payload_bytes)?;
+    Ok(header_bytes + at)
+}
+
+/// Write just the Ethernet header, without the device's.
+///
+/// The device header belongs to the device, and a caller that hands its frame
+/// to [`network_device::send`] should not be writing one. That is what this is
+/// for: the same fourteen bytes [`envelope`] writes, at the start of the
+/// buffer rather than twelve bytes into it. `envelope` is written in terms of
+/// it, so the two cannot disagree about the layout.
+///
+/// [`network_device::send`]: super::network_device::network_device::send
+pub(super) fn ethernet(
+    into: &mut [u8],
+    to: [u8; 6],
+    from: [u8; 6],
+    carrying: [u8; 2],
+    payload_bytes: usize,
+) -> Result<usize, frame_error> {
+    let wanted = ethernet_header_bytes + payload_bytes;
+    if into.len() < wanted {
+        return Err(frame_error::too_short);
+    }
+    into[..address_bytes].copy_from_slice(&to);
+    into[address_bytes..address_bytes * 2].copy_from_slice(&from);
+    into[address_bytes * 2..ethernet_header_bytes].copy_from_slice(&carrying);
+    Ok(ethernet_header_bytes)
 }
 
 /// Write an ARP request from `mac` asking who has `target`, into `into`.
 ///
-/// Returns how many bytes the device should be told to read, which is the
-/// header plus the frame and not the length of the buffer: a device told to
-/// read the whole buffer would transmit whatever followed.
+/// Returns how many bytes the frame is, which is not the length of the buffer:
+/// a device told to read the whole buffer would transmit whatever followed.
+///
+/// No device header. This used to write one, because the frame went straight
+/// into a transmit buffer; frames now go through [`network_device::send`],
+/// which writes the device's own twelve bytes itself. A frame that carried one
+/// already would have it written twice and the real frame pushed twelve bytes
+/// down.
+///
+/// [`network_device::send`]: super::network_device::network_device::send
 pub(super) fn build(
     into: &mut [u8],
     mac: [u8; 6],
@@ -86,7 +117,7 @@ pub(super) fn build(
     target: [u8; 4],
 ) -> Result<usize, frame_error> {
     // Broadcast, because the answer is not known yet: that is what asking is.
-    let at = envelope(into, [0xff; address_bytes], mac, arp_type, arp_bytes)?;
+    let at = ethernet(into, [0xff; address_bytes], mac, arp_type, arp_bytes)?;
 
     // ARP: a request, over Ethernet, about IPv4.
     let arp = &mut into[at..at + arp_bytes];
@@ -113,33 +144,71 @@ mod tests {
     const target: [u8; 4] = [10, 0, 2, 2];
 
     #[test]
-    fn the_device_is_told_to_read_the_header_and_the_frame_and_no_more() {
+    fn the_ethernet_header_is_the_same_bytes_with_and_without_the_device_header() {
+        // `envelope` is written in terms of `ethernet`, so this asserts they
+        // agree rather than hoping two copies stay in step: a frame built for
+        // the device interface and one built for a raw queue carry the same
+        // fourteen bytes, at a different offset.
+        let to = [1, 2, 3, 4, 5, 6];
+        let from = [7, 8, 9, 10, 11, 12];
+
+        let mut whole = [0xaau8; header_bytes + ethernet_header_bytes + 4];
+        let at = envelope(&mut whole, to, from, arp_type, 4).unwrap();
+        assert_eq!(at, header_bytes + ethernet_header_bytes);
+
+        let mut bare = [0xaau8; ethernet_header_bytes + 4];
+        let bare_at = ethernet(&mut bare, to, from, arp_type, 4).unwrap();
+        assert_eq!(bare_at, ethernet_header_bytes);
+
+        assert_eq!(
+            &whole[header_bytes..header_bytes + ethernet_header_bytes],
+            &bare[..ethernet_header_bytes]
+        );
+        // And the device header is cleared by the one that writes it, while
+        // the bare one does not touch anything before the frame.
+        assert!(whole[..header_bytes].iter().all(|byte| *byte == 0));
+
+        let mut small = [0u8; ethernet_header_bytes];
+        assert_eq!(
+            ethernet(&mut small, to, from, arp_type, 4),
+            Err(frame_error::too_short)
+        );
+    }
+
+    #[test]
+    fn the_device_is_told_to_read_the_frame_and_no_more() {
         // A buffer far longer than the frame: the length returned is the
         // frame's, not the buffer's, or the device would transmit whatever
         // happened to follow it in memory.
         let mut buffer = [0xaau8; 4096];
         assert_eq!(build(&mut buffer, mac, sender, target), Ok(transmit_bytes));
-        assert_eq!(transmit_bytes, 54);
+        // Fourteen of Ethernet and twenty-eight of ARP. It was 54 while this
+        // wrote the device's twelve-byte header too.
+        assert_eq!(transmit_bytes, 42);
         // Everything past the frame is untouched, which is what makes the
         // returned length the only thing keeping it off the wire.
         assert!(buffer[transmit_bytes..].iter().all(|byte| *byte == 0xaa));
     }
 
     #[test]
-    fn the_header_asks_the_device_to_do_nothing_to_the_frame() {
+    fn the_frame_carries_no_device_header() {
+        // It used to. The device's twelve bytes are now written by the
+        // interface that sends the frame, so a frame carrying one would have
+        // it written twice and the real frame pushed twelve bytes down -- the
+        // device would read an Ethernet header out of the middle of an ARP
+        // body. The first byte of the frame is the first byte of the
+        // destination address, which for a question is broadcast.
         let mut buffer = [0xaau8; transmit_bytes];
         build(&mut buffer, mac, sender, target).unwrap();
-        // Any non-zero field here would be an offload this kernel cannot
-        // honour: a checksum the device expects us to have left incomplete,
-        // or a segment count for a frame that is not segmented.
-        assert!(buffer[..header_bytes].iter().all(|byte| *byte == 0));
+        assert_eq!(&buffer[..6], &[0xff; 6]);
+        assert_eq!(transmit_bytes, ethernet_header_bytes + arp_bytes);
     }
 
     #[test]
     fn the_frame_says_who_sent_it_and_asks_who_has_the_target() {
         let mut buffer = [0u8; transmit_bytes];
         build(&mut buffer, mac, sender, target).unwrap();
-        let frame = &buffer[header_bytes..];
+        let frame = &buffer[..];
         // Broadcast, because the answer is not known yet.
         assert_eq!(&frame[..6], &[0xff; 6]);
         // From this device, by the address the device itself published.

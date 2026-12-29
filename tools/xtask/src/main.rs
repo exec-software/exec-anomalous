@@ -65,6 +65,7 @@ mod native_setup_bridge_smoke;
 mod native_setup_completion_smoke;
 mod native_setup_smoke;
 mod native_setup_state_smoke;
+mod network_device_smoke;
 mod ny_object_artifact;
 mod ny_object_smoke;
 mod ny_vessel_artifact;
@@ -2591,6 +2592,15 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
             program_manifest::proof(&root, &root.join("build"))
+        }
+        Some("network-device-smoke") => {
+            reject_extra_arguments(arguments)?;
+            // `smoke_test` and nothing else. It is the exit harness: it lets
+            // the kernel stop so a transcript can be read, and it touches
+            // nothing about the device. The network path under test is the
+            // one the shipped image runs.
+            let image = build_image(&["smoke_test"])?;
+            run_qemu_network_device_smoke(&image)
         }
         Some("image") => {
             reject_extra_arguments(arguments)?;
@@ -8799,6 +8809,40 @@ fn run_qemu_circle_smoke(
     run_qemu_with_transcript(command, smoke_timeout, move |status, transcript| {
         verify_circle_smoke_output(status, transcript, fault_addresses)
     })
+}
+
+/// Boot the plain image beside a network device and read what it says.
+///
+/// The same restricted backend the probe uses: nothing the guest sends can
+/// reach the host or any network, and no socket is opened and nothing is
+/// forwarded. No file is served either -- this kernel only opens the device,
+/// and there is nothing yet for it to ask anybody.
+fn run_qemu_network_device_smoke(image: &Path) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04")
+        .arg("-netdev")
+        .arg("user,id=plain0,restrict=on")
+        // disable-legacy forces the modern layout, which is the one the
+        // kernel's decode expects.
+        .arg("-device")
+        .arg("virtio-net-pci,netdev=plain0,disable-legacy=on,disable-modern=off");
+    run_qemu_with_transcript(command, smoke_timeout, verify_network_device_smoke_output)
+}
+
+fn verify_network_device_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report success for the plain image (process status: {:?})",
+            status.code()
+        ));
+    }
+    network_device_smoke::verify_transcript(transcript)
 }
 
 fn run_qemu_virtio_network_probe_smoke(image: &Path) -> Result<(), String> {

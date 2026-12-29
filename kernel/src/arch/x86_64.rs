@@ -733,63 +733,57 @@ mod display_pci;
 
 // Read-only base address and capability decode for one identified device
 // function. Compiled for its host tests here; a driver selects it by feature.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 // The probe calls part of this; the rest answers to the host tests.
 #[cfg_attr(not(test), allow(dead_code))]
 mod device_pci;
 
 // Where a virtio function keeps its configuration structures, decoded from its
 // vendor capabilities. Compiled for its host tests here.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 // The probe calls part of this; the rest answers to the host tests.
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtio_pci;
 
 // The virtio device initialization handshake, driven over injected register
 // access. Compiled for its host tests here.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 // The probe calls part of this; the rest answers to the host tests.
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtio_device;
 
 // Measuring a region's extent, which writes to configuration space. Compiled
 // for its host tests here.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 // The probe calls part of this; the rest answers to the host tests.
 #[cfg_attr(not(test), allow(dead_code))]
 mod device_region;
 
+// How this architecture reaches the bus: the selector and data ports.
+#[cfg_attr(not(test), allow(dead_code))]
+mod configuration_ports;
+
 // Where the pieces have to agree: locating a virtio network function and
 // checking its claims against its measured regions. Compiled for its host
 // tests here.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 // The probe calls part of this; the rest answers to the host tests.
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtio_network;
 
 // Reaching a device's registers through the identity map, bounded and
 // volatile. Compiled for its host tests here.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod device_memory;
 
 // What a split virtqueue occupies: sizes and alignments, away from any
 // allocation. Compiled for its host tests here.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue;
 // Giving a device the addresses of a queue it may then write to. The probe
 // calls part of this; the rest answers to the host tests.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue_install;
 // Filling the descriptor table and offering its entries: the first data this
 // kernel puts where a device will read it.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue_rings;
 // Where a device is told that one of its queues has entries.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue_notify;
 // The sum every internet header carries.
@@ -805,6 +799,26 @@ mod dynamic_address;
 #[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod file_transfer;
+// A device a network stack can speak to, rather than only the probe.
+// Who holds an address on this segment.
+#[cfg_attr(not(test), allow(dead_code))]
+mod address_resolution;
+
+// What an arriving frame says it is: the first thing above the device.
+#[cfg_attr(not(test), allow(dead_code))]
+mod ethernet_arrival;
+
+#[cfg_attr(not(test), allow(dead_code))]
+mod network_device;
+
+// Where the opened device is kept, so something other than whoever opened it
+// can reach it.
+#[cfg_attr(not(test), allow(dead_code))]
+mod published_network_device;
+// The concrete common-configuration structure both the handshake and the
+// device driver need, which belongs to neither of them.
+#[cfg_attr(not(test), allow(dead_code))]
+mod virtio_common;
 // The IPv4 header, written and read.
 #[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
@@ -818,11 +832,9 @@ mod internet_udp;
 #[cfg_attr(not(test), allow(dead_code))]
 mod internet_echo;
 // What a device reports it has finished with.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtqueue_used;
 // The bytes handed to a network device to transmit.
-#[cfg(any(test, feature = "virtio_network_probe"))]
 #[cfg_attr(not(test), allow(dead_code))]
 mod virtio_network_frame;
 
@@ -834,6 +846,293 @@ mod virtio_network_probe;
 #[cfg(all(feature = "virtio_network_probe", not(test)))]
 #[allow(unused_imports)]
 pub use virtio_network_probe::{probe as probe_virtio_network, virtio_network_report};
+
+/// What a plain kernel saw when it brought a network device up.
+///
+/// Built only where something opens a device: a probe build stands the plain
+/// opener down, because the probe owns the device in that build, and a report
+/// nobody fills is a type pretending there is something to read.
+///
+/// Flat and `Copy`, like every other record this architecture reports: a
+/// caller writes one line from it and does not have to reach into a device to
+/// do it.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+#[derive(Clone, Copy)]
+pub struct network_device_report {
+    /// Whether a device was opened and can be spoken to.
+    pub opened: bool,
+    /// Empty when it opened, and otherwise the step that refused.
+    pub refusal: &'static str,
+    /// The address the device published for itself, when it opened.
+    pub mac: [u8; 6],
+    /// How many buffers it was given to receive into.
+    pub buffers: u16,
+    /// Whether the opened device was kept, so something else can reach it.
+    ///
+    /// Separate from `opened`, because they are different claims and the
+    /// first version of this reported only the first. A device that opened
+    /// and was then dropped reads exactly like one that was kept, right up
+    /// until something tries to send.
+    pub kept: bool,
+}
+
+/// Bring up the network device, if the bus has one.
+///
+/// The first thing in this kernel outside a proof to take frames from the
+/// published allocator, which is what ADR 0327 made possible. A plain build
+/// calls this; nothing has to be turned on for it.
+///
+/// The bus is read under ADR 0288's conditions -- one processor, interrupts
+/// masked -- and the selector is read first and put back last, so this leaves
+/// the latch as it found it.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn open_network_device() -> network_device_report {
+    use configuration_ports::{ports, restore_selector, selector};
+    use network_device::published_frames;
+
+    let before = selector();
+    let came = virtio_network::bring_up(&mut ports, &mut published_frames);
+    // SAFETY: `before` is what the latch held on entry, read above.
+    unsafe { restore_selector(before) };
+
+    let seen = came.seen;
+    let mac = came.device.as_ref().map_or([0; 6], |device| device.mac());
+    let opened = came.device.is_some();
+    // Kept where something other than this call can reach it. Published
+    // before the report is written, so `kept` is what happened and not what
+    // was intended.
+    let kept = match came.device {
+        Some(device) => published_network_device::publish(device),
+        None => false,
+    };
+    network_device_report {
+        opened,
+        refusal: came.refusal,
+        mac,
+        buffers: seen.map_or(0, |seen| seen.buffers_offered),
+        kept,
+    }
+}
+
+/// What came of speaking to the device that was kept.
+///
+/// The point of this record is the first field. Everything else is detail
+/// about a frame; `borrowed` is whether the device was still there to be
+/// spoken to at all, which is the thing [`open_network_device`] cannot say.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+#[derive(Clone, Copy)]
+pub struct network_speech_report {
+    /// Whether the published device could be borrowed.
+    pub borrowed: bool,
+    /// Empty when it could, and otherwise why not.
+    pub refusal: &'static str,
+    /// Whether a frame was handed to the device to send.
+    pub sent: bool,
+    /// How many frames were handed over back to back.
+    pub sends: u32,
+    /// How many frames came back, over a receive queue of four buffers.
+    ///
+    /// More than four is the point: a queue that was never refilled could not
+    /// report a fifth, whoever was sending.
+    pub received: u32,
+    /// How many reads of the used index those sends spent waiting for the
+    /// frame buffer to come back.
+    ///
+    /// The guard's own account of itself. Zero means the device kept up and
+    /// the wait cost nothing; anything else is a frame that would have been
+    /// overwritten while the device was still reading it.
+    pub waited: u32,
+    /// Whether a *second* frame was, after the first had been answered.
+    ///
+    /// The second send is the one that exercises waiting for the device to
+    /// give the frame buffer back, because the first never has to: there is
+    /// nothing outstanding before it. A driver that sent once would leave that
+    /// wait unexercised and call it supported.
+    pub sent_again: bool,
+    /// How many bytes the first frame held, and how many polls the whole
+    /// drain took.
+    pub bytes: usize,
+    pub polls: u32,
+    /// The hardware address of the host that was asked about, when it
+    /// answered.
+    ///
+    /// What the question was for. The kernel could not report this before a
+    /// frame could be read: the address is in the ARP body, which is where
+    /// the protocol puts it, and the two places that read frames by hand both
+    /// stopped at the Ethernet header or counted bytes into the body.
+    pub learned: [u8; 6],
+    /// Whether what came back is an answer to what was asked: addressed to
+    /// this interface, carrying ARP, and an answer rather than a question.
+    ///
+    /// A byte count alone proves a frame arrived, which is not the same as
+    /// the segment having answered. Anything at all would have satisfied it --
+    /// a broadcast from somebody else would have done.
+    pub answered: bool,
+}
+
+/// Ask the kept device a question, from somewhere that did not open it.
+///
+/// A device that was opened and then dropped reads exactly like one that was
+/// kept. The difference only shows when something reaches for it later, which
+/// is what this does: it borrows the published device, asks the segment who
+/// holds the gateway's address, and reads the answer.
+///
+/// The question is ARP because it is the one question that needs nothing
+/// agreed first -- no address of our own, no server, no protocol above the
+/// frame. What is being proved is the borrow, not the protocol; the probe
+/// proved the protocol.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn speak_to_network_device() -> network_speech_report {
+    use network_device::network_device;
+    use published_network_device::{borrow_named, with_network_device};
+    use virtio_network_frame::{build, transmit_bytes};
+
+    /// How long to wait for an answer.
+    ///
+    /// Measured, not guessed. This backend answers either on the first read of
+    /// the used index or after some fourteen to eighteen thousand of them --
+    /// bimodal, with nothing in between, across twenty runs. A budget of 4096
+    /// looked generous and failed about a third of the time, always by running
+    /// out rather than by being slow. This is three orders of magnitude above
+    /// the worst observed.
+    const most_polls: u32 = 1 << 24;
+
+    /// How long to keep reading once answers have started arriving.
+    ///
+    /// Separate from the wait for the *first* answer, and much shorter. The
+    /// first may take some eighteen thousand reads; once they are coming, the
+    /// gap between them is far smaller, and waiting the full budget again
+    /// after the last one took most of the fifteen seconds QEMU is given and
+    /// occasionally all of it -- which is a check failing on its own patience
+    /// rather than on anything the kernel did.
+    const quiet_between: u32 = 1 << 20;
+
+    /// How many frames to hand over back to back.
+    ///
+    /// Enough to be a burst rather than a queue: it is sixteen times the
+    /// number that can be in flight, so most of these must wait for a slot,
+    /// which is what the waiting figure is measuring. One send cannot exercise
+    /// the wait at all, and two did not reproduce it.
+    const sends_in_a_burst: u32 = 64;
+
+    let spoken = with_network_device(|device: &mut network_device| {
+        let mut asking = [0u8; transmit_bytes];
+        let asking_after = [10, 0, 2, 2];
+        let Ok(length) = build(&mut asking, device.mac(), [10, 0, 2, 15], asking_after) else {
+            return (false, false, 0, 0, 0, 0, None);
+        };
+        if device.send(&asking[..length]).is_err() {
+            return (false, false, 0, 0, 0, 0, None);
+        }
+        // Asked again at once, with nothing in between. This is the send that
+        // has to wait for the frame buffer back, and the measured case: eight
+        // back-to-back sends found the device holding every frame outstanding.
+        // A receive poll between the two would hide it, by giving the device
+        // all the time it needs without anybody having asked for it.
+        let mut again = true;
+        // The rest of the burst, back to back. One send cannot exercise the wait -- there
+        // is nothing outstanding before it -- and two found the device always
+        // finished. This is the shape the hazard was measured in.
+        for _ in 1..sends_in_a_burst {
+            if device.send(&asking[..length]).is_err() {
+                again = false;
+                break;
+            }
+        }
+        let mut frame = [0u8; 1522];
+        let mut seen = 0u32;
+        let mut quiet = 0u32;
+        let mut first = 0usize;
+        let mut polls = 0u32;
+        let mut learned = None;
+        // Drain until the segment has been quiet. Patient for the first
+        // answer and brisk after it, because those are two different waits:
+        // one is the segment deciding to answer, and the other is the gap
+        // between answers it has already decided to send.
+        while quiet < if seen == 0 { most_polls } else { quiet_between } {
+            polls += 1;
+            match device.receive(&mut frame) {
+                Ok(Some(read)) => {
+                    if seen == 0 {
+                        first = read;
+                        learned = answers(&frame[..read], device.mac(), asking_after);
+                    }
+                    seen += 1;
+                    quiet = 0;
+                }
+                Ok(None) => quiet += 1,
+                Err(_) => break,
+            }
+        }
+        (true, again, device.waited(), seen, first, polls, learned)
+    });
+    match spoken {
+        Ok((sent, sent_again, waited, received, bytes, polls, learned)) => network_speech_report {
+            borrowed: true,
+            refusal: "",
+            sent,
+            sends: sends_in_a_burst,
+            received,
+            waited,
+            sent_again,
+            bytes,
+            polls,
+            learned: learned.unwrap_or([0; 6]),
+            answered: learned.is_some(),
+        },
+        Err(error) => network_speech_report {
+            borrowed: false,
+            refusal: borrow_named(error),
+            sent: false,
+            sends: 0,
+            received: 0,
+            waited: 0,
+            sent_again: false,
+            bytes: 0,
+            polls: 0,
+            learned: [0; 6],
+            answered: false,
+        },
+    }
+}
+
+/// Whether a frame is an answer to the question that was asked.
+///
+/// Four things now, where it used to be three, and the fourth is the one that
+/// only became askable once a frame could be read: that the host which
+/// answered is **the host that was asked about**. Before this the check
+/// confirmed an ARP reply addressed to us had arrived, and any reply from
+/// anybody about anything would have satisfied it.
+///
+/// Read through the two readers rather than by indexing, so the question
+/// "is this for me and what is it" is asked once, in the place that knows
+/// where Ethernet keeps its fields.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn answers(frame: &[u8], mac: [u8; 6], asked_about: [u8; 4]) -> Option<[u8; 6]> {
+    use address_resolution::{read as read_resolution, reply};
+    use ethernet_arrival::{addressed, read as read_arrival};
+
+    let Ok(seen) = read_arrival(frame, mac) else {
+        return None;
+    };
+    // Addressed to this interface, so a broadcast somebody else sent does not
+    // count -- and the reader tells broadcast from a group from a frame for
+    // someone else, which a comparison against the address alone could not.
+    if seen.to != addressed::to_us {
+        return None;
+    }
+    let Ok(said) = read_resolution(frame, &seen) else {
+        return None;
+    };
+    // An answer and not the question coming back, about the address that was
+    // asked about. The sender's protocol address comes from the body, which
+    // is where the protocol puts it.
+    if said.operation != reply || said.sender_protocol != asked_about {
+        return None;
+    }
+    // The answer itself: where to send to, for the host that was asked about.
+    Some(said.sender_hardware)
+}
 
 #[cfg(test)]
 mod workspace_mailbox;
