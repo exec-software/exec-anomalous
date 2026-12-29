@@ -49,7 +49,24 @@ here, per [ADR 0240](../../docs/adr/0240-implement-restricted-foreign-abis-ourse
 and the [upstream credit and reuse plan](../../specs/system/overview.md#upstream-projects-and-credit).
 Keep the Apple feasibility review and Linux multi-read case open.
 
-## Darwin x86-64 — two libraries initialize before C
+## Darwin x86-64 — external clients on one disk
+
+`./djinn run -- darwin-discovery-smoke` boots two Dimension clients
+against the same two libraries. The guest resolves the transitive
+provider even when the client omits it. All three image bases change
+between 96 and 320 MiB. A third C client linked outside the build also
+passed under TCG and KVM. Its compiler checks cover six optimization
+levels and both orders of the library arguments.
+
+Use `./djinn run -- darwin-discovery-run PROGRAM` for another client
+that follows the private startup and call contract. The test still
+expects a failed write, a ten-byte retry and a clean exit. Open work
+includes a general process entry stack, variable-length output and
+additional runtime services.
+[Build and run](../../docs/optional-runtime.md#darwin-image-discovery) ·
+[ADR 0278](../../docs/adr/0278-discover-darwin-images-at-boot.md)
+
+### Two-library startup regression
 
 `./djinn run -- darwin-startup-smoke` runs the same public C11 object
 against two libraries. The executable lists bindings first. Its

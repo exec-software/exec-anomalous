@@ -219,7 +219,7 @@ run the following commands with a clean kit checkout.
 
 ```sh
 git -C "$ANOMALOUS_DARWIN_DIMENSION" fetch origin codex/darwin-discovery
-git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach 13ca7f0dcd24b753687579347c9c839930f27e28
+git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach 2c2088af9847ed9cf75d05a08a14ce8832c73d6b
 ./djinn run -- darwin-discovery-smoke
 for ram in 96M 320M
 do
@@ -238,10 +238,21 @@ bases must move, while the client digest stays the same. Swapping the
 programs during log replay must fail. Keep the two checked libraries
 in `build/darwin-discovery/` for replay.
 
+With `jq` installed, the [Dimension harness](https://github.com/exec-software/exec-anomalous-dimension/blob/2c2088af9847ed9cf75d05a08a14ce8832c73d6b/code/interop/darwin/readme.md#two-external-programs-on-one-disk)
+also checks both C objects, the two graphs, the contents of the disk
+and rejection of logs for the wrong executable or profile.
+
+```sh
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-discovery-guest
+```
+
 Use `./djinn run -- darwin-discovery-image` to package the catalog disk
 alone. To try a separate program, follow the runtime's
 [example and link instructions](https://github.com/exec-software/exec-anomalous-grimoire-darwin/blob/93e2377574ffc3664dea39d24b6873d5b6e8182c/readme.md#link-a-separate-c-object).
-From the Anomalous root, set `program` to the resulting absolute path.
+For example, compile the example with `-O2` in place of `-Os` to exercise
+the 16-byte code alignment. With LLVM 18.1.3 the entry offset changes
+from `0x3f8` to `0x400`. From the Anomalous root, set `program` to the
+resulting absolute path.
 
 ```sh
 ./djinn run -- darwin-discovery-run "$program"

@@ -53,7 +53,7 @@ UNITS = {
     "crates/document-protocol": unit("1dcd0934a432a27034507932db12d0968e4d5183", "v1-rc.1", True),
     "crates/editor-contract": unit("82668bd8495b3ffb3b30397d9ad78a4cc2c6de79", "v1-rc.1", True),
     "crates/elf-adapter": unit("36a6c808fd56de542ca050040617d95107aacd5b", "v1-rc.1", True),
-    "crates/macho-adapter": unit("c9d4210c3d6d37f2847cea97350805b8681ae2cd", "v1-rc.4", True),
+    "crates/macho-adapter": unit("6adc97c6700606a3ca9848e302c12ba031b5fca9", "v1-rc.4", True),
     "crates/native-runtime": unit("e87ae9e5098214640ce930055f8fccd0bef1cb9c", "v1-rc.1", True),
     "crates/program-executor": unit("f435f044c42543aacfc8cce5c7ea88701ee5e2ee", "v1-rc.1", True),
     "crates/program-flow": unit("13dc368b237f6973f5359ed127d22f481c56eacc", "v1-rc.1", True),

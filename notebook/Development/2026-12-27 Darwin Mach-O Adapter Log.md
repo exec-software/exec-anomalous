@@ -676,3 +676,46 @@ logs and rejected all 40 mismatched replays. The four earlier programs
 and single-provider dylib remained byte-identical. Rebuilding the
 single-provider disk changed the embedded kernel and its manifest
 entry and hashes. Both independent builds agreed on the new disk.
+
+## 2026-12-28 — External executables and dependency discovery
+
+Two independent builds produced the same 16 MiB discovery disk with
+SHA-256 `8f0d20eed6534842de87244058f55d23ee7d8016443de74968b1316de5c5daf9`.
+Each library from the startup test occurs once. No client occurs on
+disk. The [public kit](https://github.com/exec-software/exec-anomalous-dimension/commit/2c2088af9847ed9cf75d05a08a14ce8832c73d6b)
+compiles both clients and independently checks their dependency graphs.
+A third object came from the [runtime example](https://github.com/exec-software/exec-anomalous-grimoire-darwin/blob/93e2377574ffc3664dea39d24b6873d5b6e8182c/readme.md#link-a-separate-c-object)
+compiled with `-O2` and linked with `make link-client`.
+
+| Client | Bytes | Entry offset | Direct libraries | Imports | Output before newline |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Original | 8,568 | `0x3f8` | 2 | 3 | `anomalous` |
+| Transitive | 8,520 | `0x3c0` | 1 | 2 | `relocated` |
+| Separate object | 8,568 | `0x400` | 2 | 3 | `third pie` |
+
+All three programs passed under TCG and KVM with 24,150 free frames
+at 96 MiB and 81,494 at 320 MiB. The application records matched
+across engines for each client and memory size. GDB compared six live
+pages for both public clients at both placements. The preferred base
+and all link edits stayed unmapped. It observed the rebased word,
+both initializer calls in dependency order and both transfers into Ny.
+The guest observed errno go from 0 to 9 and stay at 9, wrote ten bytes,
+exited with status zero and returned all leases.
+
+Initially `-O0` and `-O2` failed during admission. Both changed the
+text alignment exponent from 0 to 4. After checking the declared
+alignment and actual offset together, Clang 18.1.3 builds at `-O0`,
+`-O1`, `-O2`, `-O3`, `-Os` and `-Oz` passed in both link orders and at
+both memory sizes. All 24 TCG runs used the same disk. Eight distinct
+file digests occurred across the twelve links.
+
+Replay rejected 24 substitutions of another executable and 60 attempts
+to use an earlier profile. Changing each application field in turn
+produced 346 further rejections. Ten malformed firmware cases stopped
+before readiness, including incorrect sizes, a digest mismatch and
+two inconsistent bind chains supplied with matching digests. Threshold
+rejected each separately damaged provider before entering the kernel.
+
+The [discovery decision](../../docs/adr/0278-discover-darwin-images-at-boot.md)
+records the remaining dependencies on a private C shim, the two
+pinned libraries and a fixed call sequence.

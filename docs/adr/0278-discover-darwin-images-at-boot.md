@@ -26,13 +26,18 @@ before allocating caller pages. The digest identifies the supplied bytes
 for transfer and replay. The host controls both files, so it supplies
 no independent evidence of authorship or trust.
 
-Use the [Mach-O adapter](https://github.com/exec-software/exec-anomalous-crates-macho-adapter/tree/c9d4210c3d6d37f2847cea97350805b8681ae2cd)
+Use the [Mach-O adapter](https://github.com/exec-software/exec-anomalous-crates-macho-adapter/tree/6adc97c6700606a3ca9848e302c12ba031b5fca9)
 to match exact install names within the closed catalog, follow the
 dependency from bindings to reply and resolve ordinals, exports,
-chained fixups and initializers. Give each image a different page
-offset derived from the boot memory report. Reverse catalog order on
-alternate 64 MiB boundaries. The host verifier resolves the same files
-in the opposite order and checks the offsets in both pinned providers.
+chained fixups and initializers. Accept client code with declared
+alignment of one or sixteen bytes and verify the actual offset. This
+covers the layouts emitted by the tested Clang optimization levels.
+The earlier pinned profiles keep their own alignment checks.
+
+Derive a different page offset for each image from the boot memory
+report. Reverse catalog order when the resulting seed is divisible by
+64. The host verifier resolves the same files in the opposite order and
+checks the offsets in both pinned providers.
 The firmware carries no addresses or grants.
 
 The kernel checks the resulting placement, return intervals and page
@@ -40,7 +45,7 @@ budget before activating the caller. Only supervisor aliases can patch
 the inactive pages. Both library initializers run in ring 3 under the
 existing startup convention. At each trap read the live table words,
 shim marker, guard, errno and saved return PC through checked copies.
-Follow the client's direct call to its rip-relative stub and the
+Follow the client's direct call to its RIP-relative stub and the
 corresponding import slot. Allow different depths for C locals. Keep
 the Ny service, syscall policy and existing five profiles intact.
 
@@ -68,6 +73,7 @@ and [readiness contract](../../specs/system/execution-readiness.md#darwin-x86-64
 Boot both clients on the same disk at 96 and 320 MiB. Check direct and
 transitive imports, both slides, initializer order, the observed errno,
 output, exit and resource restoration. Replay each log with the other
-client and require a digest mismatch. Test an independently linked third
-object. Missing or inconsistent firmware files and malformed fixups
-must fail before the caller becomes ready.
+client and require a digest mismatch. Compile a third client at different
+optimization levels and link its providers in both orders. Missing
+or inconsistent firmware files and malformed fixups must fail before
+the caller becomes ready.

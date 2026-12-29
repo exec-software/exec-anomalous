@@ -14,7 +14,9 @@ Match the two authenticated providers by exact catalog identity.
 The executable uses two or three ordered import slots. Bindings must
 resolve its Ny function in reply even when reply appears only as a
 transitive dependency. Read the executable entry, code, stubs and
-constant ranges from the image. Resolve a separate RX page and
+constant ranges from the image. For the client text section require
+an alignment exponent of 0 or 4 and an offset that satisfies the
+corresponding alignment. Resolve a separate RX page and
 read-only NX page per image within one 2 MiB window above the 4 GiB
 reservation. Leave the preferred base, gaps and link edits unmapped.
 Preserve the startup profile's stack, guard pages and authority.
