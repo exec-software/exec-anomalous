@@ -357,7 +357,7 @@ pub unsafe extern "C" fn kernel_main(
             let delivered = arch::deliver_what_arrives();
             let _ = writeln!(
                 serial,
-                r#"{{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":{},"duplicate_refusal":"{}","read":{},"delivered":{},"unclaimed":{},"not_for_us":{},"unreadable":{},"resolution_seen":{},"resolution_questions":{},"question_put_to_us":{},"resolution_answers":{},"resolution_answers_refused":{},"resolution_answers_declined":{},"echo_questions":{},"ping_put_to_us":{},"echo_answers":{},"echo_answers_refused":{},"echo_answers_declined":{},"held_for_a_stranger":{},"waiting_now":{},"answer_put_to_us":{},"waited_for_an_address":{},"sent_after_waiting":{},"unsent_after_waiting":{},"internet_seen":{},"handler_reached_device":{}}}"#,
+                r#"{{"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":{},"duplicate_refusal":"{}","read":{},"delivered":{},"unclaimed":{},"not_for_us":{},"unreadable":{},"resolution_seen":{},"questions_asked":{},"questions_unasked":{},"why_unasked":"{}","resolution_questions":{},"question_put_to_us":{},"resolution_answers":{},"resolution_answers_refused":{},"resolution_answers_declined":{},"echo_questions":{},"ping_put_to_us":{},"echo_answers":{},"echo_answers_refused":{},"echo_answers_declined":{},"held_for_a_stranger":{},"waiting_now":{},"answer_put_to_us":{},"waited_for_an_address":{},"sent_after_waiting":{},"unsent_after_waiting":{},"internet_seen":{},"handler_reached_device":{}}}"#,
                 delivered.registered,
                 delivered.duplicate_refusal,
                 delivered.read,
@@ -366,6 +366,9 @@ pub unsafe extern "C" fn kernel_main(
                 delivered.not_for_us,
                 delivered.unreadable,
                 delivered.resolution_seen,
+                delivered.questions_asked,
+                delivered.questions_unasked,
+                delivered.why_unasked,
                 delivered.resolution_questions,
                 delivered.question_put_to_us,
                 delivered.resolution_answers,
@@ -720,6 +723,24 @@ pub unsafe extern "C" fn kernel_main(
             armed.last_signal,
             armed.pin_asserted,
             armed.still_unmasked
+        );
+
+        // Ask the segment a question it will answer. The question sent for a
+        // held packet goes to an address nothing here holds, so it proves a
+        // frame left and nothing about whether it is a question anybody can
+        // read. An answer coming back is the only evidence of that.
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        let question = arch::ask_the_segment_and_listen();
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.network_device.question","level":"info","asked":{},"why_unasked":"{}","frames":{},"answered":{},"holder_matches_what_we_knew":{},"polls":{}}}"#,
+            question.asked,
+            question.why_unasked,
+            question.frames,
+            question.answered,
+            question.holder_matches_what_we_knew,
+            question.polls
         );
 
         // And whether a clock is running out here, with interrupts on. Two

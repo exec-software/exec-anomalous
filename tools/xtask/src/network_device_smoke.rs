@@ -125,6 +125,97 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 /// This is the line the brick exists for. Opening a device and keeping it are
 /// different claims, and the difference only shows when a later call borrows
 /// it and the segment answers.
+/// The kernel's own event name for asking the segment a question.
+const question_event: &str = "kernel.network_device.question";
+
+/// Whether this host can ask who holds an address.
+///
+/// Before this, `neighbours::ask` **recorded** a question -- it set a field --
+/// and nothing in the kernel ever put one on the wire. A packet was held for
+/// an answer to a question that was never asked, and waited out its welcome
+/// for want of anyone having been told it was wanted.
+///
+/// The question that goes out for a held packet is addressed to nothing on
+/// this segment, so it proves a frame left and nothing about whether the frame
+/// is a question anybody can read. **An answer coming back is the only
+/// evidence of that**: our own reader agreeing with our own writer proves the
+/// two agree, not that either is right.
+fn verify_question(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(question_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{question_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{question_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    if !yes("asked") {
+        return Err(format!(
+            "no question went out: {}. This host cannot ask who holds an \
+             address, so a packet held for one waits out its welcome for a \
+             question nobody was ever told",
+            crate::record_string(&record, "why_unasked").unwrap_or("for no stated reason")
+        ));
+    }
+    if count("frames") == 0 {
+        return Err(format!(
+            "a question went out and nothing came back in {} poll(s). Either \
+             the frame is not a question anything can read, or it never \
+             reached the segment",
+            count("polls")
+        ));
+    }
+    if !yes("answered") {
+        return Err(
+            "something came back but it was not an answer naming the address \
+             asked about. A frame leaving is not a question: this is what a \
+             malformed one looks like"
+                .to_string(),
+        );
+    }
+
+    // The strongest check available here. The answer is compared against a
+    // hardware address this host learned a wholly different way -- through
+    // DHCP, before any of this -- so agreement is between two independent
+    // sources rather than between our writer and our reader.
+    if !yes("holder_matches_what_we_knew") {
+        return Err(
+            "the answer named a different holder than the table already held. \
+             The table learned it through DHCP, so these are two independent \
+             sources and they disagree"
+                .to_string(),
+        );
+    }
+
+    println!(
+        "This host can ask who holds an address: a question went to every \
+         station on the segment, and {} frame(s) came back in {} poll(s) -- one \
+         of them an answer naming the gateway, whose hardware address matches \
+         what this host had already learned through DHCP, a wholly different \
+         way. An answer is the only evidence the question is well formed; our \
+         own reader agreeing with our own writer would prove only that the two \
+         agree.",
+        count("frames"),
+        count("polls")
+    );
+    Ok(())
+}
+
 /// The kernel's own event name for whether a clock is running.
 const clock_event: &str = "kernel.network_device.clock";
 
@@ -1564,6 +1655,7 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          receive queue has buffers, so buffers were returned to the device \
          and filled again. Nothing that opened the device was involved."
     );
+    verify_question(transcript)?;
     verify_clock(transcript)?;
     verify_expiry(transcript)?;
     verify_armed(transcript)?;
@@ -1596,6 +1688,7 @@ mod tests {
 {"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"resolution_questions":1,"question_put_to_us":true,"resolution_answers":1,"resolution_answers_refused":0,"resolution_answers_declined":0,"echo_questions":1,"ping_put_to_us":true,"echo_answers":1,"echo_answers_refused":0,"echo_answers_declined":0,"held_for_a_stranger":true,"waiting_now":2,"answer_put_to_us":true,"waited_for_an_address":1,"sent_after_waiting":1,"unsent_after_waiting":0,"internet_seen":0,"handler_reached_device":true}
 {"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1,"pin_asserted_afterwards":false,"pin_checked_afterwards":true}
 {"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}
+{"schema":1,"event":"kernel.network_device.question","level":"info","asked":true,"why_unasked":"none","frames":1,"answered":true,"holder_matches_what_we_knew":true,"polls":2}
 {"schema":1,"event":"kernel.network_device.clock","level":"info","reading_available":true,"refused_before_arming":true,"refusals":2,"grants":54272,"before":0,"after":1,"advanced":true,"reads":54271,"ticks_a_second":99}
 {"schema":1,"event":"kernel.network_device.expiry","level":"info","reading_available":true,"held_with_a_time":true,"waiting_before":2,"unknown_time_before":1,"longest_wait_before":0,"swept_early":0,"waited_ticks":101,"reads":7357024,"swept":1,"waiting_after":1,"longest_wait_after":0,"waits_for":100}
 {"schema":1,"event":"kernel.network_device.armed","level":"info","published":true,"line":11,"unmasked":true,"serviced":1,"unreadable":0,"last_signal":1,"pin_asserted":false,"still_unmasked":true}"#,
@@ -2773,5 +2866,76 @@ mod tests {
         let greedy = good_idle().replace(r#""waiting_now":1"#, r#""waiting_now":0"#);
         let error = verify_idle_transcript(&greedy).unwrap_err();
         assert!(error.contains("age nobody can measure"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_question_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(question_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn a_question_that_never_went_out_is_refused() {
+        let mute = good()
+            .replace(r#""asked":true"#, r#""asked":false"#)
+            .replace(
+                r#""why_unasked":"none""#,
+                r#""why_unasked":"no_address_of_ours""#,
+            );
+        let error = verify_transcript(&mute).unwrap_err();
+        assert!(error.contains("cannot ask who holds an address"), "{error}");
+        // The reason travels with the refusal: "a question did not go out" is
+        // not actionable and "no_address_of_ours" is.
+        assert!(error.contains("no_address_of_ours"), "{error}");
+    }
+
+    #[test]
+    fn a_question_nothing_came_back_from_is_refused() {
+        let silence = good().replace(r#""frames":1"#, r#""frames":0"#);
+        let error = verify_transcript(&silence).unwrap_err();
+        assert!(
+            error.contains("not a question anything can read"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_frame_that_was_not_an_answer_is_refused() {
+        // A frame leaving is not a question. This is what a malformed one
+        // looks like: something comes back, but not an answer about the
+        // address asked about.
+        // Qualified by its neighbour: another record carries an `answered` too,
+        // and an unqualified replacement fails a different guard. The third
+        // time this has happened -- two records sharing a field name is how a
+        // fixture edit lands somewhere it was not aimed.
+        let wrong = good().replace(
+            r#""answered":true,"holder_matches_what_we_knew":true"#,
+            r#""answered":false,"holder_matches_what_we_knew":true"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(
+            error.contains("A frame leaving is not a question"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_answer_naming_a_different_holder_is_refused() {
+        // The two sources are the answer and what DHCP learned, which are
+        // independent, so a disagreement is real evidence of a problem.
+        let odd = good().replace(
+            r#""holder_matches_what_we_knew":true"#,
+            r#""holder_matches_what_we_knew":false"#,
+        );
+        let error = verify_transcript(&odd).unwrap_err();
+        assert!(
+            error.contains("two independent sources and they disagree"),
+            "{error}"
+        );
     }
 }

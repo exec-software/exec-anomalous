@@ -807,6 +807,10 @@ mod address_resolution;
 #[cfg_attr(not(test), allow(dead_code))]
 mod neighbours;
 
+// Asking the segment who holds an address.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+mod ask_who_holds;
+
 // Work the network needs doing again later, done from the idle loop.
 //
 // Out of the test build entirely: it reaches for the one packet table, whose
@@ -1334,6 +1338,143 @@ pub fn what_attention_has_done() -> network_attention_report {
     }
 }
 
+/// What came of asking the segment a question and listening for the answer.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_question_report {
+    /// Whether the question went out, and what it was about.
+    pub asked: bool,
+    pub why_unasked: &'static str,
+    /// How many frames came back, and whether any was an answer naming the
+    /// address asked about.
+    pub frames: u32,
+    pub answered: bool,
+    pub holder_matches_what_we_knew: bool,
+    /// How many reads of the used index went by waiting.
+    pub polls: u32,
+}
+
+/// Ask every station on the segment who holds an address, and listen.
+///
+/// The question sent for a held packet goes to an address nothing on this
+/// segment holds, so it is a question into silence: it proves a frame left,
+/// and nothing about whether the frame is a question anybody can read.
+///
+/// This asks about the gateway, which something does hold. **An answer coming
+/// back is the only evidence that what was sent is a well-formed question** --
+/// our own reader agreeing with our own writer proves that the two agree, not
+/// that either is right.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn ask_the_segment_and_listen() -> network_question_report {
+    use address_resolution::{read as read_resolution, reply};
+    use ethernet_arrival::read as read_arrival;
+
+    const most_polls: u32 = 1 << 21;
+
+    let gateway = [10, 0, 2, 2];
+    // What the table already holds for it, to compare an answer against. Read
+    // before asking, so the comparison is against what was known beforehand.
+    let knew = published_neighbours::with_neighbours(|known| known.look_up(gateway))
+        .ok()
+        .flatten();
+
+    let asked = ask_who_holds::ask(gateway);
+    count_a_question(asked);
+    let report_asked = asked.is_ok();
+
+    let mut frames = 0;
+    let mut answered = false;
+    let mut holder_matches = false;
+    let mut polls = 0;
+    if report_asked {
+        while frames == 0 && polls < most_polls {
+            polls += 1;
+            // Read under the borrow, dispatch outside it: the frame is copied
+            // out by `receive`, so nothing is left holding the device.
+            let got = published_network_device::with_network_device(|device| {
+                let mut frame = [0u8; 1522];
+                match device.receive(&mut frame) {
+                    Ok(Some(read)) => Some((frame, read)),
+                    _ => None,
+                }
+            });
+            if let Ok(Some((frame, read))) = got {
+                frames += 1;
+                let mac = published_network_device::with_network_device(|device| device.mac())
+                    .unwrap_or_default();
+                if let Ok(seen) = read_arrival(&frame[..read], mac)
+                    && let Ok(said) = read_resolution(&frame[..read], &seen)
+                    && said.operation == reply
+                    && said.sender_protocol == gateway
+                {
+                    answered = true;
+                    holder_matches = knew == Some(said.sender_hardware);
+                }
+            }
+            core::hint::spin_loop();
+        }
+    }
+
+    network_question_report {
+        asked: report_asked,
+        why_unasked: why_a_question_did_not_go_out(),
+        frames,
+        answered,
+        holder_matches_what_we_knew: holder_matches,
+        polls,
+    }
+}
+
+/// How many questions have gone out, and how many could not.
+#[cfg(not(test))]
+#[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
+static questions_asked: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(not(test))]
+#[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
+static questions_unasked: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Why the last question that could not go out could not.
+///
+/// A name and not a count, because "a question did not go out" is not
+/// actionable and "no_address_of_ours" is: it says the asking path is sound and
+/// the host has no address yet, which is a different problem entirely.
+#[cfg(not(test))]
+#[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
+static last_question_refusal: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Count a question going out, and keep why one did not.
+#[cfg(not(test))]
+pub(super) fn count_a_question(asked: Result<usize, ask_who_holds::unasked>) {
+    use core::sync::atomic::Ordering;
+    match asked {
+        Ok(_) => {
+            questions_asked.fetch_add(1, Ordering::Relaxed);
+        }
+        Err(why) => {
+            questions_unasked.fetch_add(1, Ordering::Relaxed);
+            last_question_refusal.store(
+                match why {
+                    ask_who_holds::unasked::no_device => 1,
+                    ask_who_holds::unasked::device_refused => 2,
+                    ask_who_holds::unasked::no_address_of_ours => 3,
+                },
+                Ordering::Relaxed,
+            );
+        }
+    }
+}
+
+/// What the last refusal to ask was called, or `"none"`.
+#[cfg(not(test))]
+#[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
+pub(super) fn why_a_question_did_not_go_out() -> &'static str {
+    match last_question_refusal.load(core::sync::atomic::Ordering::Relaxed) {
+        1 => ask_who_holds::unasked_named(ask_who_holds::unasked::no_device),
+        2 => ask_who_holds::unasked_named(ask_who_holds::unasked::device_refused),
+        3 => ask_who_holds::unasked_named(ask_who_holds::unasked::no_address_of_ours),
+        _ => "none",
+    }
+}
+
 /// Hold one packet for a stranger, with a readable clock, for the idle loop to
 /// find.
 ///
@@ -1818,6 +1959,15 @@ pub struct network_delivery_report {
     /// count of what it *decided*; these are kept by the handlers, and are
     /// the only evidence that a decision turned into a call.
     pub resolution_seen: u32,
+    /// How many questions this host put on the wire, and how many it could
+    /// not, with the name of the last reason it could not.
+    ///
+    /// Before this, `neighbours::ask` recorded a question and nothing sent
+    /// one: a packet was held for an answer to a question that was never
+    /// asked.
+    pub questions_asked: u32,
+    pub questions_unasked: u32,
+    pub why_unasked: &'static str,
     /// How many of those were questions, and what came of answering them.
     pub resolution_questions: u32,
     /// Whether a question built here -- not one that arrived -- was accepted by
@@ -2032,6 +2182,9 @@ pub fn deliver_what_arrives() -> network_delivery_report {
         not_for_us: 0,
         unreadable: 0,
         resolution_seen: 0,
+        questions_asked: 0,
+        questions_unasked: 0,
+        why_unasked: "none",
         resolution_questions: 0,
         question_put_to_us: false,
         echo_questions: 0,
@@ -2148,6 +2301,9 @@ pub fn deliver_what_arrives() -> network_delivery_report {
     question[38..42].copy_from_slice(&ours);
     report.question_put_to_us = matches!(table.deliver(&question, mac), delivery::delivered(_));
 
+    report.questions_asked = questions_asked.load(Ordering::Relaxed);
+    report.questions_unasked = questions_unasked.load(Ordering::Relaxed);
+    report.why_unasked = why_a_question_did_not_go_out();
     report.resolution_questions = resolution_questions.load(Ordering::Relaxed);
     report.resolution_answers = resolution_answers.load(Ordering::Relaxed);
     report.resolution_answers_refused = resolution_answers_refused.load(Ordering::Relaxed);
