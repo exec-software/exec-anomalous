@@ -1,4 +1,4 @@
-# ADR 0356 — Expand the reviewed console map
+# ADR 0360 — Expand the reviewed console map
 
 - Status — Accepted for the x86-64 development loader
 - Date — 2026-12-29

@@ -33,6 +33,7 @@ mod elf_document_smoke;
 mod elf_relaunch_artifact;
 mod elf_relaunch_smoke;
 mod file_service_proof;
+mod firewall_rules;
 mod linux_application_artifact;
 mod linux_application_smoke;
 mod linux_loader_entry_artifact;
@@ -66,6 +67,7 @@ mod native_setup_completion_smoke;
 mod native_setup_smoke;
 mod native_setup_state_smoke;
 mod network_device_smoke;
+mod no_device_boot;
 mod ny_object_artifact;
 mod ny_object_smoke;
 mod ny_vessel_artifact;
@@ -2611,6 +2613,19 @@ fn run() -> Result<(), String> {
             let image = build_image(&["network_idle_probe"])?;
             run_qemu_network_idle_smoke(&image)
         }
+        Some("firewall-rules") => {
+            // Half a channel: the rules come OUT. A way in is a separate
+            // decision with its own argument -- see the note at the top of
+            // `firewall_rules.rs`.
+            let Some(path) = arguments.next() else {
+                return Err("firewall-rules needs the path of a transcript to read".to_string());
+            };
+            reject_extra_arguments(arguments)?;
+            let transcript = std::fs::read_to_string(&path)
+                .map_err(|why| format!("could not read `{}`: {why}", path.to_string_lossy()))?;
+            println!("{}", firewall_rules::rules_from(&transcript)?);
+            Ok(())
+        }
         Some("network-idle-image") => {
             reject_extra_arguments(arguments)?;
             let image = build_image(&["network_idle_probe"])?;
@@ -2661,6 +2676,7 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let transcript = no_device_boot::replay(&transcript, false)?;
             verify_control_transcript(&transcript)?;
             println!(
                 "control transcript proves the exact attributable sigil-gated IPC lifecycle: {}",
@@ -2682,6 +2698,7 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let transcript = no_device_boot::replay(&transcript, false)?;
             verify_rite_transcript(&transcript)?;
             println!(
                 "rite transcript proves the fixed x86-64 ring-3 rite lifecycle: {}",
@@ -3725,6 +3742,7 @@ fn run() -> Result<(), String> {
             let root = repository_root()?;
             let fault_address =
                 resolve_scheduler_fault_address(&root, &root.join("build/kernel.elf"))?;
+            let transcript = no_device_boot::replay(&transcript, true)?;
             verify_scheduler_transcript(&transcript, fault_address)?;
             println!(
                 "scheduler transcript proves bounded preemption and user-fault containment: {}",
@@ -3752,6 +3770,7 @@ fn run() -> Result<(), String> {
             let root = repository_root()?;
             let fault_address =
                 resolve_supervision_fault_address(&root, &root.join("build/kernel.elf"))?;
+            let transcript = no_device_boot::replay(&transcript, true)?;
             verify_supervision_transcript(&transcript, fault_address)?;
             println!(
                 "supervision transcript proves one bounded vessel restart: {}",
@@ -3972,6 +3991,7 @@ fn run() -> Result<(), String> {
                 resolve_shell_vessel_fault_address(&root, &root.join("build/kernel.elf"))?;
             let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let transcript = no_device_boot::replay(&transcript, true)?;
             verify_shell_vessel_transcript(&transcript, fault_address)?;
             println!(
                 "shell-vessel transcript proves fixed supervised rite composition: {}",
@@ -3987,6 +4007,7 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let transcript = no_device_boot::replay(&transcript, true)?;
             verify_input_wait_transcript(&transcript)?;
             println!(
                 "input-wait transcript proves exact semantic input wake and interruption: {}",
@@ -4001,6 +4022,8 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = proof_input::transcript(&path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let transcript = no_device_boot::replay(&transcript, false)
+                .map_err(|_| "display-vessel boot transcript was rejected")?;
             verify_display_vessel_transcript_redacted(&transcript)?;
             println!(
                 "display-vessel transcript proves the bounded presentation lifecycle: {}",
@@ -8955,6 +8978,7 @@ fn verify_virtio_network_probe_smoke_output(
 
 fn run_qemu_control_smoke(image: &Path) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-display")
         .arg("none")
@@ -8967,6 +8991,7 @@ fn run_qemu_control_smoke(image: &Path) -> Result<(), String> {
 
 fn run_qemu_semantic_surface_transport_smoke(image: &Path) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-no-reboot")
         .arg("-display")
@@ -8985,10 +9010,10 @@ fn run_qemu_semantic_surface_transport_smoke(image: &Path) -> Result<(), String>
 }
 
 fn verify_semantic_surface_transport_transcript(transcript: &str) -> Result<(), String> {
-    verify_semantic_surface_transport_transcript_with_probe_directories(
-        transcript,
-        &semantic_surface_known_probe_directories()?,
-    )
+    let directories = semantic_surface_known_probe_directories()?;
+    reject_semantic_surface_private_sources(transcript.as_bytes(), "transcript", &directories)?;
+    let body = no_device_boot::verify(transcript, true)?;
+    verify_semantic_surface_transport_transcript_with_probe_directories(&body, &directories)
 }
 
 fn verify_semantic_surface_transport_transcript_with_probe_directories(
@@ -9325,6 +9350,7 @@ fn require_semantic_surface_fields(
 
 fn run_qemu_rite_smoke(image: &Path) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-display")
         .arg("none")
@@ -9340,6 +9366,7 @@ fn run_qemu_scheduler_smoke(
     fault_address: scheduler_fault_address,
 ) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-display")
         .arg("none")
@@ -9357,6 +9384,7 @@ fn run_qemu_supervision_smoke(
     fault_address: supervision_fault_address,
 ) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-display")
         .arg("none")
@@ -9374,6 +9402,7 @@ fn run_qemu_shell_vessel_smoke(
     fault_address: shell_vessel_fault_address,
 ) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-display")
         .arg("none")
@@ -9388,6 +9417,7 @@ fn run_qemu_shell_vessel_smoke(
 
 fn run_qemu_input_wait_smoke(image: &Path) -> Result<(), String> {
     let mut command = qemu_command(image)?;
+    command.args(["-nic", "none"]);
     command
         .arg("-display")
         .arg("none")
@@ -9406,6 +9436,7 @@ fn run_qemu_display_vessel_smoke(image: &Path) -> Result<(), String> {
     remove_optional_file(&frame_path)?;
 
     let mut child = Command::new("qemu-system-x86_64")
+        .args(["-nic", "none"])
         .current_dir(&root)
         .arg("-machine")
         .arg("q35")
@@ -9492,7 +9523,10 @@ fn run_qemu_display_vessel_smoke(image: &Path) -> Result<(), String> {
                 return Err(error);
             }
         };
-    if verify_display_vessel_transcript(&transcript).is_err() {
+    if no_device_boot::verify(&transcript, false)
+        .and_then(|body| verify_display_vessel_transcript(&body))
+        .is_err()
+    {
         discard_unverified_artifacts();
         return Err(
             "display-vessel transcript was rejected; unverified content was not echoed and artifacts were removed"
@@ -9544,7 +9578,10 @@ fn wait_for_display_vessel_serial_event(
     loop {
         let transcript =
             read_bounded_optional_utf8_file(serial_log, display_vessel_transcript_limit)?;
-        if display_vessel_serial_event_is_complete(&transcript, event) {
+        if transcript.ends_with('\n')
+            && no_device_boot::verify(&transcript, false)
+                .is_ok_and(|body| display_vessel_serial_event_is_complete(&body, event))
+        {
             return Ok(());
         }
         if let Some(status) = child
@@ -9640,6 +9677,7 @@ fn run_qemu_supervised_renderer_smoke(
     create_private_capture_file(&frame_part)?;
 
     let mut child = Command::new("qemu-system-x86_64")
+        .args(["-nic", "none"])
         .current_dir(&root)
         .arg("-machine")
         .arg("q35")
@@ -9728,7 +9766,10 @@ fn run_qemu_supervised_renderer_smoke(
                 return Err(error);
             }
         };
-    if verify_supervised_renderer_transcript(&transcript, inspected_image_pages).is_err() {
+    if no_device_boot::verify(&transcript, true)
+        .and_then(|body| verify_supervised_renderer_transcript(&body, inspected_image_pages))
+        .is_err()
+    {
         discard_unverified_artifacts();
         return Err(
             "supervised-renderer transcript was rejected; unverified content was not echoed and artifacts were removed"
@@ -9773,6 +9814,7 @@ fn run_qemu_semantic_presentation_smoke(
     let root = repository_root()?;
     let mut artifacts = semantic_presentation_capture_artifacts::prepare(&root.join("build"))?;
     let child = Command::new("qemu-system-x86_64")
+        .args(["-nic", "none"])
         .current_dir(&root)
         .arg("-machine")
         .arg("q35")
@@ -9837,8 +9879,14 @@ fn run_qemu_semantic_presentation_smoke(
         semantic_presentation_transcript_limit,
     )?;
     let frame = read_supervised_renderer_frame(&artifacts.frame_part)?;
+    reject_semantic_presentation_probes(
+        transcript.as_bytes(),
+        "transcript",
+        &host.protected_probes,
+    )?;
+    let body = no_device_boot::verify(&transcript, true)?;
     let evidence = match verify_semantic_presentation_evidence(
-        &transcript,
+        &body,
         &frame,
         inspected_source_pages,
         inspected_renderer_pages,
@@ -10311,6 +10359,7 @@ fn run_qemu_interrupt_smoke(image: &Path) -> Result<(), String> {
     }
 
     let mut child = Command::new("qemu-system-x86_64")
+        .args(["-nic", "none"])
         .current_dir(&root)
         .arg("-machine")
         .arg("q35")
@@ -11084,7 +11133,8 @@ fn verify_interrupt_smoke_output(
             status.code()
         ));
     }
-    verify_interrupt_transcript(transcript)
+    let transcript = no_device_boot::verify(transcript, true)?;
+    verify_interrupt_transcript(&transcript)
 }
 
 fn verify_interrupt_transcript(transcript: &str) -> Result<interrupt_run_evidence, String> {
@@ -12658,7 +12708,8 @@ fn verify_input_wait_smoke_output(status: ExitStatus, transcript: &str) -> Resul
             status.code()
         ));
     }
-    verify_input_wait_transcript(transcript)
+    let transcript = no_device_boot::verify(transcript, true)?;
+    verify_input_wait_transcript(&transcript)
 }
 
 fn verify_input_wait_transcript(transcript: &str) -> Result<(), String> {
@@ -13008,7 +13059,8 @@ fn verify_scheduler_smoke_output(
             status.code()
         ));
     }
-    verify_scheduler_transcript(transcript, fault_address)
+    let transcript = no_device_boot::verify(transcript, true)?;
+    verify_scheduler_transcript(&transcript, fault_address)
 }
 
 fn verify_scheduler_transcript(
@@ -13545,7 +13597,8 @@ fn verify_supervision_smoke_output(
             status.code()
         ));
     }
-    verify_supervision_transcript(transcript, fault_address)
+    let transcript = no_device_boot::verify(transcript, true)?;
+    verify_supervision_transcript(&transcript, fault_address)
 }
 
 fn verify_supervision_transcript(
@@ -14322,7 +14375,8 @@ fn verify_shell_vessel_smoke_output(
             status.code()
         ));
     }
-    verify_shell_vessel_transcript(transcript, fault_address)
+    let transcript = no_device_boot::verify(transcript, true)?;
+    verify_shell_vessel_transcript(&transcript, fault_address)
 }
 
 fn verify_shell_vessel_transcript(
@@ -15246,7 +15300,8 @@ fn verify_rite_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), 
             status.code()
         ));
     }
-    verify_rite_transcript(transcript)
+    let transcript = no_device_boot::verify(transcript, false)?;
+    verify_rite_transcript(&transcript)
 }
 
 fn verify_display_vessel_transcript(transcript: &str) -> Result<(), String> {
@@ -16605,7 +16660,8 @@ fn verify_control_smoke_output(status: ExitStatus, transcript: &str) -> Result<(
             status.code()
         ));
     }
-    verify_control_transcript(transcript)
+    let transcript = no_device_boot::verify(transcript, false)?;
+    verify_control_transcript(&transcript)
 }
 
 fn verify_control_transcript(transcript: &str) -> Result<(), String> {

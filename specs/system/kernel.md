@@ -54,7 +54,7 @@ A refused transfer ends the session before entry of that program.
 ### Console memory layouts
 
 [ADR 0297](../../docs/adr/0297-select-a-console-memory-layout-per-program.md)
-and [ADR 0356](../../docs/adr/0356-expand-the-reviewed-console-map.md)
+and [ADR 0360](../../docs/adr/0360-expand-the-reviewed-console-map.md)
 define the following maps. Catalog header word 0 selects the map.
 The sender supplies no layout fields. Addresses are hexadecimal offsets
 from `0x600000000000`.

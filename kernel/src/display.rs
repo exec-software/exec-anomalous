@@ -400,6 +400,12 @@ impl framebuffer_presenter {
         })
     }
 
+    #[cfg(any(test, feature = "workspace_gpu_queue"))]
+    fn queue_rgb8_wide_aligned(&self) -> bool {
+        self.aperture.as_ptr().cast::<u64>().is_aligned()
+            && self.pitch.is_multiple_of(align_of::<u64>())
+    }
+
     fn write_pixel(&mut self, x: usize, y: usize, red: u8, green: u8, blue: u8) {
         let index = y * self.pitch + x * self.bytes_per_pixel;
         let packed = encode_channel(red, self.red)
@@ -475,8 +481,8 @@ impl prepared_framebuffer_patch<'_, '_> {
         }
     }
 
-    /// Four 24-bit pixels occupy exactly three aligned words. Reuse the same
-    /// conversion for readback. All layout checks precede the first access.
+    /// Process eight 24-bit pixels as three 64-bit words or six 32-bit
+    /// words. Use the same conversion for the write and readback passes.
     #[cfg(any(test, feature = "workspace_gpu_queue"))]
     fn queue_rgb8_words<const verify: bool>(&mut self) -> Option<bool> {
         let output = &self.presenter;
@@ -502,33 +508,37 @@ impl prepared_framebuffer_patch<'_, '_> {
             (16, 8, 0) => true,
             _ => return None,
         };
-        const _: () = assert!(rgb8_frame_row_bytes.is_multiple_of(12));
+        let wide = output.queue_rgb8_wide_aligned();
+        const _: () = assert!(rgb8_frame_row_bytes.is_multiple_of(24));
         for (y, row) in self.pixels.chunks_exact(rgb8_frame_row_bytes).enumerate() {
-            for (group, pixels) in row.as_chunks::<12>().0.iter().enumerate() {
-                let mut bytes = *pixels;
-                if bgr {
-                    for pixel in bytes.as_chunks_mut::<3>().0 {
-                        pixel.swap(0, 2);
+            let start = output.aperture.as_ptr().wrapping_add(y * output.pitch);
+            for (group, pixels) in row.as_chunks::<24>().0.iter().enumerate() {
+                let words = queue_rgb8_pack(pixels, bgr);
+                let dst = start.wrapping_add(group * 24);
+                // SAFETY: The preflighted Q35 linear aperture and pitch are
+                // aligned for the selected width. Each group covers exactly
+                // 24 visible bytes, before any padding. Only this presenter
+                // owns the mapping, which can be outside Rust storage.
+                let matched = unsafe {
+                    if wide {
+                        let dst = dst.cast::<u64>();
+                        queue_rgb8_transfer::<verify, _>(dst, words[0])
+                            && queue_rgb8_transfer::<verify, _>(dst.wrapping_add(1), words[1])
+                            && queue_rgb8_transfer::<verify, _>(dst.wrapping_add(2), words[2])
+                    } else {
+                        let dst = dst.cast::<u32>();
+                        let bytes = words.map(u64::to_ne_bytes);
+                        let halves = bytes.as_flattened().as_chunks::<4>().0;
+                        halves.iter().enumerate().all(|(i, word)| {
+                            queue_rgb8_transfer::<verify, _>(
+                                dst.wrapping_add(i),
+                                u32::from_ne_bytes(*word),
+                            )
+                        })
                     }
-                }
-                for (i, word) in bytes.as_chunks::<4>().0.iter().enumerate() {
-                    let offset = y * output.pitch + 12 * group + 4 * i;
-                    let value = u32::from_ne_bytes(*word);
-                    // SAFETY: Preflight bounded every row of this full frame.
-                    // Pitch and base are word aligned. These three accesses
-                    // stop at the last pixel, before any padding. The single
-                    // presenter borrow owns the linear VGA aperture throughout.
-                    // This device mapping can lie outside any Rust allocation.
-                    unsafe {
-                        let address = output.aperture.as_ptr().wrapping_add(offset).cast::<u32>();
-                        if verify {
-                            if ptr::read_volatile(address) != value {
-                                return Some(false);
-                            }
-                        } else {
-                            ptr::write_volatile(address, value);
-                        }
-                    }
+                };
+                if !matched {
+                    return Some(false);
                 }
             }
         }
@@ -580,6 +590,52 @@ impl prepared_framebuffer_patch<'_, '_> {
         }
         true
     }
+}
+
+/// # Safety
+/// The caller owns the entire aligned device word and has checked that
+/// the aperture supports a volatile access of this width.
+#[cfg(any(test, feature = "workspace_gpu_queue"))]
+#[inline(always)]
+unsafe fn queue_rgb8_transfer<const verify: bool, T: Copy + Eq>(dst: *mut T, value: T) -> bool {
+    if verify {
+        // SAFETY: The caller validated this word for the readback pass.
+        unsafe { ptr::read_volatile(dst) == value }
+    } else {
+        // SAFETY: The caller validated this word for the write pass.
+        unsafe { ptr::write_volatile(dst, value) };
+        true
+    }
+}
+
+/// Pack eight unaligned RGB triples into three native words. In BGR order
+/// each red byte moves two places up and each blue byte two places down.
+/// The channel at byte zero rotates from red to blue to green across words.
+#[cfg(any(test, feature = "workspace_gpu_queue"))]
+#[inline(always)]
+fn queue_rgb8_pack(pixels: &[u8; 24], bgr: bool) -> [u64; 3] {
+    let a = u64::from_le_bytes(pixels[0..8].try_into().unwrap());
+    let b = u64::from_le_bytes(pixels[8..16].try_into().unwrap());
+    let c = u64::from_le_bytes(pixels[16..24].try_into().unwrap());
+    if !bgr {
+        return [a.to_le(), b.to_le(), c.to_le()];
+    }
+
+    // Every third byte, starting at offsets 0, 1 and 2. Carry the two
+    // pixels split by word boundaries without reading outside this group.
+    const lane0: u64 = 0x00ff_0000_ff00_00ff;
+    const lane1: u64 = lane0 << 8;
+    const lane2: u64 = lane0 << 16;
+    let swap = |prev: u64, word: u64, next: u64, [red, green, blue]: [u64; 3]| {
+        let red_to_blue = ((word << 16) | (prev >> 48)) & blue;
+        let blue_to_red = ((word >> 16) | (next << 48)) & red;
+        (red_to_blue | (word & green) | blue_to_red).to_le()
+    };
+    [
+        swap(0, a, b, [lane0, lane1, lane2]),
+        swap(a, b, c, [lane1, lane2, lane0]),
+        swap(b, c, 0, [lane2, lane0, lane1]),
+    ]
 }
 
 fn validate_framebuffer(info: framebuffer_info) -> Result<validated_framebuffer, display_error> {
@@ -764,6 +820,26 @@ mod tests {
     }
 
     #[test]
+    fn queue_rgb8_pack_moves_every_bit_to_its_channel() {
+        // A single set bit exposes a lost, duplicated or misplaced lane,
+        // including both pixels straddling a word boundary.
+        for bit in 0..192 {
+            let mut pixels = [0u8; 24];
+            pixels[bit / 8] = 1 << (bit % 8);
+            for bgr in [false, true] {
+                let mut expected = pixels;
+                if bgr {
+                    for pixel in expected.chunks_exact_mut(3) {
+                        pixel.swap(0, 2);
+                    }
+                }
+                let words = queue_rgb8_pack(&pixels, bgr).map(u64::to_ne_bytes);
+                assert_eq!(words.as_flattened(), expected, "bit {bit}, bgr {bgr}");
+            }
+        }
+    }
+
+    #[test]
     fn queue_rgb8_words_preserve_channel_order_padding_and_guards() {
         let (width, height) = (rgb8_frame_width, rgb8_frame_height);
         let mut source = vec![0; rgb8_frame_byte_length + 1];
@@ -777,6 +853,12 @@ mod tests {
         let red_seven = color_channel { size: 7, ..red_low };
         for (channels, bytes, padding, skew, grouped) in [
             (rgb, 3, 0, 0, true),
+            (bgr, 3, 0, 0, true),
+            (bgr, 3, 8, 0, true),
+            // Base or row pitch only four-byte aligned, independently.
+            (rgb, 3, 0, 4, true),
+            (bgr, 3, 8, 4, true),
+            (rgb, 3, 4, 0, true),
             (bgr, 3, 12, 0, true),
             (rgb, 3, 4, 1, false),
             (bgr, 3, 1, 0, false),
@@ -785,8 +867,8 @@ mod tests {
             (rgb, 4, 4, 0, false),
         ] {
             let pitch = width * bytes + padding;
-            let mut guarded = vec![0xd3; pitch * height + 16];
-            let prefix = 4 + guarded.as_ptr().align_offset(4) + skew;
+            let mut guarded = vec![0xd3; pitch * height + 32];
+            let prefix = 8 + guarded.as_ptr().align_offset(8) + skew;
             let mut expected = guarded.clone();
             let [red, green, blue] = channels;
             let mut info = info_for(
@@ -801,6 +883,12 @@ mod tests {
             info.bits_per_pixel = (bytes * 8) as u8;
             // SAFETY: The guarded allocation outlives its one aperture owner.
             let mut presenter = unsafe { presenter_for(info) };
+            if grouped {
+                assert_eq!(
+                    presenter.queue_rgb8_wide_aligned(),
+                    skew == 0 && matches!(padding, 0 | 8)
+                );
+            }
             let mut patch = presenter
                 .prepare_rgb8_region(0, 0, width, height, pixels)
                 .unwrap();
@@ -825,6 +913,28 @@ mod tests {
             }
             if grouped {
                 assert_eq!(guarded, expected);
+                assert_eq!(patch.queue_rgb8_words::<true>(), Some(true));
+                // Every byte in a group must participate in the comparison,
+                // including the pixels spanning two consecutive words.
+                for byte in 0..24 {
+                    let x = byte / 3;
+                    let mut pixel = [0; 3];
+                    pixel.copy_from_slice(&pixels[3 * x..3 * x + 3]);
+                    let channel = if red.position == 16 {
+                        2 - byte % 3
+                    } else {
+                        byte % 3
+                    };
+                    pixel[channel] ^= 1;
+                    patch
+                        .presenter
+                        .write_pixel(x, 0, pixel[0], pixel[1], pixel[2]);
+                    assert_eq!(patch.queue_rgb8_words::<true>(), Some(false), "byte {byte}");
+                    pixel[channel] ^= 1;
+                    patch
+                        .presenter
+                        .write_pixel(x, 0, pixel[0], pixel[1], pixel[2]);
+                }
                 assert_eq!(patch.queue_rgb8_words::<true>(), Some(true));
                 // Flip only the last visible byte, beyond all earlier matching words.
                 let mut last = [0; 3];
