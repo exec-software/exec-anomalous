@@ -8,7 +8,7 @@ The finding that shapes everything below: **there is no driver framework.**
 Every device path in the tree is a bounded, feature-private proof that was
 built to close one gate and was explicitly scoped to establish no general
 mechanism. A virtio driver is not one missing file; it is missing all five of
-its prerequisites. See [ADR 0390](../../docs/adr/0390-enumerate-pci-and-grant-device-regions.md)
+its prerequisites. See [ADR 0390](../../docs/adr/0390-enumerate-pci-devices-and-size-their-regions.md)
 for the boundary that unblocks the rest.
 
 ## What exists today
@@ -111,7 +111,7 @@ This series begins at 0390 to leave headroom. Reserved:
 
 | Number | Subject | State |
 | --- | --- | --- |
-| 0390 | Enumerate PCI and grant device regions | Written; implementation underway |
+| 0390 | Enumerate PCI devices and size their regions | Written; implemented at `6d23e4dd`, pending QEMU evidence |
 | 0391 | Discover platform topology from ACPI | Reserved |
 | 0392 | Route interrupts through the local APIC and IOAPIC | Reserved |
 | 0393 | Establish a monotonic platform timebase | Reserved |
@@ -123,9 +123,12 @@ before adding a number past 0395; several unpushed branches carry high numbers.
 
 ## Sequenced work
 
-1. **PCI enumeration and the device-region grant.** ADR 0390. In progress.
-   Replaces `display_pci.rs` as the general mechanism while leaving the
-   existing display probe's contract intact.
+1. **PCI enumeration.** ADR 0390. Landed at `6d23e4dd` as
+   [`pci.rs`](../../kernel/src/arch/x86_64/pci.rs), with 21 host fixtures. It
+   leaves the existing display probe's contract untouched; folding
+   `display_pci.rs` into it is deliberately deferred until the enumerator has
+   hardware evidence. **Remaining on this record:** give it a boot-path
+   consumer and run it on a live q35 machine. Until then it is unqualified.
 2. **ACPI discovery.** ADR 0391. RSDP, XSDT, MADT, MCFG. MCFG is what gives
    enumeration memory-mapped configuration access instead of the `0xcf8`
    port pair, which the current code notes cannot be shared.
@@ -139,11 +142,40 @@ before adding a number past 0395; several unpushed branches carry high numbers.
 6. **virtio transport, then virtio-blk.** ADR 0395 and the first
    `exec-anomalous-vesper-virtio` repository.
 
+## Repositories
+
+Nothing in Tier 0 needs a new repository. ACPI, the APIC, the timebase, DMA
+authority and PCI enumeration are all kernel privilege boundaries, so by the
+rule in `AGENTS.md` they stay in this repository, in Rust, under the ADR 0003
+and ADR 0045 carve-out. Creating `exec-anomalous-vesper-*` repositories now
+would leave empty projects in the organization for work that cannot begin
+until the platform layer exists.
+
+The first repository this effort needs is **`exec-anomalous-vesper-virtio`**,
+for the transport core at ADR 0395. Create it from the canon template with the
+Execute Starter Kit, pin it at `vesper/virtio`, and give it a Djinn manifest
+naming the project `virtio` and a NIL project of the same name, matching what
+`vesper/radeon` does. `gh` on this machine is authenticated as `bytetroll`
+with `repo` scope, so creation is unblocked when the work reaches that point.
+Per-device drivers, `exec-anomalous-vesper-virtio-blk` and its siblings, are
+separate repositories again, each independently versioned.
+
 ## Handoff
 
 Picking this up mid-stream:
 
-- Read [ADR 0390](../../docs/adr/0390-enumerate-pci-and-grant-device-regions.md)
+- **State at the cutoff.** ADR 0390 is written and implemented. `make check`
+  does not pass on this host for a reason that predates this work and is
+  unrelated to it: `cargo xtask build-linux-loader-entry` pins the sha256 of
+  the host's ELF interpreter, the host glibc has since been upgraded, and the
+  reviewed `c20a2dc8...` build exists nowhere on disk. `/usr/bin/true` still
+  matches its pin; only the interpreter drifted. `ANOMALOUS_LINUX_LOADER_PROGRAM`
+  and `ANOMALOUS_LINUX_LOADER_INTERPRETER` override the paths, but no retained
+  copy of the reviewed bytes was found to point them at. Re-pinning accepts an
+  unreviewed input, which is what that gate exists to prevent, so it was left
+  for Nathan to decide. Every `make check` step before that target passed.
+
+- Read [ADR 0390](../../docs/adr/0390-enumerate-pci-devices-and-size-their-regions.md)
   first. It defines the enumeration contract and the grant boundary; the code
   follows it rather than the other way round.
 - The working tree carries two unrelated modified files under
@@ -159,3 +191,35 @@ Picking this up mid-stream:
   precisely because they state what they do *not* establish. A record that
   claims a general mechanism it has not measured fails the project's standard
   for compatibility and performance claims.
+
+### Starting ADR 0391, ACPI discovery
+
+This is the next record and the one that unblocks the most. Shape it as:
+
+- Find the RSDP. Under the legacy BIOS path Threshold uses, that means the
+  EBDA pointer at physical `0x40e` and then the `0xe0000`-`0xfffff` window, on
+  a 16-byte stride, matching `"RSD PTR "`. Validate the revision-one checksum
+  over the first 20 bytes and, for revision two or more, the extended checksum
+  over the whole structure. Threshold passes no pointer today; whether it
+  should is part of the record, and is the cleaner answer.
+- Walk the XSDT, falling back to the RSDT only below revision two. Validate
+  every table's checksum before trusting a single field in it.
+- Take only MADT and MCFG in this record. MADT gives the boot processor's APIC
+  identity, the IOAPIC bases and the interrupt source overrides that ADR 0392
+  needs. MCFG gives memory-mapped configuration access, the real fix for the
+  `0xcf8` selector exclusivity that both `display_pci.rs` and the new
+  enumerator work around; ADR 0231 flagged that constraint and ADR 0390
+  inherits it.
+- Keep the same shape as `pci.rs`: pure logic over an injected reader so the
+  parser runs entirely in host fixtures, with the physical-memory accessor
+  behind `#[cfg(not(test))]`. Every length and bound comes from the table and
+  is checked against the mapped window; a table claiming a length past its
+  window fails closed rather than reading beyond it. Fixtures should include a
+  truncated table, a bad checksum, a zero-length entry and a loop in the entry
+  list, because firmware input is not trustworthy.
+- `kernel/src/memory/` cannot map arbitrary physical memory for reading yet.
+  Check [`physical_window.rs`](../../kernel/src/arch/x86_64/physical_window.rs)
+  and [`physical_access.rs`](../../kernel/src/arch/x86_64/physical_access.rs)
+  first. If neither gives a bounded read-only window over firmware memory,
+  that window is part of ADR 0391's work rather than a prerequisite to route
+  around.
