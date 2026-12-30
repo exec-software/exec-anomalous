@@ -432,16 +432,11 @@ fn verify_for(
     profile: program_profile,
     scenarios: std::ops::Range<u64>,
 ) -> Result<run_evidence, String> {
-    let (bytes, count) = match profile {
-        program_profile::true_program => (transcript_byte_limit, 1040),
-        program_profile::echo => (1088 * 1024, 984),
-        program_profile::cat => (1024 * 1024, 966),
+    let count = match profile {
+        program_profile::true_program => 1040,
+        program_profile::echo => 984,
+        program_profile::cat => 966,
     };
-    check(
-        transcript.len() <= bytes,
-        "loader transcript exceeds program byte budget",
-    )?;
-    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut records = Vec::new();
     for line in transcript.lines().filter(|line| !line.trim().is_empty()) {
         check(
@@ -2436,11 +2431,22 @@ mod tests {
     #[test]
     fn current_boot_preserves_the_linux_file_reply_lifetimes() {
         let (records, plan, source) = fixture(17, false, true);
-        let log = network_device_smoke::with_absent_device_records(&transcript(&records));
+        let old = transcript(&records);
+        let log = no_device_boot::with_absent_device_records(&old);
         assert_eq!(log.lines().count(), records.len() + 6);
-        verify_lifetimes(&log, &plan, &source, test_file_source, faults, 8).unwrap();
+        let profile = linux_loader_entry_artifact::program_profile::true_program;
         let changed = log.replace(r#""opened":false"#, r#""opened":true"#);
-        assert!(verify_lifetimes(&changed, &plan, &source, test_file_source, faults, 8).is_err());
+        for origin in [boot_source::live, boot_source::replay] {
+            let body = origin.body(&log, profile).unwrap();
+            verify_lifetimes(&body, &plan, &source, test_file_source, faults, 8).unwrap();
+        }
+        assert!(
+            boot_source::live
+                .body(&format!("{old}\n"), profile)
+                .is_err()
+        );
+        assert!(boot_source::live.body(&changed, profile).is_err());
+        assert!(boot_source::replay.body(&changed, profile).is_err());
     }
 
     #[test]

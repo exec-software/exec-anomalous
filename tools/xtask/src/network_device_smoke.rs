@@ -11,18 +11,6 @@
 
 use crate::json_parser;
 
-mod absent;
-#[cfg(test)]
-pub(super) use absent::with_absent_device_records;
-
-/// Preserve the original serial data except for a validated no-device
-/// report. Older images emit none of these records.
-pub(super) fn without_absent_device_records(
-    transcript: &str,
-) -> Result<std::borrow::Cow<'_, str>, String> {
-    absent::without_records(transcript)
-}
-
 /// The record a plain kernel writes about its network device.
 pub(super) const event: &str = "kernel.network_device";
 

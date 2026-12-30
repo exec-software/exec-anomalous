@@ -113,18 +113,11 @@ struct lifetime {
     native_calls: u64,
 }
 
-pub(super) fn verify(
+pub(super) fn verify_records(
     transcript: &str,
     plan: &[u64; plan_word_count],
     source: &[u8],
 ) -> Result<run_evidence, String> {
-    if transcript.len() > android_transcript_limit {
-        return Err(format!(
-            "Android linker transcript exceeds {} KiB",
-            android_transcript_limit / 1024
-        ));
-    }
-    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut lines = transcript.lines().filter(|s| !s.trim().is_empty());
     let boot = events[..8]
         .iter()
@@ -1808,11 +1801,20 @@ mod tests {
         (lines.join("\n"), plan, source)
     }
 
+    fn verify(
+        transcript: &str,
+        plan: &[u64; plan_word_count],
+        source: &[u8],
+    ) -> Result<run_evidence, String> {
+        let body = boot_source::replay.body(transcript, program_profile::android)?;
+        observer::android.verify(&body, plan, source)
+    }
+
     #[test]
-    fn only_android_requests_tcg_with_rdrand() {
+    fn all_loader_guests_disable_network_and_only_android_requests_tcg_with_rdrand() {
         let args = |profile| {
             let mut command = Command::new("qemu-system-x86_64");
-            configure_smoke_cpu(&mut command, profile);
+            configure_smoke_guest(&mut command, profile);
             command
                 .get_args()
                 .map(|arg| arg.to_owned())
@@ -1820,14 +1822,14 @@ mod tests {
         };
         assert_eq!(
             args(program_profile::android),
-            ["-accel", "tcg", "-cpu", "Nehalem,+rdrand"]
+            ["-nic", "none", "-accel", "tcg", "-cpu", "Nehalem,+rdrand"]
         );
         for profile in [
             program_profile::true_program,
             program_profile::echo,
             program_profile::cat,
         ] {
-            assert_eq!(args(profile), ["-cpu", "Nehalem"]);
+            assert_eq!(args(profile), ["-nic", "none", "-cpu", "Nehalem"]);
         }
     }
 
@@ -1861,19 +1863,28 @@ mod tests {
     #[test]
     fn current_boot_preserves_the_android_proof_and_counts_towards_the_limit() {
         let (old, plan, source) = fixture();
-        let log = network_device_smoke::with_absent_device_records(&old);
+        let log = no_device_boot::with_absent_device_records(&old);
         assert_eq!(log.lines().count(), 428);
+        let live = |raw: &str| {
+            let body = boot_source::live.body(raw, program_profile::android)?;
+            observer::android.verify(&body, &plan, &source)
+        };
+        live(&log).unwrap();
+        assert!(live(&format!("{old}\n")).is_err());
+        verify(&old, &plan, &source).unwrap();
         verify(&log, &plan, &source).unwrap();
         let over = format!(
             "{log}{}",
             "\n".repeat(android_transcript_limit + 1 - log.len())
         );
         assert!(verify(&over, &plan, &source).is_err());
+        assert!(live(&over).is_err());
         let misplaced = log.replace(
             "kernel.network_device.clock",
             "kernel.network_device.expiry",
         );
         assert!(verify(&misplaced, &plan, &source).is_err());
+        assert!(live(&misplaced).is_err());
     }
 
     #[test]
