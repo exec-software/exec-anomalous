@@ -415,8 +415,12 @@ launcher uses CPU vectors. The launcher requires the requested renderer
 at startup. For a machine without a Radeon, use the explicit Mesa
 reference check or launch the ordinary desktop with `uniscreen-run`.
 
-Press **S**, **Down** twice and **Enter**. Look for **Vesper / Radeon via
-QEMU** alongside **QEMU standard VGA** and **Threshold framebuffer**.
+Press **S**, **Down** twice and **Enter**. The [Display inlay](adr/0373-show-the-live-uniscreen-display-path.md)
+shows the current desk in miniature. Look for **QEMU standard VGA** and
+the path **Radeon → OpenGL → Threshold**. The software reference shows
+**Mesa**. A CPU-only boot shows **Oculus → Direct → Threshold**.
+If the queue retires while Display is open, the transfer stage changes
+to **CPU fallback** without waiting for input.
 Press **Esc** then **Q** to return to the guest shell. Close the QEMU
 window to release both processes. Restart the VM to obtain a fresh queue.
 
@@ -452,13 +456,15 @@ the separate CPU replay path.
 The headless commands boot the same image first without the device,
 then with the requested renderer. They compare every rendered frame
 with CPU rows on the host, check for opaque alpha and compare complete
-guest scanouts, including
-the renderer label, free-card resizing and the palette. A stopped
-renderer forces the guest to replay the pending scene. The test then
-resumes the renderer, observes its late reply and checks further input,
-Display and shell recovery. Set `ANOMALOUS_QEMU_ACCEL=kvm` or `tcg` to
-choose the CPU backend. Set `ANOMALOUS_UNISCREEN_CAPTURE` to an existing
-directory to keep the QMP captures.
+guest scanouts, including free-card resizing and the palette. The
+renderer and transfer values and the transfer icon have separate pixel
+checks. Every other pixel must match the CPU frame. Stopping the
+renderer as Display opens forces the guest to replay the pending scene.
+The test checks the new status before resuming the renderer, observes
+its late reply and checks further input, Display and shell recovery.
+Set `ANOMALOUS_QEMU_ACCEL=kvm` or `tcg` to choose the CPU backend. Set
+`ANOMALOUS_UNISCREEN_CAPTURE` to an existing directory to keep the QMP
+captures.
 
 [ADR 0271](adr/0271-queue-booted-uniscreen-scenes.md) describes the
 fixed machine and the private protocol. Linux retains the physical
@@ -550,10 +556,11 @@ the boots with each guest CPU backend.
 
 Look for `Vesper SDMA Ny lifecycle, per-copy CPU mappings enabled`, then
 `Vesper SDMA 6.1.1 ready, two full copies verified` in the host terminal.
-**Settings → Display** still shows **Vesper / Radeon via QEMU**.
-The change affects readback after the compute shader. Unsupported hardware
-or software GL fails startup. Use the standard queue or CPU launcher on
-other machines. Close QEMU and check the copy count and teardown message.
+**Settings → Display** shows **Radeon → SDMA → Threshold**. The
+transfer detail identifies **SDM1** for host-selected addresses and
+**SDM2** for guest-selected addresses. Confirm physical copies in the
+renderer log. Unsupported hardware or software GL fails startup. Use
+the standard queue or CPU launcher on other machines. Close QEMU and check the copy count and teardown message.
 See [ADR 0273](adr/0273-use-radeon-sdma-for-queued-readback.md) for the
 ownership and recovery boundaries.
 

@@ -163,7 +163,14 @@ snapped_card = (105, 195, 0xAA584E)
 conflict_ink = (271, 669, 0xAC4636)
 
 
-def exec_anomalous_uniscreen_check_display(vm, scenario="display"):
+def exec_anomalous_uniscreen_display(vm, scenario, *preview):
+    for key in ("s", "down", "down", "ret"):
+        vm.key(key)
+    return vm.screen(scenario, (224, 185, 0xB94B38), (224, 217, 0x403E3B),
+                     (213, 548, 0xBC4C38), *preview)
+
+
+def exec_anomalous_uniscreen_check_display(vm, scenario="display", *preview):
     # Check both ends of the private handoff. Hash only the adapter value, independent of pointer and desk state.
     multiple = scenario == "dual"
     lines = vm.log.read_text().splitlines()
@@ -180,10 +187,7 @@ def exec_anomalous_uniscreen_check_display(vm, scenario="display"):
         or e["scanout"] != "threshold" for e in events
     ):
         raise RuntimeError(f"unexpected PCI snapshot {events}")
-    for key in ("s", "down", "down", "ret"):
-        vm.key(key)
-    pixels = vm.screen(scenario, (224, 185, 0xB94B38), (224, 217, 0x403E3B),
-                       (213, 548, 0xBC4C38))
+    pixels = exec_anomalous_uniscreen_display(vm, scenario, *preview)
     # Threshold the ink to keep the softly blurred desk out of the mask.
     label = bytes(pixels[(y * 1024 + x) * 3] >= 170
                   for y in range(224, 245) for x in range(479, 709))
@@ -197,7 +201,7 @@ def exec_anomalous_uniscreen_check_display(vm, scenario="display"):
     # These are the rendered preferences, independent of the fixed scanout.
     # The base descriptor quantizes the requested clock in 10 kHz units.
     timing = bytes(pixels[(y * 1024 + x) * 3] >= 128
-                   for y in range(410, 435) for x in range(373, 585))
+                   for y in range(300, 325) for x in range(479, 691))
     expected_timing = {
         "display": "89c5a43aa0c237c7ff838cdb6b2090f25312dfb12be2058f3c971f1fe35ea657",  # 1280 x 800
         "wide": "1e69ea54f45638e7e83e68a1a60b59bc34cf9ed92156ff12d44ced199f5bc082",  # 1920 x 1080
@@ -232,6 +236,9 @@ def exec_anomalous_uniscreen_check_layers(vm):
         vm.key(key)
     vm.key("ret")
     vm.screen("wiring", (830, 14, 0x5E3229), (370, 296, 0xC44E3A), (370, 458, 0x96928C))
+    # The miniature shows the two routes in place of the desk cards.
+    exec_anomalous_uniscreen_display(vm, "display-wiring", (319, 243, 0xC44E3A), (319, 274, 0x96928C))
+    vm.key("esc")
     vm.key("esc")
     vm.key("s")
     vm.screen("dark-settings", (213, 184, 0xB74A37), (228, 184, 0x33312E))
@@ -402,7 +409,10 @@ def exec_anomalous_uniscreen_check_session(vm):
     vm.button(False)
     vm.frame(card_frames - 1)
     vm.screen("across", (233, 11, 0x994131), (490, 74, 0xAA4735), (532, 74, 0x3D3A37))
-    exec_anomalous_uniscreen_check_display(vm)
+    # The two split panes fill the desk with a narrow central gap.
+    exec_anomalous_uniscreen_check_display(
+        vm, "display", (233, 202, 0xBC4C38), (322, 320, 0xC44E3A),
+        (329, 202, 0x96928C), (418, 320, 0x96928C))
     vm.key("esc")
     # A disabled control must not dismiss Settings.
     vm.motion(-74, 0)
@@ -739,6 +749,10 @@ def exec_anomalous_uniscreen_check_resize(vm):
     vm.screen("resize-switch", (518, 31, 0xAA4635), minimum)
     vm.key("tab")
     vm.screen("resize-switch-back", workspace_tab, limit)
+    # The left card is smaller. The selected right card reaches the limit.
+    exec_anomalous_uniscreen_display(
+        vm, "display-resized", (241, 225, 0x94908A), (301, 284, 0x96928C),
+        (329, 225, 0xC44E3A), (418, 320, 0xC44E3A))
 
 
 def exec_anomalous_uniscreen_check_divider(vm):
@@ -1183,7 +1197,10 @@ if __name__ == "__main__":
         exec_anomalous_uniscreen_check_display(machine, "missing")
     with boot(Path(sys.argv[1]), *exec_anomalous_uniscreen_panel(1920, 1080)) as machine:
         machine.frame()
-        exec_anomalous_uniscreen_check_display(machine, "wide")
+        # Opposite corners of each free card at 3/16 scale in the fixed output.
+        exec_anomalous_uniscreen_check_display(
+            machine, "wide", (241, 225, 0xC14D39), (320, 298, 0xC44E3A),
+            (329, 225, 0x96928C), (408, 298, 0x96928C))
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_layers(machine)
     print("Uniscreen guest smoke passed")
