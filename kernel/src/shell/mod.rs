@@ -76,7 +76,24 @@ fn run_session(
     );
     write_prompt(&mut screen, serial, sequence);
 
+    #[cfg(feature = "network_idle_probe")]
+    let mut passes: u32 = 0;
+    // Leave the idle loop something with a measurable age to find, so that a
+    // sweep which runs on time and sweeps nothing cannot pass for one that
+    // works.
+    #[cfg(feature = "network_idle_probe")]
+    let held_for_the_loop = crate::arch::hold_one_for_the_idle_loop();
+
     loop {
+        // One pass of the network's periodic attention, before looking for
+        // input. This is the kernel's only steady state: the interrupt handler
+        // cannot do work that takes a borrow (ADR 0339), and nothing else runs
+        // again later. Usually it declines -- the cost of a pass is one clock
+        // reading -- so it is taken before the wait rather than after, and the
+        // loop's behaviour for a keystroke is unchanged.
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        let _ = crate::arch::attend_to_the_network();
+
         let delivery = crate::arch::with_external_interrupts_disabled(|| {
             // SAFETY: The architecture critical section holds IF clear on the
             // BSP while NMI remains masked and no other CPU exists.
@@ -93,6 +110,19 @@ fn run_session(
             });
             if !waited {
                 input_failure(&mut screen, serial, "interrupt_wait_unavailable");
+            }
+            // The idle probe watches this loop for a bounded stretch and then
+            // stops the machine, so that what periodic attention does here can
+            // be read off a transcript. Nothing else about the loop changes:
+            // this is the loop the shipped image runs.
+            #[cfg(feature = "network_idle_probe")]
+            {
+                passes += 1;
+                if crate::arch::idle_probe_is_over(passes) {
+                    crate::arch::report_what_attention_has_done(serial, passes, held_for_the_loop);
+                    crate::arch::qemu_exit_success();
+                    crate::arch::halt_forever();
+                }
             }
             continue;
         };

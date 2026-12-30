@@ -351,6 +351,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0343 — A moment in which to read a clock](0343-a-moment-in-which-to-read-a-clock.md) — Accepted masking interrupts around a clock read so a caller outside an interrupt gate can take one soundly, correcting the claim that this kernel has no clock, and measured that forgetting to restore stops the clock dead.
 - [0344 — Giving up on what waited too long](0344-giving-up-on-what-waited-too-long.md) — Accepted giving up on a held packet once it has waited past answering, the first use of that clock, with the sweep declining to act and then acting with nothing changed but the time.
 - [0345 — A reading that can say no](0345-a-reading-that-can-say-no.md) — Accepted correcting 0343 and 0344: the kernel already had the bridge this rolled by hand, and a reading that could not refuse handed back a zero that made a packet held before the clock existed look old enough to drop.
+- [0346 — The loop that was already there](0346-the-loop-that-was-already-there.md) — Accepted doing periodic work in the shell's idle loop, the kernel's real steady state, which no smoke image had ever reached because every one of them exits before it.
 
 ### Decision numbers in earlier branches
 
