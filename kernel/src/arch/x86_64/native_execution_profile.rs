@@ -29,17 +29,27 @@ pub(super) const stack_bytes: u64 = 1_048_576;
 // Two private data pages and four kernel transition stack pages.
 pub(super) const expected_data_frames: usize =
     (program_code_pages + (arena_bytes + stack_bytes) / paging::page_size + 6) as usize;
-#[cfg(not(feature = "native_setup_state_test"))]
+#[cfg(not(any(feature = "native_setup_state_test", feature = "native_mixed_test")))]
 const scenarios_count: usize = 4;
+#[cfg(all(
+    feature = "native_mixed_test",
+    not(feature = "native_setup_state_test")
+))]
+const scenarios_count: usize = 2;
 #[cfg(feature = "native_setup_state_test")]
 const scenarios_count: usize = 6;
 #[cfg(not(feature = "native_setup_test"))]
 const console_bytes: u64 = 26;
 #[cfg(all(
     feature = "native_setup_test",
-    not(feature = "native_setup_state_test")
+    not(any(feature = "native_setup_state_test", feature = "native_mixed_test"))
 ))]
 const console_bytes: u64 = 113;
+#[cfg(all(
+    feature = "native_mixed_test",
+    not(feature = "native_setup_state_test")
+))]
+const console_bytes: u64 = 0;
 
 // The existing compiler-produced console and arithmetic packages have
 // provisioning identities independent of their semantic manifests.
@@ -54,13 +64,24 @@ const sources: [(&[u8], u64, u64); scenarios_count] = [
 // Exact textual Matrix witness packages, bound independently at provisioning.
 #[cfg(all(
     feature = "native_setup_test",
-    not(feature = "native_setup_state_test")
+    not(any(feature = "native_setup_state_test", feature = "native_mixed_test"))
 ))]
 const sources: [(&[u8], u64, u64); scenarios_count] = [
     (b"opt/anomalous-setup-0", 40_554, 0xc6b165f4e6137e82),
     (b"opt/anomalous-setup-1", 40_016, 0xb7b4478aa69318d9),
     (b"opt/anomalous-setup-2", 40_104, 0xb2636295a5f14184),
     (b"opt/anomalous-setup-3", 40_554, 0xc6b165f4e6137e82),
+];
+
+// The two tasks get the same exact profile-2 package at separate arena bases.
+// The controller changes only their instruction budget.
+#[cfg(all(
+    feature = "native_mixed_test",
+    not(feature = "native_setup_state_test")
+))]
+const sources: [(&[u8], u64, u64); scenarios_count] = [
+    (b"opt/anomalous-mixed-0", 884, 0xd82917946e905823),
+    (b"opt/anomalous-mixed-1", 884, 0xd82917946e905823),
 ];
 
 #[cfg(feature = "native_setup_state_test")]
@@ -99,9 +120,14 @@ pub(super) fn scenario(index: usize) -> scenario_profile {
         (index < 2, if index == 1 { b"fuel=2" } else { b"fuel=64" });
     #[cfg(all(
         feature = "native_setup_test",
-        not(feature = "native_setup_state_test")
+        not(any(feature = "native_setup_state_test", feature = "native_mixed_test"))
     ))]
     let (console, arguments): (_, &[u8]) = (index < 3, b"fuel=2048");
+    #[cfg(all(
+        feature = "native_mixed_test",
+        not(feature = "native_setup_state_test")
+    ))]
+    let (console, arguments): (_, &[u8]) = (false, if index == 0 { b"fuel=64" } else { b"fuel=2" });
     #[cfg(feature = "native_setup_state_test")]
     let (console, arguments): (_, &[u8]) = (index != 5, b"fuel=2048");
     let granted_services = service::file_read | if console { service::console_write } else { 0 };
@@ -129,11 +155,17 @@ pub(super) fn scenario(index: usize) -> scenario_profile {
 }
 
 fn decode(bytes: &[u8]) -> Result<report<'_>, report_error> {
-    #[cfg(not(feature = "native_setup_test"))]
+    #[cfg(any(
+        not(feature = "native_setup_test"),
+        all(
+            feature = "native_mixed_test",
+            not(feature = "native_setup_state_test")
+        )
+    ))]
     let decoded = report::decode(bytes);
     #[cfg(all(
         feature = "native_setup_test",
-        not(feature = "native_setup_state_test")
+        not(any(feature = "native_setup_state_test", feature = "native_mixed_test"))
     ))]
     let decoded = report::decode_setup(bytes);
     #[cfg(feature = "native_setup_state_test")]
@@ -163,12 +195,17 @@ pub(super) fn validate_report(state: &program) -> ([u8; report_bytes], u64) {
     let (fuel, writes) = (if state.scenario == 1 { 2 } else { 64 }, ceiling);
     #[cfg(all(
         feature = "native_setup_test",
-        not(feature = "native_setup_state_test")
+        not(any(feature = "native_setup_state_test", feature = "native_mixed_test"))
     ))]
     let (fuel, writes) = (
         anomalous_native_runtime::execution_report::setup_fuel,
         u64::from(state.scenario == 0),
     );
+    #[cfg(all(
+        feature = "native_mixed_test",
+        not(feature = "native_setup_state_test")
+    ))]
+    let (fuel, writes) = (if state.scenario == 0 { 64 } else { 2 }, 0);
     #[cfg(not(feature = "native_setup_state_test"))]
     let (output_bytes, state_attempts) = (writes * console_bytes, 0);
     #[cfg(feature = "native_setup_state_test")]

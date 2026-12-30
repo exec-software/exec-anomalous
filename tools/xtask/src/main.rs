@@ -54,6 +54,8 @@ mod native_execution_smoke;
 mod native_interactive_smoke;
 mod native_manifest_artifact;
 mod native_manifest_smoke;
+mod native_mixed_fixture;
+mod native_mixed_smoke;
 mod native_program_artifact;
 mod native_program_smoke;
 mod native_relaunch_artifact;
@@ -856,6 +858,7 @@ const all_kernel_features: &[&str] = &[
     native_manifest_smoke::feature,
     native_execution_smoke::feature,
     native_setup_smoke::feature,
+    native_mixed_smoke::feature,
     native_setup_state_smoke::feature,
     native_setup_completion_smoke::feature,
     native_setup_bridge_smoke::feature,
@@ -3055,6 +3058,27 @@ fn run() -> Result<(), String> {
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             native_execution_smoke::verify_transcript(&transcript).map(|_| ())
         }
+        Some("native-mixed-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_mixed_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("build-native-mixed") => {
+            reject_extra_arguments(arguments)?;
+            native_mixed_smoke::build().map(|_| ())
+        }
+        Some("smoke-native-mixed") => {
+            reject_extra_arguments(arguments)?;
+            native_mixed_smoke::smoke()
+        }
+        Some("verify-native-mixed-log") => {
+            let path = arguments
+                .next()
+                .ok_or("verify-native-mixed-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
+            native_mixed_smoke::verify_transcript(&transcript)
+        }
         Some("native-manifest-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -4261,7 +4285,8 @@ fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     {
         expanded.push(native_setup_state_smoke::feature);
     }
-    if expanded.contains(&native_setup_state_smoke::feature)
+    if (expanded.contains(&native_setup_state_smoke::feature)
+        || expanded.contains(&native_mixed_smoke::feature))
         && !expanded.contains(&native_setup_smoke::feature)
     {
         expanded.push(native_setup_smoke::feature);
@@ -4502,6 +4527,8 @@ fn build_image_for_service(
         native_manifest_selected && kernel_features.contains(&native_execution_smoke::feature);
     let native_setup_selected =
         native_execution_selected && kernel_features.contains(&native_setup_smoke::feature);
+    let native_mixed_selected =
+        native_setup_selected && kernel_features.contains(&native_mixed_smoke::feature);
     let native_setup_state_selected =
         native_setup_selected && kernel_features.contains(&native_setup_state_smoke::feature);
     let native_setup_completion_selected = native_setup_state_selected
@@ -4548,6 +4575,10 @@ fn build_image_for_service(
         )?)
     } else if native_setup_state_selected {
         Some(native_manifest_artifact::package_setup_state_image(
+            &root, &build,
+        )?)
+    } else if native_mixed_selected {
+        Some(native_manifest_artifact::package_mixed_image(
             &root, &build,
         )?)
     } else if native_setup_selected {
@@ -4969,6 +5000,8 @@ fn build_image_for_service(
         "native-setup-completion-test.img"
     } else if native_setup_state_selected {
         "native-setup-state-test.img"
+    } else if native_mixed_selected {
+        "native-mixed-test.img"
     } else if native_setup_selected {
         "native-setup-test.img"
     } else if native_execution_selected {
@@ -7926,6 +7959,7 @@ fn inspect_normal_feature_exclusion(
     native_manifest_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_manifest_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_execution_smoke::verify_absent(&symbol_listing, &bytes)?;
+    native_mixed_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_setup_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_setup_state_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_setup_completion_smoke::verify_absent(&symbol_listing, &bytes)?;
@@ -17641,6 +17675,10 @@ Usage:\n\
   cargo xtask build-native-execution build the opt-in native interpreter image\n\
   cargo xtask smoke-native-execution verify admitted NIL execution and guest retirement\n\
   cargo xtask verify-native-execution-log LOG verify a captured native execution log\n\
+  cargo xtask native-mixed-inspect inspect the mixed Ny and Matrix interpreter vessel\n\
+  cargo xtask build-native-mixed build the opt-in mixed native NIL image\n\
+  cargo xtask smoke-native-mixed verify mixed NIL execution and fuel refusal\n\
+  cargo xtask verify-native-mixed-log LOG verify a captured mixed native NIL log\n\
   cargo xtask image        build a normal bootable raw disk\n\
   cargo xtask qemu         boot the normal image interactively in QEMU\n\
   cargo xtask smoke        build a test-only image and require boot.ready\n\
@@ -21995,6 +22033,7 @@ mod tests {
             native_manifest_smoke::feature,
             native_execution_smoke::feature,
             native_setup_smoke::feature,
+            native_mixed_smoke::feature,
             native_setup_state_smoke::feature,
             native_setup_completion_smoke::feature,
             native_setup_bridge_smoke::feature,

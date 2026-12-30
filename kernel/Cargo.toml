@@ -64,6 +64,8 @@ native_manifest_test = ["native_runtime_test"]
 native_execution_test = ["native_manifest_test"]
 # Execute the bounded compiler-produced Antimatter setup witness.
 native_setup_test = ["native_execution_test"]
+# Exercise one sealed Flow edition with a direct mixed-language call.
+native_mixed_test = ["native_setup_test"]
 # Bind the admitted setup program to one retained, read-only snapshot.
 native_setup_state_test = ["native_setup_test"]
 native_setup_completion_test = ["native_setup_state_test"]

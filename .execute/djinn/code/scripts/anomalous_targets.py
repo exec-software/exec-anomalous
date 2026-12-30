@@ -144,6 +144,7 @@ def _xtask_commands() -> dict[str, str]:
         "native-setup-completion",
         "native-setup-bridge",
         "native-execution",
+        "native-mixed",
         "native-manifest",
         "native-program",
         "native-renderer-baseline",
