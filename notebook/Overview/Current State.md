@@ -10,6 +10,25 @@ domain: foundations
 
 ## Current integration — Antimatter Next on the native ABI
 
+## Device support
+
+The [driver inventory](../Development/2026-12-30%20Driver%20Inventory.md) audits
+what Anomalous can drive. The short answer is that there is no driver
+framework: every device path in the tree is a feature-private proof scoped to
+establish no general mechanism. Missing entirely are ACPI, the local APIC and
+IOAPIC, HPET and TSC, MSI, DMA, the IOMMU and application-processor startup.
+Storage is legacy ATA PIO on a hand-provisioned channel; PCI is a read-only
+five-dword scan of the display class. No virtio, AHCI, NVMe, USB, network or
+audio device is supported.
+
+[ADR 0390](../../docs/adr/0390-enumerate-pci-devices-and-size-their-regions.md)
+starts the platform layer with a bounded enumerator that reports identities,
+sized base address regions and capability offsets. It is written and passes 21
+host fixtures; it has no boot-path consumer and no QEMU evidence yet, so it
+grants nothing and makes no device usable. ADRs 0391 through 0395 are reserved
+for ACPI, interrupt routing, the timebase, DMA authority and virtio.
+
+
 [ADR 0131](../../docs/adr/0131-prioritize-native-antimatter-next.md)
 selects Antimatter Next as the first native application milestone. Build the
 NIL runtime and the services its Matrix application needs on the Anomalous ABI.

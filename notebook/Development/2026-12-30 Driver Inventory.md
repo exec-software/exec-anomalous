@@ -1,0 +1,161 @@
+# Driver inventory
+
+An audit of what Anomalous can actually drive, what is missing, and the order
+the gaps have to be closed in. Taken on 2026-12-30 against
+`port/gigarepo-canon-specs` at `b1f6bdc5`.
+
+The finding that shapes everything below: **there is no driver framework.**
+Every device path in the tree is a bounded, feature-private proof that was
+built to close one gate and was explicitly scoped to establish no general
+mechanism. A virtio driver is not one missing file; it is missing all five of
+its prerequisites. See [ADR 0390](../../docs/adr/0390-enumerate-pci-and-grant-device-regions.md)
+for the boundary that unblocks the rest.
+
+## What exists today
+
+| Device | Where | What it really is |
+| --- | --- | --- |
+| Boot disk | [`stage_1.S`](../../boot/threshold/x86_64/stage_1.S) | BIOS `int 13h` LBA reads. Real mode only; unavailable after long mode. |
+| Framebuffer | [`stage_2.S`](../../boot/threshold/x86_64/stage_2.S), [`framebuffer.rs`](../../kernel/src/console/framebuffer.rs) | VBE mode `0x118` set at boot, inherited linear framebuffer. No mode setting after boot. |
+| Serial | [`serial.rs`](../../kernel/src/console/serial.rs) | 16550 transmit for diagnostics. 81 lines. |
+| Interrupts | [`interrupts.rs`](../../kernel/src/arch/x86_64/interrupts.rs) | 8259 PIC, 16 vectors. Only IRQ0 and IRQ1 unmasked; the slave is fully masked. |
+| Timer | same file | 8254 PIT channel 0, divisor 11,932, about 100 Hz. |
+| Keyboard and pointer | [`ps2_keyboard.rs`](../../kernel/src/input/ps2_keyboard.rs), [`ps2_pointer.rs`](../../kernel/src/arch/x86_64/ps2_pointer.rs) | A real i8042 driver with IRQ1/IRQ12 delivery and a polled path. The most complete driver in the tree. |
+| Storage | [`native_storage_device.rs`](../../kernel/src/arch/x86_64/native_storage_device.rs) | Legacy ATA **PIO** on a hand-provisioned ISA channel at `0x170`, LBA28, a five-sector extent. [ADR 0063](../../docs/adr/0063-prove-native-durable-document-storage.md) scopes out AHCI, virtio, DMA, interrupt-driven I/O and general PCI by name. |
+| PCI | [`display_pci.rs`](../../kernel/src/arch/x86_64/display_pci.rs) | A read-only scan of class 03 only, five dwords, no BARs, no configuration writes. 146 lines. |
+| Display adapter identity | [`vesper/radeon`](https://github.com/exec-software/exec-anomalous-vesper-radeon) | A pure classifier over those five dwords. Grants no hardware access. |
+| Display timing | [`vesper/edid`](https://github.com/exec-software/exec-anomalous-vesper-edid) | EDID preferred-timing parse. |
+
+`familiar/` is an empty directory. No familiar has been built.
+
+## Missing platform layer
+
+Zero references across `kernel/`, `boot/` and `crates/`: ACPI, RSDP, MADT,
+local APIC, IOAPIC, MSI, MSI-X, HPET, TSC, CMOS/RTC, IOMMU, VT-d, application
+processor startup, DMA, firmware power or reset.
+
+Five things must exist before any PCI device driver can be written:
+
+1. **General PCI enumeration.** All classes, BAR sizing and decode, and
+   capability-list traversal. virtio's entire configuration surface lives in
+   PCI capabilities, so a driver without capability walking cannot find its
+   own registers. `display_pci.rs` reads five fixed offsets of class 03 and
+   deliberately exposes no BAR.
+2. **Device-region mapping authority.** A way to hand a driver a BAR as a
+   mapped, attributed, revocable region. Nothing in `address_space.rs` or
+   `owned_mapping.rs` maps device memory, and nothing sets a cache policy
+   suitable for MMIO.
+3. **A physically addressed allocator with DMA authority.** Virtqueues are
+   shared rings of guest-physical addresses. `kernel/src/memory/` has no
+   allocator that returns a physical address a device may write to, and no
+   rule for what a device is permitted to reach.
+4. **Interrupt routing past sixteen lines.** IOAPIC or MSI-X. On the PIC with
+   the slave masked, a PCI interrupt cannot be received at all.
+5. **A device-capability model.** [ADR 0179](../../docs/adr/0179-bring-hag-onto-anomalous-as-a-governed-device-capability.md)
+   proposes governed device authority for HAG but is unbuilt.
+   `native_storage_device::device` is today a single hardcoded global claim
+   with no release, reset or re-acquire.
+
+## Missing drivers, in dependency order
+
+**Tier 0 — platform.** Each is a kernel privilege boundary, so each stays in
+this repository and needs an ADR. Reserved numbers are listed under
+*Sequenced work* below.
+
+ACPI table discovery · local APIC and IOAPIC · HPET and TSC timebase · MSI-X ·
+PCI enumeration with BAR and capability service · DMA region authority
+
+**Tier 1 — virtio.** The first family worth having, because QEMU and
+VirtualBox are where this is tested.
+
+`virtio-pci` transport core, then `virtio-blk`, `virtio-net`, `virtio-input`,
+`virtio-gpu`, `virtio-console`, `virtio-rng`, `virtio-balloon`
+
+**Tier 2 — physical hardware.**
+
+AHCI · NVMe · xHCI with USB HID and mass storage · e1000e and a Realtek NIC ·
+Intel HDA · GPU scanout and mode setting, which the Radeon probe stops well
+short of · PS/2 translation for USB-only machines
+
+**Tier 3 — laptop and desktop viability.**
+
+GPT partition tables · a boot filesystem reader · battery and AC · thermal ·
+backlight · suspend and resume · touchpad gestures
+
+Nothing in Tier 2 or Tier 3 has a spec, an ADR or a notebook entry. These are
+genuinely unwritten rather than pending.
+
+## Decisions taken
+
+- Tier 0 is kernel work and stays in this repository, in Rust, under the
+  ADR 0003 and ADR 0045 carve-out for privileged code. Each boundary gets its
+  own ADR.
+- Every Tier 1 through Tier 3 driver is an independent
+  `exec-anomalous-vesper-<project>` repository on the Execute Starter Kit,
+  pinned at `vesper/<project>`, written in **Ny**, with symbols under
+  `exec_anomalous_vesper_<project>_*`. A driver vessel is a *familiar*.
+- The virtio transport is a kernel-side bus service that owns configuration
+  space and hands drivers mapped BARs plus a virtqueue allocator. Drivers do
+  not touch configuration space themselves. This is the only arrangement that
+  survives the later IOMMU work.
+- virtio comes **after** the Tier 0 platform layer, not before. A virtio-blk
+  driver can be brought up on the PIC with polling and no MSI, but that path
+  is throwaway and is the same shape as the ATA proof that already exists.
+  Build the real thing once.
+
+## ADR numbers
+
+The maximum ADR number across all 153 local branches is **0384**
+(`codex/darwin-boot-evidence`). Earlier guidance to start at 0260 is stale.
+This series begins at 0390 to leave headroom. Reserved:
+
+| Number | Subject | State |
+| --- | --- | --- |
+| 0390 | Enumerate PCI and grant device regions | Written; implementation underway |
+| 0391 | Discover platform topology from ACPI | Reserved |
+| 0392 | Route interrupts through the local APIC and IOAPIC | Reserved |
+| 0393 | Establish a monotonic platform timebase | Reserved |
+| 0394 | Admit device-initiated memory access | Reserved |
+| 0395 | Adopt virtio as the first device transport family | Reserved |
+
+Claim a reserved number by writing the record. Re-check the branch maximum
+before adding a number past 0395; several unpushed branches carry high numbers.
+
+## Sequenced work
+
+1. **PCI enumeration and the device-region grant.** ADR 0390. In progress.
+   Replaces `display_pci.rs` as the general mechanism while leaving the
+   existing display probe's contract intact.
+2. **ACPI discovery.** ADR 0391. RSDP, XSDT, MADT, MCFG. MCFG is what gives
+   enumeration memory-mapped configuration access instead of the `0xcf8`
+   port pair, which the current code notes cannot be shared.
+3. **APIC and IOAPIC.** ADR 0392. Needed before any PCI interrupt can land.
+   Retires the PIC to a masked fallback.
+4. **Timebase.** ADR 0393. HPET for calibration, TSC deadline for scheduling.
+   The 100 Hz PIT bounds every timing proof in the tree today.
+5. **DMA authority.** ADR 0394. A physically addressed allocator plus the rule
+   for device reach. ADR 0231 already requires DMA isolation before any
+   device-initiated access.
+6. **virtio transport, then virtio-blk.** ADR 0395 and the first
+   `exec-anomalous-vesper-virtio` repository.
+
+## Handoff
+
+Picking this up mid-stream:
+
+- Read [ADR 0390](../../docs/adr/0390-enumerate-pci-and-grant-device-regions.md)
+  first. It defines the enumeration contract and the grant boundary; the code
+  follows it rather than the other way round.
+- The working tree carries two unrelated modified files under
+  `oculus/src/oculus/lattice/`. They are prior session work, not part of this
+  effort. Leave them.
+- `cargo build --workspace` does not build the freestanding vessels and its
+  failure is not a defect. `kernel` sets `[lib] test = false`, so a check is
+  not coverage: run `cargo test -p kernel --lib` to compile the `#[cfg(test)]`
+  modules. Both traps are described at length in `AGENTS.md`.
+- Run the full validation list in `AGENTS.md` before handing off. `make check`
+  and `make smoke` alone are not sufficient.
+- Keep each ADR's scope honest. The existing device records are valuable
+  precisely because they state what they do *not* establish. A record that
+  claims a general mechanism it has not measured fails the project's standard
+  for compatibility and performance claims.

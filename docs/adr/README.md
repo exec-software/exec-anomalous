@@ -202,3 +202,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0240 — Pack the guest outline table](0240-pack-the-guest-outline-table.md) — Accepted. Lossless edge packing preserves text coverage within the existing boot limit.
 - [0241 — Record guest shortcut chords](0241-record-guest-shortcut-chords.md) — Accepted. One session map supplies capture, key lookup, dispatch and reset previews.
 - [0242 — Resize free cards](0242-resize-free-cards.md) — Accepted. The guest and hosted desktops use a lower-right grip and Shift+Arrow to resize a card on its own desk.
+- [0390 — Enumerate PCI devices and size their regions](0390-enumerate-pci-devices-and-size-their-regions.md) — Proposed. A bounded enumerator reports identities, sized base address regions and capability offsets. It grants no access and makes no device usable.

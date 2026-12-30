@@ -629,6 +629,10 @@ mod workspace_runtime;
 #[cfg(test)]
 mod display_pci;
 
+// ADR 0390. Compiled always: the enumerator is kernel-private and has no
+// consumer yet, so its items are allowed to be dead inside the module.
+mod pci;
+
 #[cfg(test)]
 mod workspace_mailbox;
 
