@@ -1,6 +1,7 @@
 # ADR 0391 — Discover platform topology from ACPI
 
-Proposed on 2026-12-30.
+Accepted on 2026-12-30 for QEMU q35. Real firmware beyond QEMU is
+unqualified; see the limits at the end.
 
 ## Context
 
@@ -153,9 +154,33 @@ Three of these are the ones to re-check on any change, because they are what
 keep firmware input from reaching past what was validated: the zero-length
 entry, the entry reaching past the table end, and the readable-window boundary.
 
-**Not yet run:** anything against real firmware. In QEMU, discovery must find
-the anchor in the upper BIOS window, report `0xfee00000` for the local APIC and
-a single IOAPIC at `0xfec00000`, report the IRQ0-to-interrupt-2 override that
-q35 supplies, and report one MCFG allocation at `0xb0000000` covering buses
-zero upward. On the reference AMD machine it must additionally report more than
-one processor. This record stays Proposed until that evidence exists.
+### Measured on QEMU q35
+
+`make platform-probe-smoke` runs the reader on real firmware through the
+read-only report described in ADR 0390's consumer section. Under QEMU 8.2.2
+with `-machine q35 -smp 2`, every value this record predicted was confirmed:
+
+| Reported | Value |
+| --- | --- |
+| Anchor | revision 0, root `0x0ffe1430`, 32-bit |
+| Tables | 5 accepted, 0 rejected |
+| Local APIC | `0xfee00000` |
+| Enabled processors | 2, matching `-smp 2` |
+| IOAPIC | one, id 0, `0xfec00000`, interrupt base 0 |
+| Interrupt overrides | 5; timer resolves to interrupt 2, keyboard to 1 |
+| 8259 pair | reported present |
+| Configuration space | one allocation, `0xb0000000`, segment 0, buses 0-255, 256 MiB |
+
+The runner pins these values rather than merely requiring the event lines, so
+a parser regression surfaces as a wrong number instead of a missing line. The
+enabled-processor count is why the runner passes `-smp 2`: on a uniprocessor
+machine that path reads one whether or not it works.
+
+### Limits
+
+QEMU's firmware is one implementation, and a cooperative one. It produced a
+revision-0 anchor, so the revision-two path, the extended checksum and the
+XSDT walk have host-fixture coverage only. No real machine has run this. The
+reference AMD board, which reports several processors and more than one
+interrupt override, remains the next evidence to gather, and physical firmware
+is where malformed input is actually likely.

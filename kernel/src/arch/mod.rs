@@ -5,6 +5,9 @@ pub use x86_64::run_bootstrap_presentation;
 
 #[allow(unused_imports)]
 pub use x86_64::qemu_exit_success;
+
+#[cfg(all(feature = "platform_probe", not(test)))]
+pub use x86_64::platform_probe;
 #[cfg(all(
     feature = "circle_test",
     not(feature = "input_wait_test"),

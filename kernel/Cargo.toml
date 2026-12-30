@@ -25,6 +25,9 @@ rite_test = ["smoke_test"]
 ny_vessel_test = ["smoke_test"]
 memory_test = ["smoke_test"]
 interrupt_test = ["smoke_test"]
+# A read-only ACPI and PCI report (ADRs 0390, 0391). Sizing writes PCI
+# configuration state, so the normal image never carries this.
+platform_probe = ["smoke_test"]
 scheduler_test = ["smoke_test"]
 dispatcher_test = ["scheduler_test"]
 owned_dispatcher_test = ["dispatcher_test"]

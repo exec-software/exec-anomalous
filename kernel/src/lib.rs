@@ -367,6 +367,12 @@ pub unsafe extern "C" fn kernel_main(
             interrupts.input_queue_capacity,
             interrupts.nmi_masked
         );
+        // ADRs 0390 and 0391: report the platform once, after interrupts are
+        // up so the report can state the routing the firmware asked for next
+        // to the routing the kernel actually installed.
+        #[cfg(all(feature = "platform_probe", not(test)))]
+        arch::platform_probe::report(&mut serial);
+
         if !input_available {
             let _ = writeln!(
                 serial,

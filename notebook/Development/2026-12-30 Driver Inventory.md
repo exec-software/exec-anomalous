@@ -111,8 +111,8 @@ This series begins at 0390 to leave headroom. Reserved:
 
 | Number | Subject | State |
 | --- | --- | --- |
-| 0390 | Enumerate PCI devices and size their regions | Written; implemented at `6d23e4dd`, pending QEMU evidence |
-| 0391 | Discover platform topology from ACPI | Written; implemented, pending firmware evidence |
+| 0390 | Enumerate PCI devices and size their regions | **Accepted for QEMU q35** |
+| 0391 | Discover platform topology from ACPI | **Accepted for QEMU q35** |
 | 0392 | Route interrupts through the local APIC and IOAPIC | Reserved |
 | 0393 | Establish a monotonic platform timebase | Reserved |
 | 0394 | Admit device-initiated memory access | Reserved |
@@ -126,13 +126,18 @@ before adding a number past 0395; several unpushed branches carry high numbers.
 1. **PCI enumeration.** ADR 0390. Landed at `6d23e4dd` as
    [`pci.rs`](../../kernel/src/arch/x86_64/pci.rs), with 21 host fixtures. It
    leaves the existing display probe's contract untouched; folding
-   `display_pci.rs` into it is deliberately deferred until the enumerator has
-   hardware evidence. **Remaining on this record:** give it a boot-path
-   consumer and run it on a live q35 machine. Until then it is unqualified.
+   `display_pci.rs` into it is deliberately deferred. Accepted for QEMU q35:
+   `make platform-probe-smoke` measured 8 functions, the ICH9 ABAR sized at
+   `0xfeb02000`, virtio's vendor-specific capability at offset `0x84`, and the
+   VGA adapter declined with the framebuffer untouched. No physical machine
+   has run it.
 2. **ACPI discovery.** ADR 0391. Landed as
    [`acpi.rs`](../../kernel/src/arch/x86_64/acpi.rs) with 23 host fixtures:
-   RSDP search, root walk, MADT and MCFG. **Remaining:** a boot-path consumer
-   and evidence from real firmware. MCFG is what gives enumeration
+   RSDP search, root walk, MADT and MCFG. Accepted for QEMU q35: local APIC
+   `0xfee00000`, one IOAPIC at `0xfec00000`, the timer resolving to interrupt
+   2, one MCFG allocation at `0xb0000000`, and the enabled-processor count
+   confirmed against `-smp 2`. QEMU gives a revision-0 anchor, so the XSDT and
+   extended-checksum paths have host fixtures only. MCFG is what gives enumeration
    memory-mapped configuration access instead of the `0xcf8` port pair, which
    cannot be shared; switching ADR 0390 over to it is a change to that record,
    not this one.
@@ -145,6 +150,24 @@ before adding a number past 0395; several unpushed branches carry high numbers.
    device-initiated access.
 6. **virtio transport, then virtio-blk.** ADR 0395 and the first
    `exec-anomalous-vesper-virtio` repository.
+
+## The platform report
+
+Both records needed a boot-path consumer and neither had one, which is what
+left them unqualified. `arch::x86_64::platform_probe`, behind the
+`platform_probe` feature, is that consumer: it runs ACPI discovery and PCI
+enumeration once after interrupts are up and writes what they found as
+structured events. It enables nothing and retains nothing.
+
+`make platform-probe-smoke` builds that image and checks the transcript
+against pinned values, so a parser regression shows up as a wrong number
+rather than a missing line. It is feature-gated because PCI sizing writes
+configuration state, which the normal image must never do, and
+`make normal-exclusion` continues to prove the normal image carries none of it.
+
+This is the pattern for the rest of the series: a mechanism with host
+fixtures, then a read-only report that exercises it against real firmware,
+before anything programs the hardware it describes.
 
 ## Repositories
 

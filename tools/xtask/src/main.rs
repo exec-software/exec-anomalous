@@ -101,6 +101,39 @@ const bootstrap_shell_echo_event: &str = r#""event":"bootstrap_shell.command.com
 const bootstrap_shell_unknown_event: &str = r#""event":"bootstrap_shell.command.completed","level":"info","sequence":3,"kind":"unknown","status":"unknown_command""#;
 const bootstrap_shell_final_prompt_event: &str =
     r#""event":"bootstrap_shell.prompt","level":"debug","after_sequence":3"#;
+// ADRs 0390 and 0391. The report must find the firmware anchor, summarize
+// interrupt routing, describe memory-mapped configuration, and complete the
+// PCI pass. A warning event for any of these fails the check by its absence.
+const platform_probe_begin_event: &str = r#""event":"platform.probe.begin""#;
+const platform_acpi_anchor_event: &str = r#""event":"platform.acpi.anchor""#;
+// Pin the values QEMU's q35 firmware is known to report, so a regression in
+// the parser shows up as a wrong number rather than a missing line. The local
+// APIC base, the single IOAPIC and the enabled-processor count are all fixed
+// by the machine type and the -smp argument below.
+const platform_acpi_interrupts_event: &str = r#""event":"platform.acpi.interrupts","level":"info","local_apic":4276092928,"processors":2,"ioapics":1"#;
+const platform_acpi_ioapic_event: &str =
+    r#""event":"platform.acpi.ioapic","level":"info","id":0,"address":4273995776,"interrupt_base":0"#;
+const platform_acpi_configuration_event: &str =
+    r#""event":"platform.acpi.configuration","level":"info","base":2952790016,"segment":0,"start_bus":0,"end_bus":255"#;
+// The firmware reroutes the timer to interrupt two and leaves the keyboard on
+// its own line. ADR 0392 depends on reading this correctly.
+const platform_acpi_routing_event: &str =
+    r#""event":"platform.acpi.legacy_routing","level":"info","timer":2,"keyboard":1"#;
+// The display adapter must be declined, never sized, and every other function
+// measured. Sizing the inherited framebuffer would remove the console.
+const platform_pci_scan_event_expected: &str =
+    r#""event":"platform.pci.scan","level":"info","functions":8,"measured":7,"declined":1,"malformed_chains":0,"unstable":0"#;
+// A virtio device's registers live entirely behind this vendor-specific
+// capability, which is what ADR 0395 will read.
+const platform_pci_virtio_capability_event: &str =
+    r#""event":"platform.pci.capability","level":"info","address":2147489792,"id":9,"offset":132"#;
+// The ICH9 controller's ABAR, sized by the protocol rather than assumed.
+const platform_pci_ahci_region_event: &str =
+    r#""event":"platform.pci.region","level":"info","address":2147547648,"index":5,"base":4273823744,"length":4096"#;
+const platform_pci_scan_event: &str = r#""event":"platform.pci.scan""#;
+const platform_probe_completed_event: &str =
+    r#""event":"platform.probe.end","level":"info","completed":true"#;
+
 const privacy_probe: &str = "privateprobe";
 const qemu_success_status: i32 = 33;
 const smoke_timeout: Duration = Duration::from_secs(15);
@@ -3359,6 +3392,12 @@ fn run() -> Result<(), String> {
             build_and_inspect_normal_image()?;
             let image = build_image(&["interrupt_test"])?;
             run_qemu_interrupt_smoke(&image)
+        }
+        Some("platform-probe-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["platform_probe"])?;
+            run_qemu_platform_probe_smoke(&image)
         }
         Some("normal-exclusion") => {
             reject_extra_arguments(arguments)?;
@@ -7756,6 +7795,49 @@ fn run_qemu(image: &Path, smoke_test: bool) -> Result<(), String> {
             Err(format!("QEMU exited with {status}"))
         }
     }
+}
+
+/// Exercise the read-only platform report against real firmware.
+///
+/// Two standalone virtio devices are attached so the capability walk has
+/// something real to find: a virtio device's registers are described entirely
+/// by its vendor-specific capabilities, which is what ADR 0395 depends on.
+/// Neither needs a backing file, so the run provisions no storage.
+fn run_qemu_platform_probe_smoke(image: &Path) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        // Two processors, so the MADT's enabled-processor count is exercised
+        // rather than trivially reading one on a uniprocessor machine.
+        .arg("-smp")
+        .arg("2")
+        .arg("-device")
+        .arg("virtio-rng-pci")
+        .arg("-device")
+        .arg("virtio-balloon-pci")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
+    run_qemu_smoke(
+        command,
+        smoke_timeout,
+        &[
+            ready_event,
+            platform_probe_begin_event,
+            platform_acpi_anchor_event,
+            platform_acpi_interrupts_event,
+            platform_acpi_ioapic_event,
+            platform_acpi_configuration_event,
+            platform_acpi_routing_event,
+            platform_pci_scan_event,
+            platform_pci_scan_event_expected,
+            platform_pci_virtio_capability_event,
+            platform_pci_ahci_region_event,
+            platform_probe_completed_event,
+        ],
+    )
 }
 
 fn run_qemu_fault_smoke(image: &Path) -> Result<(), String> {
@@ -16593,6 +16675,7 @@ Usage:\n\
   cargo xtask verify-memory-transcript LOG KERNEL_ELF [SECOND_LOG] verify captured memory proof; optional 96M then 320M pair\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
+  cargo xtask platform-probe-smoke report ACPI topology and PCI devices read-only\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\
   cargo xtask shell-smoke  inject commands and verify the bootstrap shell"
     );

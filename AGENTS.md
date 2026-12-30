@@ -110,6 +110,7 @@ make supervision-smoke
 make shell-vessel-smoke
 make memory-smoke
 make interrupt-smoke
+make platform-probe-smoke
 make input-wait-smoke
 make shell-smoke
 make semantic-surface-transport-smoke

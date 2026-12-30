@@ -1,6 +1,7 @@
 # ADR 0390 — Enumerate PCI devices and size their regions
 
-Proposed on 2026-12-30.
+Accepted on 2026-12-30 for QEMU q35. Real hardware is unqualified; see the
+limits at the end.
 
 ## Context
 
@@ -162,7 +163,42 @@ virtio capabilities, which is the result that matters for ADR 0395. The
 existing `make uniscreen-smoke` single-adapter and dual-adapter runs must
 still report the same adapter name and keep the inherited framebuffer.
 
-The QEMU half of this list is **not yet run**. The enumerator has no boot-path
-consumer, so nothing drives it on hardware. Qualifying it against a live q35
-machine is the remaining work on this record, and the record stays Proposed
-until that evidence exists.
+### The consumer
+
+`arch::x86_64::platform_probe`, behind the `platform_probe` feature, runs this
+enumerator and ADR 0391's reader once after interrupts are up and writes what
+they found as structured events. It is a diagnostic, not a driver: it enables
+nothing, routes nothing and retains nothing. It is feature-gated because
+sizing writes configuration state, which no ordinary boot should do, so the
+normal image carries none of it. `make platform-probe-smoke` builds that image
+and checks the transcript.
+
+### Measured on QEMU q35
+
+Under QEMU 8.2.2 with `-machine q35 -smp 2` and two standalone virtio devices,
+the pass reported 8 functions: 7 measured, 1 declined, no malformed chain and
+nothing unstable. Confirmed in full:
+
+| Function | Reported |
+| --- | --- |
+| `8086:29c0` q35 host bridge | class 6, measured |
+| `1234:1111` QEMU VGA | class 3, **declined**, regions reporting the firmware's bases at `0xfd000000` and `0xfeb90000` with no length and no register written |
+| `8086:2922` ICH9 AHCI | class 1, ABAR sized at region 5, `0xfeb02000`, 4096 bytes |
+| `1af4:1005`, `1af4:1002` virtio | vendor-specific capability `0x09` at offset `0x84`, chains complete, a 64-bit prefetchable 16 KiB region each |
+| `8086:2918` LPC, `8086:2930` SMBus | measured, header type `0x80` |
+
+The ABAR length is the sizing protocol's own result, not an assumption, and
+the virtio capability is the one ADR 0395 reads. The declined VGA function is
+the safety property: the inherited framebuffer was never written to and the
+console survived the pass, which `platform.probe.end` with `completed:true`
+and the subsequent boot events confirm. The runner pins each of these values.
+
+### Limits
+
+Only QEMU. No physical machine has run this, and physical firmware is where a
+non-power-of-two length, an unaligned base or a device that stops responding
+mid-measurement would actually appear. The 64-bit sizing path ran against two
+virtio devices; a device with a 64-bit BAR in the last register slot, which
+this code refuses, has no live coverage. Bus mastering, expansion ROMs,
+segments other than zero and configuration access from a second processor
+remain out of scope and untouched.
