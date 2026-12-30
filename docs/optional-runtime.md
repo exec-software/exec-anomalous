@@ -233,6 +233,10 @@ done
 The direct client prints `anomalous`. The second prints `relocated`.
 It imports only `_write` and `__exit` from bindings. The guest still
 finds reply through bindings and runs reply's initializer first.
+Each live discovery log has 24 records, including six reports from the
+kernel's network checks with no NIC attached. Replay also accepts older
+18-record logs that predate those checks.
+
 Compare the `discovered` records across the two memory sizes. All three
 bases must move, while the client digest stays the same. Swapping the
 programs during log replay must fail. Keep the two checked libraries
