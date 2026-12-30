@@ -31,7 +31,10 @@ CPU replay retain the ordinary presenter.
 
 Finish the entire write before starting readback. Check every visible word
 against the private source before counting or acknowledging the frame.
-A failed comparison ends publication. Row padding stays untouched.
+Row padding stays untouched. Both workspace supervisors use the existing
+fault teardown on a mismatch and report `frame_readback` in the withdrawal
+record. Other rejected calls retain their existing classification. No
+address, device contents or caller input enters that reason.
 
 ## Consequences and alternatives
 
