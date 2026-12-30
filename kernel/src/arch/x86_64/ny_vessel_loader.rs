@@ -57,6 +57,8 @@ pub(super) fn run(
             allocator,
             kernel_cr3,
             &mut header,
+            #[cfg(feature = "ny_selectable_peer_test")]
+            session::single,
             vessel_mode::console,
             screen,
             serial,

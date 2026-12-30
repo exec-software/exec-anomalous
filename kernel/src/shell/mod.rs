@@ -87,11 +87,13 @@ fn run_session(
     write_prompt(&mut screen, serial, sequence);
 
     #[cfg(feature = "network_idle_probe")]
+    #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
     let mut passes: u32 = 0;
     // Leave the idle loop something with a measurable age to find, so that a
     // sweep which runs on time and sweeps nothing cannot pass for one that
     // works.
     #[cfg(feature = "network_idle_probe")]
+    #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
     // The answerable one FIRST, and the order is load-bearing. Only one
     // question is outstanding at a time (0342's limit, which 0348 named and
     // did not widen), so whichever packet is held last owns the slot. Held the
@@ -99,17 +101,21 @@ fn run_session(
     // has nothing left to re-ask -- `asked_again` measured 0 and the retry
     // demonstration vanished, which is how this was found.
     #[cfg(feature = "network_idle_probe")]
+    #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
     let held_answerable = crate::arch::hold_one_that_can_be_answered();
     #[cfg(feature = "network_idle_probe")]
+    #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
     let held_for_the_loop = crate::arch::hold_one_for_the_idle_loop();
     // And send one renewal now, so an acknowledgement arrives while the loop
     // is running. The real moment is a day away.
     #[cfg(feature = "network_idle_probe")]
+    #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
     let renewal_forced = crate::arch::force_one_renewal();
     // And put every verdict the gate can reach in front of it. On this segment
     // nothing refusable ever arrives on its own, so without this the refusal
     // paths are exercised by unit tests and by nothing a run can see.
     #[cfg(feature = "network_idle_probe")]
+    #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
     let gate = crate::arch::test_the_gate();
     // And type at the firewall, through `dispatch`, the way a person would.
     //
@@ -118,6 +124,7 @@ fn run_session(
     // match arm has to be there, and the arch functions have to be exported --
     // three joins, every one of which compiles clean while doing nothing.
     #[cfg(feature = "network_idle_probe")]
+    #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
     let _ = the_firewall_surface(&mut screen, serial);
 
     loop {
@@ -152,6 +159,7 @@ fn run_session(
             // be read off a transcript. Nothing else about the loop changes:
             // this is the loop the shipped image runs.
             #[cfg(feature = "network_idle_probe")]
+            #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
             {
                 passes += 1;
                 if crate::arch::idle_probe_is_over(passes) {
@@ -521,6 +529,7 @@ fn the_firewall_command(
 /// A probe that widened the live policy and left it widened would be a hole
 /// opened by the thing meant to check there was not one.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 fn the_firewall_surface(screen: &mut screen_console, serial: &mut serial_port) -> bool {
     let mut held = [crate::arch::firewall_rule {
         allows: false,
