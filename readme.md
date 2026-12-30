@@ -121,9 +121,14 @@ Press **Tab** to switch desks or **Ctrl+K** to find commands, settings and
 shortcut bindings. Hover over an icon or press **/** to explore the UNIBAR.
 Use **Tab** on a tooltip to reach a related action such as **Personalize
 canvas** from Settings. **D** opens the drawer. Drag the preview in
-**Settings → Drawer settings** to change its position. Press **M** to
-enable particle motion and click the canvas for a ripple. **Q** from the
+**Settings → Drawer settings** to change its position. **Q** from the
 desk returns to the shell.
+
+To try the [Ember tide shader](docs/adr/0374-render-ember-tide-on-uniscreen.md),
+press **Ctrl+K**, type `shader` and press **Enter**. Press **M** to start
+or pause motion and **T** to switch themes. Click the canvas for a ripple.
+**C** opens the source picker. Both desks share the choice until you
+leave the session. A fresh desktop starts with Particle field paused.
 
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
 the desktop on the CPU by default. **Settings → Display** shows the

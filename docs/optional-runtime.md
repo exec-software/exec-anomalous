@@ -359,6 +359,15 @@ have it, install it in `runtime/` and run the verifier above. After
 `./setup.sh`, you can boot the [Rust workspace demo](../readme.md#boot-in-qemu)
 without this SDK.
 
+### Built-in canvas shader
+
+The booted desktop renders [Ember tide](adr/0374-render-ember-tide-on-uniscreen.md)
+on CPU without any extra runtime. The hosted renderer and QEMU queue
+use the pinned Vesper compute shader. Keep Oculus, the workspace service
+and Radeon at their matching pins when building a guest and host.
+Only the phase and theme cross the private drawing interface. The host
+keeps physical GPU ownership and Threshold scans out the guest frame.
+
 ## Hosted Radeon renderer
 
 Start with the [Uniscreen guest](#uniscreen-guest) prerequisites. On
