@@ -219,7 +219,7 @@ it. Searches and changes to the view preserve the file's identity and history.
   and names the next segment's 112 KiB zero-fill range `.bss`. The
   guest stops at the request to protect 16 KiB of libc globals.
   The dynamic program has yet to enter. Anomalous cannot launch APKs.
-- Five x86-64 Mach-O tests exercise Darwin calls from user
+- Six x86-64 Mach-O profiles exercise Darwin calls from user
   space. The [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
   checks BSD registers. An assembly program and the public
   [Dimension C11 client](https://github.com/exec-software/exec-anomalous-dimension/blob/e46fcbec022bf158c0943f943f8989ae846f7bda/code/tests/darwin.c)
@@ -230,10 +230,12 @@ it. Searches and changes to the view preserve the file's identity and history.
   The [startup test](docs/optional-runtime.md#darwin-library-startup) splits
   the runtime across two libraries, rebases a local pointer and runs both
   initializers in dependency order before entering C.
-  All four library callers check that an invalid write returns -1 and sets errno to `EBADF`,
-  retry on stdout, write ten bytes and exit with status zero. A separate
-  Ny service handles the traps. Each test admits fixed project-built inputs.
-  General macOS applications remain unsupported.
+  These four library callers check `EBADF` and retry on stdout.
+  The [discovery profile](docs/optional-runtime.md#darwin-image-discovery)
+  loads separate executables against the same two libraries. Its
+  [C main example](docs/optional-runtime.md#returning-from-darwin-c-main)
+  writes `Hello, Darwin!` and returns zero to the runtime. A separate Ny
+  service handles the traps. General macOS applications remain unsupported.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.
@@ -394,7 +396,10 @@ and run `./djinn run -- darwin-c-smoke`. With the same inputs, run
 `./djinn run -- darwin-startup-smoke` to check both library initializers
 and the rebased pointer. To run two external programs on one disk,
 follow the [discovery setup](docs/optional-runtime.md#darwin-image-discovery)
-and run `./djinn run -- darwin-discovery-smoke`. The separate
+and run `./djinn run -- darwin-discovery-smoke`. To build a freestanding
+C program and check its return to the runtime, follow the
+[main example](docs/optional-runtime.md#returning-from-darwin-c-main).
+The separate
 `./djinn run -- darwin-image-inspect` command
 checks the file format without an SDK or a guest boot.
 

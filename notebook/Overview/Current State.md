@@ -110,10 +110,11 @@ passed under TCG and KVM. Its compiler checks cover six optimization
 levels and both orders of the library arguments.
 
 Use `./djinn run -- darwin-discovery-run PROGRAM` for another client
-that follows the private startup and call contract. The test still
-expects a failed write, a ten-byte retry and a clean exit. Open work
-includes a general process entry stack, variable-length output and
-additional runtime services.
+that follows either startup contract. The earlier clients exercise
+a failed write and a ten-byte retry. The [returning C example](../../docs/optional-runtime.md#returning-from-darwin-c-main)
+wrote 15 bytes and returned zero at both memory sizes. Its runtime
+can handle one complete stdout write of 1 to 256 bytes. Process
+arguments, the environment and multiple writes remain open.
 [Build and run](../../docs/optional-runtime.md#darwin-image-discovery) ·
 [ADR 0314](../../docs/adr/0314-discover-darwin-images-at-boot.md)
 
