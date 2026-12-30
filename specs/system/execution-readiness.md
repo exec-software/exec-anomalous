@@ -16,7 +16,7 @@ accepts archived logs with exactly the earlier eight-record boot
 sequence. A partial network sequence is invalid. Returning C programs
 always require all 14 boot records.
 
-## Returning Darwin C main (2026-12-29)
+## Returning Darwin C main (2026-12-30)
 
 [ADR 0368](../../docs/adr/0368-run-a-returning-darwin-c-main.md) adds
 a second entry convention to image discovery. Select it from the
@@ -28,23 +28,31 @@ the resolved `__exit` slot followed by a trap. Check the
 constant section's declared byte or 16-byte alignment against the file
 offset. Require 1 to 256 data bytes and a trailing NUL.
 
-After initialization accept exactly one complete write to descriptor 1.
-Compare the address, count and captured bytes against the constant
-section excluding only the terminator. Require the write result to
-equal the count with zero secondary value and clear carry. Check the
-call through the write stub, live bindings, guard, initializer marker
-and zero errno. The write stack pointer
-must lie below the shim slot 40 bytes below the initial stack top.
-That slot holds the address following the call to main. At exit the
-stack pointer must equal the slot address and the slot must hold the
-address following the exit call, seven bytes later. Require status zero.
+[ADR 0373](../../docs/adr/0373-resume-a-darwin-caller-after-each-write.md)
+extends this convention to one through eight writes to descriptor 1.
+Let `L` be the payload length excluding only the final NUL and `C` the
+total number of bytes accepted so far. Start with `C = 0`. Require the
+next buffer address to be the payload base plus `C % L`. Require
+`1 <= count <= min(L - C % L, 256 - C)`. Compare the actual bytes with
+that slice. Each successful reply must return the count with zero
+secondary value and clear carry. Advance `C` only after validating
+the reply and the resumed frame. At exit require `C > 0` and `C % L = 0`.
 
-After the 14 boot records require `ready`, `discovered`, `bound`,
-`initialized`, `held`, `write`, `returned`, `exit`, `runtime` and `passed`
-in order. Resolve both return addresses from the supplied file for
+Check each call through the write stub, the live bindings, guard,
+initializer marker and zero errno. The write stack pointer must lie
+below the shim slot 40 bytes below the initial stack top. That slot
+holds the address following the call to main. At exit the stack pointer
+must equal the slot address and the slot must hold the address following
+the exit call, seven bytes later. Require status zero.
+
+After the 14 boot records require `ready`, `discovered`, `bound` and
+`initialized`, then one `held` and `write` pair per call, followed by
+`returned`, `exit`, `runtime` and `passed`. For N writes require
+22 + 2N records, N + 1 traps, N replies, one exit and full resource
+restoration. Resolve both return addresses from the supplied file for
 replay. Require caller `c11-main`, zero errno before and after the
-write, no error sample, two traps, one reply, one exit and full
-resource restoration.
+writes and no error sample. The two live runs must agree on the
+sequence of write lengths as well as the complete byte stream.
 
 ## Darwin x86-64 image discovery (2026-12-28)
 

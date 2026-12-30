@@ -314,6 +314,50 @@ or general libc. Use only programs you intend to execute.
 [ADR 0368](adr/0368-run-a-returning-darwin-c-main.md) describes the
 two stack observations and the limits of the check.
 
+## Multiple writes from C
+
+The [three-call client](https://github.com/exec-software/exec-anomalous-dimension/blob/0cd5edad72f62a14f455c58406b0cea98827503c/code/tests/darwin_writes.c)
+prints the same greeting as the [one-call example](#returning-from-darwin-c-main).
+The calls write `Hello, `, `Darwin` and `!\n`. The client checks each
+result before making the next call.
+
+Use the [C11 environment](#darwin-c-consumer), `jq` and a clean kit
+checkout. From the Anomalous root, run the following commands.
+
+```sh
+git -C "$ANOMALOUS_DARWIN_DIMENSION" fetch origin 0cd5edad72f62a14f455c58406b0cea98827503c
+git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach 0cd5edad72f62a14f455c58406b0cea98827503c
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-writes-guest
+jq -s '[.[] | select(.event == "kernel.darwin_application_test.write") | .value]' \
+    build/qemu_darwin_discovery_external_96M.log
+```
+
+Expect `[7, 6, 2]` at both 96 and 320 MiB. Each log has 28 records
+with four traps, three replies, one exit and zero errno. The kit
+checks the slice addresses, the output from each call and the
+return to the runtime.
+
+The [four-call client](https://github.com/exec-software/exec-anomalous-grimoire-darwin/blob/3e47ff532c6ad67051f893396bb52493d9c2045f/test_writes.c)
+writes `split and repeat` and a newline twice. It reads the errno
+cell after every write. This adds a direct import from the reply
+library. Running another external program replaces the two external
+logs, so copy them first if you want to keep both runs.
+
+```sh
+make -C grimoire/darwin check-main OUT="$PWD/build/darwin-writes" \
+    NILCOMPILER="$PWD/runtime/nilcompiler" NILASSEMBLER="$ANOMALOUS_DARWIN_NILASSEMBLER"
+program="$PWD/build/darwin-writes/writes/consumer.macho"
+./djinn run -- darwin-discovery-run "$program"
+./djinn run -- verify-darwin-discovery-log "$program" build/qemu_darwin_discovery_external_320M.log
+```
+
+A returning client can issue one to eight writes to descriptor 1
+and emit up to 256 bytes in total. Each call takes the next nonempty
+slice of the same constant array. Once the payload is complete the
+client can start again at offset zero. Finish the last pass before
+returning zero. See [ADR 0373](adr/0373-resume-a-darwin-caller-after-each-write.md)
+for the call and replay checks.
+
 ## Uniscreen guest
 
 Run `./setup.sh --components` to initialize the workspace with the
