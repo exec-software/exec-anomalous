@@ -618,6 +618,21 @@ pub unsafe extern "C" fn kernel_main(
         r#"{{"schema":1,"event":"boot.ready","level":"info","control_abi":"{abi_major}.{abi_minor}","framebuffer":{framebuffer_available}}}"#
     );
 
+    // The disposable storage profile runs on the sole BSP before interrupt
+    // initialization or task publication. It terminates via debug exit.
+    #[cfg(all(
+        feature = "native_enigma_store_test",
+        not(any(
+            test,
+            feature = "display_vessel_test",
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test"
+        ))
+    ))]
+    arch::run_native_enigma_store_proof(&mut serial);
+
     #[cfg(all(
         feature = "display_vessel_test",
         not(feature = "supervised_renderer_test"),

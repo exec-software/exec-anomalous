@@ -12,6 +12,10 @@ mod native_conversation_store;
     )
 ))]
 mod native_durable_fixture;
+#[cfg(any(test, feature = "native_enigma_store_test"))]
+mod native_enigma_store;
+#[cfg(all(feature = "native_enigma_store_test", not(test)))]
+mod native_enigma_store_proof;
 #[cfg(any(
     test,
     feature = "native_editor_workspace_test",
@@ -28,6 +32,7 @@ mod native_interactive_fixture;
 #[cfg(any(
     test,
     feature = "native_editor_workspace_test",
+    feature = "native_enigma_store_test",
     feature = "native_setup_completion_test",
     feature = "native_setup_bridge_test",
     all(
@@ -336,6 +341,7 @@ mod exceptions;
     test,
     feature = "workspace_gpu_queue",
     feature = "darwin_discovery_test",
+    feature = "native_enigma_store_test",
     feature = "native_program_test",
     feature = "native_manifest_test",
     all(
@@ -4049,6 +4055,11 @@ pub fn with_external_interrupts_disabled<T>(operation: impl FnOnce() -> T) -> Op
 
 pub fn rearm_keyboard_input_after_loss() -> Option<u32> {
     interrupts::rearm_keyboard_input_after_loss()
+}
+
+#[cfg(all(feature = "native_enigma_store_test", not(test)))]
+pub fn run_native_enigma_store_proof(serial: &mut crate::console::serial_port) {
+    native_enigma_store_proof::run(serial);
 }
 
 #[must_use]

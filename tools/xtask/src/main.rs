@@ -51,6 +51,7 @@ mod native_durable_failure_artifact;
 mod native_durable_failure_smoke;
 mod native_durable_smoke;
 mod native_editor_workspace;
+mod native_enigma_store_smoke;
 mod native_execution_smoke;
 mod native_interactive_smoke;
 mod native_manifest_artifact;
@@ -2735,6 +2736,10 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             native_durable_failure_smoke::smoke()
         }
+        Some("native-enigma-store-smoke") => {
+            reject_extra_arguments(arguments)?;
+            native_enigma_store_smoke::smoke()
+        }
         Some("native-interactive-build") => {
             reject_extra_arguments(arguments)?;
             native_interactive_smoke::build().map(|_| ())
@@ -4956,6 +4961,8 @@ fn build_image_for_service(
         "linux-application-test.img"
     } else if elf_relaunch_smoke::selected(kernel_features) {
         "elf-relaunch-test.img"
+    } else if kernel_features == [native_enigma_store_smoke::feature] {
+        "native-enigma-store-test.img"
     } else if native_durable_failure_smoke::selected(kernel_features) {
         "native-durable-failure-test.img"
     } else if native_interactive_smoke::selected(kernel_features) {
@@ -7957,6 +7964,7 @@ fn inspect_normal_feature_exclusion(
     native_program_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_durable_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_durable_failure_artifact::verify_absent(&symbol_listing, &bytes)?;
+    native_enigma_store_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_document_artifact::verify_absent(&symbol_listing, &bytes)?;
     elf_document_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_relaunch_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -17710,6 +17718,7 @@ Usage:\n\
   cargo xtask dispatcher-smoke prove repeated preemption and survivor progress\n\
   cargo xtask native-durable-failure-build build the scoped durable failure proof\n\
   cargo xtask native-durable-failure-smoke prove service cuts and uncertain save recovery\n\
+  cargo xtask native-enigma-store-smoke verify bounded native storage and cold recovery\n\
   cargo xtask native-interactive-build build the physical native editor/service pair\n\
   cargo xtask native-interactive-smoke prove physical editing, save outcomes and cold recovery\n\
   cargo xtask native-repeated-build build the repeated native editor proof\n\
