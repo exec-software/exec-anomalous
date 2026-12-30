@@ -40,7 +40,8 @@ class guest:
         data = ""
         while time.monotonic() < deadline and self.process.poll() is None:
             data = self.log.read_text(errors="replace") if self.log.exists() else ""
-            if '"reason":"user_fault"' in data or '"level":"fatal"' in data:
+            if ('"reason":"user_fault"' in data or '"reason":"frame_readback"' in data
+                    or '"level":"fatal"' in data):
                 raise RuntimeError(data[-960:])
             if data.count(event) >= count:
                 return

@@ -146,7 +146,7 @@ and sends each scene to Vesper on the host Radeon. The final paint shader
 Vesper [wakes the waiting guest](docs/adr/0357-wake-the-queued-desktop.md)
 when it publishes a result. Anomalous [copies it once into private memory](docs/adr/0293-stage-queued-rgb8-directly.md)
 and rechecks the receipt. On compatible Q35 displays, it
-[writes four pixels at a time](docs/adr/0281-present-queued-rgb8-in-aligned-words.md)
+[writes eight pixels at a time](docs/adr/0359-widen-queued-framebuffer-transfers.md)
 and verifies the full frame. **Settings → Display** shows the renderer
 alongside the guest adapter and Threshold scanout.
 If the renderer stops responding, the guest replays the frame on CPU.

@@ -391,10 +391,15 @@ It checks the receipt on both sides of the copy. A changed receipt
 discards the frame before the first display write.
 
 On a matching 24-bit Q35 display, the guest
-[groups four pixels into three aligned writes](adr/0281-present-queued-rgb8-in-aligned-words.md).
+[writes eight pixels in three 64-bit transfers](adr/0359-widen-queued-framebuffer-transfers.md)
+when the base and row pitch are eight-byte aligned. Four-byte alignment
+keeps the [32-bit transfers](adr/0281-present-queued-rgb8-in-aligned-words.md).
 It then reads back the entire frame before reporting
 `workspace_service.frame_presented`. CPU replay and other framebuffer
-layouts retain the ordinary presenter.
+layouts retain the ordinary presenter. If a display comparison fails,
+the workspace withdraws with reason `frame_readback`. Its frame count
+includes only previously verified frames. A renderer timeout follows
+the separate CPU replay path.
 
 The headless commands boot the same image first without the device,
 then with the requested renderer. They compare every rendered frame
