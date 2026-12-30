@@ -41,7 +41,7 @@ pub(super) fn smoke() -> Result<(), String> {
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    verify_records(transcript).map(|_| ())
+    profile.replay(transcript)
 }
 
 fn verify_records(transcript: &str) -> Result<run_evidence, String> {

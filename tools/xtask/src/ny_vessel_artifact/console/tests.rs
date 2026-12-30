@@ -20,6 +20,16 @@ fn profile_requires_an_explicit_payload_and_excludes_peers() {
     assert!(check_profile(&[loader_feature], None).is_err());
     assert!(check_profile(&loader_features, Some(&features)).is_err());
     assert!(check_profile(&features, Some(&loader_features)).is_err());
+    for peer in [
+        "ny_serial_peer_test",
+        "ny_planned_peer_test",
+        "ny_filter_peer_test",
+        "ny_selectable_peer_test",
+    ] {
+        let mut selected = loader_features.to_vec();
+        selected.push(peer);
+        assert!(check_profile(&selected, Some(&loader_features)).is_err());
+    }
 }
 
 #[test]
@@ -65,10 +75,10 @@ mod linked {
     }
 
     fn link(label: &str) -> fixture {
-        link_with(label, false, "")
+        link_with(label, native_layout, "")
     }
 
-    fn link_with(label: &str, large: bool, extra: &str) -> fixture {
+    fn link_with(label: &str, layout: vessel_layout, extra: &str) -> fixture {
         let source = repository_root().unwrap().join("vessels/ny-vessel");
         let path =
             env::temp_dir().join(format!("anomalous-console-{label}-{}", std::process::id()));
@@ -93,8 +103,10 @@ mod linked {
         )
         .unwrap();
         let mut assembler = Command::new("as");
-        if large {
+        if layout.magic == large_layout.magic {
             assembler.args(["--defsym", "anomalous_console_large=1"]);
+        } else if layout.magic == expanded_layout.magic {
+            assembler.args(["--defsym", "anomalous_console_expanded=1"]);
         }
         let assembled = assembler
             .current_dir(root)
@@ -214,63 +226,114 @@ mod linked {
     }
 
     #[test]
-    fn catalog_distinguishes_layouts_even_when_both_images_fit_two_pages() {
+    fn catalog_distinguishes_all_layouts_even_when_the_images_fit_two_pages() {
         let compact = link("compact");
-        let large = link_with("large", true, "");
-        let root = &large.0;
-        let first = fs::read(compact.0.join("vessel.elf")).unwrap();
-        let second = fs::read(root.join("vessel.elf")).unwrap();
-        let pairs = approved_pair(root, "compact.elf", &first)
-            .into_iter()
-            .chain(approved_pair(root, "large.elf", &second));
-        package_catalog(root, pairs).unwrap();
+        let large = link_with("large", large_layout, "");
+        let expanded = link_with("expanded", expanded_layout, "");
+        let root = &compact.0;
+        let mut pairs = Vec::new();
+        for (directory, name, limit) in [
+            (&compact, "compact.elf", 65_536),
+            (&large, "large.elf", 65_536),
+            (&expanded, "expanded.elf", 262_144),
+        ] {
+            let mut bytes = fs::read(directory.0.join("vessel.elf")).unwrap();
+            if name != "compact.elf" {
+                let digest = program_manifest::hex(&anomalous_program_manifest::sha256(&bytes));
+                assert!(
+                    matches!(package_image(root, &directory.0.join("vessel.elf"), &digest),
+                    Err(reason) if reason.contains("post-boot loader"))
+                );
+            }
+            // The complete file has a separate limit from its executable extent.
+            bytes.resize(limit + 1, 0);
+            let oversized = approved_pair(root, "oversized.elf", &bytes);
+            assert!(
+                matches!(package_catalog(root, oversized.into_iter()), Err(reason) if reason.contains("byte limit"))
+            );
+            bytes.pop();
+            pairs.extend(approved_pair(root, name, &bytes));
+        }
+        assert!(!root.join("build/console-vessel").exists());
+        package_catalog(root, pairs.into_iter()).unwrap();
         let records = fs::read(root.join("build/console-loader/catalog.bin")).unwrap();
-        assert_eq!(records.len(), 2 * 152);
-        for (record, magic) in records
-            .chunks_exact(152)
-            .zip([0x4e59_5f56_4553_5331, 0x4e59_5f56_4553_5332])
-        {
+        assert_eq!(records.len(), 3 * 152);
+        for (record, (magic, limit)) in records.chunks_exact(152).zip([
+            (0x4e59_5f56_4553_5331, 65_536),
+            (0x4e59_5f56_4553_5332, 65_536),
+            (0x4e59_5f56_4553_5333, 262_144),
+        ]) {
+            assert_eq!(elf_u64(record, 32).unwrap(), limit);
             assert_eq!(elf_u64(record, 40).unwrap(), magic);
             assert!(elf_u64(record, 48).unwrap() <= 8192);
         }
-        let digest = program_manifest::hex(&anomalous_program_manifest::sha256(&second));
-        assert!(
-            matches!(package_image(root, &root.join("large.elf"), &digest),
-            Err(reason) if reason.contains("post-boot loader"))
-        );
-        assert!(!root.join("build/console-vessel").exists());
-
-        // A reserved large-binding marker is invalid even at the compact addresses.
-        let mut wrong = first;
-        let marker = symbol(&wrong, b"anomalous_ny_vessel_image_start\0");
-        let table = &parse_elf64(&wrong).unwrap().section_headers[6];
-        let start = table.offset as usize + elf_u32(&wrong, marker).unwrap() as usize;
-        let name = b"anomalous_ny_vessel_large\0";
-        wrong[start..start + name.len()].copy_from_slice(name);
-        assert!(
-            matches!(inspect(&wrong, delivery::post_boot), Err(reason) if reason.contains("binding"))
-        );
     }
 
     #[test]
-    fn expanded_layout_accepts_exact_limits_and_refuses_mixed_extents() {
-        let small = link_with("baseline", true, "");
+    fn reserved_markers_cannot_be_combined_or_added_to_a_compact_binding() {
+        for (label, layout, forbidden) in [
+            ("compact-large", native_layout, "anomalous_ny_vessel_large"),
+            (
+                "compact-expanded",
+                native_layout,
+                "anomalous_ny_vessel_expanded",
+            ),
+            ("large-both", large_layout, "anomalous_ny_vessel_expanded"),
+            (
+                "expanded-both",
+                expanded_layout,
+                "anomalous_ny_vessel_large",
+            ),
+        ] {
+            let directory = link_with(label, layout, "");
+            let mut bytes = fs::read(directory.0.join("vessel.elf")).unwrap();
+            // Rename an unused global and make it a valid ABS 1 marker. Only its
+            // presence alongside the real binding should cause the refusal.
+            let marker = symbol(&bytes, b"anomalous_ny_vessel_image_start\0");
+            let table = &parse_elf64(&bytes).unwrap().section_headers[6];
+            let start = table.offset as usize + elf_u32(&bytes, marker).unwrap() as usize;
+            bytes[start..start + forbidden.len()].copy_from_slice(forbidden.as_bytes());
+            bytes[start + forbidden.len()] = 0;
+            bytes[marker + 6..marker + 8].copy_from_slice(&0xfff1u16.to_le_bytes());
+            bytes[marker + 8..marker + 16].copy_from_slice(&1u64.to_le_bytes());
+            assert!(
+                matches!(inspect(&bytes, delivery::post_boot), Err(reason) if reason.contains("binding"))
+            );
+        }
+    }
+
+    #[test]
+    fn large_and_expanded_layouts_accept_exact_limits_and_refuse_mixed_extents() {
+        check_limits(large_layout, b"anomalous_ny_vessel_large\0", 32_768, 8_192);
+        check_limits(
+            expanded_layout,
+            b"anomalous_ny_vessel_expanded\0",
+            131_072,
+            655_360,
+        );
+    }
+
+    fn check_limits(layout: vessel_layout, name: &[u8], rx_bytes: u64, state_bytes: u64) {
+        let small = link_with("baseline", layout, "");
         let original = fs::read(small.0.join("vessel.elf")).unwrap();
         let info = parse_elf64(&original).unwrap();
         let extra = format!(
             ".section .rodata.pad,\"a\",@progbits\n.zero {}\n.bss\n.zero {}",
-            32768 - info.program_headers[0].file_size,
-            8192 - info.section_headers[3].size,
+            rx_bytes - info.program_headers[0].file_size,
+            state_bytes - info.section_headers[3].size,
         );
-        let full = link_with("full", true, &extra);
+        let full = link_with("full", layout, &extra);
         let bytes = fs::read(full.0.join("vessel.elf")).unwrap();
         let payload = inspect(&bytes, delivery::post_boot).unwrap();
-        assert_eq!(payload.image.len(), 32768);
-        assert_eq!(parse_elf64(&bytes).unwrap().section_headers[3].size, 8192);
+        assert_eq!(payload.image.len() as u64, rx_bytes);
+        assert_eq!(
+            parse_elf64(&bytes).unwrap().section_headers[3].size,
+            state_bytes
+        );
         let sh = elf_u64(&bytes, 40).unwrap() as usize;
         let rx = 64;
         let rw = rx + 56;
-        let marker = symbol(&bytes, b"anomalous_ny_vessel_large\0");
+        let marker = symbol(&bytes, name);
         let mode = symbol(&bytes, b"anomalous_ny_vessel_mode\0");
         let arena_end = symbol(&bytes, b"anomalous_ny_vessel_arena_end\0");
         for (offset, value, reason) in [
@@ -278,8 +341,12 @@ mod linked {
             (rw + 16, user_window + 0xa000, "unknown RW base"),
             (rw + 24, native_layout.state, "compact physical address"),
             (rw + 32, 1, "initialized state"),
-            (rw + 40, 0x7000, "RW covers mailbox"),
-            (sh + 3 * 64 + 32, 8193, "oversized state"),
+            (
+                rw + 40,
+                layout.mailbox - layout.state + page_size,
+                "RW covers mailbox",
+            ),
+            (sh + 3 * 64 + 32, state_bytes + 1, "oversized state"),
             (
                 sh + 4 * 64 + 16,
                 native_layout.arena,
@@ -289,14 +356,10 @@ mod linked {
             (marker + 8, 0, "wrong binding marker"),
             (
                 mode + 8,
-                expanded_layout.state + page_size,
+                layout.state + page_size,
                 "mode on second state page",
             ),
-            (
-                arena_end + 8,
-                expanded_layout.mailbox + 8,
-                "arena symbol in mailbox",
-            ),
+            (arena_end + 8, layout.mailbox + 8, "arena symbol in mailbox"),
         ] {
             let mut changed = bytes.clone();
             changed[offset..offset + 8].copy_from_slice(&value.to_le_bytes());

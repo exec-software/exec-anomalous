@@ -311,7 +311,7 @@ Use one static constant array containing 1 to 256 output bytes plus a
 trailing NUL. Write the entire payload to descriptor 1, excluding the
 terminator, and return zero. This test supplies no arguments, environment
 or general libc. Use only programs you intend to execute.
-[ADR 0362](adr/0362-run-a-returning-darwin-c-main.md) describes the
+[ADR 0368](adr/0368-run-a-returning-darwin-c-main.md) describes the
 two stack observations and the limits of the check.
 
 ## Uniscreen guest
@@ -512,6 +512,26 @@ above plus the libdrm and libdrm_amdgpu development packages. Mesa must
 expose the EGL device's render node, `GL_EXT_memory_object` and
 `GL_EXT_memory_object_fd`. Run as a normal user with access to that
 render node and the PCI identification words in sysfs.
+
+Inspect the active EGL device without building a guest or submitting a copy.
+The first command checks the cleanup path with simulated EGL. The second
+opens a temporary surfaceless context and uses a read-only render descriptor.
+
+```sh
+./djinn run -- vesper-sdma-smoke
+./djinn run -- vesper-sdma-probe
+```
+
+Exit 0 means the profile is eligible for an attempt. Exit 3 means the
+profile was refused and resources were released. For example,
+`pci_subsystem_unavailable` indicates an all-ones live PCI subsystem word.
+An earlier Linux enumeration cannot substitute for that word.
+
+Use `./djinn run -- uniscreen-sdma-prefer-run` for an opt-in launch.
+A clean refusal selects ordinary OpenGL readback. Collection and cleanup
+errors stop the launch. An eligible result selects SDM1 and the new renderer
+rechecks its own device. There is no retry after selection. Both strict
+launchers still require their requested SDMA mode.
 
 ```sh
 ./djinn run -- uniscreen-sdma-smoke
