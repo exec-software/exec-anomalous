@@ -365,6 +365,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0359 — Widen queued framebuffer transfers](0359-widen-queued-framebuffer-transfers.md) — Transfer eight pixels in three aligned 64-bit words on Q35 and verify every visible byte.
 
 - [0358 — Verify boot reports by profile](0358-verify-boot-reports-by-profile.md) — Check live device reports, preserve archived replay and keep combined Ny and network test builds consistent.
+- [0360 — Select hosted Radeon readback before launch](0360-select-hosted-radeon-readback-before-launch.md) — Keep strict copy modes and allow explicit OpenGL selection after a clean profile refusal.
 
 ### Decision numbers in earlier branches
 

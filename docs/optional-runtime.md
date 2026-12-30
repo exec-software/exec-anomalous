@@ -469,6 +469,26 @@ expose the EGL device's render node, `GL_EXT_memory_object` and
 `GL_EXT_memory_object_fd`. Run as a normal user with access to that
 render node and the PCI identification words in sysfs.
 
+Inspect the active EGL device without building a guest or submitting a copy.
+The first command checks the cleanup path with simulated EGL. The second
+opens a temporary surfaceless context and uses a read-only render descriptor.
+
+```sh
+./djinn run -- vesper-sdma-smoke
+./djinn run -- vesper-sdma-probe
+```
+
+Exit 0 means the profile is eligible for an attempt. Exit 3 means the
+profile was refused and resources were released. For example,
+`pci_subsystem_unavailable` indicates an all-ones live PCI subsystem word.
+An earlier Linux enumeration cannot substitute for that word.
+
+Use `./djinn run -- uniscreen-sdma-prefer-run` for an opt-in launch.
+A clean refusal selects ordinary OpenGL readback. Collection and cleanup
+errors stop the launch. An eligible result selects SDM1 and the new renderer
+rechecks its own device. There is no retry after selection. Both strict
+launchers still require their requested SDMA mode.
+
 ```sh
 ./djinn run -- uniscreen-sdma-smoke
 ./djinn run -- uniscreen-sdma-run
