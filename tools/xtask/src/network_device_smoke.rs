@@ -524,6 +524,47 @@ pub fn verify_idle_transcript(transcript: &str) -> Result<(), String> {
             rounds * interval
         ));
     }
+    // Reading what arrives. `resolution_arrived` was registered only into the
+    // table the boot probe builds on its own stack, so once this host settled
+    // into the shell it read nothing and answered nothing -- which is to say
+    // it was NOT REACHABLE. A station that cannot say "I hold this address"
+    // cannot be sent anything, and the retry above asked into a silence
+    // nothing was listening to.
+    let frames_read = count("frames_read");
+    let frames_acted_on = count("frames_acted_on");
+    if frames_read == 0 {
+        return Err(format!(
+            "the idle loop took no frame off the wire in {rounds} round(s).              Nothing is listening once this host settles into the shell: a              question put to it goes unanswered, so it cannot be reached, and              every answer to its own questions is lost"
+        ));
+    }
+    if frames_acted_on == 0 {
+        return Err(format!(
+            "{frames_read} frame(s) were read and no handler acted on any of              them. Reading a frame and doing nothing with it is not a receive              path"
+        ));
+    }
+    if frames_acted_on > frames_read {
+        return Err(format!(
+            "{frames_acted_on} frame(s) were acted on out of {frames_read}              read. More handled than arrived means the two counters are not              counting the same thing"
+        ));
+    }
+    // The payoff: a packet held for an address went out because the loop heard
+    // the answer, rather than being given up on.
+    if count("sent_after_waiting") == 0 {
+        return Err(
+            "no packet was ever sent after waiting for an address. Hearing an              answer is only worth doing if the packet held for it then goes              out"
+                .to_string(),
+        );
+    }
+    // More than one question outstanding. One slot did not survive the loop
+    // reading answers: releasing a packet on an answer re-sends it, the
+    // re-send asks, and that ask stole the slot from an unrelated question,
+    // which then went un-retried.
+    if count("questions_outstanding") < 2 {
+        return Err(format!(
+            "only {} question(s) outstanding. With one slot an answer about any              address cancels the retry of every other, and two things that both              need resolving cannot both be asked about",
+            count("questions_outstanding")
+        ));
+    }
     if asked_times > at_most {
         return Err(format!(
             "the outstanding question was asked {asked_times} time(s) against a \
@@ -2909,7 +2950,7 @@ mod tests {
         concat!(
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1"}"#,
             "\n",
-            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":3,"asked_times":4,"ask_again_after":25,"asks_at_most":4,"renewals_sent":0,"renewals_refused":0,"lease_seconds":86400,"renewal_moment_known":true}"#,
+            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":6,"asked_times":4,"ask_again_after":25,"asks_at_most":4,"renewals_sent":0,"renewals_refused":0,"lease_seconds":86400,"renewal_moment_known":true,"frames_read":1,"frames_acted_on":1,"answers_heard":11,"sent_after_waiting":2,"held_answerable":true,"questions_outstanding":3}"#,
         )
         .to_string()
     }
@@ -3177,11 +3218,68 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_that_reads_nothing_is_refused() {
+        // What this host did after boot until now: nothing listening, so a
+        // question put to it goes unanswered and it cannot be reached.
+        let deaf = good_idle().replace(
+            r#""frames_read":1,"frames_acted_on":1"#,
+            r#""frames_read":0,"frames_acted_on":0"#,
+        );
+        let error = verify_idle_transcript(&deaf).unwrap_err();
+        assert!(error.contains("took no frame off the wire"), "{error}");
+        assert!(error.contains("cannot be reached"), "{error}");
+    }
+
+    #[test]
+    fn frames_read_and_never_acted_on_are_refused() {
+        let idle = good_idle().replace(
+            r#""frames_read":1,"frames_acted_on":1"#,
+            r#""frames_read":4,"frames_acted_on":0"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("no handler acted on any of"), "{error}");
+    }
+
+    #[test]
+    fn more_frames_handled_than_arrived_is_refused() {
+        let idle = good_idle().replace(
+            r#""frames_read":1,"frames_acted_on":1"#,
+            r#""frames_read":1,"frames_acted_on":2"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("More handled than arrived"), "{error}");
+    }
+
+    #[test]
+    fn a_held_packet_that_never_went_out_is_refused() {
+        // Hearing an answer is only worth doing if the packet held for it then
+        // goes out.
+        let idle = good_idle().replace(r#""sent_after_waiting":2"#, r#""sent_after_waiting":0"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("sent after waiting"), "{error}");
+    }
+
+    #[test]
+    fn a_single_question_slot_is_refused() {
+        // Reverses what was pinned as a stated limitation. One slot meant an
+        // answer about any address cancelled the retry of every other.
+        let idle = good_idle().replace(
+            r#""questions_outstanding":3"#,
+            r#""questions_outstanding":1"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(
+            error.contains("cancels the retry of every other"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn a_question_never_asked_again_is_refused() {
         // Controlled live by removing the retry from attention: an unanswered
         // question is then asked once and the packet behind it waits out its
         // welcome in silence, which is the behaviour this exists to end.
-        let once = good_idle().replace(r#""asked_again":3"#, r#""asked_again":0"#);
+        let once = good_idle().replace(r#""asked_again":6"#, r#""asked_again":0"#);
         let error = verify_idle_transcript(&once).unwrap_err();
         assert!(
             error.contains("waits out its welcome in silence"),

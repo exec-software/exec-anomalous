@@ -82,6 +82,15 @@ fn run_session(
     // sweep which runs on time and sweeps nothing cannot pass for one that
     // works.
     #[cfg(feature = "network_idle_probe")]
+    // The answerable one FIRST, and the order is load-bearing. Only one
+    // question is outstanding at a time (0342's limit, which 0348 named and
+    // did not widen), so whichever packet is held last owns the slot. Held the
+    // other way round, the answer to this one clears the slot and the retry
+    // has nothing left to re-ask -- `asked_again` measured 0 and the retry
+    // demonstration vanished, which is how this was found.
+    #[cfg(feature = "network_idle_probe")]
+    let held_answerable = crate::arch::hold_one_that_can_be_answered();
+    #[cfg(feature = "network_idle_probe")]
     let held_for_the_loop = crate::arch::hold_one_for_the_idle_loop();
 
     loop {
@@ -119,7 +128,12 @@ fn run_session(
             {
                 passes += 1;
                 if crate::arch::idle_probe_is_over(passes) {
-                    crate::arch::report_what_attention_has_done(serial, passes, held_for_the_loop);
+                    crate::arch::report_what_attention_has_done(
+                        serial,
+                        passes,
+                        held_for_the_loop,
+                        held_answerable,
+                    );
                     crate::arch::qemu_exit_success();
                     crate::arch::halt_forever();
                 }

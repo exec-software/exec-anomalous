@@ -102,11 +102,25 @@ pub(super) const ask_again_after: u64 = 25;
 /// and the packet behind it is given up on regardless.
 pub(super) const asks_at_most: u8 = 4;
 
-pub(super) struct neighbours {
-    entries: [Option<neighbour>; remembered],
-    /// The question outstanding, if any.
-    asked: Option<[u8; 4]>,
-    /// When it was last asked, and how many times it has been asked.
+/// How many questions may be outstanding at once.
+///
+/// Was **one**, and that one slot was the constraint named in 0342 and left
+/// alone by 0348. It did not survive the idle loop reading answers: releasing
+/// a packet on an answer re-sends it, a re-send asks, and that ask **stole the
+/// slot from an unrelated question**, which then went un-retried. Two
+/// demonstrations could not run in one image, and the reason was not either of
+/// them.
+///
+/// Four, matching the packets that can wait: a question exists to free a
+/// waiting packet, so fewer questions than packets would make a packet wait
+/// for a question nothing could hold.
+pub(super) const questions_at_once: usize = 4;
+
+/// A question this host has put to the segment and not yet had answered.
+#[derive(Clone, Copy)]
+struct question {
+    about: [u8; 4],
+    /// When it was last asked, and how many times.
     ///
     /// `None` for the time means it was asked when no clock could be read, so
     /// nothing can be said about how long it has been outstanding -- and such a
@@ -114,6 +128,12 @@ pub(super) struct neighbours {
     /// to put it on. The same rule as a held packet's unknown age.
     asked_at: Option<u64>,
     asked_times: u8,
+}
+
+pub(super) struct neighbours {
+    entries: [Option<neighbour>; remembered],
+    /// The questions outstanding.
+    questions: [Option<question>; questions_at_once],
     next_order: u32,
 }
 
@@ -121,9 +141,7 @@ impl neighbours {
     pub(super) const fn new() -> Self {
         Self {
             entries: [None; remembered],
-            asked: None,
-            asked_at: None,
-            asked_times: 0,
+            questions: [None; questions_at_once],
             next_order: 0,
         }
     }
@@ -135,46 +153,83 @@ impl neighbours {
     /// to resolve two addresses at once will have to keep more than one, and
     /// the first thing that wants it can say what shape it needs.
     pub(super) fn ask(&mut self, protocol: [u8; 4], now: Option<u64>) {
-        if self.asked == Some(protocol) {
-            // The same question again: keep the count, which is what stops
-            // this host asking about one address for ever.
-            self.asked_times = self.asked_times.saturating_add(1);
-        } else {
-            self.asked = Some(protocol);
-            self.asked_times = 1;
+        // The same question again keeps its count, which is what stops this
+        // host asking about one address for ever.
+        if let Some(held) = self.question_slot(protocol) {
+            let asked = self.questions[held].as_mut().expect("an asked question");
+            asked.asked_times = asked.asked_times.saturating_add(1);
+            asked.asked_at = now;
+            return;
         }
-        self.asked_at = now;
+        let fresh = question {
+            about: protocol,
+            asked_at: now,
+            asked_times: 1,
+        };
+        if let Some(free) = self.questions.iter().position(Option::is_none) {
+            self.questions[free] = Some(fresh);
+            return;
+        }
+        // Every slot taken. The one asked most often goes, because it is the
+        // one closest to being given up on anyway -- and ties break on the
+        // oldest reading, so a question asked when no clock could be read is
+        // dropped before one that can still be timed.
+        let mut worst = 0;
+        for (at, held) in self.questions.iter().enumerate() {
+            let held = held.as_ref().expect("a full table");
+            let best = self.questions[worst].as_ref().expect("a full table");
+            let readable = (held.asked_times, held.asked_at.is_none());
+            let standing = (best.asked_times, best.asked_at.is_none());
+            if readable > standing {
+                worst = at;
+            }
+        }
+        self.questions[worst] = Some(fresh);
     }
 
-    /// The outstanding question, if it is time to ask it again.
+    /// Which slot holds the question about `protocol`.
+    fn question_slot(&self, protocol: [u8; 4]) -> Option<usize> {
+        self.questions
+            .iter()
+            .position(|held| matches!(held, Some(asked) if asked.about == protocol))
+    }
+
+    /// A question that it is time to ask again, if there is one.
     ///
-    /// `None` when there is nothing outstanding, when it has not been long
-    /// enough, when it has been asked as often as it is going to be, or when
-    /// it was asked at a time nobody can measure.
+    /// `None` when nothing is outstanding, when none has waited long enough,
+    /// when those that have are asked as often as they are going to be, or
+    /// when they were asked at a time nobody can measure.
     pub(super) fn question_due(&self, now: u64) -> Option<[u8; 4]> {
-        let protocol = self.asked?;
-        let asked_at = self.asked_at?;
-        if self.asked_times >= asks_at_most {
-            return None;
-        }
-        if now.saturating_sub(asked_at) < ask_again_after {
-            return None;
-        }
-        Some(protocol)
+        self.questions.iter().flatten().find_map(|asked| {
+            let asked_at = asked.asked_at?;
+            if asked.asked_times >= asks_at_most {
+                return None;
+            }
+            if now.saturating_sub(asked_at) < ask_again_after {
+                return None;
+            }
+            Some(asked.about)
+        })
     }
 
-    /// How many times the outstanding question has been asked.
+    /// How many times the question asked most often has been asked.
     pub(super) fn asked_times(&self) -> u8 {
-        if self.asked.is_some() {
-            self.asked_times
-        } else {
-            0
-        }
+        self.questions
+            .iter()
+            .flatten()
+            .map(|asked| asked.asked_times)
+            .max()
+            .unwrap_or_default()
     }
 
-    /// What is outstanding.
+    /// How many questions are outstanding.
+    pub(super) fn questions_outstanding(&self) -> usize {
+        self.questions.iter().flatten().count()
+    }
+
+    /// What is outstanding, if anything.
     pub(super) fn asked_about(&self) -> Option<[u8; 4]> {
-        self.asked
+        self.questions.iter().flatten().next().map(|a| a.about)
     }
 
     /// Be told something, and decide whether to believe it.
@@ -185,9 +240,9 @@ impl neighbours {
         // The rule. An answer about anything other than the outstanding
         // question is refused, and so is any answer at all when nothing was
         // asked -- which is the unsolicited case.
-        if self.asked != Some(said.sender_protocol) {
+        let Some(answered) = self.question_slot(said.sender_protocol) else {
             return Err(learning_error::not_asked_for);
-        }
+        };
         if said.sender_hardware == [0; 6] || said.sender_hardware == [0xff; 6] {
             return Err(learning_error::unusable_address);
         }
@@ -195,9 +250,10 @@ impl neighbours {
         // Answered, so the question is no longer outstanding. Clearing it is
         // what stops one question from being answered twice -- by two
         // different hosts, each overwriting the other.
-        self.asked = None;
-        self.asked_at = None;
-        self.asked_times = 0;
+        // Only the question that was answered. Clearing the whole table here
+        // is what the single slot amounted to, and it meant an answer about
+        // one address cancelled the retry of every other.
+        self.questions[answered] = None;
         let order = self.next_order;
         self.next_order = self.next_order.wrapping_add(1);
 
@@ -496,18 +552,83 @@ mod tests {
     }
 
     #[test]
-    fn asking_again_replaces_the_question_rather_than_keeping_both() {
-        // A stated limitation, pinned so that changing it is a decision and
-        // not an accident: one question is outstanding at a time.
+    fn asking_again_keeps_both_questions() {
+        // This REVERSES what was pinned here before as a stated limitation.
+        // One slot did not survive the idle loop reading answers: releasing a
+        // packet on an answer re-sends it, the re-send asks, and that ask
+        // stole the slot from an unrelated question, which then went
+        // un-retried.
         let mut known = neighbours::new();
         known.ask(theirs, Some(0));
         known.ask([10, 0, 2, 3], Some(0));
-        assert_eq!(known.asked_about(), Some([10, 0, 2, 3]));
-        assert_eq!(
-            known.learn(&answer(theirs, gateway)),
-            Err(learning_error::not_asked_for),
-            "the first question is no longer outstanding"
+        assert_eq!(known.questions_outstanding(), 2);
+        assert!(
+            known.learn(&answer(theirs, gateway)).is_ok(),
+            "the first question is still outstanding"
         );
+    }
+
+    #[test]
+    fn an_answer_clears_only_the_question_it_answers() {
+        // The defect the single slot amounted to: an answer about one address
+        // cancelled the retry of every other.
+        let mut known = neighbours::new();
+        known.ask(theirs, Some(0));
+        known.ask([10, 0, 2, 3], Some(0));
+        known.learn(&answer(theirs, gateway)).expect("an answer");
+        assert_eq!(known.questions_outstanding(), 1);
+        assert_eq!(known.asked_about(), Some([10, 0, 2, 3]), "the other one");
+    }
+
+    #[test]
+    fn more_questions_than_slots_drops_the_one_asked_most_often() {
+        // The one closest to being given up on anyway.
+        let mut known = neighbours::new();
+        for slot in 0..questions_at_once {
+            known.ask([10, 0, 2, 10 + slot as u8], Some(0));
+        }
+        // Ask the first one twice more, so it is the one asked most often.
+        known.ask([10, 0, 2, 10], Some(0));
+        known.ask([10, 0, 2, 10], Some(0));
+        assert_eq!(known.questions_outstanding(), questions_at_once);
+        known.ask([10, 0, 2, 99], Some(0));
+        assert_eq!(known.questions_outstanding(), questions_at_once);
+        assert_eq!(
+            known.learn(&answer([10, 0, 2, 10], gateway)),
+            Err(learning_error::not_asked_for),
+            "the one asked most often made way"
+        );
+        assert!(
+            known.learn(&answer([10, 0, 2, 99], gateway)).is_ok(),
+            "the newcomer is outstanding"
+        );
+    }
+
+    #[test]
+    fn a_question_with_no_readable_time_makes_way_before_one_that_has_one() {
+        // A question nothing can time is never re-asked on a schedule, so it
+        // is the least useful thing in a full table.
+        let mut known = neighbours::new();
+        known.ask([10, 0, 2, 10], None);
+        for slot in 1..questions_at_once {
+            known.ask([10, 0, 2, 10 + slot as u8], Some(0));
+        }
+        known.ask([10, 0, 2, 99], Some(0));
+        assert_eq!(
+            known.learn(&answer([10, 0, 2, 10], gateway)),
+            Err(learning_error::not_asked_for),
+            "the untimeable one made way"
+        );
+    }
+
+    #[test]
+    fn a_question_that_can_be_asked_again_is_found_past_the_first_slot() {
+        // `question_due` scans: a due question behind a not-due one must still
+        // be found, or a full table would retry nothing.
+        let mut known = neighbours::new();
+        known.ask([10, 0, 2, 10], None); // never due, and first in the table
+        known.ask(theirs, Some(0));
+        assert_eq!(known.question_due(ask_again_after), Some(theirs));
     }
 
     #[test]
@@ -569,7 +690,14 @@ mod tests {
         known.ask(theirs, Some(1025));
         assert_eq!(known.asked_times(), 2);
         known.ask([10, 0, 2, 77], Some(1050));
-        assert_eq!(known.asked_times(), 1, "a different question, asked once");
+        assert_eq!(
+            known
+                .question_slot([10, 0, 2, 77])
+                .map(|at| known.questions[at].expect("a question").asked_times),
+            Some(1),
+            "a different question, asked once, alongside the first"
+        );
+        assert_eq!(known.asked_times(), 2, "the first is still asked twice");
     }
 
     #[test]

@@ -45,6 +45,20 @@ static given_up_on: AtomicU32 = AtomicU32::new(0);
 static asked_again: AtomicU32 = AtomicU32::new(0);
 static renewed: AtomicU32 = AtomicU32::new(0);
 static renewals_refused: AtomicU32 = AtomicU32::new(0);
+static frames_read: AtomicU32 = AtomicU32::new(0);
+static frames_acted_on: AtomicU32 = AtomicU32::new(0);
+
+/// How many frames attention has taken off the wire, and how many a handler
+/// acted on.
+#[cfg(feature = "network_idle_probe")]
+pub(super) fn frames_taken() -> u32 {
+    frames_read.load(Ordering::Relaxed)
+}
+
+#[cfg(feature = "network_idle_probe")]
+pub(super) fn frames_handled() -> u32 {
+    frames_acted_on.load(Ordering::Relaxed)
+}
 
 /// How many times this host has asked to keep its address, and how many times
 /// it could not.
@@ -147,6 +161,20 @@ pub(super) fn attend() -> bool {
     // Give up on packets that have waited past answering. This is the sweep
     // ADR 0344 said did not exist: until now the only one ran when a full
     // table needed room, so a table that was never full was never swept.
+    // Take what arrived FIRST, before asking anything. An answer already on
+    // the wire makes the question below unnecessary and releases the packet
+    // waiting on it -- asking first would put a question out for an address
+    // this round is about to learn.
+    //
+    // Left out of the virtio probe for the same reason as the renewal: that
+    // image publishes its own device and never runs attention.
+    #[cfg(not(feature = "virtio_network_probe"))]
+    {
+        let (read, acted_on) = super::take_what_arrived();
+        frames_read.fetch_add(read, Ordering::Relaxed);
+        frames_acted_on.fetch_add(acted_on, Ordering::Relaxed);
+    }
+
     // Ask to keep this host's address if the lease has run half its length.
     // `due` is false when no lease was named and when the clock could not be
     // read when the lease was taken, so a lease nobody can time is never

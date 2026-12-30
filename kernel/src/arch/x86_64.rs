@@ -1346,6 +1346,20 @@ pub struct network_attention_report {
     /// so there is no reading to time it from.
     pub lease_seconds: u32,
     pub renewal_moment_known: bool,
+    /// How many frames attention took off the wire, and how many a handler
+    /// acted on. Zero of the first means nothing is listening, which is what
+    /// this host did after boot until now.
+    pub frames_read: u32,
+    pub frames_acted_on: u32,
+    /// How many resolution answers arrived in all, and how many packets went
+    /// out because one did. The second is the payoff: a held packet SENT
+    /// rather than given up on.
+    pub answers_heard: u32,
+    pub sent_after_waiting: u32,
+    /// How many questions are outstanding. More than one is the point: a
+    /// single slot meant an answer about one address cancelled the retry of
+    /// every other.
+    pub questions_outstanding: u32,
 }
 
 /// What the idle loop's attention has amounted to so far.
@@ -1366,6 +1380,14 @@ pub fn what_attention_has_done() -> network_attention_report {
         renewals_refused: periodic_attention::renewals_refused_count(),
         lease_seconds: the_lease::seconds(),
         renewal_moment_known: the_lease::moment_is_known(),
+        frames_read: periodic_attention::frames_taken(),
+        frames_acted_on: periodic_attention::frames_handled(),
+        answers_heard: resolution_arrivals.load(core::sync::atomic::Ordering::Relaxed),
+        sent_after_waiting: sent_after_waiting.load(core::sync::atomic::Ordering::Relaxed),
+        questions_outstanding: published_neighbours::with_neighbours(|known| {
+            known.questions_outstanding() as u32
+        })
+        .unwrap_or_default(),
     }
 }
 
@@ -1474,6 +1496,79 @@ pub struct network_renewal_report {
     pub polls: u32,
     /// How many renewals this host has asked for in all.
     pub renewals: u32,
+}
+
+/// How many frames one round of attention will take off the wire.
+///
+/// Bounded, and small. The idle loop is what wakes the shell, answers the
+/// timer and runs everything else periodic; a round that drained until the
+/// wire went quiet would hand a busy segment the power to stop it. Eight is
+/// what the boot probe reads, so a round can clear a burst without ever
+/// promising to clear all of one.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+const frames_a_round: u32 = 8;
+
+/// Take what has arrived off the wire and act on it.
+///
+/// # What was not here
+///
+/// `resolution_arrived` -- which learns an address, releases any packet that
+/// was waiting for it, and answers a question put to this host -- was
+/// registered **only into the table that `deliver_what_arrives` builds on its
+/// own stack**, and that probe runs once at boot and returns. Nothing read a
+/// frame after it.
+///
+/// So once this host settled into the shell it answered nothing. A question
+/// about its address went unanswered, which is to say **the host was not
+/// reachable**: a station that cannot say "I hold this address" cannot be sent
+/// anything. The retry built in [ADR 0348] asked four times into a silence
+/// nothing was listening to, and the acknowledgement to a renewal was never
+/// read either.
+///
+/// Read under the device's borrow and dispatch outside it, the rule every
+/// other reader here follows: `receive` copies the frame out, so there is
+/// nothing left to hold, and the handlers below take the device themselves.
+///
+/// [ADR 0348]: ../../../docs/adr/0348-asking-again.md
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn take_what_arrived() -> (u32, u32) {
+    use deliveries::{deliveries as delivery_table, delivery};
+    use ethernet_arrival::{address_resolution as carries_resolution, internet};
+    use published_network_device::with_network_device;
+
+    let Ok(mac) = with_network_device(|device| device.mac()) else {
+        return (0, 0);
+    };
+    // Built fresh each round rather than kept: a table of two function
+    // pointers costs less to build than a borrow flag costs to get right, and
+    // this way there is no state between rounds to go stale.
+    let mut table = delivery_table::new();
+    if table
+        .register(carries_resolution, resolution_arrived)
+        .is_err()
+        || table.register(internet, internet_arrived).is_err()
+    {
+        return (0, 0);
+    }
+
+    let mut frame = [0u8; 1522];
+    let mut read = 0;
+    let mut acted_on = 0;
+    while read < frames_a_round {
+        let bytes = match with_network_device(|device| device.receive(&mut frame)) {
+            Ok(Ok(Some(bytes))) => bytes,
+            // Nothing waiting. Not an error, and the reason this returns
+            // instead of polling: the loop has other things to do and the
+            // next round is 250 ms away.
+            Ok(Ok(None)) => break,
+            _ => break,
+        };
+        read += 1;
+        if let delivery::delivered(_) = table.deliver(&frame[..bytes], mac) {
+            acted_on += 1;
+        }
+    }
+    (read, acted_on)
 }
 
 /// Send a renewal and do not wait for the answer.
@@ -1667,6 +1762,23 @@ pub fn hold_one_for_the_idle_loop() -> bool {
     matches!(offered, Err(send_to_neighbour::unsent::address_unknown))
 }
 
+/// Hold a packet for an address that **will** be answered.
+///
+/// The stranger above is for the giving-up path and must stay unanswerable.
+/// This is its opposite, and the only way to see the other half: a packet held
+/// for an address the segment does answer, so that an answer arrives, the
+/// loop reads it, and the packet goes out instead of being given up on.
+///
+/// The name server rather than the gateway, because the gateway's hardware
+/// address is already known by the time the loop starts -- everything at boot
+/// talked to it -- and a send to a known address does not hold.
+#[cfg(feature = "network_idle_probe")]
+pub fn hold_one_that_can_be_answered() -> bool {
+    let name_server = [10, 0, 2, 3];
+    let offered = send_to_neighbour::send_to(name_server, 0x0800, b"for the idle loop to send on");
+    matches!(offered, Err(send_to_neighbour::unsent::address_unknown))
+}
+
 /// Whether the idle probe has watched the loop for long enough.
 ///
 /// Long enough means **several intervals**, not several passes: a probe that
@@ -1703,6 +1815,7 @@ pub fn report_what_attention_has_done(
     serial: &mut crate::console::serial_port,
     passes: u32,
     held_for_the_loop: bool,
+    held_answerable: bool,
 ) {
     use core::fmt::Write;
 
@@ -1711,7 +1824,7 @@ pub fn report_what_attention_has_done(
         .unwrap_or_default();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{},"asked_again":{},"asked_times":{},"ask_again_after":{},"asks_at_most":{},"renewals_sent":{},"renewals_refused":{},"lease_seconds":{},"renewal_moment_known":{}}}"#,
+        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{},"asked_again":{},"asked_times":{},"ask_again_after":{},"asks_at_most":{},"renewals_sent":{},"renewals_refused":{},"lease_seconds":{},"renewal_moment_known":{},"frames_read":{},"frames_acted_on":{},"answers_heard":{},"sent_after_waiting":{},"held_answerable":{},"questions_outstanding":{}}}"#,
         passes,
         done.rounds,
         done.declined,
@@ -1727,7 +1840,13 @@ pub fn report_what_attention_has_done(
         done.renewals_sent,
         done.renewals_refused,
         done.lease_seconds,
-        done.renewal_moment_known
+        done.renewal_moment_known,
+        done.frames_read,
+        done.frames_acted_on,
+        done.answers_heard,
+        done.sent_after_waiting,
+        held_answerable,
+        done.questions_outstanding
     );
 }
 

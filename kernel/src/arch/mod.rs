@@ -10,7 +10,10 @@ pub use x86_64::{probe_virtio_network, virtio_network_report};
 // Gated separately: a `use` list cannot carry per-item attributes, and these
 // exist only for the idle probe.
 #[cfg(feature = "network_idle_probe")]
-pub use x86_64::{hold_one_for_the_idle_loop, idle_probe_is_over, report_what_attention_has_done};
+pub use x86_64::{
+    hold_one_for_the_idle_loop, hold_one_that_can_be_answered, idle_probe_is_over,
+    report_what_attention_has_done,
+};
 
 // Brought up by the kernel proper and behind no feature, so re-exported
 // beside the probe rather than under its gate.

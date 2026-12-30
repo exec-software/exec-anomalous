@@ -355,6 +355,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0347 — Asking who holds an address](0347-asking-who-holds-an-address.md) — Accepted sending a resolution question to every station on the segment, after finding that `ask` only recorded a question and a packet had been held all along for an answer to one that was never sent.
 - [0348 — Asking again](0348-asking-again.md) — Accepted re-asking an unanswered question from the idle loop, four times across exactly the span its packet waits, which needed the attention interval to be finer than the retry it claimed.
 - [0349 — Keeping an address](0349-keeping-an-address.md) — Accepted reading the DHCP lease, timing the renewal at half of it and sending one from the idle loop, after finding the lease option had never been read and an address was held as though it were this host's for ever.
+- [0350 — Listening while idle](0350-listening-while-idle.md) — Accepted a bounded read-and-dispatch in the idle loop, after finding the arrival handlers were registered only into the boot probe's own table so the host answered nothing and was unreachable once it reached the shell; reverses the single outstanding question, which the reading broke.
 
 ### Decision numbers in earlier branches
 
