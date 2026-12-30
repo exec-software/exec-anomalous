@@ -96,6 +96,11 @@ fn run_session(
     // is running. The real moment is a day away.
     #[cfg(feature = "network_idle_probe")]
     let renewal_forced = crate::arch::force_one_renewal();
+    // And put every verdict the gate can reach in front of it. On this segment
+    // nothing refusable ever arrives on its own, so without this the refusal
+    // paths are exercised by unit tests and by nothing a run can see.
+    #[cfg(feature = "network_idle_probe")]
+    let gate = crate::arch::test_the_gate();
 
     loop {
         // One pass of the network's periodic attention, before looking for
@@ -138,6 +143,7 @@ fn run_session(
                         held_for_the_loop,
                         held_answerable,
                         renewal_forced,
+                        &gate,
                     );
                     crate::arch::qemu_exit_success();
                     crate::arch::halt_forever();

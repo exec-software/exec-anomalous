@@ -602,6 +602,69 @@ pub fn verify_idle_transcript(transcript: &str) -> Result<(), String> {
              times its address by is only ever the one it took at boot"
             .to_string());
     }
+    // The battery of made-up arrivals. 0351 measured a gate that always said
+    // yes and got a run IDENTICAL field for field, because nothing refusable
+    // ever arrives on this segment. These are the cases that make it answer.
+    let cases = count("gate_cases");
+    let as_expected = count("gate_as_expected");
+    if cases == 0 {
+        return Err(
+            "no case was put in front of the gate. Every refusal it can reach \
+             is then exercised by unit tests and by nothing a run can see"
+                .to_string(),
+        );
+    }
+    if as_expected != cases {
+        let named = [
+            (
+                "case_echo_for_us",
+                "a control message for this host was not allowed",
+            ),
+            (
+                "case_datagram_on_our_port",
+                "a datagram on the port this host answers was not allowed",
+            ),
+            (
+                "case_addressed_elsewhere",
+                "a packet addressed to another host was not refused",
+            ),
+            (
+                "case_protocol_unhandled",
+                "a protocol nothing here handles was not refused",
+            ),
+            (
+                "case_port_unhandled",
+                "a port nothing here answers was not refused",
+            ),
+            (
+                "case_not_a_packet",
+                "something that is not a packet was not refused",
+            ),
+        ];
+        for (field, what) in named {
+            if !crate::record_bool(&record, field).unwrap_or(false) {
+                return Err(format!(
+                    "{what} ({as_expected} of {cases} cases went as expected). \
+                     The gate is not deciding what it is written to decide"
+                ));
+            }
+        }
+        return Err(format!(
+            "{as_expected} of {cases} cases went as expected and every case \
+             reads as true. The tally and the cases disagree"
+        ));
+    }
+    // Every frame offered reached the gate. Without this a battery that built
+    // no frame at all would pass every case by never testing one.
+    let moved = count("gate_accepted_moved") + count("gate_refused_moved");
+    if moved != cases {
+        return Err(format!(
+            "{cases} case(s) were offered but the gate's counters moved by \
+             {moved}. Frames that never reached the gate cannot have been \
+             judged by it, and a battery that built none would pass every case \
+             by never testing one"
+        ));
+    }
     if asked_times > at_most {
         return Err(format!(
             "the outstanding question was asked {asked_times} time(s) against a \
@@ -2987,7 +3050,7 @@ mod tests {
         concat!(
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1"}"#,
             "\n",
-            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":6,"asked_times":4,"ask_again_after":25,"asks_at_most":4,"renewals_sent":0,"renewals_refused":0,"lease_seconds":86400,"renewal_moment_known":true,"frames_read":1,"frames_acted_on":1,"answers_heard":11,"sent_after_waiting":2,"held_answerable":true,"questions_outstanding":3,"gate_accepted":2,"gate_turned_away":0,"turned_away_elsewhere":0,"turned_away_protocol":0,"turned_away_port":0,"datagrams":1,"leases_reread":1,"renewal_forced":true}"#,
+            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":6,"asked_times":4,"ask_again_after":25,"asks_at_most":4,"renewals_sent":0,"renewals_refused":0,"lease_seconds":86400,"renewal_moment_known":true,"frames_read":2,"frames_acted_on":2,"answers_heard":11,"sent_after_waiting":2,"held_answerable":true,"questions_outstanding":3,"gate_accepted":4,"gate_turned_away":4,"turned_away_elsewhere":1,"turned_away_protocol":1,"turned_away_port":1,"datagrams":2,"leases_reread":1,"renewal_forced":true,"gate_cases":6,"gate_as_expected":6,"case_echo_for_us":true,"case_datagram_on_our_port":true,"case_addressed_elsewhere":true,"case_protocol_unhandled":true,"case_port_unhandled":true,"case_not_a_packet":true,"gate_accepted_moved":2,"gate_refused_moved":4}"#,
         )
         .to_string()
     }
@@ -3255,10 +3318,80 @@ mod tests {
     }
 
     #[test]
+    fn a_battery_that_offered_nothing_is_refused() {
+        // Without the battery every refusal the gate can reach is exercised by
+        // unit tests and by nothing a run can see -- 0351 measured a gate that
+        // always said yes and got an IDENTICAL run.
+        let idle = good_idle().replace(
+            r#""gate_cases":6,"gate_as_expected":6"#,
+            r#""gate_cases":0,"gate_as_expected":0"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(
+            error.contains("no case was put in front of the gate"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_packet_addressed_elsewhere_that_got_through_is_refused() {
+        // Exactly what the always-yes control produces, named.
+        let idle = good_idle().replace(
+            r#""case_addressed_elsewhere":true"#,
+            r#""case_addressed_elsewhere":false"#,
+        );
+        let idle = idle.replace(r#""gate_as_expected":6"#, r#""gate_as_expected":5"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(
+            error.contains("addressed to another host was not refused"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_datagram_on_our_own_port_that_was_turned_away_is_refused() {
+        let idle = good_idle().replace(
+            r#""case_datagram_on_our_port":true"#,
+            r#""case_datagram_on_our_port":false"#,
+        );
+        let idle = idle.replace(r#""gate_as_expected":6"#, r#""gate_as_expected":5"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(
+            error.contains("the port this host answers was not allowed"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_tally_disagreeing_with_the_cases_is_refused() {
+        // Every case true and the tally short: one of the two is lying and
+        // there is no way to tell which.
+        let idle = good_idle().replace(r#""gate_as_expected":6"#, r#""gate_as_expected":5"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(
+            error.contains("The tally and the cases disagree"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_battery_whose_frames_never_reached_the_gate_is_refused() {
+        // A battery that built no frame at all would pass every case by never
+        // testing one. The gate's own counters are what catch that.
+        let idle = good_idle().replace(
+            r#""gate_accepted_moved":2,"gate_refused_moved":4"#,
+            r#""gate_accepted_moved":0,"gate_refused_moved":0"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("cannot have been"), "{error}");
+        assert!(error.contains("by never testing one"), "{error}");
+    }
+
+    #[test]
     fn a_gate_that_lets_nothing_through_is_refused() {
         let shut = good_idle().replace(
-            r#""gate_accepted":2,"gate_turned_away":0"#,
-            r#""gate_accepted":0,"gate_turned_away":2"#,
+            r#""gate_accepted":4,"gate_turned_away":4"#,
+            r#""gate_accepted":0,"gate_turned_away":8"#,
         );
         let error = verify_idle_transcript(&shut).unwrap_err();
         assert!(error.contains("the gate let nothing through"), "{error}");
@@ -3267,8 +3400,8 @@ mod tests {
     #[test]
     fn refusals_adding_up_to_more_than_the_total_are_refused() {
         let wrong = good_idle().replace(
-            r#""gate_turned_away":0,"turned_away_elsewhere":0"#,
-            r#""gate_turned_away":1,"turned_away_elsewhere":3"#,
+            r#""gate_turned_away":4,"turned_away_elsewhere":1"#,
+            r#""gate_turned_away":1,"turned_away_elsewhere":9"#,
         );
         let error = verify_idle_transcript(&wrong).unwrap_err();
         assert!(error.contains("the total disagree"), "{error}");
@@ -3278,7 +3411,7 @@ mod tests {
     fn a_datagram_never_delivered_is_refused() {
         // What this host did before the gate: read a UDP arrival, count it and
         // drop it, which is what left a renewal unheard.
-        let idle = good_idle().replace(r#""datagrams":1"#, r#""datagrams":0"#);
+        let idle = good_idle().replace(r#""datagrams":2"#, r#""datagrams":0"#);
         let error = verify_idle_transcript(&idle).unwrap_err();
         assert!(error.contains("no datagram was delivered"), "{error}");
     }
@@ -3295,7 +3428,7 @@ mod tests {
         // What this host did after boot until now: nothing listening, so a
         // question put to it goes unanswered and it cannot be reached.
         let deaf = good_idle().replace(
-            r#""frames_read":1,"frames_acted_on":1"#,
+            r#""frames_read":2,"frames_acted_on":2"#,
             r#""frames_read":0,"frames_acted_on":0"#,
         );
         let error = verify_idle_transcript(&deaf).unwrap_err();
@@ -3306,7 +3439,7 @@ mod tests {
     #[test]
     fn frames_read_and_never_acted_on_are_refused() {
         let idle = good_idle().replace(
-            r#""frames_read":1,"frames_acted_on":1"#,
+            r#""frames_read":2,"frames_acted_on":2"#,
             r#""frames_read":4,"frames_acted_on":0"#,
         );
         let error = verify_idle_transcript(&idle).unwrap_err();
@@ -3316,7 +3449,7 @@ mod tests {
     #[test]
     fn more_frames_handled_than_arrived_is_refused() {
         let idle = good_idle().replace(
-            r#""frames_read":1,"frames_acted_on":1"#,
+            r#""frames_read":2,"frames_acted_on":2"#,
             r#""frames_read":1,"frames_acted_on":2"#,
         );
         let error = verify_idle_transcript(&idle).unwrap_err();
