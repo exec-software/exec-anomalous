@@ -84,25 +84,25 @@ ran one ROT13 process through 4,097 writes and a final EOF under KVM.
 ASCII chunks up to the preceding write count.
 Recovery from a processor exception remains open.
 
-## Current Android checkpoint — Bionic initializes its libc globals
+## Current Android checkpoint — Bionic rechecks the initial thread
 
-`./djinn run -- android-linker-smoke` runs eighteen launches. The last
-launch protects four pages inside the named `.bss`, allows Bionic to
-initialize them, then makes them read-only again. The ten RELRO pages
-stay read-only throughout. Both guest sizes preserve the thread word
-and the alternate signal stack.
+`./djinn run -- android-linker-smoke` runs nineteen launches. The
+eighteenth stops after protecting four pages of libc globals. The
+nineteenth returns the registered ID twice and holds a request for one
+private, writable 4 KiB page at sequence 23. The thread word, signal
+stack guard, globals and ten read-only RELRO pages survive both replies.
 
-The guest holds `gettid()` at sequence 21. Signal delivery remains
-untested. The dynamic API 35 program has only printed its 21 bytes
-on the stock emulator.
+Next, serve that page without disturbing the three live allocations.
+Signal delivery remains untested. The dynamic API 35 program has only
+printed its 21 bytes on the stock emulator.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0366](../../docs/adr/0366-protect-bionic-libc-globals.md) ·
-[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) ·
-[Linker measurements](../Development/2026-12-29%20Android%20Linker%20Globals.md)
+[ADR 0367](../../docs/adr/0367-recheck-bionic-thread-identity.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/fe030fba2f177204e61a1ccb717abfaa15c270c0/README.md) ·
+[Linker measurements](../Development/2026-12-30%20Android%20Linker%20Thread%20Queries.md)
 
 Keep Linux as a regression while Android work continues. The Windows
 console experiment runs independently of Android and the Apple work.

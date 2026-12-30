@@ -39,9 +39,9 @@ UNITS = {
     "grimoire/effigy": unit("e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43", None, False),
     "grimoire/matrix": unit("6fccf42111aaf8a383719dbd8067e9e752416311", None, False),
     "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
-    "oculus": unit("5e04dc83bc2945e3aa28e00e5d0a0e8a9c8760d3", "v1-rc.3", True),
+    "oculus": unit("69407a9efd5f8fbc3fd01f5b1d301cc4385b7e0b", "v1-rc.4", True),
     "vessels/cleanup": unit("aca96c4455038b35df35363b25922cae7e92fce1", "v1-rc.1", False),
-    "vesper/radeon": unit("61e30337b2d994f9ff11f17d5cbe90720380fc1e", "v1-rc.12", False),
+    "vesper/radeon": unit("6e740c4d55f3aa37c464af42db4b45b3a7e45855", "v1-rc.13", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
     "vessels/atoma": unit("a4855a3a341368fe4b8c667eeb46d1573841e2d4", "v1-rc.1", False),
     "rite/covenant-plan": unit("5564a8fc3f5db22d84c20db6a4c220ff3efa2808", "v1-rc.1", False),
@@ -70,7 +70,7 @@ UNITS = {
     "vessels/darwin-veil": unit("2bc4334c0e91d71089b052edfab3e325c9b2e4f8", "v1-rc.5", True),
     "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
     "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
-    "vessels/linux-veil": unit("04f47ddf67a7a721d4aa9755eafad2c4177eb8e5", "v1-rc.7", True),
+    "vessels/linux-veil": unit("a1d82609b302eb46dcc8fc2ab564d923222e4738", "v1-rc.8", True),
     "vessels/native-client": unit("3d269dfcba391c6c1f457d717ffc4c48b6d11f31", "v1-rc.1", True),
     "vessels/native-document-client": unit(
         "b3e4ebcc8545f3c0490c1f6f687d93109ef0bd19", "v1-rc.1", True
@@ -104,11 +104,11 @@ UNITS = {
     "vessels/supervised-renderer": unit(
         "6135e962d78fdaaa4399513ec016b2d71e2e82de", "v1-rc.1", True
     ),
-    "vessels/workspace-service": unit("6432eae946cb4eef69917116ab60b15d73eaf802", "v1-rc.7", True),
+    "vessels/workspace-service": unit("c602b256ccd645fd5b2de598301b944c035cc4d2", "v1-rc.8", True),
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),
-    "tools/android-ndk": unit("a04c0371644f5ae6dec5b1510bfdc76171f9d9dd", "v1-rc.7", True),
+    "tools/android-ndk": unit("fe030fba2f177204e61a1ccb717abfaa15c270c0", "v1-rc.8", True),
     # Higher rolling version of each side: main advanced Darwin to v1-rc.4,
     # this branch advanced the Windows tools to v1-rc.10.
     "tools/darwin": unit("6185e6610318c714295665de7a0156e5f7b68fb4", "v1-rc.4", True),

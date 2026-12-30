@@ -409,8 +409,10 @@ The booted desktop renders [Ember tide](adr/0374-render-ember-tide-on-uniscreen.
 on CPU without any extra runtime. The hosted renderer and QEMU queue
 use the pinned Vesper compute shader. Keep Oculus, the workspace service
 and Radeon at their matching pins when building a guest and host.
-Only the phase and theme cross the private drawing interface. The host
-keeps physical GPU ownership and Threshold scans out the guest frame.
+The private drawing interface carries the phase, theme and a built-in
+palette number. The host keeps physical GPU ownership and Threshold
+scans out the guest frame. The [optimized guest link](adr/0376-preview-ember-tide-within-the-workspace-budget.md)
+uses instruction-relative addressing within the existing fixed workspace.
 
 ## Hosted Radeon renderer
 

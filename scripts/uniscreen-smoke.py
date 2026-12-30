@@ -475,6 +475,7 @@ def exec_anomalous_uniscreen_check_card_motion(vm):
     vm.key("c")
     vm.screen("cards-enabled", *enabled)
     vm.key("up")
+    vm.key("up")
     vm.key("ret")
     vm.screen("cards-disabled", *disabled, (213, 440, 0xC44E3A))
     vm.key("esc")
@@ -562,6 +563,94 @@ def exec_anomalous_uniscreen_check_tide(vm):
     vm.wait('"resources_restored":true')
 
 
+# Keep these samples outside the preview controls, UNIBAR and card bounds.
+# A successful Apply must retain the actual shader frame from the preview.
+def exec_anomalous_uniscreen_tune_pixels(pixels, name):
+    expected = {
+        "lagoon": "726508ceeea3d9d91e4b52bad77062281db4617a92a539e862583e35656412d4",
+        "iris": "33e99453aa0272b8bd05486b3da85f1efdb42a6c194c5e148407238a5150bfa8",
+        "iris-last": "6ffca079d9e0ea6b9ec57e4f57783dae1531f5cb1863741a1fb8f1da2f3005b2",
+        "lagoon-144": "6262f9cba4dc619141f2324c6084464d28e09ba4b097023eba3c8047bbdce95d",
+        "lagoon-light": "a4d386a55f0ca87a26260e0025909eed92c42e352af9b5dbaf27c90112f566af",
+        "iris-light": "691e357ab2a4152480929cff3f37ffbef092b8122637702d2c43e21d56135773",
+    }
+    if sha256(pixels[50 * 3072:176 * 3072]).hexdigest() != expected[name]:
+        raise RuntimeError(f"unexpected Ember tide preview or applied frame for {name}")
+
+
+def exec_anomalous_uniscreen_check_tune(vm):
+    def keys(*codes):
+        for code in codes:
+            vm.key(code)
+
+    def check(name, sample, *, quiet=False):
+        pixels = vm.screen("tune-" + name, quiet=quiet)
+        exec_anomalous_uniscreen_tune_pixels(pixels, sample)
+        return pixels
+
+    vm.frame()
+    move, click = exec_anomalous_uniscreen_pointer(vm)
+    keys("c", "up", "ret", "down")
+    lagoon = check("lagoon", "lagoon", quiet=True)
+    keys("down", "left")
+    check("wrap", "iris-last")
+    keys("right")
+    check("iris", "iris")
+    keys("esc")
+    vm.screen("tune-cancel", (213, 499, 0xC24D3A), (792, 314, 0xC44E3A), quiet=True)
+    # Settings search borrows the page and restores its selected row.
+    keys("slash", "t", "u", "n", "e", "ret", "down")
+    if check("from-settings", "lagoon") != lagoon:
+        raise RuntimeError("cancelled draft leaked into Settings search")
+    keys("esc")
+    vm.screen("tune-back", (213, 499, 0xC24D3A), (792, 314, 0xC44E3A))
+    keys("esc")
+    vm.key("ctrl", "k", frames=2)
+    keys("i", "r", "i", "s", "ret")
+    click(495, 632)
+    check("pointer", "iris")
+    move(300, 693)
+    vm.button(True)
+    move(195, 716)
+    check("clamp-first", "iris")
+    vm.key("a")
+    move(801, 655)
+    vm.button(False)
+    check("clamp-last", "iris-last", quiet=True)
+    click(381, 632)
+    click(382, 693)
+    scrubbed = check("scrub", "lagoon-144")
+    vm.key("shift", "right", frames=2)
+    stepped = vm.screen("tune-step")
+    region = slice(50 * 3072, 176 * 3072)
+    if stepped[region] in (lagoon[region], scrubbed[region]):
+        raise RuntimeError("phase adjustment failed to move the preview")
+    vm.key("shift", "left", frames=2)
+    check("step-back", "lagoon-144")
+    click(967, 16)
+    # Move away from the restored UNIBAR before its hint obscures the strip.
+    move(932, 648)
+    check("applied", "lagoon-144", quiet=True)
+    keys("tab")
+    check("other-desk", "lagoon-144")
+    keys("c", "up", "ret", "home")
+    check("home", "lagoon")
+    vm.key("spc")
+    vm.frame(3)
+    active = vm.screen("tune-play")
+    vm.count = vm.presented()
+    vm.frame(3)
+    if vm.screen("tune-playing")[region] == active[region]:
+        raise RuntimeError("preview playback did not advance")
+    vm.key("esc", frames=0)
+    vm.screen("tune-stop", (213, 499, 0xC24D3A), quiet=True)
+    keys("esc")
+    check("restored", "lagoon-144", quiet=True)
+    vm.key("q", frames=0)
+    vm.wait('"reason":"task_exit"')
+    vm.wait('"resources_restored":true')
+
+
 def exec_anomalous_uniscreen_check_motion(vm):
     vm.frame()
     vm.motion(-92, -115)
@@ -641,11 +730,11 @@ def exec_anomalous_uniscreen_check_palette(vm):
     vm.key("slash")
     vm.screen("find-settings", settings, palette_selection)
     vm.key("shift", "tab", frames=2)
-    vm.screen("find-wrap", settings, (318, 397, 0x494643))
+    vm.screen("find-wrap", settings, (318, 444, 0x494643))
     vm.key("tab")
     vm.screen("find-wrap-back", settings, palette_selection, (318, 585, 0x494643))
     vm.key("right")
-    vm.screen("find-last-page", settings, (318, 397, 0x494643))
+    vm.screen("find-last-page", settings, (318, 444, 0x494643))
     vm.key("left")
     # The 25th letter must be ignored. Cross both query banks on delete.
     type_words("screen resolution outputq")
@@ -1014,8 +1103,8 @@ def exec_anomalous_uniscreen_check_palette_pointer(vm):
     click(648, 93)
     vm.screen("find-click", (649, 169, 0xC44E3A), palette_selection)
     click(749, 570)
-    vm.screen("find-click-next", (318, 397, 0x494643))
-    click(661, 382)
+    vm.screen("find-click-next", (318, 444, 0x494643))
+    click(661, 429)
     vm.screen("find-click-previous", palette_selection, (318, 585, 0x494643))
     click(599, 146)
     for key in "drawer":
@@ -1257,6 +1346,8 @@ if __name__ == "__main__":
         exec_anomalous_uniscreen_check_motion(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_tide(machine)
+    with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_tune(machine)
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_card_motion(machine)
     with boot(Path(sys.argv[1]), *exec_anomalous_uniscreen_panel(1280, 800)) as machine:
