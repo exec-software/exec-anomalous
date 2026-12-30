@@ -633,6 +633,9 @@ mod display_pci;
 // consumer yet, so its items are allowed to be dead inside the module.
 mod pci;
 
+// ADR 0391. Kernel-private firmware discovery, likewise without a consumer.
+mod acpi;
+
 #[cfg(test)]
 mod workspace_mailbox;
 

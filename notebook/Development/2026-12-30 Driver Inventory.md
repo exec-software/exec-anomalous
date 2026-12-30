@@ -112,7 +112,7 @@ This series begins at 0390 to leave headroom. Reserved:
 | Number | Subject | State |
 | --- | --- | --- |
 | 0390 | Enumerate PCI devices and size their regions | Written; implemented at `6d23e4dd`, pending QEMU evidence |
-| 0391 | Discover platform topology from ACPI | Reserved |
+| 0391 | Discover platform topology from ACPI | Written; implemented, pending firmware evidence |
 | 0392 | Route interrupts through the local APIC and IOAPIC | Reserved |
 | 0393 | Establish a monotonic platform timebase | Reserved |
 | 0394 | Admit device-initiated memory access | Reserved |
@@ -129,9 +129,13 @@ before adding a number past 0395; several unpushed branches carry high numbers.
    `display_pci.rs` into it is deliberately deferred until the enumerator has
    hardware evidence. **Remaining on this record:** give it a boot-path
    consumer and run it on a live q35 machine. Until then it is unqualified.
-2. **ACPI discovery.** ADR 0391. RSDP, XSDT, MADT, MCFG. MCFG is what gives
-   enumeration memory-mapped configuration access instead of the `0xcf8`
-   port pair, which the current code notes cannot be shared.
+2. **ACPI discovery.** ADR 0391. Landed as
+   [`acpi.rs`](../../kernel/src/arch/x86_64/acpi.rs) with 23 host fixtures:
+   RSDP search, root walk, MADT and MCFG. **Remaining:** a boot-path consumer
+   and evidence from real firmware. MCFG is what gives enumeration
+   memory-mapped configuration access instead of the `0xcf8` port pair, which
+   cannot be shared; switching ADR 0390 over to it is a change to that record,
+   not this one.
 3. **APIC and IOAPIC.** ADR 0392. Needed before any PCI interrupt can land.
    Retires the PIC to a masked fallback.
 4. **Timebase.** ADR 0393. HPET for calibration, TSC deadline for scheduling.
@@ -192,9 +196,11 @@ Picking this up mid-stream:
   claims a general mechanism it has not measured fails the project's standard
   for compatibility and performance claims.
 
-### Starting ADR 0391, ACPI discovery
+### ADR 0391, ACPI discovery — done, as described below
 
-This is the next record and the one that unblocks the most. Shape it as:
+Implemented on 2026-12-30. The notes below were written before the work and
+held up, with one correction marked in place. Kept because they explain why
+the parser is shaped the way it is.
 
 - Find the RSDP. Under the legacy BIOS path Threshold uses, that means the
   EBDA pointer at physical `0x40e` and then the `0xe0000`-`0xfffff` window, on
@@ -217,9 +223,14 @@ This is the next record and the one that unblocks the most. Shape it as:
   window fails closed rather than reading beyond it. Fixtures should include a
   truncated table, a bad checksum, a zero-length entry and a loop in the entry
   list, because firmware input is not trustworthy.
-- `kernel/src/memory/` cannot map arbitrary physical memory for reading yet.
-  Check [`physical_window.rs`](../../kernel/src/arch/x86_64/physical_window.rs)
-  and [`physical_access.rs`](../../kernel/src/arch/x86_64/physical_access.rs)
-  first. If neither gives a bounded read-only window over firmware memory,
-  that window is part of ADR 0391's work rather than a prerequisite to route
-  around.
+- **No physical-memory window was needed, contrary to what this section first
+  said.** Threshold's bootstrap page tables identity-map every address strictly
+  below 4 GiB (`boot/threshold/x86_64/stage_2.S`, line 526), and the kernel
+  already reads physical memory that way: the VGA text cells at `0xb8000` and
+  the inherited framebuffer are both plain raw pointers in
+  `console/framebuffer.rs`. Discovery runs on those tables, on the boot
+  processor, before another mapping is installed, so the window is 4 GiB and
+  the only requirement is to refuse anything outside it. `physical_access.rs`
+  is a feature-gated aperture for allocator-owned RAM and is the wrong tool
+  here. Anything that must read firmware memory above 4 GiB, or after the
+  kernel installs its own tables, does need a window — but ADR 0391 did not.
