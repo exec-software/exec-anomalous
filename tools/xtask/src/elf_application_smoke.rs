@@ -71,6 +71,7 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 }
 
 fn verify_records(transcript: &str) -> Result<run_evidence, String> {
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let lines = transcript
         .lines()
         .map(str::trim)

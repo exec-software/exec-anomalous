@@ -56,6 +56,7 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 }
 
 fn verify_records(transcript: &str) -> Result<run_evidence, String> {
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let lines = transcript
         .lines()
         .map(str::trim)
@@ -215,6 +216,14 @@ mod tests {
             })
             .collect::<Vec<_>>();
         format!("{{{}}}", fields.join(","))
+    }
+
+    #[test]
+    fn ndk_guest_accepts_the_complete_no_device_report_before_the_application() {
+        let recorded = network_device_smoke::with_absent_device_records(&valid_transcript());
+        verify_transcript(&recorded).unwrap();
+        let wrong = recorded.replace("\"opened\":false", "\"opened\":true");
+        assert!(verify_transcript(&wrong).is_err());
     }
 
     #[test]

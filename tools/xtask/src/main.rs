@@ -9000,6 +9000,7 @@ fn verify_semantic_surface_transport_transcript_with_probe_directories(
         "transcript",
         probe_directories,
     )?;
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut records = Vec::new();
     for (index, line) in transcript.lines().enumerate() {
         if line.is_empty() || !line.starts_with('{') {
@@ -11092,6 +11093,7 @@ fn verify_interrupt_transcript(transcript: &str) -> Result<interrupt_run_evidenc
         return Err("interrupt smoke leaked the private input probe into COM1".into());
     }
 
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut fault_path_line = None;
     let mut lifecycle_records = Vec::new();
     let mut observed_serial_events = Vec::new();
@@ -12697,6 +12699,7 @@ fn verify_input_wait_transcript(transcript: &str) -> Result<(), String> {
         }
     }
 
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut records = Vec::new();
     for (index, framed_line) in transcript.split_terminator('\n').enumerate() {
         let line = if uses_crlf {
@@ -13022,6 +13025,7 @@ fn verify_scheduler_transcript(
         }
     }
 
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut records = Vec::new();
     for (index, line) in transcript.lines().enumerate() {
         let line = line.trim();
@@ -13559,6 +13563,7 @@ fn verify_supervision_transcript(
         }
     }
 
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut records = Vec::new();
     for (index, line) in transcript.lines().enumerate() {
         let line = line.trim();
@@ -14344,6 +14349,7 @@ fn verify_shell_vessel_transcript(
         }
     }
 
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut records = Vec::new();
     for (index, line) in transcript.lines().enumerate() {
         let line = line.trim();
@@ -15259,6 +15265,7 @@ fn verify_display_vessel_transcript(transcript: &str) -> Result<(), String> {
         return Err("display-vessel transcript exposed the fixture marker".into());
     }
 
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut records = Vec::new();
     for (index, line) in transcript.lines().enumerate() {
         let line = line.trim();
@@ -15358,6 +15365,7 @@ fn verify_supervised_renderer_transcript(
         }
     }
 
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let transcript_body = transcript.strip_suffix("\r\n").ok_or_else(|| {
         "supervised-renderer transcript lacks canonical CRLF termination".to_string()
     })?;
@@ -15529,6 +15537,7 @@ fn verify_semantic_presentation_transcript(
     protected_probes: &[Vec<u8>],
 ) -> Result<(), String> {
     reject_semantic_presentation_probes(transcript.as_bytes(), "transcript", protected_probes)?;
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let body = transcript.strip_suffix("\r\n").ok_or_else(|| {
         "semantic-presentation transcript lacks canonical CRLF termination".to_string()
     })?;
@@ -16360,6 +16369,7 @@ fn verify_rite_transcript(transcript: &str) -> Result<(), String> {
         return Err("rite smoke transcript exposed the private console sentinel".into());
     }
 
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut records = Vec::new();
     for (index, line) in transcript.lines().enumerate() {
         let line = line.trim();
@@ -16614,6 +16624,7 @@ fn verify_control_transcript(transcript: &str) -> Result<(), String> {
             return Err("control smoke transcript exposed the private payload marker".into());
         }
     }
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut records = Vec::new();
     for (index, line) in transcript.lines().enumerate() {
         let line = line.trim();
@@ -17694,7 +17705,7 @@ Usage:\n\
   cargo xtask smoke-linux-loader-cat boot and verify pinned cat at two RAM sizes\n\
   cargo xtask verify-linux-loader-cat-transcript LOG verify cat against its retained artifacts\n\
   cargo xtask build-android-linker build the Android 16 linker observation image\n\
-  cargo xtask smoke-android-linker verify Android linker startup through BSS naming at two RAM sizes\n\
+  cargo xtask smoke-android-linker verify Android linker startup through libc globals protection at two RAM sizes\n\
   cargo xtask verify-android-linker-transcript LOG verify a run against retained Android inputs\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
@@ -17853,6 +17864,36 @@ mod tests {
 
     fn verify_test_shell_vessel_transcript(transcript: &str) -> Result<(), String> {
         verify_shell_vessel_transcript(transcript, test_shell_vessel_fault_address)
+    }
+
+    #[test]
+    fn no_device_boot_preserves_the_early_and_interrupt_profile_checks() {
+        use network_device_smoke::with_absent_device_records as current;
+        verify_control_transcript(&current(&valid_control_transcript())).unwrap();
+        verify_rite_transcript(&current(&valid_rite_transcript())).unwrap();
+        verify_test_scheduler_transcript(&current(&valid_scheduler_transcript())).unwrap();
+        verify_test_supervision_transcript(&current(&valid_supervision_transcript())).unwrap();
+        verify_test_shell_vessel_transcript(&current(&valid_shell_vessel_transcript())).unwrap();
+        verify_input_wait_transcript(&current(&valid_input_wait_transcript())).unwrap();
+        let captured =
+            current(&valid_semantic_presentation_transcript()).replace('\n', "\r\n") + "\r\n";
+        verify_semantic_presentation_transcript(
+            &captured,
+            test_semantic_presentation_source_pages,
+            test_semantic_presentation_renderer_pages,
+            &[],
+        )
+        .unwrap();
+        let malformed = captured.replace("kernel.interrupts.ready", "kernel.interrupts.unknown");
+        assert!(
+            verify_semantic_presentation_transcript(
+                &malformed,
+                test_semantic_presentation_source_pages,
+                test_semantic_presentation_renderer_pages,
+                &[],
+            )
+            .is_err()
+        );
     }
 
     fn temporary_file(label: &str) -> PathBuf {

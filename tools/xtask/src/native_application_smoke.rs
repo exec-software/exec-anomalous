@@ -347,9 +347,10 @@ fn capture(image: &Path, directory: &Path, profile: smoke_profile) -> Result<(),
             "native application host-quit capture exited with {status}"
         ));
     }
-    (profile.verify)(&read_bounded_optional_utf8_file(&log, transcript_limit)?)?;
+    let transcript = read_bounded_optional_utf8_file(&log, transcript_limit)?;
+    (profile.verify)(&transcript)?;
     (profile.verify_frame)(&read_frame(&frame_path)?)?;
-    fs::write(&receipt_path, format!("{{\"schema\":1,\"boot_kind\":\"host_quit_capture\",\"isa_debug_exit\":false,\"host_exit_status\":0,\"transcript_records\":{},\"width\":1024,\"height\":768,\"verified_x\":32,\"verified_y\":32,\"verified_width\":384,\"verified_height\":24,\"verified_pixels\":9216}}\n", profile.records))
+    fs::write(&receipt_path, format!("{{\"schema\":1,\"boot_kind\":\"host_quit_capture\",\"isa_debug_exit\":false,\"host_exit_status\":0,\"transcript_records\":{},\"width\":1024,\"height\":768,\"verified_x\":32,\"verified_y\":32,\"verified_width\":384,\"verified_height\":24,\"verified_pixels\":9216}}\n", transcript.lines().count()))
         .map_err(|error| format!("retain native application capture receipt: {error}"))?;
     println!(
         "native application public frame verified; retained {} and {}",
@@ -522,6 +523,7 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 }
 
 pub(super) fn verify_records(transcript: &str) -> Result<run_evidence, String> {
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut records = Vec::new();
     for (index, line) in transcript.lines().enumerate() {
         let line = line.trim();
