@@ -711,7 +711,7 @@ Oculus, Vesper Radeon, Vesper EDID and Atoma.
 and the workspace development kernel with the Oculus Ny entry. No display
 server or Lambda checkout is required in the image. Use **/** to explore
 the UNIBAR, **Ctrl+K** to search,
-**Tab** to switch desks, **D** for the drawer, **M** to toggle particle motion, **C** for the
+**Tab** to switch desks, **D** for the drawer, **M** to toggle canvas motion, **C** for the
 canvas, **S** for Settings and **Q** from a desk to return
 to the bootstrap shell. Type `desktop` there to start a fresh session.
 Search for **Atoma** in the palette to open the native connection status.
@@ -730,6 +730,11 @@ a Home reversal queued before the first idle step, a stationary desktop
 after settling and a single presentation when the preference is off.
 The particle test checks drift, a click ripple, input accounting and idle
 suppression while the pointer is held, while Canvas is open and on Plain.
+Search for `shader` to select Ember tide or press **C**, **Down** three
+times, **Enter**, then **Escape**. The shader test checks the paused
+background across desks, the light palette, visible drift under a steady
+UNIBAR and idle suppression behind Canvas. The queue test resizes a card
+before selecting the shader, then forces a renderer timeout in Display.
 The resize test compares Geometry's pixels after undo and redo, exercises
 both grips on both desks, and checks the minimum, the far edge, stage
 isolation, Home, Escape and release after a desk switch. Use

@@ -36,6 +36,9 @@ display_paths = {
     "reference": "b255610478c300cda6a26de15072b4799be41ed7f5083306b4fa96c2a0ebbcb9",
     "sdm1": "061aa46e1d2488e74ca42d8e406217b9756fe34c29c56ed7b5b6ab1cb5deb441",
     "sdm2": "c5a66842767b100b769cf77a8d7cd2b4f35ec0563827147f30d59aa8eeea89bf",
+    # Loss occurs over the shader. The later reopened page uses the field.
+    "tide-cpu": "9bedbb626bdb5b32ee58e5be9da5a7faa6e8a64dbc7fef76b7c6ff473dfef2f3",
+    "tide-retired": "40ba702d76eeb2568db536a4db1f1bf23c9dc7868a6281db25aba994e19c62fe",
     "retired": "d19a65db21c8d30f1d858010426c56a0ab70ae4710c68e092c71ac51b00c8fac",
 }
 
@@ -161,6 +164,8 @@ def exec_anomalous_uniscreen_queue_late_reply(fd, completed):
 def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
     def capture(name, *marks):
         pixels = vm.screen(f"queue-{source}-{name}", *marks)
+        if name in ("tide-dark", "tide-light", "tide-replayed"):
+            uniscreen.exec_anomalous_uniscreen_tide_pixels(pixels, light=name == "tide-light")
         display_open = name in ("display", "at-loss", "retired-display")
         if display_open:
             path = source
@@ -170,6 +175,8 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
                 elif source == "radeon":
                     tag = os.pread(queue[1], 4, 28)
                     path = {bytes(4): "radeon", sdma_tag: "sdm1", sdma_va_tag: "sdm2"}[tag]
+            if name == "at-loss":
+                path = "tide-" + path
             mask = bytes(pixels[(y * 1024 + x) * 3] >= 128
                          for left, top, right, bottom in display_regions
                          for y in range(top, bottom) for x in range(left, right))
@@ -216,6 +223,16 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
     vm.key("ctrl", "k", frames=2)
     capture("palette", uniscreen.palette_edge, uniscreen.palette_selection)
     vm.key("esc")
+    # Select the opaque canvas behind the resized cards. Include the
+    # blurred inlay, both palettes and a full CPU replay of this shader.
+    for key in ("c", "down", "down", "down", "ret"):
+        vm.key(key)
+    capture("tide-applied", (792, 356, 0xC44E3A))
+    vm.key("esc")
+    capture("tide-dark")
+    vm.key("t")
+    capture("tide-light")
+    vm.key("t")
     # Lose the renderer on the frame that opens Display. The rejected
     # scene replays on CPU, then the inlay must update without more input.
     for key in ("s", "down", "down"):
@@ -233,6 +250,9 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
         vm.key("ret")
         capture("at-loss")
     vm.key("esc")
+    capture("tide-replayed")
+    for key in ("c", "down", "down", "ret", "esc"):
+        vm.key(key)
     vm.key("tab")
     capture("recovered", (518, 31, 0xAA4635))
     vm.key("tab")

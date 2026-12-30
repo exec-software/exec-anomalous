@@ -7,6 +7,7 @@ const imports: &[&str] = &[
     "exec_anomalous_vessel_workspace_blur",
     "exec_anomalous_vessel_workspace_byte",
     "exec_anomalous_vessel_workspace_display_word",
+    "exec_anomalous_vessel_workspace_ember_tide",
     "exec_anomalous_vessel_workspace_glyph",
     "exec_anomalous_vessel_workspace_input",
     "exec_anomalous_vessel_workspace_layer",
