@@ -44,15 +44,8 @@ and their own native proofs.
 
 ## Verification
 
-Rebuild the retained edition from `tools/xtask/fixtures/native-mixed`
-with the NIL SDK at `8445a2de` and compare the exact bytes.
-
-```sh
-fixture_output=$(mktemp)
-"$NIL_SDK/nilcompiler" --quiet --no-bundle --no-stdlib \
-  --no-context-registration -I "$PWD" -o "$fixture_output" main.matrix probe/math.ny
-cmp "$fixture_output" mixed.nil
-```
+Rebuild the retained edition with the pinned compiler and compare the
+exact bytes. [Fixture reproduction](../../tools/xtask/fixtures/native-mixed/README.md)
 
 From the Anomalous root, run `./djinn run -- native-mixed-smoke`. The
 runner derives the profile and manifest and verifies both tasks in QEMU
