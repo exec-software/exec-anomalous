@@ -111,9 +111,12 @@ levels and both orders of the library arguments.
 Use `./djinn run -- darwin-discovery-run PROGRAM` for another client
 that follows either startup contract. The earlier clients exercise
 a failed write and a ten-byte retry. The [returning C example](../../docs/optional-runtime.md#returning-from-darwin-c-main)
-wrote 15 bytes and returned zero at both memory sizes. Its runtime
-can handle one complete stdout write of 1 to 256 bytes. Process
-arguments, the environment and multiple writes remain open.
+wrote 15 bytes and returned zero at both memory sizes. The
+[multiple-write example](../../docs/optional-runtime.md#multiple-writes-from-c)
+produced the same output in three calls. A fourth program wrote the
+same message twice, checking errno after each of four writes. Current
+limits are eight calls and 256 total bytes from one constant array.
+Process arguments, the environment and unrelated buffers remain open.
 [Build and run](../../docs/optional-runtime.md#darwin-image-discovery) ·
 [ADR 0314](../../docs/adr/0314-discover-darwin-images-at-boot.md)
 

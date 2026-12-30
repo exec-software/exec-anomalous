@@ -130,7 +130,7 @@ or pause motion and **T** to switch themes. Click the canvas for a ripple.
 **C** opens the source picker. Both desks share the choice until you
 leave the session. A fresh desktop starts with Particle field paused.
 
-To [preview a colour and frame](docs/adr/0375-preview-ember-tide-within-the-workspace-budget.md),
+To [preview a colour and frame](docs/adr/0376-preview-ember-tide-within-the-workspace-budget.md),
 search for `tune` in the palette. **Up** and **Down** cycle through
 Copper, Lagoon and Iris. Press **Space** to play or pause, or drag the
 timeline to stop on a frame. **Enter** applies the preview. **Escape**
@@ -252,8 +252,10 @@ it. Searches and changes to the view preserve the file's identity and history.
   The [discovery profile](docs/optional-runtime.md#darwin-image-discovery)
   loads separate executables against the same two libraries. Its
   [C main example](docs/optional-runtime.md#returning-from-darwin-c-main)
-  writes `Hello, Darwin!` and returns zero to the runtime. A separate Ny
-  service handles the traps. General macOS applications remain unsupported.
+  writes `Hello, Darwin!` and returns zero to the runtime. A second
+  [C example](docs/optional-runtime.md#multiple-writes-from-c) splits
+  that greeting across three calls. The Ny service handles each trap.
+  General macOS applications remain unsupported.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.

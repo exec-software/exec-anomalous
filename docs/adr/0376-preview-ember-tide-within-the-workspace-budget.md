@@ -1,4 +1,4 @@
-# ADR 0375 — Preview Ember tide within the workspace budget
+# ADR 0376 — Preview Ember tide within the workspace budget
 
 Accepted 2026-12-30 for the booted Uniscreen.
 
