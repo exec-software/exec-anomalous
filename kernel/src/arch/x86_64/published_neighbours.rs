@@ -79,14 +79,12 @@ pub(super) fn with_neighbours<R>(
 mod tests {
     use super::*;
 
+    // Both checks touch the same process-wide flag. Follow one borrow
+    // through refusal and release without a competing host test.
     #[test]
-    fn a_borrow_inside_a_borrow_is_refused_rather_than_handed_a_second_reference() {
+    fn nested_borrow_is_refused_until_the_outer_borrow_returns() {
         let inner = with_neighbours(|_| with_neighbours(|_| ())).expect("the outer borrow");
         assert_eq!(inner, Err(borrow_error::busy));
-    }
-
-    #[test]
-    fn the_table_is_borrowable_again_once_an_operation_returns() {
         assert!(with_neighbours(|known| known.known()).is_ok());
         assert!(with_neighbours(|known| known.known()).is_ok());
     }

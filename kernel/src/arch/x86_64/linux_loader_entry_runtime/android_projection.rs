@@ -28,10 +28,13 @@ pub(in crate::arch::x86_64) fn arguments(sequence: u64, raw: [u64; 6]) -> Option
         17 if matches!(raw, [0x5356_4d41, 0, 0x6018_d000, 0x1c000, 0x6000_d478, _]) => {
             Some([raw[0], raw[1], raw[2], raw[3], raw[4], 0])
         }
-        // Bionic asks for read-only access to four pages within its BSS.
-        18 if matches!(raw, [0x6019_8000, 0x4000, 1, ..]) => {
-            Some([raw[0], raw[1], raw[2], 0, 0, 0])
+        // Reuse the exact globals tuple checked by the mapping owner.
+        18..=20 => {
+            let request = crate::arch::x86_64::android_globals::change::at(sequence)?.request();
+            (raw[..3] == request).then_some([raw[0], raw[1], raw[2], 0, 0, 0])
         }
+        // gettid has no arguments. Even RDI may contain unrelated state.
+        21 => Some([0; 6]),
         _ => None,
     }
 }
@@ -40,7 +43,8 @@ pub(super) fn argument_count(sequence: u64) -> u64 {
     match sequence {
         11 => 1,
         12 => 6,
-        13 | 16 | 18 => 3,
+        13 | 16 | 18..=20 => 3,
+        21 => 0,
         14 => 2,
         15 | 17 => 5,
         _ => unreachable!(),
@@ -48,16 +52,16 @@ pub(super) fn argument_count(sequence: u64) -> u64 {
 }
 
 pub(super) fn frame(words: &[u64; 22], sequence: u64) -> [u64; 22] {
-    // linux_loader_reply::frame_words order. Include RAX, RCX, RDI, R11,
+    // linux_loader_reply::frame_words order. Include RAX, RCX, R11,
     // the trap metadata and the hardware return frame.
     let mut public = [0; 22];
-    for i in [0, 2, 6, 10, 15, 16, 17, 18, 19, 20, 21] {
+    for i in [0, 2, 10, 15, 16, 17, 18, 19, 20, 21] {
         public[i] = words[i];
     }
-    // Remaining syscall arguments in order after RDI.
-    for index in [5, 3, 9, 7, 8]
+    // Syscall arguments in Linux register order, starting at RDI.
+    for index in [6, 5, 3, 9, 7, 8]
         .into_iter()
-        .take(argument_count(sequence) as usize - 1)
+        .take(argument_count(sequence) as usize)
     {
         public[index] = words[index];
     }
@@ -180,19 +184,38 @@ mod tests {
     }
 
     #[test]
-    fn held_bss_protection_is_distinct_from_relro_and_hides_scratch() {
-        let raw = [0x6019_8000, 0x4000, 1, 9, 8, 7];
-        assert_eq!(arguments(18, raw), Some([raw[0], raw[1], 1, 0, 0, 0]));
-        assert_eq!(arguments(16, raw), None);
-        for i in 0..3 {
-            for bit in 0..64 {
-                let mut changed = raw;
-                changed[i] ^= 1 << bit;
-                assert_eq!(arguments(18, changed), None);
-            }
-        }
+    fn globals_permissions_are_ordered_and_exclude_scratch_registers() {
         let original = core::array::from_fn(|i| i as u64 + 1);
-        assert_eq!(frame(&original, 18), frame(&original, 16));
+        for (sequence, mode) in [(18, 1), (19, 3), (20, 1)] {
+            let raw = [0x6019_8000, 0x4000, mode, 9, 8, 7];
+            assert_eq!(
+                arguments(sequence, raw),
+                Some([raw[0], raw[1], mode, 0, 0, 0])
+            );
+            assert_eq!(arguments(16, raw), None);
+            for i in 0..3 {
+                for bit in 0..64 {
+                    let mut changed = raw;
+                    changed[i] ^= 1 << bit;
+                    assert_eq!(arguments(sequence, changed), None);
+                }
+            }
+            assert_eq!(frame(&original, sequence), frame(&original, 16));
+        }
+    }
+
+    #[test]
+    fn gettid_hides_even_the_first_argument_in_both_projections() {
+        let original = core::array::from_fn(|i| i as u64 + 1);
+        assert_eq!(argument_count(21), 0);
+        assert_eq!(arguments(21, [u64::MAX; 6]), Some([0; 6]));
+        assert_eq!(arguments(22, [0; 6]), None);
+        assert_eq!(
+            frame(&original, 21),
+            [
+                1, 0, 3, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 16, 17, 18, 19, 20, 21, 22
+            ],
+        );
     }
 
     #[test]

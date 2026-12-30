@@ -53,6 +53,8 @@ mod android_altstack_binding;
 #[cfg(all(test, feature = "android_linker_test"))]
 #[path = "x86_64/linux_loader_entry_runtime/android_exit_word.rs"]
 mod android_exit_word;
+#[cfg(feature = "android_linker_test")]
+mod android_globals;
 #[cfg(all(test, feature = "android_linker_test"))]
 #[path = "x86_64/owned_execution/android_name.rs"]
 mod android_name;
