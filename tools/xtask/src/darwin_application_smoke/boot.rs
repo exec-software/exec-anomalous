@@ -14,7 +14,7 @@ pub(super) fn verify(
     records: &mut Vec<structured_record>,
     legacy_count: usize,
     origin: source,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let current = origin == source::live
         || records.get(5).and_then(|r| record_string(r, "event")) == Some("kernel.network_device");
     let expected = if current {
@@ -25,7 +25,9 @@ pub(super) fn verify(
     if records.len() < expected {
         return Err("incomplete Darwin lifecycle".into());
     }
-    if records.len() > expected {
+    // The parser caps current logs by profile. Discovery may include
+    // additional write pairs only after the current boot reports.
+    if !current && records.len() > expected {
         return Err("empty, padded, extra or oversized Darwin record".into());
     }
     if current {
@@ -40,7 +42,8 @@ pub(super) fn verify(
         records.drain(8..13);
         records.remove(5);
     }
-    native_manifest_smoke::verify_boot(&records[..8])
+    native_manifest_smoke::verify_boot(&records[..8])?;
+    Ok(current)
 }
 
 fn verify_absent(record: &structured_record) -> Result<(), String> {

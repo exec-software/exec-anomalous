@@ -15,7 +15,7 @@ pub(super) struct program {
     catalog: [Vec<u8>; 2],
 }
 pub(super) struct observations {
-    pub buffer: String,
+    pub buffer: u64,
     pub write: String,
     pub exit: String,
     pub message: Vec<u8>,
@@ -68,7 +68,7 @@ impl program {
             .and_then(|s| s.strip_suffix(&[0]))
             .ok_or("expected Darwin output followed by NUL")?;
         let bounds = if plan.main_return(&self.bytes).is_some() {
-            1..=256
+            1..=max_output
         } else {
             10..=10
         };
@@ -220,7 +220,7 @@ impl program {
         }
         let (buffer, message) = self.message(&plan)?;
         Ok(observations {
-            buffer: format!("{buffer:#x}"),
+            buffer,
             write: format!("{:#x}", calls.base + 0x38d),
             exit: format!("{:#x}", calls.base + 0x3bd),
             message,

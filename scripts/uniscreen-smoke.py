@@ -163,7 +163,14 @@ snapped_card = (105, 195, 0xAA584E)
 conflict_ink = (271, 669, 0xAC4636)
 
 
-def exec_anomalous_uniscreen_check_display(vm, scenario="display"):
+def exec_anomalous_uniscreen_display(vm, scenario, *preview):
+    for key in ("s", "down", "down", "ret"):
+        vm.key(key)
+    return vm.screen(scenario, (224, 185, 0xB94B38), (224, 217, 0x403E3B),
+                     (213, 548, 0xBC4C38), *preview)
+
+
+def exec_anomalous_uniscreen_check_display(vm, scenario="display", *preview):
     # Check both ends of the private handoff. Hash only the adapter value, independent of pointer and desk state.
     multiple = scenario == "dual"
     lines = vm.log.read_text().splitlines()
@@ -180,10 +187,7 @@ def exec_anomalous_uniscreen_check_display(vm, scenario="display"):
         or e["scanout"] != "threshold" for e in events
     ):
         raise RuntimeError(f"unexpected PCI snapshot {events}")
-    for key in ("s", "down", "down", "ret"):
-        vm.key(key)
-    pixels = vm.screen(scenario, (224, 185, 0xB94B38), (224, 217, 0x403E3B),
-                       (213, 548, 0xBC4C38))
+    pixels = exec_anomalous_uniscreen_display(vm, scenario, *preview)
     # Threshold the ink to keep the softly blurred desk out of the mask.
     label = bytes(pixels[(y * 1024 + x) * 3] >= 170
                   for y in range(224, 245) for x in range(479, 709))
@@ -197,7 +201,7 @@ def exec_anomalous_uniscreen_check_display(vm, scenario="display"):
     # These are the rendered preferences, independent of the fixed scanout.
     # The base descriptor quantizes the requested clock in 10 kHz units.
     timing = bytes(pixels[(y * 1024 + x) * 3] >= 128
-                   for y in range(410, 435) for x in range(373, 585))
+                   for y in range(300, 325) for x in range(479, 691))
     expected_timing = {
         "display": "89c5a43aa0c237c7ff838cdb6b2090f25312dfb12be2058f3c971f1fe35ea657",  # 1280 x 800
         "wide": "1e69ea54f45638e7e83e68a1a60b59bc34cf9ed92156ff12d44ced199f5bc082",  # 1920 x 1080
@@ -232,6 +236,9 @@ def exec_anomalous_uniscreen_check_layers(vm):
         vm.key(key)
     vm.key("ret")
     vm.screen("wiring", (830, 14, 0x5E3229), (370, 296, 0xC44E3A), (370, 458, 0x96928C))
+    # The miniature shows the two routes in place of the desk cards.
+    exec_anomalous_uniscreen_display(vm, "display-wiring", (319, 243, 0xC44E3A), (319, 274, 0x96928C))
+    vm.key("esc")
     vm.key("esc")
     vm.key("s")
     vm.screen("dark-settings", (213, 184, 0xB74A37), (228, 184, 0x33312E))
@@ -402,7 +409,10 @@ def exec_anomalous_uniscreen_check_session(vm):
     vm.button(False)
     vm.frame(card_frames - 1)
     vm.screen("across", (233, 11, 0x994131), (490, 74, 0xAA4735), (532, 74, 0x3D3A37))
-    exec_anomalous_uniscreen_check_display(vm)
+    # The two split panes fill the desk with a narrow central gap.
+    exec_anomalous_uniscreen_check_display(
+        vm, "display", (233, 202, 0xBC4C38), (322, 320, 0xC44E3A),
+        (329, 202, 0x96928C), (418, 320, 0x96928C))
     vm.key("esc")
     # A disabled control must not dismiss Settings.
     vm.motion(-74, 0)
@@ -487,6 +497,71 @@ def exec_anomalous_uniscreen_check_card_motion(vm):
     settled("cards-settled", first_card, (533, 195, 0x403D3A))
 
 
+# This full-width strip stays clear of the UNIBAR, cards, and pointer
+# in both the ordinary and the resized queue traces. Pin phase zero so
+# two backends accidentally drawing the old field cannot agree to pass.
+def exec_anomalous_uniscreen_tide_pixels(pixels, *, light=False):
+    expected = ("98782dba1d0a557a8672c7472a62f4023d07d56e2c959d0da82d762df0e021c8" if light else
+                "9891b0e2aca2c4bb5b2edf2f949a2dc6284f7387a082d3ed6460e5aec4786b69")
+    if sha256(pixels[50 * 3072:176 * 3072]).hexdigest() != expected:
+        raise RuntimeError("wrong Ember tide backdrop or palette")
+
+
+def exec_anomalous_uniscreen_check_tide(vm):
+    vm.frame()
+    vm.key("ctrl", "k", frames=2)
+    for key in "shader":
+        vm.key(key)
+    vm.key("ret")
+    first = vm.screen("tide-from-search", quiet=True)
+    exec_anomalous_uniscreen_tide_pixels(first)
+    vm.key("tab")
+    exec_anomalous_uniscreen_tide_pixels(vm.screen("tide-other-desk", (518, 31, 0xAA4635)))
+    vm.key("t")
+    exec_anomalous_uniscreen_tide_pixels(vm.screen("tide-light"), light=True)
+    vm.key("t")
+    vm.key("tab")
+    vm.key("m")
+    vm.frame(2)
+    before = vm.screen("tide-live")
+    vm.count = vm.presented()
+    vm.frame(4)
+    after = vm.screen("tide-drift")
+    strip = slice(50 * 3072, 176 * 3072)
+    if sum(a != b for a, b in zip(before[strip], after[strip])) < 10000:
+        raise RuntimeError("Ember tide did not animate")
+    if before[:32 * 3072] != after[:32 * 3072]:
+        raise RuntimeError("shader motion changed the UNIBAR")
+    vm.motion(-92, -115)
+    vm.motion(0, -117)
+    vm.button(True)
+    ring = vm.screen("tide-ripple", quiet=True)
+    # The antialiased stroke retains a trace of the moving background.
+    for x in (403, 437):
+        start = (152 * 1024 + x) * 3
+        rgb = ring[start:start + 3]
+        if any(abs(c - ink) > 4 for c, ink in zip(rgb, (152, 67, 52))):
+            raise RuntimeError(f"missing Ember tide ripple at {x},152")
+    vm.button(False)
+    vm.frame(3)
+    vm.key("c", frames=0)
+    vm.screen("tide-inlay", (792, 356, 0xC44E3A), quiet=True)
+    vm.key("esc")
+    vm.frame(2)
+    vm.key("m", frames=0)
+    held = vm.screen("tide-paused", quiet=True)
+    if held[strip] == first[strip]:
+        raise RuntimeError("pausing Ember tide reset its phase")
+    vm.key("t")
+    vm.screen("tide-paused-light", quiet=True)
+    vm.key("t")
+    if vm.screen("tide-paused-dark", quiet=True)[strip] != held[strip]:
+        raise RuntimeError("switching themes changed the paused phase")
+    vm.key("q", frames=0)
+    vm.wait('"reason":"task_exit"')
+    vm.wait('"resources_restored":true')
+
+
 def exec_anomalous_uniscreen_check_motion(vm):
     vm.frame()
     vm.motion(-92, -115)
@@ -494,6 +569,7 @@ def exec_anomalous_uniscreen_check_motion(vm):
     vm.key("m")
     vm.frame(2)
     before = vm.screen("drift-a")
+    vm.count = vm.presented()
     vm.frame(4)
     after = vm.screen("drift-b")
     field = slice(64 * 3072, 190 * 3072)
@@ -565,11 +641,11 @@ def exec_anomalous_uniscreen_check_palette(vm):
     vm.key("slash")
     vm.screen("find-settings", settings, palette_selection)
     vm.key("shift", "tab", frames=2)
-    vm.screen("find-wrap", settings, (318, 350, 0x494643))
+    vm.screen("find-wrap", settings, (318, 397, 0x494643))
     vm.key("tab")
     vm.screen("find-wrap-back", settings, palette_selection, (318, 585, 0x494643))
     vm.key("right")
-    vm.screen("find-last-page", settings, (318, 350, 0x494643))
+    vm.screen("find-last-page", settings, (318, 397, 0x494643))
     vm.key("left")
     # The 25th letter must be ignored. Cross both query banks on delete.
     type_words("screen resolution outputq")
@@ -739,6 +815,10 @@ def exec_anomalous_uniscreen_check_resize(vm):
     vm.screen("resize-switch", (518, 31, 0xAA4635), minimum)
     vm.key("tab")
     vm.screen("resize-switch-back", workspace_tab, limit)
+    # The left card is smaller. The selected right card reaches the limit.
+    exec_anomalous_uniscreen_display(
+        vm, "display-resized", (241, 225, 0x94908A), (301, 284, 0x96928C),
+        (329, 225, 0xC44E3A), (418, 320, 0xC44E3A))
 
 
 def exec_anomalous_uniscreen_check_divider(vm):
@@ -849,7 +929,11 @@ def exec_anomalous_uniscreen_check_shortcuts(vm):
     # Give D to motion. Resetting Drawer may not displace that owner.
     keys("esc", "up", "ret", "d", "down")
     vm.key("ctrl", "backspace", frames=2)
-    vm.screen("keys-blocked", unbound, conflict_ink, (416, 671, 0xD5D2CD), (450, 671, 0xD7D4CF), (786, 550, 0xD6D3CF))
+    blocked = vm.screen("keys-blocked", unbound, conflict_ink, (786, 550, 0xD6D3CF))
+    owner = bytes(blocked[(y * 1024 + x) * 3] >= 156
+                  for y in range(659, 687) for x in range(300, 550))
+    if sha256(owner).hexdigest() != "0cec731b3e982c7f3d37f4372dba4ccfd8ea0ea6b993b18344950b61f0455d03":
+        raise RuntimeError("reset conflict must identify Enable canvas motion")
     # Repeated Enter cannot commit. Escape and Cancel preserve both edits.
     keys("down", "ret", "ret")
     vm.screen("keys-confirm", confirm, unbound)
@@ -930,8 +1014,8 @@ def exec_anomalous_uniscreen_check_palette_pointer(vm):
     click(648, 93)
     vm.screen("find-click", (649, 169, 0xC44E3A), palette_selection)
     click(749, 570)
-    vm.screen("find-click-next", (318, 350, 0x494643))
-    click(661, 335)
+    vm.screen("find-click-next", (318, 397, 0x494643))
+    click(661, 382)
     vm.screen("find-click-previous", palette_selection, (318, 585, 0x494643))
     click(599, 146)
     for key in "drawer":
@@ -1172,6 +1256,8 @@ if __name__ == "__main__":
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_motion(machine)
     with boot(Path(sys.argv[1])) as machine:
+        exec_anomalous_uniscreen_check_tide(machine)
+    with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_card_motion(machine)
     with boot(Path(sys.argv[1]), *exec_anomalous_uniscreen_panel(1280, 800)) as machine:
         exec_anomalous_uniscreen_check_session(machine)
@@ -1183,7 +1269,10 @@ if __name__ == "__main__":
         exec_anomalous_uniscreen_check_display(machine, "missing")
     with boot(Path(sys.argv[1]), *exec_anomalous_uniscreen_panel(1920, 1080)) as machine:
         machine.frame()
-        exec_anomalous_uniscreen_check_display(machine, "wide")
+        # Opposite corners of each free card at 3/16 scale in the fixed output.
+        exec_anomalous_uniscreen_check_display(
+            machine, "wide", (241, 225, 0xC14D39), (320, 298, 0xC44E3A),
+            (329, 225, 0x96928C), (408, 298, 0x96928C))
     with boot(Path(sys.argv[1])) as machine:
         exec_anomalous_uniscreen_check_layers(machine)
     print("Uniscreen guest smoke passed")

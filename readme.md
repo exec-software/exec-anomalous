@@ -121,12 +121,18 @@ Press **Tab** to switch desks or **Ctrl+K** to find commands, settings and
 shortcut bindings. Hover over an icon or press **/** to explore the UNIBAR.
 Use **Tab** on a tooltip to reach a related action such as **Personalize
 canvas** from Settings. **D** opens the drawer. Drag the preview in
-**Settings → Drawer settings** to change its position. Press **M** to
-enable particle motion and click the canvas for a ripple. **Q** from the
+**Settings → Drawer settings** to change its position. **Q** from the
 desk returns to the shell.
 
+To try the [Ember tide shader](docs/adr/0374-render-ember-tide-on-uniscreen.md),
+press **Ctrl+K**, type `shader` and press **Enter**. Press **M** to start
+or pause motion and **T** to switch themes. Click the canvas for a ripple.
+**C** opens the source picker. Both desks share the choice until you
+leave the session. A fresh desktop starts with Particle field paused.
+
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
-the desktop on the CPU by default. **Settings → Display** shows the PCI adapter
+the desktop on the CPU by default. **Settings → Display** shows the
+active desk in miniature, the PCI adapter
 identified by [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
 and the preferred timing reported by [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)
 when available. The guest keeps the boot framebuffer. Search the palette
@@ -147,9 +153,11 @@ Vesper [wakes the waiting guest](docs/adr/0357-wake-the-queued-desktop.md)
 when it publishes a result. Anomalous [copies it once into private memory](docs/adr/0293-stage-queued-rgb8-directly.md)
 and rechecks the receipt. On compatible Q35 displays, it
 [writes eight pixels at a time](docs/adr/0359-widen-queued-framebuffer-transfers.md)
-and verifies the full frame. **Settings → Display** shows the renderer
-alongside the guest adapter and Threshold scanout.
-If the renderer stops responding, the guest replays the frame on CPU.
+and verifies the full frame. In **Settings → Display**, follow the
+[display path](docs/adr/0373-show-the-live-uniscreen-display-path.md)
+from Radeon through OpenGL or SDMA to Threshold. If the renderer stops
+responding, the guest replays the frame on CPU. An open Display inlay
+immediately shows **CPU fallback**.
 
 On the reference 8060S, run `./djinn run -- vesper-sdma-probe` to check
 the active device before boot. `./djinn run -- uniscreen-sdma-prefer-run`
@@ -238,8 +246,10 @@ it. Searches and changes to the view preserve the file's identity and history.
   The [discovery profile](docs/optional-runtime.md#darwin-image-discovery)
   loads separate executables against the same two libraries. Its
   [C main example](docs/optional-runtime.md#returning-from-darwin-c-main)
-  writes `Hello, Darwin!` and returns zero to the runtime. A separate Ny
-  service handles the traps. General macOS applications remain unsupported.
+  writes `Hello, Darwin!` and returns zero to the runtime. A second
+  [C example](docs/optional-runtime.md#multiple-writes-from-c) splits
+  that greeting across three calls. The Ny service handles each trap.
+  General macOS applications remain unsupported.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.
@@ -302,7 +312,7 @@ these two options. All three general-register layouts can share one catalog.
 
 To run a C or C++ program with floating-point arguments and results, compile
 with Dimension's `--x87-sse2` option and use the large or expanded layout.
-The same loader command selects the [eager CPU profile](docs/adr/0373-own-console-floating-point-state.md)
+The same loader command selects the [eager CPU profile](docs/adr/0376-own-console-floating-point-state.md)
 from the approved files. Keep floating-point programs together on a
 separate disk. The launcher checks the kernel's CPU profile before sending
 a program. This pre-alpha profile excludes AVX and threading.
