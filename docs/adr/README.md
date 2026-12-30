@@ -363,6 +363,8 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0355 — The rules as data](0355-the-rules-as-data.md) — Accepted one flat record per rule, `null` meaning any, and a pin on the opening policy's content; the control widened a rule to every sender on earth and every other field in the run stayed identical.
 - [0356 — Protect Bionic's libc globals](0356-protect-bionic-libc-globals.md) — Follow one thread through three protection changes inside its named BSS.
 
+- [0358 — Verify boot reports by profile](0358-verify-boot-reports-by-profile.md) — Check live device reports, preserve archived replay and keep combined Ny and network test builds consistent.
+
 ### Decision numbers in earlier branches
 
 The console vessel record moved from 0269 to 0272 when the Radeon record
