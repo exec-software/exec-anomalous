@@ -119,9 +119,7 @@ UNITS = {
     # Guest projects that predate the gigarepo naming scheme. Both are pinned
     # from the repositories their consumers already reference, so `repo` names
     # each one rather than deriving it from the mount path. See ADR 0284.
-    "grimoire/hag": unit(
-        "93c464c6c6256b142bb0cef3bae3f3eb03b63326", "v4", False, repo="exec-hag"
-    ),
+    "grimoire/hag": unit("93c464c6c6256b142bb0cef3bae3f3eb03b63326", "v4", False, repo="exec-hag"),
     "vessels/beholdd": unit(
         "acd1a7b4a129d28fe6f8891eb4c7cff2a9e0173e", "v6", False, repo="exec-beholdd"
     ),
