@@ -85,6 +85,36 @@ class AuditTests(unittest.TestCase):
             os.umask(previous_umask)
         return status, output.getvalue(), scans
 
+    @unittest.skipUnless(os.getenv("ANOMALOUS_TEST_GITLEAKS"), "optional pinned scanner check")
+    def test_beholdd_public_header_digest_matches_only_its_two_records(self):
+        scanner = os.environ["ANOMALOUS_TEST_GITLEAKS"]
+        version = subprocess.check_output([scanner, "version"], text=True)
+        self.assertEqual(version.strip().removeprefix("v"), audit.SCANNER_VERSION)
+        config = Path(audit.__file__).resolve().parents[1] / ".gitleaks.toml"
+        folder = self.exported / "vessels/beholdd/tools/hip"
+        folder.mkdir(parents=True)
+        # The reviewed public checksum in both September qualification reports.
+        digest = "0c2270e8f18150798e969daec4838ef84d0bc761394ecc933268e8eda149b37e"
+        line = "hip_runtime_api_header_sha256=" + digest
+        expected = set()
+        for kind in ("results", "static"):
+            path = folder / f"graph-replay-{kind}-2026-09-08.md"
+            path.write_text(f"{line}\n{line}\n{line[:-1]}0\nother_{line}\n")
+            expected.update((path, number) for number in (3, 4))
+        for path in (folder / "other.md", self.exported / "graph-replay-static-2026-09-08.md"):
+            path.write_text(line + "\n")
+            expected.add((path, 1))
+
+        self.reports.mkdir(mode=0o700)
+        self.assertEqual(
+            audit.run_scan(scanner, "dir", self.exported, config, self.reports),
+            (1, len(expected)),
+        )
+        findings = json.loads((self.reports / "dir.json").read_text())
+        self.assertEqual(
+            {(Path(row["File"]), row["StartLine"]) for row in findings}, expected
+        )
+
     def test_snapshot_includes_tracked_and_untracked_but_not_untracked_ignored(self):
         (self.repository / ".gitignore").write_text("*.local\n")
         (self.repository / "tracked.local").write_text("tracked\n")
