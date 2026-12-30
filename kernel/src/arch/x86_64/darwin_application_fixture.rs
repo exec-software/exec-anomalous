@@ -195,7 +195,7 @@ const retry_carry: u64 = if cfg!(feature = "darwin_c_test") {
     1
 };
 const invalid_fd: u64 = u32::MAX as u64; // MOV -1 into EDI zero-extends into RDI.
-/// Only a returning discovery client may vary its single write.
+/// Aggregate capture limit, independent of how the client splits its writes.
 pub(super) const output_capacity: usize = 256;
 pub(super) const message: &[u8; 10] = b"anomalous\n";
 

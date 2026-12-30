@@ -67,7 +67,7 @@ UNITS = {
     "crates/session": unit("60234de27f5c57df37dbb6d8743f479831da8e39", "v1-rc.1", True),
     "crates/veil-protocol": unit("c958b407341bb0b73374be5add96fc24f36c81aa", "v1-rc.1", True),
     "crates/window-surface": unit("0c33515c4a3a7d282a05805ff02265f304731393", "v1-rc.1", True),
-    "vessels/darwin-veil": unit("31c4b742bfe8675fec6a3765b21cffabd4b609a1", "v1-rc.4", True),
+    "vessels/darwin-veil": unit("2bc4334c0e91d71089b052edfab3e325c9b2e4f8", "v1-rc.5", True),
     "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
     "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
     "vessels/linux-veil": unit("c8f07f40e845fbb09fa5d63dca22dee135d67361", "v1-rc.6", True),
