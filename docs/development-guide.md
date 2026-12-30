@@ -658,6 +658,9 @@ Choose the targets relevant to your change. Some need additional inputs.
 ./djinn run -- uniscreen-queue-reference # run the queue checks on Mesa software
 ./djinn run -- vesper-sdma-policy-smoke # test packet encoding, guarded memory and Ny transfer sequencing
 ./djinn run -- vesper-sdma-memory-smoke # simulate GPU and CPU mapping, rollback and revocation
+./djinn run -- vesper-sdma-smoke # exercise EGL cleanup without a GPU
+./djinn run -- vesper-sdma-probe # inspect the active device without a guest or SDMA copy
+./djinn run -- uniscreen-sdma-prefer-run # choose OpenGL on a clean SDMA profile refusal
 ./djinn run -- uniscreen-sdma-guest-smoke # reject a wrong slot and command page in QEMU without a GPU
 ./djinn run -- uniscreen-sdma-run # direct 8060S readback from the Q35 guest
 ./djinn run -- uniscreen-sdma-smoke # check transfer, scanout and CPU recovery
@@ -708,7 +711,7 @@ Oculus, Vesper Radeon, Vesper EDID and Atoma.
 and the workspace development kernel with the Oculus Ny entry. No display
 server or Lambda checkout is required in the image. Use **/** to explore
 the UNIBAR, **Ctrl+K** to search,
-**Tab** to switch desks, **D** for the drawer, **M** to toggle particle motion, **C** for the
+**Tab** to switch desks, **D** for the drawer, **M** to toggle canvas motion, **C** for the
 canvas, **S** for Settings and **Q** from a desk to return
 to the bootstrap shell. Type `desktop` there to start a fresh session.
 Search for **Atoma** in the palette to open the native connection status.
@@ -727,6 +730,19 @@ a Home reversal queued before the first idle step, a stationary desktop
 after settling and a single presentation when the preference is off.
 The particle test checks drift, a click ripple, input accounting and idle
 suppression while the pointer is held, while Canvas is open and on Plain.
+Search for `shader` to select Ember tide or press **C**, **Down** three
+times, **Enter**, then **Escape**. The shader test checks the paused
+background across desks, the light palette, visible drift under a steady
+UNIBAR and idle suppression behind Canvas.
+
+Choose **Canvas → Tune Ember tide** or search for `tune` to preview
+Copper, Lagoon or Iris. **Up** and **Down** change colours. **Space**
+toggles playback. **Left** and **Right** step one frame, or 16 with
+**Shift**. **Home** and **End** move to the endpoints. The test drags
+outside the timeline, checks Cancel from Settings search and applies a
+paused frame to both desks. The queue test forces a renderer timeout
+on the last Iris frame and checks that the resized layout survives.
+
 The resize test compares Geometry's pixels after undo and redo, exercises
 both grips on both desks, and checks the minimum, the far edge, stage
 isolation, Home, Escape and release after a desk switch. Use

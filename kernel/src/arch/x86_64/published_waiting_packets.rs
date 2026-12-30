@@ -53,17 +53,15 @@ pub(super) fn with_waiting_packets<R>(work: impl FnOnce(&mut packets) -> R) -> R
 mod tests {
     use super::*;
 
+    // Observe this process-wide flag in one test, including its release.
     #[test]
-    fn the_flag_starts_clear() {
+    fn the_table_starts_free_and_refuses_a_second_borrow() {
         assert!(!borrowed.load(Ordering::Relaxed));
-    }
-
-    #[test]
-    fn a_table_already_lent_out_is_refused() {
         // The flag is what a second borrower meets. Tested directly because the
         // table itself is not built for the host.
         assert!(!borrowed.swap(true, Ordering::Acquire), "taken");
         assert!(borrowed.swap(true, Ordering::Acquire), "and refused");
         borrowed.store(false, Ordering::Release);
+        assert!(!borrowed.load(Ordering::Relaxed));
     }
 }

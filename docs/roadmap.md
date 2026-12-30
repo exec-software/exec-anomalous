@@ -17,12 +17,11 @@ open.
 
 ### Android linker
 
-[The Android linker](adr/0279-name-the-android-linker-bss.md) now names the 112 KiB
-zero-fill range `.bss`. Next, make the four pages occupied by
-`__dl___libc_globals` read-only. Bionic's reference trace then requests
-write access and restores read-only protection. Verify each transition
-against the same owner. Keep the thread word and neighboring pages
-writable, and preserve the earlier RELRO protection throughout.
+[Bionic now receives its registered thread ID](adr/0367-recheck-bionic-thread-identity.md)
+twice after initializing its libc globals. Next, serve the one-page
+anonymous allocation at sequence 23 and inspect how Bionic uses it.
+Keep the other three allocations live. Verify that the new page starts
+zeroed, permits writes, denies execution and disappears at retirement.
 Signal delivery and application entry remain separate milestones.
 
 ### Desktop and file model

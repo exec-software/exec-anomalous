@@ -3,7 +3,6 @@
 use super::*;
 
 const max_programs: usize = 8;
-const max_elf_bytes: usize = 64 * 1024;
 const record_bytes: usize = 32 + 8 + header_bytes;
 const _: () = assert!(record_bytes == 152);
 
@@ -27,7 +26,8 @@ pub(crate) fn package_catalog(
     for pair in arguments.chunks_exact(2) {
         let path = Path::new(&pair[0]);
         let digest = pair[1].to_str().ok_or("invalid console loader digest")?;
-        let (bytes, hash) = approved_input(path, digest, max_elf_bytes)?;
+        // Inspect this one bounded snapshot to select the per-layout file limit.
+        let (bytes, hash) = approved_input(path, digest, expanded_elf_bytes)?;
         if records
             .chunks_exact(record_bytes)
             .any(|row| row[..32] == hash)

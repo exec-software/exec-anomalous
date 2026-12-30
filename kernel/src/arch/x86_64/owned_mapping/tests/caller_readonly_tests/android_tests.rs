@@ -1,5 +1,7 @@
 use super::*;
 
+mod globals;
+
 const android: u64 = 0x6018_0000;
 const next_data: u64 = 0x6018_c000;
 const relro: mapping_request = mapping_request {
@@ -12,11 +14,27 @@ fn with_android(
     region: mapping_request,
     run: impl FnOnce(&mut staged_mapping, &mut frame_allocator<'_>, &mut fake_memory, usize),
 ) {
+    // A four-page second region also allows exercising the Linux API.
+    with_load(
+        region,
+        mapping_request {
+            virtual_address: next_data,
+            page_count: 4,
+            ..relro
+        },
+        run,
+    );
+}
+
+fn with_load(
+    region: mapping_request,
+    data: mapping_request,
+    run: impl FnOnce(&mut staged_mapping, &mut frame_allocator<'_>, &mut fake_memory, usize),
+) {
     let mut ledger = [0; frame_count / 4];
     let mut allocator = allocator(&mut ledger);
     let mut memory = fake_memory::new();
-    // The two- and four-page regions let us also try the Linux API against
-    // this tree. The ten-page region and the next load share a leaf table.
+    // The ten-page region and the next load share a leaf table.
     let plan = mapping_plan::new(
         &[
             mapping_request {
@@ -25,15 +43,11 @@ fn with_android(
                 ..relro
             },
             region,
-            mapping_request {
-                virtual_address: next_data,
-                page_count: 4,
-                ..relro
-            },
+            data,
         ],
         &[],
         mapping_budget {
-            data_pages: 17,
+            data_pages: 2 + region.page_count + data.page_count,
             table_frames: 8,
         },
     )

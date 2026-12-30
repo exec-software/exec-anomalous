@@ -111,12 +111,19 @@ const native_layout: vessel_layout = vessel_layout {
     mailbox: user_window + 0x5000,
 };
 
-/// Only a post-boot console catalog may select this layout.
-const expanded_layout: vessel_layout = vessel_layout {
+/// Only a post-boot console catalog may select the large or expanded layout.
+const large_layout: vessel_layout = vessel_layout {
     magic: 0x4e59_5f56_4553_5332,
     state: user_window + 0x9000,
     arena: user_window + 0xb000,
     mailbox: user_window + 0xf000,
+};
+
+const expanded_layout: vessel_layout = vessel_layout {
+    magic: 0x4e59_5f56_4553_5333,
+    state: user_window + 0x2_1000,
+    arena: user_window + 0xc_1000,
+    mailbox: user_window + 0x10_1000,
 };
 
 /// magic, image length, entry, peer entry, console return, input return,
@@ -464,7 +471,7 @@ fn check_layout(
         }
     }
     // The mode cell is the one header address that is not code. It has to be
-    // inside the first state page for either layout. The host writes it and
+    // inside the first state page for every layout. The host writes it and
     // must not be able to reach the arena or mailbox through this header.
     if !(layout.state..layout.state + page_size).contains(&artifact.mode_cell)
         || !artifact.mode_cell.is_multiple_of(8)
@@ -690,6 +697,7 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     }
     for marker in [
         &native_layout.magic.to_le_bytes()[..],
+        &large_layout.magic.to_le_bytes()[..],
         &expanded_layout.magic.to_le_bytes()[..],
         expected_first_message,
         b"kernel.ny_vessel.",
@@ -744,6 +752,7 @@ mod tests {
         }
         for marker in [
             &native_layout.magic.to_le_bytes()[..],
+            &large_layout.magic.to_le_bytes()[..],
             &expanded_layout.magic.to_le_bytes()[..],
             expected_first_message,
             b"kernel.ny_vessel.image.prepared",

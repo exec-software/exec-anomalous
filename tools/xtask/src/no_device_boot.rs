@@ -276,6 +276,9 @@ fn verify_renewal(record: &structured_record, fields: &[&str]) -> Result<(), Str
 }
 
 #[cfg(test)]
+pub(super) use tests::with_absent_device_records;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -299,6 +302,15 @@ mod tests {
 
     fn serial(rows: &[&str], ending: &str) -> String {
         rows.join(ending) + ending
+    }
+
+    // Extend an existing interrupt-profile fixture without changing any of
+    // the profile's own boot or application records.
+    pub(crate) fn with_absent_device_records(transcript: &str) -> String {
+        let mut rows = transcript.lines().collect::<Vec<_>>();
+        rows.insert(5, boot[5]);
+        rows.splice(8..8, boot[8..13].iter().copied());
+        serial(&rows, "\n")
     }
 
     #[test]
