@@ -7,9 +7,10 @@ pub use x86_64::run_bootstrap_presentation;
 #[allow(unused_imports)]
 pub use x86_64::{probe_virtio_network, virtio_network_report};
 
-// Gated separately: a `use` list cannot carry per-item attributes, and these
-// exist only for the idle probe.
+// The idle probe exercises the live stack. Host tests and the standalone
+// virtio probe omit that stack, including its timer and firewall state.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub use x86_64::{
     force_one_renewal, hold_one_for_the_idle_loop, hold_one_that_can_be_answered,
     idle_probe_is_over, report_what_attention_has_done, test_the_gate,

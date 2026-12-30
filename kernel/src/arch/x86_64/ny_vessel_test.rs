@@ -1384,7 +1384,6 @@ fn run_once(
 // the peer and console in their original slots for the entire dispatch.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn run_prepared(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,

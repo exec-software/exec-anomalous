@@ -130,6 +130,9 @@ class target_tests(unittest.TestCase):
             ("image", "image"),
             ("run", "qemu"),
             ("workspace-run", "workspace-run"),
+            ("network-device-smoke", "network-device-smoke"),
+            ("network-idle-image", "network-idle-image"),
+            ("network-idle-smoke", "network-idle-smoke"),
             ("uniscreen-image", "uniscreen-image"),
             ("uniscreen-run", "uniscreen-run"),
             ("native-setup-state-image", "build-native-setup-state"),
@@ -293,10 +296,13 @@ class target_tests(unittest.TestCase):
             for target in ("image", "smoke"):
                 self.assertNotIn((*xtask, f"darwin-{profile}-{target}"), commands)
             for action in ("test", "clippy"):
-                self.assertTrue(any(
-                    args[:5] == ("cargo", action, "--locked", "--package", "kernel")
-                    and f"darwin_{profile}_test" in args for args in commands
-                ))
+                self.assertTrue(
+                    any(
+                        args[:5] == ("cargo", action, "--locked", "--package", "kernel")
+                        and f"darwin_{profile}_test" in args
+                        for args in commands
+                    )
+                )
         loader = next(i for i, args in enumerate(commands) if "anomalous-elf-loader" in args)
         self.assertLess(commands.index((*xtask, "elf-application-image")), loader)
         env = self.process.call_args_list[loader].kwargs["env"]
