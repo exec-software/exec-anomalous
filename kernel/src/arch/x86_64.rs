@@ -1532,6 +1532,108 @@ pub fn ask_the_segment_and_listen() -> network_question_report {
     }
 }
 
+/// One rule, as somebody outside `arch` can see it.
+///
+/// A shape of its own rather than the policy's own type, because the policy's
+/// is reached through a borrow and this is a copy taken while that borrow is
+/// held. Handing out the internal type would mean handing out something whose
+/// lifetime is the borrow's, and the shell holds what it reads for as long as
+/// it takes to print it.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+#[derive(Clone, Copy)]
+pub struct firewall_rule {
+    pub allows: bool,
+    /// `None` is any, and is **not** a protocol number nobody uses: there is
+    /// no spare value in that field, so a sentinel would be a rule about
+    /// whatever protocol got picked.
+    pub protocol: Option<u8>,
+    pub to_port: Option<u16>,
+    pub from: Option<([u8; 4], [u8; 4])>,
+}
+
+/// What the policy currently is.
+///
+/// Copies the rules out under the borrow and hands back how many. Anything
+/// past `rules_at_once` cannot exist, so a caller sizing its array by that
+/// constant cannot be given more than it asked for.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn firewall_rules(into: &mut [firewall_rule; arrival_policy::rules_at_once]) -> usize {
+    published_policy::with_policy(|rules| {
+        let mut taken = 0;
+        for at in 0..rules.held() {
+            let Some(held) = rules.rule_at(at) else {
+                continue;
+            };
+            into[taken] = firewall_rule {
+                allows: held.does == arrival_policy::verdict::allow,
+                protocol: held.to.protocol,
+                to_port: held.to.to_port,
+                from: held.to.from,
+            };
+            taken += 1;
+        }
+        taken
+    })
+    .unwrap_or_default()
+}
+
+/// Whether what no rule matches is refused.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn firewall_default_refuses() -> bool {
+    published_policy::with_policy(|rules| rules.default_is() == arrival_policy::verdict::refuse)
+        .unwrap_or(true)
+}
+
+/// Add a rule at the end. `false` when there is no room, or the policy is held.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn firewall_add(
+    allows: bool,
+    protocol: Option<u8>,
+    to_port: Option<u16>,
+    from: Option<([u8; 4], [u8; 4])>,
+) -> bool {
+    published_policy::with_policy(|rules| {
+        rules.add(
+            if allows {
+                arrival_policy::verdict::allow
+            } else {
+                arrival_policy::verdict::refuse
+            },
+            arrival_policy::matching {
+                protocol,
+                to_port,
+                from,
+            },
+        )
+    })
+    .unwrap_or(false)
+}
+
+/// Set what happens to what no rule matches.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn firewall_set_default(refuses: bool) -> bool {
+    published_policy::with_policy(|rules| {
+        rules.otherwise_do(if refuses {
+            arrival_policy::verdict::refuse
+        } else {
+            arrival_policy::verdict::allow
+        });
+    })
+    .is_ok()
+}
+
+/// Take the last rule back off.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn firewall_forget_last() -> bool {
+    published_policy::with_policy(|rules| rules.forget_the_last()).unwrap_or(false)
+}
+
+/// How many rules there is room for.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub const fn firewall_room() -> usize {
+    arrival_policy::rules_at_once
+}
+
 /// What policy this host opened with.
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub struct network_policy_report {
