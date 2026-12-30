@@ -353,6 +353,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0345 — A reading that can say no](0345-a-reading-that-can-say-no.md) — Accepted correcting 0343 and 0344: the kernel already had the bridge this rolled by hand, and a reading that could not refuse handed back a zero that made a packet held before the clock existed look old enough to drop.
 - [0346 — The loop that was already there](0346-the-loop-that-was-already-there.md) — Accepted doing periodic work in the shell's idle loop, the kernel's real steady state, which no smoke image had ever reached because every one of them exits before it.
 - [0347 — Asking who holds an address](0347-asking-who-holds-an-address.md) — Accepted sending a resolution question to every station on the segment, after finding that `ask` only recorded a question and a packet had been held all along for an answer to one that was never sent.
+- [0348 — Asking again](0348-asking-again.md) — Accepted re-asking an unanswered question from the idle loop, four times across exactly the span its packet waits, which needed the attention interval to be finer than the retry it claimed.
 
 ### Decision numbers in earlier branches
 

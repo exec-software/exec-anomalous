@@ -107,7 +107,7 @@ pub(super) fn send_to(protocol: [u8; 4], carrying: u16, body: &[u8]) -> Result<u
     let Ok(known) = with_neighbours(|known| {
         let found = known.look_up(protocol);
         if found.is_none() {
-            known.ask(protocol);
+            known.ask(protocol, super::quiet_moment::tick_now());
         }
         found
     }) else {

@@ -399,6 +399,47 @@ pub fn verify_idle_transcript(transcript: &str) -> Result<(), String> {
         ));
     }
 
+    // And whether a question nobody answered was asked again.
+    //
+    // Until this, an unanswered question was asked once and the packet behind
+    // it waited out its welcome in silence. The two numbers have to agree with
+    // each other: asking every `ask_again_after` ticks, `asks_at_most` times,
+    // has to fill the span a packet waits, or the retry is decoration.
+    let asked_again = count("asked_again");
+    let asked_times = count("asked_times");
+    let at_most = count("asks_at_most");
+    let again_after = count("ask_again_after");
+    if again_after == 0 || at_most == 0 {
+        return Err(
+            "a question is asked again after 0 ticks or at most 0 times, so \
+             nothing is retried"
+                .to_string(),
+        );
+    }
+    if again_after < interval {
+        return Err(format!(
+            "a question is due again every {again_after} tick(s) but attention \
+             only runs every {interval}, so the interval is the real retry rate \
+             and the smaller number is a fiction"
+        ));
+    }
+    if asked_again == 0 {
+        return Err(format!(
+            "no question was asked a second time in {rounds} round(s), though \
+             one was outstanding for {} tick(s). An unanswered question is \
+             asked once and the packet behind it waits out its welcome in \
+             silence",
+            rounds * interval
+        ));
+    }
+    if asked_times > at_most {
+        return Err(format!(
+            "the outstanding question was asked {asked_times} time(s) against a \
+             cap of {at_most}: this host will keep asking about an address \
+             nobody holds"
+        ));
+    }
+
     // And whether the periodic sweep actually swept. A loop that runs on time
     // and does nothing is not a demonstration -- measured: with the probe
     // stopped at three rounds it ran on time and gave up on nothing, because
@@ -438,12 +479,20 @@ pub fn verify_idle_transcript(transcript: &str) -> Result<(), String> {
          through `shell::run_session`, of which attention ran {rounds} time(s) \
          and declined {declined} against an interval of {interval} tick(s) \
          (about {} ms), finding no clock on {unreadable}. It gave up on {} \
-         packet(s) that had waited past answering, with {} still waiting. This \
+         packet(s) that had waited past answering, with {} still waiting, and \
+         asked an unanswered question {} more time(s) -- {} in all against a cap \
+         of {}, every {} tick(s), which together fill the span a packet waits so \
+         that nothing is given up on before its question has had every chance. \
+         This \
          is the first smoke image to get past `qemu_exit_success` into the loop \
          the shipped kernel actually sits in.",
         interval * 10,
         count("given_up_on"),
-        count("waiting_now")
+        count("waiting_now"),
+        asked_again,
+        asked_times,
+        at_most,
+        again_after
     );
     Ok(())
 }
@@ -2766,7 +2815,7 @@ mod tests {
         concat!(
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1"}"#,
             "\n",
-            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":250,"rounds":5,"declined":245,"unreadable":0,"given_up_on":1,"interval":50,"waiting_now":1,"held_for_the_loop":true}"#,
+            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":3,"asked_times":4,"ask_again_after":25,"asks_at_most":4}"#,
         )
         .to_string()
     }
@@ -2795,7 +2844,7 @@ mod tests {
 
     #[test]
     fn an_idle_loop_that_never_went_round_is_refused() {
-        let still = good_idle().replace(r#""passes":250"#, r#""passes":0"#);
+        let still = good_idle().replace(r#""passes":150"#, r#""passes":0"#);
         let error = verify_idle_transcript(&still).unwrap_err();
         assert!(error.contains("never went round"), "{error}");
     }
@@ -2804,7 +2853,7 @@ mod tests {
     fn an_interval_of_zero_is_refused() {
         // Otherwise "periodic" means "on every wake", which is what the
         // interval exists to prevent.
-        let always = good_idle().replace(r#""interval":50"#, r#""interval":0"#);
+        let always = good_idle().replace(r#""interval":25"#, r#""interval":0"#);
         let error = verify_idle_transcript(&always).unwrap_err();
         assert!(error.contains("interval decides nothing"), "{error}");
     }
@@ -2812,8 +2861,8 @@ mod tests {
     #[test]
     fn attention_that_never_ran_is_refused() {
         let never = good_idle()
-            .replace(r#""rounds":5"#, r#""rounds":0"#)
-            .replace(r#""declined":245"#, r#""declined":250"#);
+            .replace(r#""rounds":6"#, r#""rounds":0"#)
+            .replace(r#""declined":144"#, r#""declined":150"#);
         let error = verify_idle_transcript(&never).unwrap_err();
         assert!(error.contains("Nothing periodic happens"), "{error}");
     }
@@ -2823,15 +2872,15 @@ mod tests {
         // Controlled live by removing the interval check: rounds then equals
         // passes exactly, 250 of each.
         let eager = good_idle()
-            .replace(r#""rounds":5"#, r#""rounds":250"#)
-            .replace(r#""declined":245"#, r#""declined":0"#);
+            .replace(r#""rounds":6"#, r#""rounds":150"#)
+            .replace(r#""declined":144"#, r#""declined":0"#);
         let error = verify_idle_transcript(&eager).unwrap_err();
         assert!(error.contains("interval is not being applied"), "{error}");
     }
 
     #[test]
     fn passes_that_do_not_add_up_are_refused() {
-        let lost = good_idle().replace(r#""declined":245"#, r#""declined":100"#);
+        let lost = good_idle().replace(r#""declined":144"#, r#""declined":100"#);
         let error = verify_idle_transcript(&lost).unwrap_err();
         assert!(error.contains("went unaccounted for"), "{error}");
     }
@@ -2935,6 +2984,54 @@ mod tests {
         let error = verify_transcript(&odd).unwrap_err();
         assert!(
             error.contains("two independent sources and they disagree"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_question_never_asked_again_is_refused() {
+        // Controlled live by removing the retry from attention: an unanswered
+        // question is then asked once and the packet behind it waits out its
+        // welcome in silence, which is the behaviour this exists to end.
+        let once = good_idle().replace(r#""asked_again":3"#, r#""asked_again":0"#);
+        let error = verify_idle_transcript(&once).unwrap_err();
+        assert!(
+            error.contains("waits out its welcome in silence"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_retry_rate_finer_than_the_interval_is_refused() {
+        // Attention can only act when it runs, so the interval is a ceiling on
+        // how often anything is retried. A smaller number here is a fiction --
+        // and it was a real one: the interval was half the span and claimed a
+        // quarter-span retry.
+        let fiction = good_idle().replace(r#""ask_again_after":25"#, r#""ask_again_after":10"#);
+        let error = verify_idle_transcript(&fiction).unwrap_err();
+        assert!(error.contains("the smaller number is a fiction"), "{error}");
+    }
+
+    #[test]
+    fn a_retry_budget_of_zero_is_refused() {
+        for (field, value) in [
+            (r#""ask_again_after":25"#, r#""ask_again_after":0"#),
+            (r#""asks_at_most":4"#, r#""asks_at_most":0"#),
+        ] {
+            let none = good_idle().replace(field, value);
+            let error = verify_idle_transcript(&none).unwrap_err();
+            assert!(error.contains("nothing is retried"), "{field}: {error}");
+        }
+    }
+
+    #[test]
+    fn asking_past_the_cap_is_refused() {
+        // Otherwise this host keeps asking about an address nobody holds, for
+        // a packet that is given up on regardless.
+        let forever = good_idle().replace(r#""asked_times":4"#, r#""asked_times":9"#);
+        let error = verify_idle_transcript(&forever).unwrap_err();
+        assert!(
+            error.contains("keep asking about an address nobody holds"),
             "{error}"
         );
     }

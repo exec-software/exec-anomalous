@@ -1083,7 +1083,9 @@ pub fn speak_to_network_device() -> network_speech_report {
         // Record the question before it goes out. An answer to a question that
         // was never asked is refused, so this has to happen first -- and the
         // ordering is the guard, not a formality.
-        let _ = published_neighbours::with_neighbours(|known| known.ask(asking_after));
+        let _ = published_neighbours::with_neighbours(|known| {
+            known.ask(asking_after, quiet_moment::tick_now())
+        });
         // The sender's protocol address, which used to be the constant
         // 10.0.2.15 and is now whatever was granted -- or all zeroes when
         // nothing has been, which is what a host with no address honestly is.
@@ -1324,6 +1326,12 @@ pub struct network_attention_report {
     pub unreadable: u32,
     pub given_up_on: u32,
     pub interval: u64,
+    /// How many questions were asked a second or later time, and how many
+    /// times the one outstanding has been asked in all.
+    pub asked_again: u32,
+    pub asked_times: u8,
+    pub ask_again_after: u64,
+    pub asks_at_most: u8,
 }
 
 /// What the idle loop's attention has amounted to so far.
@@ -1335,6 +1343,11 @@ pub fn what_attention_has_done() -> network_attention_report {
         unreadable: periodic_attention::passes_unreadable(),
         given_up_on: periodic_attention::packets_given_up_on(),
         interval: periodic_attention::interval(),
+        asked_again: periodic_attention::questions_asked_again(),
+        asked_times: published_neighbours::with_neighbours(|known| known.asked_times())
+            .unwrap_or_default(),
+        ask_again_after: neighbours::ask_again_after,
+        asks_at_most: neighbours::asks_at_most,
     }
 }
 
@@ -1506,8 +1519,19 @@ pub fn idle_probe_is_over(passes: u32) -> bool {
     // exactly **on** the boundary -- and the boundary is `>`, not `>=`. Three
     // rounds measured a loop running on time and sweeping nothing, which is
     // not a demonstration. Five rounds clears it with an interval to spare.
-    const enough_rounds: u32 = 5;
-    const enough_passes: u32 = enough_rounds * 50;
+    // Derived, not chosen. A packet held when the loop starts must pass the
+    // span it is given to wait, and the boundary is `>`, not `>=`: a round
+    // landing exactly *on* it sweeps nothing.
+    //
+    // **This has now caught me twice.** At an interval of half the span, round
+    // three sat on the boundary; the interval then became a quarter and round
+    // five sat on it again. So the number is computed from the two constants
+    // that decide it, plus one round to clear the boundary and one for margin,
+    // and a later change to either cannot put it back on the edge.
+    const intervals_to_the_boundary: u32 =
+        (waiting_packets::waits_for / periodic_attention::interval_ticks()) as u32;
+    const enough_rounds: u32 = intervals_to_the_boundary + 2;
+    const enough_passes: u32 = enough_rounds * periodic_attention::interval_ticks() as u32;
     passes >= enough_passes && periodic_attention::rounds_run() >= enough_rounds
 }
 
@@ -1525,7 +1549,7 @@ pub fn report_what_attention_has_done(
         .unwrap_or_default();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{}}}"#,
+        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{},"asked_again":{},"asked_times":{},"ask_again_after":{},"asks_at_most":{}}}"#,
         passes,
         done.rounds,
         done.declined,
@@ -1533,7 +1557,11 @@ pub fn report_what_attention_has_done(
         done.given_up_on,
         done.interval,
         waiting,
-        held_for_the_loop
+        held_for_the_loop,
+        done.asked_again,
+        done.asked_times,
+        done.ask_again_after,
+        done.asks_at_most
     );
 }
 

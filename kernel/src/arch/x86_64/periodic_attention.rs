@@ -25,10 +25,12 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 /// How many ticks between one round of attention and the next.
 ///
-/// Half the span a packet is given to wait, so nothing waits more than half an
-/// interval past its welcome. Any longer and the interval, not the budget,
-/// would be what decides when a packet goes.
-const every: u64 = super::waiting_packets::waits_for / 2;
+/// A **quarter** of the span a packet is given to wait. It was half, which was
+/// enough to decide when a packet goes but not enough to ask a question again
+/// four times inside that span: attention can only act when it runs, so the
+/// interval is a ceiling on how often anything can be retried. The finer
+/// number is what makes the retry below possible at all.
+const every: u64 = super::waiting_packets::waits_for / 4;
 
 /// The tick attention last ran at, or `u64::MAX` for "never".
 ///
@@ -40,6 +42,7 @@ static rounds: AtomicU32 = AtomicU32::new(0);
 static declined: AtomicU32 = AtomicU32::new(0);
 static unreadable: AtomicU32 = AtomicU32::new(0);
 static given_up_on: AtomicU32 = AtomicU32::new(0);
+static asked_again: AtomicU32 = AtomicU32::new(0);
 
 /// How many rounds of attention have run, and how many passes declined.
 #[cfg(feature = "network_idle_probe")]
@@ -63,6 +66,22 @@ pub(super) fn passes_unreadable() -> u32 {
 #[cfg(feature = "network_idle_probe")]
 pub(super) fn packets_given_up_on() -> u32 {
     given_up_on.load(Ordering::Relaxed)
+}
+
+/// How many questions have been asked a second or later time.
+#[cfg(feature = "network_idle_probe")]
+pub(super) fn questions_asked_again() -> u32 {
+    asked_again.load(Ordering::Relaxed)
+}
+
+/// The interval as a constant, for sizing things off it at compile time.
+///
+/// Only the idle probe sizes anything off it: the probe has to watch for long
+/// enough that a packet held when the loop started passes the span it waits,
+/// and that span is a multiple of this.
+#[cfg(feature = "network_idle_probe")]
+pub(super) const fn interval_ticks() -> u64 {
+    every
 }
 
 /// The interval, in ticks, so a reader does not have to look it up.
@@ -90,6 +109,26 @@ pub(super) fn attend() -> bool {
     }
     last_ran.store(now, Ordering::Relaxed);
     rounds.fetch_add(1, Ordering::Relaxed);
+
+    // Ask again, before giving up on anything.
+    //
+    // Order matters. A question re-asked now may be answered before the next
+    // round, and the packet waiting on it sent instead of dropped. Sweeping
+    // first would throw away packets this round could still have saved.
+    let due = super::published_neighbours::with_neighbours(|known| known.question_due(now))
+        .ok()
+        .flatten();
+    if let Some(about) = due {
+        let asked = super::ask_who_holds::ask(about);
+        super::count_a_question(asked);
+        if asked.is_ok() {
+            asked_again.fetch_add(1, Ordering::Relaxed);
+            // Recorded as another asking of the same question, which is what
+            // keeps the count that eventually stops this host asking.
+            let _ =
+                super::published_neighbours::with_neighbours(|known| known.ask(about, Some(now)));
+        }
+    }
 
     // Give up on packets that have waited past answering. This is the sweep
     // ADR 0344 said did not exist: until now the only one ran when a full

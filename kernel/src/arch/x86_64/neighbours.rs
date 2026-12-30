@@ -88,10 +88,32 @@ pub(super) const fn learning_named(error: learning_error) -> &'static str {
 }
 
 /// Who is where, and what was asked.
+/// How long to wait for an answer before asking again, in timer ticks.
+///
+/// A quarter of the span a packet is given to wait, so a question gets asked
+/// four times before the packet waiting on it is given up on. Any coarser and
+/// a silent first question would cost the packet its whole life.
+pub(super) const ask_again_after: u64 = 25;
+
+/// How many times one question is asked before this host stops asking.
+///
+/// Four, which at the interval above fills the span a packet waits. Asking
+/// forever would keep a question outstanding for an address nobody holds,
+/// and the packet behind it is given up on regardless.
+pub(super) const asks_at_most: u8 = 4;
+
 pub(super) struct neighbours {
     entries: [Option<neighbour>; remembered],
     /// The question outstanding, if any.
     asked: Option<[u8; 4]>,
+    /// When it was last asked, and how many times it has been asked.
+    ///
+    /// `None` for the time means it was asked when no clock could be read, so
+    /// nothing can be said about how long it has been outstanding -- and such a
+    /// question is never re-asked on a schedule, because there is no schedule
+    /// to put it on. The same rule as a held packet's unknown age.
+    asked_at: Option<u64>,
+    asked_times: u8,
     next_order: u32,
 }
 
@@ -100,6 +122,8 @@ impl neighbours {
         Self {
             entries: [None; remembered],
             asked: None,
+            asked_at: None,
+            asked_times: 0,
             next_order: 0,
         }
     }
@@ -110,8 +134,42 @@ impl neighbours {
     /// limitation and is written down rather than hidden: a stack that wants
     /// to resolve two addresses at once will have to keep more than one, and
     /// the first thing that wants it can say what shape it needs.
-    pub(super) fn ask(&mut self, protocol: [u8; 4]) {
-        self.asked = Some(protocol);
+    pub(super) fn ask(&mut self, protocol: [u8; 4], now: Option<u64>) {
+        if self.asked == Some(protocol) {
+            // The same question again: keep the count, which is what stops
+            // this host asking about one address for ever.
+            self.asked_times = self.asked_times.saturating_add(1);
+        } else {
+            self.asked = Some(protocol);
+            self.asked_times = 1;
+        }
+        self.asked_at = now;
+    }
+
+    /// The outstanding question, if it is time to ask it again.
+    ///
+    /// `None` when there is nothing outstanding, when it has not been long
+    /// enough, when it has been asked as often as it is going to be, or when
+    /// it was asked at a time nobody can measure.
+    pub(super) fn question_due(&self, now: u64) -> Option<[u8; 4]> {
+        let protocol = self.asked?;
+        let asked_at = self.asked_at?;
+        if self.asked_times >= asks_at_most {
+            return None;
+        }
+        if now.saturating_sub(asked_at) < ask_again_after {
+            return None;
+        }
+        Some(protocol)
+    }
+
+    /// How many times the outstanding question has been asked.
+    pub(super) fn asked_times(&self) -> u8 {
+        if self.asked.is_some() {
+            self.asked_times
+        } else {
+            0
+        }
     }
 
     /// What is outstanding.
@@ -138,6 +196,8 @@ impl neighbours {
         // what stops one question from being answered twice -- by two
         // different hosts, each overwriting the other.
         self.asked = None;
+        self.asked_at = None;
+        self.asked_times = 0;
         let order = self.next_order;
         self.next_order = self.next_order.wrapping_add(1);
 
@@ -235,7 +295,7 @@ mod tests {
     fn an_answer_to_the_question_that_was_asked_is_remembered() {
         let mut known = neighbours::new();
         assert_eq!(known.look_up(theirs), None);
-        known.ask(theirs);
+        known.ask(theirs, Some(0));
         assert_eq!(
             known.learn(&answer(theirs, gateway)),
             Ok(learned::remembered)
@@ -263,7 +323,7 @@ mod tests {
         // Asked about one address, answered about another. Volunteering under
         // cover of a question that was asked.
         let mut known = neighbours::new();
-        known.ask(theirs);
+        known.ask(theirs, Some(0));
         assert_eq!(
             known.learn(&answer([10, 0, 2, 99], elsewhere)),
             Err(learning_error::not_asked_for)
@@ -284,7 +344,7 @@ mod tests {
         // Two hosts answering the same question, the second overwriting the
         // first. Answering clears the question, so only the first is believed.
         let mut known = neighbours::new();
-        known.ask(theirs);
+        known.ask(theirs, Some(0));
         assert_eq!(
             known.learn(&answer(theirs, gateway)),
             Ok(learned::remembered)
@@ -299,7 +359,7 @@ mod tests {
     #[test]
     fn a_question_is_not_mistaken_for_an_answer() {
         let mut known = neighbours::new();
-        known.ask(theirs);
+        known.ask(theirs, Some(0));
         let mut asking = answer(theirs, gateway);
         asking.operation = request;
         assert_eq!(known.learn(&asking), Err(learning_error::not_an_answer));
@@ -310,7 +370,7 @@ mod tests {
     fn an_address_nothing_can_be_sent_to_is_refused() {
         for unusable in [[0u8; 6], [0xff; 6]] {
             let mut known = neighbours::new();
-            known.ask(theirs);
+            known.ask(theirs, Some(0));
             assert_eq!(
                 known.learn(&answer(theirs, unusable)),
                 Err(learning_error::unusable_address),
@@ -323,12 +383,12 @@ mod tests {
     #[test]
     fn being_told_the_same_thing_twice_confirms_rather_than_duplicates() {
         let mut known = neighbours::new();
-        known.ask(theirs);
+        known.ask(theirs, Some(0));
         assert_eq!(
             known.learn(&answer(theirs, gateway)),
             Ok(learned::remembered)
         );
-        known.ask(theirs);
+        known.ask(theirs, Some(0));
         assert_eq!(
             known.learn(&answer(theirs, gateway)),
             Ok(learned::confirmed)
@@ -342,9 +402,9 @@ mod tests {
         // successful race when it is not. Reported differently from a
         // confirmation precisely so the two are not the same event.
         let mut known = neighbours::new();
-        known.ask(theirs);
+        known.ask(theirs, Some(0));
         known.learn(&answer(theirs, gateway)).unwrap();
-        known.ask(theirs);
+        known.ask(theirs, Some(0));
         assert_eq!(known.learn(&answer(theirs, elsewhere)), Ok(learned::moved));
         assert_eq!(known.look_up(theirs), Some(elsewhere));
         assert_eq!(known.known(), 1);
@@ -354,7 +414,7 @@ mod tests {
     fn fill(known: &mut neighbours) {
         for host in 0..remembered {
             let protocol = [10, 0, 2, 100 + host as u8];
-            known.ask(protocol);
+            known.ask(protocol, Some(0));
             known
                 .learn(&answer(protocol, [1, 2, 3, 4, 5, host as u8]))
                 .expect("a host");
@@ -373,7 +433,7 @@ mod tests {
         assert_eq!(known.look_up(first), Some([1, 2, 3, 4, 5, 0]));
 
         let ninth = [10, 0, 2, 200];
-        known.ask(ninth);
+        known.ask(ninth, Some(0));
         assert_eq!(
             known.learn(&answer(ninth, gateway)),
             Ok(learned::remembered)
@@ -408,7 +468,7 @@ mod tests {
 
         let first = [10, 0, 2, 100];
         let ninth = [10, 0, 2, 200];
-        known.ask(ninth);
+        known.ask(ninth, Some(0));
         known.learn(&answer(ninth, gateway)).unwrap();
         assert_eq!(
             known.look_up(first),
@@ -440,8 +500,8 @@ mod tests {
         // A stated limitation, pinned so that changing it is a decision and
         // not an accident: one question is outstanding at a time.
         let mut known = neighbours::new();
-        known.ask(theirs);
-        known.ask([10, 0, 2, 3]);
+        known.ask(theirs, Some(0));
+        known.ask([10, 0, 2, 3], Some(0));
         assert_eq!(known.asked_about(), Some([10, 0, 2, 3]));
         assert_eq!(
             known.learn(&answer(theirs, gateway)),
@@ -471,5 +531,89 @@ mod tests {
                 assert_ne!(one, other);
             }
         }
+    }
+
+    #[test]
+    fn a_question_just_asked_is_not_due_again() {
+        let mut known = neighbours::new();
+        known.ask(theirs, Some(1000));
+        assert_eq!(known.question_due(1000), None);
+        assert_eq!(known.question_due(1000 + ask_again_after - 1), None);
+    }
+
+    #[test]
+    fn a_question_unanswered_for_long_enough_is_due_again() {
+        let mut known = neighbours::new();
+        known.ask(theirs, Some(1000));
+        assert_eq!(known.question_due(1000 + ask_again_after), Some(theirs));
+    }
+
+    #[test]
+    fn a_question_is_only_asked_so_many_times() {
+        // Asking forever would keep a question outstanding for an address
+        // nobody holds, and the packet behind it is given up on regardless.
+        let mut known = neighbours::new();
+        let mut at = 1000;
+        for time in 1..=asks_at_most {
+            known.ask(theirs, Some(at));
+            assert_eq!(known.asked_times(), time);
+            at += ask_again_after;
+        }
+        assert_eq!(known.question_due(at), None, "asked as often as it will be");
+    }
+
+    #[test]
+    fn asking_about_somewhere_else_starts_the_count_over() {
+        let mut known = neighbours::new();
+        known.ask(theirs, Some(1000));
+        known.ask(theirs, Some(1025));
+        assert_eq!(known.asked_times(), 2);
+        known.ask([10, 0, 2, 77], Some(1050));
+        assert_eq!(known.asked_times(), 1, "a different question, asked once");
+    }
+
+    #[test]
+    fn a_question_asked_with_no_clock_is_never_due() {
+        // The same rule as a held packet's unknown age: there is no schedule to
+        // put it on, so it is not re-asked on one. It is still outstanding, and
+        // an answer to it is still believed.
+        let mut known = neighbours::new();
+        known.ask(theirs, None);
+        assert_eq!(known.question_due(0), None);
+        assert_eq!(known.question_due(u64::MAX), None);
+        assert_eq!(known.asked_about(), Some(theirs), "still outstanding");
+    }
+
+    #[test]
+    fn being_answered_stops_the_asking() {
+        let mut known = neighbours::new();
+        known.ask(theirs, Some(1000));
+        let said = resolution {
+            operation: reply,
+            sender_hardware: gateway,
+            sender_protocol: theirs,
+            target_hardware: [0; 6],
+            target_protocol: ours,
+        };
+        known.learn(&said).expect("believed");
+        assert_eq!(known.question_due(1000 + ask_again_after), None);
+        assert_eq!(known.asked_times(), 0);
+        assert_eq!(known.asked_about(), None);
+    }
+
+    #[test]
+    fn nothing_outstanding_is_never_due() {
+        let known = neighbours::new();
+        assert_eq!(known.question_due(u64::MAX), None);
+        assert_eq!(known.asked_times(), 0);
+    }
+
+    #[test]
+    fn the_retry_budget_fills_the_span_a_packet_waits() {
+        // The two numbers have to agree or the retry is pointless: asking four
+        // times every quarter-span covers the whole span, so a packet is never
+        // given up on before its question has had every chance.
+        use super::super::waiting_packets::waits_for;
+        assert_eq!(ask_again_after * u64::from(asks_at_most), waits_for);
     }
 }
