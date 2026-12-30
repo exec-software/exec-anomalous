@@ -334,6 +334,7 @@ mod display_vessel_test;
 mod exceptions;
 #[cfg(any(
     test,
+    feature = "workspace_gpu_queue",
     feature = "darwin_discovery_test",
     feature = "native_program_test",
     feature = "native_manifest_test",
