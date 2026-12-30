@@ -361,10 +361,10 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0353 — Rules, an order and a default](0353-rules-an-order-and-a-default.md) — Accepted the firewall's policy: eight ordered rules, first match wins, a settable default of refuse, and a pin on each side of the rule that a policy may say what this host wants but never what it can do.
 - [0354 — A surface for the policy](0354-a-surface-for-the-policy.md) — Accepted a `firewall` command in the shell, a grammar that refuses rather than guesses, and a probe that types at it through `dispatch`, because the grammar's tests and the policy's tests both pass while the word reaches neither.
 - [0355 — The rules as data](0355-the-rules-as-data.md) — Accepted one flat record per rule, `null` meaning any, and a pin on the opening policy's content; the control widened a rule to every sender on earth and every other field in the run stayed identical.
+- [0356 — Half a channel](0356-half-a-channel.md) — Accepted `xtask firewall-rules`, carrying the rules out and nothing back in, saying `writable: false` so a reader shows a policy without offering controls that do nothing; a serial port that accepted commands would be an unauthenticated way to set a firewall.
 - [0357 — Wake the queued desktop on renderer completion](0357-wake-the-queued-desktop.md) — Allow one optional Q35 receive interrupt per frame while preserving the timer and receipt checks.
-- [0359 — Widen queued framebuffer transfers](0359-widen-queued-framebuffer-transfers.md) — Transfer eight pixels in three aligned 64-bit words on Q35 and verify every visible byte.
-
 - [0358 — Verify boot reports by profile](0358-verify-boot-reports-by-profile.md) — Check live device reports, preserve archived replay and keep combined Ny and network test builds consistent.
+- [0359 — Widen queued framebuffer transfers](0359-widen-queued-framebuffer-transfers.md) — Transfer eight pixels in three aligned 64-bit words on Q35 and verify every visible byte.
 - [0360 — Select hosted Radeon readback before launch](0360-select-hosted-radeon-readback-before-launch.md) — Keep strict copy modes and allow explicit OpenGL selection after a clean profile refusal.
 
 ### Decision numbers in earlier branches
