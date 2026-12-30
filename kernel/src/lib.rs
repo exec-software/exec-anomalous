@@ -39,6 +39,8 @@ mod act;
     feature = "mixed_workspace_test"
 ))]
 mod application_channel;
+#[cfg(any(test, feature = "native_rpc_test"))]
+mod application_rpc;
 mod arch;
 mod boot_omen;
 mod circle;

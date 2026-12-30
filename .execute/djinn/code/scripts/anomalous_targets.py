@@ -88,6 +88,7 @@ def _xtask_commands() -> dict[str, str]:
             "elf-document",
             "native-document",
             "native-application",
+            "native-rpc",
             "ny-object",
             "ny-vessel",
             "owned-workspace",

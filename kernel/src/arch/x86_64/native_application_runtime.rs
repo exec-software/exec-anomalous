@@ -29,6 +29,8 @@ use crate::application_channel::{
     application_channel, application_channel_binding, application_channel_error as channel_error,
     application_channel_phase as channel_phase, application_packet_capacity,
 };
+#[cfg(feature = "native_rpc_test")]
+use crate::application_rpc::application_rpc;
 use crate::boot_omen::framebuffer_info;
 use crate::circle::circle_table;
 use crate::console::serial_port;
@@ -50,6 +52,10 @@ const code_pages: u64 = 8;
 const owned_frames: usize = 50;
 const max_calls: u64 = 10_000;
 
+#[cfg(feature = "native_rpc_test")]
+#[path = "native_rpc_profile.rs"]
+mod rpc_profile;
+
 struct display_storage(UnsafeCell<[u8; stage_size]>);
 // SAFETY: Only the sole BSP's active runtime writes under its IF-clear dispatch
 // latch. Bootstrap reads after active is withdrawn, then clears before reentry.
@@ -61,25 +67,77 @@ static dispatch_active: AtomicBool = AtomicBool::new(false);
 // The ELF comparison repeats five owned sessions. Keep the large suspended
 // runtime in explicitly reserved supervisor BSS instead of consuming bootstrap
 // stack headroom with a second set of aggregate move temporaries.
-#[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
+#[cfg(any(
+    feature = "elf_application_test",
+    feature = "native_runtime_test",
+    feature = "native_rpc_test"
+))]
 struct retained_runtime_storage(UnsafeCell<core::mem::MaybeUninit<runtime>>);
-#[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
+#[cfg(any(
+    feature = "elf_application_test",
+    feature = "native_runtime_test",
+    feature = "native_rpc_test"
+))]
 // SAFETY: Sole BSP, IF clear; storage_busy covers construction through complete
 // teardown. Only the published active pointer lends it to serialized handlers.
 unsafe impl Sync for retained_runtime_storage {}
-#[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
+#[cfg(any(
+    feature = "elf_application_test",
+    feature = "native_runtime_test",
+    feature = "native_rpc_test"
+))]
 static retained_runtime: retained_runtime_storage =
     retained_runtime_storage(UnsafeCell::new(core::mem::MaybeUninit::uninit()));
-#[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
+#[cfg(any(
+    feature = "elf_application_test",
+    feature = "native_runtime_test",
+    feature = "native_rpc_test"
+))]
 static storage_busy: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
     fn x86_64_native_application_gate_entry();
-    static x86_64_native_application_payload_start: u8;
-    static x86_64_native_application_payload_end: u8;
-    static x86_64_native_application_user_fault_instruction: u8;
     static kernel_rodata_start: u8;
     static kernel_rodata_end: u8;
+}
+
+unsafe extern "C" {
+    #[cfg_attr(
+        all(
+            feature = "native_rpc_test",
+            not(any(
+                feature = "native_runtime_test",
+                feature = "elf_application_test",
+                feature = "veil_application_test"
+            ))
+        ),
+        link_name = "x86_64_native_rpc_payload_start"
+    )]
+    static x86_64_native_application_payload_start: u8;
+    #[cfg_attr(
+        all(
+            feature = "native_rpc_test",
+            not(any(
+                feature = "native_runtime_test",
+                feature = "elf_application_test",
+                feature = "veil_application_test"
+            ))
+        ),
+        link_name = "x86_64_native_rpc_payload_end"
+    )]
+    static x86_64_native_application_payload_end: u8;
+    #[cfg_attr(
+        all(
+            feature = "native_rpc_test",
+            not(any(
+                feature = "native_runtime_test",
+                feature = "elf_application_test",
+                feature = "veil_application_test"
+            ))
+        ),
+        link_name = "x86_64_native_rpc_user_fault_instruction"
+    )]
+    static x86_64_native_application_user_fault_instruction: u8;
 }
 macro_rules! address {
     ($symbol:ident) => {{
@@ -259,6 +317,10 @@ struct evidence {
     faults: u64,
     rows: u64,
     surface_hashes: [u64; 7],
+    #[cfg(feature = "native_rpc_test")]
+    rpc_unavailable: u64,
+    #[cfg(feature = "native_rpc_test")]
+    rpc_hashes: [u64; 2],
     #[cfg(feature = "elf_application_test")]
     accepted_plan: Option<anomalous_elf_adapter::load_plan>,
 }
@@ -270,6 +332,8 @@ struct runtime {
     execution: owned_execution,
     cpu: application_cpu::cpu_session,
     channels: [application_channel; 2],
+    #[cfg(feature = "native_rpc_test")]
+    rpc: Option<application_rpc>,
     last_ack: [u64; 2],
     image: artifact,
     scenario: usize,
@@ -342,6 +406,15 @@ pub(super) fn run() -> ! {
     {
         fail("initial_state");
     }
+    #[cfg(feature = "native_rpc_test")]
+    if rpc_profile::selected {
+        rpc_profile::run();
+    }
+    run_desktop()
+}
+
+#[cfg(not(any(feature = "elf_application_test", feature = "native_runtime_test")))]
+fn run_desktop() -> ! {
     let image = artifact::inspect();
     // SAFETY: Sole BSP consumes the registered aperture before creating its only
     // presenter. That presenter is never used while a user root is selected.
@@ -426,7 +499,11 @@ fn run_owned(
 /// Keeping this outlined prevents inactive construction temporaries from sharing
 /// the suspended dispatcher frame. Failures retain every initialized field and
 /// keep the storage latch held; no cleanup is delegated to Drop or replacement.
-#[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
+#[cfg(any(
+    feature = "elf_application_test",
+    feature = "native_runtime_test",
+    feature = "native_rpc_test"
+))]
 #[inline(never)]
 fn initialize_pair(
     allocator: &mut frame_allocator<'_>,
@@ -530,6 +607,8 @@ fn initialize_pair(
                 .unwrap_or_else(|reason| fail(reason))
         });
         ptr::addr_of_mut!((*pointer).identities).write(identities);
+        #[cfg(feature = "native_rpc_test")]
+        ptr::addr_of_mut!((*pointer).rpc).write(rpc_profile::bind(identities, scenario));
         for id in identities {
             scheduler
                 .admit(circles, tasks, id)
@@ -572,7 +651,10 @@ fn run_pair(
     scenario: usize,
     initial: frame_accounting,
 ) -> (&'static str, evidence) {
-    #[cfg(any(feature = "elf_application_test", not(feature = "native_runtime_test")))]
+    #[cfg(any(
+        feature = "elf_application_test",
+        not(any(feature = "native_runtime_test", feature = "native_rpc_test"))
+    ))]
     let image = images[0];
     if interrupts::interrupts_enabled()
         || !paging::protections_are_enabled()
@@ -587,7 +669,11 @@ fn run_pair(
     {
         fail("setup_state");
     }
-    #[cfg(not(any(feature = "elf_application_test", feature = "native_runtime_test")))]
+    #[cfg(not(any(
+        feature = "elf_application_test",
+        feature = "native_runtime_test",
+        feature = "native_rpc_test"
+    )))]
     let mut state = {
         let mut circles = circle_table::new();
         let mut tasks = task_table::new();
@@ -675,10 +761,18 @@ fn run_pair(
             original_ts: paging::read_cr0() & 8,
         }
     };
-    #[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
+    #[cfg(any(
+        feature = "elf_application_test",
+        feature = "native_runtime_test",
+        feature = "native_rpc_test"
+    ))]
     let state = initialize_pair(allocator, images, kernel_cr3, bootstrap_stack, scenario);
     let identities = state.identities;
-    #[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
+    #[cfg(any(
+        feature = "elf_application_test",
+        feature = "native_runtime_test",
+        feature = "native_rpc_test"
+    ))]
     {
         let accounting = allocator.accounting();
         if accounting.free.checked_add(owned_frames) != Some(initial.free)
@@ -724,9 +818,17 @@ fn run_pair(
         fail("first_dispatch");
     }
     let frame = state.select(0);
-    #[cfg(not(any(feature = "elf_application_test", feature = "native_runtime_test")))]
+    #[cfg(not(any(
+        feature = "elf_application_test",
+        feature = "native_runtime_test",
+        feature = "native_rpc_test"
+    )))]
     let pointer = ptr::from_mut(&mut state);
-    #[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
+    #[cfg(any(
+        feature = "elf_application_test",
+        feature = "native_runtime_test",
+        feature = "native_rpc_test"
+    ))]
     let pointer = ptr::from_mut(&mut *state);
     if active
         .compare_exchange(
@@ -765,6 +867,12 @@ fn run_pair(
     {
         fail("continuation_restore");
     }
+    #[cfg(feature = "native_rpc_test")]
+    if let Some(rpc) = &state.rpc
+        && !rpc.is_cleared()
+    {
+        fail("rpc_continuation_restore");
+    }
     #[cfg(feature = "linux_application_test")]
     if image.linux
         && !image.loader
@@ -779,7 +887,8 @@ fn run_pair(
     if is_loader {
         elf_profile::verify_loader(image, state.evidence);
     }
-    if !is_loader && scenario == 0 {
+    let is_rpc = state.uses_rpc();
+    if !is_loader && !is_rpc && scenario == 0 {
         if state.evidence.sends != [7, 6]
             || state.evidence.deliveries != [7, 6]
             || state.evidence.acknowledgements != [7, 6]
@@ -791,6 +900,7 @@ fn run_pair(
             fail("normal_evidence");
         }
     } else if !is_loader
+        && !is_rpc
         && (state.evidence.sends != [1, 0]
             || state.evidence.deliveries != [0, 0]
             || state.evidence.faults != 1
@@ -801,11 +911,11 @@ fn run_pair(
     {
         fail("revocation_evidence");
     }
-    if !is_loader && (state.evidence.denials < 2 || state.evidence.bad_copies == 0) {
+    if !is_loader && !is_rpc && (state.evidence.denials < 2 || state.evidence.bad_copies == 0) {
         fail("rejection_evidence");
     }
     for (index, identity) in identities.into_iter().enumerate() {
-        let expected = if !is_loader && scenario == 1 && index == 0 {
+        let expected = if !is_loader && !is_rpc && scenario == 1 && index == 0 {
             task_state::faulted
         } else {
             task_state::exited
@@ -848,7 +958,11 @@ fn run_pair(
         fail("final_accounting");
     }
     let result = (state.cpu.cpu_vendor(), state.evidence);
-    #[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
+    #[cfg(any(
+        feature = "elf_application_test",
+        feature = "native_runtime_test",
+        feature = "native_rpc_test"
+    ))]
     {
         // Every owner was explicitly finished and all handler pointers withdrawn.
         // No fallible resource cleanup is delegated to storage reuse or Drop.
@@ -858,6 +972,13 @@ fn run_pair(
 }
 
 impl runtime {
+    fn uses_rpc(&self) -> bool {
+        #[cfg(feature = "native_rpc_test")]
+        return self.rpc.is_some();
+        #[cfg(not(feature = "native_rpc_test"))]
+        false
+    }
+
     fn frame_owned(&self, frame: *const scheduler_frame) -> bool {
         // SAFETY: The sole BSP reads its initialized TSS with interrupts excluded.
         self.execution.frame_owned(self.selected, frame)
@@ -919,6 +1040,10 @@ impl runtime {
         frame
     }
     fn close_channels(&mut self) {
+        #[cfg(feature = "native_rpc_test")]
+        if let Some(rpc) = &mut self.rpc {
+            self.evidence.discarded += rpc.close().unwrap_or_else(|_| fail("rpc_close"));
+        }
         for channel in &mut self.channels {
             let receipt = channel
                 .close(channel.binding())
@@ -1311,6 +1436,12 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         fail("loader_operation");
     }
     match value.accumulator {
+        #[cfg(feature = "native_rpc_test")]
+        10..=13 if state.uses_rpc() => reply = rpc_profile::call(state, value),
+        operation if state.uses_rpc() && !matches!(operation, 0 | 4 | 5) => {
+            reply.0 = 4;
+            state.evidence.invalid += 1;
+        }
         #[cfg(feature = "elf_application_test")]
         9 => {
             reply.0 = elf_profile::offer_plan(state, value);

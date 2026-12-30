@@ -12,14 +12,60 @@ const manifest_image_limit: u64 = 5 * 4096;
 const data_limit: u64 = 2 * 4096;
 const fault_alias: &str = "x86_64_native_application_user_fault_instruction";
 
+struct artifact_profile {
+    directory: &'static str,
+    name: &'static str,
+    feature: Option<&'static str>,
+    rodata: rodata_metadata,
+    section: &'static str,
+    payload_start: &'static str,
+    payload_end: &'static str,
+    fault_alias: &'static str,
+}
+
+const application_profile: artifact_profile = artifact_profile {
+    directory: "native-application",
+    name: "native_application_client_v1",
+    feature: None,
+    rodata: rodata_metadata::plain,
+    section: ".rodata.native_application",
+    payload_start: "x86_64_native_application_payload_start",
+    payload_end: "x86_64_native_application_payload_end",
+    fault_alias,
+};
+
+const rpc_profile: artifact_profile = artifact_profile {
+    directory: "native-rpc",
+    name: "native_rpc_v1",
+    feature: Some("native_rpc"),
+    rodata: rodata_metadata::merge,
+    section: ".rodata.native_rpc",
+    payload_start: "x86_64_native_rpc_payload_start",
+    payload_end: "x86_64_native_rpc_payload_end",
+    fault_alias: "x86_64_native_rpc_user_fault_instruction",
+};
+
 pub(super) struct artifact {
     pub(super) object: PathBuf,
     image: Vec<u8>,
     fault: u64,
+    profile: &'static artifact_profile,
 }
 
 pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, String> {
-    let output = build.join("native-application");
+    package_profile(root, build, &application_profile)
+}
+
+pub(super) fn package_rpc_image(root: &Path, build: &Path) -> Result<artifact, String> {
+    package_profile(root, build, &rpc_profile)
+}
+
+fn package_profile(
+    root: &Path,
+    build: &Path,
+    profile: &'static artifact_profile,
+) -> Result<artifact, String> {
+    let output = build.join(profile.directory);
     fs::create_dir_all(&output)
         .map_err(|error| format!("create native artifact directory: {error}"))?;
     remove_optional_file(&output.join("qualification.txt"))?;
@@ -46,7 +92,14 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
             root.join("target").into_os_string(),
             "--locked".into(),
             "--no-default-features".into(),
-        ],
+        ]
+        .into_iter()
+        .chain(
+            profile
+                .feature
+                .into_iter()
+                .flat_map(|feature| ["--features".into(), feature.into()]),
+        ),
         "CARGO_ENCODED_RUSTFLAGS",
         "-C\u{1f}code-model=small\u{1f}-C\u{1f}relocation-model=static\u{1f}-C\u{1f}force-frame-pointers=yes\u{1f}-Z\u{1f}plt=yes",
     )?;
@@ -58,7 +111,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     .map_err(|error| format!("retain native client ELF: {error}"))?;
     let bytes = fs::read(&elf).map_err(|error| error.to_string())?;
     let parsed = parse_elf64(&bytes)?;
-    let image = inspect_image(&bytes, &parsed)?;
+    let image = inspect_profile_image(&bytes, &parsed, profile)?;
     let symbols = listing(root, &elf)?;
     if symbol_u64_from_listing(&symbols, "anomalous_native_client_entry")? != image_base {
         return Err("native client entry symbol differs from fixed entry".into());
@@ -104,8 +157,15 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         String::from_utf8(disassembly).map_err(|_| "native disassembly is not UTF-8")?;
     inspect_instructions(&disassembly, &image, text.size, fault)?;
     fs::write(output.join("client_rx.bin"), &image).map_err(|error| error.to_string())?;
+    let artifact_profile {
+        section,
+        payload_start,
+        payload_end,
+        fault_alias: payload_fault,
+        ..
+    } = profile;
     let assembly = format!(
-        ".section .rodata.native_application,\"a\",@progbits\n.balign 16\n.global x86_64_native_application_payload_start\n.global x86_64_native_application_payload_end\nx86_64_native_application_payload_start:\n.incbin \"client_rx.bin\"\nx86_64_native_application_payload_end:\n.global {fault_alias}\n.set {fault_alias}, 0x{fault:x}\n.section .note.GNU-stack,\"\",@progbits\n"
+        ".section {section},\"a\",@progbits\n.balign 16\n.global {payload_start}\n.global {payload_end}\n{payload_start}:\n.incbin \"client_rx.bin\"\n{payload_end}:\n.global {payload_fault}\n.set {payload_fault}, 0x{fault:x}\n.section .note.GNU-stack,\"\",@progbits\n"
     );
     fs::write(output.join("payload.S"), assembly).map_err(|error| error.to_string())?;
     run_checked(
@@ -123,10 +183,12 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         object,
         image,
         fault,
+        profile,
     };
     inspect_wrapper(root, &artifact)?;
     let mut record = format!(
-        "profile=native_application_client_v1\nentry=0x{image_base:x}\nrx_bytes={}\nrw_bytes={}\nfault=0x{fault:x}\n",
+        "profile={}\nentry=0x{image_base:x}\nrx_bytes={}\nrw_bytes={}\nfault=0x{fault:x}\n",
+        profile.name,
         artifact.image.len(),
         parsed.program_headers[1].memory_size
     );
@@ -146,8 +208,17 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     Ok(artifact)
 }
 
-pub(super) fn inspect_image(bytes: &[u8], elf: &parsed_elf64) -> Result<Vec<u8>, String> {
-    inspect_image_profile(bytes, elf, None, rodata_metadata::plain, image_limit)
+fn inspect_profile_image(
+    bytes: &[u8],
+    elf: &parsed_elf64,
+    profile: &artifact_profile,
+) -> Result<Vec<u8>, String> {
+    inspect_image_profile(bytes, elf, None, profile.rodata, image_limit)
+}
+
+#[cfg(test)]
+fn inspect_image(bytes: &[u8], elf: &parsed_elf64) -> Result<Vec<u8>, String> {
+    inspect_profile_image(bytes, elf, &application_profile)
 }
 
 pub(super) fn inspect_elf_loader_image(
@@ -826,9 +897,9 @@ fn check_symbols(symbols: &str, artifact: &artifact, start: u64) -> Result<(), S
         .checked_add(artifact.image.len() as u64)
         .ok_or("native payload symbol overflow")?;
     for (name, value, kind) in [
-        ("x86_64_native_application_payload_start", start, 'R'),
-        ("x86_64_native_application_payload_end", end, 'R'),
-        (fault_alias, artifact.fault, 'A'),
+        (artifact.profile.payload_start, start, 'R'),
+        (artifact.profile.payload_end, end, 'R'),
+        (artifact.profile.fault_alias, artifact.fault, 'A'),
     ] {
         if symbol_u64_from_listing(symbols, name)? != value
             || symbol_kind_from_listing(symbols, name)? != kind
@@ -861,7 +932,7 @@ fn inspect_wrapper(root: &Path, artifact: &artifact) -> Result<(), String> {
             .iter()
             .any(|section| matches!(section.kind, 4 | 9))
         || allocated.len() != 1
-        || allocated[0].name != ".rodata.native_application"
+        || allocated[0].name != artifact.profile.section
         || allocated[0].kind != 1
         || allocated[0].flags != 2
         || allocated[0].address != 0
@@ -901,7 +972,7 @@ fn inspect_embedding(
     symbols: &str,
     artifact: &artifact,
 ) -> Result<(), String> {
-    let start = symbol_u64_from_listing(symbols, "x86_64_native_application_payload_start")?;
+    let start = symbol_u64_from_listing(symbols, artifact.profile.payload_start)?;
     check_symbols(symbols, artifact, start)?;
     inspect_readonly_payload(bytes, elf, symbols, start, &artifact.image)
 }
@@ -964,7 +1035,11 @@ pub(super) fn inspect_readonly_payload(
 }
 
 pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
-    for marker in ["native_application", "anomalous_native_client"] {
+    for marker in [
+        "native_application",
+        "anomalous_native_client",
+        "native_rpc",
+    ] {
         if symbols.contains(marker)
             || bytes
                 .windows(marker.len())
@@ -1162,6 +1237,18 @@ mod tests {
         for flags in [0x22, 0x33, 0x36, 0x432, 0x200032] {
             elf.section_headers[1].flags = flags;
             assert!(inspect_native_runtime_image(&bytes, &elf).is_err());
+        }
+    }
+
+    #[test]
+    fn rpc_image_accepts_only_its_readonly_merge_metadata() {
+        let (bytes, mut elf) = image_fixture();
+        elf.section_headers[1].flags = 0x12;
+        assert!(inspect_profile_image(&bytes, &elf, &rpc_profile).is_ok());
+        assert!(inspect_profile_image(&bytes, &elf, &application_profile).is_err());
+        for flags in [0x13, 0x16, 0x32] {
+            elf.section_headers[1].flags = flags;
+            assert!(inspect_profile_image(&bytes, &elf, &rpc_profile).is_err());
         }
     }
 
@@ -1651,6 +1738,7 @@ mod tests {
                 object: PathBuf::new(),
                 image,
                 fault,
+                profile: &application_profile,
             },
         )
     }
@@ -1714,5 +1802,16 @@ mod tests {
         verify_absent("kernel_entry T 100000", b"normal kernel").unwrap();
         assert!(verify_absent("x86_64_native_application_payload_start R 100100", b"").is_err());
         assert!(verify_absent("", b"anomalous_native_client_fault_instruction").is_err());
+        assert!(verify_absent("", b"kernel.native_rpc_test.ready").is_err());
+    }
+
+    #[test]
+    fn rpc_embedding_requires_its_own_payload_symbols() {
+        let (bytes, elf, legacy_symbols, mut artifact) = embedding();
+        artifact.profile = &rpc_profile;
+        assert!(inspect_embedding(&bytes, &elf, &legacy_symbols, &artifact).is_err());
+        let rpc_symbols =
+            legacy_symbols.replace("x86_64_native_application_", "x86_64_native_rpc_");
+        inspect_embedding(&bytes, &elf, &rpc_symbols, &artifact).unwrap();
     }
 }
