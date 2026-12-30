@@ -217,6 +217,98 @@ fn verify_question(transcript: &str) -> Result<(), String> {
 }
 
 /// The kernel's own event name for whether a clock is running.
+const renewal_event: &str = "kernel.network_device.renewal";
+
+/// Check what came of asking to keep this host's address.
+///
+/// # What this can and cannot check
+///
+/// A control established that **this segment's server acknowledges a
+/// claim-shaped message just as readily as a renewal-shaped one**. So an
+/// acknowledgement here is evidence that the request went out and was
+/// accepted, and it is *not* evidence that the request was shaped like a
+/// renewal. That part is held by the host tests in `dynamic_address`, and
+/// nothing a run can see would notice if it broke.
+fn verify_renewal(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(renewal_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{renewal_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{renewal_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    if !yes("lease_named") {
+        return Err(
+            "the server named no lease. Until this was read an address was held as              though it were this host's for ever, and the server is free to give it              away when the lease it did grant runs out"
+                .to_string(),
+        );
+    }
+    if count("lease_seconds") == 0 {
+        return Err(
+            "the lease reads as zero seconds while the server is said to have named              one. A lease of no length and a lease nobody named are different things              and this cannot be both"
+                .to_string(),
+        );
+    }
+    if !yes("asked") {
+        return Err(format!(
+            "no renewal went out: {}. The lease will run out and the address will              go to somebody else",
+            crate::record_string(&record, "refusal").unwrap_or("for no stated reason")
+        ));
+    }
+    if !yes("to_a_known_server") {
+        return Err(
+            "the renewal did not go to a known server. A renewing client sends to              the server it already knows, and this one did not know it"
+                .to_string(),
+        );
+    }
+    if !yes("acknowledged") {
+        return Err(format!(
+            "the server did not acknowledge the renewal after {} poll(s): {}. The              message this host would send when the lease falls due is one the server              will not answer",
+            count("polls"),
+            crate::record_string(&record, "refusal").unwrap_or("for no stated reason")
+        ));
+    }
+    if count("granted_again_for") == 0 {
+        return Err(
+            "the renewal was acknowledged but granted no lease. An acknowledgement              that names no length leaves this host holding an address with no              knowable end"
+                .to_string(),
+        );
+    }
+    if count("renewals") == 0 {
+        return Err(
+            "a renewal is reported as sent and acknowledged, but the count of              renewals is zero. The counter and the send path disagree, and the              counter is what the idle loop's report is built on"
+                .to_string(),
+        );
+    }
+    // The moment is NOT knowable here and that is the honest answer: the lease
+    // is taken before the timer is armed, so there is no reading to time it
+    // from. A `true` would mean something timed it against a clock that reads
+    // nothing, which is the bug 0345 exists to prevent.
+    if yes("moment_is_known") && count("moment") == 0 {
+        return Err(
+            "the moment to renew is called knowable and is zero. Zero is a real              tick, so this would renew at once and go on renewing"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 const clock_event: &str = "kernel.network_device.clock";
 
 /// Whether a clock is running where the network stack can see it.
@@ -1705,6 +1797,7 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          and filled again. Nothing that opened the device was involved."
     );
     verify_question(transcript)?;
+    verify_renewal(transcript)?;
     verify_clock(transcript)?;
     verify_expiry(transcript)?;
     verify_armed(transcript)?;
@@ -1738,6 +1831,7 @@ mod tests {
 {"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1,"pin_asserted_afterwards":false,"pin_checked_afterwards":true}
 {"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}
 {"schema":1,"event":"kernel.network_device.question","level":"info","asked":true,"why_unasked":"none","frames":1,"answered":true,"holder_matches_what_we_knew":true,"polls":2}
+{"schema":1,"event":"kernel.network_device.renewal","level":"info","lease_seconds":86400,"lease_named":true,"moment_is_known":false,"moment":0,"asked":true,"to_a_known_server":true,"refusal":"none","acknowledged":true,"granted_again_for":86400,"polls":1268,"renewals":1}
 {"schema":1,"event":"kernel.network_device.clock","level":"info","reading_available":true,"refused_before_arming":true,"refusals":2,"grants":54272,"before":0,"after":1,"advanced":true,"reads":54271,"ticks_a_second":99}
 {"schema":1,"event":"kernel.network_device.expiry","level":"info","reading_available":true,"held_with_a_time":true,"waiting_before":2,"unknown_time_before":1,"longest_wait_before":0,"swept_early":0,"waited_ticks":101,"reads":7357024,"swept":1,"waiting_after":1,"longest_wait_after":0,"waits_for":100}
 {"schema":1,"event":"kernel.network_device.armed","level":"info","published":true,"line":11,"unmasked":true,"serviced":1,"unreadable":0,"last_signal":1,"pin_asserted":false,"still_unmasked":true}"#,
@@ -2815,7 +2909,7 @@ mod tests {
         concat!(
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1"}"#,
             "\n",
-            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":3,"asked_times":4,"ask_again_after":25,"asks_at_most":4}"#,
+            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":3,"asked_times":4,"ask_again_after":25,"asks_at_most":4,"renewals_sent":0,"renewals_refused":0,"lease_seconds":86400,"renewal_moment_known":true}"#,
         )
         .to_string()
     }
@@ -2951,6 +3045,100 @@ mod tests {
             error.contains("not a question anything can read"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_lease_the_server_never_named_is_refused() {
+        // The option that went unread until now. Without it an address is held
+        // as though it were this host's for ever.
+        let wrong = good().replace(
+            r#""lease_seconds":86400,"lease_named":true,"moment_is_known":false"#,
+            r#""lease_seconds":0,"lease_named":false,"moment_is_known":false"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("the server named no lease"), "{error}");
+    }
+
+    #[test]
+    fn a_lease_that_is_named_but_zero_is_refused() {
+        // A lease of no length and a lease nobody named are different things.
+        let wrong = good().replace(
+            r#""lease_seconds":86400,"lease_named":true,"moment_is_known":false"#,
+            r#""lease_seconds":0,"lease_named":true,"moment_is_known":false"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("reads as zero seconds"), "{error}");
+    }
+
+    #[test]
+    fn a_renewal_that_never_went_out_is_refused() {
+        // Qualified by `to_a_known_server`: `asked` appears in no other
+        // record, but the refusal string does, and an unqualified edit to that
+        // would land in the question record.
+        let wrong = good().replace(
+            r#""asked":true,"to_a_known_server":true,"refusal":"none""#,
+            r#""asked":false,"to_a_known_server":true,"refusal":"no_device""#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("no renewal went out"), "{error}");
+        assert!(error.contains("go to somebody else"), "{error}");
+    }
+
+    #[test]
+    fn a_renewal_sent_to_nobody_in_particular_is_refused() {
+        let wrong = good().replace(
+            r#""asked":true,"to_a_known_server":true"#,
+            r#""asked":true,"to_a_known_server":false"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("did not go to a known server"), "{error}");
+    }
+
+    #[test]
+    fn a_renewal_the_server_would_not_answer_is_refused() {
+        // The one thing a run can actually show about the renewal: that the
+        // message is one the server accepts.
+        let wrong = good().replace(
+            r#""acknowledged":true,"granted_again_for":86400"#,
+            r#""acknowledged":false,"granted_again_for":0"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("did not acknowledge the renewal"), "{error}");
+    }
+
+    #[test]
+    fn a_renewal_acknowledged_with_no_lease_is_refused() {
+        let wrong = good().replace(
+            r#""acknowledged":true,"granted_again_for":86400"#,
+            r#""acknowledged":true,"granted_again_for":0"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("granted no lease"), "{error}");
+    }
+
+    #[test]
+    fn a_renewal_the_counter_did_not_see_is_refused() {
+        // The counter is what the idle loop's report is built on, so the two
+        // disagreeing means the loop's own figures cannot be trusted.
+        let wrong = good().replace(r#""renewals":1}"#, r#""renewals":0}"#);
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(
+            error.contains("counter and the send path disagree"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_renewal_moment_called_knowable_and_zero_is_refused() {
+        // Zero is a real tick. Calling it knowable AND zero would renew at
+        // once and go on renewing -- the bug 0345 exists to prevent, in its
+        // newest hiding place.
+        let wrong = good().replace(
+            r#""moment_is_known":false,"moment":0"#,
+            r#""moment_is_known":true,"moment":0"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("called knowable and is zero"), "{error}");
     }
 
     #[test]

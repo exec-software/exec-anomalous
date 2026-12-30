@@ -43,6 +43,20 @@ static declined: AtomicU32 = AtomicU32::new(0);
 static unreadable: AtomicU32 = AtomicU32::new(0);
 static given_up_on: AtomicU32 = AtomicU32::new(0);
 static asked_again: AtomicU32 = AtomicU32::new(0);
+static renewed: AtomicU32 = AtomicU32::new(0);
+static renewals_refused: AtomicU32 = AtomicU32::new(0);
+
+/// How many times this host has asked to keep its address, and how many times
+/// it could not.
+#[cfg(feature = "network_idle_probe")]
+pub(super) fn renewals_sent() -> u32 {
+    renewed.load(Ordering::Relaxed)
+}
+
+#[cfg(feature = "network_idle_probe")]
+pub(super) fn renewals_refused_count() -> u32 {
+    renewals_refused.load(Ordering::Relaxed)
+}
 
 /// How many rounds of attention have run, and how many passes declined.
 #[cfg(feature = "network_idle_probe")]
@@ -133,6 +147,24 @@ pub(super) fn attend() -> bool {
     // Give up on packets that have waited past answering. This is the sweep
     // ADR 0344 said did not exist: until now the only one ran when a full
     // table needed room, so a table that was never full was never swept.
+    // Ask to keep this host's address if the lease has run half its length.
+    // `due` is false when no lease was named and when the clock could not be
+    // read when the lease was taken, so a lease nobody can time is never
+    // renewed on a schedule -- there is no schedule to put it on.
+    //
+    // Left out of the virtio probe, which publishes its own device and has no
+    // send path to reach: that image never runs attention at all. This is the
+    // same shape as the question counter, which was gated one way and called
+    // the other, and broke that build.
+    #[cfg(not(feature = "virtio_network_probe"))]
+    if super::the_lease::due(now) {
+        if super::send_a_renewal().is_ok() {
+            renewed.fetch_add(1, Ordering::Relaxed);
+        } else {
+            renewals_refused.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     let freed = super::published_waiting_packets::with_waiting_packets(|packets| {
         packets.expire(now, super::waiting_packets::waits_for)
     })

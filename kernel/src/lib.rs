@@ -279,7 +279,7 @@ pub unsafe extern "C" fn kernel_main(
             let address = arch::ask_for_an_address();
             let _ = writeln!(
                 serial,
-                r#"{{"schema":1,"event":"kernel.network_device.address","level":"info","held_before":{},"discovered":{},"discover_refusal":"{}","offered":"{}.{}.{}.{}","offer_refusal":"{}","claimed":{},"claim_refusal":"{}","granted":"{}.{}.{}.{}","granted_by":"{}.{}.{}.{}","held_after":{},"polls":{}}}"#,
+                r#"{{"schema":1,"event":"kernel.network_device.address","level":"info","held_before":{},"discovered":{},"discover_refusal":"{}","offered":"{}.{}.{}.{}","offer_refusal":"{}","claimed":{},"claim_refusal":"{}","granted":"{}.{}.{}.{}","granted_by":"{}.{}.{}.{}","lease_seconds":{},"lease_named":{},"held_after":{},"polls":{}}}"#,
                 address.held_before,
                 address.discovered,
                 address.discover_refusal,
@@ -298,6 +298,8 @@ pub unsafe extern "C" fn kernel_main(
                 address.granted_by[1],
                 address.granted_by[2],
                 address.granted_by[3],
+                address.lease_seconds,
+                address.lease_named,
                 address.held_after,
                 address.polls
             );
@@ -784,6 +786,30 @@ pub unsafe extern "C" fn kernel_main(
             expiry.waiting_after,
             expiry.longest_wait_after,
             expiry.waits_for
+        );
+
+        // And the last thing the clock was built for: ask the server to let
+        // this host keep its address. The moment itself is hours away and no
+        // run here reaches it -- what this shows is that the message sent at
+        // that moment is one the server accepts, which is the half that could
+        // silently be wrong.
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        let renewal = arch::ask_to_keep_the_address();
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.network_device.renewal","level":"info","lease_seconds":{},"lease_named":{},"moment_is_known":{},"moment":{},"asked":{},"to_a_known_server":{},"refusal":"{}","acknowledged":{},"granted_again_for":{},"polls":{},"renewals":{}}}"#,
+            renewal.lease_seconds,
+            renewal.lease_named,
+            renewal.moment_is_known,
+            renewal.moment,
+            renewal.asked,
+            renewal.to_a_known_server,
+            renewal.refusal,
+            renewal.acknowledged,
+            renewal.granted_again_for,
+            renewal.polls,
+            renewal.renewals
         );
 
         let input_available = interrupts.input_status.available();
