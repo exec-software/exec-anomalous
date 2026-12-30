@@ -1,6 +1,6 @@
 # ADR 0379 — Two copies, and an order to write them in
 
-- Status: Accepted; the pair and the write rule, committed to no device
+- Status: Accepted; the pair and the write rule, committed to no device. The slot rule and the acceptance of non-consecutive sequences are revised by [ADR 0380](0380-the-slot-is-not-a-decision.md), which adopts `native_conversation_store`'s parity derivation and adjacency check.
 - Date: 2026-12-30
 - Follows: [ADR 0378](0378-absent-unreadable-and-empty.md)
 

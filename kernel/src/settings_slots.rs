@@ -12,27 +12,44 @@
 //!
 //! [ADR 0378]: ../../docs/adr/0378-absent-unreadable-and-empty.md
 //!
-//! # The whole mechanism is one rule
+//! # The slot is not a decision
 //!
-//! **A write goes to the copy that is not currently in use.** Then a write
+//! A write goes to the copy that is not currently in use. Then a write
 //! interrupted at the worst possible moment destroys the copy nobody was
 //! relying on, and the one the machine would actually read is untouched.
 //! Writing to the copy in use is the version of this that loses settings, and
 //! it is the obvious implementation: overwrite the thing you just read.
 //!
-//! Which is why [`where_to_write`] exists and returns the slot. A caller that
-//! asks cannot get the order wrong. **A caller that does not ask still can**:
-//! nothing here does the writing, so nothing here can enforce it. That is a
-//! real limit of this module and not a thing to be glossed — when a device
-//! arrives, the writing path has to be the only way to write, and has to ask.
+//! **Which copy is not a separate choice.** The slot is a function of the
+//! sequence — even sequences live in the first, odd in the second — so there
+//! is one source of truth about where a record belongs instead of two that
+//! could disagree.
+//!
+//! Being exact about what that buys, because an earlier draft of this note was
+//! not: deriving the slot is **observably equivalent** to the older rule of
+//! "the copy opposite the one in use", and a control proved it by swapping one
+//! for the other without failing a single test. What is new is the other half
+//! — **a record whose position disagrees with its sequence is now detected on
+//! read**. A caller can still write to the wrong copy; it can no longer do so
+//! unnoticed. That is a weaker claim than "cannot get it wrong", and it is the
+//! true one.
+//!
+//! This is not an idea of mine. `native_conversation_store` has derived its
+//! slot from the generation's parity all along:
+//! `1 + ((self.generation - 1) % 2) * (format.data_sectors + 1)`.
+//! [ADR 0379](../../docs/adr/0379-two-copies-and-an-order.md) shipped a weaker
+//! version of that mechanism — a slot this module *returned* and a caller was
+//! trusted to use — and wrote the gap up as a limit that could not be closed
+//! here. The code next door had closed it. See
+//! [ADR 0380](../../docs/adr/0380-the-slot-is-not-a-decision.md).
 //!
 //! # Surviving on one copy is a state worth reporting
 //!
 //! When one half is broken and the other is fine, the machine works — and has
 //! no redundancy left. If nothing says so, it runs that way until the second
 //! half fails too, and then the settings are gone with no warning ever having
-//! been given. So a good read still reports a broken other half, and the
-//! owner can be told to expect a repair rather than a surprise.
+//! been given. So a good read still reports a broken other half, and the owner
+//! can be told to expect a repair rather than a surprise.
 
 use crate::stored_settings::{record, unreadable, what_is_there, what_was_found};
 
@@ -50,11 +67,60 @@ pub(crate) const fn slot_named(which: slot) -> &'static str {
     }
 }
 
+/// Where a record carrying `sequence` belongs.
+///
+/// The whole alternation, as arithmetic. Consecutive sequences land in
+/// different copies because consecutive numbers have different parity, not
+/// because anybody remembered to alternate.
+pub(crate) const fn slot_for(sequence: u64) -> slot {
+    if sequence.is_multiple_of(2) {
+        slot::first
+    } else {
+        slot::second
+    }
+}
+
+/// Why a pair could not be trusted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum why_not {
+    /// One record failed its own checks.
+    a_record(unreadable),
+    /// A record sits in the copy its sequence does not belong to. Under
+    /// [`slot_for`] this cannot happen by accident, so it is evidence that
+    /// something wrote without asking.
+    in_the_wrong_place(slot),
+    /// Two intact records whose sequences do not follow one another.
+    ///
+    /// Borrowed from `native_conversation_store`, whose note says it plainly:
+    /// *"A torn replacement may leave an old marker on a new body."* Under the
+    /// alternation the two copies always hold consecutive writes, so any other
+    /// gap is evidence of a fault rather than of history.
+    sequences_do_not_follow,
+}
+
+pub(crate) const fn why_not_named(why: why_not) -> &'static str {
+    match why {
+        why_not::a_record(_) => "a_record",
+        why_not::in_the_wrong_place(_) => "in_the_wrong_place",
+        why_not::sequences_do_not_follow => "sequences_do_not_follow",
+    }
+}
+
+/// What the pair holds, in the same three-way shape a single record gives.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum what_the_pair_is<'a> {
+    /// Never written. A fresh machine, and the boot defaults are correct.
+    nothing,
+    /// Written, and not to be trusted.
+    unreadable(why_not),
+    /// The later of the two, or the only one.
+    settings(record<'a>),
+}
+
 /// What the pair holds, and the state of the half not being used.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct what_the_pair_holds<'a> {
-    /// The answer, in the same three-way shape a single record gives.
-    pub(crate) found: what_is_there<'a>,
+    pub(crate) found: what_the_pair_is<'a>,
     /// Which copy it came from, when it came from one.
     pub(crate) from: Option<slot>,
     /// Set when the half **not** in use is broken: the machine is running on
@@ -62,101 +128,86 @@ pub(crate) struct what_the_pair_holds<'a> {
     pub(crate) the_other_is_broken: Option<unreadable>,
 }
 
-/// Read both copies and say what the machine remembers.
-pub(crate) fn read_the_pair<'a>(first: &'a [u8], second: &'a [u8]) -> what_the_pair_holds<'a> {
-    let (read_first, read_second) = (what_was_found(first), what_was_found(second));
-
-    match (read_first, read_second) {
-        // Never written at all.
-        (what_is_there::nothing, what_is_there::nothing) => what_the_pair_holds {
-            found: what_is_there::nothing,
-            from: None,
-            the_other_is_broken: None,
-        },
-
-        // Both readable: the later one wins.
-        (what_is_there::settings(a), what_is_there::settings(b)) => {
-            if a.sequence == b.sequence && a.body != b.body {
-                // Two copies claiming to be the same write, holding different
-                // things. One of them is a lie and there is nothing here that
-                // can say which: the sequence is the only evidence of order
-                // and both copies present the same evidence. Choosing by slot
-                // would make the machine's settings depend on which half the
-                // writer happened to reach first, silently.
-                return what_the_pair_holds {
-                    found: what_is_there::unreadable(unreadable::the_sum_disagrees),
-                    from: None,
-                    the_other_is_broken: Some(unreadable::the_sum_disagrees),
-                };
+/// Read one copy, holding it to the slot it is sitting in.
+fn read_one(region: &[u8], sitting_in: slot) -> Result<Option<record<'_>>, why_not> {
+    match what_was_found(region) {
+        what_is_there::nothing => Ok(None),
+        what_is_there::unreadable(why) => Err(why_not::a_record(why)),
+        what_is_there::settings(found) => {
+            if slot_for(found.sequence) != sitting_in {
+                return Err(why_not::in_the_wrong_place(sitting_in));
             }
-            let (winner, which) = if b.sequence > a.sequence {
-                (b, slot::second)
-            } else {
-                (a, slot::first)
-            };
-            what_the_pair_holds {
-                found: what_is_there::settings(winner),
-                from: Some(which),
-                the_other_is_broken: None,
-            }
-        }
-
-        // One readable, the other blank: written once, which is ordinary.
-        (what_is_there::settings(a), what_is_there::nothing) => what_the_pair_holds {
-            found: what_is_there::settings(a),
-            from: Some(slot::first),
-            the_other_is_broken: None,
-        },
-        (what_is_there::nothing, what_is_there::settings(b)) => what_the_pair_holds {
-            found: what_is_there::settings(b),
-            from: Some(slot::second),
-            the_other_is_broken: None,
-        },
-
-        // THE CASE THIS MODULE EXISTS FOR. One half torn, the other intact:
-        // the settings survive, and the machine is down to one copy.
-        (what_is_there::settings(a), what_is_there::unreadable(why)) => what_the_pair_holds {
-            found: what_is_there::settings(a),
-            from: Some(slot::first),
-            the_other_is_broken: Some(why),
-        },
-        (what_is_there::unreadable(why), what_is_there::settings(b)) => what_the_pair_holds {
-            found: what_is_there::settings(b),
-            from: Some(slot::second),
-            the_other_is_broken: Some(why),
-        },
-
-        // Broken against blank. Not `nothing`: a machine with one torn copy
-        // and one never-written copy has lost something, and reporting it as
-        // fresh is the collapse ADR 0378 is about.
-        (what_is_there::unreadable(why), what_is_there::nothing)
-        | (what_is_there::nothing, what_is_there::unreadable(why)) => what_the_pair_holds {
-            found: what_is_there::unreadable(why),
-            from: None,
-            the_other_is_broken: None,
-        },
-
-        // Both broken. The settings are gone, and saying so is the only
-        // honest thing left.
-        (what_is_there::unreadable(first_why), what_is_there::unreadable(second_why)) => {
-            what_the_pair_holds {
-                found: what_is_there::unreadable(first_why),
-                from: None,
-                the_other_is_broken: Some(second_why),
-            }
+            Ok(Some(found))
         }
     }
 }
 
-/// Which copy the next write goes to.
-///
-/// The one not in use, always. When nothing is in use — both blank, or both
-/// broken — the first, because there is nothing to protect.
-pub(crate) fn where_to_write(holds: &what_the_pair_holds<'_>) -> slot {
-    match holds.from {
-        Some(slot::first) => slot::second,
-        Some(slot::second) => slot::first,
-        None => slot::first,
+/// Read both copies and say what the machine remembers.
+pub(crate) fn read_the_pair<'a>(first: &'a [u8], second: &'a [u8]) -> what_the_pair_holds<'a> {
+    let read_first = read_one(first, slot::first);
+    let read_second = read_one(second, slot::second);
+
+    let broken = |why: why_not| what_the_pair_holds {
+        found: what_the_pair_is::unreadable(why),
+        from: None,
+        the_other_is_broken: None,
+    };
+    let good = |found: record<'a>, from: slot, other: Option<unreadable>| what_the_pair_holds {
+        found: what_the_pair_is::settings(found),
+        from: Some(from),
+        the_other_is_broken: other,
+    };
+
+    match (read_first, read_second) {
+        // Never written at all.
+        (Ok(None), Ok(None)) => what_the_pair_holds {
+            found: what_the_pair_is::nothing,
+            from: None,
+            the_other_is_broken: None,
+        },
+
+        // Both intact. They must be consecutive writes.
+        (Ok(Some(a)), Ok(Some(b))) => {
+            if a.sequence.abs_diff(b.sequence) != 1 {
+                return broken(why_not::sequences_do_not_follow);
+            }
+            if b.sequence > a.sequence {
+                good(b, slot::second, None)
+            } else {
+                good(a, slot::first, None)
+            }
+        }
+
+        // One written, the other never. Ordinary: the first write a machine
+        // ever makes leaves exactly this.
+        (Ok(Some(a)), Ok(None)) => good(a, slot::first, None),
+        (Ok(None), Ok(Some(b))) => good(b, slot::second, None),
+
+        // THE CASE THIS MODULE EXISTS FOR. One half broken, the other intact:
+        // the settings survive, and the machine is down to one copy.
+        (Ok(Some(a)), Err(why_not::a_record(why))) => good(a, slot::first, Some(why)),
+        (Err(why_not::a_record(why)), Ok(Some(b))) => good(b, slot::second, Some(why)),
+
+        // A record in the wrong place is not survivable the same way: it means
+        // something wrote without asking, and what else it wrote is unknown.
+        // The intact half is not evidence that the machine is sound.
+        (Ok(Some(_)), Err(why)) | (Err(why), Ok(Some(_))) => broken(why),
+
+        // Broken against blank. Not `nothing`: a machine with one torn copy
+        // and one never-written copy has lost something, and reporting it as
+        // fresh is the collapse ADR 0378 is about.
+        (Err(why), Ok(None)) | (Ok(None), Err(why)) => broken(why),
+
+        // Both broken. The settings are gone, and saying so is the only
+        // honest thing left.
+        (Err(first_why), Err(second_why)) => what_the_pair_holds {
+            found: what_the_pair_is::unreadable(first_why),
+            from: None,
+            the_other_is_broken: match second_why {
+                why_not::a_record(why) => Some(why),
+                _ => None,
+            },
+        },
     }
 }
 
@@ -166,7 +217,7 @@ pub(crate) fn where_to_write(holds: &what_the_pair_holds<'_>) -> slot {
 /// later one. Starting from nothing, zero.
 pub(crate) fn next_sequence(holds: &what_the_pair_holds<'_>) -> u64 {
     match holds.found {
-        what_is_there::settings(record { sequence, .. }) => sequence.saturating_add(1),
+        what_the_pair_is::settings(record { sequence, .. }) => sequence.saturating_add(1),
         // A pair that cannot be read starts over rather than guessing a number
         // to continue from. The copy written will be the only readable one, so
         // there is nothing for it to be compared against.
@@ -174,11 +225,22 @@ pub(crate) fn next_sequence(holds: &what_the_pair_holds<'_>) -> u64 {
     }
 }
 
+/// Which copy the next write goes to.
+///
+/// Derived from the sequence it will carry, not chosen. A caller that writes
+/// [`next_sequence`] into [`where_to_write`] alternates by construction; one
+/// that writes it anywhere else produces a record this module reports as
+/// [`why_not::in_the_wrong_place`].
+pub(crate) fn where_to_write(holds: &what_the_pair_holds<'_>) -> slot {
+    slot_for(next_sequence(holds))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::stored_settings::frame;
 
+    /// A record of `sequence`, in the region it belongs to.
     fn written(body: &[u8], sequence: u64) -> [u8; 512] {
         let mut region = [0u8; 512];
         frame(body, sequence, &mut region).expect("a body that fits");
@@ -209,8 +271,28 @@ mod tests {
 
     fn body_of<'a>(holds: &what_the_pair_holds<'a>) -> &'a [u8] {
         match holds.found {
-            what_is_there::settings(record { body, .. }) => body,
+            what_the_pair_is::settings(record { body, .. }) => body,
             other => panic!("expected settings, found {other:?}"),
+        }
+    }
+
+    fn sequence_of(holds: &what_the_pair_holds<'_>) -> u64 {
+        match holds.found {
+            what_the_pair_is::settings(record { sequence, .. }) => sequence,
+            other => panic!("expected settings, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_slot_follows_the_sequence_and_alternates() {
+        assert_eq!(slot_for(0), slot::first);
+        assert_eq!(slot_for(1), slot::second);
+        for sequence in 0..32u64 {
+            assert_ne!(
+                slot_for(sequence),
+                slot_for(sequence + 1),
+                "sequence {sequence} did not alternate"
+            );
         }
     }
 
@@ -232,8 +314,8 @@ mod tests {
 
     #[test]
     fn it_works_in_either_order() {
-        let good = written(b"allow udp", 9);
         let bad = torn(b"allow udp", 10);
+        let good = written(b"allow udp", 11);
         let holds = read_the_pair(&bad, &good);
         assert_eq!(body_of(&holds), b"allow udp");
         assert_eq!(holds.from, Some(slot::second));
@@ -242,26 +324,51 @@ mod tests {
 
     #[test]
     fn the_later_copy_wins() {
-        let older = written(b"old rules", 7);
-        let newer = written(b"new rules", 8);
+        let older = written(b"old rules", 6);
+        let newer = written(b"new rules", 7);
         assert_eq!(body_of(&read_the_pair(&older, &newer)), b"new rules");
-        assert_eq!(body_of(&read_the_pair(&newer, &older)), b"new rules");
     }
 
     #[test]
     fn a_write_never_goes_to_the_copy_in_use() {
         // The rule the whole mechanism is. Writing over the copy you just read
         // is the obvious implementation and the one that loses settings.
-        let older = written(b"old", 1);
-        let newer = written(b"new", 2);
-
+        let older = written(b"old", 2);
+        let newer = written(b"new", 3);
         let holds = read_the_pair(&older, &newer);
         assert_eq!(holds.from, Some(slot::second));
         assert_eq!(where_to_write(&holds), slot::first);
+    }
 
-        let holds = read_the_pair(&newer, &older);
-        assert_eq!(holds.from, Some(slot::first));
-        assert_eq!(where_to_write(&holds), slot::second);
+    #[test]
+    fn where_to_write_agrees_with_the_sequence_it_will_carry() {
+        // This pins an EQUIVALENCE, not a guard, and the difference matters.
+        //
+        // A control that replaced this derivation with the older rule -- "the
+        // slot opposite the one in use" -- left all eighteen tests passing,
+        // because for every consistent pair the two rules give the same
+        // answer: `read_one` rejects a record whose parity disagrees with its
+        // slot, so the copy in use always holds the sequence its parity
+        // demands, so the opposite copy is always where the next sequence
+        // belongs.
+        //
+        // Deriving the slot therefore buys no behaviour by itself. It removes
+        // a second source of truth. **The enforcement lives entirely in the
+        // read-side parity check**, which a control does break.
+        let pairs = [
+            (written(b"a", 0), blank),
+            (written(b"a", 2), written(b"b", 3)),
+            (written(b"a", 4), written(b"b", 5)),
+            (blank, blank),
+        ];
+        for (first, second) in &pairs {
+            let holds = read_the_pair(first, second);
+            assert_eq!(
+                where_to_write(&holds),
+                slot_for(next_sequence(&holds)),
+                "the slot and the sequence disagreed"
+            );
+        }
     }
 
     #[test]
@@ -269,7 +376,7 @@ mod tests {
         // Walk several writes through the mechanism as a caller would, and
         // check that no write ever lands on the copy the machine is reading.
         let mut pair = [[0u8; 512], [0u8; 512]];
-        for round in 0..6u64 {
+        for round in 0..8u64 {
             let holds = read_the_pair(&pair[0], &pair[1]);
             let to = where_to_write(&holds);
             let sequence = next_sequence(&holds);
@@ -280,18 +387,14 @@ mod tests {
             frame(b"rules", sequence, &mut fresh).expect("fits");
             pair[if to == slot::first { 0 } else { 1 }] = fresh;
         }
-        let holds = read_the_pair(&pair[0], &pair[1]);
-        match holds.found {
-            what_is_there::settings(record { sequence, .. }) => assert_eq!(sequence, 5),
-            other => panic!("expected settings, found {other:?}"),
-        }
+        assert_eq!(sequence_of(&read_the_pair(&pair[0], &pair[1])), 7);
     }
 
     #[test]
     fn a_write_interrupted_at_the_worst_moment_keeps_the_settings() {
         // Simulate the failure the rule is for: the write that was in flight
         // left its target a smear, and the machine restarts.
-        let mut pair = [written(b"the real rules", 3), [0u8; 512]];
+        let mut pair = [written(b"the real rules", 2), [0u8; 512]];
         let holds = read_the_pair(&pair[0], &pair[1]);
         let to = where_to_write(&holds);
         assert_eq!(to, slot::second);
@@ -308,9 +411,61 @@ mod tests {
     }
 
     #[test]
+    fn a_record_in_the_wrong_copy_is_caught() {
+        // Under `slot_for` this cannot happen by accident, so it is evidence
+        // that something wrote without asking -- and what else it wrote is
+        // unknown, so the intact half is not evidence the machine is sound.
+        let misplaced = written(b"odd sequence in the even copy", 3);
+        let holds = read_the_pair(&misplaced, &blank);
+        assert_eq!(
+            holds.found,
+            what_the_pair_is::unreadable(why_not::in_the_wrong_place(slot::first))
+        );
+
+        let good = written(b"fine", 4);
+        let also_misplaced = written(b"even sequence in the odd copy", 6);
+        let holds = read_the_pair(&good, &also_misplaced);
+        assert_eq!(
+            holds.found,
+            what_the_pair_is::unreadable(why_not::in_the_wrong_place(slot::second))
+        );
+    }
+
+    #[test]
+    fn two_intact_records_that_do_not_follow_one_another_are_refused() {
+        // Borrowed from `native_conversation_store`: "A torn replacement may
+        // leave an old marker on a new body." Under the alternation the copies
+        // always hold consecutive writes, so a gap is a fault, not history.
+        let old = written(b"ancient", 2);
+        let new = written(b"modern", 9);
+        assert_eq!(
+            read_the_pair(&old, &new).found,
+            what_the_pair_is::unreadable(why_not::sequences_do_not_follow)
+        );
+    }
+
+    #[test]
+    fn consecutive_records_are_accepted_at_every_parity() {
+        for earlier in 0..8u64 {
+            let (a, b) = if earlier.is_multiple_of(2) {
+                (written(b"a", earlier), written(b"b", earlier + 1))
+            } else {
+                (written(b"b", earlier + 1), written(b"a", earlier))
+            };
+            let holds = read_the_pair(&a, &b);
+            assert_eq!(
+                sequence_of(&holds),
+                earlier + 1,
+                "the later of {earlier} and {} was not taken",
+                earlier + 1
+            );
+        }
+    }
+
+    #[test]
     fn two_blank_copies_are_nothing() {
         let holds = read_the_pair(&blank, &blank);
-        assert_eq!(holds.found, what_is_there::nothing);
+        assert_eq!(holds.found, what_the_pair_is::nothing);
         assert_eq!(holds.from, None);
         assert_eq!(where_to_write(&holds), slot::first);
         assert_eq!(next_sequence(&holds), 0);
@@ -334,21 +489,21 @@ mod tests {
         // ADR 0378's collapse, one level up. Something was written here and it
         // is gone; a machine reporting that as fresh would quietly come up on
         // the boot defaults having lost what the owner decided.
-        let lost = torn(b"lost", 1);
+        let lost = torn(b"lost", 0);
         let holds = read_the_pair(&lost, &blank);
         assert_ne!(
             holds.found,
-            what_is_there::nothing,
+            what_the_pair_is::nothing,
             "a torn pair read as fresh"
         );
-        assert!(matches!(holds.found, what_is_there::unreadable(_)));
+        assert!(matches!(holds.found, what_the_pair_is::unreadable(_)));
     }
 
     #[test]
     fn both_torn_is_unreadable_and_names_both() {
-        let (a, b) = (torn(b"a", 1), torn(b"b", 2));
+        let (a, b) = (torn(b"a", 0), torn(b"b", 1));
         let holds = read_the_pair(&a, &b);
-        assert!(matches!(holds.found, what_is_there::unreadable(_)));
+        assert!(matches!(holds.found, what_the_pair_is::unreadable(_)));
         assert_eq!(holds.from, None);
         assert!(
             holds.the_other_is_broken.is_some(),
@@ -357,32 +512,10 @@ mod tests {
     }
 
     #[test]
-    fn two_copies_claiming_the_same_write_and_disagreeing_are_refused() {
-        // There is no evidence here that can settle it: the sequence is the
-        // only record of order and both copies present the same one. Choosing
-        // by slot would make the settings depend on which half the writer
-        // reached first.
-        let (one, other) = (written(b"one thing", 5), written(b"another", 5));
-        let holds = read_the_pair(&one, &other);
-        assert!(matches!(holds.found, what_is_there::unreadable(_)));
-        assert_eq!(holds.from, None);
-    }
-
-    #[test]
-    fn two_copies_of_the_same_write_agreeing_are_fine() {
-        // Identical copies at the same sequence are harmless -- a rewrite, or
-        // a repair that filled the broken half back in.
-        let (one, other) = (written(b"same", 5), written(b"same", 5));
-        let holds = read_the_pair(&one, &other);
-        assert_eq!(body_of(&holds), b"same");
-        assert_eq!(holds.the_other_is_broken, None);
-    }
-
-    #[test]
     fn the_next_sequence_is_one_past_what_is_in_use() {
-        let (later, earlier) = (written(b"x", 41), written(b"x", 40));
+        let (later, earlier) = (written(b"x", 42), written(b"x", 41));
         let holds = read_the_pair(&later, &earlier);
-        assert_eq!(next_sequence(&holds), 42);
+        assert_eq!(next_sequence(&holds), 43);
     }
 
     #[test]
@@ -392,13 +525,20 @@ mod tests {
         // number exists to prevent. Reaching this needs more writes than the
         // hardware has seconds, so it stalls rather than lies.
         let topped = written(b"x", u64::MAX);
-        let holds = read_the_pair(&topped, &blank);
+        let holds = read_the_pair(&blank, &topped);
         assert_eq!(next_sequence(&holds), u64::MAX);
     }
 
     #[test]
-    fn both_slots_are_named() {
+    fn everything_is_named() {
         assert_eq!(slot_named(slot::first), "first");
         assert_eq!(slot_named(slot::second), "second");
+        for why in [
+            why_not::a_record(unreadable::the_sum_disagrees),
+            why_not::in_the_wrong_place(slot::first),
+            why_not::sequences_do_not_follow,
+        ] {
+            assert!(!why_not_named(why).is_empty());
+        }
     }
 }
