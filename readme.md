@@ -246,8 +246,10 @@ it. Searches and changes to the view preserve the file's identity and history.
   The [discovery profile](docs/optional-runtime.md#darwin-image-discovery)
   loads separate executables against the same two libraries. Its
   [C main example](docs/optional-runtime.md#returning-from-darwin-c-main)
-  writes `Hello, Darwin!` and returns zero to the runtime. A separate Ny
-  service handles the traps. General macOS applications remain unsupported.
+  writes `Hello, Darwin!` and returns zero to the runtime. A second
+  [C example](docs/optional-runtime.md#multiple-writes-from-c) splits
+  that greeting across three calls. The Ny service handles each trap.
+  General macOS applications remain unsupported.
 - The [Windows x64 test](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/main/README.md#run-getkey) runs
   LTR Data's released `getkey.exe` in a separate user task. Its console
   echo and exit status match Wine for all 95 printable ASCII characters.
