@@ -30,7 +30,7 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use super::internet_header;
+use super::{arrival_policy, internet_header, published_policy};
 
 /// Protocol numbers this gate knows by name.
 const control_messages: u8 = 1;
@@ -60,6 +60,16 @@ const ports_we_answer: [u16; 1] = [super::dynamic_address::client_port];
 /// Why a packet was turned away.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::arch) enum refused {
+    /// A rule said no. Carries which rule, because a policy whose rules happen
+    /// to agree is indistinguishable from one that works until you ask which
+    /// one decided.
+    by_a_rule(usize),
+    /// No rule said anything and the default is to refuse.
+    by_the_default,
+    /// The policy could not be read, because something is already holding it.
+    /// Refused rather than guessed: a gate that lets a packet through when it
+    /// cannot read its own rules is not a gate.
+    policy_unreadable,
     /// Not readable as an internet packet at all.
     not_a_packet,
     /// Addressed to another host. The check `answer_echo` made for itself,
@@ -85,6 +95,9 @@ pub(in crate::arch) enum allowed {
 #[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::arch) const fn refused_named(why: refused) -> &'static str {
     match why {
+        refused::by_a_rule(_) => "by_a_rule",
+        refused::by_the_default => "by_the_default",
+        refused::policy_unreadable => "policy_unreadable",
         refused::not_a_packet => "not_a_packet",
         refused::addressed_elsewhere => "addressed_elsewhere",
         refused::protocol_unhandled => "protocol_unhandled",
@@ -106,7 +119,13 @@ static refused_port: AtomicU32 = AtomicU32::new(0);
 /// addressed to, and accepting on the strength of having nothing to compare
 /// against is how a filter becomes decoration.
 pub(in crate::arch) fn judge(packet: &[u8], ours: [u8; 4]) -> Result<allowed, refused> {
-    let verdict = decide(packet, ours);
+    let verdict = match published_policy::with_policy(|rules| decide(packet, ours, rules)) {
+        Ok(verdict) => verdict,
+        // The policy could not be read because something already holds it.
+        // Refused rather than guessed: a gate that lets a packet through when
+        // it cannot read its own rules is not a gate.
+        Err(_) => Err(refused::policy_unreadable),
+    };
     match verdict {
         Ok(_) => {
             accepted_count.fetch_add(1, Ordering::Relaxed);
@@ -131,7 +150,17 @@ pub(in crate::arch) fn judge(packet: &[u8], ours: [u8; 4]) -> Result<allowed, re
 }
 
 /// The decision itself, with no counting, so a test can call it freely.
-fn decide(packet: &[u8], ours: [u8; 4]) -> Result<allowed, refused> {
+///
+/// The policy comes in as a parameter rather than being read from
+/// [`published_policy`] here. That is what lets a test set any policy it likes
+/// and check the two questions are asked in the right order -- the host build
+/// hands out an empty policy, so a `decide` that read it itself could only
+/// ever be tested against "refuse everything".
+fn decide(
+    packet: &[u8],
+    ours: [u8; 4],
+    rules: &arrival_policy::policy,
+) -> Result<allowed, refused> {
     if ours == [0, 0, 0, 0] {
         return Err(refused::addressed_elsewhere);
     }
@@ -139,20 +168,47 @@ fn decide(packet: &[u8], ours: [u8; 4]) -> Result<allowed, refused> {
     if head.to != ours && head.to != everyone {
         return Err(refused::addressed_elsewhere);
     }
+    // The ports first, because the policy is asked about them -- and then
+    // asked BEFORE anything about what this host can do with the packet. Those
+    // are two questions and a rule may only answer the first: "do we want it".
+    // Whether anything here can act on one is settled below, and no rule can
+    // reach that answer. A FIREWALL RULE CANNOT GRANT A CAPABILITY.
+    let to_port = match head.protocol {
+        udp => {
+            let datagram = packet
+                .get(head.payload_at..head.payload_at + head.payload_bytes)
+                .ok_or(refused::truncated)?;
+            if datagram.len() < 4 {
+                return Err(refused::truncated);
+            }
+            Some(u16::from_be_bytes([datagram[2], datagram[3]]))
+        }
+        _ => None,
+    };
+    let about = arrival_policy::arriving {
+        protocol: head.protocol,
+        to_port,
+        from: head.from,
+    };
+    let (wanted, by) = rules.says(about);
+    arrival_policy::counted(wanted, by);
+    if wanted == arrival_policy::verdict::refuse {
+        return Err(match by {
+            Some(at) => refused::by_a_rule(at),
+            None => refused::by_the_default,
+        });
+    }
+
     match head.protocol {
         control_messages => Ok(allowed::control_message),
         udp => {
             let datagram = packet
                 .get(head.payload_at..head.payload_at + head.payload_bytes)
                 .ok_or(refused::truncated)?;
-            // The ports, read here rather than left to the consumer, because
-            // "which port" is the question a policy will want to answer and
-            // this is the one place that sees it.
-            if datagram.len() < 4 {
-                return Err(refused::truncated);
-            }
             let from_port = u16::from_be_bytes([datagram[0], datagram[1]]);
             let to_port = u16::from_be_bytes([datagram[2], datagram[3]]);
+            // Capability, not policy. A rule allowing this port cannot put a
+            // consumer behind it.
             if !ports_we_answer.contains(&to_port) {
                 return Err(refused::port_unhandled);
             }
@@ -195,6 +251,17 @@ pub(in crate::arch) fn turned_away_by_port() -> u32 {
 mod tests {
     use super::*;
 
+    /// A policy that wants everything, so that a test of the gate's own
+    /// checks is not really a test of the default.
+    fn permissive() -> arrival_policy::policy {
+        let mut rules = arrival_policy::policy::new();
+        rules.add(
+            arrival_policy::verdict::allow,
+            arrival_policy::matching::anything(),
+        );
+        rules
+    }
+
     const ours: [u8; 4] = [10, 0, 2, 15];
     const theirs: [u8; 4] = [10, 0, 2, 3];
 
@@ -219,7 +286,10 @@ mod tests {
     fn a_control_message_for_us_is_allowed() {
         let mut buffer = [0u8; 64];
         let bytes = packet(&mut buffer, ours, control_messages, &[8, 0, 0, 0]);
-        assert_eq!(decide(&buffer[..bytes], ours), Ok(allowed::control_message));
+        assert_eq!(
+            decide(&buffer[..bytes], ours, &permissive()),
+            Ok(allowed::control_message)
+        );
     }
 
     #[test]
@@ -229,7 +299,7 @@ mod tests {
         let mut buffer = [0u8; 64];
         let bytes = packet(&mut buffer, [10, 0, 2, 99], control_messages, &[8, 0, 0, 0]);
         assert_eq!(
-            decide(&buffer[..bytes], ours),
+            decide(&buffer[..bytes], ours, &permissive()),
             Err(refused::addressed_elsewhere)
         );
     }
@@ -241,7 +311,7 @@ mod tests {
         let mut buffer = [0u8; 64];
         let bytes = packet(&mut buffer, ours, control_messages, &[8, 0, 0, 0]);
         assert_eq!(
-            decide(&buffer[..bytes], [0, 0, 0, 0]),
+            decide(&buffer[..bytes], [0, 0, 0, 0], &permissive()),
             Err(refused::addressed_elsewhere)
         );
     }
@@ -252,7 +322,7 @@ mod tests {
         let listening = ports_we_answer[0];
         let bytes = packet(&mut buffer, ours, udp, &ports(1234, listening));
         assert_eq!(
-            decide(&buffer[..bytes], ours),
+            decide(&buffer[..bytes], ours, &permissive()),
             Ok(allowed::datagram {
                 from_port: 1234,
                 to_port: listening,
@@ -267,7 +337,10 @@ mod tests {
         // consumer that drops it further in.
         let mut buffer = [0u8; 64];
         let bytes = packet(&mut buffer, ours, udp, &ports(1234, 9999));
-        assert_eq!(decide(&buffer[..bytes], ours), Err(refused::port_unhandled));
+        assert_eq!(
+            decide(&buffer[..bytes], ours, &permissive()),
+            Err(refused::port_unhandled)
+        );
     }
 
     #[test]
@@ -277,22 +350,28 @@ mod tests {
         let mut buffer = [0u8; 64];
         let bytes = packet(&mut buffer, ours, 6, &[0; 8]); // 6 is TCP
         assert_eq!(
-            decide(&buffer[..bytes], ours),
+            decide(&buffer[..bytes], ours, &permissive()),
             Err(refused::protocol_unhandled)
         );
     }
 
     #[test]
     fn something_that_is_not_a_packet_is_refused() {
-        assert_eq!(decide(&[0u8; 3], ours), Err(refused::not_a_packet));
-        assert_eq!(decide(&[], ours), Err(refused::not_a_packet));
+        assert_eq!(
+            decide(&[0u8; 3], ours, &permissive()),
+            Err(refused::not_a_packet)
+        );
+        assert_eq!(decide(&[], ours, &permissive()), Err(refused::not_a_packet));
     }
 
     #[test]
     fn a_datagram_too_short_for_its_ports_is_refused() {
         let mut buffer = [0u8; 64];
         let bytes = packet(&mut buffer, ours, udp, &[0, 1]);
-        assert_eq!(decide(&buffer[..bytes], ours), Err(refused::truncated));
+        assert_eq!(
+            decide(&buffer[..bytes], ours, &permissive()),
+            Err(refused::truncated)
+        );
     }
 
     #[test]
@@ -329,7 +408,7 @@ mod tests {
         let listening = ports_we_answer[0];
         let bytes = packet(&mut buffer, everyone, udp, &ports(67, listening));
         assert_eq!(
-            decide(&buffer[..bytes], ours),
+            decide(&buffer[..bytes], ours, &permissive()),
             Ok(allowed::datagram {
                 from_port: 67,
                 to_port: listening,
@@ -343,7 +422,10 @@ mod tests {
         // addressed to and nothing else.
         let mut buffer = [0u8; 64];
         let bytes = packet(&mut buffer, everyone, udp, &ports(1234, 9999));
-        assert_eq!(decide(&buffer[..bytes], ours), Err(refused::port_unhandled));
+        assert_eq!(
+            decide(&buffer[..bytes], ours, &permissive()),
+            Err(refused::port_unhandled)
+        );
     }
 
     #[test]
@@ -351,7 +433,7 @@ mod tests {
         let mut buffer = [0u8; 64];
         let bytes = packet(&mut buffer, everyone, 6, &[0; 8]);
         assert_eq!(
-            decide(&buffer[..bytes], ours),
+            decide(&buffer[..bytes], ours, &permissive()),
             Err(refused::protocol_unhandled)
         );
     }
@@ -364,8 +446,157 @@ mod tests {
         let mut buffer = [0u8; 64];
         let bytes = packet(&mut buffer, everyone, udp, &ports(67, ports_we_answer[0]));
         assert_eq!(
-            decide(&buffer[..bytes], [0, 0, 0, 0]),
+            decide(&buffer[..bytes], [0, 0, 0, 0], &permissive()),
             Err(refused::addressed_elsewhere)
         );
+    }
+
+    #[test]
+    fn a_rule_allowing_a_protocol_nothing_handles_does_not_make_it_work() {
+        // THE pin of this design. A policy may say a packet is wanted; it has
+        // no way to say anything here can act on one. If a rule could grant a
+        // capability, a permissive policy would read as support for a protocol
+        // that has none, which is the worst thing a filter can claim.
+        let mut rules = arrival_policy::policy::new();
+        rules.add(
+            arrival_policy::verdict::allow,
+            arrival_policy::matching {
+                protocol: Some(6), // TCP
+                ..arrival_policy::matching::anything()
+            },
+        );
+        let mut buffer = [0u8; 64];
+        let bytes = packet(&mut buffer, ours, 6, &[0; 20]);
+        assert_eq!(
+            decide(&buffer[..bytes], ours, &rules),
+            Err(refused::protocol_unhandled),
+            "wanted, and still nothing here can do a thing with it"
+        );
+    }
+
+    #[test]
+    fn a_rule_allowing_a_port_nothing_listens_on_does_not_make_it_work() {
+        let mut rules = arrival_policy::policy::new();
+        rules.add(
+            arrival_policy::verdict::allow,
+            arrival_policy::matching::anything(),
+        );
+        let mut buffer = [0u8; 64];
+        let bytes = packet(&mut buffer, ours, udp, &ports(1234, 9999));
+        assert_eq!(
+            decide(&buffer[..bytes], ours, &rules),
+            Err(refused::port_unhandled)
+        );
+    }
+
+    #[test]
+    fn a_rule_refusing_something_this_host_can_handle_is_obeyed() {
+        // The other direction, and the one a policy exists for: this host can
+        // answer a control message perfectly well, and does not, because a
+        // rule says not to.
+        let mut rules = arrival_policy::policy::new();
+        rules.add(
+            arrival_policy::verdict::refuse,
+            arrival_policy::matching {
+                protocol: Some(control_messages),
+                ..arrival_policy::matching::anything()
+            },
+        );
+        rules.add(
+            arrival_policy::verdict::allow,
+            arrival_policy::matching::anything(),
+        );
+        let mut buffer = [0u8; 64];
+        let bytes = packet(&mut buffer, ours, control_messages, &[8, 0, 0, 0]);
+        assert_eq!(
+            decide(&buffer[..bytes], ours, &rules),
+            Err(refused::by_a_rule(0)),
+            "and it says WHICH rule"
+        );
+    }
+
+    #[test]
+    fn an_empty_policy_refuses_what_this_host_could_otherwise_answer() {
+        // The default reaching the gate. Not the same refusal as a capability
+        // one, and reported differently, because they mean different things to
+        // whoever reads the counts.
+        let rules = arrival_policy::policy::new();
+        let mut buffer = [0u8; 64];
+        let bytes = packet(&mut buffer, ours, control_messages, &[8, 0, 0, 0]);
+        assert_eq!(
+            decide(&buffer[..bytes], ours, &rules),
+            Err(refused::by_the_default)
+        );
+    }
+
+    #[test]
+    fn a_rule_is_asked_before_a_capability_is() {
+        // Order between the two questions, pinned. A packet that both a rule
+        // refuses AND nothing handles comes back as refused BY THE RULE: "we
+        // did not want it" is the more useful thing to be told, and it is the
+        // answer that stays true if a consumer is added later.
+        let mut rules = arrival_policy::policy::new();
+        rules.add(
+            arrival_policy::verdict::refuse,
+            arrival_policy::matching::anything(),
+        );
+        let mut buffer = [0u8; 64];
+        let bytes = packet(&mut buffer, ours, 6, &[0; 20]);
+        assert_eq!(
+            decide(&buffer[..bytes], ours, &rules),
+            Err(refused::by_a_rule(0)),
+            "not protocol_unhandled, though that is also true"
+        );
+    }
+
+    #[test]
+    fn a_packet_addressed_elsewhere_is_refused_before_any_rule_is_asked() {
+        // Not a policy question. No rule anybody writes makes this host the
+        // one a packet was addressed to, so asking the rules first would let a
+        // permissive policy answer on another host's behalf.
+        let mut rules = arrival_policy::policy::new();
+        rules.add(
+            arrival_policy::verdict::allow,
+            arrival_policy::matching::anything(),
+        );
+        let mut buffer = [0u8; 64];
+        let bytes = packet(&mut buffer, [10, 0, 2, 99], control_messages, &[8, 0, 0, 0]);
+        assert_eq!(
+            decide(&buffer[..bytes], ours, &rules),
+            Err(refused::addressed_elsewhere)
+        );
+    }
+
+    #[test]
+    fn a_rule_matching_on_the_sender_is_obeyed() {
+        // The field only a policy can act on: the gate's own checks never look
+        // at who sent a packet.
+        let mut rules = arrival_policy::policy::new();
+        rules.add(
+            arrival_policy::verdict::allow,
+            arrival_policy::matching {
+                protocol: Some(control_messages),
+                to_port: None,
+                from: Some(([10, 0, 2, 0], [255, 255, 255, 0])),
+            },
+        );
+        let mut buffer = [0u8; 64];
+        // `packet` builds from 10.0.2.3, inside the mask.
+        let bytes = packet(&mut buffer, ours, control_messages, &[8, 0, 0, 0]);
+        assert_eq!(
+            decide(&buffer[..bytes], ours, &rules),
+            Ok(allowed::control_message)
+        );
+    }
+
+    #[test]
+    fn every_refusal_is_still_named() {
+        for why in [
+            refused::by_a_rule(3),
+            refused::by_the_default,
+            refused::policy_unreadable,
+        ] {
+            assert!(!refused_named(why).is_empty());
+        }
     }
 }

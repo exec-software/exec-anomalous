@@ -356,6 +356,16 @@ pub unsafe extern "C" fn kernel_main(
 
             // And finally, the first receive that does not know what it is
             // waiting for: whatever arrives goes to whoever registered for it.
+            // The rules first. An empty policy refuses everything, which is
+            // the right default and the wrong behaviour: with no rules this
+            // host answers nothing and cannot renew its own lease.
+            let policy = arch::set_the_opening_policy();
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.network_device.policy","level":"info","readable":{},"rules_asked_for":{},"rules_held":{},"default_refuses":{}}}"#,
+                policy.readable, policy.rules_asked_for, policy.rules_held, policy.default_refuses
+            );
+
             let delivered = arch::deliver_what_arrives();
             let _ = writeln!(
                 serial,

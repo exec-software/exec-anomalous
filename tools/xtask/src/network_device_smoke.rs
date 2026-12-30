@@ -640,6 +640,10 @@ pub fn verify_idle_transcript(transcript: &str) -> Result<(), String> {
                 "case_not_a_packet",
                 "something that is not a packet was not refused",
             ),
+            (
+                "case_refused_by_a_rule",
+                "a rule that refuses something did not refuse it",
+            ),
         ];
         for (field, what) in named {
             if !crate::record_bool(&record, field).unwrap_or(false) {
@@ -664,6 +668,39 @@ pub fn verify_idle_transcript(transcript: &str) -> Result<(), String> {
              judged by it, and a battery that built none would pass every case \
              by never testing one"
         ));
+    }
+    // The policy. An empty one refuses everything, which is the right default
+    // and the wrong behaviour: with no rules this host answers nothing and
+    // cannot renew its own lease.
+    if count("policy_rules") == 0 {
+        return Err(
+            "no rule is in force. An empty policy refuses everything, so this \
+             host answers nothing and cannot keep its own address"
+                .to_string(),
+        );
+    }
+    if !crate::record_bool(&record, "policy_default_refuses").unwrap_or(false) {
+        return Err(
+            "the policy's default is to allow. A packet is then accepted \
+             because no rule objected rather than because a rule wanted it, \
+             which is the opposite of what a filter is for"
+                .to_string(),
+        );
+    }
+    if count("allowed_by_rule") == 0 {
+        return Err(
+            "no packet was allowed by a rule. Either nothing arrived or the \
+             rules decide nothing, and the accepted count cannot tell which"
+                .to_string(),
+        );
+    }
+    if count("refused_by_rule") == 0 {
+        return Err(
+            "no rule ever refused anything. A policy whose rules only ever \
+             allow is indistinguishable from no rules at all behind a \
+             refusing default"
+                .to_string(),
+        );
     }
     if asked_times > at_most {
         return Err(format!(
@@ -3050,7 +3087,7 @@ mod tests {
         concat!(
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1"}"#,
             "\n",
-            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":6,"asked_times":4,"ask_again_after":25,"asks_at_most":4,"renewals_sent":0,"renewals_refused":0,"lease_seconds":86400,"renewal_moment_known":true,"frames_read":2,"frames_acted_on":2,"answers_heard":11,"sent_after_waiting":2,"held_answerable":true,"questions_outstanding":3,"gate_accepted":4,"gate_turned_away":4,"turned_away_elsewhere":1,"turned_away_protocol":1,"turned_away_port":1,"datagrams":2,"leases_reread":1,"renewal_forced":true,"gate_cases":6,"gate_as_expected":6,"case_echo_for_us":true,"case_datagram_on_our_port":true,"case_addressed_elsewhere":true,"case_protocol_unhandled":true,"case_port_unhandled":true,"case_not_a_packet":true,"gate_accepted_moved":2,"gate_refused_moved":4}"#,
+            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":6,"asked_times":4,"ask_again_after":25,"asks_at_most":4,"renewals_sent":0,"renewals_refused":0,"lease_seconds":86400,"renewal_moment_known":true,"frames_read":2,"frames_acted_on":2,"answers_heard":11,"sent_after_waiting":2,"held_answerable":true,"questions_outstanding":3,"gate_accepted":4,"gate_turned_away":5,"turned_away_elsewhere":1,"turned_away_protocol":0,"turned_away_port":0,"datagrams":2,"leases_reread":1,"renewal_forced":true,"gate_cases":7,"gate_as_expected":7,"case_echo_for_us":true,"case_datagram_on_our_port":true,"case_addressed_elsewhere":true,"case_protocol_unhandled":true,"case_port_unhandled":true,"case_not_a_packet":true,"case_refused_by_a_rule":true,"gate_accepted_moved":2,"gate_refused_moved":5,"policy_rules":2,"policy_default_refuses":true,"allowed_by_rule":4,"refused_by_rule":1,"refused_by_default":2}"#,
         )
         .to_string()
     }
@@ -3318,12 +3355,62 @@ mod tests {
     }
 
     #[test]
+    fn a_policy_with_no_rules_is_refused() {
+        // An empty policy refuses everything: the right default and the wrong
+        // behaviour. With no rules this host answers nothing and cannot keep
+        // its own address.
+        let idle = good_idle().replace(r#""policy_rules":2"#, r#""policy_rules":0"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("no rule is in force"), "{error}");
+    }
+
+    #[test]
+    fn a_policy_that_allows_by_default_is_refused() {
+        // A packet accepted because no rule objected, rather than because a
+        // rule wanted it, is the opposite of what a filter is for.
+        let idle = good_idle().replace(
+            r#""policy_default_refuses":true"#,
+            r#""policy_default_refuses":false"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("default is to allow"), "{error}");
+    }
+
+    #[test]
+    fn a_policy_whose_rules_never_allow_anything_is_refused() {
+        let idle = good_idle().replace(r#""allowed_by_rule":4"#, r#""allowed_by_rule":0"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("allowed by a rule"), "{error}");
+    }
+
+    #[test]
+    fn a_policy_whose_rules_only_ever_allow_is_refused() {
+        // Indistinguishable from no rules at all behind a refusing default --
+        // which is exactly what the opening policy was until a case was added
+        // that installs a refusing rule.
+        let idle = good_idle().replace(r#""refused_by_rule":1"#, r#""refused_by_rule":0"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("no rule ever refused anything"), "{error}");
+    }
+
+    #[test]
+    fn a_rule_that_did_not_refuse_what_it_names_is_refused() {
+        let idle = good_idle().replace(
+            r#""case_refused_by_a_rule":true"#,
+            r#""case_refused_by_a_rule":false"#,
+        );
+        let idle = idle.replace(r#""gate_as_expected":7"#, r#""gate_as_expected":6"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("did not refuse it"), "{error}");
+    }
+
+    #[test]
     fn a_battery_that_offered_nothing_is_refused() {
         // Without the battery every refusal the gate can reach is exercised by
         // unit tests and by nothing a run can see -- 0351 measured a gate that
         // always said yes and got an IDENTICAL run.
         let idle = good_idle().replace(
-            r#""gate_cases":6,"gate_as_expected":6"#,
+            r#""gate_cases":7,"gate_as_expected":7"#,
             r#""gate_cases":0,"gate_as_expected":0"#,
         );
         let error = verify_idle_transcript(&idle).unwrap_err();
@@ -3340,7 +3427,7 @@ mod tests {
             r#""case_addressed_elsewhere":true"#,
             r#""case_addressed_elsewhere":false"#,
         );
-        let idle = idle.replace(r#""gate_as_expected":6"#, r#""gate_as_expected":5"#);
+        let idle = idle.replace(r#""gate_as_expected":7"#, r#""gate_as_expected":6"#);
         let error = verify_idle_transcript(&idle).unwrap_err();
         assert!(
             error.contains("addressed to another host was not refused"),
@@ -3354,7 +3441,7 @@ mod tests {
             r#""case_datagram_on_our_port":true"#,
             r#""case_datagram_on_our_port":false"#,
         );
-        let idle = idle.replace(r#""gate_as_expected":6"#, r#""gate_as_expected":5"#);
+        let idle = idle.replace(r#""gate_as_expected":7"#, r#""gate_as_expected":6"#);
         let error = verify_idle_transcript(&idle).unwrap_err();
         assert!(
             error.contains("the port this host answers was not allowed"),
@@ -3366,7 +3453,7 @@ mod tests {
     fn a_tally_disagreeing_with_the_cases_is_refused() {
         // Every case true and the tally short: one of the two is lying and
         // there is no way to tell which.
-        let idle = good_idle().replace(r#""gate_as_expected":6"#, r#""gate_as_expected":5"#);
+        let idle = good_idle().replace(r#""gate_as_expected":7"#, r#""gate_as_expected":6"#);
         let error = verify_idle_transcript(&idle).unwrap_err();
         assert!(
             error.contains("The tally and the cases disagree"),
@@ -3379,7 +3466,7 @@ mod tests {
         // A battery that built no frame at all would pass every case by never
         // testing one. The gate's own counters are what catch that.
         let idle = good_idle().replace(
-            r#""gate_accepted_moved":2,"gate_refused_moved":4"#,
+            r#""gate_accepted_moved":2,"gate_refused_moved":5"#,
             r#""gate_accepted_moved":0,"gate_refused_moved":0"#,
         );
         let error = verify_idle_transcript(&idle).unwrap_err();
@@ -3390,8 +3477,8 @@ mod tests {
     #[test]
     fn a_gate_that_lets_nothing_through_is_refused() {
         let shut = good_idle().replace(
-            r#""gate_accepted":4,"gate_turned_away":4"#,
-            r#""gate_accepted":0,"gate_turned_away":8"#,
+            r#""gate_accepted":4,"gate_turned_away":5"#,
+            r#""gate_accepted":0,"gate_turned_away":9"#,
         );
         let error = verify_idle_transcript(&shut).unwrap_err();
         assert!(error.contains("the gate let nothing through"), "{error}");
@@ -3400,7 +3487,7 @@ mod tests {
     #[test]
     fn refusals_adding_up_to_more_than_the_total_are_refused() {
         let wrong = good_idle().replace(
-            r#""gate_turned_away":4,"turned_away_elsewhere":1"#,
+            r#""gate_turned_away":5,"turned_away_elsewhere":1"#,
             r#""gate_turned_away":1,"turned_away_elsewhere":9"#,
         );
         let error = verify_idle_transcript(&wrong).unwrap_err();

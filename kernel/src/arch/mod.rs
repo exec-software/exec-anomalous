@@ -25,10 +25,10 @@ pub use x86_64::{
     ask_whether_a_clock_is_running, attend_to_the_network, deliver_what_arrives,
     give_up_on_what_waited_too_long, network_address_report, network_addressed_report,
     network_armed_report, network_clock_report, network_delivery_report, network_device_report,
-    network_expiry_report, network_interrupt_report, network_question_report,
-    network_recall_report, network_renewal_report, network_signal_report, network_speech_report,
-    open_network_device, recall_network_neighbour, send_to_network_neighbour,
-    speak_to_network_device,
+    network_expiry_report, network_interrupt_report, network_policy_report,
+    network_question_report, network_recall_report, network_renewal_report, network_signal_report,
+    network_speech_report, open_network_device, recall_network_neighbour,
+    send_to_network_neighbour, set_the_opening_policy, speak_to_network_device,
 };
 
 #[allow(unused_imports)]
