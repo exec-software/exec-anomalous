@@ -49,3 +49,5 @@ refusal and return, the original word and read-only pages, both stack
 pointers and the exact unanswered allocation. Compare the first eighteen
 launches against the previous test and require full resource restoration.
 Mutate each receipt and the held request independently to test replay.
+
+[Guest measurements](../../notebook/Development/2026-12-30%20Android%20Linker%20Thread%20Queries.md)

@@ -17,10 +17,11 @@ open.
 
 ### Android linker
 
-[The next Android launch](adr/0367-recheck-bionic-thread-identity.md)
-checks both `gettid()` replies after Bionic initializes its libc globals.
-The next allocation needs a separate writable page while the registered
-thread word, signal stack guard and read-only pages remain intact.
+[Bionic now receives its registered thread ID](adr/0367-recheck-bionic-thread-identity.md)
+twice after initializing its libc globals. Next, serve the one-page
+anonymous allocation at sequence 23 and inspect how Bionic uses it.
+Keep the other three allocations live. Verify that the new page starts
+zeroed, permits writes, denies execution and disappears at retirement.
 Signal delivery and application entry remain separate milestones.
 
 ### Desktop and file model

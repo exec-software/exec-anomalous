@@ -233,9 +233,9 @@ defines the guest boundary and [ADR 0309](../../docs/adr/0309-check-darwin-bsd-r
 defines the two replies. General descriptor handling, external program
 loading and dynamic linking remain open.
 
-## Android 16 linker globals (2026-12-29)
+## Android 16 linker thread queries (2026-12-30)
 
-The pinned x86-64 `linker64` runs eighteen times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs nineteen times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -363,6 +363,18 @@ the registered word at `0x6019d098`. The observer holds sequence 21,
 `gettid()` (186), with all six argument slots zero in the request and
 the projected frame. Retirement restores the globals before RELRO.
 
+The nineteenth launch returns the registered ID at sequences 21 and 22.
+Both calls enter at `0x600a39c6` with distinct stack pointers. Before
+each reply, the supervisor refuses the observer's proposed ID of 2
+without consuming the ticket. It rechecks the original registration
+and live word on that ticket before returning 1. Each `thread_reply`
+projects zero arguments and records the successor ticket.
+
+Sequence 23 holds `mmap(NULL, 4096, 3, 0x22, -1, 0)` at `0x600bc678`.
+The raw descriptor argument must be the zero-extended `0xffffffff`.
+The guest retires this caller without publishing a fourth allocation.
+Replay accepts at most 448 KiB per boot and 4 KiB per record.
+
 From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
@@ -392,8 +404,9 @@ loading, APKs and framework services remain open.
 [ADR 0277](../../docs/adr/0277-protect-the-android-linker-relro-pages.md) ·
 [ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
 [ADR 0366](../../docs/adr/0366-protect-bionic-libc-globals.md) ·
-[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) ·
-[Measurements](../../notebook/Development/2026-12-29%20Android%20Linker%20Globals.md)
+[ADR 0367](../../docs/adr/0367-recheck-bionic-thread-identity.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/fe030fba2f177204e61a1ccb717abfaa15c270c0/README.md) ·
+[Measurements](../../notebook/Development/2026-12-30%20Android%20Linker%20Thread%20Queries.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 
