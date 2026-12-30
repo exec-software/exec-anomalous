@@ -209,7 +209,7 @@ it. Searches and changes to the view preserve the file's identity and history.
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
 - The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0356-protect-bionic-libc-globals.md)
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0361-protect-bionic-libc-globals.md)
   sets up the initial thread, supplies 40 bytes from guest RDRAND and
   names the page used for Bionic's random state. The linker receives
   48 KiB for additional stacks. The guest protects the first 16 KiB

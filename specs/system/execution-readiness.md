@@ -344,7 +344,7 @@ loading, APKs and framework services remain open.
 [ADR 0272](../../docs/adr/0272-name-the-android-linker-signal-stack.md) ·
 [ADR 0277](../../docs/adr/0277-protect-the-android-linker-relro-pages.md) ·
 [ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
-[ADR 0356](../../docs/adr/0356-protect-bionic-libc-globals.md) ·
+[ADR 0361](../../docs/adr/0361-protect-bionic-libc-globals.md) ·
 [Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) ·
 [Measurements](../../notebook/Development/2026-12-29%20Android%20Linker%20Globals.md)
 

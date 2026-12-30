@@ -87,7 +87,7 @@ Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0356](../../docs/adr/0356-protect-bionic-libc-globals.md) ·
+[ADR 0361](../../docs/adr/0361-protect-bionic-libc-globals.md) ·
 [Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) ·
 [Linker measurements](../Development/2026-12-29%20Android%20Linker%20Globals.md)
 

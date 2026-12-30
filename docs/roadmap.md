@@ -17,7 +17,7 @@ open.
 
 ### Android linker
 
-[The Android linker](adr/0356-protect-bionic-libc-globals.md) now initializes
+[The Android linker](adr/0361-protect-bionic-libc-globals.md) now initializes
 its four pages of libc globals between two read-only intervals. Next,
 return the original thread ID from the pending `gettid()` and observe
 Bionic's next request. Check that the registered word still names that
