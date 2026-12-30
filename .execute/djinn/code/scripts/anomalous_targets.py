@@ -50,6 +50,7 @@ def _xtask_commands() -> dict[str, str]:
             "shell-vessel",
             "memory",
             "interrupt",
+            "network-device",
             "input-wait",
             "display-vessel",
             "shell",
@@ -60,6 +61,7 @@ def _xtask_commands() -> dict[str, str]:
     register(
         (
             "dispatcher",
+            "network-idle",
             "source-mapping-zero",
             "application-profile",
             "darwin-application",

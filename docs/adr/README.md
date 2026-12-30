@@ -362,6 +362,8 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0354 — A surface for the policy](0354-a-surface-for-the-policy.md) — Accepted a `firewall` command in the shell, a grammar that refuses rather than guesses, and a probe that types at it through `dispatch`, because the grammar's tests and the policy's tests both pass while the word reaches neither.
 - [0355 — The rules as data](0355-the-rules-as-data.md) — Accepted one flat record per rule, `null` meaning any, and a pin on the opening policy's content; the control widened a rule to every sender on earth and every other field in the run stayed identical.
 
+- [0358 — Verify boot reports by profile](0358-verify-boot-reports-by-profile.md) — Check live device reports, preserve archived replay and keep combined Ny and network test builds consistent.
+
 ### Decision numbers in earlier branches
 
 The console vessel record moved from 0269 to 0272 when the Radeon record
