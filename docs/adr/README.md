@@ -379,6 +379,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0378 — Absent, unreadable, and empty](0378-absent-unreadable-and-empty.md) — Accepted a framed settings record whose read answers three ways, because collapsing unreadable into absent is how a machine comes up with the wrong rules and nothing says so; reaches no device and freezes no disk format.
 - [0379 — Two copies, and an order to write them in](0379-two-copies-and-an-order.md) — Accepted a pair of records and the rule that a write goes to the copy not in use, because overwriting the copy you just read is the obvious implementation and the one that loses settings; surviving on one copy is reported rather than silent.
 - [0380 — The slot is not a decision](0380-the-slot-is-not-a-decision.md) — Adopted `native_conversation_store`'s parity-derived slot and its consecutive-generation rule, and recorded that a control falsified the claim the derivation was what made the alternation safe: the read-side check is.
+- [0381 — A medium the guest never formats](0381-a-medium-the-guest-never-formats.md) — Adopted the host-provisioned marker convention so an unprepared medium is refused rather than initialised, because a kernel that formats an unrecognised disk can destroy data that is not its; measured that the shipping kernel has no sector write path at all.
 
 ### Decision numbers in earlier branches
 

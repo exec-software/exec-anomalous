@@ -53,6 +53,14 @@
 
 use crate::stored_settings::{record, unreadable, what_is_there, what_was_found};
 
+/// What marks a settings area as one of ours.
+///
+/// Eight bytes and then zeros, which is the shape `native_conversation_store`
+/// already uses for `ANMCVOL1` / `ANMCVOL2`, and which
+/// [ADR 0190](../../docs/adr/0190-qualify-native-antimatter-conversation-persistence.md)
+/// records as **host-provisioned**.
+pub(crate) const area_marker: [u8; 8] = *b"ANOMSET1";
+
 /// Which of the two copies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum slot {
@@ -109,6 +117,13 @@ pub(crate) const fn why_not_named(why: why_not) -> &'static str {
 /// What the pair holds, in the same three-way shape a single record gives.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum what_the_pair_is<'a> {
+    /// This medium was never prepared to hold settings, or no longer says it
+    /// was. **Not** the same as a prepared medium nobody has written to:
+    /// `nothing` invites a first write, and this forbids one.
+    ///
+    /// Only [`read_the_area`] can produce it; [`read_the_pair`] is handed two
+    /// copies and is not told where they came from.
+    unprovisioned,
     /// Never written. A fresh machine, and the boot defaults are correct.
     nothing,
     /// Written, and not to be trusted.
@@ -140,6 +155,60 @@ fn read_one(region: &[u8], sitting_in: slot) -> Result<Option<record<'_>>, why_n
             Ok(Some(found))
         }
     }
+}
+
+/// Whether a marker sector says this area is ours.
+///
+/// Exact bytes and then nothing: the marker is read-only and host-written, so
+/// there is no reason for anything else to be in there, and a sector that has
+/// drifted is a sector whose owner is no longer known.
+fn marked_as_ours(marker: &[u8]) -> bool {
+    marker.len() >= area_marker.len()
+        && marker[..area_marker.len()] == area_marker
+        && marker[area_marker.len()..].iter().all(|byte| *byte == 0)
+}
+
+/// Read a whole settings area: the marker, then the pair.
+///
+/// Three regions, which on a device would be three consecutive sectors from a
+/// host-provisioned start — the marker, the copy holding even sequences, the
+/// copy holding odd. There is deliberately no constant for that layout here:
+/// nothing lays out sectors yet, and a layout constant with no code behind it
+/// is the same "supported in code is not present in the system" trap in
+/// miniature. It arrives with the thing that uses it.
+///
+/// # The guest never formats
+///
+/// An area that is not marked is **refused, not initialised.**
+/// `native_conversation_store` states the rule for its own volume — *"The
+/// guest never formats or upgrades it"* — and the reason generalises:
+/// **a kernel that formats an unrecognised medium is a kernel that can destroy
+/// data belonging to something else.** A machine that finds no marker has
+/// found somebody else's disk, or a disk nobody prepared, and in neither case
+/// is writing settings onto it the right answer.
+///
+/// # The marker grants nothing
+///
+/// It says *this region is for settings*. It does not say that whoever wrote
+/// what is in there was allowed to. The store next door says the same of its
+/// own marker — it "grants no authority and cannot detect a rollback of the
+/// entire volume" — and so does
+/// [ADR 0370](../../docs/adr/0370-who-is-asking.md) of an identity:
+/// possessing one is not authority. A marker is a label, and a label is not a
+/// permission.
+pub(crate) fn read_the_area<'a>(
+    marker: &[u8],
+    first: &'a [u8],
+    second: &'a [u8],
+) -> what_the_pair_holds<'a> {
+    if !marked_as_ours(marker) {
+        return what_the_pair_holds {
+            found: what_the_pair_is::unprovisioned,
+            from: None,
+            the_other_is_broken: None,
+        };
+    }
+    read_the_pair(first, second)
 }
 
 /// Read both copies and say what the machine remembers.
@@ -527,6 +596,105 @@ mod tests {
         let topped = written(b"x", u64::MAX);
         let holds = read_the_pair(&blank, &topped);
         assert_eq!(next_sequence(&holds), u64::MAX);
+    }
+
+    fn marker() -> [u8; 512] {
+        let mut sector = [0u8; 512];
+        sector[..8].copy_from_slice(&area_marker);
+        sector
+    }
+
+    #[test]
+    fn a_marked_area_reads_through_to_the_pair() {
+        let once = written(b"rules", 0);
+        let holds = read_the_area(&marker(), &once, &blank);
+        assert_eq!(body_of(&holds), b"rules");
+    }
+
+    #[test]
+    fn an_unmarked_area_is_refused_and_not_formatted() {
+        // THE SAFETY PROPERTY. A kernel that formats an unrecognised medium is
+        // a kernel that can destroy data belonging to something else, so an
+        // area without a marker is refused rather than prepared.
+        let once = written(b"rules", 0);
+
+        // A blank disk nobody prepared.
+        let nobodys = [0u8; 512];
+
+        // Somebody else's disk. An earlier version of this built the foreign
+        // sector with `first_chunk::<512>()` over a 27-byte string, which
+        // returns `None` and fell back to zeros -- so the case silently
+        // retested the blank disk and never tried a foreign marker at all.
+        // Third time in three bricks that a test did not test what it said,
+        // so this one checks its own fixture.
+        let mut somebody_elses = [0u8; 512];
+        somebody_elses[..8].copy_from_slice(b"GRUBVOL1");
+        assert_ne!(
+            somebody_elses[..8],
+            area_marker,
+            "the foreign fixture was not actually foreign"
+        );
+
+        for unmarked in [nobodys, somebody_elses] {
+            let holds = read_the_area(&unmarked, &once, &blank);
+            assert_eq!(
+                holds.found,
+                what_the_pair_is::unprovisioned,
+                "an unmarked area was not refused"
+            );
+        }
+    }
+
+    #[test]
+    fn unprovisioned_is_not_nothing() {
+        // `nothing` invites a first write; `unprovisioned` forbids one. A
+        // machine that confused them would write settings onto whatever disk
+        // it happened to find.
+        let holds = read_the_area(&[0u8; 512], &blank, &blank);
+        assert_eq!(holds.found, what_the_pair_is::unprovisioned);
+        assert_ne!(holds.found, what_the_pair_is::nothing);
+        // Whereas a marked but never-written area is exactly `nothing`.
+        let fresh = read_the_area(&marker(), &blank, &blank);
+        assert_eq!(fresh.found, what_the_pair_is::nothing);
+    }
+
+    #[test]
+    fn a_marker_with_anything_after_it_is_not_ours() {
+        // The marker is read-only and host-written, so a sector that has
+        // drifted is a sector whose owner is no longer known.
+        let mut drifted = marker();
+        drifted[100] = 1;
+        assert_eq!(
+            read_the_area(&drifted, &blank, &blank).found,
+            what_the_pair_is::unprovisioned
+        );
+    }
+
+    #[test]
+    fn a_marker_one_byte_wrong_is_not_ours() {
+        let mut wrong = marker();
+        wrong[7] ^= 0x01;
+        assert_eq!(
+            read_the_area(&wrong, &blank, &blank).found,
+            what_the_pair_is::unprovisioned
+        );
+    }
+
+    #[test]
+    fn a_marker_sector_too_short_to_hold_one_is_not_ours() {
+        assert_eq!(
+            read_the_area(&area_marker[..4], &blank, &blank).found,
+            what_the_pair_is::unprovisioned
+        );
+    }
+
+    #[test]
+    fn a_broken_pair_in_a_marked_area_is_still_reported_as_broken() {
+        // Provisioning does not launder the records: a marked area whose
+        // copies are torn is unreadable, not fresh.
+        let lost = torn(b"lost", 0);
+        let holds = read_the_area(&marker(), &lost, &blank);
+        assert!(matches!(holds.found, what_the_pair_is::unreadable(_)));
     }
 
     #[test]
