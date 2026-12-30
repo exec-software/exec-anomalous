@@ -21,8 +21,10 @@ always require all 14 boot records.
 [ADR 0362](../../docs/adr/0362-run-a-returning-darwin-c-main.md) adds
 a second entry convention to image discovery. Select it from the
 resolved initializer and call instructions before execution. Require
-a direct call into the executable, a transfer of EAX into EDI and a
-call via the resolved `__exit` slot followed by a trap. Check the
+the shim to clear R12 and R13 after the initializers and before the
+direct call into C. The compiler can use these registers inside main.
+Require a transfer of EAX into EDI after main returns and a call via
+the resolved `__exit` slot followed by a trap. Check the
 constant section's declared byte or 16-byte alignment against the file
 offset. Require 1 to 256 data bytes and a trailing NUL.
 
@@ -30,8 +32,8 @@ After initialization accept exactly one complete write to descriptor 1.
 Compare the address, count and captured bytes against the constant
 section excluding only the terminator. Require the write result to
 equal the count with zero secondary value and clear carry. Check the
-call through the write stub, live bindings, guard, initializer marker,
-cleared initializer registers and zero errno. The write stack pointer
+call through the write stub, live bindings, guard, initializer marker
+and zero errno. The write stack pointer
 must lie below the shim slot 40 bytes below the initial stack top.
 That slot holds the address following the call to main. At exit the
 stack pointer must equal the slot address and the slot must hold the
@@ -75,9 +77,9 @@ groups of 2,048. In pages above 4 GiB the offsets are
 | 320 MiB | `0x10009a000` | `0x10013c000` | `0x100173000` |
 
 Run reply before bindings. For the original refusal and retry clients,
-at all three traps validate the live fixups,
-cleared initializer registers, shim words, aligned stack and saved
-call site through the expected stub and slot. The observed errno sequence
+validate the live fixups, shim words, aligned stack and saved call
+site through the expected stub and slot at all three traps.
+The observed errno sequence
 must be 0, 9, 9. Compare stdout to the ten bytes preceding the single
 terminating NUL in the client constant. Require status zero and full
 resource restoration. Log replay requires the original program and the
