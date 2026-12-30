@@ -6,6 +6,7 @@ use super::*;
 mod name;
 #[path = "android_relro.rs"]
 pub(in crate::arch::x86_64) mod relro;
+use crate::arch::x86_64::android_globals::{self as globals, change};
 use crate::arch::x86_64::dispatcher_runtime::fail;
 use crate::arch::x86_64::interrupts;
 use crate::arch::x86_64::linux_loader_plan::android_bss_span;
@@ -58,6 +59,7 @@ pub(super) struct retained {
     state: Option<sibling>,
     stack: Option<sibling>,
     relro_ticket: Option<[u64; 4]>,
+    globals: Option<(change, globals::ticket)>,
     bss_name: Option<name::bss_binding>,
     live: frame_accounting,
     committed: bool,
@@ -667,6 +669,7 @@ impl owned_execution_group<3> {
             state: None,
             stack: None,
             relro_ticket: None,
+            globals: None,
             bss_name: None,
             live: staged.before,
             committed: false,
@@ -752,11 +755,9 @@ impl owned_execution_group<3> {
         allocator: &mut frame_allocator<'_>,
         circles: &mut circle_table,
     ) {
-        // No label may outlive the original writable load or its RELRO owner.
-        self.android_mapping.as_mut().unwrap().bss_name = None;
         // SAFETY: Restore the launch before detaching any of its live grafts.
         // Bootstrap exclusion covers the complete reverse transition.
-        unsafe { self.restore_android_relro(allocator) };
+        unsafe { self.restore_android_protections(allocator) };
         let slot = self.android_mapping.as_mut().unwrap();
         if !self.access.is_current()
             || interrupts::interrupts_enabled()
