@@ -1340,6 +1340,7 @@ pub fn attend_to_the_network() -> bool {
 /// that the shipped image and the probe image run the same loop doing the same
 /// work -- only the reporting is gated.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub struct network_attention_report {
     pub rounds: u32,
     pub declined: u32,
@@ -1401,6 +1402,7 @@ pub struct network_attention_report {
 
 /// What the idle loop's attention has amounted to so far.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub fn what_attention_has_done() -> network_attention_report {
     network_attention_report {
         rounds: periodic_attention::rounds_run(),
@@ -1994,6 +1996,7 @@ pub(super) fn why_a_question_did_not_go_out() -> &'static str {
 /// It goes through the ordinary `send_to`: the address is unknown, so the
 /// payload is held, and the tick it is held at is real.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub fn hold_one_for_the_idle_loop() -> bool {
     let stranger = [10, 0, 2, 202];
     let offered = send_to_neighbour::send_to(stranger, 0x0800, b"for the idle loop to give up on");
@@ -2002,6 +2005,7 @@ pub fn hold_one_for_the_idle_loop() -> bool {
 
 /// What a battery of made-up arrivals did at the gate.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub struct network_gate_report {
     /// How many cases ran, and how many ended as the case expected.
     pub cases: u32,
@@ -2041,6 +2045,7 @@ pub struct network_gate_report {
 /// and by nothing a run can see. This is the tool that was missing, and it is
 /// a tool rather than a feature: no shipped image builds it.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 fn hand_over_a_frame(frame: &[u8], mac: [u8; 6]) -> deliveries::delivery {
     use deliveries::deliveries as delivery_table;
     use ethernet_arrival::{address_resolution as carries_resolution, internet};
@@ -2063,6 +2068,7 @@ fn hand_over_a_frame(frame: &[u8], mac: [u8; 6]) -> deliveries::delivery {
 /// So "did a handler act" is not the same as "was it accepted", and the gate's
 /// own counters are read around each case to tell the two apart.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 fn offer_to_the_gate(
     mac: [u8; 6],
     to: [u8; 4],
@@ -2110,6 +2116,7 @@ fn offer_to_the_gate(
 
 /// Run every verdict the gate can reach past it, and check each one.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub fn test_the_gate() -> network_gate_report {
     let ours = own_address::address_or_unassigned();
     let elsewhere = [10, 0, 2, 99];
@@ -2217,6 +2224,7 @@ pub fn test_the_gate() -> network_gate_report {
 
 /// The checksum a control message carries over itself.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 fn control_sum(message: &[u8]) -> u16 {
     let mut total: u32 = 0;
     for pair in message.chunks(2) {
@@ -2242,6 +2250,7 @@ fn control_sum(message: &[u8]) -> u16 {
 /// untouched and `renewals_sent` still reads zero, because the loop did not
 /// decide this.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub fn force_one_renewal() -> bool {
     send_a_renewal().is_ok()
 }
@@ -2257,6 +2266,7 @@ pub fn force_one_renewal() -> bool {
 /// address is already known by the time the loop starts -- everything at boot
 /// talked to it -- and a send to a known address does not hold.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub fn hold_one_that_can_be_answered() -> bool {
     let name_server = [10, 0, 2, 3];
     let offered = send_to_neighbour::send_to(name_server, 0x0800, b"for the idle loop to send on");
@@ -2269,6 +2279,7 @@ pub fn hold_one_that_can_be_answered() -> bool {
 /// stopped after a fixed number of wakes could pass with the interval set to
 /// anything at all, including zero.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub fn idle_probe_is_over(passes: u32) -> bool {
     // Long enough for a packet held when the loop started to pass the span it
     // is given to wait, and then some.
@@ -2295,6 +2306,7 @@ pub fn idle_probe_is_over(passes: u32) -> bool {
 
 /// Say what the idle loop's attention has amounted to, from inside the loop.
 #[cfg(feature = "network_idle_probe")]
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 pub fn report_what_attention_has_done(
     serial: &mut crate::console::serial_port,
     passes: u32,
