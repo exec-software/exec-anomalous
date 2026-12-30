@@ -33,6 +33,7 @@ mod elf_document_smoke;
 mod elf_relaunch_artifact;
 mod elf_relaunch_smoke;
 mod file_service_proof;
+mod firewall_rules;
 mod linux_application_artifact;
 mod linux_application_smoke;
 mod linux_loader_entry_artifact;
@@ -2611,6 +2612,19 @@ fn run() -> Result<(), String> {
             // runs; only where the machine stops is different.
             let image = build_image(&["network_idle_probe"])?;
             run_qemu_network_idle_smoke(&image)
+        }
+        Some("firewall-rules") => {
+            // Half a channel: the rules come OUT. A way in is a separate
+            // decision with its own argument -- see the note at the top of
+            // `firewall_rules.rs`.
+            let Some(path) = arguments.next() else {
+                return Err("firewall-rules needs the path of a transcript to read".to_string());
+            };
+            reject_extra_arguments(arguments)?;
+            let transcript = std::fs::read_to_string(&path)
+                .map_err(|why| format!("could not read `{}`: {why}", path.to_string_lossy()))?;
+            println!("{}", firewall_rules::rules_from(&transcript)?);
+            Ok(())
         }
         Some("network-idle-image") => {
             reject_extra_arguments(arguments)?;
