@@ -13,7 +13,8 @@ pub(super) struct event {
     refusals: u64,
     rejected_address: u64,
     rejected_token: u64,
-    rejected_result: u64,
+    pub(super) rejected_result: u64,
+    pub(super) query_refused: Option<[u64; 4]>,
     pub(super) reused_token: u64,
 }
 
@@ -159,6 +160,30 @@ pub(super) fn reject(state: &mut runtime, value: scheduler_frame) {
     }
 }
 
+// A refusal observes the live binding without advancing it. The prepared
+// reply must read the word again on this same ticket before it can commit.
+pub(super) fn reject_query(state: &mut runtime, result: u64) {
+    let index = state.sequence as usize - 1;
+    let call = &state.boundaries[index];
+    if call.number != 186
+        || call.arguments != [0; 6]
+        || result != state.android.tid.rejected_result
+        || state.android.tid.query_refused.is_some()
+        || !bss::globals_qualified(state)
+        || !altstack::can_advance(state)
+    {
+        fail("android_thread_refusal");
+    }
+    let sample = pending_word(state, state.boundaries[4].arguments[0])
+        .unwrap_or_else(|| fail("android_thread_owner"));
+    if state.android.tid.binding.successor(sample, false).is_none()
+        || u64::from(sample.word) != state.boundaries[2].result_bits
+    {
+        fail("android_thread_binding");
+    }
+    state.android.tid.query_refused = Some(sample.correlation);
+}
+
 impl event {
     pub(super) fn ready(&self) -> bool {
         self.attempts == 3
@@ -206,6 +231,11 @@ impl event {
         };
         let result = state.boundaries[2].result_bits;
         self.ready()
+            && self.query_refused.is_none()
+            && (state.scenario < 18
+                || (state.boundaries[20..22].iter().all(|call| {
+                    call.number == 186 && call.arguments == [0; 6] && call.result_bits == result
+                }) && state.boundaries[22].number == 9))
             && self.rejected_address == state.boundaries[3].result_bits
             && result.checked_add(1) == Some(self.rejected_result)
             && record.address == state.boundaries[4].arguments[0]

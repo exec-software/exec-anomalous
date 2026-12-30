@@ -130,6 +130,12 @@ or pause motion and **T** to switch themes. Click the canvas for a ripple.
 **C** opens the source picker. Both desks share the choice until you
 leave the session. A fresh desktop starts with Particle field paused.
 
+To [preview a colour and frame](docs/adr/0376-preview-ember-tide-within-the-workspace-budget.md),
+search for `tune` in the palette. **Up** and **Down** cycle through
+Copper, Lagoon and Iris. Press **Space** to play or pause, or drag the
+timeline to stop on a frame. **Enter** applies the preview. **Escape**
+keeps your existing backdrop.
+
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
 the desktop on the CPU by default. **Settings → Display** shows the
 active desk in miniature, the PCI adapter
@@ -220,8 +226,8 @@ it. Searches and changes to the view preserve the file's identity and history.
   exits successfully, [`echo`](docs/adr/0210-capture-linux-echo-output-and-exit.md)
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
-- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0366-protect-bionic-libc-globals.md)
+- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/fe030fba2f177204e61a1ccb717abfaa15c270c0/README.md) runs x86-64 startup code
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0367-recheck-bionic-thread-identity.md)
   sets up the initial thread, supplies 40 bytes from guest RDRAND and
   names the page used for Bionic's random state. The linker receives
   48 KiB for additional stacks. The guest protects the first 16 KiB
@@ -229,7 +235,8 @@ it. Searches and changes to the view preserve the file's identity and history.
   Bionic names that stack, makes 40 KiB of relocated data read-only
   and names the next segment's 112 KiB zero-fill range `.bss`. It
   protects 16 KiB of libc globals, reopens them for initialization
-  and makes them read-only again. The guest stops at `gettid()`.
+  and makes them read-only again. Bionic gets the same thread ID from
+  two more `gettid()` calls. Its next request for a 4 KiB page stays pending.
   The dynamic program has yet to enter. Anomalous cannot launch APKs.
 - Six x86-64 Mach-O profiles exercise Darwin calls from user
   space. The [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
@@ -312,7 +319,7 @@ these two options. All three general-register layouts can share one catalog.
 
 To run a C or C++ program with floating-point arguments and results, compile
 with Dimension's `--x87-sse2` option and use the large or expanded layout.
-The same loader command selects the [eager CPU profile](docs/adr/0376-own-console-floating-point-state.md)
+The same loader command selects the [eager CPU profile](docs/adr/0377-own-console-floating-point-state.md)
 from the approved files. Keep floating-point programs together on a
 separate disk. The launcher checks the kernel's CPU profile before sending
 a program. This pre-alpha profile excludes AVX and threading.

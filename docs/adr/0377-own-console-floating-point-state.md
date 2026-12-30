@@ -1,4 +1,4 @@
-# ADR 0376 — Own floating-point state for reviewed console programs
+# ADR 0377 — Own floating-point state for reviewed console programs
 
 - Status — Accepted for the x86-64 development loader
 - Date — 2026-12-30

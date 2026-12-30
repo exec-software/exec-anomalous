@@ -89,7 +89,7 @@ console ready record. Omit the field for a compact program.
 
 ### Console CPU ownership
 
-[ADR 0376](../../docs/adr/0376-own-console-floating-point-state.md)
+[ADR 0377](../../docs/adr/0377-own-console-floating-point-state.md)
 selects one CPU profile for a whole post-boot catalog. Compact executables
 and version-one bindings retain CR0.TS exclusion and the original ready
 record. Reject mixed CPU profiles at catalog creation.
