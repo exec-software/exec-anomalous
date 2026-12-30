@@ -125,7 +125,190 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
 /// This is the line the brick exists for. Opening a device and keeping it are
 /// different claims, and the difference only shows when a later call borrows
 /// it and the segment answers.
+/// The kernel's own event name for asking the segment a question.
+const question_event: &str = "kernel.network_device.question";
+
+/// Whether this host can ask who holds an address.
+///
+/// Before this, `neighbours::ask` **recorded** a question -- it set a field --
+/// and nothing in the kernel ever put one on the wire. A packet was held for
+/// an answer to a question that was never asked, and waited out its welcome
+/// for want of anyone having been told it was wanted.
+///
+/// The question that goes out for a held packet is addressed to nothing on
+/// this segment, so it proves a frame left and nothing about whether the frame
+/// is a question anybody can read. **An answer coming back is the only
+/// evidence of that**: our own reader agreeing with our own writer proves the
+/// two agree, not that either is right.
+fn verify_question(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(question_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{question_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{question_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    if !yes("asked") {
+        return Err(format!(
+            "no question went out: {}. This host cannot ask who holds an \
+             address, so a packet held for one waits out its welcome for a \
+             question nobody was ever told",
+            crate::record_string(&record, "why_unasked").unwrap_or("for no stated reason")
+        ));
+    }
+    if count("frames") == 0 {
+        return Err(format!(
+            "a question went out and nothing came back in {} poll(s). Either \
+             the frame is not a question anything can read, or it never \
+             reached the segment",
+            count("polls")
+        ));
+    }
+    if !yes("answered") {
+        return Err(
+            "something came back but it was not an answer naming the address \
+             asked about. A frame leaving is not a question: this is what a \
+             malformed one looks like"
+                .to_string(),
+        );
+    }
+
+    // The strongest check available here. The answer is compared against a
+    // hardware address this host learned a wholly different way -- through
+    // DHCP, before any of this -- so agreement is between two independent
+    // sources rather than between our writer and our reader.
+    if !yes("holder_matches_what_we_knew") {
+        return Err(
+            "the answer named a different holder than the table already held. \
+             The table learned it through DHCP, so these are two independent \
+             sources and they disagree"
+                .to_string(),
+        );
+    }
+
+    println!(
+        "This host can ask who holds an address: a question went to every \
+         station on the segment, and {} frame(s) came back in {} poll(s) -- one \
+         of them an answer naming the gateway, whose hardware address matches \
+         what this host had already learned through DHCP, a wholly different \
+         way. An answer is the only evidence the question is well formed; our \
+         own reader agreeing with our own writer would prove only that the two \
+         agree.",
+        count("frames"),
+        count("polls")
+    );
+    Ok(())
+}
+
 /// The kernel's own event name for whether a clock is running.
+const renewal_event: &str = "kernel.network_device.renewal";
+
+/// Check what came of asking to keep this host's address.
+///
+/// # What this can and cannot check
+///
+/// A control established that **this segment's server acknowledges a
+/// claim-shaped message just as readily as a renewal-shaped one**. So an
+/// acknowledgement here is evidence that the request went out and was
+/// accepted, and it is *not* evidence that the request was shaped like a
+/// renewal. That part is held by the host tests in `dynamic_address`, and
+/// nothing a run can see would notice if it broke.
+fn verify_renewal(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(renewal_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{renewal_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!("the transcript carried no `{renewal_event}`"));
+    };
+    let count = |name: &str| crate::record_u64(&record, name).unwrap_or_default();
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    if !yes("lease_named") {
+        return Err(
+            "the server named no lease. Until this was read an address was held as              though it were this host's for ever, and the server is free to give it              away when the lease it did grant runs out"
+                .to_string(),
+        );
+    }
+    if count("lease_seconds") == 0 {
+        return Err(
+            "the lease reads as zero seconds while the server is said to have named              one. A lease of no length and a lease nobody named are different things              and this cannot be both"
+                .to_string(),
+        );
+    }
+    if !yes("asked") {
+        return Err(format!(
+            "no renewal went out: {}. The lease will run out and the address will              go to somebody else",
+            crate::record_string(&record, "refusal").unwrap_or("for no stated reason")
+        ));
+    }
+    if !yes("to_a_known_server") {
+        return Err(
+            "the renewal did not go to a known server. A renewing client sends to              the server it already knows, and this one did not know it"
+                .to_string(),
+        );
+    }
+    if !yes("acknowledged") {
+        return Err(format!(
+            "the server did not acknowledge the renewal after {} poll(s): {}. The              message this host would send when the lease falls due is one the server              will not answer",
+            count("polls"),
+            crate::record_string(&record, "refusal").unwrap_or("for no stated reason")
+        ));
+    }
+    if count("granted_again_for") == 0 {
+        return Err(
+            "the renewal was acknowledged but granted no lease. An acknowledgement              that names no length leaves this host holding an address with no              knowable end"
+                .to_string(),
+        );
+    }
+    if count("renewals") == 0 {
+        return Err(
+            "a renewal is reported as sent and acknowledged, but the count of              renewals is zero. The counter and the send path disagree, and the              counter is what the idle loop's report is built on"
+                .to_string(),
+        );
+    }
+    // The moment is NOT knowable here and that is the honest answer: the lease
+    // is taken before the timer is armed, so there is no reading to time it
+    // from. A `true` would mean something timed it against a clock that reads
+    // nothing, which is the bug 0345 exists to prevent.
+    if yes("moment_is_known") && count("moment") == 0 {
+        return Err(
+            "the moment to renew is called knowable and is zero. Zero is a real              tick, so this would renew at once and go on renewing"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 const clock_event: &str = "kernel.network_device.clock";
 
 /// Whether a clock is running where the network stack can see it.
@@ -308,6 +491,125 @@ pub fn verify_idle_transcript(transcript: &str) -> Result<(), String> {
         ));
     }
 
+    // And whether a question nobody answered was asked again.
+    //
+    // Until this, an unanswered question was asked once and the packet behind
+    // it waited out its welcome in silence. The two numbers have to agree with
+    // each other: asking every `ask_again_after` ticks, `asks_at_most` times,
+    // has to fill the span a packet waits, or the retry is decoration.
+    let asked_again = count("asked_again");
+    let asked_times = count("asked_times");
+    let at_most = count("asks_at_most");
+    let again_after = count("ask_again_after");
+    if again_after == 0 || at_most == 0 {
+        return Err(
+            "a question is asked again after 0 ticks or at most 0 times, so \
+             nothing is retried"
+                .to_string(),
+        );
+    }
+    if again_after < interval {
+        return Err(format!(
+            "a question is due again every {again_after} tick(s) but attention \
+             only runs every {interval}, so the interval is the real retry rate \
+             and the smaller number is a fiction"
+        ));
+    }
+    if asked_again == 0 {
+        return Err(format!(
+            "no question was asked a second time in {rounds} round(s), though \
+             one was outstanding for {} tick(s). An unanswered question is \
+             asked once and the packet behind it waits out its welcome in \
+             silence",
+            rounds * interval
+        ));
+    }
+    // Reading what arrives. `resolution_arrived` was registered only into the
+    // table the boot probe builds on its own stack, so once this host settled
+    // into the shell it read nothing and answered nothing -- which is to say
+    // it was NOT REACHABLE. A station that cannot say "I hold this address"
+    // cannot be sent anything, and the retry above asked into a silence
+    // nothing was listening to.
+    let frames_read = count("frames_read");
+    let frames_acted_on = count("frames_acted_on");
+    if frames_read == 0 {
+        return Err(format!(
+            "the idle loop took no frame off the wire in {rounds} round(s).              Nothing is listening once this host settles into the shell: a              question put to it goes unanswered, so it cannot be reached, and              every answer to its own questions is lost"
+        ));
+    }
+    if frames_acted_on == 0 {
+        return Err(format!(
+            "{frames_read} frame(s) were read and no handler acted on any of              them. Reading a frame and doing nothing with it is not a receive              path"
+        ));
+    }
+    if frames_acted_on > frames_read {
+        return Err(format!(
+            "{frames_acted_on} frame(s) were acted on out of {frames_read}              read. More handled than arrived means the two counters are not              counting the same thing"
+        ));
+    }
+    // The payoff: a packet held for an address went out because the loop heard
+    // the answer, rather than being given up on.
+    if count("sent_after_waiting") == 0 {
+        return Err(
+            "no packet was ever sent after waiting for an address. Hearing an              answer is only worth doing if the packet held for it then goes              out"
+                .to_string(),
+        );
+    }
+    // More than one question outstanding. One slot did not survive the loop
+    // reading answers: releasing a packet on an answer re-sends it, the
+    // re-send asks, and that ask stole the slot from an unrelated question,
+    // which then went un-retried.
+    if count("questions_outstanding") < 2 {
+        return Err(format!(
+            "only {} question(s) outstanding. With one slot an answer about any              address cancels the retry of every other, and two things that both              need resolving cannot both be asked about",
+            count("questions_outstanding")
+        ));
+    }
+    // The gate, and what it let through. Every consumer used to decide for
+    // itself and nothing counted what was turned away, so a packet this host
+    // ignored and one it never received looked alike.
+    let accepted = count("gate_accepted");
+    let turned_away = count("gate_turned_away");
+    if accepted == 0 {
+        return Err(
+            "the gate let nothing through. Every packet that arrived was turned \
+             away, so nothing this host receives reaches a consumer"
+                .to_string(),
+        );
+    }
+    let by_reason =
+        count("turned_away_elsewhere") + count("turned_away_protocol") + count("turned_away_port");
+    if by_reason > turned_away {
+        return Err(format!(
+            "{by_reason} refusal(s) are accounted for by reason but only \
+             {turned_away} were counted in all. The per-reason tallies and the \
+             total disagree, so neither can be read"
+        ));
+    }
+    // A datagram delivered, and a lease re-recorded from one. Until the gate
+    // existed a UDP arrival was read, counted and dropped, so the
+    // acknowledgement to a renewal sent from the loop was never read.
+    if count("datagrams") == 0 {
+        return Err(
+            "no datagram was delivered. A UDP arrival is read, counted and \
+             dropped, which is what left a renewal unheard"
+                .to_string(),
+        );
+    }
+    if count("leases_reread") == 0 {
+        return Err("no lease was re-recorded from an arriving reply. The \
+             acknowledgement to a renewal is not read, so the lease this host \
+             times its address by is only ever the one it took at boot"
+            .to_string());
+    }
+    if asked_times > at_most {
+        return Err(format!(
+            "the outstanding question was asked {asked_times} time(s) against a \
+             cap of {at_most}: this host will keep asking about an address \
+             nobody holds"
+        ));
+    }
+
     // And whether the periodic sweep actually swept. A loop that runs on time
     // and does nothing is not a demonstration -- measured: with the probe
     // stopped at three rounds it ran on time and gave up on nothing, because
@@ -347,12 +649,20 @@ pub fn verify_idle_transcript(transcript: &str) -> Result<(), String> {
          through `shell::run_session`, of which attention ran {rounds} time(s) \
          and declined {declined} against an interval of {interval} tick(s) \
          (about {} ms), finding no clock on {unreadable}. It gave up on {} \
-         packet(s) that had waited past answering, with {} still waiting. This \
+         packet(s) that had waited past answering, with {} still waiting, and \
+         asked an unanswered question {} more time(s) -- {} in all against a cap \
+         of {}, every {} tick(s), which together fill the span a packet waits so \
+         that nothing is given up on before its question has had every chance. \
+         This \
          is the first smoke image to get past `qemu_exit_success` into the loop \
          the shipped kernel actually sits in.",
         interval * 10,
         count("given_up_on"),
-        count("waiting_now")
+        count("waiting_now"),
+        asked_again,
+        asked_times,
+        at_most,
+        again_after
     );
     Ok(())
 }
@@ -1564,6 +1874,8 @@ fn verify_speech(transcript: &str, mac: &str) -> Result<(), String> {
          receive queue has buffers, so buffers were returned to the device \
          and filled again. Nothing that opened the device was involved."
     );
+    verify_question(transcript)?;
+    verify_renewal(transcript)?;
     verify_clock(transcript)?;
     verify_expiry(transcript)?;
     verify_armed(transcript)?;
@@ -1596,6 +1908,8 @@ mod tests {
 {"schema":1,"event":"kernel.network_device.delivery","level":"info","registered":2,"duplicate_refusal":"already_handled","read":8,"delivered":8,"unclaimed":0,"not_for_us":0,"unreadable":0,"resolution_seen":8,"resolution_questions":1,"question_put_to_us":true,"resolution_answers":1,"resolution_answers_refused":0,"resolution_answers_declined":0,"echo_questions":1,"ping_put_to_us":true,"echo_answers":1,"echo_answers_refused":0,"echo_answers_declined":0,"held_for_a_stranger":true,"waiting_now":2,"answer_put_to_us":true,"waited_for_an_address":1,"sent_after_waiting":1,"unsent_after_waiting":0,"internet_seen":0,"handler_reached_device":true}
 {"schema":1,"event":"kernel.network_device.signals","level":"info","described":true,"before":1,"before_read":true,"after":1,"after_read":true,"again":0,"frames":1,"pin_asserted_afterwards":false,"pin_checked_afterwards":true}
 {"schema":1,"event":"kernel.network_device.interrupts","level":"info","found":true,"pin":1,"line":11,"pin_disabled":false,"pin_asserted":true,"message_signalled":false,"message_signalled_extended":true,"wired":true,"possible":true}
+{"schema":1,"event":"kernel.network_device.question","level":"info","asked":true,"why_unasked":"none","frames":1,"answered":true,"holder_matches_what_we_knew":true,"polls":2}
+{"schema":1,"event":"kernel.network_device.renewal","level":"info","lease_seconds":86400,"lease_named":true,"moment_is_known":false,"moment":0,"asked":true,"to_a_known_server":true,"refusal":"none","acknowledged":true,"granted_again_for":86400,"polls":1268,"renewals":1}
 {"schema":1,"event":"kernel.network_device.clock","level":"info","reading_available":true,"refused_before_arming":true,"refusals":2,"grants":54272,"before":0,"after":1,"advanced":true,"reads":54271,"ticks_a_second":99}
 {"schema":1,"event":"kernel.network_device.expiry","level":"info","reading_available":true,"held_with_a_time":true,"waiting_before":2,"unknown_time_before":1,"longest_wait_before":0,"swept_early":0,"waited_ticks":101,"reads":7357024,"swept":1,"waiting_after":1,"longest_wait_after":0,"waits_for":100}
 {"schema":1,"event":"kernel.network_device.armed","level":"info","published":true,"line":11,"unmasked":true,"serviced":1,"unreadable":0,"last_signal":1,"pin_asserted":false,"still_unmasked":true}"#,
@@ -2673,7 +2987,7 @@ mod tests {
         concat!(
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1"}"#,
             "\n",
-            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":250,"rounds":5,"declined":245,"unreadable":0,"given_up_on":1,"interval":50,"waiting_now":1,"held_for_the_loop":true}"#,
+            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":6,"asked_times":4,"ask_again_after":25,"asks_at_most":4,"renewals_sent":0,"renewals_refused":0,"lease_seconds":86400,"renewal_moment_known":true,"frames_read":1,"frames_acted_on":1,"answers_heard":11,"sent_after_waiting":2,"held_answerable":true,"questions_outstanding":3,"gate_accepted":2,"gate_turned_away":0,"turned_away_elsewhere":0,"turned_away_protocol":0,"turned_away_port":0,"datagrams":1,"leases_reread":1,"renewal_forced":true}"#,
         )
         .to_string()
     }
@@ -2702,7 +3016,7 @@ mod tests {
 
     #[test]
     fn an_idle_loop_that_never_went_round_is_refused() {
-        let still = good_idle().replace(r#""passes":250"#, r#""passes":0"#);
+        let still = good_idle().replace(r#""passes":150"#, r#""passes":0"#);
         let error = verify_idle_transcript(&still).unwrap_err();
         assert!(error.contains("never went round"), "{error}");
     }
@@ -2711,7 +3025,7 @@ mod tests {
     fn an_interval_of_zero_is_refused() {
         // Otherwise "periodic" means "on every wake", which is what the
         // interval exists to prevent.
-        let always = good_idle().replace(r#""interval":50"#, r#""interval":0"#);
+        let always = good_idle().replace(r#""interval":25"#, r#""interval":0"#);
         let error = verify_idle_transcript(&always).unwrap_err();
         assert!(error.contains("interval decides nothing"), "{error}");
     }
@@ -2719,8 +3033,8 @@ mod tests {
     #[test]
     fn attention_that_never_ran_is_refused() {
         let never = good_idle()
-            .replace(r#""rounds":5"#, r#""rounds":0"#)
-            .replace(r#""declined":245"#, r#""declined":250"#);
+            .replace(r#""rounds":6"#, r#""rounds":0"#)
+            .replace(r#""declined":144"#, r#""declined":150"#);
         let error = verify_idle_transcript(&never).unwrap_err();
         assert!(error.contains("Nothing periodic happens"), "{error}");
     }
@@ -2730,15 +3044,15 @@ mod tests {
         // Controlled live by removing the interval check: rounds then equals
         // passes exactly, 250 of each.
         let eager = good_idle()
-            .replace(r#""rounds":5"#, r#""rounds":250"#)
-            .replace(r#""declined":245"#, r#""declined":0"#);
+            .replace(r#""rounds":6"#, r#""rounds":150"#)
+            .replace(r#""declined":144"#, r#""declined":0"#);
         let error = verify_idle_transcript(&eager).unwrap_err();
         assert!(error.contains("interval is not being applied"), "{error}");
     }
 
     #[test]
     fn passes_that_do_not_add_up_are_refused() {
-        let lost = good_idle().replace(r#""declined":245"#, r#""declined":100"#);
+        let lost = good_idle().replace(r#""declined":144"#, r#""declined":100"#);
         let error = verify_idle_transcript(&lost).unwrap_err();
         assert!(error.contains("went unaccounted for"), "{error}");
     }
@@ -2773,5 +3087,311 @@ mod tests {
         let greedy = good_idle().replace(r#""waiting_now":1"#, r#""waiting_now":0"#);
         let error = verify_idle_transcript(&greedy).unwrap_err();
         assert!(error.contains("age nobody can measure"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_question_is_refused() {
+        let silent: String = good()
+            .lines()
+            .filter(|line| !line.contains(question_event))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_transcript(&silent).unwrap_err();
+        assert!(error.contains("carried no"), "{error}");
+    }
+
+    #[test]
+    fn a_question_that_never_went_out_is_refused() {
+        let mute = good()
+            .replace(r#""asked":true"#, r#""asked":false"#)
+            .replace(
+                r#""why_unasked":"none""#,
+                r#""why_unasked":"no_address_of_ours""#,
+            );
+        let error = verify_transcript(&mute).unwrap_err();
+        assert!(error.contains("cannot ask who holds an address"), "{error}");
+        // The reason travels with the refusal: "a question did not go out" is
+        // not actionable and "no_address_of_ours" is.
+        assert!(error.contains("no_address_of_ours"), "{error}");
+    }
+
+    #[test]
+    fn a_question_nothing_came_back_from_is_refused() {
+        let silence = good().replace(r#""frames":1"#, r#""frames":0"#);
+        let error = verify_transcript(&silence).unwrap_err();
+        assert!(
+            error.contains("not a question anything can read"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_lease_the_server_never_named_is_refused() {
+        // The option that went unread until now. Without it an address is held
+        // as though it were this host's for ever.
+        let wrong = good().replace(
+            r#""lease_seconds":86400,"lease_named":true,"moment_is_known":false"#,
+            r#""lease_seconds":0,"lease_named":false,"moment_is_known":false"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("the server named no lease"), "{error}");
+    }
+
+    #[test]
+    fn a_lease_that_is_named_but_zero_is_refused() {
+        // A lease of no length and a lease nobody named are different things.
+        let wrong = good().replace(
+            r#""lease_seconds":86400,"lease_named":true,"moment_is_known":false"#,
+            r#""lease_seconds":0,"lease_named":true,"moment_is_known":false"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("reads as zero seconds"), "{error}");
+    }
+
+    #[test]
+    fn a_renewal_that_never_went_out_is_refused() {
+        // Qualified by `to_a_known_server`: `asked` appears in no other
+        // record, but the refusal string does, and an unqualified edit to that
+        // would land in the question record.
+        let wrong = good().replace(
+            r#""asked":true,"to_a_known_server":true,"refusal":"none""#,
+            r#""asked":false,"to_a_known_server":true,"refusal":"no_device""#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("no renewal went out"), "{error}");
+        assert!(error.contains("go to somebody else"), "{error}");
+    }
+
+    #[test]
+    fn a_renewal_sent_to_nobody_in_particular_is_refused() {
+        let wrong = good().replace(
+            r#""asked":true,"to_a_known_server":true"#,
+            r#""asked":true,"to_a_known_server":false"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("did not go to a known server"), "{error}");
+    }
+
+    #[test]
+    fn a_renewal_the_server_would_not_answer_is_refused() {
+        // The one thing a run can actually show about the renewal: that the
+        // message is one the server accepts.
+        let wrong = good().replace(
+            r#""acknowledged":true,"granted_again_for":86400"#,
+            r#""acknowledged":false,"granted_again_for":0"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("did not acknowledge the renewal"), "{error}");
+    }
+
+    #[test]
+    fn a_renewal_acknowledged_with_no_lease_is_refused() {
+        let wrong = good().replace(
+            r#""acknowledged":true,"granted_again_for":86400"#,
+            r#""acknowledged":true,"granted_again_for":0"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("granted no lease"), "{error}");
+    }
+
+    #[test]
+    fn a_renewal_the_counter_did_not_see_is_refused() {
+        // The counter is what the idle loop's report is built on, so the two
+        // disagreeing means the loop's own figures cannot be trusted.
+        let wrong = good().replace(r#""renewals":1}"#, r#""renewals":0}"#);
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(
+            error.contains("counter and the send path disagree"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_renewal_moment_called_knowable_and_zero_is_refused() {
+        // Zero is a real tick. Calling it knowable AND zero would renew at
+        // once and go on renewing -- the bug 0345 exists to prevent, in its
+        // newest hiding place.
+        let wrong = good().replace(
+            r#""moment_is_known":false,"moment":0"#,
+            r#""moment_is_known":true,"moment":0"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(error.contains("called knowable and is zero"), "{error}");
+    }
+
+    #[test]
+    fn a_frame_that_was_not_an_answer_is_refused() {
+        // A frame leaving is not a question. This is what a malformed one
+        // looks like: something comes back, but not an answer about the
+        // address asked about.
+        // Qualified by its neighbour: another record carries an `answered` too,
+        // and an unqualified replacement fails a different guard. The third
+        // time this has happened -- two records sharing a field name is how a
+        // fixture edit lands somewhere it was not aimed.
+        let wrong = good().replace(
+            r#""answered":true,"holder_matches_what_we_knew":true"#,
+            r#""answered":false,"holder_matches_what_we_knew":true"#,
+        );
+        let error = verify_transcript(&wrong).unwrap_err();
+        assert!(
+            error.contains("A frame leaving is not a question"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_answer_naming_a_different_holder_is_refused() {
+        // The two sources are the answer and what DHCP learned, which are
+        // independent, so a disagreement is real evidence of a problem.
+        let odd = good().replace(
+            r#""holder_matches_what_we_knew":true"#,
+            r#""holder_matches_what_we_knew":false"#,
+        );
+        let error = verify_transcript(&odd).unwrap_err();
+        assert!(
+            error.contains("two independent sources and they disagree"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_gate_that_lets_nothing_through_is_refused() {
+        let shut = good_idle().replace(
+            r#""gate_accepted":2,"gate_turned_away":0"#,
+            r#""gate_accepted":0,"gate_turned_away":2"#,
+        );
+        let error = verify_idle_transcript(&shut).unwrap_err();
+        assert!(error.contains("the gate let nothing through"), "{error}");
+    }
+
+    #[test]
+    fn refusals_adding_up_to_more_than_the_total_are_refused() {
+        let wrong = good_idle().replace(
+            r#""gate_turned_away":0,"turned_away_elsewhere":0"#,
+            r#""gate_turned_away":1,"turned_away_elsewhere":3"#,
+        );
+        let error = verify_idle_transcript(&wrong).unwrap_err();
+        assert!(error.contains("the total disagree"), "{error}");
+    }
+
+    #[test]
+    fn a_datagram_never_delivered_is_refused() {
+        // What this host did before the gate: read a UDP arrival, count it and
+        // drop it, which is what left a renewal unheard.
+        let idle = good_idle().replace(r#""datagrams":1"#, r#""datagrams":0"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("no datagram was delivered"), "{error}");
+    }
+
+    #[test]
+    fn a_lease_never_reread_from_the_wire_is_refused() {
+        let idle = good_idle().replace(r#""leases_reread":1"#, r#""leases_reread":0"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("no lease was re-recorded"), "{error}");
+    }
+
+    #[test]
+    fn a_loop_that_reads_nothing_is_refused() {
+        // What this host did after boot until now: nothing listening, so a
+        // question put to it goes unanswered and it cannot be reached.
+        let deaf = good_idle().replace(
+            r#""frames_read":1,"frames_acted_on":1"#,
+            r#""frames_read":0,"frames_acted_on":0"#,
+        );
+        let error = verify_idle_transcript(&deaf).unwrap_err();
+        assert!(error.contains("took no frame off the wire"), "{error}");
+        assert!(error.contains("cannot be reached"), "{error}");
+    }
+
+    #[test]
+    fn frames_read_and_never_acted_on_are_refused() {
+        let idle = good_idle().replace(
+            r#""frames_read":1,"frames_acted_on":1"#,
+            r#""frames_read":4,"frames_acted_on":0"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("no handler acted on any of"), "{error}");
+    }
+
+    #[test]
+    fn more_frames_handled_than_arrived_is_refused() {
+        let idle = good_idle().replace(
+            r#""frames_read":1,"frames_acted_on":1"#,
+            r#""frames_read":1,"frames_acted_on":2"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("More handled than arrived"), "{error}");
+    }
+
+    #[test]
+    fn a_held_packet_that_never_went_out_is_refused() {
+        // Hearing an answer is only worth doing if the packet held for it then
+        // goes out.
+        let idle = good_idle().replace(r#""sent_after_waiting":2"#, r#""sent_after_waiting":0"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("sent after waiting"), "{error}");
+    }
+
+    #[test]
+    fn a_single_question_slot_is_refused() {
+        // Reverses what was pinned as a stated limitation. One slot meant an
+        // answer about any address cancelled the retry of every other.
+        let idle = good_idle().replace(
+            r#""questions_outstanding":3"#,
+            r#""questions_outstanding":1"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(
+            error.contains("cancels the retry of every other"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_question_never_asked_again_is_refused() {
+        // Controlled live by removing the retry from attention: an unanswered
+        // question is then asked once and the packet behind it waits out its
+        // welcome in silence, which is the behaviour this exists to end.
+        let once = good_idle().replace(r#""asked_again":6"#, r#""asked_again":0"#);
+        let error = verify_idle_transcript(&once).unwrap_err();
+        assert!(
+            error.contains("waits out its welcome in silence"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_retry_rate_finer_than_the_interval_is_refused() {
+        // Attention can only act when it runs, so the interval is a ceiling on
+        // how often anything is retried. A smaller number here is a fiction --
+        // and it was a real one: the interval was half the span and claimed a
+        // quarter-span retry.
+        let fiction = good_idle().replace(r#""ask_again_after":25"#, r#""ask_again_after":10"#);
+        let error = verify_idle_transcript(&fiction).unwrap_err();
+        assert!(error.contains("the smaller number is a fiction"), "{error}");
+    }
+
+    #[test]
+    fn a_retry_budget_of_zero_is_refused() {
+        for (field, value) in [
+            (r#""ask_again_after":25"#, r#""ask_again_after":0"#),
+            (r#""asks_at_most":4"#, r#""asks_at_most":0"#),
+        ] {
+            let none = good_idle().replace(field, value);
+            let error = verify_idle_transcript(&none).unwrap_err();
+            assert!(error.contains("nothing is retried"), "{field}: {error}");
+        }
+    }
+
+    #[test]
+    fn asking_past_the_cap_is_refused() {
+        // Otherwise this host keeps asking about an address nobody holds, for
+        // a packet that is given up on regardless.
+        let forever = good_idle().replace(r#""asked_times":4"#, r#""asked_times":9"#);
+        let error = verify_idle_transcript(&forever).unwrap_err();
+        assert!(
+            error.contains("keep asking about an address nobody holds"),
+            "{error}"
+        );
     }
 }

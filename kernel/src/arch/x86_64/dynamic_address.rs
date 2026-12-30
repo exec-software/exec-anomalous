@@ -38,6 +38,9 @@ const hardware_type: usize = 1;
 const hardware_length: usize = 2;
 const transaction: usize = 4;
 const flags: usize = 10;
+/// Where a client puts the address it already holds. Zero while claiming one,
+/// and the whole difference between a claim and a renewal.
+const client_address: usize = 12;
 const your_address: usize = 16;
 const client_hardware: usize = 28;
 
@@ -60,6 +63,12 @@ const option_message_type: u8 = 53;
 /// theirs was declined.
 const option_requested_address: u8 = 50;
 const option_server: u8 = 54;
+/// How long the address is granted for, in seconds.
+///
+/// Never read until now. An address was taken and held as though it were this
+/// host's for ever; the server believes otherwise, and when the lease runs out
+/// it is free to give the address to somebody else.
+const option_lease_seconds: u8 = 51;
 const option_end: u8 = 255;
 const option_pad: u8 = 0;
 
@@ -84,6 +93,12 @@ pub(super) struct offered {
     /// is not it: a relay may have forwarded the offer.
     pub(super) server: [u8; 4],
     pub(super) server_named: bool,
+    /// How long the address is granted for, in seconds, if the server said.
+    ///
+    /// `None` means it did not say, which is not the same as zero. A server
+    /// that names no lease has not granted a lease of no length; it has left
+    /// the question open, and nothing can be scheduled against it.
+    pub(super) lease_seconds: Option<u32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -176,7 +191,11 @@ pub(super) fn read_offer(
         return Err(address_error::addressed_elsewhere);
     }
 
-    let (kind, server) = walk_options(message)?;
+    let what_the_options_said {
+        kind,
+        server,
+        lease_seconds,
+    } = walk_options(message)?;
     if kind != Some(offer) {
         return Err(address_error::not_an_offer);
     }
@@ -191,6 +210,7 @@ pub(super) fn read_offer(
         transaction: said,
         server: server.unwrap_or([0; 4]),
         server_named: server.is_some(),
+        lease_seconds,
     })
 }
 
@@ -201,10 +221,21 @@ pub(super) fn read_offer(
 /// with no length byte after it, or a length longer than what remains, is a
 /// truncated list rather than an option; reading either would read whatever
 /// followed the message in the buffer.
-fn walk_options(message: &[u8]) -> Result<(Option<u8>, Option<[u8; 4]>), address_error> {
+/// What the options of a reply said.
+///
+/// Each field is an `Option` because a server need not say any of these, and
+/// "did not say" is a different answer from any value it could have given.
+struct what_the_options_said {
+    kind: Option<u8>,
+    server: Option<[u8; 4]>,
+    lease_seconds: Option<u32>,
+}
+
+fn walk_options(message: &[u8]) -> Result<what_the_options_said, address_error> {
     let mut at = fixed_bytes + cookie.len();
     let mut kind = None;
     let mut server = None;
+    let mut lease = None;
     while at < message.len() {
         let code = message[at];
         if code == option_end {
@@ -228,11 +259,71 @@ fn walk_options(message: &[u8]) -> Result<(Option<u8>, Option<[u8; 4]>), address
                 named.copy_from_slice(value);
                 server = Some(named);
             }
+            option_lease_seconds if value.len() == 4 => {
+                lease = Some(u32::from_be_bytes([value[0], value[1], value[2], value[3]]));
+            }
             _ => {}
         }
         at = value_at + length as usize;
     }
-    Ok((kind, server))
+    Ok(what_the_options_said {
+        kind,
+        server,
+        lease_seconds: lease,
+    })
+}
+
+/// How long a renewal request is: the fixed part, the cookie, and three bytes
+/// of message type plus the end marker.
+pub(super) const renewal_bytes: usize = fixed_bytes + cookie.len() + 4;
+
+/// Write a request to keep the address this host already holds.
+///
+/// **Not the same message as a claim**, and the differences are the whole
+/// point of it:
+///
+/// - The client address field carries the address. A renewing client *has* an
+///   address and says so there, where a claiming client must leave it zero.
+/// - There is no requested-address option. That option means "give me this
+///   one"; a renewal is about the one already held, which the field above
+///   names.
+/// - There is no server-identifier option. That option declines every other
+///   server's offer, and a renewal is not choosing between offers.
+/// - It is not broadcast. A renewing client knows its server and asks it
+///   directly, from its own address, which is a thing it may now do.
+///
+/// A server that gets a claim-shaped message when it expects a renewal may
+/// answer it, which is why none of this is obvious from a run that passes.
+pub(super) fn renewal_request(
+    into: &mut [u8],
+    mac: [u8; 6],
+    identity: u32,
+    address: [u8; 4],
+) -> Result<usize, address_error> {
+    if into.len() < renewal_bytes {
+        return Err(address_error::too_short);
+    }
+    let message = &mut into[..renewal_bytes];
+    for byte in message.iter_mut() {
+        *byte = 0;
+    }
+    message[operation] = from_client;
+    message[hardware_type] = ethernet;
+    message[hardware_length] = ethernet_bytes;
+    message[transaction..transaction + 4].copy_from_slice(&identity.to_be_bytes());
+    // No broadcast flag: this host has an address and can be replied to at it.
+    message[client_address..client_address + 4].copy_from_slice(&address);
+    message[client_hardware..client_hardware + 6].copy_from_slice(&mac);
+
+    let options = &mut message[fixed_bytes..];
+    options[..cookie.len()].copy_from_slice(&cookie);
+    let mut at = cookie.len();
+    options[at] = option_message_type;
+    options[at + 1] = 1;
+    options[at + 2] = request;
+    at += 3;
+    options[at] = option_end;
+    Ok(renewal_bytes)
 }
 
 /// Write a request claiming the address a server offered.
@@ -316,7 +407,11 @@ pub(super) fn read_acknowledgement(
         return Err(address_error::addressed_elsewhere);
     }
 
-    let (kind, server) = walk_options(message)?;
+    let what_the_options_said {
+        kind,
+        server,
+        lease_seconds,
+    } = walk_options(message)?;
     // A refusal is a real answer and a different one from silence, so it is
     // named rather than lumped in with everything that is not an
     // acknowledgement.
@@ -342,6 +437,7 @@ pub(super) fn read_acknowledgement(
         transaction: said,
         server: server.unwrap_or([0; 4]),
         server_named: server.is_some(),
+        lease_seconds,
     })
 }
 
@@ -420,6 +516,7 @@ mod tests {
                 transaction: identity,
                 server: [0; 4],
                 server_named: false,
+                lease_seconds: None,
             })
         );
     }
@@ -549,6 +646,7 @@ mod tests {
                 transaction: identity,
                 server: [10, 0, 2, 2],
                 server_named: true,
+                lease_seconds: None,
             })
         );
         // An offer that names none is still an offer; the caller has to cope
@@ -695,5 +793,100 @@ mod tests {
                 assert_ne!(address_named(*error), address_named(*other));
             }
         }
+    }
+
+    #[test]
+    fn a_renewal_names_the_address_in_the_client_field() {
+        // The whole difference from a claim. A renewing client HAS an address
+        // and says so here; a claiming one must leave this zero.
+        let mut message = [0xaau8; renewal_bytes];
+        let length = renewal_request(&mut message, mac, identity, [10, 0, 2, 15]).unwrap();
+        assert_eq!(length, renewal_bytes);
+        assert_eq!(
+            &message[client_address..client_address + 4],
+            &[10, 0, 2, 15]
+        );
+        assert_eq!(message[operation], from_client);
+        assert_eq!(&message[client_hardware..client_hardware + 6], &mac);
+    }
+
+    #[test]
+    fn a_renewal_is_not_broadcast() {
+        // A claim asks for a broadcast reply because the client has no address
+        // to receive one at. A renewal does have one.
+        let mut message = [0u8; renewal_bytes];
+        renewal_request(&mut message, mac, identity, [10, 0, 2, 15]).unwrap();
+        assert_eq!(&message[flags..flags + 2], &[0, 0]);
+    }
+
+    #[test]
+    fn a_renewal_carries_no_requested_address_and_no_server_option() {
+        // "Give me this one" and "I decline every other offer" are both wrong
+        // in a renewal, and a server may well answer a message carrying them,
+        // which is why a passing run proves nothing about this.
+        let mut message = [0u8; renewal_bytes];
+        renewal_request(&mut message, mac, identity, [10, 0, 2, 15]).unwrap();
+        let options = &message[fixed_bytes..];
+        assert_eq!(&options[..cookie.len()], &cookie);
+        assert!(
+            !options[cookie.len()..].contains(&option_requested_address),
+            "no requested-address option"
+        );
+        assert!(
+            !options[cookie.len()..].contains(&option_server),
+            "no server-identifier option"
+        );
+    }
+
+    #[test]
+    fn a_renewal_says_it_is_a_request() {
+        let mut message = [0u8; renewal_bytes];
+        renewal_request(&mut message, mac, identity, [10, 0, 2, 15]).unwrap();
+        let options = &message[fixed_bytes..];
+        assert_eq!(options[cookie.len()], option_message_type);
+        assert_eq!(options[cookie.len() + 1], 1);
+        assert_eq!(options[cookie.len() + 2], request);
+        assert_eq!(options[cookie.len() + 3], option_end);
+    }
+
+    #[test]
+    fn a_renewal_into_too_small_a_buffer_is_refused() {
+        let mut message = [0u8; renewal_bytes - 1];
+        assert_eq!(
+            renewal_request(&mut message, mac, identity, [10, 0, 2, 15]),
+            Err(address_error::too_short)
+        );
+    }
+
+    #[test]
+    fn a_lease_the_server_names_is_read() {
+        // The option that was never read. Without it an address is held as
+        // though it were this host's for ever.
+        let mut message = an_offer([10, 0, 2, 15]);
+        let options_at = fixed_bytes + cookie.len();
+        // Append a lease option after what an_offer already wrote.
+        let mut at = options_at;
+        while message[at] != option_end {
+            at += if message[at] == option_pad {
+                1
+            } else {
+                2 + message[at + 1] as usize
+            };
+        }
+        message[at] = option_lease_seconds;
+        message[at + 1] = 4;
+        message[at + 2..at + 6].copy_from_slice(&86_400u32.to_be_bytes());
+        message[at + 6] = option_end;
+
+        let read = read_offer(&message, mac, identity).expect("an offer");
+        assert_eq!(read.lease_seconds, Some(86_400));
+    }
+
+    #[test]
+    fn a_lease_nobody_named_reads_as_none_and_not_zero() {
+        // A server that names no lease has not granted one of no length; it
+        // left the question open, and nothing can be scheduled against it.
+        let read = read_offer(&an_offer([10, 0, 2, 15]), mac, identity).expect("an offer");
+        assert_eq!(read.lease_seconds, None);
     }
 }

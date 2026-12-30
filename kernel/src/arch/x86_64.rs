@@ -807,6 +807,22 @@ mod address_resolution;
 #[cfg_attr(not(test), allow(dead_code))]
 mod neighbours;
 
+// How long this host's address is granted for, and when to ask to keep it.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+mod the_lease;
+
+// One place where an arriving packet is accepted or refused.
+//
+// Dead in the virtio probe and in the test build: both leave out
+// `internet_arrived`, the only caller of the gate itself. The decision half is
+// still exercised there -- its own tests call `decide` directly.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+mod arrival_gate;
+
+// Asking the segment who holds an address.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+mod ask_who_holds;
+
 // Work the network needs doing again later, done from the idle loop.
 //
 // Out of the test build entirely: it reaches for the one packet table, whose
@@ -1079,7 +1095,9 @@ pub fn speak_to_network_device() -> network_speech_report {
         // Record the question before it goes out. An answer to a question that
         // was never asked is refused, so this has to happen first -- and the
         // ordering is the guard, not a formality.
-        let _ = published_neighbours::with_neighbours(|known| known.ask(asking_after));
+        let _ = published_neighbours::with_neighbours(|known| {
+            known.ask(asking_after, quiet_moment::tick_now())
+        });
         // The sender's protocol address, which used to be the constant
         // 10.0.2.15 and is now whatever was granted -- or all zeroes when
         // nothing has been, which is what a host with no address honestly is.
@@ -1320,6 +1338,48 @@ pub struct network_attention_report {
     pub unreadable: u32,
     pub given_up_on: u32,
     pub interval: u64,
+    /// How many questions were asked a second or later time, and how many
+    /// times the one outstanding has been asked in all.
+    pub asked_again: u32,
+    pub asked_times: u8,
+    pub ask_again_after: u64,
+    pub asks_at_most: u8,
+    /// How many renewals went out, and how many could not. A refusal here is
+    /// not a failure of the lease: the commonest one is not yet knowing the
+    /// server's hardware address, which asking fixes.
+    pub renewals_sent: u32,
+    pub renewals_refused: u32,
+    /// What the server granted, and whether the moment to renew is knowable.
+    /// It is NOT, after a boot: the lease is taken before the timer is armed,
+    /// so there is no reading to time it from.
+    pub lease_seconds: u32,
+    pub renewal_moment_known: bool,
+    /// How many frames attention took off the wire, and how many a handler
+    /// acted on. Zero of the first means nothing is listening, which is what
+    /// this host did after boot until now.
+    pub frames_read: u32,
+    pub frames_acted_on: u32,
+    /// How many resolution answers arrived in all, and how many packets went
+    /// out because one did. The second is the payoff: a held packet SENT
+    /// rather than given up on.
+    pub answers_heard: u32,
+    pub sent_after_waiting: u32,
+    /// How many questions are outstanding. More than one is the point: a
+    /// single slot meant an answer about one address cancelled the retry of
+    /// every other.
+    pub questions_outstanding: u32,
+    /// What the gate let through and what it turned away, by reason. A packet
+    /// this host ignores and one it never received looked alike until these
+    /// existed.
+    pub gate_accepted: u32,
+    pub gate_turned_away: u32,
+    pub turned_away_elsewhere: u32,
+    pub turned_away_protocol: u32,
+    pub turned_away_port: u32,
+    /// Datagrams delivered, and leases re-recorded from one. The second is the
+    /// gap 0350 named: a UDP arrival was read, counted and dropped.
+    pub datagrams: u32,
+    pub leases_reread: u32,
 }
 
 /// What the idle loop's attention has amounted to so far.
@@ -1331,6 +1391,384 @@ pub fn what_attention_has_done() -> network_attention_report {
         unreadable: periodic_attention::passes_unreadable(),
         given_up_on: periodic_attention::packets_given_up_on(),
         interval: periodic_attention::interval(),
+        asked_again: periodic_attention::questions_asked_again(),
+        asked_times: published_neighbours::with_neighbours(|known| known.asked_times())
+            .unwrap_or_default(),
+        ask_again_after: neighbours::ask_again_after,
+        asks_at_most: neighbours::asks_at_most,
+        renewals_sent: periodic_attention::renewals_sent(),
+        renewals_refused: periodic_attention::renewals_refused_count(),
+        lease_seconds: the_lease::seconds(),
+        renewal_moment_known: the_lease::moment_is_known(),
+        frames_read: periodic_attention::frames_taken(),
+        frames_acted_on: periodic_attention::frames_handled(),
+        answers_heard: resolution_arrivals.load(core::sync::atomic::Ordering::Relaxed),
+        sent_after_waiting: sent_after_waiting.load(core::sync::atomic::Ordering::Relaxed),
+        questions_outstanding: published_neighbours::with_neighbours(|known| {
+            known.questions_outstanding() as u32
+        })
+        .unwrap_or_default(),
+        gate_accepted: arrival_gate::accepted(),
+        gate_turned_away: arrival_gate::turned_away(),
+        turned_away_elsewhere: arrival_gate::turned_away_as_elsewhere(),
+        turned_away_protocol: arrival_gate::turned_away_by_protocol(),
+        turned_away_port: arrival_gate::turned_away_by_port(),
+        datagrams: datagram_arrivals.load(core::sync::atomic::Ordering::Relaxed),
+        leases_reread: leases_reread.load(core::sync::atomic::Ordering::Relaxed),
+    }
+}
+
+/// What came of asking the segment a question and listening for the answer.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_question_report {
+    /// Whether the question went out, and what it was about.
+    pub asked: bool,
+    pub why_unasked: &'static str,
+    /// How many frames came back, and whether any was an answer naming the
+    /// address asked about.
+    pub frames: u32,
+    pub answered: bool,
+    pub holder_matches_what_we_knew: bool,
+    /// How many reads of the used index went by waiting.
+    pub polls: u32,
+}
+
+/// Ask every station on the segment who holds an address, and listen.
+///
+/// The question sent for a held packet goes to an address nothing on this
+/// segment holds, so it is a question into silence: it proves a frame left,
+/// and nothing about whether the frame is a question anybody can read.
+///
+/// This asks about the gateway, which something does hold. **An answer coming
+/// back is the only evidence that what was sent is a well-formed question** --
+/// our own reader agreeing with our own writer proves that the two agree, not
+/// that either is right.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn ask_the_segment_and_listen() -> network_question_report {
+    use address_resolution::{read as read_resolution, reply};
+    use ethernet_arrival::read as read_arrival;
+
+    const most_polls: u32 = 1 << 21;
+
+    let gateway = [10, 0, 2, 2];
+    // What the table already holds for it, to compare an answer against. Read
+    // before asking, so the comparison is against what was known beforehand.
+    let knew = published_neighbours::with_neighbours(|known| known.look_up(gateway))
+        .ok()
+        .flatten();
+
+    let asked = ask_who_holds::ask(gateway);
+    count_a_question(asked);
+    let report_asked = asked.is_ok();
+
+    let mut frames = 0;
+    let mut answered = false;
+    let mut holder_matches = false;
+    let mut polls = 0;
+    if report_asked {
+        while frames == 0 && polls < most_polls {
+            polls += 1;
+            // Read under the borrow, dispatch outside it: the frame is copied
+            // out by `receive`, so nothing is left holding the device.
+            let got = published_network_device::with_network_device(|device| {
+                let mut frame = [0u8; 1522];
+                match device.receive(&mut frame) {
+                    Ok(Some(read)) => Some((frame, read)),
+                    _ => None,
+                }
+            });
+            if let Ok(Some((frame, read))) = got {
+                frames += 1;
+                let mac = published_network_device::with_network_device(|device| device.mac())
+                    .unwrap_or_default();
+                if let Ok(seen) = read_arrival(&frame[..read], mac)
+                    && let Ok(said) = read_resolution(&frame[..read], &seen)
+                    && said.operation == reply
+                    && said.sender_protocol == gateway
+                {
+                    answered = true;
+                    holder_matches = knew == Some(said.sender_hardware);
+                }
+            }
+            core::hint::spin_loop();
+        }
+    }
+
+    network_question_report {
+        asked: report_asked,
+        why_unasked: why_a_question_did_not_go_out(),
+        frames,
+        answered,
+        holder_matches_what_we_knew: holder_matches,
+        polls,
+    }
+}
+
+/// What came of asking to keep this host's address.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_renewal_report {
+    /// What the server granted, and whether it said at all.
+    pub lease_seconds: u32,
+    pub lease_named: bool,
+    /// When the renewal is due, if that is knowable, and why not if it is not.
+    pub moment_is_known: bool,
+    pub moment: u64,
+    /// Whether the request went out, where to, and what stopped it.
+    pub asked: bool,
+    pub to_a_known_server: bool,
+    pub refusal: &'static str,
+    /// Whether the server acknowledged it, and what lease it granted this time.
+    pub acknowledged: bool,
+    pub granted_again_for: u32,
+    pub polls: u32,
+    /// How many renewals this host has asked for in all.
+    pub renewals: u32,
+}
+
+/// How many frames one round of attention will take off the wire.
+///
+/// Bounded, and small. The idle loop is what wakes the shell, answers the
+/// timer and runs everything else periodic; a round that drained until the
+/// wire went quiet would hand a busy segment the power to stop it. Eight is
+/// what the boot probe reads, so a round can clear a burst without ever
+/// promising to clear all of one.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+const frames_a_round: u32 = 8;
+
+/// Take what has arrived off the wire and act on it.
+///
+/// # What was not here
+///
+/// `resolution_arrived` -- which learns an address, releases any packet that
+/// was waiting for it, and answers a question put to this host -- was
+/// registered **only into the table that `deliver_what_arrives` builds on its
+/// own stack**, and that probe runs once at boot and returns. Nothing read a
+/// frame after it.
+///
+/// So once this host settled into the shell it answered nothing. A question
+/// about its address went unanswered, which is to say **the host was not
+/// reachable**: a station that cannot say "I hold this address" cannot be sent
+/// anything. The retry built in [ADR 0348] asked four times into a silence
+/// nothing was listening to, and the acknowledgement to a renewal was never
+/// read either.
+///
+/// Read under the device's borrow and dispatch outside it, the rule every
+/// other reader here follows: `receive` copies the frame out, so there is
+/// nothing left to hold, and the handlers below take the device themselves.
+///
+/// [ADR 0348]: ../../../docs/adr/0348-asking-again.md
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn take_what_arrived() -> (u32, u32) {
+    use deliveries::{deliveries as delivery_table, delivery};
+    use ethernet_arrival::{address_resolution as carries_resolution, internet};
+    use published_network_device::with_network_device;
+
+    let Ok(mac) = with_network_device(|device| device.mac()) else {
+        return (0, 0);
+    };
+    // Built fresh each round rather than kept: a table of two function
+    // pointers costs less to build than a borrow flag costs to get right, and
+    // this way there is no state between rounds to go stale.
+    let mut table = delivery_table::new();
+    if table
+        .register(carries_resolution, resolution_arrived)
+        .is_err()
+        || table.register(internet, internet_arrived).is_err()
+    {
+        return (0, 0);
+    }
+
+    let mut frame = [0u8; 1522];
+    let mut read = 0;
+    let mut acted_on = 0;
+    while read < frames_a_round {
+        let bytes = match with_network_device(|device| device.receive(&mut frame)) {
+            Ok(Ok(Some(bytes))) => bytes,
+            // Nothing waiting. Not an error, and the reason this returns
+            // instead of polling: the loop has other things to do and the
+            // next round is 250 ms away.
+            Ok(Ok(None)) => break,
+            _ => break,
+        };
+        read += 1;
+        if let delivery::delivered(_) = table.deliver(&frame[..bytes], mac) {
+            acted_on += 1;
+        }
+    }
+    (read, acted_on)
+}
+
+/// Send a renewal and do not wait for the answer.
+///
+/// What the idle loop uses. Waiting for a reply there would stop the loop that
+/// everything else depends on for as long as the server stayed quiet, and the
+/// answer is not needed to have asked: an acknowledgement will be read by
+/// whatever reads arrivals, and if none comes the lease is still due and the
+/// next round asks again.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn send_a_renewal() -> Result<(), &'static str> {
+    use dynamic_address::{client_port, renewal_bytes, renewal_request, server_port};
+
+    let (Some(ours), Some(server)) = (own_address::address(), own_address::server()) else {
+        return Err("no_address_of_ours");
+    };
+    let Ok(mac) = published_network_device::with_network_device(|device| device.mac()) else {
+        return Err("no_device");
+    };
+    let Ok(Some(to)) = published_neighbours::with_neighbours(|known| known.look_up(server)) else {
+        // The server's hardware address is not known. Ask, and let the retry
+        // built for held packets carry it: the lease is still due, so the next
+        // round comes back here.
+        count_a_question(ask_who_holds::ask(server));
+        return Err("server_address_unknown");
+    };
+    let mut message = [0u8; renewal_bytes];
+    if renewal_request(&mut message, mac, 0x4b45_4550, ours).is_err() {
+        return Err("request_refused");
+    }
+    datagram_to(&message, to, ours, server, client_port, server_port)?;
+    the_lease::asked_to_keep();
+    Ok(())
+}
+
+/// Ask the server to let this host keep its address.
+///
+/// # What a run can and cannot show
+///
+/// The segment grants a lease measured in **hours** and a smoke run lives for
+/// about a second and a half, so **no run in this repository can reach the
+/// moment a renewal falls due**. That part is arithmetic, tested at every
+/// boundary in `the_lease`, and this says so rather than implying otherwise.
+///
+/// What a run can show is the other half, and it is the half that could
+/// silently be wrong: whether the message this host would send at that moment
+/// is one the server accepts. A renewal differs from a claim in four ways, and
+/// a server will often answer a claim-shaped message anyway -- so the only
+/// evidence is sending the renewal and being acknowledged.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn ask_to_keep_the_address() -> network_renewal_report {
+    use dynamic_address::{
+        address_named, client_port, read_acknowledgement, renewal_bytes, renewal_request,
+        reply_bytes, server_port,
+    };
+
+    let mut report = network_renewal_report {
+        lease_seconds: the_lease::seconds(),
+        lease_named: the_lease::seconds() != 0,
+        moment_is_known: the_lease::moment_is_known(),
+        moment: the_lease::moment().unwrap_or_default(),
+        asked: false,
+        to_a_known_server: false,
+        refusal: "none",
+        acknowledged: false,
+        granted_again_for: 0,
+        polls: 0,
+        renewals: the_lease::renewals(),
+    };
+
+    let (Some(ours), Some(server)) = (own_address::address(), own_address::server()) else {
+        report.refusal = "no_address_of_ours";
+        return report;
+    };
+    let mac = match published_network_device::with_network_device(|device| device.mac()) {
+        Ok(mac) => mac,
+        Err(_) => {
+            report.refusal = "no_device";
+            return report;
+        }
+    };
+
+    // The server's hardware address. A renewing client sends to the server it
+    // already knows -- and if it does not know it, the question goes out and
+    // the retry built for held packets takes it from there.
+    let Ok(Some(to)) = published_neighbours::with_neighbours(|known| known.look_up(server)) else {
+        count_a_question(ask_who_holds::ask(server));
+        report.refusal = "server_address_unknown";
+        return report;
+    };
+    report.to_a_known_server = true;
+
+    let identity = 0x4b45_4550;
+    let mut message = [0u8; renewal_bytes];
+    if renewal_request(&mut message, mac, identity, ours).is_err() {
+        report.refusal = "request_refused";
+        return report;
+    }
+    if let Err(why) = datagram_to(&message, to, ours, server, client_port, server_port) {
+        report.refusal = why;
+        return report;
+    }
+    report.asked = true;
+    the_lease::asked_to_keep();
+    report.renewals = the_lease::renewals();
+
+    let mut reply = [0u8; reply_bytes];
+    let Some((length, polls)) = awaits_datagram(mac, client_port, &mut reply, 2_097_152) else {
+        report.refusal = "nothing_answered";
+        return report;
+    };
+    report.polls = polls;
+    match read_acknowledgement(&reply[..length], mac, identity, ours) {
+        Ok(again) => {
+            report.acknowledged = true;
+            report.granted_again_for = again.lease_seconds.unwrap_or_default();
+            // A renewal that grants a different lease replaces the old one,
+            // timed from now rather than from when the first was taken.
+            the_lease::granted(again.lease_seconds, quiet_moment::tick_now());
+        }
+        Err(error) => report.refusal = address_named(error),
+    }
+    report
+}
+
+/// How many questions have gone out, and how many could not.
+#[cfg(not(test))]
+#[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
+static questions_asked: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(not(test))]
+#[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
+static questions_unasked: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Why the last question that could not go out could not.
+///
+/// A name and not a count, because "a question did not go out" is not
+/// actionable and "no_address_of_ours" is: it says the asking path is sound and
+/// the host has no address yet, which is a different problem entirely.
+#[cfg(not(test))]
+#[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
+static last_question_refusal: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Count a question going out, and keep why one did not.
+#[cfg(not(test))]
+pub(super) fn count_a_question(asked: Result<usize, ask_who_holds::unasked>) {
+    use core::sync::atomic::Ordering;
+    match asked {
+        Ok(_) => {
+            questions_asked.fetch_add(1, Ordering::Relaxed);
+        }
+        Err(why) => {
+            questions_unasked.fetch_add(1, Ordering::Relaxed);
+            last_question_refusal.store(
+                match why {
+                    ask_who_holds::unasked::no_device => 1,
+                    ask_who_holds::unasked::device_refused => 2,
+                    ask_who_holds::unasked::no_address_of_ours => 3,
+                },
+                Ordering::Relaxed,
+            );
+        }
+    }
+}
+
+/// What the last refusal to ask was called, or `"none"`.
+#[cfg(not(test))]
+#[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
+pub(super) fn why_a_question_did_not_go_out() -> &'static str {
+    match last_question_refusal.load(core::sync::atomic::Ordering::Relaxed) {
+        1 => ask_who_holds::unasked_named(ask_who_holds::unasked::no_device),
+        2 => ask_who_holds::unasked_named(ask_who_holds::unasked::device_refused),
+        3 => ask_who_holds::unasked_named(ask_who_holds::unasked::no_address_of_ours),
+        _ => "none",
     }
 }
 
@@ -1351,6 +1789,36 @@ pub fn hold_one_for_the_idle_loop() -> bool {
     matches!(offered, Err(send_to_neighbour::unsent::address_unknown))
 }
 
+/// Send one renewal now, whatever the lease says, and do not wait.
+///
+/// The moment a renewal truly falls due is a day away, so the loop will not
+/// send one inside a run. This makes an acknowledgement arrive **while the
+/// loop is running**, which is the only way to see the loop read a datagram
+/// and re-record the lease from it. It does not fake the schedule: `due` is
+/// untouched and `renewals_sent` still reads zero, because the loop did not
+/// decide this.
+#[cfg(feature = "network_idle_probe")]
+pub fn force_one_renewal() -> bool {
+    send_a_renewal().is_ok()
+}
+
+/// Hold a packet for an address that **will** be answered.
+///
+/// The stranger above is for the giving-up path and must stay unanswerable.
+/// This is its opposite, and the only way to see the other half: a packet held
+/// for an address the segment does answer, so that an answer arrives, the
+/// loop reads it, and the packet goes out instead of being given up on.
+///
+/// The name server rather than the gateway, because the gateway's hardware
+/// address is already known by the time the loop starts -- everything at boot
+/// talked to it -- and a send to a known address does not hold.
+#[cfg(feature = "network_idle_probe")]
+pub fn hold_one_that_can_be_answered() -> bool {
+    let name_server = [10, 0, 2, 3];
+    let offered = send_to_neighbour::send_to(name_server, 0x0800, b"for the idle loop to send on");
+    matches!(offered, Err(send_to_neighbour::unsent::address_unknown))
+}
+
 /// Whether the idle probe has watched the loop for long enough.
 ///
 /// Long enough means **several intervals**, not several passes: a probe that
@@ -1365,8 +1833,19 @@ pub fn idle_probe_is_over(passes: u32) -> bool {
     // exactly **on** the boundary -- and the boundary is `>`, not `>=`. Three
     // rounds measured a loop running on time and sweeping nothing, which is
     // not a demonstration. Five rounds clears it with an interval to spare.
-    const enough_rounds: u32 = 5;
-    const enough_passes: u32 = enough_rounds * 50;
+    // Derived, not chosen. A packet held when the loop starts must pass the
+    // span it is given to wait, and the boundary is `>`, not `>=`: a round
+    // landing exactly *on* it sweeps nothing.
+    //
+    // **This has now caught me twice.** At an interval of half the span, round
+    // three sat on the boundary; the interval then became a quarter and round
+    // five sat on it again. So the number is computed from the two constants
+    // that decide it, plus one round to clear the boundary and one for margin,
+    // and a later change to either cannot put it back on the edge.
+    const intervals_to_the_boundary: u32 =
+        (waiting_packets::waits_for / periodic_attention::interval_ticks()) as u32;
+    const enough_rounds: u32 = intervals_to_the_boundary + 2;
+    const enough_passes: u32 = enough_rounds * periodic_attention::interval_ticks() as u32;
     passes >= enough_passes && periodic_attention::rounds_run() >= enough_rounds
 }
 
@@ -1376,6 +1855,8 @@ pub fn report_what_attention_has_done(
     serial: &mut crate::console::serial_port,
     passes: u32,
     held_for_the_loop: bool,
+    held_answerable: bool,
+    renewal_forced: bool,
 ) {
     use core::fmt::Write;
 
@@ -1384,7 +1865,7 @@ pub fn report_what_attention_has_done(
         .unwrap_or_default();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{}}}"#,
+        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{},"asked_again":{},"asked_times":{},"ask_again_after":{},"asks_at_most":{},"renewals_sent":{},"renewals_refused":{},"lease_seconds":{},"renewal_moment_known":{},"frames_read":{},"frames_acted_on":{},"answers_heard":{},"sent_after_waiting":{},"held_answerable":{},"questions_outstanding":{},"gate_accepted":{},"gate_turned_away":{},"turned_away_elsewhere":{},"turned_away_protocol":{},"turned_away_port":{},"datagrams":{},"leases_reread":{},"renewal_forced":{}}}"#,
         passes,
         done.rounds,
         done.declined,
@@ -1392,7 +1873,29 @@ pub fn report_what_attention_has_done(
         done.given_up_on,
         done.interval,
         waiting,
-        held_for_the_loop
+        held_for_the_loop,
+        done.asked_again,
+        done.asked_times,
+        done.ask_again_after,
+        done.asks_at_most,
+        done.renewals_sent,
+        done.renewals_refused,
+        done.lease_seconds,
+        done.renewal_moment_known,
+        done.frames_read,
+        done.frames_acted_on,
+        done.answers_heard,
+        done.sent_after_waiting,
+        held_answerable,
+        done.questions_outstanding,
+        done.gate_accepted,
+        done.gate_turned_away,
+        done.turned_away_elsewhere,
+        done.turned_away_protocol,
+        done.turned_away_port,
+        done.datagrams,
+        done.leases_reread,
+        renewal_forced
     );
 }
 
@@ -1818,6 +2321,15 @@ pub struct network_delivery_report {
     /// count of what it *decided*; these are kept by the handlers, and are
     /// the only evidence that a decision turned into a call.
     pub resolution_seen: u32,
+    /// How many questions this host put on the wire, and how many it could
+    /// not, with the name of the last reason it could not.
+    ///
+    /// Before this, `neighbours::ask` recorded a question and nothing sent
+    /// one: a packet was held for an answer to a question that was never
+    /// asked.
+    pub questions_asked: u32,
+    pub questions_unasked: u32,
+    pub why_unasked: &'static str,
     /// How many of those were questions, and what came of answering them.
     pub resolution_questions: u32,
     /// Whether a question built here -- not one that arrived -- was accepted by
@@ -1892,10 +2404,59 @@ static sent_after_waiting: core::sync::atomic::AtomicU32 = core::sync::atomic::A
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 static unsent_after_waiting: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static datagram_arrivals: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static leases_reread: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 static internet_arrivals: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 static handler_borrowed_device: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
+
+/// Read a reply from the address server and re-record the lease.
+///
+/// The acknowledgement to a renewal. Until the gate above existed a UDP
+/// arrival was read, counted and dropped, so a renewal sent from the idle loop
+/// was never heard answered -- only the boot probe, which waits for one, ever
+/// saw an acknowledgement.
+///
+/// A reply that cannot be read, or that answers a different exchange, is
+/// ignored: a lease is the one thing here with a deadline attached, and
+/// re-recording it from a message this host cannot vouch for would set that
+/// deadline from a stranger.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn read_an_address_reply(packet: &[u8], ours: [u8; 4]) {
+    use core::sync::atomic::Ordering;
+
+    let Ok(head) = internet_header::read(packet) else {
+        return;
+    };
+    let Some(datagram) = packet.get(head.payload_at..head.payload_at + head.payload_bytes) else {
+        return;
+    };
+    // `head.to`, not `ours`. The pseudo-header the sender summed over carries
+    // the address it SENT to, and a reply from the address server is
+    // broadcast: summing against this host's own address instead fails the
+    // checksum on exactly the message the gate was just taught to accept.
+    let Ok(read) = internet_udp::read(datagram, head.from, head.to, dynamic_address::client_port)
+    else {
+        return;
+    };
+    let Some(message) = datagram.get(read.payload_at..read.payload_at + read.payload_bytes) else {
+        return;
+    };
+    let Ok(mac) = published_network_device::with_network_device(|device| device.mac()) else {
+        return;
+    };
+    // The same identity the loop sends its renewals under, so an
+    // acknowledgement to somebody else's exchange is refused by the reader
+    // rather than believed here.
+    let Ok(again) = dynamic_address::read_acknowledgement(message, mac, 0x4b45_4550, ours) else {
+        return;
+    };
+    the_lease::granted(again.lease_seconds, quiet_moment::tick_now());
+    leases_reread.fetch_add(1, Ordering::Relaxed);
+}
 
 /// Handle an arriving ARP message by learning from it.
 ///
@@ -1977,6 +2538,33 @@ fn internet_arrived(seen: &ethernet_arrival::arrival, frame: &[u8]) {
     let Some(packet) = frame.get(seen.body_at..seen.body_at + seen.body_bytes) else {
         return;
     };
+
+    // The gate, before any consumer. Until now each consumer decided for
+    // itself and nothing counted what was turned away, so a packet this host
+    // ignored and a packet it never received looked alike.
+    let ours = own_address::address_or_unassigned();
+    let allowed = match arrival_gate::judge(packet, ours) {
+        Ok(allowed) => allowed,
+        Err(why) => {
+            // Which reason it was is counted inside the gate, by reason. A
+            // string kept here as well would be a second place to keep right.
+            let _ = why;
+            return;
+        }
+    };
+
+    if let arrival_gate::allowed::datagram { to_port, .. } = allowed {
+        // A datagram on a port this host answers. Until now a UDP arrival was
+        // read, counted and dropped, so the acknowledgement to a renewal sent
+        // from the idle loop was never read -- the renewal was confirmed only
+        // by the boot probe that waits for one.
+        datagram_arrivals.fetch_add(1, Ordering::Relaxed);
+        if to_port == dynamic_address::client_port {
+            read_an_address_reply(packet, ours);
+        }
+        return;
+    }
+
     let mut reply = [0u8; 320];
     match answer_echo::answer_for(
         &mut reply,
@@ -2032,6 +2620,9 @@ pub fn deliver_what_arrives() -> network_delivery_report {
         not_for_us: 0,
         unreadable: 0,
         resolution_seen: 0,
+        questions_asked: 0,
+        questions_unasked: 0,
+        why_unasked: "none",
         resolution_questions: 0,
         question_put_to_us: false,
         echo_questions: 0,
@@ -2148,6 +2739,9 @@ pub fn deliver_what_arrives() -> network_delivery_report {
     question[38..42].copy_from_slice(&ours);
     report.question_put_to_us = matches!(table.deliver(&question, mac), delivery::delivered(_));
 
+    report.questions_asked = questions_asked.load(Ordering::Relaxed);
+    report.questions_unasked = questions_unasked.load(Ordering::Relaxed);
+    report.why_unasked = why_a_question_did_not_go_out();
     report.resolution_questions = resolution_questions.load(Ordering::Relaxed);
     report.resolution_answers = resolution_answers.load(Ordering::Relaxed);
     report.resolution_answers_refused = resolution_answers_refused.load(Ordering::Relaxed);
@@ -2251,6 +2845,11 @@ pub struct network_address_report {
     /// The address acknowledged, which is what this kernel then holds.
     pub granted: [u8; 4],
     pub granted_by: [u8; 4],
+    /// How long the address was granted for, and whether the server said at
+    /// all. Zero with `lease_named` false means it did not say, which is not a
+    /// lease of no length.
+    pub lease_seconds: u32,
+    pub lease_named: bool,
     pub held_after: bool,
     /// What the exchange cost, in reads of the receive queue.
     pub polls: u32,
@@ -2294,6 +2893,8 @@ pub fn ask_for_an_address() -> network_address_report {
         claim_refusal: "",
         granted: [0; 4],
         granted_by: [0; 4],
+        lease_seconds: 0,
+        lease_named: false,
         held_after: false,
         polls: 0,
     };
@@ -2359,10 +2960,22 @@ pub fn ask_for_an_address() -> network_address_report {
         Some((length, polls)) => {
             report.polls += polls;
             match read_acknowledgement(&reply[..length], mac, identity, offer.address) {
-                Ok(_) => {
+                Ok(acknowledged) => {
                     report.granted = offer.address;
                     report.granted_by = offer.server;
                     own_address::keep(offer.address, offer.server);
+                    // Remember how long it was granted for. Until now this
+                    // option went unread and the address was held as though it
+                    // were this host's for ever.
+                    //
+                    // The clock reads nothing useful here -- this runs long
+                    // before the timer is armed -- so the moment is not
+                    // knowable, and `the_lease::due` says so rather than
+                    // renewing at once. What the server said is still worth
+                    // keeping: it is the only place it is ever said.
+                    the_lease::granted(acknowledged.lease_seconds, quiet_moment::tick_now());
+                    report.lease_seconds = acknowledged.lease_seconds.unwrap_or_default();
+                    report.lease_named = acknowledged.lease_seconds.is_some();
                 }
                 Err(error) => {
                     report.claim_refusal = address_named(error);
@@ -2389,6 +3002,24 @@ pub fn ask_for_an_address() -> network_address_report {
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 fn broadcast_datagram(
     payload: &[u8],
+    from: [u8; 4],
+    to: [u8; 4],
+    from_port: u16,
+    to_port: u16,
+) -> Result<(), &'static str> {
+    datagram_to(payload, [0xff; 6], from, to, from_port, to_port)
+}
+
+/// Send one UDP datagram to one station, or to every one.
+///
+/// The hardware destination is a parameter because a renewing client sends to
+/// the server it already knows, from the address it already holds, and a
+/// client with no address sends to everybody. The two differ in that one
+/// field and in nothing else, so they are one function.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn datagram_to(
+    payload: &[u8],
+    hardware: [u8; 6],
     from: [u8; 4],
     to: [u8; 4],
     from_port: u16,
@@ -2429,7 +3060,7 @@ fn broadcast_datagram(
         let mut frame = [0u8; most_frame_bytes];
         let Ok(length) = frame_to(
             &mut frame,
-            [0xff; 6],
+            hardware,
             device.mac(),
             ethernet_arrival::internet,
             &packet[..packet_bytes],

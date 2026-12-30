@@ -107,7 +107,7 @@ pub(super) fn send_to(protocol: [u8; 4], carrying: u16, body: &[u8]) -> Result<u
     let Ok(known) = with_neighbours(|known| {
         let found = known.look_up(protocol);
         if found.is_none() {
-            known.ask(protocol);
+            known.ask(protocol, super::quiet_moment::tick_now());
         }
         found
     }) else {
@@ -125,6 +125,15 @@ pub(super) fn send_to(protocol: [u8; 4], carrying: u16, body: &[u8]) -> Result<u
         let _ = super::published_waiting_packets::with_waiting_packets(|packets| {
             packets.hold(protocol, carrying, body, super::quiet_moment::tick_now())
         });
+        // And actually ask. Until now `known.ask` above recorded the question
+        // in the table and nothing put one on the wire: a packet was held for
+        // an answer to a question **that was never asked**, and waited out its
+        // welcome for want of anyone having been told it was wanted.
+        //
+        // The question goes to every station on the segment, not through this
+        // function, because this function resolves its destination through the
+        // table the answer would fill.
+        super::count_a_question(super::ask_who_holds::ask(protocol));
         return Err(unsent::address_unknown);
     };
 
