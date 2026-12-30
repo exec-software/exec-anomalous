@@ -420,6 +420,9 @@ fn run_pair(
     {
         return Err("Darwin boots lack the exact 224 MiB free-frame delta".into());
     }
+    if small.stdout != large.stdout || small.returning_main != large.returning_main {
+        return Err("Darwin boots disagree about the caller or output".into());
+    }
     for (path, transcript) in logs.iter().zip([first, second]) {
         if let Err(error) = fs::write(path, transcript) {
             for log in logs {
@@ -428,7 +431,11 @@ fn run_pair(
             return Err(format!("retain {}: {error}", path.display()));
         }
     }
-    if small.stdout[..9].iter().all(|b| matches!(b, 0x20..=0x7e)) && small.stdout[9] == b'\n' {
+    if small
+        .stdout
+        .strip_suffix(b"\n")
+        .is_some_and(|line| line.iter().all(|b| matches!(b, 0x20..=0x7e)))
+    {
         std::io::stdout()
             .lock()
             .write_all(&small.stdout)
@@ -437,6 +444,9 @@ fn run_pair(
         println!("Darwin stdout bytes {:02x?}", small.stdout);
     }
     let check = match kind {
+        profile::discovery if small.returning_main => {
+            "C11 main returned through the startup shim with errno 0"
+        }
         profile::discovery => {
             "external C11 consumer initialized the discovered catalog and checked errno 9"
         }
@@ -448,13 +458,17 @@ fn run_pair(
             "C11 consumer initialized two dylibs, checked four binds, one rebase and errno 9"
         }
     };
-    println!("Darwin {check}, wrote 10 bytes and exited with status 0 at 96M and 320M");
+    println!(
+        "Darwin {check}, wrote {} bytes and exited with status 0 at 96M and 320M",
+        small.stdout.len()
+    );
     Ok(())
 }
 
 struct run_evidence {
     free_frames: u64,
-    stdout: [u8; 10],
+    stdout: Vec<u8>,
+    returning_main: bool,
 }
 
 fn run_size(
@@ -534,13 +548,15 @@ fn verify_evidence(
         }
         records.push(json_parser::new(line).parse_record()?);
     }
+    let current_boot = records.len() == max_records;
     boot::verify(&mut records, legacy_count, source)?;
 
     // These are fixed expectations from the reviewed image, independent of
     // what the kernel decodes. Each resume address immediately follows a
     // SYSCALL. Library callers use the same write wrapper twice.
     let discovered;
-    let (buffer, refused_rip, write_rip, exit_rip, expected, calls) = if kind == profile::discovery
+    let (buffer, refused_rip, write_rip, exit_rip, expected, calls, main_return) = if kind
+        == profile::discovery
     {
         discovered = program
             .ok_or("missing Darwin discovery client")?
@@ -550,8 +566,9 @@ fn verify_evidence(
             discovered.write.as_str(),
             discovered.write.as_str(),
             discovered.exit.as_str(),
-            &discovered.message,
+            discovered.message.as_slice(),
             &records[12..],
+            discovered.main_return,
         )
     } else {
         let (buffer, refused_rip, write_rip, exit_rip) = match kind {
@@ -642,44 +659,58 @@ fn verify_evidence(
             refused_rip,
             write_rip,
             exit_rip,
-            b"anomalous\n",
+            b"anomalous\n".as_slice(),
             calls,
+            None,
         )
     };
-    // An error preserves the caller's RDX (count). Only the successful
-    // write returns a secondary result, which the caller expects to be zero.
-    let refused = &calls[0];
-    let event = "kernel.darwin_application_test.refused";
-    require_control_header(
-        refused,
-        event,
-        &[
-            "selector",
-            "fd",
-            "buffer",
-            "count",
-            "return_rip",
-            "value",
-            "rdx",
-            "carry",
-            "bytes_accepted",
-        ],
-    )?;
-    require_string(refused, event, "selector", "0x2000004")?;
-    require_string(refused, event, "buffer", buffer)?;
-    require_string(refused, event, "return_rip", refused_rip)?;
-    for (name, value) in [
-        ("fd", u64::from(u32::MAX)),
-        ("count", 10),
-        ("value", 9),
-        ("rdx", 10),
-        ("carry", 1),
-        ("bytes_accepted", 0),
-    ] {
-        require_number(refused, event, name, value)?;
-    }
+    let count = expected.len() as u64;
+    let returning_main = main_return.is_some();
+    // Select the lifecycle from the independent executable bytes. A missing
+    // refusal in an older client can never select the returning path.
+    let (held, write) = if let Some(exit_pc) = main_return {
+        if !current_boot {
+            return Err("returning Darwin main requires current boot evidence".into());
+        }
+        verify_main_return(&calls[2], exit_pc)?;
+        (&calls[0], &calls[1])
+    } else {
+        // An error preserves the caller's RDX (count). Only the successful
+        // write returns a secondary result, which the caller expects to be zero.
+        let refused = &calls[0];
+        let event = "kernel.darwin_application_test.refused";
+        require_control_header(
+            refused,
+            event,
+            &[
+                "selector",
+                "fd",
+                "buffer",
+                "count",
+                "return_rip",
+                "value",
+                "rdx",
+                "carry",
+                "bytes_accepted",
+            ],
+        )?;
+        require_string(refused, event, "selector", "0x2000004")?;
+        require_string(refused, event, "buffer", buffer)?;
+        require_string(refused, event, "return_rip", refused_rip)?;
+        for (name, value) in [
+            ("fd", u64::from(u32::MAX)),
+            ("count", count),
+            ("value", 9),
+            ("rdx", count),
+            ("carry", 1),
+            ("bytes_accepted", 0),
+        ] {
+            require_number(refused, event, name, value)?;
+        }
 
-    let held = &calls[1];
+        (&calls[1], &calls[2])
+    };
+
     let event = "kernel.darwin_application_test.held";
     require_control_header(
         held,
@@ -700,34 +731,33 @@ fn verify_evidence(
     require_string(held, event, "return_rip", write_rip)?;
     for (name, value) in [
         ("fd", 1),
-        ("count", 10),
+        ("count", count),
         ("user", 1),
-        ("bytes_verified", 10),
+        ("bytes_verified", count),
         ("blocked", 1),
     ] {
         require_number(held, event, name, value)?;
     }
 
-    let write = &calls[2];
     let event = "kernel.darwin_application_test.write";
     require_control_header(write, event, &["value", "secondary", "carry", "stdout_hex"])?;
-    require_number(write, event, "value", 10)?;
+    require_number(write, event, "value", count)?;
     require_number(write, event, "secondary", 0)?;
     require_number(write, event, "carry", 0)?;
     let hex = required_string(write, event, "stdout_hex")?;
-    let mut stdout = [0; 10];
+    let mut stdout = vec![0; expected.len()];
     if hex.len() != 2 * stdout.len()
         || !hex
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     {
-        return Err("Darwin stdout must contain ten bytes in lowercase hex".into());
+        return Err("Darwin stdout must contain the declared bytes in lowercase hex".into());
     }
     for (i, byte) in stdout.iter_mut().enumerate() {
         *byte =
             u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| "invalid Darwin stdout")?;
     }
-    if &stdout != expected {
+    if stdout != expected {
         return Err("Darwin stdout differs from the fixture message".into());
     }
 
@@ -741,12 +771,10 @@ fn verify_evidence(
     if kind != profile::application {
         let runtime = &calls[4];
         let event = "kernel.darwin_application_test.runtime";
-        let mut fields = vec![
-            "errno_address",
-            "errno_before",
-            "errno_after_error",
-            "errno_after_success",
-        ];
+        let mut fields = vec!["errno_address", "errno_before", "errno_after_success"];
+        if !returning_main {
+            fields.push("errno_after_error");
+        }
         if kind != profile::discovery {
             fields.extend(["failure_result", "success_result"]);
         }
@@ -759,7 +787,9 @@ fn verify_evidence(
                 runtime,
                 event,
                 "caller",
-                if kind == profile::discovery {
+                if returning_main {
+                    "c11-main"
+                } else if kind == profile::discovery {
                     "c11-discovery"
                 } else if kind == profile::startup {
                     "c11-startup"
@@ -772,8 +802,15 @@ fn verify_evidence(
         }
         require_string(runtime, event, "errno_address", "0x7ffeffeffff0")?;
         require_number(runtime, event, "errno_before", 0)?;
-        require_number(runtime, event, "errno_after_error", 9)?;
-        require_number(runtime, event, "errno_after_success", 9)?;
+        if !returning_main {
+            require_number(runtime, event, "errno_after_error", 9)?;
+        }
+        require_number(
+            runtime,
+            event,
+            "errno_after_success",
+            if returning_main { 0 } else { 9 },
+        )?;
         if kind != profile::discovery {
             require_string(runtime, event, "failure_result", "0xffffffffffffffff")?;
             require_number(runtime, event, "success_result", 10)?;
@@ -788,8 +825,8 @@ fn verify_evidence(
         &["traps", "replies", "exits", "resources_restored"],
     )?;
     for (name, value) in [
-        ("traps", 3),
-        ("replies", 2),
+        ("traps", if returning_main { 2 } else { 3 }),
+        ("replies", if returning_main { 1 } else { 2 }),
         ("exits", 1),
         ("resources_restored", 1),
     ] {
@@ -798,7 +835,20 @@ fn verify_evidence(
     Ok(run_evidence {
         free_frames: required_number(&records[4], "kernel.memory.ready", "free_frames")?,
         stdout,
+        returning_main,
     })
+}
+
+fn verify_main_return(record: &structured_record, exit_pc: u64) -> Result<(), String> {
+    let event = "kernel.darwin_application_test.returned";
+    require_control_header(record, event, &["main_return", "exit_return", "status"])?;
+    // MOV EAX,EDI and CALL rel32 occupy seven bytes between return sites.
+    let main_pc = exit_pc
+        .checked_sub(7)
+        .ok_or("invalid Darwin main return PC")?;
+    require_string(record, event, "main_return", &format!("{main_pc:#x}"))?;
+    require_string(record, event, "exit_return", &format!("{exit_pc:#x}"))?;
+    require_number(record, event, "status", 0)
 }
 
 #[cfg(test)]
@@ -832,6 +882,28 @@ mod tests {
             r#"{"schema":1,"event":"kernel.network_device.renewal","level":"info","lease_seconds":0,"lease_named":false,"moment_is_known":false,"moment":0,"asked":false,"to_a_known_server":false,"refusal":"no_address_of_ours","acknowledged":false,"granted_again_for":0,"polls":0,"renewals":0}"#,
         ]);
         lines.join("\n")
+    }
+
+    #[test]
+    fn darwin_main_requires_the_two_shim_pcs_and_a_zero_return() {
+        let text = r#"{"schema":1,"event":"kernel.darwin_application_test.returned","level":"info","main_return":"0x1000613f6","exit_return":"0x1000613fd","status":0}"#;
+        let check = |text: &str, pc| {
+            verify_main_return(&json_parser::new(text).parse_record().unwrap(), pc)
+        };
+        let pc = 0x1_0006_13fd;
+        check(text, pc).unwrap();
+        assert!(check(text, pc + 4096).is_err());
+        assert!(check(text, 1).is_err());
+        for (old, new) in [
+            ("0x1000613f6", "0x1000613fd"),
+            ("0x1000613fd", "0x1000613f6"),
+            ("returned", "refused"),
+            ("info", "error"),
+            (r#""status":0"#, r#""status":1"#),
+            (r#""status":0"#, r#""status":0,"errno":9"#),
+        ] {
+            assert!(check(&text.replace(old, new), pc).is_err(), "{old}");
+        }
     }
 
     #[test]

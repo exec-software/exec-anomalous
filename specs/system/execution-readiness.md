@@ -11,8 +11,40 @@ must advance and the single timed packet must expire after its wait
 budget. Check these records before verifying the eight shared boot
 records and the profile-specific application events.
 
-Offline replay also accepts archived logs with exactly the earlier
-eight-record boot sequence. A partial network sequence is invalid.
+For profiles that predate the network reports, offline replay also
+accepts archived logs with exactly the earlier eight-record boot
+sequence. A partial network sequence is invalid. Returning C programs
+always require all 14 boot records.
+
+## Returning Darwin C main (2026-12-29)
+
+[ADR 0368](../../docs/adr/0368-run-a-returning-darwin-c-main.md) adds
+a second entry convention to image discovery. Select it from the
+resolved initializer and call instructions before execution. Require
+the shim to clear R12 and R13 after the initializers and before the
+direct call into C. The compiler can use these registers inside main.
+Require a transfer of EAX into EDI after main returns and a call via
+the resolved `__exit` slot followed by a trap. Check the
+constant section's declared byte or 16-byte alignment against the file
+offset. Require 1 to 256 data bytes and a trailing NUL.
+
+After initialization accept exactly one complete write to descriptor 1.
+Compare the address, count and captured bytes against the constant
+section excluding only the terminator. Require the write result to
+equal the count with zero secondary value and clear carry. Check the
+call through the write stub, live bindings, guard, initializer marker
+and zero errno. The write stack pointer
+must lie below the shim slot 40 bytes below the initial stack top.
+That slot holds the address following the call to main. At exit the
+stack pointer must equal the slot address and the slot must hold the
+address following the exit call, seven bytes later. Require status zero.
+
+After the 14 boot records require `ready`, `discovered`, `bound`,
+`initialized`, `held`, `write`, `returned`, `exit`, `runtime` and `passed`
+in order. Resolve both return addresses from the supplied file for
+replay. Require caller `c11-main`, zero errno before and after the
+write, no error sample, two traps, one reply, one exit and full
+resource restoration.
 
 ## Darwin x86-64 image discovery (2026-12-28)
 
@@ -44,9 +76,10 @@ groups of 2,048. In pages above 4 GiB the offsets are
 | 96 MiB | `0x100061000` | `0x100128000` | `0x10015e000` |
 | 320 MiB | `0x10009a000` | `0x10013c000` | `0x100173000` |
 
-Run reply before bindings. At all three traps validate the live fixups,
-cleared initializer registers, shim words, aligned stack and saved
-call site through the expected stub and slot. The observed errno sequence
+Run reply before bindings. For the original refusal and retry clients,
+validate the live fixups, shim words, aligned stack and saved call
+site through the expected stub and slot at all three traps.
+The observed errno sequence
 must be 0, 9, 9. Compare stdout to the ten bytes preceding the single
 terminating NUL in the client constant. Require status zero and full
 resource restoration. Log replay requires the original program and the
