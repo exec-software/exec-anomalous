@@ -32,6 +32,13 @@ Authenticate every file byte before using a catalog entry. The loader
 still grants only console write and exit. Embedded and peer programs
 cannot select the new map.
 
+The Ny smoke test applies [ADR 0358](0358-verify-boot-reports-by-profile.md)
+to its live QEMU boot. Disable the adapter, verify the absent-device
+report before checking the six Ny runs and keep the original capture.
+The offline verifier accepts a complete archived boot without that
+report. Both paths validate the same task events. This keeps changes
+to device discovery from masking failures in the console bindings.
+
 ## Consequences
 
 A full snapshot brings an expanded task to 289 mapped pages. Three
@@ -45,7 +52,8 @@ can continue to use disks containing only earlier layouts.
 Run `cargo test --locked -p kernel --lib ny_` and
 `cargo test --locked -p xtask ny_vessel_artifact`. Check exact limits
 and one-byte overflows, wrong markers, disallowed embedded programs
-and mixed catalogs. Run `./djinn run -- ny-vessel-smoke` and
+and mixed catalogs. Run `cargo test --locked -p xtask ny_vessel_smoke`
+to check live boot and archived replay, including damaged receipts. Run `./djinn run -- ny-vessel-smoke` and
 `./djinn run -- normal-exclusion`. In Dimension, run `make cc-expanded`
 against the pinned binding. Compare the histogram with Linux and check
 repeated launches, short input, full snapshot, stack access and complete
