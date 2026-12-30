@@ -565,6 +565,43 @@ pub fn verify_idle_transcript(transcript: &str) -> Result<(), String> {
             count("questions_outstanding")
         ));
     }
+    // The gate, and what it let through. Every consumer used to decide for
+    // itself and nothing counted what was turned away, so a packet this host
+    // ignored and one it never received looked alike.
+    let accepted = count("gate_accepted");
+    let turned_away = count("gate_turned_away");
+    if accepted == 0 {
+        return Err(
+            "the gate let nothing through. Every packet that arrived was turned \
+             away, so nothing this host receives reaches a consumer"
+                .to_string(),
+        );
+    }
+    let by_reason =
+        count("turned_away_elsewhere") + count("turned_away_protocol") + count("turned_away_port");
+    if by_reason > turned_away {
+        return Err(format!(
+            "{by_reason} refusal(s) are accounted for by reason but only \
+             {turned_away} were counted in all. The per-reason tallies and the \
+             total disagree, so neither can be read"
+        ));
+    }
+    // A datagram delivered, and a lease re-recorded from one. Until the gate
+    // existed a UDP arrival was read, counted and dropped, so the
+    // acknowledgement to a renewal sent from the loop was never read.
+    if count("datagrams") == 0 {
+        return Err(
+            "no datagram was delivered. A UDP arrival is read, counted and \
+             dropped, which is what left a renewal unheard"
+                .to_string(),
+        );
+    }
+    if count("leases_reread") == 0 {
+        return Err("no lease was re-recorded from an arriving reply. The \
+             acknowledgement to a renewal is not read, so the lease this host \
+             times its address by is only ever the one it took at boot"
+            .to_string());
+    }
     if asked_times > at_most {
         return Err(format!(
             "the outstanding question was asked {asked_times} time(s) against a \
@@ -2950,7 +2987,7 @@ mod tests {
         concat!(
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1"}"#,
             "\n",
-            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":6,"asked_times":4,"ask_again_after":25,"asks_at_most":4,"renewals_sent":0,"renewals_refused":0,"lease_seconds":86400,"renewal_moment_known":true,"frames_read":1,"frames_acted_on":1,"answers_heard":11,"sent_after_waiting":2,"held_answerable":true,"questions_outstanding":3}"#,
+            r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":6,"asked_times":4,"ask_again_after":25,"asks_at_most":4,"renewals_sent":0,"renewals_refused":0,"lease_seconds":86400,"renewal_moment_known":true,"frames_read":1,"frames_acted_on":1,"answers_heard":11,"sent_after_waiting":2,"held_answerable":true,"questions_outstanding":3,"gate_accepted":2,"gate_turned_away":0,"turned_away_elsewhere":0,"turned_away_protocol":0,"turned_away_port":0,"datagrams":1,"leases_reread":1,"renewal_forced":true}"#,
         )
         .to_string()
     }
@@ -3215,6 +3252,42 @@ mod tests {
             error.contains("two independent sources and they disagree"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_gate_that_lets_nothing_through_is_refused() {
+        let shut = good_idle().replace(
+            r#""gate_accepted":2,"gate_turned_away":0"#,
+            r#""gate_accepted":0,"gate_turned_away":2"#,
+        );
+        let error = verify_idle_transcript(&shut).unwrap_err();
+        assert!(error.contains("the gate let nothing through"), "{error}");
+    }
+
+    #[test]
+    fn refusals_adding_up_to_more_than_the_total_are_refused() {
+        let wrong = good_idle().replace(
+            r#""gate_turned_away":0,"turned_away_elsewhere":0"#,
+            r#""gate_turned_away":1,"turned_away_elsewhere":3"#,
+        );
+        let error = verify_idle_transcript(&wrong).unwrap_err();
+        assert!(error.contains("the total disagree"), "{error}");
+    }
+
+    #[test]
+    fn a_datagram_never_delivered_is_refused() {
+        // What this host did before the gate: read a UDP arrival, count it and
+        // drop it, which is what left a renewal unheard.
+        let idle = good_idle().replace(r#""datagrams":1"#, r#""datagrams":0"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("no datagram was delivered"), "{error}");
+    }
+
+    #[test]
+    fn a_lease_never_reread_from_the_wire_is_refused() {
+        let idle = good_idle().replace(r#""leases_reread":1"#, r#""leases_reread":0"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("no lease was re-recorded"), "{error}");
     }
 
     #[test]

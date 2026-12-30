@@ -811,6 +811,14 @@ mod neighbours;
 #[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
 mod the_lease;
 
+// One place where an arriving packet is accepted or refused.
+//
+// Dead in the virtio probe and in the test build: both leave out
+// `internet_arrived`, the only caller of the gate itself. The decision half is
+// still exercised there -- its own tests call `decide` directly.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+mod arrival_gate;
+
 // Asking the segment who holds an address.
 #[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
 mod ask_who_holds;
@@ -1360,6 +1368,18 @@ pub struct network_attention_report {
     /// single slot meant an answer about one address cancelled the retry of
     /// every other.
     pub questions_outstanding: u32,
+    /// What the gate let through and what it turned away, by reason. A packet
+    /// this host ignores and one it never received looked alike until these
+    /// existed.
+    pub gate_accepted: u32,
+    pub gate_turned_away: u32,
+    pub turned_away_elsewhere: u32,
+    pub turned_away_protocol: u32,
+    pub turned_away_port: u32,
+    /// Datagrams delivered, and leases re-recorded from one. The second is the
+    /// gap 0350 named: a UDP arrival was read, counted and dropped.
+    pub datagrams: u32,
+    pub leases_reread: u32,
 }
 
 /// What the idle loop's attention has amounted to so far.
@@ -1388,6 +1408,13 @@ pub fn what_attention_has_done() -> network_attention_report {
             known.questions_outstanding() as u32
         })
         .unwrap_or_default(),
+        gate_accepted: arrival_gate::accepted(),
+        gate_turned_away: arrival_gate::turned_away(),
+        turned_away_elsewhere: arrival_gate::turned_away_as_elsewhere(),
+        turned_away_protocol: arrival_gate::turned_away_by_protocol(),
+        turned_away_port: arrival_gate::turned_away_by_port(),
+        datagrams: datagram_arrivals.load(core::sync::atomic::Ordering::Relaxed),
+        leases_reread: leases_reread.load(core::sync::atomic::Ordering::Relaxed),
     }
 }
 
@@ -1762,6 +1789,19 @@ pub fn hold_one_for_the_idle_loop() -> bool {
     matches!(offered, Err(send_to_neighbour::unsent::address_unknown))
 }
 
+/// Send one renewal now, whatever the lease says, and do not wait.
+///
+/// The moment a renewal truly falls due is a day away, so the loop will not
+/// send one inside a run. This makes an acknowledgement arrive **while the
+/// loop is running**, which is the only way to see the loop read a datagram
+/// and re-record the lease from it. It does not fake the schedule: `due` is
+/// untouched and `renewals_sent` still reads zero, because the loop did not
+/// decide this.
+#[cfg(feature = "network_idle_probe")]
+pub fn force_one_renewal() -> bool {
+    send_a_renewal().is_ok()
+}
+
 /// Hold a packet for an address that **will** be answered.
 ///
 /// The stranger above is for the giving-up path and must stay unanswerable.
@@ -1816,6 +1856,7 @@ pub fn report_what_attention_has_done(
     passes: u32,
     held_for_the_loop: bool,
     held_answerable: bool,
+    renewal_forced: bool,
 ) {
     use core::fmt::Write;
 
@@ -1824,7 +1865,7 @@ pub fn report_what_attention_has_done(
         .unwrap_or_default();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{},"asked_again":{},"asked_times":{},"ask_again_after":{},"asks_at_most":{},"renewals_sent":{},"renewals_refused":{},"lease_seconds":{},"renewal_moment_known":{},"frames_read":{},"frames_acted_on":{},"answers_heard":{},"sent_after_waiting":{},"held_answerable":{},"questions_outstanding":{}}}"#,
+        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{},"asked_again":{},"asked_times":{},"ask_again_after":{},"asks_at_most":{},"renewals_sent":{},"renewals_refused":{},"lease_seconds":{},"renewal_moment_known":{},"frames_read":{},"frames_acted_on":{},"answers_heard":{},"sent_after_waiting":{},"held_answerable":{},"questions_outstanding":{},"gate_accepted":{},"gate_turned_away":{},"turned_away_elsewhere":{},"turned_away_protocol":{},"turned_away_port":{},"datagrams":{},"leases_reread":{},"renewal_forced":{}}}"#,
         passes,
         done.rounds,
         done.declined,
@@ -1846,7 +1887,15 @@ pub fn report_what_attention_has_done(
         done.answers_heard,
         done.sent_after_waiting,
         held_answerable,
-        done.questions_outstanding
+        done.questions_outstanding,
+        done.gate_accepted,
+        done.gate_turned_away,
+        done.turned_away_elsewhere,
+        done.turned_away_protocol,
+        done.turned_away_port,
+        done.datagrams,
+        done.leases_reread,
+        renewal_forced
     );
 }
 
@@ -2355,10 +2404,59 @@ static sent_after_waiting: core::sync::atomic::AtomicU32 = core::sync::atomic::A
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 static unsent_after_waiting: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static datagram_arrivals: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+static leases_reread: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 static internet_arrivals: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
 static handler_borrowed_device: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
+
+/// Read a reply from the address server and re-record the lease.
+///
+/// The acknowledgement to a renewal. Until the gate above existed a UDP
+/// arrival was read, counted and dropped, so a renewal sent from the idle loop
+/// was never heard answered -- only the boot probe, which waits for one, ever
+/// saw an acknowledgement.
+///
+/// A reply that cannot be read, or that answers a different exchange, is
+/// ignored: a lease is the one thing here with a deadline attached, and
+/// re-recording it from a message this host cannot vouch for would set that
+/// deadline from a stranger.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn read_an_address_reply(packet: &[u8], ours: [u8; 4]) {
+    use core::sync::atomic::Ordering;
+
+    let Ok(head) = internet_header::read(packet) else {
+        return;
+    };
+    let Some(datagram) = packet.get(head.payload_at..head.payload_at + head.payload_bytes) else {
+        return;
+    };
+    // `head.to`, not `ours`. The pseudo-header the sender summed over carries
+    // the address it SENT to, and a reply from the address server is
+    // broadcast: summing against this host's own address instead fails the
+    // checksum on exactly the message the gate was just taught to accept.
+    let Ok(read) = internet_udp::read(datagram, head.from, head.to, dynamic_address::client_port)
+    else {
+        return;
+    };
+    let Some(message) = datagram.get(read.payload_at..read.payload_at + read.payload_bytes) else {
+        return;
+    };
+    let Ok(mac) = published_network_device::with_network_device(|device| device.mac()) else {
+        return;
+    };
+    // The same identity the loop sends its renewals under, so an
+    // acknowledgement to somebody else's exchange is refused by the reader
+    // rather than believed here.
+    let Ok(again) = dynamic_address::read_acknowledgement(message, mac, 0x4b45_4550, ours) else {
+        return;
+    };
+    the_lease::granted(again.lease_seconds, quiet_moment::tick_now());
+    leases_reread.fetch_add(1, Ordering::Relaxed);
+}
 
 /// Handle an arriving ARP message by learning from it.
 ///
@@ -2440,6 +2538,33 @@ fn internet_arrived(seen: &ethernet_arrival::arrival, frame: &[u8]) {
     let Some(packet) = frame.get(seen.body_at..seen.body_at + seen.body_bytes) else {
         return;
     };
+
+    // The gate, before any consumer. Until now each consumer decided for
+    // itself and nothing counted what was turned away, so a packet this host
+    // ignored and a packet it never received looked alike.
+    let ours = own_address::address_or_unassigned();
+    let allowed = match arrival_gate::judge(packet, ours) {
+        Ok(allowed) => allowed,
+        Err(why) => {
+            // Which reason it was is counted inside the gate, by reason. A
+            // string kept here as well would be a second place to keep right.
+            let _ = why;
+            return;
+        }
+    };
+
+    if let arrival_gate::allowed::datagram { to_port, .. } = allowed {
+        // A datagram on a port this host answers. Until now a UDP arrival was
+        // read, counted and dropped, so the acknowledgement to a renewal sent
+        // from the idle loop was never read -- the renewal was confirmed only
+        // by the boot probe that waits for one.
+        datagram_arrivals.fetch_add(1, Ordering::Relaxed);
+        if to_port == dynamic_address::client_port {
+            read_an_address_reply(packet, ours);
+        }
+        return;
+    }
+
     let mut reply = [0u8; 320];
     match answer_echo::answer_for(
         &mut reply,

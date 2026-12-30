@@ -92,6 +92,10 @@ fn run_session(
     let held_answerable = crate::arch::hold_one_that_can_be_answered();
     #[cfg(feature = "network_idle_probe")]
     let held_for_the_loop = crate::arch::hold_one_for_the_idle_loop();
+    // And send one renewal now, so an acknowledgement arrives while the loop
+    // is running. The real moment is a day away.
+    #[cfg(feature = "network_idle_probe")]
+    let renewal_forced = crate::arch::force_one_renewal();
 
     loop {
         // One pass of the network's periodic attention, before looking for
@@ -133,6 +137,7 @@ fn run_session(
                         passes,
                         held_for_the_loop,
                         held_answerable,
+                        renewal_forced,
                     );
                     crate::arch::qemu_exit_success();
                     crate::arch::halt_forever();
