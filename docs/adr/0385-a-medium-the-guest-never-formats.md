@@ -1,12 +1,12 @@
-# ADR 0381 — A medium the guest never formats
+# ADR 0385 — A medium the guest never formats
 
 - Status: Accepted; the fourth answer, still reaching no device
 - Date: 2026-12-30
-- Follows: [ADR 0380](0380-the-slot-is-not-a-decision.md)
+- Follows: [ADR 0384](0384-the-slot-is-not-a-decision.md)
 
 ## Context
 
-[ADR 0380](0380-the-slot-is-not-a-decision.md) went looking for where a settings
+[ADR 0384](0384-the-slot-is-not-a-decision.md) went looking for where a settings
 record could live and came back with the mechanism instead. This closes the
 question it opened: **before anything writes to a medium, how does it know the
 medium is its to write to?**

@@ -41,7 +41,7 @@
 //! version of that mechanism — a slot this module *returned* and a caller was
 //! trusted to use — and wrote the gap up as a limit that could not be closed
 //! here. The code next door had closed it. See
-//! [ADR 0380](../../docs/adr/0380-the-slot-is-not-a-decision.md).
+//! [ADR 0384](../../docs/adr/0384-the-slot-is-not-a-decision.md).
 //!
 //! # Surviving on one copy is a state worth reporting
 //!

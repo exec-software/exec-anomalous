@@ -1,4 +1,4 @@
-# ADR 0380 — The slot is not a decision
+# ADR 0384 — The slot is not a decision
 
 - Status: Accepted; revises [ADR 0379](0379-two-copies-and-an-order.md) before it has a caller
 - Date: 2026-12-30
