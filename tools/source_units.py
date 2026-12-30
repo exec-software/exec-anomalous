@@ -70,7 +70,7 @@ UNITS = {
     "vessels/darwin-veil": unit("2bc4334c0e91d71089b052edfab3e325c9b2e4f8", "v1-rc.5", True),
     "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
     "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
-    "vessels/linux-veil": unit("04f47ddf67a7a721d4aa9755eafad2c4177eb8e5", "v1-rc.7", True),
+    "vessels/linux-veil": unit("a1d82609b302eb46dcc8fc2ab564d923222e4738", "v1-rc.8", True),
     "vessels/native-client": unit("3d269dfcba391c6c1f457d717ffc4c48b6d11f31", "v1-rc.1", True),
     "vessels/native-document-client": unit(
         "b3e4ebcc8545f3c0490c1f6f687d93109ef0bd19", "v1-rc.1", True
@@ -108,7 +108,7 @@ UNITS = {
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),
-    "tools/android-ndk": unit("a04c0371644f5ae6dec5b1510bfdc76171f9d9dd", "v1-rc.7", True),
+    "tools/android-ndk": unit("fe030fba2f177204e61a1ccb717abfaa15c270c0", "v1-rc.8", True),
     # Higher rolling version of each side: main advanced Darwin to v1-rc.4,
     # this branch advanced the Windows tools to v1-rc.10.
     "tools/darwin": unit("6185e6610318c714295665de7a0156e5f7b68fb4", "v1-rc.4", True),

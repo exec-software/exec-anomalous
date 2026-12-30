@@ -220,8 +220,8 @@ it. Searches and changes to the view preserve the file's identity and history.
   exits successfully, [`echo`](docs/adr/0210-capture-linux-echo-output-and-exit.md)
   writes a line, and [`cat`](docs/adr/0211-copy-linux-standard-input-through-cat.md)
   copies binary and text input. General Linux applications remain unsupported.
-- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) runs x86-64 startup code
-  and a syscall in the guest. The [Android 16 linker test](docs/adr/0366-protect-bionic-libc-globals.md)
+- The [Android NDK test](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/fe030fba2f177204e61a1ccb717abfaa15c270c0/README.md) runs x86-64 startup code
+  and a syscall in the guest. The [Android 16 linker test](docs/adr/0367-recheck-bionic-thread-identity.md)
   sets up the initial thread, supplies 40 bytes from guest RDRAND and
   names the page used for Bionic's random state. The linker receives
   48 KiB for additional stacks. The guest protects the first 16 KiB
@@ -229,7 +229,8 @@ it. Searches and changes to the view preserve the file's identity and history.
   Bionic names that stack, makes 40 KiB of relocated data read-only
   and names the next segment's 112 KiB zero-fill range `.bss`. It
   protects 16 KiB of libc globals, reopens them for initialization
-  and makes them read-only again. The guest stops at `gettid()`.
+  and makes them read-only again. Bionic gets the same thread ID from
+  two more `gettid()` calls. Its next request for a 4 KiB page stays pending.
   The dynamic program has yet to enter. Anomalous cannot launch APKs.
 - Six x86-64 Mach-O profiles exercise Darwin calls from user
   space. The [raw caller](https://github.com/exec-software/exec-anomalous-tools-darwin/blob/6185e6610318c714295665de7a0156e5f7b68fb4/README.md)
