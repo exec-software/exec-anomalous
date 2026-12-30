@@ -11,10 +11,10 @@ The eighteenth launch follows one thread through three changes to the
 same 16 KiB inside the linker's named `.bss`. The last protection
 remains in place when Bionic asks for its thread ID.
 
-[Decision](../../docs/adr/0361-protect-bionic-libc-globals.md) ·
+[Decision](../../docs/adr/0366-protect-bionic-libc-globals.md) ·
 [Previous launch](2026-12-28%20Android%20Linker%20BSS.md) ·
 [Fixture guide](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) ·
-[Source](https://github.com/exec-software/exec-anomalous/commit/881b51e380c6f7d77fecd9558da97aa2b9298515)
+[Source](https://github.com/exec-software/exec-anomalous/commit/145257edb94f2e62233c35427b55d92fba6fb2d0)
 
 ## Live observations
 

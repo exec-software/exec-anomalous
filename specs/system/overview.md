@@ -582,7 +582,7 @@ names the 28 pages after the initialized data page. It preserves the
 live bytes and verifies the registered thread word on the next call.
 The observer holds Bionic's request to make four pages of libc globals
 read-only. The earlier RELRO protection stays in force.
-The [eighteenth launch](../../docs/adr/0361-protect-bionic-libc-globals.md)
+The [eighteenth launch](../../docs/adr/0366-protect-bionic-libc-globals.md)
 performs that change, reopens those same four pages for initialization
 and protects them again. The rest of the load stays writable. Bionic
 then calls `gettid()`. The observer holds the call with no arguments.

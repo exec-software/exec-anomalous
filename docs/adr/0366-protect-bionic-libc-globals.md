@@ -1,4 +1,4 @@
-# ADR 0361 — Protect Bionic's libc globals
+# ADR 0366 — Protect Bionic's libc globals
 
 - Status — Accepted for the pinned Android 16 x86-64 test
 - Date — 2026-12-29
