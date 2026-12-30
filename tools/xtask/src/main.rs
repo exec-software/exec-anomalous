@@ -4925,6 +4925,9 @@ fn build_image_for_service(
         kernel_entry,
         native_manifest_selected,
     )?;
+    if linux_loader_entry_payload.is_some() {
+        linux_loader_entry_smoke::check_resident_end(kernel_memory_end)?;
+    }
 
     let stage_2_elf = link_stage_2(&root, &build, service.is_uniscreen())?;
     let stage_2 = binary_from_elf(&root, &stage_2_elf, &build.join("threshold_stage_2.bin"))?;
@@ -17784,7 +17787,7 @@ Usage:\n\
   cargo xtask smoke-linux-loader-cat boot and verify pinned cat at two RAM sizes\n\
   cargo xtask verify-linux-loader-cat-transcript LOG verify cat against its retained artifacts\n\
   cargo xtask build-android-linker build the Android 16 linker observation image\n\
-  cargo xtask smoke-android-linker verify Android linker startup through BSS naming at two RAM sizes\n\
+  cargo xtask smoke-android-linker verify Android linker startup through libc globals protection at two RAM sizes\n\
   cargo xtask verify-android-linker-transcript LOG verify a run against retained Android inputs\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\

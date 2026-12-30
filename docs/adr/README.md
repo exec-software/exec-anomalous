@@ -366,6 +366,17 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0358 — Verify boot reports by profile](0358-verify-boot-reports-by-profile.md) — Check live device reports, preserve archived replay and keep combined Ny and network test builds consistent.
 - [0359 — Widen queued framebuffer transfers](0359-widen-queued-framebuffer-transfers.md) — Transfer eight pixels in three aligned 64-bit words on Q35 and verify every visible byte.
 - [0362 — Qualify a task-bound native request and reply](0362-qualify-native-request-reply.md) — Bind both endpoints to live task generations and correlate one request before copying its reply.
+- [0366 — Protect Bionic's libc globals](0366-protect-bionic-libc-globals.md) — Follow one thread through three protection changes inside its named BSS.
+- [0367 — Recheck Bionic's thread identity](0367-recheck-bionic-thread-identity.md) — Bind both post-initialization queries to the registered thread and stop at the one-page allocation.
+- [0368 — Run a returning Darwin C main](0368-run-a-returning-darwin-c-main.md) — Let the runtime call C, capture one bounded write and check the return to the exit shim.
+- [0369 — Select hosted Radeon readback before launch](0369-select-hosted-radeon-readback-before-launch.md) — Keep strict copy modes and allow explicit OpenGL selection after a clean profile refusal.
+- [0370 — Who is asking](0370-who-is-asking.md) — Accepted the identity model: every way in has a party, owner/agent/guest as grant-sets, root dissolved into three answers, signed grants on a presented token rather than bearer ones, and no silent fallback in either recovery posture.
+- [0371 — A grant that refuses itself](0371-a-grant-that-refuses-itself.md) — Accepted the grant document and every check that can be made; the signature and the expiry both refuse because this kernel has neither primitive nor wall clock, so no grant is honoured and the control names the remaining hole.
+- [0372 — Expand the reviewed console map](0372-expand-the-reviewed-console-map.md) — Accepted a third fixed post-boot memory layout with a larger stack and a separate whole-file limit.
+- [0373 — Show the live Uniscreen display path](0373-show-the-live-uniscreen-display-path.md) — Trace renderer, transfer and scanout, and refresh Display as soon as its queue retires.
+- [0374 — Render Ember tide on Uniscreen](0374-render-ember-tide-on-uniscreen.md) — Keep a built-in shader in phase across Radeon rendering and CPU replay.
+- [0375 — Resume a Darwin caller after each write](0375-resume-a-darwin-caller-after-each-write.md) — Check each call, the combined output and the final return across up to eight writes.
+- [0376 — Preview Ember tide within the workspace budget](0376-preview-ember-tide-within-the-workspace-budget.md) — Preview three palettes, scrub the active phase and keep the static guest within 256 KiB.
 
 ### Decision numbers in earlier branches
 

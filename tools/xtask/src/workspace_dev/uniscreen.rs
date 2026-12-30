@@ -7,6 +7,8 @@ const imports: &[&str] = &[
     "exec_anomalous_vessel_workspace_blur",
     "exec_anomalous_vessel_workspace_byte",
     "exec_anomalous_vessel_workspace_display_word",
+    "exec_anomalous_vessel_workspace_ember_tide",
+    "exec_anomalous_vessel_workspace_ember_tide_palette",
     "exec_anomalous_vessel_workspace_glyph",
     "exec_anomalous_vessel_workspace_input",
     "exec_anomalous_vessel_workspace_layer",
@@ -181,10 +183,14 @@ fn compile_object(
             "-Oz".into(),
             "-c".into(),
             "-ffreestanding".into(),
-            "-fno-pic".into(),
+            // The final service is fixed at a high address, but its text,
+            // constants and private data all fit in one signed RIP span.
+            // Resolve local references at the static link. The workspace
+            // script still rejects residual GOT, PLT and oversized images.
+            "-fpie".into(),
             "-fno-stack-protector".into(),
             "-mno-red-zone".into(),
-            "-mcmodel=large".into(),
+            "-mcmodel=small".into(),
             "-mgeneral-regs-only".into(),
             "-o".into(),
             object.as_os_str().into(),

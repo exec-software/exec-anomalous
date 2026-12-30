@@ -182,6 +182,7 @@ _uniscreen_queue = {
         "queue-run",
         "queue-smoke",
         "queue-reference",
+        "sdma-prefer-run",
         "sdma-run",
         "sdma-smoke",
         "sdma-va-run",
@@ -194,6 +195,7 @@ _uniscreen_proofs = {
 _vesper = {
     "vesper": "vesper/radeon/scripts/amd-display.sh",
     "vesper-edid": "vesper/edid/scripts/edid.sh",
+    "vesper-sdma": "vesper/radeon/scripts/sdma-probe.sh",
     "vesper-sdma-policy": "vesper/radeon/scripts/sdma-policy.sh",
     "vesper-sdma-memory": "vesper/radeon/scripts/sdma-test.sh",
 }
@@ -226,6 +228,7 @@ def targets() -> dict[str, str]:
         "uniscreen-queue-reference": "Check QEMU scanout and recovery with software Mesa",
         "uniscreen-sdma-va-run": "Boot Uniscreen with guest-translated Radeon copy packets",
         "uniscreen-sdma-va-smoke": "Verify guest GPU addresses, submission and CPU replay on Radeon",
+        "uniscreen-sdma-prefer-run": "Prefer SDMA and select OpenGL on a clean profile refusal",
         "uniscreen-sdma-run": "Boot Uniscreen with Radeon SDMA readback",
         "uniscreen-sdma-guest-smoke": "Check guest SDMA commands and CPU replay in QEMU without a GPU",
         "uniscreen-sdma-smoke": "Check Radeon SDMA readback and recovery in QEMU",
@@ -293,6 +296,14 @@ def targets() -> dict[str, str]:
         "proof": "Run the {} proof",
     }
     for name, script in _vesper.items():
+        if name == "vesper-sdma":
+            descriptions["vesper-sdma-smoke"] = (
+                "Check the Radeon probe lifecycle with simulated EGL"
+            )
+            descriptions["vesper-sdma-probe"] = (
+                "Check the active Radeon SDMA profile without submitting copies"
+            )
+            continue
         if name in ("vesper-sdma-policy", "vesper-sdma-memory"):
             descriptions[f"{name}-smoke"] = (
                 "Test Radeon SDMA packets and address layout without a GPU"

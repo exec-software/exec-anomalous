@@ -1,4 +1,4 @@
-//! An external Darwin PIE and a closed catalog of Ny runtime providers (ADR 0278).
+//! An external Darwin PIE and a closed catalog of Ny runtime providers (ADR 0314).
 //! Firmware can supply a program, never addresses, fixup targets or new grants.
 #![cfg_attr(
     any(test, feature = "semantic_surface_presentation_test"),
@@ -156,7 +156,9 @@ pub(super) struct selection {
     pub seed: u64,
     pub digest: [u8; 32],
     pub client: &'static [u8],
-    pub message: [u8; 10],
+    pub message: &'static [u8],
+    /// Return PC of the shim's call to _exit after main returns.
+    pub main_return: Option<u64>,
     pub buffer: u64,
     pub write_return: u64,
     pub exit_return: u64,
@@ -253,10 +255,8 @@ pub(super) fn admit(
     let exit_return = trap_return(library, calls.base, exit, plan.initializers[1])?;
     let constant = app.constant.ok_or("darwin_client_constant")?;
     let bytes = &client[(constant.start - app.base) as usize..(constant.end - app.base) as usize];
-    let message: [u8; 10] = bytes
-        .strip_suffix(&[0])
-        .and_then(|b| b.try_into().ok())
-        .ok_or("darwin_client_message")?;
+    let main_return = plan.main_return(client);
+    let message = client_message(bytes, main_return.is_some()).ok_or("darwin_client_message")?;
     let selected = selection {
         plan,
         geometry,
@@ -264,6 +264,7 @@ pub(super) fn admit(
         digest: Sha256::digest(client).into(),
         client,
         message,
+        main_return,
         buffer: constant.start,
         write_return,
         exit_return,
@@ -282,29 +283,72 @@ pub(super) fn admit(
     })
 }
 
+/// One extra trap slot is reserved for exit. A returning C client may
+/// write a payload in parts and start it again only at a payload boundary.
+pub(super) const max_writes: usize = 8;
+
+fn next_slice(
+    message: &[u8],
+    base: u64,
+    committed: usize,
+    address: u64,
+    count: u64,
+) -> Option<&[u8]> {
+    let offset = committed.checked_rem(message.len())?;
+    let count = usize::try_from(count).ok()?;
+    if count == 0
+        || committed.checked_add(count)? > fixture::output_capacity
+        || address != base.checked_add(offset as u64)?
+    {
+        return None;
+    }
+    message.get(offset..offset.checked_add(count)?)
+}
+
+pub(super) fn main_complete(writes: usize, committed: usize, length: usize) -> bool {
+    (1..=max_writes).contains(&writes)
+        && (writes..=fixture::output_capacity).contains(&committed)
+        && length != 0
+        && committed.is_multiple_of(length)
+        && committed / length <= writes
+}
+
 impl selection {
-    pub(super) fn matches_write(&self, f: scheduler_frame, site: fixture::write_site) -> bool {
+    pub(super) fn write_bytes(
+        &self,
+        f: scheduler_frame,
+        site: fixture::write_site,
+        committed: usize,
+    ) -> Option<&'static [u8]> {
         let fd = match site {
             fixture::write_site::invalid_descriptor => u64::from(u32::MAX),
             fixture::write_site::standard_output => 1,
         };
-        f.instruction_pointer == self.write_return
-            && f.destination_index == fd
-            && f.source_index == self.buffer
-            && f.data == 10
-            && fixture::held_trap(
-                f.accumulator,
-                [
-                    fd,
-                    f.source_index,
-                    f.data,
-                    f.register_10,
-                    f.register_8,
-                    f.register_9,
-                ],
-            )
-            .is_some()
+        if f.instruction_pointer != self.write_return || f.destination_index != fd {
+            return None;
+        }
+        fixture::held_trap(
+            f.accumulator,
+            [
+                fd,
+                f.source_index,
+                f.data,
+                f.register_10,
+                f.register_8,
+                f.register_9,
+            ],
+        )?;
+        if self.main_return.is_some() {
+            if site != fixture::write_site::standard_output {
+                return None;
+            }
+            next_slice(self.message, self.buffer, committed, f.source_index, f.data)
+        } else {
+            (committed == 0 && f.source_index == self.buffer && f.data == self.message.len() as u64)
+                .then_some(self.message)
+        }
     }
+
     pub(super) fn matches_exit(&self, f: scheduler_frame) -> bool {
         f.instruction_pointer == self.exit_return
             && f.accumulator == darwin_trap::unix_selector(unix_number::exit)
@@ -321,12 +365,12 @@ impl selection {
     /// Verify the live return address names an E8 call via the exact
     /// six-byte stub and GOT slot for this operation. Local frame size and
     /// the register allocation of the C compiler are immaterial.
-    pub(super) fn observes_call(&self, call: usize, return_pc: u64) -> bool {
+    pub(super) fn observes_call(&self, exiting: bool, return_pc: u64) -> bool {
         let app = self.plan.images[0];
         let Some(stubs) = app.stubs else { return false };
         if return_pc < app.code.start + 5
             || return_pc > app.code.end
-            || (call < 2 && return_pc == app.code.end)
+            || (!exiting && return_pc == app.code.end)
         {
             return false;
         }
@@ -337,11 +381,7 @@ impl selection {
             return false;
         }
         let slot = relative_target(self.client, app.base, stub + 6, &[0xff, 0x25]);
-        let expected = if call == 2 {
-            symbol::exit
-        } else {
-            symbol::write
-        };
+        let expected = if exiting { symbol::exit } else { symbol::write };
         self.plan
             .client()
             .iter()
@@ -355,6 +395,35 @@ fn relative_target(image: &[u8], base: u64, next: u64, opcode: &[u8]) -> Option<
         .get(end.checked_sub(4 + opcode.len())?..end)?
         .strip_prefix(opcode)?;
     next.checked_add_signed(i32::from_le_bytes(bytes.try_into().ok()?) as i64)
+}
+
+fn client_message(bytes: &[u8], returning: bool) -> Option<&[u8]> {
+    let message = bytes.strip_suffix(&[0])?;
+    let allowed = if returning {
+        (1..=fixture::output_capacity).contains(&message.len())
+    } else {
+        message.len() == fixture::message.len()
+    };
+    allowed.then_some(message)
+}
+
+/// The shim calls main and later calls _exit with the same stack depth.
+/// While main is running, its return PC is still in the shim's call slot.
+/// At exit the slot has been reused. No C frame-pointer convention is needed.
+pub(super) fn main_stack_matches(
+    exiting: bool,
+    stack: u64,
+    words: [u64; 2],
+    shim_slot: u64,
+    exit_pc: u64,
+) -> bool {
+    let slot_address = darwin_stack_top - 40;
+    stack_matches(0, stack, words)
+        && if exiting {
+            stack == slot_address && shim_slot == exit_pc
+        } else {
+            stack < slot_address && shim_slot.checked_add(7) == Some(exit_pc)
+        }
 }
 
 pub(super) fn stack_matches(call: usize, stack: u64, words: [u64; 2]) -> bool {
@@ -489,6 +558,82 @@ mod tests {
         }
         assert_eq!(length(2 * page_size + 1), Ok(8193));
         assert_eq!(length(3 * page_size), Ok(capacity));
+    }
+
+    #[test]
+    fn returning_main_has_bounded_output_and_two_distinct_live_return_pcs() {
+        let bytes = [0; fixture::output_capacity + 2];
+        for n in 0..=fixture::output_capacity + 1 {
+            assert_eq!(
+                client_message(&bytes[..=n], true).is_some(),
+                (1..=256).contains(&n)
+            );
+            assert_eq!(client_message(&bytes[..=n], false).is_some(), n == 10);
+        }
+        assert_eq!(client_message(b"a\0b\0", true), Some(&b"a\0b"[..]));
+        assert_eq!(client_message(b"a", true), None);
+        let slot = darwin_stack_top - 40;
+        let clean = [0x1357_9bdf_0000_0000, 0x626f_756e_6400_0002];
+        for (exiting, stack, saved) in [(false, slot - 16, 0x1234), (true, slot, 0x123b)] {
+            let check = |rsp, words, pc| main_stack_matches(exiting, rsp, words, pc, 0x123b);
+            assert!(check(stack, clean, saved));
+            assert!(!check(stack, clean, saved + 1));
+            assert!(!check(stack, [clean[0] | 9, clean[1]], saved));
+            assert!(!check(stack, [clean[0], clean[1] ^ 1], saved));
+            assert!(!check(stack + 1, clean, saved));
+        }
+        assert!(!main_stack_matches(false, slot, clean, 0x1234, 0x123b));
+        assert!(!main_stack_matches(true, slot - 16, clean, 0x123b, 0x123b));
+        assert!(!main_stack_matches(false, slot - 16, clean, u64::MAX, 6));
+    }
+
+    #[test]
+    fn writes_advance_only_within_the_payload_and_restart_at_its_boundary() {
+        let text = b"a\0bc";
+        let at = |committed, address, count| next_slice(text, 100, committed, address, count);
+        assert_eq!(at(0, 100, 2), Some(&text[..2]));
+        assert_eq!(at(2, 102, 2), Some(&text[2..]));
+        assert_eq!(at(4, 100, 4), Some(&text[..]));
+        for bad in [
+            at(0, 101, 1),
+            at(0, 100, 0),
+            at(2, 100, 2),
+            at(2, 103, 1),
+            at(3, 103, 2),
+            at(4, 104, 1),
+            at(256, 100, 1),
+            at(0, 100, u64::MAX),
+            at(usize::MAX, 103, 1),
+            next_slice(b"", 100, 0, 100, 1),
+            next_slice(text, u64::MAX, 1, 0, 1),
+        ] {
+            assert_eq!(bad, None);
+        }
+        let full = [1; 256];
+        assert_eq!(next_slice(&full, 3, 255, 258, 1), Some(&full[255..]));
+        assert_eq!(next_slice(&full[..129], 3, 129, 3, 128), None);
+    }
+
+    #[test]
+    fn returning_main_finishes_only_on_bounded_complete_payloads() {
+        for n in 1..=8 {
+            assert!(main_complete(n, 256, 256));
+            assert!(main_complete(n, n * 32, 32));
+        }
+        for (calls, bytes, length) in [
+            (0, 0, 1),
+            (0, 1, 1),
+            (1, 0, 1),
+            (1, 1, 0),
+            (2, 1, 1),
+            (1, 8, 4),
+            (2, 255, 128),
+            (2, 257, 1),
+            (8, 15, 8),
+            (9, 9, 1),
+        ] {
+            assert!(!main_complete(calls, bytes, length));
+        }
     }
 
     #[test]
