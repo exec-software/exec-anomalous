@@ -151,7 +151,10 @@ and verifies the full frame. **Settings → Display** shows the renderer
 alongside the guest adapter and Threshold scanout.
 If the renderer stops responding, the guest replays the frame on CPU.
 
-On the reference 8060S, use `./djinn run -- uniscreen-sdma-run` to try
+On the reference 8060S, run `./djinn run -- vesper-sdma-probe` to check
+the active device before boot. `./djinn run -- uniscreen-sdma-prefer-run`
+selects ordinary OpenGL readback on a clean profile refusal.
+Use `./djinn run -- uniscreen-sdma-run` to require
 [Vesper's SDMA readback](docs/optional-runtime.md#radeon-sdma-readback).
 The guest selects a logical copy for each frame. Vesper maps only the
 three buffers that copy needs and removes the GPU mappings before CPU
