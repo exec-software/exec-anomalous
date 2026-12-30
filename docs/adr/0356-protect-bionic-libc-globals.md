@@ -1,6 +1,6 @@
 # ADR 0356 — Protect Bionic's libc globals
 
-- Status — Proposed for the pinned Android 16 x86-64 test
+- Status — Accepted for the pinned Android 16 x86-64 test
 - Date — 2026-12-29
 - Related — [RELRO](0277-protect-the-android-linker-relro-pages.md) and [BSS naming](0279-name-the-android-linker-bss.md)
 
@@ -29,8 +29,15 @@ protected bytes again at the next call and take a fresh snapshot after
 the writable interval. Restore permissions in reverse order before
 releasing the mappings.
 
-Stop at the next `gettid`. It takes no arguments, so omit all six input
-registers from both the public request and the projected frame.
+Stop at the next `gettid`. It takes no arguments, so zero the six argument
+slots in both the public request and the projected frame.
+
+Allow up to 400 KiB per recording and retain the 4 KiB record limit.
+On current boots without a network device the shared verifier checks
+the extra device and interrupt reports before matching application
+records. Validate the clock and expiry readings on each boot since
+their counters vary. Preserve earlier recordings and early boot tests
+that stop before the interrupt reports.
 
 ## Tradeoffs
 
@@ -47,4 +54,7 @@ and `cargo test --locked -p xtask android`. Exercise
 `./djinn run -- android-linker-smoke` at 96 and 320 MiB. Check the
 three replies, the zero-argument successor, the earlier launch
 records and resource accounting. Inspect live page permissions at
-each return and repeat the Linux loader checks.
+each return and repeat the Linux loader checks. Exercise the boot
+report checks with `cargo test --locked -p xtask no_device`.
+
+[Guest measurements](../../notebook/Development/2026-12-29%20Android%20Linker%20Globals.md)
