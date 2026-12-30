@@ -1,5 +1,12 @@
 mod x86_64;
 
+// The one's-complement sum, reachable outside `arch` because what a machine
+// remembers across a restart carries one over itself. See the note on
+// `checksum` itself: one implementation of arithmetic that is easy to get
+// wrong and invisible when wrong. Not gated: a record is framed in every
+// build, including the test one.
+pub(crate) use x86_64::internet_checksum;
+
 #[cfg(all(feature = "desktop_dev", not(test)))]
 pub use x86_64::run_bootstrap_presentation;
 

@@ -84,6 +84,7 @@ mod semantic_surface;
 mod session_input;
 mod shell;
 mod sigil;
+mod stored_settings;
 mod supervision;
 mod task;
 mod time;
