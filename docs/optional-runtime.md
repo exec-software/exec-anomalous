@@ -233,6 +233,10 @@ done
 The direct client prints `anomalous`. The second prints `relocated`.
 It imports only `_write` and `__exit` from bindings. The guest still
 finds reply through bindings and runs reply's initializer first.
+Each live discovery log has 24 records, including six reports from the
+kernel's network checks with no NIC attached. Replay also accepts older
+18-record logs that predate those checks.
+
 Compare the `discovered` records across the two memory sizes. All three
 bases must move, while the client digest stays the same. Swapping the
 programs during log replay must fail. Keep the two checked libraries
@@ -265,6 +269,94 @@ constant, a failed write to descriptor -1, a retry to stdout and
 `_exit(0)`. Use only test inputs you intend to execute in the guest.
 [ADR 0314](adr/0314-discover-darwin-images-at-boot.md) explains the
 bounded loader and the distinction between file identity and trust.
+
+## Returning from Darwin C main
+
+The [Dimension example](https://github.com/exec-software/exec-anomalous-dimension/blob/a4b7c34db09958044ef1ae6564895294d3ca9e0b/code/tests/darwin_main.c)
+calls `write` once and returns from `int main(void)`. The runtime runs both
+initializers, calls C and forwards the result to `_exit`. The program
+prints `Hello, Darwin!` followed by a newline.
+
+Start with the [C11 environment](#darwin-c-consumer) and install `jq`.
+Use a clean Dimension checkout. From the Anomalous root, select the
+tested kit revision and run its guest check.
+
+```sh
+git -C "$ANOMALOUS_DARWIN_DIMENSION" fetch origin a4b7c34db09958044ef1ae6564895294d3ca9e0b
+git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach a4b7c34db09958044ef1ae6564895294d3ca9e0b
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-main-guest
+```
+
+The harness compiles the C object, checks that its only import is
+`_write`, links it with the runtime and verifies both 96 and 320 MiB
+boots. In `build/qemu_darwin_discovery_external_96M.log`, look for
+a 15-byte `write`, a `returned` record with two distinct return
+addresses, then a zero exit status. The `runtime` record must report
+`c11-main` and zero errno on both observations. The harness also rejects
+a mismatched executable and an attempt to replay this as a startup log.
+
+To keep an executable of your own, compile a freestanding C object
+using the [runtime build instructions](https://github.com/exec-software/exec-anomalous-grimoire-darwin/blob/8cd88102d9f132937c26bdab2eb15c2213c7ec14/readme.md#link-a-returning-c-main).
+Set `object` to its absolute path. Run these commands from Anomalous.
+
+```sh
+make -C grimoire/darwin link-main CLIENT_OBJECT="$object" OUT="$PWD/build/darwin-main" \
+    NILCOMPILER="$PWD/runtime/nilcompiler" NILASSEMBLER="$ANOMALOUS_DARWIN_NILASSEMBLER"
+program="$PWD/build/darwin-main/consumer.macho"
+./djinn run -- darwin-discovery-run "$program"
+./djinn run -- verify-darwin-discovery-log "$program" build/qemu_darwin_discovery_external_96M.log
+```
+
+Use one static constant array containing 1 to 256 output bytes plus a
+trailing NUL. Write the entire payload to descriptor 1, excluding the
+terminator, and return zero. This test supplies no arguments, environment
+or general libc. Use only programs you intend to execute.
+[ADR 0368](adr/0368-run-a-returning-darwin-c-main.md) describes the
+two stack observations and the limits of the check.
+
+## Multiple writes from C
+
+The [three-call client](https://github.com/exec-software/exec-anomalous-dimension/blob/0cd5edad72f62a14f455c58406b0cea98827503c/code/tests/darwin_writes.c)
+prints the same greeting as the [one-call example](#returning-from-darwin-c-main).
+The calls write `Hello, `, `Darwin` and `!\n`. The client checks each
+result before making the next call.
+
+Use the [C11 environment](#darwin-c-consumer), `jq` and a clean kit
+checkout. From the Anomalous root, run the following commands.
+
+```sh
+git -C "$ANOMALOUS_DARWIN_DIMENSION" fetch origin 0cd5edad72f62a14f455c58406b0cea98827503c
+git -C "$ANOMALOUS_DARWIN_DIMENSION" checkout --detach 0cd5edad72f62a14f455c58406b0cea98827503c
+ANOMALOUS_ROOT="$PWD" make -C "$ANOMALOUS_DARWIN_DIMENSION" darwin-writes-guest
+jq -s '[.[] | select(.event == "kernel.darwin_application_test.write") | .value]' \
+    build/qemu_darwin_discovery_external_96M.log
+```
+
+Expect `[7, 6, 2]` at both 96 and 320 MiB. Each log has 28 records
+with four traps, three replies, one exit and zero errno. The kit
+checks the slice addresses, the output from each call and the
+return to the runtime.
+
+The [four-call client](https://github.com/exec-software/exec-anomalous-grimoire-darwin/blob/3e47ff532c6ad67051f893396bb52493d9c2045f/test_writes.c)
+writes `split and repeat` and a newline twice. It reads the errno
+cell after every write. This adds a direct import from the reply
+library. Running another external program replaces the two external
+logs, so copy them first if you want to keep both runs.
+
+```sh
+make -C grimoire/darwin check-main OUT="$PWD/build/darwin-writes" \
+    NILCOMPILER="$PWD/runtime/nilcompiler" NILASSEMBLER="$ANOMALOUS_DARWIN_NILASSEMBLER"
+program="$PWD/build/darwin-writes/writes/consumer.macho"
+./djinn run -- darwin-discovery-run "$program"
+./djinn run -- verify-darwin-discovery-log "$program" build/qemu_darwin_discovery_external_320M.log
+```
+
+A returning client can issue one to eight writes to descriptor 1
+and emit up to 256 bytes in total. Each call takes the next nonempty
+slice of the same constant array. Once the payload is complete the
+client can start again at offset zero. Finish the last pass before
+returning zero. See [ADR 0375](adr/0375-resume-a-darwin-caller-after-each-write.md)
+for the call and replay checks.
 
 ## Uniscreen guest
 
@@ -311,6 +403,17 @@ have it, install it in `runtime/` and run the verifier above. After
 `./setup.sh`, you can boot the [Rust workspace demo](../readme.md#boot-in-qemu)
 without this SDK.
 
+### Built-in canvas shader
+
+The booted desktop renders [Ember tide](adr/0374-render-ember-tide-on-uniscreen.md)
+on CPU without any extra runtime. The hosted renderer and QEMU queue
+use the pinned Vesper compute shader. Keep Oculus, the workspace service
+and Radeon at their matching pins when building a guest and host.
+The private drawing interface carries the phase, theme and a built-in
+palette number. The host keeps physical GPU ownership and Threshold
+scans out the guest frame. The [optimized guest link](adr/0376-preview-ember-tide-within-the-workspace-budget.md)
+uses instruction-relative addressing within the existing fixed workspace.
+
 ## Hosted Radeon renderer
 
 Start with the [Uniscreen guest](#uniscreen-guest) prerequisites. On
@@ -350,7 +453,8 @@ done
 
 Use the [hosted renderer prerequisites](#hosted-radeon-renderer) plus
 GNU objcopy, Linux memfd support, Python 3, QEMU x86-64 with Q35 and ivshmem-plain,
-and a GTK display for interactive use. Headless checks need no GTK session.
+an ISA serial device with a socket backend, and a GTK display for interactive use.
+Headless checks need no GTK session.
 Use a trusted host and checkout. The renderer receives drawing commands
 and can see the desktop pixels.
 
@@ -366,10 +470,23 @@ launcher uses CPU vectors. The launcher requires the requested renderer
 at startup. For a machine without a Radeon, use the explicit Mesa
 reference check or launch the ordinary desktop with `uniscreen-run`.
 
-Press **S**, **Down** twice and **Enter**. Look for **Vesper / Radeon via
-QEMU** alongside **QEMU standard VGA** and **Threshold framebuffer**.
+Press **S**, **Down** twice and **Enter**. The [Display inlay](adr/0373-show-the-live-uniscreen-display-path.md)
+shows the current desk in miniature. Look for **QEMU standard VGA** and
+the path **Radeon → OpenGL → Threshold**. The software reference shows
+**Mesa**. A CPU-only boot shows **Oculus → Direct → Threshold**.
+If the queue retires while Display is open, the transfer stage changes
+to **CPU fallback** without waiting for input.
 Press **Esc** then **Q** to return to the guest shell. Close the QEMU
 window to release both processes. Restart the VM to obtain a fresh queue.
+
+The launcher gives [Vesper a private wake channel](adr/0357-wake-the-queued-desktop.md).
+In the guest log, `workspace.queue_ready` reports `irq3` when the guest
+can use COM2. A true `woke` on `workspace.queue_complete` means that
+the handler received data during that wait. A result can arrive before
+the guest sleeps, or a timer can wake it first. Neither case needs a byte.
+To compare with the original path, pass `--timer-only` to
+`scripts/uniscreen-queue.py` with an existing renderer binary. This also
+works with a renderer built before the optional `--wake-fd` argument.
 
 Look for `Vesper queue final paint packs RGB8` in the renderer log.
 The [last paint pass](adr/0280-use-gpu-packed-rgb-for-uniscreen.md)
@@ -381,21 +498,28 @@ It checks the receipt on both sides of the copy. A changed receipt
 discards the frame before the first display write.
 
 On a matching 24-bit Q35 display, the guest
-[groups four pixels into three aligned writes](adr/0281-present-queued-rgb8-in-aligned-words.md).
+[writes eight pixels in three 64-bit transfers](adr/0359-widen-queued-framebuffer-transfers.md)
+when the base and row pitch are eight-byte aligned. Four-byte alignment
+keeps the [32-bit transfers](adr/0281-present-queued-rgb8-in-aligned-words.md).
 It then reads back the entire frame before reporting
 `workspace_service.frame_presented`. CPU replay and other framebuffer
-layouts retain the ordinary presenter.
+layouts retain the ordinary presenter. If a display comparison fails,
+the workspace withdraws with reason `frame_readback`. Its frame count
+includes only previously verified frames. A renderer timeout follows
+the separate CPU replay path.
 
 The headless commands boot the same image first without the device,
 then with the requested renderer. They compare every rendered frame
 with CPU rows on the host, check for opaque alpha and compare complete
-guest scanouts, including
-the renderer label, free-card resizing and the palette. A stopped
-renderer forces the guest to replay the pending scene. The test then
-resumes the renderer, observes its late reply and checks further input,
-Display and shell recovery. Set `ANOMALOUS_QEMU_ACCEL=kvm` or `tcg` to
-choose the CPU backend. Set `ANOMALOUS_UNISCREEN_CAPTURE` to an existing
-directory to keep the QMP captures.
+guest scanouts, including free-card resizing and the palette. The
+renderer and transfer values and the transfer icon have separate pixel
+checks. Every other pixel must match the CPU frame. Stopping the
+renderer as Display opens forces the guest to replay the pending scene.
+The test checks the new status before resuming the renderer, observes
+its late reply and checks further input, Display and shell recovery.
+Set `ANOMALOUS_QEMU_ACCEL=kvm` or `tcg` to choose the CPU backend. Set
+`ANOMALOUS_UNISCREEN_CAPTURE` to an existing directory to keep the QMP
+captures.
 
 [ADR 0271](adr/0271-queue-booted-uniscreen-scenes.md) describes the
 fixed machine and the private protocol. Linux retains the physical
@@ -420,8 +544,10 @@ Start with the checks that need no physical GPU or libdrm.
 The packet check uses the NIL SDK, a C compiler and binutils. It exercises
 the strict VM, native adapter, transfer ordering and guest entry. The guest check also needs
 the Uniscreen build tools, GNU objcopy, Linux memfd, Python 3 and QEMU
-with Q35 and ivshmem-plain. It boots a CPU reference, then reads the
-actual requests from two queued boots. It replies with the wrong SDM1
+with Q35, ivshmem-plain and socket-backed ISA serial. It boots a CPU
+reference. A simulated peer supplies two known frames for each of SDM1
+and SDM2 with early, duplicate and missing wake bytes. Two more boots
+omit COM2. The peer replies with the wrong SDM1
 destination and, separately, the wrong SDM2 command page with a correct
 slot. Both guests must retire the queue with `sdma_receipt` and match the
 reference desk and following tab change byte for byte.
@@ -448,6 +574,26 @@ expose the EGL device's render node, `GL_EXT_memory_object` and
 `GL_EXT_memory_object_fd`. Run as a normal user with access to that
 render node and the PCI identification words in sysfs.
 
+Inspect the active EGL device without building a guest or submitting a copy.
+The first command checks the cleanup path with simulated EGL. The second
+opens a temporary surfaceless context and uses a read-only render descriptor.
+
+```sh
+./djinn run -- vesper-sdma-smoke
+./djinn run -- vesper-sdma-probe
+```
+
+Exit 0 means the profile is eligible for an attempt. Exit 3 means the
+profile was refused and resources were released. For example,
+`pci_subsystem_unavailable` indicates an all-ones live PCI subsystem word.
+An earlier Linux enumeration cannot substitute for that word.
+
+Use `./djinn run -- uniscreen-sdma-prefer-run` for an opt-in launch.
+A clean refusal selects ordinary OpenGL readback. Collection and cleanup
+errors stop the launch. An eligible result selects SDM1 and the new renderer
+rechecks its own device. There is no retry after selection. Both strict
+launchers still require their requested SDMA mode.
+
 ```sh
 ./djinn run -- uniscreen-sdma-smoke
 ./djinn run -- uniscreen-sdma-run
@@ -465,10 +611,11 @@ the boots with each guest CPU backend.
 
 Look for `Vesper SDMA Ny lifecycle, per-copy CPU mappings enabled`, then
 `Vesper SDMA 6.1.1 ready, two full copies verified` in the host terminal.
-**Settings → Display** still shows **Vesper / Radeon via QEMU**.
-The change affects readback after the compute shader. Unsupported hardware
-or software GL fails startup. Use the standard queue or CPU launcher on
-other machines. Close QEMU and check the copy count and teardown message.
+**Settings → Display** shows **Radeon → SDMA → Threshold**. The
+transfer detail identifies **SDM1** for host-selected addresses and
+**SDM2** for guest-selected addresses. Confirm physical copies in the
+renderer log. Unsupported hardware or software GL fails startup. Use
+the standard queue or CPU launcher on other machines. Close QEMU and check the copy count and teardown message.
 See [ADR 0273](adr/0273-use-radeon-sdma-for-queued-readback.md) for the
 ownership and recovery boundaries.
 

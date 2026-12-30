@@ -641,6 +641,9 @@ Choose the targets relevant to your change. Some need additional inputs.
 ./djinn run -- supervision-smoke # prove one bounded supervised-vessel restart
 ./djinn run -- memory-smoke # prove bounded ownership at two emulated RAM sizes
 ./djinn run -- interrupt-smoke # prove returning PIT/keyboard IRQs, loss, and privacy
+./djinn run -- network-device-smoke # verify the kernel-owned virtio network device
+./djinn run -- network-idle-image # build the shell idle probe
+./djinn run -- network-idle-smoke # check the live device through the shell idle loop
 ./djinn run -- normal-exclusion # reject enumerated feature-test symbols and payload markers
 ./djinn run -- shell-smoke # inject keyboard commands and verify command-text redaction
 ./djinn run -- workspace-image # build the separate native window workspace image
@@ -655,6 +658,9 @@ Choose the targets relevant to your change. Some need additional inputs.
 ./djinn run -- uniscreen-queue-reference # run the queue checks on Mesa software
 ./djinn run -- vesper-sdma-policy-smoke # test packet encoding, guarded memory and Ny transfer sequencing
 ./djinn run -- vesper-sdma-memory-smoke # simulate GPU and CPU mapping, rollback and revocation
+./djinn run -- vesper-sdma-smoke # exercise EGL cleanup without a GPU
+./djinn run -- vesper-sdma-probe # inspect the active device without a guest or SDMA copy
+./djinn run -- uniscreen-sdma-prefer-run # choose OpenGL on a clean SDMA profile refusal
 ./djinn run -- uniscreen-sdma-guest-smoke # reject a wrong slot and command page in QEMU without a GPU
 ./djinn run -- uniscreen-sdma-run # direct 8060S readback from the Q35 guest
 ./djinn run -- uniscreen-sdma-smoke # check transfer, scanout and CPU recovery
@@ -705,7 +711,7 @@ Oculus, Vesper Radeon, Vesper EDID and Atoma.
 and the workspace development kernel with the Oculus Ny entry. No display
 server or Lambda checkout is required in the image. Use **/** to explore
 the UNIBAR, **Ctrl+K** to search,
-**Tab** to switch desks, **D** for the drawer, **M** to toggle particle motion, **C** for the
+**Tab** to switch desks, **D** for the drawer, **M** to toggle canvas motion, **C** for the
 canvas, **S** for Settings and **Q** from a desk to return
 to the bootstrap shell. Type `desktop` there to start a fresh session.
 Search for **Atoma** in the palette to open the native connection status.
@@ -724,6 +730,19 @@ a Home reversal queued before the first idle step, a stationary desktop
 after settling and a single presentation when the preference is off.
 The particle test checks drift, a click ripple, input accounting and idle
 suppression while the pointer is held, while Canvas is open and on Plain.
+Search for `shader` to select Ember tide or press **C**, **Down** three
+times, **Enter**, then **Escape**. The shader test checks the paused
+background across desks, the light palette, visible drift under a steady
+UNIBAR and idle suppression behind Canvas.
+
+Choose **Canvas → Tune Ember tide** or search for `tune` to preview
+Copper, Lagoon or Iris. **Up** and **Down** change colours. **Space**
+toggles playback. **Left** and **Right** step one frame, or 16 with
+**Shift**. **Home** and **End** move to the endpoints. The test drags
+outside the timeline, checks Cancel from Settings search and applies a
+paused frame to both desks. The queue test forces a renderer timeout
+on the last Iris frame and checks that the resized layout survives.
+
 The resize test compares Geometry's pixels after undo and redo, exercises
 both grips on both desks, and checks the minimum, the far edge, stage
 isolation, Home, Escape and release after a desk switch. Use
@@ -1000,6 +1019,21 @@ a non-graphical VM process. Serial output is written to
 `build/virtualbox.log`. Set `ANOMALOUS_VM_START=0` to refresh the VM and disk
 without starting it, which is useful when another hypervisor currently owns
 hardware virtualization.
+
+The control, rite and display-vessel proofs run QEMU without a network
+adapter. Their host verifiers require the kernel's absent-device report
+after memory setup. The interrupt, scheduler, supervision, shell-vessel,
+input-wait, supervised-renderer and semantic surface proofs also check
+the five reports between boot readiness and interrupt readiness.
+The [boot verifier](../tools/xtask/src/no_device_boot.rs) validates the
+fields and their order, then passes the remaining bytes unchanged to the
+original lifecycle checks. The transcript replay commands also accept
+complete logs from before the kernel reported device discovery.
+
+The network device and idle probes use a separate, restricted QEMU
+backend. Only a live kernel with the ordinary network stack can run the
+idle probe. Host library tests and the standalone virtio probe omit its
+runtime hooks.
 
 After `./djinn run -- control-smoke` leaves the feature image in `build/`, run
 `ANOMALOUS_VM_MODE=control ./scripts/run-virtualbox.sh` for a bounded headless

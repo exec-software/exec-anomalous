@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -26,14 +27,19 @@ queue_bytes = 4 * 1024 * 1024
 queue_signature = 0x31515256
 sdma_tag = b"SDM1"
 sdma_va_tag = b"SDM2"
-# Thresholded Settings → Display glyphs over the resized desk in this trace.
-renderer_labels = {
-    # Oculus / CPU vectors
-    "cpu": "d94f98ac814f9eb1d8b3c9f9523607226c815f2c6afb484f840907456bd483d1",
-    # Vesper / Radeon via QEMU
-    "radeon": "82400626e8b93f0d054bdc7129e3f7728a4e01e28c50afd6fc30d213c9af0a78",
-    # Vesper / Mesa reference via QEMU
-    "reference": "dc4960462804d37b47c53d626b234687af6bf3e913009f395e1dd328a0b07b5a",
+# Only the two value pairs and the transfer symbol can vary on Display.
+# Hash these over the resized desk. Blur can affect the edges of dim text.
+display_regions = ((228, 458, 380, 504), (431, 458, 593, 504), (500, 405, 525, 430))
+display_paths = {
+    "cpu": "8e5d5fe81c8a5f8eec4cbdd0c41ce703cb5d11b2921d71486ad9e98c77bdbdab",
+    "radeon": "f02f09d8645a53cda3bb3893e3fa58838cd035044cdb6d41a5800028d8b17ebd",
+    "reference": "b255610478c300cda6a26de15072b4799be41ed7f5083306b4fa96c2a0ebbcb9",
+    "sdm1": "061aa46e1d2488e74ca42d8e406217b9756fe34c29c56ed7b5b6ab1cb5deb441",
+    "sdm2": "c5a66842767b100b769cf77a8d7cd2b4f35ec0563827147f30d59aa8eeea89bf",
+    # Loss occurs over Iris at phase 511. The later reopened page uses the field.
+    "tide-cpu": "6e04d57fa36eb8e3dbfeae5e80934c210d805d18e7a936a522cf6743930bd7a2",
+    "tide-retired": "442e94cfc82f9dff039ce72e0ef240b00d042045b32df7068308f1319ce770f0",
+    "retired": "d19a65db21c8d30f1d858010426c56a0ab70ae4710c68e092c71ac51b00c8fac",
 }
 
 
@@ -52,7 +58,7 @@ def exec_anomalous_uniscreen_queue_memory():
 
 
 @contextmanager
-def exec_anomalous_uniscreen_queue_renderer(binary, mode):
+def exec_anomalous_uniscreen_queue_renderer(binary, mode, *, wake=None):
     with exec_anomalous_uniscreen_queue_memory() as fd:
         env = dict(os.environ)
         reference = mode == "reference"
@@ -62,9 +68,13 @@ def exec_anomalous_uniscreen_queue_renderer(binary, mode):
             env["ANOMALOUS_RADEON_QUEUE_VERIFY"] = "1"
         else:
             env.pop("ANOMALOUS_RADEON_QUEUE_VERIFY", None)
+        command = [binary.resolve(), "queue-reference" if reference else "queue", str(fd)]
+        descriptors = (fd,)
+        if wake is not None:
+            command.extend(("--wake-fd", str(wake.fileno())))
+            descriptors += (wake.fileno(),)
         process = subprocess.Popen(
-            [binary.resolve(), "queue-reference" if reference else "queue", str(fd)],
-            pass_fds=(fd,), stdin=subprocess.DEVNULL, env=env)
+            command, pass_fds=descriptors, stdin=subprocess.DEVNULL, env=env)
         try:
             deadline = time.monotonic() + 30
             while True:
@@ -93,11 +103,33 @@ def exec_anomalous_uniscreen_queue_renderer(binary, mode):
                 process.wait()
 
 
-def exec_anomalous_uniscreen_queue_boot(fd, interactive=False):
+@contextmanager
+def exec_anomalous_uniscreen_queue_session(binary, mode, *, timer_only=False):
+    if timer_only:
+        with exec_anomalous_uniscreen_queue_renderer(binary, mode) as queue:
+            yield queue, None
+        return
+    # Neither child inherits the other end. No listener or filesystem path.
+    sender, receiver = socket.socketpair()
+    with sender, receiver, exec_anomalous_uniscreen_queue_renderer(
+            binary, mode, wake=sender) as queue:
+        sender.close()
+        yield queue, receiver
+
+
+def exec_anomalous_uniscreen_queue_boot(fd, interactive=False, *, wake=None):
+    devices = ()
+    descriptors = (fd,)
+    if wake is not None:
+        # Use an explicit index. The regular serial log must stay on COM1.
+        devices = ("-chardev", f"socket,id=wake,fd={wake.fileno()}",
+                   "-device", "isa-serial,index=1,iobase=0x2f8,irq=3,chardev=wake",
+                   "-fw_cfg", "name=opt/anomalous/uniscreen-wake,string=com2")
+        descriptors += (wake.fileno(),)
     return uniscreen.boot(
         image, "-object",
         f"memory-backend-file,id=scene,mem-path=/proc/self/fd/{fd},size={queue_bytes},share=on",
-        "-device", "ivshmem-plain,memdev=scene,addr=08.0", pass_fds=(fd,),
+        "-device", "ivshmem-plain,memdev=scene,addr=08.0", *devices, pass_fds=descriptors,
         display="gtk" if interactive else "none")
 
 
@@ -132,24 +164,39 @@ def exec_anomalous_uniscreen_queue_late_reply(fd, completed):
 def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
     def capture(name, *marks):
         pixels = vm.screen(f"queue-{source}-{name}", *marks)
-        if name in ("display", "retired-display"):
-            label = source if name == "display" else "cpu"
-            mask = bytes(pixels[(y * 1024 + x) * 3] >= 160
-                         for y in range(379, 406) for x in range(373, 709))
-            if sha256(mask).hexdigest() != renderer_labels[label]:
-                raise RuntimeError(f"expected {label} renderer in {name}")
+        if name in ("tide-dark", "tide-light"):
+            uniscreen.exec_anomalous_uniscreen_tide_pixels(pixels, light=name == "tide-light")
+        if name.startswith("tune-"):
+            uniscreen.exec_anomalous_uniscreen_tune_pixels(pixels, name[5:])
+        if name == "tide-replayed":
+            uniscreen.exec_anomalous_uniscreen_tune_pixels(pixels, "iris-last")
+        display_open = name in ("display", "at-loss", "retired-display")
+        if display_open:
+            path = source
+            if queue is not None:
+                if name != "display":
+                    path = "retired"
+                elif source == "radeon":
+                    tag = os.pread(queue[1], 4, 28)
+                    path = {bytes(4): "radeon", sdma_tag: "sdm1", sdma_va_tag: "sdm2"}[tag]
+            if name == "at-loss":
+                path = "tide-" + path
+            mask = bytes(pixels[(y * 1024 + x) * 3] >= 128
+                         for left, top, right, bottom in display_regions
+                         for y in range(top, bottom) for x in range(left, right))
+            if sha256(mask).hexdigest() != display_paths[path]:
+                raise RuntimeError(f"expected {path} display path in {name}")
         if queue is None:
             cpu[name] = pixels
             return
         expected = cpu[name]
-        if name == "display":
-            # Only the renderer value should change. Adapter and monitor
-            # still belong to the guest, even when the host draws the scene.
+        if display_open:
             expected = bytearray(expected)
-            for y in range(379, 406):
-                start = (y * 1024 + 373) * 3
-                end = (y * 1024 + 709) * 3
-                expected[start:end] = pixels[start:end]
+            for left, top, right, bottom in display_regions:
+                for y in range(top, bottom):
+                    start = (y * 1024 + left) * 3
+                    end = (y * 1024 + right) * 3
+                    expected[start:end] = pixels[start:end]
         if pixels != expected:
             raise RuntimeError(f"{name} scanout differs from CPU")
 
@@ -180,19 +227,54 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
     vm.key("ctrl", "k", frames=2)
     capture("palette", uniscreen.palette_edge, uniscreen.palette_selection)
     vm.key("esc")
+    # Select the opaque canvas behind the resized cards. Include the
+    # blurred inlay, both palettes and a full CPU replay of this shader.
+    for key in ("c", "down", "down", "down", "ret"):
+        vm.key(key)
+    capture("tide-applied", (792, 356, 0xC44E3A))
+    vm.key("esc")
+    capture("tide-dark")
+    vm.key("t")
+    capture("tide-light")
+    vm.key("t")
+    # Keep the resized layout and change to a nonzero phase. These samples
+    # span the preview and both applied colours before forcing retirement.
+    for key in ("c", "up", "ret", "down"):
+        vm.key(key)
+    capture("tune-lagoon")
+    vm.key("ret")
+    vm.key("t")
+    capture("tune-lagoon-light")
+    for key in ("c", "up", "ret", "down", "ret"):
+        vm.key(key)
+    capture("tune-iris-light")
+    for key in ("t", "c", "up", "ret", "left", "ret"):
+        vm.key(key)
+    capture("tune-iris-last")
+    # Lose the renderer on the frame that opens Display. The rejected
+    # scene replays on CPU, then the inlay must update without more input.
+    for key in ("s", "down", "down"):
+        vm.key(key)
     completed = vm.count
     if queue is not None:
         process, fd, _ = queue
         vm.wait('"event":"workspace.queue_complete"', completed)
         with exec_anomalous_uniscreen_queue_renderer_pause(process):
-            vm.key("tab")
+            vm.key("ret", frames=2)
             vm.wait('"event":"workspace.queue_retired"')
+            capture("at-loss")
         exec_anomalous_uniscreen_queue_late_reply(fd, completed)
     else:
-        vm.key("tab")
+        vm.key("ret")
+        capture("at-loss")
+    vm.key("esc")
+    capture("tide-replayed")
+    for key in ("c", "down", "down", "ret", "esc"):
+        vm.key(key)
+    vm.key("tab")
     capture("recovered", (518, 31, 0xAA4635))
     vm.key("tab")
-    capture("retained", (381, 501, 0xB74B39))
+    capture("retained", (381, 501, 0xB74C39))
     display("retired-display")
     vm.key("q", frames=0)
     vm.wait('"reason":"task_exit"')
@@ -225,7 +307,7 @@ def exec_anomalous_uniscreen_queue_sdma_request(sequence, va):
             0x20000000 + slot * 0x400000, 0, 0), ()
 
 
-def exec_anomalous_uniscreen_queue_check(vm, source, cpu, queue=None):
+def exec_anomalous_uniscreen_queue_check(vm, source, cpu, queue=None, *, wake=False):
     completed = exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue)
     frame = "workspace_service.frame_presented"
     events = [json.loads(line) for line in vm.log.read_text().splitlines()
@@ -248,6 +330,11 @@ def exec_anomalous_uniscreen_queue_check(vm, source, cpu, queue=None):
     lifecycle = [item for item in events if item["event"] != frame]
     if lifecycle[0]["provider"] != provider or lifecycle[-1]["reason"] != "timeout":
         raise RuntimeError(f"unexpected queue endpoints {lifecycle[0]} ... {lifecycle[-1]}")
+    # Earlier images omit both fields and still support --timer-only.
+    interrupts = sum(item.get("woke", False) for item in lifecycle[1:-1])
+    if lifecycle[0].get("irq3", False) != wake or bool(interrupts) != wake:
+        raise RuntimeError(f"unexpected IRQ3 state {lifecycle[0]}, {interrupts} wakes")
+    print(f"COM2 woke {interrupts} of {completed} completed waits")
     for index, item in enumerate(lifecycle[1:-1], 1):
         if item["sequence"] != index or not 1 <= item["chunks"] <= 6:
             raise RuntimeError(f"unexpected queue completion {index} {item}")
@@ -270,8 +357,8 @@ def exec_anomalous_uniscreen_queue_check(vm, source, cpu, queue=None):
                 raise RuntimeError("unexpected final GPU mapping or command page")
             print(f"Verified {completed} guest GPU command addresses and the late reply")
         print(f"Guest selected alternating SDMA slots for {completed} frames")
-    print(f"{source} completed {completed} frames, ignored a late reply "
-          f"and matched {len(cpu) - 1} full CPU scanouts")
+    print(f"{source} completed {completed} frames, repainted Display on CPU, "
+          f"ignored a late reply and verified {len(cpu)} scanouts")
 
 
 def exec_anomalous_uniscreen_queue_guest_check():
@@ -289,6 +376,20 @@ def exec_anomalous_uniscreen_queue_guest_check():
 
     with uniscreen.boot(image) as vm:
         expected = scanouts(vm, "cpu")
+
+    def request(vm, fd, sequence, va):
+        deadline = time.monotonic() + 40
+        while os.pread(fd, 4, 16) != struct.pack("<I", sequence):
+            if vm.process.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError(f"missing guest SDMA request {sequence}")
+            time.sleep(0.001)
+        packet, mappings = exec_anomalous_uniscreen_queue_sdma_request(sequence, va)
+        if struct.unpack("<10I", os.pread(fd, 40, 48)) != packet:
+            raise RuntimeError(f"unexpected guest SDMA request {sequence}")
+        if va and struct.unpack("<12I", os.pread(fd, 48, 96)) != mappings:
+            raise RuntimeError(f"unexpected guest GPU mappings {sequence}")
+        return packet[1], mappings[8:10]
+
     def refuse(fd, va):
         tag = sdma_va_tag if va else sdma_tag
         label = "wrong-page" if va else "wrong-slot"
@@ -298,20 +399,10 @@ def exec_anomalous_uniscreen_queue_guest_check():
         os.pwrite(fd, tag, 28)
         os.pwrite(fd, struct.pack("<4I", queue_signature, 1, queue_bytes, 3), 0)
         with exec_anomalous_uniscreen_queue_boot(fd) as vm:
-            deadline = time.monotonic() + 40
-            while os.pread(fd, 4, 16) == bytes(4):
-                if vm.process.poll() is not None or time.monotonic() >= deadline:
-                    raise RuntimeError("missing guest SDMA request")
-                time.sleep(0.001)
-            packet, mappings = exec_anomalous_uniscreen_queue_sdma_request(1, va)
-            if (os.pread(fd, 4, 16) != struct.pack("<I", 1)
-                    or struct.unpack("<10I", os.pread(fd, 40, 48)) != packet):
-                raise RuntimeError("unexpected first guest SDMA request")
+            request(vm, fd, 1, va)
             # SDM2 has a correct generation and slot but returns the other
             # command page. A slot-only check would accept the bogus pixels.
             if va:
-                if struct.unpack("<12I", os.pread(fd, 48, 96)) != mappings:
-                    raise RuntimeError("unexpected guest GPU mappings")
                 os.pwrite(fd, struct.pack("<Q", 0x200906000), 144)
             os.pwrite(fd, struct.pack("<2I", 1, 1 if va else 2), 88)
             os.pwrite(fd, struct.pack("<I", 1), 24)
@@ -321,15 +412,58 @@ def exec_anomalous_uniscreen_queue_guest_check():
                       if '"event":"workspace.queue_' in line]
             if ([item["event"] for item in events] != ["workspace.queue_ready",
                                                        "workspace.queue_retired"]
-                    or events[-1]["reason"] != "sdma_receipt"
+                    or events[0]["irq3"] or events[-1]["reason"] != "sdma_receipt"
                     or os.pread(fd, 4, 16) != struct.pack("<I", 1)):
                 raise RuntimeError(f"incorrect SDMA withdrawal {events}")
             if actual != expected:
                 raise RuntimeError(f"{label} replay differs from CPU scanout")
 
+    def hints(vm, fd, sender, va):
+        # Put the silent request first. QEMU can hold a duplicate in its
+        # socket backend until a later receive, even after a FIFO reset.
+        for sequence, pixels in enumerate(expected, 1):
+            if sequence == 2:
+                vm.key("tab", frames=0)
+            slot, page = request(vm, fd, sequence, va)
+            if sequence == 2:
+                # The request is visible before the guest arms the UART.
+                # Exercise both a pre-arm flush and a duplicate in flight.
+                for _ in range(3):
+                    sender.sendall(b"\x01\x01")
+                    time.sleep(0.015)
+                    if vm.presented() != sequence - 1:
+                        raise RuntimeError("a wake byte presented an unfinished frame")
+            os.pwrite(fd, pixels, 32768)
+            os.pwrite(fd, struct.pack("<2I", sequence, slot + 1), 88)
+            if va:
+                os.pwrite(fd, struct.pack("<2I", *page), 144)
+            os.pwrite(fd, struct.pack("<I", 1), 24)
+            os.pwrite(fd, struct.pack("<I", sequence), 20)
+            vm.frame()
+            if vm.screen(f"wake-sdm{2 if va else 1}-{sequence}") != pixels:
+                raise RuntimeError(f"wrong scanout after wake test {sequence}")
+        vm.key("q", frames=0)
+        vm.wait('"resources_restored":true')
+        events = [json.loads(line) for line in vm.log.read_text().splitlines()
+                  if '"event":"workspace.queue_' in line]
+        # All early bytes may legitimately be lost before arm. The real
+        # renderer smoke test separately requires observed RX interrupts.
+        if ([e["event"] for e in events] != ["workspace.queue_ready",
+                                             "workspace.queue_complete",
+                                             "workspace.queue_complete"]
+                or not events[0]["irq3"] or events[1]["woke"]):
+            raise RuntimeError(f"unexpected completion wake sequence {events}")
+
     for va in (False, True):
+        sender, receiver = socket.socketpair()
+        with sender, receiver, exec_anomalous_uniscreen_queue_memory() as fd:
+            os.pwrite(fd, sdma_va_tag if va else sdma_tag, 28)
+            os.pwrite(fd, struct.pack("<4I", queue_signature, 1, queue_bytes, 3), 0)
+            with exec_anomalous_uniscreen_queue_boot(fd, wake=receiver) as vm:
+                hints(vm, fd, sender, va)
         with exec_anomalous_uniscreen_queue_memory() as fd:
             refuse(fd, va)
+    print("SDM1 and SDM2 completed with silent, premature and duplicate hints")
     print("Guest SDMA requests verified, wrong slot and wrong command page rejected, CPU scans matched")
 
 
@@ -343,17 +477,20 @@ def main():
                           help="require the logical SDM1 copy profile")
     required.add_argument("--require-sdma-va", action="store_true",
                           help="require SDM2 with guest GPU addresses")
+    parser.add_argument("--timer-only", action="store_true",
+                        help="omit the optional completion channel and use the original host CLI")
     args = parser.parse_args()
     if not image.is_file():
         parser.error(f"missing guest image {image}")
     if args.mode == "guest-check":
-        if args.binary or args.require_sdma or args.require_sdma_va:
+        if args.binary or args.require_sdma or args.require_sdma_va or args.timer_only:
             parser.error("guest-check takes no renderer or options")
         exec_anomalous_uniscreen_queue_guest_check()
         return 0
     if not args.binary:
         parser.error("a queue-host binary is required")
-    with exec_anomalous_uniscreen_queue_renderer(args.binary, args.mode) as queue:
+    with exec_anomalous_uniscreen_queue_session(
+            args.binary, args.mode, timer_only=args.timer_only) as (queue, wake):
         _, fd, provider = queue
         if args.require_sdma and os.pread(fd, 4, 28) != sdma_tag:
             raise RuntimeError("the renderer did not offer guest-directed Radeon copies")
@@ -362,14 +499,14 @@ def main():
         if args.mode == "run":
             print("Close the QEMU window to stop. The guest keeps its CPU renderer if the queue retires.",
                   flush=True)
-            with exec_anomalous_uniscreen_queue_boot(fd, interactive=True) as vm:
+            with exec_anomalous_uniscreen_queue_boot(fd, interactive=True, wake=wake) as vm:
                 return vm.process.wait()
         cpu = {}
         with uniscreen.boot(image) as vm:
             exec_anomalous_uniscreen_queue_check(vm, "cpu", cpu)
-        with exec_anomalous_uniscreen_queue_boot(fd) as vm:
+        with exec_anomalous_uniscreen_queue_boot(fd, wake=wake) as vm:
             source = "radeon" if provider == 3 else "reference"
-            exec_anomalous_uniscreen_queue_check(vm, source, cpu, queue)
+            exec_anomalous_uniscreen_queue_check(vm, source, cpu, queue, wake=wake is not None)
     return 0
 
 

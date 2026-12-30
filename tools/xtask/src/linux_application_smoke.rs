@@ -52,7 +52,7 @@ pub(super) fn smoke() -> Result<(), String> {
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    verify_records(transcript).map(|_| ())
+    profile.replay(transcript)
 }
 
 fn verify_records(transcript: &str) -> Result<run_evidence, String> {
@@ -215,6 +215,19 @@ mod tests {
             })
             .collect::<Vec<_>>();
         format!("{{{}}}", fields.join(","))
+    }
+
+    #[test]
+    fn ndk_guest_accepts_the_complete_no_device_report_before_the_application() {
+        let old = format!("{}\n", valid_transcript());
+        let recorded = no_device_boot::with_absent_device_records(&old);
+        verify_transcript(&old).unwrap();
+        assert!(profile.verify_live(&old).is_err());
+        verify_transcript(&recorded).unwrap();
+        profile.verify_live(&recorded).unwrap();
+        let wrong = recorded.replace("\"opened\":false", "\"opened\":true");
+        assert!(verify_transcript(&wrong).is_err());
+        assert!(profile.verify_live(&wrong).is_err());
     }
 
     #[test]

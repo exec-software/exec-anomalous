@@ -582,6 +582,16 @@ names the 28 pages after the initialized data page. It preserves the
 live bytes and verifies the registered thread word on the next call.
 The observer holds Bionic's request to make four pages of libc globals
 read-only. The earlier RELRO protection stays in force.
+The [eighteenth launch](../../docs/adr/0366-protect-bionic-libc-globals.md)
+performs that change, reopens those same four pages for initialization
+and protects them again. The rest of the load stays writable. Bionic
+then calls `gettid()`. The observer holds the call with no arguments.
+
+The [nineteenth launch](../../docs/adr/0367-recheck-bionic-thread-identity.md)
+continues through two calls at that instruction. Each needs its own
+ticket and must return the value of the original thread word. Bionic
+next requests a private, anonymous 4 KiB page with read and write
+access. The observer retires the caller before mapping it.
 
 Keep foreign policy in each userspace veil.
 Native surface composition can serve several platforms. Executable loading,
