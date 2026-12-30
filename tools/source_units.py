@@ -84,7 +84,7 @@ UNITS = {
         "0f3c378689a6c57c35558df549af2d7d44f646f1", "v1-rc.1", True
     ),
     "vessels/ny-probe": unit("afb3c58decf8d1e297b2774e51fcf168cbaafa6d", "v1-rc.1", True),
-    "vessels/ny-vessel": unit("4da68551cbde87b44cc6324ad62cbeb1157cbd07", "v1-rc.1", True),
+    "vessels/ny-vessel": unit("30fb0c138f85c03dc9134249938ab8825f04c703", "v1-rc.2", True),
     "vessels/semantic-surface-consumer": unit(
         "2532af3aab953b96bd264a86a95b3622eef9e762", "v1-rc.1", True
     ),
@@ -103,7 +103,7 @@ UNITS = {
     ),
     "tools/android-ndk": unit("f57f75f6791d4720cee2d525d8a2fd286aa40307", "v1-rc.1", True),
     "tools/darwin": unit("2c25b09e0a0ed464a4c6a59c7643016d391450f0", "v1-rc.1", True),
-    "tools/windows-x64": unit("f1864a1338b3041e24ca59f7ac6a95eba8dac32f", "v1-rc.11", True),
+    "tools/windows-x64": unit("d8932b67c3471527d0c23a4f44db63f341afed08", "v1-rc.12", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
 }

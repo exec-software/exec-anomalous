@@ -633,6 +633,9 @@ not a fallback.
   [ADR 0275](../../docs/adr/0275-interrupt-a-windows-write-before-commit.md)
   permits one interrupted second write after a complete second input.
   Its attempted bytes remain separate from committed console output.
+  [ADR 0276](../../docs/adr/0276-return-a-short-windows-write.md)
+  also permits a successful second write of a strict prefix. The next
+  read must request exactly the committed byte count before EOF.
   General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and

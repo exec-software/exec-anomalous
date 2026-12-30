@@ -903,8 +903,10 @@ important state depends only on color, depth, animation, or pixels.
   can now launch another program after ROT13 handles a failed read
   and exits 1. The [failed write test](adr/0275-interrupt-a-windows-write-before-commit.md)
   records attempted output separately and checks that only the first
-  write appears on the console. Next, test a short successful write
-  and track the exact prefix accepted by the output device.
+  write appears on the console. The [short write test](adr/0276-return-a-short-windows-write.md)
+  checks the accepted prefix and the next read capacity. Next, let the
+  next read return more input and check that ROT13 continues within
+  the smaller capacity before EOF.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

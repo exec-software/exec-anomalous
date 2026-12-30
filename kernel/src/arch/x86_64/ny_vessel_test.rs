@@ -265,6 +265,14 @@ impl vessel_mode {
         false
     }
 
+    const fn short_write(&self) -> Option<usize> {
+        #[cfg(feature = "ny_filter_peer_test")]
+        if let Self::peering(Some(frame)) = self {
+            return frame.short_write();
+        }
+        None
+    }
+
     const fn cell_value(self) -> u64 {
         match self {
             #[cfg(feature = "ny_planned_peer_test")]
@@ -1259,7 +1267,7 @@ fn run_prepared(
     // vessel will find, and nothing of the choice travels in a register.
     // SAFETY: The writable extent's lease is exclusively held and not yet
     // active, and the header's cell was bounded inside its first page.
-    unsafe { write_mode_cell(space.writable_base, header, mode)? };
+    unsafe { write_mode_cell(space.writable_base, header, mode.cell_value())? };
     attach_task_space(&mut circles, circle)?;
     let task = create_task(&mut circles, &mut tasks, circle, &space)?;
 
@@ -1448,7 +1456,7 @@ fn run_prepared(
     }))
 }
 
-/// Write the run selector or peer delivery count through the kernel alias.
+/// Publish the run selector, delivery count or short write result through the kernel alias.
 ///
 /// # Safety
 ///
@@ -1457,7 +1465,7 @@ fn run_prepared(
 unsafe fn write_mode_cell(
     writable_base: u64,
     header: &vessel_header,
-    mode: vessel_mode,
+    value: u64,
 ) -> Result<(), &'static str> {
     let offset = header
         .mode_cell
@@ -1473,10 +1481,10 @@ unsafe fn write_mode_cell(
     }
     // SAFETY: The caller supplies the exclusive lease and the offset was
     // bounded inside its first page above.
-    unsafe { ptr::write_volatile(cell, mode.cell_value()) };
+    unsafe { ptr::write_volatile(cell, value) };
     compiler_fence(Ordering::SeqCst);
     // SAFETY: The same cell, read back through the same alias.
-    if unsafe { ptr::read_volatile(cell) } != mode.cell_value() {
+    if unsafe { ptr::read_volatile(cell) } != value {
         return Err("ny_vessel_mode_cell_not_retained");
     }
     Ok(())
@@ -1546,6 +1554,23 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
                             serial,
                             r#"{{"schema":1,"event":"kernel.ny_vessel.peer.write_failed","level":"info","sequence":{},"status":"{}","bytes":0,"input_hex":"{input:x}","attempted_hex":"{output:x}","grant":{},"delivery_sequence":{sequence}}}"#,
                             observation.sequence, status, observation.grant,
+                        ).map_err(|_| "ny_vessel_peer_report_failed")?;
+                        continue;
+                    }
+                    #[cfg(feature = "ny_selectable_peer_test")]
+                    if sequence == 2 && frame.short_write().is_some() {
+                        // Retirement has wiped the console copy. Before that
+                        // wipe, check_run_evidence compared it byte for byte
+                        // with this prefix of the saved attempt.
+                        let committed = peer_text::from_bytes(
+                            peer_bytes(&output)
+                                .get(..context.console_copy_length)
+                                .ok_or("ny_vessel_short_write_prefix_invalid")?,
+                        )?;
+                        writeln!(
+                            serial,
+                            r#"{{"schema":1,"event":"kernel.ny_vessel.peer.write_short","level":"info","sequence":{},"status":"{}","bytes":{},"input_hex":"{input:x}","attempted_hex":"{output:x}","output_hex":"{committed:x}","grant":{},"delivery_sequence":{sequence}}}"#,
+                            observation.sequence, status, context.console_copy_length, observation.grant,
                         ).map_err(|_| "ny_vessel_peer_report_failed")?;
                         continue;
                     }
@@ -2349,18 +2374,21 @@ fn resume_filter(context: &mut vessel_context) -> Result<(), &'static str> {
     })?;
 
     if frame.delivery_count() == 2 || frame.read_failed() {
-        // The mailbox follows the state pages within the same private
-        // allocation. Its alias comes from the supervisor's task_space.
-        let base = context
-            .mailbox_alias
-            .checked_sub(context.header.profile.mailbox_offset())
-            .ok_or("ny_vessel_mode_cell_alias_invalid")?;
-        // SAFETY: The interrupted peer is the sole owner of this validated
-        // extent. Its gate is exclusive, the task cannot run until return,
-        // and write_mode_cell checks both the state-page offset and readback.
-        unsafe { write_mode_cell(base, &context.header, context.mode)? };
+        publish_filter_state(context, context.mode.cell_value())?;
     }
     Ok(())
+}
+
+#[cfg(feature = "ny_filter_peer_test")]
+fn publish_filter_state(context: &vessel_context, value: u64) -> Result<(), &'static str> {
+    // The mailbox follows the state pages in the task's private allocation.
+    let base = context
+        .mailbox_alias
+        .checked_sub(context.header.profile.mailbox_offset())
+        .ok_or("ny_vessel_mode_cell_alias_invalid")?;
+    // SAFETY: The peer is stopped in its exclusive gate and owns the extent.
+    // write_mode_cell checks the state-page offset, alignment and readback.
+    unsafe { write_mode_cell(base, &context.header, value) }
 }
 
 #[cfg(all(feature = "ny_serial_peer_test", not(feature = "ny_filter_peer_test")))]
@@ -2395,7 +2423,7 @@ fn prepare_peer(
     let space = prepare_task_space(allocator, kernel_cr3, image)?;
     // SAFETY: The extent's lease is exclusively held and not yet active, and
     // the header's cell was bounded inside its first page.
-    unsafe { write_mode_cell(space.writable_base, header, mode)? };
+    unsafe { write_mode_cell(space.writable_base, header, mode.cell_value())? };
     attach_task_space(&mut circles, circle)?;
     let task = create_task(&mut circles, &mut tasks, circle, &space)?;
     // Only the serial profile adds the read right. Neither peer can yield.
@@ -2565,11 +2593,12 @@ fn check_run_evidence(
                 let (length, count) = (peer_bytes(&input).len(), 1);
                 (
                     count * session_input_request_size + length + mem::size_of::<u64>(),
-                    if mode.write_failed() {
+                    if mode.write_failed() || mode.short_write().is_some() {
                         peer_delivery(&input, 1)
                             .ok_or("ny_vessel_missing_peer_text")
                             .map(peer_bytes)?
                             .len()
+                            + mode.short_write().unwrap_or(0)
                     } else {
                         length
                     },
@@ -2652,11 +2681,18 @@ fn check_run_evidence(
             let expected = last_write
                 .text(&mode)
                 .ok_or("ny_vessel_missing_peer_text")?;
-            if !last_write.accepts_text(
-                &mode,
-                expected,
-                &context.console_copy[..context.console_copy_length],
-            ) {
+            let actual = &context.console_copy[..context.console_copy_length];
+            if let Some(accepted) = mode.short_write() {
+                let attempted = context.observations[3]
+                    .peer_output
+                    .as_ref()
+                    .ok_or("ny_vessel_missing_peer_output")?;
+                if !last_write.accepts_text(&mode, expected, peer_bytes(attempted))
+                    || peer_bytes(attempted).get(..accepted) != Some(actual)
+                {
+                    return Err("ny_vessel_short_write_prefix_invalid");
+                }
+            } else if !last_write.accepts_text(&mode, expected, actual) {
                 return Err("ny_vessel_peer_message_invalid");
             }
         }
@@ -3297,6 +3333,19 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
         resume_filter(context)?;
     }
 
+    #[cfg(feature = "ny_selectable_peer_test")]
+    if phase == gate_phase::peer_console_write(2)
+        && let Some(accepted) = mode.short_write()
+    {
+        // Keep the ordinary empty OK envelope. Only after the console has
+        // committed and the reply is checked may the private binding see
+        // the actual length. The next read verifies the returned DWORD.
+        if context.console_copy_length != accepted {
+            return Err("ny_vessel_short_write_length_invalid");
+        }
+        publish_filter_state(context, 0x100 | context.console_copy_length as u64)?;
+    }
+
     // The yield is where a second task gets the processor. It happens here
     // rather than inside the completion because this is the only place the
     // parked vessel's whole context -- and so its peer -- is in hand.
@@ -3501,6 +3550,20 @@ fn complete_admitted(
                 }
                 return Ok((reply, rite_outcome::reply));
             }
+            // Validation and copy accounting cover the whole attempt. The
+            // console and its byte ledger receive only the accepted prefix.
+            let text = match (phase, mode.short_write()) {
+                (gate_phase::peer_console_write(2), Some(count))
+                    if (1..length).contains(&count) =>
+                {
+                    &text[..count]
+                }
+                (gate_phase::peer_console_write(2), Some(_)) => {
+                    return Err("ny_vessel_short_write_length_invalid");
+                }
+                _ => text,
+            };
+            let length = text.len();
             let reply = admission
                 .finish_ok(tasks, |_, exact_vessel| {
                     if exact_vessel != vessel {

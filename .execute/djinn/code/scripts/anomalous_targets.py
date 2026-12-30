@@ -201,6 +201,8 @@ def targets() -> dict[str, str]:
         "windows-x64-failover-smoke": "Check Windows application exit and relaunch after a failed read",
         "windows-x64-write-failure": "Interrupt a second ROT13 write, retire the program and launch a fresh selection",
         "windows-x64-write-failure-smoke": "Check failed Windows writes, committed byte counts and relaunch",
+        "windows-x64-short-write": "Accept a prefix of the second ROT13 write and launch another program",
+        "windows-x64-short-write-smoke": "Check successful partial Windows writes, EOF and relaunch",
         "windows-x64-recover": "Reject a mismatched Windows image and run a fresh selection in the same boot",
         "windows-x64-recover-smoke": "Check Windows image rollback, successful replacement and terminal refusals",
         "windows-x64-pair": "Run two Windows applications in sequence on a single boot of the selectable disk",
@@ -944,6 +946,7 @@ def run(root: Path, name: str, args: list[str]) -> int:
             "windows-x64-recover",
             "windows-x64-failover",
             "windows-x64-write-failure",
+            "windows-x64-short-write",
         ):
             limits = {"getkey": 1, "rot13": 32, "live": 16}
 
@@ -968,16 +971,21 @@ def run(root: Path, name: str, args: list[str]) -> int:
                     )
                     and valid_input(args[4], args[5])
                 )
-            elif name == "windows-x64-write-failure":
-                mode = "write-failure"
-                usage = "IMAGE_DIR GETKEY_EXE ROT13_EXE FIRST_TEXT REPLY getkey|rot13|live TEXT"
+            elif name in ("windows-x64-write-failure", "windows-x64-short-write"):
+                mode = name.removeprefix("windows-x64-")
+                short = mode == "short-write"
+                count = "COUNT " if short else ""
+                usage = (
+                    f"IMAGE_DIR GETKEY_EXE ROT13_EXE FIRST_TEXT REPLY {count}getkey|rot13|live TEXT"
+                )
                 valid = (
-                    len(args) == 7
+                    len(args) == (8 if short else 7)
                     and all(args[:3])
                     and valid_input("live", args[3])
                     and valid_input("live", args[4])
                     and len(args[4]) <= len(args[3])
-                    and valid_input(args[5], args[6])
+                    and (not short or args[5] in map(str, range(1, len(args[4]))))
+                    and valid_input(args[-2], args[-1])
                 )
             elif name == "windows-x64-pair":
                 mode = "pair"
@@ -1077,6 +1085,7 @@ def run(root: Path, name: str, args: list[str]) -> int:
             "windows-x64-recover-smoke",
             "windows-x64-failover-smoke",
             "windows-x64-write-failure-smoke",
+            "windows-x64-short-write-smoke",
         ):
             work.command("tools/windows-x64/selectable.sh", name.removeprefix("windows-x64-"))
         elif name.startswith(

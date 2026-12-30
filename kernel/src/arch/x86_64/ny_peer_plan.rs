@@ -217,7 +217,7 @@ pub(super) fn receive_image(
 }
 
 /// Validate the entire frame before starting the peer. Each input delivery
-/// has one length-preserving write. The host checks the application's result.
+/// has one length-preserving write attempt. The host checks the application's result.
 #[cfg(any(test, feature = "ny_filter_peer_test"))]
 pub(super) mod filter {
     use super::{admitted, page_bytes};
@@ -248,6 +248,10 @@ pub(super) mod filter {
         },
         read_failed,
         write_failed(text),
+        write_short {
+            input: text,
+            accepted: u8,
+        },
         closed,
         delivered(text),
         refused(&'static str),
@@ -313,7 +317,7 @@ pub(super) mod filter {
         }
 
         /// Only the opening live filter in a supervised pair may receive
-        /// an explicit device failure. It never carries into a new file.
+        /// an explicit device outcome. It never carries into a new file.
         #[cfg(any(test, feature = "ny_selectable_peer_test"))]
         pub(crate) fn supervise(mut self) -> Result<Self, &'static str> {
             if !matches!(self.second, continuation::waiting { supervised: false }) {
@@ -331,6 +335,13 @@ pub(super) mod filter {
             matches!(self.second, continuation::write_failed(_))
         }
 
+        pub(crate) const fn short_write(&self) -> Option<usize> {
+            match self.second {
+                continuation::write_short { accepted, .. } => Some(accepted as usize),
+                _ => None,
+            }
+        }
+
         /// Resolve the live prompt once. The PE retries with the previous
         /// write count as its capacity. With no valid further delivery, let
         /// it observe EOF and retain any refusal until both tasks retire.
@@ -344,32 +355,39 @@ pub(super) mod filter {
             let mut next = || {
                 let mut length = [0];
                 read(&mut length)?;
-                // Only the first supervised prompt accepts a device error.
-                // A failed read has no body. A failed write requires a real
-                // second delivery, fully checked before arming the failure.
+                // The first supervised prompt can limit the second write.
+                // Validate the entire input, including the uncommitted suffix,
+                // before publishing the delivery or changing its outcome.
                 let supervised = matches!(self.second, continuation::waiting { supervised: true });
-                let interrupt_write = match length[0] {
+                let tag = length[0];
+                let mut accepted = [0];
+                match tag {
                     0 => return Ok(continuation::closed),
                     0xff if supervised => return Ok(continuation::read_failed),
-                    0xfe if supervised => {
+                    0xfd | 0xfe if supervised => {
+                        if tag == 0xfd {
+                            read(&mut accepted)?;
+                        }
                         read(&mut length)?;
-                        if length[0] == 0 {
+                        if accepted[0] >= length[0] || (tag == 0xfd && accepted[0] == 0) {
                             return Err("ny_vessel_peer_input_length");
                         }
-                        true
                     }
-                    _ => false,
-                };
+                    _ => {}
+                }
                 let mut bytes = [0; capacity];
                 let body = bytes[..limit]
                     .get_mut(..usize::from(length[0]))
                     .ok_or("ny_vessel_peer_input_length")?;
                 read(body)?;
                 let input = text::from_bytes(body)?;
-                Ok(if interrupt_write {
-                    continuation::write_failed(input)
-                } else {
-                    continuation::delivered(input)
+                Ok(match tag {
+                    0xfe => continuation::write_failed(input),
+                    0xfd => continuation::write_short {
+                        input,
+                        accepted: accepted[0],
+                    },
+                    _ => continuation::delivered(input),
                 })
             };
             self.second = next().unwrap_or_else(continuation::refused);
@@ -387,7 +405,9 @@ pub(super) mod filter {
         pub(crate) const fn delivery_count(&self) -> usize {
             if matches!(
                 self.second,
-                continuation::delivered(_) | continuation::write_failed(_)
+                continuation::delivered(_)
+                    | continuation::write_failed(_)
+                    | continuation::write_short { .. }
             ) {
                 2
             } else {
@@ -398,7 +418,12 @@ pub(super) mod filter {
         pub(crate) fn delivery(&self, sequence: u8) -> Option<&text> {
             match (sequence, &self.second) {
                 (1, _) => Some(&self.first),
-                (2, continuation::delivered(next) | continuation::write_failed(next)) => Some(next),
+                (
+                    2,
+                    continuation::delivered(next)
+                    | continuation::write_failed(next)
+                    | continuation::write_short { input: next, .. },
+                ) => Some(next),
                 _ => None,
             }
         }
@@ -652,8 +677,14 @@ mod frame_tests {
             let reply = [byte, b'A', b'B', b'!'];
             let used = resume_filter(&mut supervised, &reply).unwrap();
             let normal = resume_filter(&mut ordinary, &reply).unwrap();
-            // The supervised write tag consumes the following length.
-            assert_eq!(used, normal + usize::from(byte == 0xfe));
+            // A supervised write consumes a length and, for a short write,
+            // an accepted count. Both sample lengths exceed the capacity.
+            let extra = match byte {
+                0xfd => 2,
+                0xfe => 1,
+                _ => 0,
+            };
+            assert_eq!(used, normal + extra);
             assert!(!ordinary.read_failed());
             if byte == 0xff {
                 assert_eq!(used, 1);
@@ -736,6 +767,63 @@ mod frame_tests {
             assert_eq!(frame.finish(), Err(reason));
             assert!(!frame.read_failed() && !frame.write_failed());
             assert_eq!(frame.delivery_count(), 1);
+        }
+    }
+
+    #[test]
+    fn short_write_accepts_only_a_strict_prefix_of_a_supervised_delivery() {
+        for capacity in 1..=16 {
+            let mut start = [b'A'; 18];
+            start[0] = 0x80 | capacity as u8;
+            start[capacity + 1] = b'!';
+            let waiting = receive_filter(&start[..capacity + 2]).unwrap();
+            let mut ordinary = waiting;
+            assert_eq!(resume_filter(&mut ordinary, b"\xfd\x01\x02CD"), Ok(1));
+            assert_eq!(ordinary.finish(), Err("ny_vessel_peer_input_length"));
+            for size in 0..=17 {
+                for accepted in 0..=u8::MAX {
+                    let mut reply = [b'B'; 21];
+                    reply[..3].copy_from_slice(&[0xfd, accepted, size as u8]);
+                    let mut frame = waiting.supervise().unwrap();
+                    let consumed = resume_filter(&mut frame, &reply).unwrap();
+                    assert_eq!(frame.delivery(1), waiting.delivery(1));
+                    assert!(!frame.write_failed() && !frame.read_failed());
+                    if size <= capacity && (1..size).contains(&usize::from(accepted)) {
+                        assert_eq!(frame.finish(), Ok(()));
+                        assert_eq!(consumed, 3 + size);
+                        assert_eq!(frame.short_write(), Some(usize::from(accepted)));
+                        assert_eq!(frame.delivery_count(), 2);
+                        assert_eq!(frame.delivery(2).unwrap().as_bytes(), &reply[3..3 + size]);
+                        assert_eq!(frame.len(), capacity + size);
+                    } else {
+                        assert_eq!(consumed, 3);
+                        assert_eq!(frame.finish(), Err("ny_vessel_peer_input_length"));
+                        assert_eq!(frame.short_write(), None);
+                        assert_eq!(frame.delivery_count(), 1);
+                    }
+                    assert_eq!(
+                        resume_filter(&mut frame, b"\x00"),
+                        Err("ny_vessel_peer_not_waiting")
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn short_write_checks_even_the_discarded_suffix_before_delivery() {
+        for (bytes, reason) in [
+            (&b"\xfd"[..], "short_read"),
+            (b"\xfd\x01", "short_read"),
+            (b"\xfd\x01\x02A", "short_read"),
+            (b"\xfd\x01\x02A\n", "ny_vessel_peer_input_not_printable"),
+            (b"\xfd\x01\xff", "ny_vessel_peer_input_length"),
+        ] {
+            let mut frame = receive_filter(b"\x82AB!").unwrap().supervise().unwrap();
+            resume_filter(&mut frame, bytes).unwrap();
+            assert_eq!(frame.finish(), Err(reason));
+            assert_eq!(frame.short_write(), None);
+            assert_eq!(frame.delivery(2), None);
         }
     }
 

@@ -280,6 +280,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0273 — Replace a refused Windows image](0273-replace-a-refused-windows-image.md) — Permit one new selection after the planner and file buffer have been released.
 - [0274 — Relaunch after a Windows read failure](0274-relaunch-after-a-windows-read-failure.md) — Observe ROT13's error exit and full retirement before allowing another selection.
 - [0275 — Interrupt a Windows write before commit](0275-interrupt-a-windows-write-before-commit.md) — Keep attempted output separate from committed bytes and verify a fresh launch.
+- [0276 — Return a short Windows write](0276-return-a-short-windows-write.md) — Commit only the accepted prefix and check the next read capacity.
 
 
 ### Decision numbers in earlier branches

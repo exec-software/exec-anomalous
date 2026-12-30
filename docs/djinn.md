@@ -223,7 +223,7 @@ for `archon-check` or `archon-smoke`, or the Linux display provider for
 the Oculus canvas. The [Android guest tests](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/main/README.md)
 require their own NDK and runtime inputs.
 
-The [Windows x64 tests](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/f1864a1338b3041e24ca59f7ac6a95eba8dac32f/README.md) use LLVM 18
+The [Windows x64 tests](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/d8932b67c3471527d0c23a4f44db63f341afed08/README.md) use LLVM 18
 and a hosted NIL SDK. Run `./djinn run -- windows-x64-inspect` to check
 all four PE fixtures. The optional `windows-x64-wine-reference` checks
 the original console writer and both orders of closing stdout and stderr
@@ -368,17 +368,46 @@ GetKey, buffered input or EOF.
 cargo xtask verify-ny-write-failure-transcript "$evidence/serial-tcg-96M-key.log" AB CD getkey Z ''
 ```
 
+### Return a short write
+
+Build a selectable disk with this revision. Supply two printable ASCII
+inputs for ROT13, a decimal count, then the next program and its input.
+Use 2–16 bytes for the first input and 2 bytes up to that length for
+the reply. The count must be positive, smaller than the reply length
+and written without a sign or leading zeros.
+
+```sh
+./djinn run -- windows-x64-short-write "$image" /path/to/getkey.exe /path/to/rot13.exe AB CD 1 getkey Z
+./djinn run -- windows-x64-short-write "$image" /path/to/getkey.exe /path/to/rot13.exe 'Hello, ' 'Ny!' 2 live Reset
+```
+
+The first example prints `NOP`. ROT13 tries to write `PQ` on its second
+call. The [limited device](adr/0276-return-a-short-windows-write.md)
+accepts only `P`. ROT13 uses the returned count of 1 for its next read,
+observes EOF and exits 0. GetKey then echoes `Z` and exits 122. In the
+second example the first program prints `Uryyb, Al`. Type `Again` after
+the fresh program prints `Erfrg` to get `ErfrgNtnva` in total.
+
+Set `evidence` to the directory printed by the smoke test. Replay takes
+the replacement's live reply last. Use an empty string for EOF, a key
+or buffered input.
+
+```sh
+./djinn run -- windows-x64-short-write-smoke
+cargo xtask verify-ny-short-write-transcript "$evidence/serial-tcg-96M-key.log" AB CD 1 getkey Z ''
+```
+
 ### Dedicated Windows images
 
 Run `./djinn run -- windows-x64-getkey A` to boot the
-[released GetKey application](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/f1864a1338b3041e24ca59f7ac6a95eba8dac32f/README.md#run-getkey).
+[released GetKey application](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/d8932b67c3471527d0c23a4f44db63f341afed08/README.md#run-getkey).
 Omit the key for an interactive prompt. The driver checks a local
 `ANOMALOUS_GETKEY_EXE` or downloads the pinned archive from LTR Data.
 Use `windows-x64-getkey-inspect` for the PE reader,
 `windows-x64-getkey-smoke` for five traced loads and nine expected refusals,
 and `windows-x64-getkey-wine` for the optional comparison.
 
-To [reuse a loader](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/f1864a1338b3041e24ca59f7ac6a95eba8dac32f/README.md#build-once-and-launch-a-separate-file),
+To [reuse a loader](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/d8932b67c3471527d0c23a4f44db63f341afed08/README.md#build-once-and-launch-a-separate-file),
 run `./djinn run -- windows-x64-getkey-image` with the freestanding SDK,
 Oculus and QEMU. This step needs no publisher file or hosted SDK.
 Then use `./djinn run -- windows-x64-getkey-launch IMAGE_DIR EXE [KEY]`.
@@ -386,7 +415,7 @@ Launch requires the hosted SDK, QEMU and the Rust host verifier. It
 sends the file after the guest signals readiness and reuses the disk.
 
 Run `./djinn run -- windows-x64-rot13 'Hello, Ny!'` for the
-[released Windows text filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/f1864a1338b3041e24ca59f7ac6a95eba8dac32f/README.md#run-rot13).
+[released Windows text filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/d8932b67c3471527d0c23a4f44db63f341afed08/README.md#run-rot13).
 Use `ANOMALOUS_ROT13_EXE` for a local copy. The driver otherwise selects
 the pinned x64 archive. Use `windows-x64-rot13-image` to build without the
 file, then `windows-x64-rot13-launch IMAGE_DIR EXE [TEXT]` to reuse it.

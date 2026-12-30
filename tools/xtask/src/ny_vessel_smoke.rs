@@ -450,7 +450,7 @@ const retry_prompt: &str =
 enum session_start<'a> {
     direct,
     selected,
-    paired(expected_peer<'a>, Option<failed_io>),
+    paired(expected_peer<'a>, speaking_run),
     refused {
         confirmation: &'static str,
         reason: &'a str,
@@ -468,7 +468,7 @@ pub(super) fn verify_failover_transcript(
         transcript,
         ["live", first_text, ""],
         replacement,
-        Some(failed_io::read),
+        speaking_run::failed(failed_io::read),
     )
 }
 
@@ -485,7 +485,31 @@ pub(super) fn verify_write_failure_transcript(
         transcript,
         ["live", first_text, reply],
         replacement,
-        Some(failed_io::write),
+        speaking_run::failed(failed_io::write),
+    )
+}
+
+// The filter passes WriteFile's result straight to its next ReadFile.
+// A positive prefix and a normal EOF make this a successful launch.
+pub(super) fn verify_short_write_transcript(
+    transcript: &str,
+    first_text: &str,
+    reply: &str,
+    count: &str,
+    replacement: [&str; 3],
+) -> Result<(), String> {
+    check_filter_text("FIRST", first_text, 2, filter_chunk_bytes)?;
+    check_filter_text("REPLY", reply, 2, first_text.len())?;
+    let count = count
+        .parse::<usize>()
+        .ok()
+        .filter(|n| (1..reply.len()).contains(n) && n.to_string() == count)
+        .ok_or("COUNT must be a canonical decimal integer from 1 to REPLY length minus one")?;
+    verify_launches(
+        transcript,
+        ["live", first_text, reply],
+        replacement,
+        speaking_run::short_write(count),
     )
 }
 
@@ -541,14 +565,14 @@ pub(super) fn verify_pair_transcript(
     first: [&str; 3],
     second: [&str; 3],
 ) -> Result<(), String> {
-    verify_launches(transcript, first, second, None)
+    verify_launches(transcript, first, second, speaking_run::ordinary)
 }
 
 fn verify_launches(
     transcript: &str,
     first: [&str; 3],
     second: [&str; 3],
-    failure: Option<failed_io>,
+    first_run: speaking_run,
 ) -> Result<(), String> {
     let [first_output, second_output] = [first, second].map(filter_output);
     let first = paired_peer(first, &first_output)?;
@@ -557,7 +581,7 @@ fn verify_launches(
         transcript,
         second,
         second.image_records(),
-        session_start::paired(first, failure),
+        session_start::paired(first, first_run),
     )
 }
 
@@ -659,10 +683,10 @@ fn verify_session(
 
     // Both speaking runs in a pair or failover must restore the same
     // boot baseline. A refused image has no speaking run of its own.
-    let (prompt, first, failure) = match start {
-        session_start::direct => (None, None, None),
-        session_start::selected => (Some(selection_prompt), None, None),
-        session_start::paired(peer, failure) => {
+    let (prompt, first, first_run) = match start {
+        session_start::direct => (None, None, speaking_run::ordinary),
+        session_start::selected => (Some(selection_prompt), None, speaking_run::ordinary),
+        session_start::paired(peer, run) => {
             verify_speaking(
                 &mut lines,
                 &mut records,
@@ -670,9 +694,9 @@ fn verify_session(
                 peer.image_records(),
                 Some(selection_prompt),
                 initial_frames,
-                failure.map_or(speaking_run::ordinary, speaking_run::failed),
+                run,
             )?;
-            if let Some(operation) = failure {
+            if let speaking_run::failed(operation) = run {
                 let marker = match operation {
                     failed_io::read => retired_read_failure,
                     failed_io::write => retired_write_failure,
@@ -684,7 +708,7 @@ fn verify_session(
                 }
             }
             records.truncate(7);
-            (Some(next_prompt), Some(peer), failure)
+            (Some(next_prompt), Some(peer), run)
         }
         session_start::refused {
             confirmation,
@@ -699,7 +723,7 @@ fn verify_session(
             if lines.next().map(|(_, line)| line) != Some(refusal.as_str()) {
                 return Err("expected exact image refusal with all resources returned".into());
             }
-            (Some(retry_prompt), None, None)
+            (Some(retry_prompt), None, speaking_run::replacement)
         }
     };
     verify_speaking(
@@ -709,10 +733,10 @@ fn verify_session(
         image_records,
         prompt,
         initial_frames,
-        if failure.is_some() || prompt == Some(retry_prompt) {
-            speaking_run::replacement
-        } else {
+        if matches!(first_run, speaking_run::ordinary) {
             speaking_run::ordinary
+        } else {
+            speaking_run::replacement
         },
     )?;
     for event in &expected_events[18..] {
@@ -721,7 +745,7 @@ fn verify_session(
     if lines.any(|(_, line)| !line.trim().is_empty()) {
         return Err("extra Ny vessel lifecycle record".into());
     }
-    verify_remaining_runs(&records, initial_frames, expected, first, failure)
+    verify_remaining_runs(&records, initial_frames, expected, first, first_run)
 }
 
 fn verify_selection(
@@ -772,17 +796,20 @@ fn verify_ready(ready: &structured_record, recovery: bool) -> Result<(), String>
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 enum speaking_run {
     ordinary,
     failed(failed_io),
+    short_write(usize),
     replacement,
 }
 
-// Account for the second delivery without treating its attempted bytes as
-// console output. Both byte strings come from the caller's original inputs.
-fn verify_interrupted_write(
+// Derive the whole attempted write and any committed prefix from the
+// requested inputs. An interruption commits nothing.
+fn verify_limited_write(
     lines: &mut serial_lines<'_>,
     expected: expected_peer<'_>,
+    prefix: Option<usize>,
 ) -> Result<(), String> {
     let expected_peer::filter {
         first,
@@ -791,15 +818,24 @@ fn verify_interrupted_write(
         live: true,
     } = expected
     else {
-        return Err("expected a live filter for an interrupted write".into());
+        return Err("expected a live filter for a limited write".into());
     };
     let input = filter_hex(second);
-    let attempted = filter_hex(&output[first.len()..]);
-    let interrupted = format!(
-        r#"{{"schema":1,"event":"kernel.ny_vessel.peer.write_failed","level":"info","sequence":4,"status":"interrupted","bytes":0,"input_hex":"{input}","attempted_hex":"{attempted}","grant":37,"delivery_sequence":2}}"#
-    );
-    if lines.next().map(|(_, line)| line) != Some(interrupted.as_str()) {
-        return Err("expected the exact interrupted second write with zero committed bytes".into());
+    let transformed = &output[first.len()..];
+    let attempted = filter_hex(transformed);
+    let record = if let Some(count) = prefix {
+        // The caller has checked 0 < count < second.len() and ASCII.
+        let output = filter_hex(&transformed[..count]);
+        format!(
+            r#"{{"schema":1,"event":"kernel.ny_vessel.peer.write_short","level":"info","sequence":4,"status":"ok","bytes":{count},"input_hex":"{input}","attempted_hex":"{attempted}","output_hex":"{output}","grant":37,"delivery_sequence":2}}"#
+        )
+    } else {
+        format!(
+            r#"{{"schema":1,"event":"kernel.ny_vessel.peer.write_failed","level":"info","sequence":4,"status":"interrupted","bytes":0,"input_hex":"{input}","attempted_hex":"{attempted}","grant":37,"delivery_sequence":2}}"#
+        )
+    };
+    if lines.next().map(|(_, line)| line) != Some(record.as_str()) {
+        return Err("expected the exact second write attempt and committed byte count".into());
     }
     Ok(())
 }
@@ -830,10 +866,15 @@ fn verify_speaking(
         if event == "kernel.ny_vessel.peer.committed" {
             verify_peer_write(&record, expected, writes_seen)?;
             writes_seen += 1;
-            if matches!(run, speaking_run::failed(failed_io::write)) {
-                verify_interrupted_write(lines, expected)?;
-            } else if writes_seen < attempts as usize {
-                continue;
+            match run {
+                speaking_run::failed(failed_io::write) => {
+                    verify_limited_write(lines, expected, None)?
+                }
+                speaking_run::short_write(count) => {
+                    verify_limited_write(lines, expected, Some(count))?
+                }
+                _ if writes_seen < attempts as usize => continue,
+                _ => {}
             }
         }
         records.push(record);
@@ -1077,7 +1118,7 @@ fn verify_remaining_runs(
     initial_frames: u64,
     expected: expected_peer<'_>,
     first: Option<expected_peer<'_>>,
-    failure: Option<failed_io>,
+    first_run: speaking_run,
 ) -> Result<(), String> {
     // Each run receives a separate grant for its own mapped image.
     for (index, run, grant) in [
@@ -1230,7 +1271,7 @@ fn verify_remaining_runs(
     let attempts = deliveries.max(1);
     let extra_calls = 7 * extra_runs + deliveries + attempts - 1;
     // An interrupted rite still consumes its sequence number and call.
-    let interrupted = u64::from(matches!(failure, Some(failed_io::write)));
+    let interrupted = u64::from(matches!(first_run, speaking_run::failed(failed_io::write)));
     let passed = &records[47];
     let event = expected_events[47];
     require_control_header(
@@ -2007,6 +2048,149 @@ mod tests {
             let mut changed = rows.clone();
             changed.swap(index, index + 1);
             assert!(verify(&changed.join("\n")).is_err(), "displaced {index}");
+        }
+    }
+
+    #[test]
+    fn short_write_requires_the_original_attempt_and_only_the_accepted_prefix() {
+        let first = filter_write(2, 1, 0, 2);
+        let second = filter_write(4, 2, 2, 4);
+        let wait = r#"{"schema":1,"event":"kernel.ny_vessel.peer.waiting","level":"info","sequence":2,"delivery_sequence":1,"capacity":2,"output_hex":"4e4f"}"#;
+        let short = r#"{"schema":1,"event":"kernel.ny_vessel.peer.write_short","level":"info","sequence":4,"status":"ok","bytes":1,"input_hex":"4344","attempted_hex":"5051","output_hex":"50","grant":37,"delivery_sequence":2}"#;
+        let mut live = filter_fixture(&first, Some(&second));
+        live.insert(12, wait);
+        let ready = live[7].replace("6726", "8168");
+        live[7] = &ready;
+        let mut rows = live[..live.len() - 30].to_vec();
+        rows.splice(7..7, [selection_prompt, selected_filter]);
+        let attempt = rows.len() - 3;
+        // The replacement receives both chunks again and writes them in full.
+        rows.extend([next_prompt, selected_filter]);
+        rows.extend_from_slice(&live[7..live.len() - 1]);
+        rows.push(r#"{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":7,"peer_tasks":2,"calls":40,"commits":34,"console_writes":11,"deliveries":6,"yields":2,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}"#);
+        let args = ["live", "AB", "CD"];
+        let verify = |text: &str| verify_short_write_transcript(text, "AB", "CD", "1", args);
+        let control = rows.join("\n");
+        verify_pair_transcript(&control, args, args).unwrap();
+        assert!(verify(&control).is_err());
+
+        rows[attempt] = short;
+        let text = rows.join("\r\n");
+        verify(&text).unwrap();
+        assert!(verify_pair_transcript(&text, args, args).is_err());
+        assert!(verify_failover_transcript(&text, "AB", args).is_err());
+        assert!(verify_write_failure_transcript(&text, "AB", "CD", args).is_err());
+        assert!(verify_short_write_transcript(&text, "AB", "CE", "1", args).is_err());
+        assert!(
+            verify_short_write_transcript(&text, "AB", "CD", "1", ["live", "AB", "CE"]).is_err()
+        );
+
+        for (from, to) in [
+            (r#""status":"ok""#, r#""status":"interrupted""#),
+            (r#""bytes":1"#, r#""bytes":0"#),
+            (r#""bytes":1"#, r#""bytes":2"#),
+            (r#""input_hex":"4344""#, r#""input_hex":"4345""#),
+            (r#""attempted_hex":"5051""#, r#""attempted_hex":"5052""#),
+            (r#""output_hex":"50""#, r#""output_hex":"51""#),
+            (r#""output_hex":"50""#, r#""output_hex":"5051""#),
+            (r#""grant":37"#, r#""grant":36"#),
+            (r#""delivery_sequence":2"#, r#""delivery_sequence":1"#),
+        ] {
+            let changed = short.replace(from, to);
+            assert_ne!(changed, short);
+            assert!(
+                verify(&text.replace(short, &changed)).is_err(),
+                "accepted {to}"
+            );
+        }
+        for (from, to) in [
+            (r#""code":0,"returned"#, r#""code":1,"returned"#),
+            (r#""commits":34"#, r#""commits":33"#),
+            (r#""console_writes":11"#, r#""console_writes":10"#),
+            (r#""region_wiped":true"#, r#""region_wiped":false"#),
+            (second.as_str(), short),
+        ] {
+            let changed = text.replacen(from, to, 1);
+            assert_ne!(changed, text);
+            assert!(verify(&changed).is_err(), "accepted {to}");
+        }
+        for index in attempt - 1..=attempt + 3 {
+            let mut changed = rows.clone();
+            changed.remove(index);
+            assert!(verify(&changed.join("\n")).is_err(), "missing {index}");
+            let mut changed = rows.clone();
+            changed.insert(index, rows[index]);
+            assert!(verify(&changed.join("\n")).is_err(), "duplicate {index}");
+            let mut changed = rows.clone();
+            changed.swap(index, index + 1);
+            assert!(verify(&changed.join("\n")).is_err(), "displaced {index}");
+        }
+
+        // At full delivery capacity every proper prefix must round-trip,
+        // including two-digit counts. A second valid count must not match.
+        let long = text
+            .replacen(&first, &filter_write(2, 1, 0, 16), 1)
+            .replacen(
+                r#""capacity":2,"output_hex":"4e4f""#,
+                r#""capacity":16,"output_hex":"4e4f505152535455565758595a414243""#,
+                1,
+            );
+        let attempted = "4445464748494a4b4c4d313233343536";
+        for count in 1..16 {
+            let output = &attempted[..2 * count];
+            let record = format!(
+                r#"{{"schema":1,"event":"kernel.ny_vessel.peer.write_short","level":"info","sequence":4,"status":"ok","bytes":{count},"input_hex":"5152535455565758595a313233343536","attempted_hex":"{attempted}","output_hex":"{output}","grant":37,"delivery_sequence":2}}"#
+            );
+            let text = long.replace(short, &record);
+            let check = |n: usize| {
+                verify_short_write_transcript(
+                    &text,
+                    "ABCDEFGHIJKLMNOP",
+                    "QRSTUVWXYZ123456",
+                    &n.to_string(),
+                    args,
+                )
+            };
+            check(count).unwrap();
+            assert!(check(count % 15 + 1).is_err());
+        }
+    }
+
+    #[test]
+    fn short_write_requires_a_canonical_count_inside_the_reply() {
+        let check = |first, reply, count| {
+            verify_short_write_transcript("", first, reply, count, ["getkey", "Z", ""]).unwrap_err()
+        };
+        for count in [
+            "",
+            "0",
+            "2",
+            "3",
+            "01",
+            "1 ",
+            " 1",
+            "+1",
+            "-1",
+            "1.0",
+            "0x1",
+            "18446744073709551616",
+        ] {
+            assert!(check("AB", "CD", count).contains("COUNT"), "{count:?}");
+        }
+        for (first, reply) in [
+            ("", "AB"),
+            ("A", "AB"),
+            ("AB", ""),
+            ("AB", "C"),
+            ("AB", "CDE"),
+            ("AB", "é"),
+            ("AB", "C\n"),
+            ("0123456789ABCDEFG", "CD"),
+        ] {
+            assert!(
+                check(first, reply, "1").contains("printable ASCII"),
+                "{first:?} {reply:?}"
+            );
         }
     }
 

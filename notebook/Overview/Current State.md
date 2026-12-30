@@ -14,7 +14,7 @@ LTR Data's [ROT13 utility](../Development/2026-12-28%20Windows%20x64%20text%20fi
 runs in a second opt-in image. It can now [display the first result](../../docs/adr/0268-accept-windows-input-after-a-write.md)
 before the user enters a second line. The first input takes 1–16 printable
 ASCII bytes and sets the next read's capacity. The [buffered command](../../docs/adr/0267-repeat-windows-console-input.md)
-still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/f1864a1338b3041e24ca59f7ac6a95eba8dac32f/README.md#run-rot13).
+still takes 1–32 bytes. The host checks each write, EOF and exit. [Run the filter](https://github.com/exec-software/exec-anomalous-tools-windows-x64/blob/d8932b67c3471527d0c23a4f44db63f341afed08/README.md#run-rot13).
 
 The publisher's x64 `getkey.exe` now runs as a separate user task.
 All 95 printable inputs matched Wine for echo and exit status. The
@@ -51,7 +51,10 @@ its first write. ROT13 exits 1. After full retirement, the guest can
 in the same boot. The [write failure test](../Development/2026-12-29%20Windows%20x64%20write%20failure.md)
 checks a second successful read followed by an interrupted write.
 Only the first write appears on stdout. The [next application](../../docs/djinn.md#launch-another-program-after-a-failed-write)
-can use the console normally. Recovery from a processor exception remains open.
+can use the console normally. The [short write test](../Development/2026-12-29%20Windows%20x64%20short%20write.md)
+checks a successful second write of a prefix. ROT13 uses the accepted
+count as its next read capacity and exits 0. [Run the check](../../docs/djinn.md#return-a-short-write).
+Recovery from a processor exception remains open.
 
 ## Current Android checkpoint — Bionic requests a stack guard region
 
