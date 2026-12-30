@@ -59,9 +59,23 @@ Worth stating because getting it wrong is what produced the bad advice. The
 release string in `tools/source_units.py` is checked against **the unit's own
 declaration** — its version file and its `djinn.<name>.nildata` `version is`
 field — by `audit.snapshot`, which raises "unexpected package identity or
-version" when they disagree. Label and artifact agreeing is the property that
-matters. Comparing the label to a tag in the unit's repository is comparing it
-to the wrong thing, and will happily report a problem that does not exist.
+version" when they disagree. **That check never consults a tag**, so a pin
+check cannot be satisfied or broken by one.
+
+Tags are not thereby irrelevant, and an earlier draft of this record overstated
+that. The starter kit holds the separate discipline that a `VERSION` file
+disagreeing with its tag is a defect, and that a published tag is superseded
+rather than moved. Both hold at once, and they answer different questions:
+
+| question | answered by |
+| --- | --- |
+| does the parent pin what the unit declares? | `audit.snapshot`, against the unit's files |
+| is the declared number a qualified release? | the unit's own tag, under the starter kit |
+
+What was wrong was reading the second as the first — concluding from a tag
+pointing at an older commit than the pin that the pin record was incomplete.
+Under a rolling scheme with always-latest pins, a parent pinning ahead of a
+unit's last qualified tag is the normal state, not a defect.
 
 ## The state this leaves, measured
 

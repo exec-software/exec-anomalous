@@ -4,6 +4,7 @@
 """List reviewed submodule pins or initialize and verify the public source units."""
 
 import argparse
+import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
@@ -141,6 +142,32 @@ def unit_version(name: str) -> str:
     if release is None:
         raise KeyError(name)
     return release
+
+
+# A label left over from the candidate form that ADR 0386 dropped. Derived, not
+# listed: a hand-written mapping of 54 names is the same shape of table this
+# file's header warns about, and it would drift the moment a unit rolled.
+_candidate = re.compile(r"v(?P<version>\d+)-rc\.(?P<revisions>\d+)")
+
+
+def rolls_to(name: str) -> str:
+    """The whole number a unit's candidate label becomes.
+
+    The first version plus the revisions counted since it, so `v1-rc.13` is
+    fourteen states and becomes `v14`. A unit already on a whole number is
+    returned unchanged, which is what makes this safe to ask of every unit.
+    """
+    release = unit_version(name)
+    candidate = _candidate.fullmatch(release)
+    if candidate is None:
+        return release
+    return f"v{int(candidate['version']) + int(candidate['revisions'])}"
+
+
+# What each unit is tracked as becoming, for Djinn to report against. A unit
+# whose release is already a whole number maps to itself, so this is the whole
+# inventory and not just the part awaiting a roll.
+RENUMBERING = {name: rolls_to(name) for name in UNITS if mountable(name)}
 
 
 def package(name: str) -> str:

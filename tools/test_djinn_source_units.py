@@ -113,6 +113,40 @@ class SourceUnitTests(unittest.TestCase):
             with self.subTest(unit=name):
                 self.assertRegex(release, r"^v[1-9][0-9]*(?:-rc\.[1-9][0-9]*)?$")
 
+    def test_a_candidate_label_rolls_to_the_first_version_plus_its_revisions(self):
+        # ADR 0387. v1-rc.13 is fourteen states, not thirteen and not two.
+        self.assertEqual(units.rolls_to("vesper/radeon"), "v14")
+        self.assertEqual(units.rolls_to("tools/windows-x64"), "v11")
+        self.assertEqual(units.rolls_to("tools/lambda-gestures"), "v3")
+        self.assertEqual(units.rolls_to("vessels/native-client"), "v2")
+
+    def test_a_whole_number_rolls_to_itself(self):
+        # What makes this safe to ask of every unit rather than a subset, and
+        # what stops a second pass renumbering a unit that already moved.
+        for name in ("grimoire/hag", "vessels/beholdd"):
+            with self.subTest(unit=name):
+                self.assertEqual(units.rolls_to(name), units.unit_version(name))
+
+    def test_every_mountable_unit_is_tracked_as_becoming_something(self):
+        # Djinn reports against this, so a unit missing from it is a unit the
+        # dashboard cannot account for.
+        self.assertEqual(set(units.RENUMBERING), {n for n in units.UNITS if units.mountable(n)})
+        for name, becomes in units.RENUMBERING.items():
+            with self.subTest(unit=name):
+                self.assertRegex(becomes, r"^v[1-9][0-9]*$")
+
+    def test_rolling_never_lowers_a_unit_and_never_leaves_it_where_it_was(self):
+        # The two ways a mapping of this shape goes wrong: counting the
+        # revisions instead of adding them, or forgetting the first version.
+        for name, becomes in units.RENUMBERING.items():
+            release = units.unit_version(name)
+            if "-rc." not in release:
+                continue
+            first, _, revisions = release.partition("-rc.")
+            with self.subTest(unit=name):
+                self.assertGreater(int(becomes[1:]), int(first[1:]))
+                self.assertGreater(int(becomes[1:]), int(revisions))
+
     def test_a_tip_difference_is_reported_without_assuming_ancestry(self):
         # A pending child review can put the parent pin ahead of main.
         tips = dict.fromkeys(units.UNITS, None)

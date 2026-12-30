@@ -21,9 +21,13 @@ never carrying a candidate suffix — see
 [VERSION](../VERSION) is made of these pins, so updating a unit means
 incrementing the unit and incrementing Anomalous. Units extracted before that
 record still read `v1-rc.N`, which stays correct while their own files say the
-same; new units do not. Cargo keeps its own package version. For example,
-`crates/abi` still builds as `anomalous-abi` version `0.1.0` using the shared
-root lockfile.
+same; new units do not. Each of those rolls to the first version plus the
+revisions counted since it — `v1-rc.13` becomes `v14`, by
+[ADR 0387](adr/0387-the-number-a-candidate-becomes.md) — which `rolls_to()` and
+`RENUMBERING` in the inventory derive, so Djinn can report what each unit is
+tracked as becoming without a second table to maintain. Cargo keeps its own
+package version: `crates/abi` still builds as `anomalous-abi` version `0.1.0`
+using the shared root lockfile.
 
 ## Covenant
 

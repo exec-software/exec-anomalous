@@ -377,6 +377,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0375 — Resume a Darwin caller after each write](0375-resume-a-darwin-caller-after-each-write.md) — Check each call, the combined output and the final return across up to eight writes.
 - [0376 — Preview Ember tide within the workspace budget](0376-preview-ember-tide-within-the-workspace-budget.md) — Preview three palettes, scrub the active phase and keep the static guest within 256 KiB.
 - [0386 — A version is only a number](0386-a-version-is-only-a-number.md) — Dropped the `vN-rc.M` candidate form: Anomalous's rolling number is made of its unit pins, so updating a unit is increment the unit and increment Anomalous, and a scheme whose value is having one kind of state should not have two.
+- [0387 — The number a candidate becomes](0387-the-number-a-candidate-becomes.md) — A candidate label rolls to the first version plus the revisions counted since it, so `v1-rc.13` becomes `v14`; derived in the inventory for Djinn to report against rather than written out as a table that would drift.
 
 ### Decision numbers in earlier branches
 
