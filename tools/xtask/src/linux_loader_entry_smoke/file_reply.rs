@@ -441,6 +441,7 @@ fn verify_for(
         transcript.len() <= bytes,
         "loader transcript exceeds program byte budget",
     )?;
+    let transcript = network_device_smoke::without_absent_device_records(transcript)?;
     let mut records = Vec::new();
     for line in transcript.lines().filter(|line| !line.trim().is_empty()) {
         check(
@@ -2430,6 +2431,16 @@ mod tests {
             faults,
             8,
         )
+    }
+
+    #[test]
+    fn current_boot_preserves_the_linux_file_reply_lifetimes() {
+        let (records, plan, source) = fixture(17, false, true);
+        let log = network_device_smoke::with_absent_device_records(&transcript(&records));
+        assert_eq!(log.lines().count(), records.len() + 6);
+        verify_lifetimes(&log, &plan, &source, test_file_source, faults, 8).unwrap();
+        let changed = log.replace(r#""opened":false"#, r#""opened":true"#);
+        assert!(verify_lifetimes(&changed, &plan, &source, test_file_source, faults, 8).is_err());
     }
 
     #[test]
