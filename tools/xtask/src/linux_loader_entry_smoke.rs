@@ -92,6 +92,18 @@ pub(super) fn selected(features: &[&str]) -> bool {
         })
 }
 
+// Every loader root reserves one low page table for the kernel, including
+// its zero-filled proof journals. A section may end exactly at the boundary.
+pub(super) fn check_resident_end(kernel_memory_end: u32) -> Result<(), String> {
+    const limit: u32 = 0x0020_0000;
+    if kernel_memory_end > limit {
+        return Err(format!(
+            "loader kernel and BSS end at {kernel_memory_end:#x}, past the resident limit {limit:#x}"
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn build(profile: program_profile) -> Result<built_image, String> {
     let selected_feature = match profile {
         program_profile::true_program => feature,
@@ -874,6 +886,18 @@ fn verify_retained_name(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loader_residency_includes_bss_and_stops_at_one_leaf_table() {
+        for end in [0x1ff000, 0x200000] {
+            assert_eq!(check_resident_end(end), Ok(()));
+        }
+        for end in [0x200001, 0x208000] {
+            let error = check_resident_end(end).unwrap_err();
+            assert!(error.contains(&format!("{end:#x}")));
+            assert!(error.contains("resident limit 0x200000"));
+        }
+    }
 
     pub(super) const test_file_source: &[u8] = &[0x37; 8193];
 

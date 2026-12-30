@@ -201,9 +201,9 @@ struct file_copy_observation {
     ordered: bool,
     report: [u8; 32],
 }
-// The largest journaled delivery for cat is the 832-byte ELF header read.
-// Native callers can still request a full page via the independent read gate.
-const delivery_capacity: usize = if cat_profile {
+// The largest journaled delivery for both echo and cat is the 832-byte
+// ELF header read. The independent caller-read gate still accepts a page.
+const delivery_capacity: usize = if command_profile {
     832
 } else {
     caller_read_capacity

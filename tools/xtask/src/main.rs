@@ -4870,6 +4870,9 @@ fn build_image_for_service(
         kernel_entry,
         native_manifest_selected,
     )?;
+    if linux_loader_entry_payload.is_some() {
+        linux_loader_entry_smoke::check_resident_end(kernel_memory_end)?;
+    }
 
     let stage_2_elf = link_stage_2(&root, &build, service.is_uniscreen())?;
     let stage_2 = binary_from_elf(&root, &stage_2_elf, &build.join("threshold_stage_2.bin"))?;
