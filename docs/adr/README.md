@@ -358,6 +358,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0350 — Listening while idle](0350-listening-while-idle.md) — Accepted a bounded read-and-dispatch in the idle loop, after finding the arrival handlers were registered only into the boot probe's own table so the host answered nothing and was unreachable once it reached the shell; reverses the single outstanding question, which the reading broke.
 - [0351 — The gate an arrival passes](0351-the-gate-an-arrival-passes.md) — Accepted one place where an arrival is accepted or refused, with UDP delivery as its first consumer, and found by measurement that a destination check ignorant of broadcast throws away the reply that makes an address real; the seat a firewall will take, and not yet a firewall.
 - [0352 — Making an arrival happen](0352-making-an-arrival-happen.md) — Accepted a battery of made-up arrivals, one per verdict the gate can reach, after 0351 measured a gate that always said yes and got an identical run; the control that measured nothing there now names four failures.
+- [0353 — Rules, an order and a default](0353-rules-an-order-and-a-default.md) — Accepted the firewall's policy: eight ordered rules, first match wins, a settable default of refuse, and a pin on each side of the rule that a policy may say what this host wants but never what it can do.
 
 ### Decision numbers in earlier branches
 

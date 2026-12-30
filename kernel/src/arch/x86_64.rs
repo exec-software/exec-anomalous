@@ -811,6 +811,14 @@ mod neighbours;
 #[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
 mod the_lease;
 
+// The rules an arrival is judged against.
+#[cfg_attr(any(test, feature = "virtio_network_probe"), allow(dead_code))]
+mod arrival_policy;
+
+// The one arrival policy.
+#[cfg_attr(feature = "virtio_network_probe", allow(dead_code))]
+mod published_policy;
+
 // One place where an arriving packet is accepted or refused.
 //
 // Dead in the virtio probe and in the test build: both leave out
@@ -1380,6 +1388,15 @@ pub struct network_attention_report {
     /// gap 0350 named: a UDP arrival was read, counted and dropped.
     pub datagrams: u32,
     pub leases_reread: u32,
+    /// The policy in force, and what it decided. With a policy ahead of the
+    /// capability checks, a packet the rules refuse never reaches them -- so
+    /// `turned_away_protocol` and `turned_away_port` going to zero is the
+    /// policy working, not the checks failing.
+    pub policy_rules: u32,
+    pub policy_default_refuses: bool,
+    pub allowed_by_rule: u32,
+    pub refused_by_rule: u32,
+    pub refused_by_default: u32,
 }
 
 /// What the idle loop's attention has amounted to so far.
@@ -1415,6 +1432,15 @@ pub fn what_attention_has_done() -> network_attention_report {
         turned_away_port: arrival_gate::turned_away_by_port(),
         datagrams: datagram_arrivals.load(core::sync::atomic::Ordering::Relaxed),
         leases_reread: leases_reread.load(core::sync::atomic::Ordering::Relaxed),
+        policy_rules: published_policy::with_policy(|rules| rules.held() as u32)
+            .unwrap_or_default(),
+        policy_default_refuses: published_policy::with_policy(|rules| {
+            rules.default_is() == arrival_policy::verdict::refuse
+        })
+        .unwrap_or_default(),
+        allowed_by_rule: arrival_policy::allowed_by_rule(),
+        refused_by_rule: arrival_policy::refused_by_rule(),
+        refused_by_default: arrival_policy::refused_by_the_default(),
     }
 }
 
@@ -1502,6 +1528,89 @@ pub fn ask_the_segment_and_listen() -> network_question_report {
         holder_matches_what_we_knew: holder_matches,
         polls,
     }
+}
+
+/// What policy this host opened with.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub struct network_policy_report {
+    /// How many rules were set, and how many were asked for.
+    pub rules_asked_for: u32,
+    pub rules_held: u32,
+    /// What happens to a packet no rule matches.
+    pub default_refuses: bool,
+    /// Whether the policy could be reached at all.
+    pub readable: bool,
+}
+
+/// Set the rules this host starts with.
+///
+/// # Why there are any
+///
+/// An empty policy refuses everything, which is the right default and the
+/// wrong behaviour: with no rules this host answers nothing and cannot renew
+/// its own lease. So a policy has to be set, and setting one is a decision
+/// about what this host is for.
+///
+/// These are the narrowest rules that keep what the previous records measured
+/// working, and no wider:
+///
+/// 1. Control messages from this segment. Narrower than what came before --
+///    the gate used to answer a ping from anywhere -- because a rule naming a
+///    source is the one thing a policy can say that the gate's own checks
+///    never could.
+/// 2. Datagrams to the address server's port, from anywhere. From anywhere
+///    because a lease may be offered before this host knows what segment it is
+///    on, and a rule that assumed otherwise would refuse the message that
+///    tells it.
+///
+/// Everything else falls to the default, which refuses.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub fn set_the_opening_policy() -> network_policy_report {
+    use arrival_policy::{matching, verdict};
+
+    let mut report = network_policy_report {
+        rules_asked_for: 2,
+        rules_held: 0,
+        default_refuses: false,
+        readable: false,
+    };
+
+    let set = published_policy::with_policy(|rules| {
+        rules.otherwise_do(verdict::refuse);
+        let control = rules.add(
+            verdict::allow,
+            matching {
+                protocol: Some(1),
+                from: Some(([10, 0, 2, 0], [255, 255, 255, 0])),
+                ..matching::anything()
+            },
+        );
+        let lease = rules.add(
+            verdict::allow,
+            matching {
+                protocol: Some(17),
+                to_port: Some(dynamic_address::client_port),
+                ..matching::anything()
+            },
+        );
+        (
+            control && lease,
+            rules.held() as u32,
+            rules.default_is() == verdict::refuse,
+        )
+    });
+
+    if let Ok((both, held, refuses)) = set {
+        report.readable = true;
+        report.rules_held = held;
+        report.default_refuses = refuses;
+        if !both {
+            // A rule that would not fit. Reported rather than ignored: the
+            // policy in force is then not the one anybody set.
+            report.rules_held = held;
+        }
+    }
+    report
 }
 
 /// What came of asking to keep this host's address.
@@ -1802,6 +1911,9 @@ pub struct network_gate_report {
     pub protocol_unhandled: bool,
     pub port_unhandled: bool,
     pub not_a_packet: bool,
+    /// A rule that actively refused something, as against the default refusing
+    /// what no rule mentions. Different answers, counted apart.
+    pub refused_by_a_rule: bool,
     /// What the gate counted while the battery ran. A battery that changed no
     /// counter did not reach the gate at all.
     pub accepted_moved: u32,
@@ -1912,6 +2024,7 @@ pub fn test_the_gate() -> network_gate_report {
             protocol_unhandled: false,
             port_unhandled: false,
             not_a_packet: false,
+            refused_by_a_rule: false,
             accepted_moved: 0,
             refused_moved: 0,
         };
@@ -1943,6 +2056,39 @@ pub fn test_the_gate() -> network_gate_report {
     let port_unhandled = !offer_to_the_gate(mac, ours, 17, &wrong_port, true);
     let not_a_packet = !offer_to_the_gate(mac, ours, 1, &echo, false);
 
+    // And the one case only a policy can produce: a rule that actively refuses
+    // something, as against the default refusing what no rule mentions. The
+    // two are different answers and are counted apart, so a run where no rule
+    // ever fires cannot pass for one where the rules work.
+    //
+    // The rule goes on the end and is taken off again, leaving the policy as
+    // it was found. It fires despite the allow rules sitting ahead of it
+    // because none of them matches this port -- first MATCH wins, not first
+    // rule.
+    // A name of its own. Called `refused_before` at first, which SHADOWED the
+    // gate's own baseline above and left `refused_moved` measured against the
+    // policy's counter instead of the gate's.
+    let rule_refusals_before = arrival_policy::refused_by_rule();
+    let installed = published_policy::with_policy(|rules| {
+        rules.add(
+            arrival_policy::verdict::refuse,
+            arrival_policy::matching {
+                protocol: Some(17),
+                to_port: Some(9999),
+                ..arrival_policy::matching::anything()
+            },
+        )
+    })
+    .unwrap_or(false);
+    let refused_by_a_rule = if installed {
+        let turned_away = !offer_to_the_gate(mac, ours, 17, &wrong_port, true);
+        let fired = arrival_policy::refused_by_rule() > rule_refusals_before;
+        let _ = published_policy::with_policy(|rules| rules.forget_the_last());
+        turned_away && fired
+    } else {
+        false
+    };
+
     let cases = [
         echo_for_us,
         datagram_on_our_port,
@@ -1950,6 +2096,7 @@ pub fn test_the_gate() -> network_gate_report {
         protocol_unhandled,
         port_unhandled,
         not_a_packet,
+        refused_by_a_rule,
     ];
     network_gate_report {
         cases: cases.len() as u32,
@@ -1960,6 +2107,7 @@ pub fn test_the_gate() -> network_gate_report {
         protocol_unhandled,
         port_unhandled,
         not_a_packet,
+        refused_by_a_rule,
         accepted_moved: arrival_gate::accepted().saturating_sub(accepted_before),
         refused_moved: arrival_gate::turned_away().saturating_sub(refused_before),
     }
@@ -2060,7 +2208,7 @@ pub fn report_what_attention_has_done(
         .unwrap_or_default();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{},"asked_again":{},"asked_times":{},"ask_again_after":{},"asks_at_most":{},"renewals_sent":{},"renewals_refused":{},"lease_seconds":{},"renewal_moment_known":{},"frames_read":{},"frames_acted_on":{},"answers_heard":{},"sent_after_waiting":{},"held_answerable":{},"questions_outstanding":{},"gate_accepted":{},"gate_turned_away":{},"turned_away_elsewhere":{},"turned_away_protocol":{},"turned_away_port":{},"datagrams":{},"leases_reread":{},"renewal_forced":{},"gate_cases":{},"gate_as_expected":{},"case_echo_for_us":{},"case_datagram_on_our_port":{},"case_addressed_elsewhere":{},"case_protocol_unhandled":{},"case_port_unhandled":{},"case_not_a_packet":{},"gate_accepted_moved":{},"gate_refused_moved":{}}}"#,
+        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{},"asked_again":{},"asked_times":{},"ask_again_after":{},"asks_at_most":{},"renewals_sent":{},"renewals_refused":{},"lease_seconds":{},"renewal_moment_known":{},"frames_read":{},"frames_acted_on":{},"answers_heard":{},"sent_after_waiting":{},"held_answerable":{},"questions_outstanding":{},"gate_accepted":{},"gate_turned_away":{},"turned_away_elsewhere":{},"turned_away_protocol":{},"turned_away_port":{},"datagrams":{},"leases_reread":{},"renewal_forced":{},"gate_cases":{},"gate_as_expected":{},"case_echo_for_us":{},"case_datagram_on_our_port":{},"case_addressed_elsewhere":{},"case_protocol_unhandled":{},"case_port_unhandled":{},"case_not_a_packet":{},"case_refused_by_a_rule":{},"gate_accepted_moved":{},"gate_refused_moved":{},"policy_rules":{},"policy_default_refuses":{},"allowed_by_rule":{},"refused_by_rule":{},"refused_by_default":{}}}"#,
         passes,
         done.rounds,
         done.declined,
@@ -2099,8 +2247,14 @@ pub fn report_what_attention_has_done(
         gate.protocol_unhandled,
         gate.port_unhandled,
         gate.not_a_packet,
+        gate.refused_by_a_rule,
         gate.accepted_moved,
-        gate.refused_moved
+        gate.refused_moved,
+        done.policy_rules,
+        done.policy_default_refuses,
+        done.allowed_by_rule,
+        done.refused_by_rule,
+        done.refused_by_default
     );
 }
 
