@@ -17,11 +17,10 @@ open.
 
 ### Android linker
 
-[The Android linker](adr/0366-protect-bionic-libc-globals.md) now initializes
-its four pages of libc globals between two read-only intervals. Next,
-return the original thread ID from the pending `gettid()` and observe
-Bionic's next request. Check that the registered word still names that
-thread and that the globals and RELRO pages remain read-only.
+[The next Android launch](adr/0367-recheck-bionic-thread-identity.md)
+checks both `gettid()` replies after Bionic initializes its libc globals.
+The next allocation needs a separate writable page while the registered
+thread word, signal stack guard and read-only pages remain intact.
 Signal delivery and application entry remain separate milestones.
 
 ### Desktop and file model
