@@ -1,5 +1,15 @@
 #[path = "line_editor.rs"]
 mod editing;
+#[cfg(not(feature = "virtio_network_probe"))]
+mod firewall_words;
+
+/// `firewall` in the help record, in the builds that have it. One copy of each
+/// command list rather than four, so a build's list cannot drift from what it
+/// answers.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+const firewall_in_help: &str = r#","firewall""#;
+#[cfg(any(test, feature = "virtio_network_probe"))]
+const firewall_in_help: &str = "";
 mod language;
 
 use crate::console::{screen_console, serial_port};
@@ -101,6 +111,14 @@ fn run_session(
     // paths are exercised by unit tests and by nothing a run can see.
     #[cfg(feature = "network_idle_probe")]
     let gate = crate::arch::test_the_gate();
+    // And type at the firewall, through `dispatch`, the way a person would.
+    //
+    // The grammar has its own tests and the policy has its own tests; neither
+    // shows that the WORD reaches them. `classify` has to return the verb, the
+    // match arm has to be there, and the arch functions have to be exported --
+    // three joins, every one of which compiles clean while doing nothing.
+    #[cfg(feature = "network_idle_probe")]
+    let _ = the_firewall_surface(&mut screen, serial);
 
     loop {
         // One pass of the network's periodic attention, before looking for
@@ -260,6 +278,224 @@ fn write_prompt(screen: &mut screen_console, serial: &mut serial_port, sequence:
     );
 }
 
+/// `firewall` -- show or change what this host accepts off the wire.
+///
+/// # What this does not do
+///
+/// Nothing here survives a restart. The rules go back to what the boot path
+/// sets every time, so this is a surface for **trying** a policy, not for
+/// keeping one. A rule somebody relies on belongs in the boot path until there
+/// is somewhere to write one down.
+///
+/// Every outcome is also written to the serial log, including the refusals,
+/// because a policy change nobody can see afterwards is how a host ends up
+/// with rules nobody remembers setting.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+fn the_firewall_command(
+    screen: &mut screen_console,
+    serial: &mut serial_port,
+    sequence: u64,
+    arguments: &str,
+) -> &'static str {
+    use firewall_words::{asked, read, unread_named};
+
+    let wanted = match read(arguments) {
+        Ok(wanted) => wanted,
+        Err(why) => {
+            let _ = writeln!(screen, "firewall: {} -- try: firewall", unread_named(why));
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"bootstrap_shell.firewall","level":"warn","sequence":{sequence},"did":"refused","why":"{}"}}"#,
+                unread_named(why)
+            );
+            return "unreadable";
+        }
+    };
+
+    match wanted {
+        asked::show => {
+            let mut held = [crate::arch::firewall_rule {
+                allows: false,
+                protocol: None,
+                to_port: None,
+                from: None,
+            }; crate::arch::firewall_room()];
+            let counted = crate::arch::firewall_rules(&mut held);
+            let refuses = crate::arch::firewall_default_refuses();
+            for (at, rule) in held.iter().take(counted).enumerate() {
+                let _ = write!(
+                    screen,
+                    "{at}  {}",
+                    if rule.allows { "allow " } else { "refuse" }
+                );
+                match rule.protocol {
+                    Some(1) => {
+                        let _ = write!(screen, " icmp");
+                    }
+                    Some(6) => {
+                        let _ = write!(screen, " tcp");
+                    }
+                    Some(17) => {
+                        let _ = write!(screen, " udp");
+                    }
+                    // A protocol with no name here is still shown by number.
+                    // Hiding it would make the rule look wider than it is.
+                    Some(other) => {
+                        let _ = write!(screen, " protocol {other}");
+                    }
+                    None => {}
+                }
+                if let Some(port) = rule.to_port {
+                    let _ = write!(screen, " port {port}");
+                }
+                if let Some((address, mask)) = rule.from {
+                    let _ = write!(
+                        screen,
+                        " from {}.{}.{}.{}/{}",
+                        address[0],
+                        address[1],
+                        address[2],
+                        address[3],
+                        u32::from_be_bytes(mask).count_ones()
+                    );
+                }
+                if rule.protocol.is_none() && rule.to_port.is_none() && rule.from.is_none() {
+                    let _ = write!(screen, " anything");
+                }
+                let _ = writeln!(screen);
+            }
+            let _ = writeln!(
+                screen,
+                "    otherwise {}  ({counted} of {} rules)",
+                if refuses { "refuse" } else { "allow" },
+                crate::arch::firewall_room()
+            );
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"bootstrap_shell.firewall","level":"info","sequence":{sequence},"did":"show","rules":{counted},"room":{},"default_refuses":{refuses}}}"#,
+                crate::arch::firewall_room()
+            );
+            "ok"
+        }
+        asked::add { allows, matching } => {
+            let added = crate::arch::firewall_add(
+                allows,
+                matching.protocol,
+                matching.to_port,
+                matching.from,
+            );
+            if added {
+                let _ = writeln!(screen, "firewall: rule added");
+            } else {
+                // Full, or the policy is held. Said plainly either way: a rule
+                // somebody believes is in force and is not is the worst
+                // outcome this command has.
+                let _ = writeln!(
+                    screen,
+                    "firewall: NOT added -- no room, or the policy is in use"
+                );
+            }
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"bootstrap_shell.firewall","level":"info","sequence":{sequence},"did":"add","allows":{allows},"added":{added}}}"#
+            );
+            if added { "ok" } else { "refused" }
+        }
+        asked::set_default { refuses } => {
+            let set = crate::arch::firewall_set_default(refuses);
+            if set && !refuses {
+                // Worth saying out loud. It does not open a protocol nothing
+                // handles -- capability is a separate check -- but it does
+                // mean a packet is accepted because no rule objected.
+                let _ = writeln!(
+                    screen,
+                    "firewall: default is now ALLOW -- what no rule matches is accepted"
+                );
+            } else if set {
+                let _ = writeln!(screen, "firewall: default is now refuse");
+            } else {
+                let _ = writeln!(screen, "firewall: NOT set -- the policy is in use");
+            }
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"bootstrap_shell.firewall","level":"info","sequence":{sequence},"did":"default","refuses":{refuses},"set":{set}}}"#
+            );
+            if set { "ok" } else { "refused" }
+        }
+        asked::forget => {
+            let dropped = crate::arch::firewall_forget_last();
+            let _ = writeln!(
+                screen,
+                "{}",
+                if dropped {
+                    "firewall: last rule taken off"
+                } else {
+                    "firewall: nothing to take off"
+                }
+            );
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"bootstrap_shell.firewall","level":"info","sequence":{sequence},"did":"forget","dropped":{dropped}}}"#
+            );
+            "ok"
+        }
+    }
+}
+
+/// Type at the firewall the way a person would, and report what happened.
+///
+/// Goes through `dispatch`, not through `the_firewall_command`, because the
+/// thing under test is whether the WORD gets there.
+///
+/// Leaves the policy as it found it: every rule this adds, it takes back off.
+/// A probe that widened the live policy and left it widened would be a hole
+/// opened by the thing meant to check there was not one.
+#[cfg(feature = "network_idle_probe")]
+fn the_firewall_surface(screen: &mut screen_console, serial: &mut serial_port) -> bool {
+    let mut held = [crate::arch::firewall_rule {
+        allows: false,
+        protocol: None,
+        to_port: None,
+        from: None,
+    }; crate::arch::firewall_room()];
+    let before = crate::arch::firewall_rules(&mut held);
+
+    // Reached at all: an unknown verb returns `false` from dispatch's own
+    // reckoning, so a reachable one has to be told apart from a refused one by
+    // what it DOES, not by what dispatch returns.
+    let _ = dispatch("firewall", "", 9001, screen, serial, false);
+    let _ = dispatch("firewall", "allow tcp port 7", 9002, screen, serial, false);
+    let after_adding = crate::arch::firewall_rules(&mut held);
+    let added = after_adding == before + 1;
+    // The rule that arrived is the rule that was typed, not a default-shaped
+    // one that happens to count the same.
+    let typed_through = held[after_adding.saturating_sub(1)];
+    let as_typed = typed_through.allows
+        && typed_through.protocol == Some(6)
+        && typed_through.to_port == Some(7)
+        && typed_through.from.is_none();
+
+    let _ = dispatch("firewall", "allow sctp", 9003, screen, serial, false);
+    let unread_changed_nothing = crate::arch::firewall_rules(&mut held) == after_adding;
+
+    let _ = dispatch("firewall", "forget", 9004, screen, serial, false);
+    let forgotten = crate::arch::firewall_rules(&mut held) == before;
+
+    let _ = dispatch("firewall", "default allow", 9005, screen, serial, false);
+    let opened = !crate::arch::firewall_default_refuses();
+    let _ = dispatch("firewall", "default refuse", 9006, screen, serial, false);
+    let closed_again = crate::arch::firewall_default_refuses();
+
+    let every_one =
+        added && as_typed && unread_changed_nothing && forgotten && opened && closed_again;
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"bootstrap_shell.firewall.surface","level":"info","rules_before":{before},"added":{added},"as_typed":{as_typed},"unread_changed_nothing":{unread_changed_nothing},"forgotten":{forgotten},"default_opened":{opened},"default_closed_again":{closed_again},"as_found":{},"every_one":{every_one}}}"#,
+        crate::arch::firewall_rules(&mut held) == before && closed_again
+    );
+    every_one
+}
+
 fn dispatch(
     command: &str,
     arguments: &str,
@@ -282,6 +518,8 @@ fn dispatch(
             let _ = writeln!(screen, "about      describe this environment");
             let _ = writeln!(screen, "clear      clear the display");
             let _ = writeln!(screen, "echo TEXT  display literal text");
+            #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+            let _ = writeln!(screen, "firewall   show or change what this host accepts");
             #[cfg(any(feature = "desktop_dev", feature = "workspace_dev"))]
             if return_to_desktop {
                 let _ = writeln!(screen, "desktop    open the development desktop");
@@ -290,17 +528,19 @@ fn dispatch(
             if return_to_desktop {
                 let _ = writeln!(
                     serial,
-                    r#"{{"schema":1,"event":"bootstrap_shell.result","level":"info","sequence":{sequence},"kind":"help","commands":["help","version","about","clear","echo","desktop"]}}"#
+                    r#"{{"schema":1,"event":"bootstrap_shell.result","level":"info","sequence":{sequence},"kind":"help","commands":["help","version","about","clear","echo"{firewall_in_help},"desktop"]}}"#
                 );
             }
             if !return_to_desktop {
                 let _ = writeln!(
                     serial,
-                    r#"{{"schema":1,"event":"bootstrap_shell.result","level":"info","sequence":{sequence},"kind":"help","commands":["help","version","about","clear","echo"]}}"#
+                    r#"{{"schema":1,"event":"bootstrap_shell.result","level":"info","sequence":{sequence},"kind":"help","commands":["help","version","about","clear","echo"{firewall_in_help}]}}"#
                 );
             }
             "ok"
         }
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        builtin_kind::firewall => the_firewall_command(screen, serial, sequence, arguments),
         builtin_kind::version => {
             let _ = writeln!(
                 screen,

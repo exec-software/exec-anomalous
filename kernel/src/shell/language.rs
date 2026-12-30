@@ -14,6 +14,16 @@ pub enum builtin_kind {
     about,
     clear,
     echo,
+    /// The firewall's rules: what this host accepts off the wire.
+    ///
+    /// Not behind a development feature. A policy nobody can read is a policy
+    /// nobody can check, and this one is in force in every build that has a
+    /// network at all -- which is every build but the virtio probe, where
+    /// there is no policy to show, so there is no word for it either. A verb
+    /// gated one way and called the other breaks that build, which is how this
+    /// was found.
+    #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+    firewall,
     #[cfg(any(feature = "desktop_dev", feature = "workspace_dev"))]
     desktop,
     unknown,
@@ -28,6 +38,8 @@ impl builtin_kind {
             Self::about => "about",
             Self::clear => "clear",
             Self::echo => "echo",
+            #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+            Self::firewall => "firewall",
             #[cfg(any(feature = "desktop_dev", feature = "workspace_dev"))]
             Self::desktop => "desktop",
             Self::unknown => "unknown",
@@ -60,6 +72,17 @@ pub fn classify(command: &str) -> builtin_kind {
         builtin_kind::clear
     } else if command.eq_ignore_ascii_case("echo") {
         builtin_kind::echo
+    } else if cfg!(all(not(test), not(feature = "virtio_network_probe")))
+        && command.eq_ignore_ascii_case("firewall")
+    {
+        #[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+        {
+            builtin_kind::firewall
+        }
+        #[cfg(any(test, feature = "virtio_network_probe"))]
+        {
+            builtin_kind::unknown
+        }
     } else {
         builtin_kind::unknown
     }

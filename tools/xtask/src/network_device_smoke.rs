@@ -417,7 +417,91 @@ const attention_event: &str = "kernel.network_device.attention";
 /// separate image: every other smoke image stops at `qemu_exit_success` well
 /// before `shell::run`, so **no smoke run has ever reached the kernel's idle
 /// loop**. This one does.
+/// The firewall's surface: did the typed word reach the policy?
+///
+/// A separate record and a separate check, because the grammar's own tests and
+/// the policy's own tests both pass while the WORD reaches neither.
+fn verify_the_surface(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(surface_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{surface_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!(
+            "the transcript carried no `{surface_event}`, so nothing typed at \
+             the firewall. The grammar and the policy both have their own \
+             tests, and both pass with the verb unwired"
+        ));
+    };
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    // Each named on its own, because the control that unwires the verb leaves
+    // THREE of these true: a check satisfied by nothing happening cannot tell
+    // you anything happened.
+    if !yes("added") {
+        return Err(
+            "a typed rule did not reach the policy. The verb is not wired, or \
+             the policy would not take it"
+                .to_string(),
+        );
+    }
+    if !yes("as_typed") {
+        return Err(
+            "a rule reached the policy but not the rule that was typed. A \
+             clause was dropped between the words and the rule -- which is a \
+             policy nobody set, and counting the rules would not have caught it"
+                .to_string(),
+        );
+    }
+    if !yes("unread_changed_nothing") {
+        return Err(
+            "a line the grammar could not read still changed the policy. A \
+             half-applied rule is worse than a refused one"
+                .to_string(),
+        );
+    }
+    if !yes("forgotten") {
+        return Err("a rule could be added and not taken back off".to_string());
+    }
+    if !yes("default_opened") || !yes("default_closed_again") {
+        return Err(
+            "the default could not be set both ways from the surface, so a \
+             run cannot show it is read rather than assumed"
+                .to_string(),
+        );
+    }
+    if !yes("as_found") {
+        return Err(
+            "the surface did not leave the policy as it found it. A probe that \
+             widens the live policy and leaves it widened is a hole opened by \
+             the thing meant to check there was not one"
+                .to_string(),
+        );
+    }
+    if !yes("every_one") {
+        return Err("the surface reported a failure of its own".to_string());
+    }
+    Ok(())
+}
+
+/// What the firewall's surface reported, if it ran.
+const surface_event: &str = "bootstrap_shell.firewall.surface";
+
 pub fn verify_idle_transcript(transcript: &str) -> Result<(), String> {
+    verify_the_surface(transcript)?;
     let mut seen = None;
     for line in transcript.lines() {
         let line = line.trim();
@@ -3087,6 +3171,8 @@ mod tests {
         concat!(
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1"}"#,
             "\n",
+            r#"{"schema":1,"event":"bootstrap_shell.firewall.surface","level":"info","rules_before":2,"added":true,"as_typed":true,"unread_changed_nothing":true,"forgotten":true,"default_opened":true,"default_closed_again":true,"as_found":true,"every_one":true}"#,
+            "\n",
             r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":6,"asked_times":4,"ask_again_after":25,"asks_at_most":4,"renewals_sent":0,"renewals_refused":0,"lease_seconds":86400,"renewal_moment_known":true,"frames_read":2,"frames_acted_on":2,"answers_heard":11,"sent_after_waiting":2,"held_answerable":true,"questions_outstanding":3,"gate_accepted":4,"gate_turned_away":5,"turned_away_elsewhere":1,"turned_away_protocol":0,"turned_away_port":0,"datagrams":2,"leases_reread":1,"renewal_forced":true,"gate_cases":7,"gate_as_expected":7,"case_echo_for_us":true,"case_datagram_on_our_port":true,"case_addressed_elsewhere":true,"case_protocol_unhandled":true,"case_port_unhandled":true,"case_not_a_packet":true,"case_refused_by_a_rule":true,"gate_accepted_moved":2,"gate_refused_moved":5,"policy_rules":2,"policy_default_refuses":true,"allowed_by_rule":4,"refused_by_rule":1,"refused_by_default":2}"#,
         )
         .to_string()
@@ -3352,6 +3438,83 @@ mod tests {
             error.contains("two independent sources and they disagree"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_transcript_with_no_surface_record_is_refused() {
+        let idle = good_idle()
+            .lines()
+            .filter(|line| !line.contains("firewall.surface"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("nothing typed at"), "{error}");
+    }
+
+    #[test]
+    fn a_rule_that_never_reached_the_policy_is_refused() {
+        let idle = good_idle().replace(r#""added":true"#, r#""added":false"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("did not reach the policy"), "{error}");
+    }
+
+    #[test]
+    fn a_rule_that_is_not_the_rule_typed_is_refused() {
+        // The control that mattered: a clause dropped between the words and
+        // the rule leaves `added` true, so counting the rules passes.
+        let idle = good_idle().replace(r#""as_typed":true"#, r#""as_typed":false"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("not the rule that was typed"), "{error}");
+    }
+
+    #[test]
+    fn an_unreadable_line_that_changed_the_policy_is_refused() {
+        let idle = good_idle().replace(
+            r#""unread_changed_nothing":true"#,
+            r#""unread_changed_nothing":false"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("half-applied"), "{error}");
+    }
+
+    #[test]
+    fn a_rule_that_cannot_be_taken_back_off_is_refused() {
+        let idle = good_idle().replace(r#""forgotten":true"#, r#""forgotten":false"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("taken back off"), "{error}");
+    }
+
+    #[test]
+    fn a_default_that_cannot_be_set_both_ways_is_refused() {
+        for field in ["default_opened", "default_closed_again"] {
+            let idle = good_idle().replace(
+                &format!(r#""{field}":true"#),
+                &format!(r#""{field}":false"#),
+            );
+            let error = verify_idle_transcript(&idle).unwrap_err();
+            assert!(error.contains("both ways"), "{field}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_surface_that_left_the_policy_wider_is_refused() {
+        // A probe that widens the live policy and leaves it widened is a hole
+        // opened by the thing meant to check there was not one.
+        let idle = good_idle().replace(r#""as_found":true"#, r#""as_found":false"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("as it found it"), "{error}");
+    }
+
+    #[test]
+    fn two_surface_records_are_refused() {
+        let surface = good_idle()
+            .lines()
+            .find(|line| line.contains("firewall.surface"))
+            .expect("the surface record")
+            .to_string();
+        let idle = format!("{}\n{surface}", good_idle());
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("more than once"), "{error}");
     }
 
     #[test]
