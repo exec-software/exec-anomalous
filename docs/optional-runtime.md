@@ -233,6 +233,10 @@ done
 The direct client prints `anomalous`. The second prints `relocated`.
 It imports only `_write` and `__exit` from bindings. The guest still
 finds reply through bindings and runs reply's initializer first.
+Each live discovery log has 24 records, including six reports from the
+kernel's network checks with no NIC attached. Replay also accepts older
+18-record logs that predate those checks.
+
 Compare the `discovered` records across the two memory sizes. All three
 bases must move, while the client digest stays the same. Swapping the
 programs during log replay must fail. Keep the two checked libraries
@@ -350,7 +354,8 @@ done
 
 Use the [hosted renderer prerequisites](#hosted-radeon-renderer) plus
 GNU objcopy, Linux memfd support, Python 3, QEMU x86-64 with Q35 and ivshmem-plain,
-and a GTK display for interactive use. Headless checks need no GTK session.
+an ISA serial device with a socket backend, and a GTK display for interactive use.
+Headless checks need no GTK session.
 Use a trusted host and checkout. The renderer receives drawing commands
 and can see the desktop pixels.
 
@@ -371,6 +376,15 @@ QEMU** alongside **QEMU standard VGA** and **Threshold framebuffer**.
 Press **Esc** then **Q** to return to the guest shell. Close the QEMU
 window to release both processes. Restart the VM to obtain a fresh queue.
 
+The launcher gives [Vesper a private wake channel](adr/0357-wake-the-queued-desktop.md).
+In the guest log, `workspace.queue_ready` reports `irq3` when the guest
+can use COM2. A true `woke` on `workspace.queue_complete` means that
+the handler received data during that wait. A result can arrive before
+the guest sleeps, or a timer can wake it first. Neither case needs a byte.
+To compare with the original path, pass `--timer-only` to
+`scripts/uniscreen-queue.py` with an existing renderer binary. This also
+works with a renderer built before the optional `--wake-fd` argument.
+
 Look for `Vesper queue final paint packs RGB8` in the renderer log.
 The [last paint pass](adr/0280-use-gpu-packed-rgb-for-uniscreen.md)
 packs RGB8 directly in guest row order. The host keeps the alpha bytes
@@ -381,10 +395,15 @@ It checks the receipt on both sides of the copy. A changed receipt
 discards the frame before the first display write.
 
 On a matching 24-bit Q35 display, the guest
-[groups four pixels into three aligned writes](adr/0281-present-queued-rgb8-in-aligned-words.md).
+[writes eight pixels in three 64-bit transfers](adr/0359-widen-queued-framebuffer-transfers.md)
+when the base and row pitch are eight-byte aligned. Four-byte alignment
+keeps the [32-bit transfers](adr/0281-present-queued-rgb8-in-aligned-words.md).
 It then reads back the entire frame before reporting
 `workspace_service.frame_presented`. CPU replay and other framebuffer
-layouts retain the ordinary presenter.
+layouts retain the ordinary presenter. If a display comparison fails,
+the workspace withdraws with reason `frame_readback`. Its frame count
+includes only previously verified frames. A renderer timeout follows
+the separate CPU replay path.
 
 The headless commands boot the same image first without the device,
 then with the requested renderer. They compare every rendered frame
@@ -420,8 +439,10 @@ Start with the checks that need no physical GPU or libdrm.
 The packet check uses the NIL SDK, a C compiler and binutils. It exercises
 the strict VM, native adapter, transfer ordering and guest entry. The guest check also needs
 the Uniscreen build tools, GNU objcopy, Linux memfd, Python 3 and QEMU
-with Q35 and ivshmem-plain. It boots a CPU reference, then reads the
-actual requests from two queued boots. It replies with the wrong SDM1
+with Q35, ivshmem-plain and socket-backed ISA serial. It boots a CPU
+reference. A simulated peer supplies two known frames for each of SDM1
+and SDM2 with early, duplicate and missing wake bytes. Two more boots
+omit COM2. The peer replies with the wrong SDM1
 destination and, separately, the wrong SDM2 command page with a correct
 slot. Both guests must retire the queue with `sdma_receipt` and match the
 reference desk and following tab change byte for byte.

@@ -1,5 +1,19 @@
 # Native execution and compatibility readiness
 
+## Darwin x86-64 boot evidence (2026-12-29)
+
+All six Darwin profiles boot without a NIC. Require 14 boot records.
+After `kernel.memory.ready`, the network probe must report an absent
+device. Between `boot.ready` and `kernel.interrupts.ready`, require
+the armed, question, clock, expiry and renewal reports in that order.
+No line is published and no address or lease is acquired. The clock
+must advance and the single timed packet must expire after its wait
+budget. Check these records before verifying the eight shared boot
+records and the profile-specific application events.
+
+Offline replay also accepts archived logs with exactly the earlier
+eight-record boot sequence. A partial network sequence is invalid.
+
 ## Darwin x86-64 image discovery (2026-12-28)
 
 The opt-in profile from [ADR 0314](../../docs/adr/0314-discover-darwin-images-at-boot.md)
@@ -36,7 +50,7 @@ call site through the expected stub and slot. The observed errno sequence
 must be 0, 9, 9. Compare stdout to the ten bytes preceding the single
 terminating NUL in the client constant. Require status zero and full
 resource restoration. Log replay requires the original program and the
-two providers. The 18 records include the client digest, placements,
+two providers. The 24 records include the client digest, placements,
 dependency and import counts, exact bindings and initialized addresses.
 Reject a swapped program, a stale placement or any missing or extra field.
 
@@ -75,7 +89,7 @@ with R12 and R13 clear. The C frame continuations are `0x10000046b`,
 `0x1000004de` and resume at `0x10000338d`. Exit saves `0x1000033bd`
 and never returns.
 
-Require 17 records. The `bound` event follows `ready`. The
+Require 23 records. The `bound` event follows `ready`. The
 `initialized` event reports the observed marker and checked library
 addresses before the first write result. The `runtime` event identifies
 `c11-startup` with the same signed results and errno sequence as the

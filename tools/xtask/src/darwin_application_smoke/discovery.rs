@@ -87,7 +87,7 @@ impl program {
     pub(super) fn attach(&self, command: &mut Command) -> Result<(), String> {
         // Use the bounded snapshot, even if the caller's file changes during
         // the build. QEMU reads only these two files, never a caller's path.
-        command.args(["-snapshot", "-nic", "none"]);
+        command.arg("-snapshot");
         let info = self.descriptor()?;
         for (name, data) in [("info", &info), ("client", &self.bytes)] {
             let path = directory()?.join(format!("{}.{name}", self.digest));
@@ -224,7 +224,13 @@ pub(crate) fn replay(path: &Path, log: &Path) -> Result<(), String> {
     let program = program::new(linux_process::read_bounded(path, limit)?)?;
     let bytes = linux_process::read_bounded(log, transcript_limit as u64)?;
     let transcript = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8 in Darwin log")?;
-    verify_evidence(profile::discovery, transcript, Some(&program)).map(|_| ())
+    verify_evidence(
+        profile::discovery,
+        transcript,
+        Some(&program),
+        boot::source::replay,
+    )
+    .map(|_| ())
 }
 
 fn logs(label: &str) -> Result<[PathBuf; 2], String> {

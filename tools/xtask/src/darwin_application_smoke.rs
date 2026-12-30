@@ -1,6 +1,7 @@
 //! Package the raw or runtime-linked Mach-O alongside the Ny veil. All
 //! profiles share the boot and ELF checks, with distinct transcript contracts.
 use super::*;
+mod boot;
 pub(super) mod discovery;
 pub(super) const discovery_feature: &str = "darwin_discovery_test";
 
@@ -466,6 +467,8 @@ fn run_size(
     command.args([
         "-cpu",
         "Nehalem",
+        "-nic",
+        "none",
         "-display",
         "none",
         "-monitor",
@@ -485,7 +488,7 @@ fn run_size(
             ));
         }
         evidence = Some((
-            verify_evidence(kind, transcript, program)?,
+            verify_evidence(kind, transcript, program, boot::source::live)?,
             transcript.to_owned(),
         ));
         Ok(())
@@ -500,39 +503,38 @@ pub(super) fn replay(kind: profile, path: &Path) -> Result<(), String> {
 }
 
 fn verify_records(kind: profile, transcript: &str) -> Result<run_evidence, String> {
-    verify_evidence(kind, transcript, None)
+    verify_evidence(kind, transcript, None, boot::source::replay)
 }
 
 fn verify_evidence(
     kind: profile,
     transcript: &str,
     program: Option<&discovery::program>,
+    source: boot::source,
 ) -> Result<run_evidence, String> {
     if transcript.len() > transcript_limit {
         return Err("Darwin transcript exceeds 16 KiB".into());
     }
-    let record_count = match kind {
+    let legacy_count = match kind {
         profile::application => 14,
         profile::runtime | profile::c => 15,
         profile::dynamic => 16,
         profile::startup => 17,
         profile::discovery => 18,
     };
-    let mut records = Vec::with_capacity(record_count);
+    let max_records = legacy_count + boot::network_records;
+    let mut records = Vec::with_capacity(max_records);
     for line in transcript.lines() {
         if line.is_empty()
             || line.trim() != line
             || line.len() > 4096
-            || records.len() == record_count
+            || records.len() == max_records
         {
             return Err("empty, padded, extra or oversized Darwin record".into());
         }
         records.push(json_parser::new(line).parse_record()?);
     }
-    if records.len() != record_count {
-        return Err("incomplete Darwin lifecycle".into());
-    }
-    native_manifest_smoke::verify_boot(&records[..8])?;
+    boot::verify(&mut records, legacy_count, source)?;
 
     // These are fixed expectations from the reviewed image, independent of
     // what the kernel decodes. Each resume address immediately follows a
@@ -778,7 +780,7 @@ fn verify_evidence(
         }
     }
 
-    let passed = &records[record_count - 1];
+    let passed = &records[records.len() - 1];
     let event = "kernel.darwin_application_test.passed";
     require_control_header(
         passed,
@@ -817,6 +819,79 @@ mod tests {
             ])
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn current_boot(legacy: &str) -> String {
+        let mut lines: Vec<_> = legacy.lines().collect();
+        lines.insert(5, r#"{"schema":1,"event":"kernel.network_device","level":"info","opened":false,"refusal":"absent","mac":"00:00:00:00:00:00","buffers":0,"kept":false}"#);
+        lines.splice(8..8, [
+            r#"{"schema":1,"event":"kernel.network_device.armed","level":"info","published":false,"line":255,"unmasked":false,"serviced":0,"unreadable":0,"last_signal":0,"pin_asserted":false,"still_unmasked":false}"#,
+            r#"{"schema":1,"event":"kernel.network_device.question","level":"info","asked":false,"why_unasked":"no_address_of_ours","frames":0,"answered":false,"holder_matches_what_we_knew":false,"polls":0}"#,
+            r#"{"schema":1,"event":"kernel.network_device.clock","level":"info","reading_available":true,"refused_before_arming":false,"refusals":0,"grants":11,"before":0,"after":1,"advanced":true,"reads":10,"ticks_a_second":99}"#,
+            r#"{"schema":1,"event":"kernel.network_device.expiry","level":"info","reading_available":true,"held_with_a_time":true,"waiting_before":1,"unknown_time_before":0,"longest_wait_before":0,"swept_early":0,"waited_ticks":101,"reads":1024,"swept":1,"waiting_after":0,"longest_wait_after":0,"waits_for":100}"#,
+            r#"{"schema":1,"event":"kernel.network_device.renewal","level":"info","lease_seconds":0,"lease_named":false,"moment_is_known":false,"moment":0,"asked":false,"to_a_known_server":false,"refusal":"no_address_of_ours","acknowledged":false,"granted_again_for":0,"polls":0,"renewals":0}"#,
+        ]);
+        lines.join("\n")
+    }
+
+    #[test]
+    fn darwin_live_boot_requires_every_network_report_in_order() {
+        let legacy = valid();
+        let log = current_boot(&legacy);
+        let live =
+            |text: &str| verify_evidence(profile::application, text, None, boot::source::live);
+        assert!(live(&legacy).is_err());
+        verify_records(profile::application, &legacy).unwrap();
+        verify_records(profile::application, &log).unwrap();
+        let evidence = live(&log).unwrap();
+        assert_eq!(evidence.free_frames, 20_000);
+        assert_eq!(&evidence.stdout, b"anomalous\n");
+        let lines: Vec<_> = log.lines().collect();
+        for index in [5, 8, 9, 10, 11, 12] {
+            let mut short = lines.clone();
+            short.remove(index);
+            let mut duplicate = lines.clone();
+            duplicate.insert(index, lines[index]);
+            let mut reordered = lines.clone();
+            reordered.swap(index, index + 1);
+            for changed in [short, duplicate, reordered] {
+                let text = changed.join("\n");
+                assert!(live(&text).is_err());
+                assert!(verify_records(profile::application, &text).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn darwin_rejects_inconsistent_no_device_reports() {
+        let log = current_boot(&valid());
+        for (before, after) in [
+            (r#""opened":false"#, r#""opened":true"#),
+            (r#""refusal":"absent""#, r#""refusal":"absent","extra":0"#),
+            (r#""line":255"#, r#""line":5"#),
+            (r#""answered":false"#, r#""answered":true"#),
+            (r#""grants":11"#, r#""grants":10"#),
+            (r#""after":1"#, r#""after":0"#),
+            (
+                r#""reads":10,"ticks_a_second"#,
+                r#""reads":4194305,"ticks_a_second"#,
+            ),
+            (r#""reads":1024"#, r#""reads":67108865"#),
+            (r#""waited_ticks":101"#, r#""waited_ticks":100"#),
+            (r#""swept":1"#, r#""swept":0"#),
+            (r#""acknowledged":false"#, r#""acknowledged":true"#),
+            (
+                "kernel.network_device.renewal",
+                "kernel.network_device.unexpected",
+            ),
+        ] {
+            let changed = log.replacen(before, after, 1);
+            assert_ne!(changed, log, "{before}");
+            assert!(
+                verify_records(profile::application, &changed).is_err(),
+                "{after}"
+            );
+        }
     }
 
     fn valid_runtime() -> String {
