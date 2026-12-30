@@ -278,6 +278,75 @@ fn write_prompt(screen: &mut screen_console, serial: &mut serial_port, sequence:
     );
 }
 
+/// Each rule, as data.
+///
+/// # Why one record per rule
+///
+/// Printing them to the screen told a person and nobody else. Anything that
+/// wants to *show* this -- a settings pane, a reader of a run -- needs the
+/// rules themselves, and a count is not the rules.
+///
+/// One flat record each rather than one record carrying a list, because the
+/// reader on the other end takes scalars and refuses an array outright. That
+/// is a limit worth keeping: a rule per line stays greppable, and a run with
+/// four rules reads as four lines rather than one long one.
+///
+/// `when` says which moment a rule was read at -- `opening` for the policy the
+/// boot path set, `asked` for an answer to somebody typing `show`. Without it
+/// two readings are indistinguishable, and a reader cannot tell the policy in
+/// force from the one this host started with.
+///
+/// **`null` is any.** Not a zero and not an absent field: there is no spare
+/// value in a protocol or port, so a zero standing for any would be a rule
+/// about whatever number got picked, and an absent field cannot be told from
+/// one a writer forgot.
+#[cfg(all(not(test), not(feature = "virtio_network_probe")))]
+pub(crate) fn report_the_rules(
+    serial: &mut serial_port,
+    when: &str,
+    rules: &[crate::arch::firewall_rule],
+) {
+    for (at, rule) in rules.iter().enumerate() {
+        let _ = write!(
+            serial,
+            r#"{{"schema":1,"event":"bootstrap_shell.firewall.rule","level":"info","when":"{when}","at":{at},"allows":{},"#,
+            rule.allows
+        );
+        match rule.protocol {
+            Some(protocol) => {
+                let _ = write!(serial, r#""protocol":{protocol},"#);
+            }
+            None => {
+                let _ = write!(serial, r#""protocol":null,"#);
+            }
+        }
+        match rule.to_port {
+            Some(port) => {
+                let _ = write!(serial, r#""to_port":{port},"#);
+            }
+            None => {
+                let _ = write!(serial, r#""to_port":null,"#);
+            }
+        }
+        match rule.from {
+            Some((address, mask)) => {
+                let _ = writeln!(
+                    serial,
+                    r#""from":"{}.{}.{}.{}","from_prefix":{}}}"#,
+                    address[0],
+                    address[1],
+                    address[2],
+                    address[3],
+                    u32::from_be_bytes(mask).count_ones()
+                );
+            }
+            None => {
+                let _ = writeln!(serial, r#""from":null,"from_prefix":null}}"#);
+            }
+        }
+    }
+}
+
 /// `firewall` -- show or change what this host accepts off the wire.
 ///
 /// # What this does not do
@@ -370,6 +439,7 @@ fn the_firewall_command(
                 if refuses { "refuse" } else { "allow" },
                 crate::arch::firewall_room()
             );
+            report_the_rules(serial, "asked", &held[..counted]);
             let _ = writeln!(
                 serial,
                 r#"{{"schema":1,"event":"bootstrap_shell.firewall","level":"info","sequence":{sequence},"did":"show","rules":{counted},"room":{},"default_refuses":{refuses}}}"#,

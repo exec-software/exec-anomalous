@@ -365,6 +365,19 @@ pub unsafe extern "C" fn kernel_main(
                 r#"{{"schema":1,"event":"kernel.network_device.policy","level":"info","readable":{},"rules_asked_for":{},"rules_held":{},"default_refuses":{}}}"#,
                 policy.readable, policy.rules_asked_for, policy.rules_held, policy.default_refuses
             );
+            // And the rules themselves, not only how many. A count says a
+            // policy was set; it does not say WHICH, and the opening policy is
+            // the one thing here nobody chose at a prompt.
+            {
+                let mut held = [arch::firewall_rule {
+                    allows: false,
+                    protocol: None,
+                    to_port: None,
+                    from: None,
+                }; arch::firewall_room()];
+                let counted = arch::firewall_rules(&mut held);
+                shell::report_the_rules(&mut serial, "opening", &held[..counted]);
+            }
 
             let delivered = arch::deliver_what_arrives();
             let _ = writeln!(
