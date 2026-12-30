@@ -1,4 +1,4 @@
-//! An external Darwin PIE and a closed catalog of Ny runtime providers (ADR 0278).
+//! An external Darwin PIE and a closed catalog of Ny runtime providers (ADR 0314).
 //! Firmware can supply a program, never addresses, fixup targets or new grants.
 #![cfg_attr(
     any(test, feature = "semantic_surface_presentation_test"),
@@ -156,7 +156,9 @@ pub(super) struct selection {
     pub seed: u64,
     pub digest: [u8; 32],
     pub client: &'static [u8],
-    pub message: [u8; 10],
+    pub message: &'static [u8],
+    /// Return PC of the shim's call to _exit after main returns.
+    pub main_return: Option<u64>,
     pub buffer: u64,
     pub write_return: u64,
     pub exit_return: u64,
@@ -253,10 +255,8 @@ pub(super) fn admit(
     let exit_return = trap_return(library, calls.base, exit, plan.initializers[1])?;
     let constant = app.constant.ok_or("darwin_client_constant")?;
     let bytes = &client[(constant.start - app.base) as usize..(constant.end - app.base) as usize];
-    let message: [u8; 10] = bytes
-        .strip_suffix(&[0])
-        .and_then(|b| b.try_into().ok())
-        .ok_or("darwin_client_message")?;
+    let main_return = plan.main_return(client);
+    let message = client_message(bytes, main_return.is_some()).ok_or("darwin_client_message")?;
     let selected = selection {
         plan,
         geometry,
@@ -264,6 +264,7 @@ pub(super) fn admit(
         digest: Sha256::digest(client).into(),
         client,
         message,
+        main_return,
         buffer: constant.start,
         write_return,
         exit_return,
@@ -291,7 +292,7 @@ impl selection {
         f.instruction_pointer == self.write_return
             && f.destination_index == fd
             && f.source_index == self.buffer
-            && f.data == 10
+            && f.data == self.message.len() as u64
             && fixture::held_trap(
                 f.accumulator,
                 [
@@ -321,12 +322,12 @@ impl selection {
     /// Verify the live return address names an E8 call via the exact
     /// six-byte stub and GOT slot for this operation. Local frame size and
     /// the register allocation of the C compiler are immaterial.
-    pub(super) fn observes_call(&self, call: usize, return_pc: u64) -> bool {
+    pub(super) fn observes_call(&self, exiting: bool, return_pc: u64) -> bool {
         let app = self.plan.images[0];
         let Some(stubs) = app.stubs else { return false };
         if return_pc < app.code.start + 5
             || return_pc > app.code.end
-            || (call < 2 && return_pc == app.code.end)
+            || (!exiting && return_pc == app.code.end)
         {
             return false;
         }
@@ -337,11 +338,7 @@ impl selection {
             return false;
         }
         let slot = relative_target(self.client, app.base, stub + 6, &[0xff, 0x25]);
-        let expected = if call == 2 {
-            symbol::exit
-        } else {
-            symbol::write
-        };
+        let expected = if exiting { symbol::exit } else { symbol::write };
         self.plan
             .client()
             .iter()
@@ -355,6 +352,35 @@ fn relative_target(image: &[u8], base: u64, next: u64, opcode: &[u8]) -> Option<
         .get(end.checked_sub(4 + opcode.len())?..end)?
         .strip_prefix(opcode)?;
     next.checked_add_signed(i32::from_le_bytes(bytes.try_into().ok()?) as i64)
+}
+
+fn client_message(bytes: &[u8], returning: bool) -> Option<&[u8]> {
+    let message = bytes.strip_suffix(&[0])?;
+    let allowed = if returning {
+        (1..=fixture::output_capacity).contains(&message.len())
+    } else {
+        message.len() == fixture::message.len()
+    };
+    allowed.then_some(message)
+}
+
+/// The shim calls main and later calls _exit with the same stack depth.
+/// While main is running, its return PC is still in the shim's call slot.
+/// At exit the slot has been reused. No C frame-pointer convention is needed.
+pub(super) fn main_stack_matches(
+    call: usize,
+    stack: u64,
+    words: [u64; 2],
+    shim_slot: u64,
+    exit_pc: u64,
+) -> bool {
+    let slot_address = darwin_stack_top - 40;
+    stack_matches(0, stack, words)
+        && match call {
+            0 => stack < slot_address && shim_slot.checked_add(7) == Some(exit_pc),
+            1 => stack == slot_address && shim_slot == exit_pc,
+            _ => false,
+        }
 }
 
 pub(super) fn stack_matches(call: usize, stack: u64, words: [u64; 2]) -> bool {
@@ -489,6 +515,34 @@ mod tests {
         }
         assert_eq!(length(2 * page_size + 1), Ok(8193));
         assert_eq!(length(3 * page_size), Ok(capacity));
+    }
+
+    #[test]
+    fn returning_main_has_bounded_output_and_two_distinct_live_return_pcs() {
+        let bytes = [0; fixture::output_capacity + 2];
+        for n in 0..=fixture::output_capacity + 1 {
+            assert_eq!(
+                client_message(&bytes[..=n], true).is_some(),
+                (1..=256).contains(&n)
+            );
+            assert_eq!(client_message(&bytes[..=n], false).is_some(), n == 10);
+        }
+        assert_eq!(client_message(b"a\0b\0", true), Some(&b"a\0b"[..]));
+        assert_eq!(client_message(b"a", true), None);
+        let slot = darwin_stack_top - 40;
+        let clean = [0x1357_9bdf_0000_0000, 0x626f_756e_6400_0002];
+        for (call, stack, saved) in [(0, slot - 16, 0x1234), (1, slot, 0x123b)] {
+            let check = |rsp, words, pc| main_stack_matches(call, rsp, words, pc, 0x123b);
+            assert!(check(stack, clean, saved));
+            assert!(!check(stack, clean, saved + 1));
+            assert!(!check(stack, [clean[0] | 9, clean[1]], saved));
+            assert!(!check(stack, [clean[0], clean[1] ^ 1], saved));
+            assert!(!check(stack + 1, clean, saved));
+        }
+        assert!(!main_stack_matches(0, slot, clean, 0x1234, 0x123b));
+        assert!(!main_stack_matches(1, slot - 16, clean, 0x123b, 0x123b));
+        assert!(!main_stack_matches(2, slot, clean, 0x123b, 0x123b));
+        assert!(!main_stack_matches(0, slot - 16, clean, u64::MAX, 6));
     }
 
     #[test]
