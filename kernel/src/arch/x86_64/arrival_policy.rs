@@ -109,13 +109,20 @@ impl policy {
         true
     }
 
+    /// The rule at one position, for a caller that wants to show them.
+    pub(in crate::arch) fn rule_at(&self, at: usize) -> Option<rule> {
+        if at >= self.held {
+            return None;
+        }
+        self.rules[at]
+    }
+
     /// Take the last rule back off.
     ///
     /// For a probe that installs a rule, uses it, and leaves the policy as it
     /// found it. Not a general edit: there is no way to remove a rule from the
     /// middle, because doing so renumbers every rule after it and the numbers
     /// are what a run reports to say which rule decided.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::arch) fn forget_the_last(&mut self) -> bool {
         if self.held == 0 {
             return false;

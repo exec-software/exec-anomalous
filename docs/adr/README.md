@@ -359,6 +359,8 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0351 — The gate an arrival passes](0351-the-gate-an-arrival-passes.md) — Accepted one place where an arrival is accepted or refused, with UDP delivery as its first consumer, and found by measurement that a destination check ignorant of broadcast throws away the reply that makes an address real; the seat a firewall will take, and not yet a firewall.
 - [0352 — Making an arrival happen](0352-making-an-arrival-happen.md) — Accepted a battery of made-up arrivals, one per verdict the gate can reach, after 0351 measured a gate that always said yes and got an identical run; the control that measured nothing there now names four failures.
 - [0353 — Rules, an order and a default](0353-rules-an-order-and-a-default.md) — Accepted the firewall's policy: eight ordered rules, first match wins, a settable default of refuse, and a pin on each side of the rule that a policy may say what this host wants but never what it can do.
+- [0354 — A surface for the policy](0354-a-surface-for-the-policy.md) — Accepted a `firewall` command in the shell, a grammar that refuses rather than guesses, and a probe that types at it through `dispatch`, because the grammar's tests and the policy's tests both pass while the word reaches neither.
+- [0355 — The rules as data](0355-the-rules-as-data.md) — Accepted one flat record per rule, `null` meaning any, and a pin on the opening policy's content; the control widened a rule to every sender on earth and every other field in the run stayed identical.
 
 ### Decision numbers in earlier branches
 

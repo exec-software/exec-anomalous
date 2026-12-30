@@ -417,7 +417,206 @@ const attention_event: &str = "kernel.network_device.attention";
 /// separate image: every other smoke image stops at `qemu_exit_success` well
 /// before `shell::run`, so **no smoke run has ever reached the kernel's idle
 /// loop**. This one does.
+/// The rules a run reported, at one moment.
+const rule_event: &str = "bootstrap_shell.firewall.rule";
+
+/// The opening policy, as somebody reading a run should find it.
+///
+/// Pinned here as well as in the source, because the source says what this
+/// host was BUILT to open with and a run says what it DID. ADR 0353 argues for
+/// exactly these two and no wider; a third rule appearing, or either of these
+/// widening, should stop a run rather than pass unread.
+const opening_rules: [(bool, &str, &str, &str, &str); 2] = [
+    // Control messages, from this segment only.
+    (true, "1", "null", "10.0.2.0", "24"),
+    // The address server's port, from anywhere -- a lease may be offered
+    // before this host knows what segment it is on.
+    (true, "17", "68", "null", "null"),
+];
+
+/// What one rule record said.
+fn the_rules_at(transcript: &str, when: &str) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(rule_event) {
+            continue;
+        }
+        if crate::record_string(&record, "when") != Some(when) {
+            continue;
+        }
+        let at = crate::record_u64(&record, "at").unwrap_or_default() as usize;
+        // Read back as written, `null` included: a reader that turned null
+        // into 0 would read "any protocol" as "protocol 0", which is a real
+        // protocol, and the rule would look narrower than it is.
+        let say = |name: &str| match crate::record_u64(&record, name) {
+            Some(number) => number.to_string(),
+            None => crate::record_string(&record, name)
+                .map(str::to_string)
+                .unwrap_or_else(|| "null".to_string()),
+        };
+        found.push((
+            at,
+            format!(
+                "{} {} {} {} {}",
+                crate::record_bool(&record, "allows").unwrap_or(false),
+                say("protocol"),
+                say("to_port"),
+                say("from"),
+                say("from_prefix"),
+            ),
+        ));
+    }
+    found.sort_by_key(|(at, _)| *at);
+    found
+}
+
+/// The rules, as data, at both moments a run reports them.
+fn verify_the_rules(transcript: &str) -> Result<(), String> {
+    let opening = the_rules_at(transcript, "opening");
+    if opening.is_empty() {
+        return Err(format!(
+            "no `{rule_event}` with `when` of `opening`. A count says a policy \
+             was set and not WHICH, and the opening policy is the one nobody \
+             chose at a prompt"
+        ));
+    }
+    if opening.len() != opening_rules.len() {
+        return Err(format!(
+            "the opening policy held {} rules; ADR 0353 argues for exactly {}",
+            opening.len(),
+            opening_rules.len()
+        ));
+    }
+    for (at, (reported_at, said)) in opening.iter().enumerate() {
+        if *reported_at != at {
+            return Err(format!(
+                "the opening rules were numbered {reported_at} where {at} was \
+                 expected. First match wins, so the numbers are the policy"
+            ));
+        }
+        let (allows, protocol, to_port, from, prefix) = opening_rules[at];
+        let wanted = format!("{allows} {protocol} {to_port} {from} {prefix}");
+        if said != &wanted {
+            return Err(format!(
+                "opening rule {at} reported `{said}`, and this host is built \
+                 to open with `{wanted}`"
+            ));
+        }
+    }
+
+    // And the answer to somebody asking. Those two can differ -- the surface
+    // adds a rule and takes it off again -- but the surface leaves the policy
+    // as it found it, so by the end they agree.
+    let asked = the_rules_at(transcript, "asked");
+    if asked.is_empty() {
+        return Err(format!(
+            "no `{rule_event}` with `when` of `asked`, so `show` reported a \
+             count and nothing a reader could show"
+        ));
+    }
+    if asked != opening {
+        return Err(
+            "what `show` answered differs from what this host opened with, \
+             and the surface is supposed to leave the policy as it found it"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// The firewall's surface: did the typed word reach the policy?
+///
+/// A separate record and a separate check, because the grammar's own tests and
+/// the policy's own tests both pass while the WORD reaches neither.
+fn verify_the_surface(transcript: &str) -> Result<(), String> {
+    let mut seen = None;
+    for line in transcript.lines() {
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        let Ok(record) = json_parser::new(line).parse_record() else {
+            continue;
+        };
+        if crate::record_string(&record, "event") != Some(surface_event) {
+            continue;
+        }
+        if seen.is_some() {
+            return Err(format!("`{surface_event}` was reported more than once"));
+        }
+        seen = Some(record);
+    }
+    let Some(record) = seen else {
+        return Err(format!(
+            "the transcript carried no `{surface_event}`, so nothing typed at \
+             the firewall. The grammar and the policy both have their own \
+             tests, and both pass with the verb unwired"
+        ));
+    };
+    let yes = |name: &str| crate::record_bool(&record, name).unwrap_or(false);
+
+    // Each named on its own, because the control that unwires the verb leaves
+    // THREE of these true: a check satisfied by nothing happening cannot tell
+    // you anything happened.
+    if !yes("added") {
+        return Err(
+            "a typed rule did not reach the policy. The verb is not wired, or \
+             the policy would not take it"
+                .to_string(),
+        );
+    }
+    if !yes("as_typed") {
+        return Err(
+            "a rule reached the policy but not the rule that was typed. A \
+             clause was dropped between the words and the rule -- which is a \
+             policy nobody set, and counting the rules would not have caught it"
+                .to_string(),
+        );
+    }
+    if !yes("unread_changed_nothing") {
+        return Err(
+            "a line the grammar could not read still changed the policy. A \
+             half-applied rule is worse than a refused one"
+                .to_string(),
+        );
+    }
+    if !yes("forgotten") {
+        return Err("a rule could be added and not taken back off".to_string());
+    }
+    if !yes("default_opened") || !yes("default_closed_again") {
+        return Err(
+            "the default could not be set both ways from the surface, so a \
+             run cannot show it is read rather than assumed"
+                .to_string(),
+        );
+    }
+    if !yes("as_found") {
+        return Err(
+            "the surface did not leave the policy as it found it. A probe that \
+             widens the live policy and leaves it widened is a hole opened by \
+             the thing meant to check there was not one"
+                .to_string(),
+        );
+    }
+    if !yes("every_one") {
+        return Err("the surface reported a failure of its own".to_string());
+    }
+    Ok(())
+}
+
+/// What the firewall's surface reported, if it ran.
+const surface_event: &str = "bootstrap_shell.firewall.surface";
+
 pub fn verify_idle_transcript(transcript: &str) -> Result<(), String> {
+    verify_the_surface(transcript)?;
+    verify_the_rules(transcript)?;
     let mut seen = None;
     for line in transcript.lines() {
         let line = line.trim();
@@ -3087,6 +3286,16 @@ mod tests {
         concat!(
             r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1"}"#,
             "\n",
+            r#"{"schema":1,"event":"bootstrap_shell.firewall.rule","level":"info","when":"opening","at":0,"allows":true,"protocol":1,"to_port":null,"from":"10.0.2.0","from_prefix":24}"#,
+            "\n",
+            r#"{"schema":1,"event":"bootstrap_shell.firewall.rule","level":"info","when":"opening","at":1,"allows":true,"protocol":17,"to_port":68,"from":null,"from_prefix":null}"#,
+            "\n",
+            r#"{"schema":1,"event":"bootstrap_shell.firewall.rule","level":"info","when":"asked","at":0,"allows":true,"protocol":1,"to_port":null,"from":"10.0.2.0","from_prefix":24}"#,
+            "\n",
+            r#"{"schema":1,"event":"bootstrap_shell.firewall.rule","level":"info","when":"asked","at":1,"allows":true,"protocol":17,"to_port":68,"from":null,"from_prefix":null}"#,
+            "\n",
+            r#"{"schema":1,"event":"bootstrap_shell.firewall.surface","level":"info","rules_before":2,"added":true,"as_typed":true,"unread_changed_nothing":true,"forgotten":true,"default_opened":true,"default_closed_again":true,"as_found":true,"every_one":true}"#,
+            "\n",
             r#"{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":150,"rounds":6,"declined":144,"unreadable":0,"given_up_on":1,"interval":25,"waiting_now":1,"held_for_the_loop":true,"asked_again":6,"asked_times":4,"ask_again_after":25,"asks_at_most":4,"renewals_sent":0,"renewals_refused":0,"lease_seconds":86400,"renewal_moment_known":true,"frames_read":2,"frames_acted_on":2,"answers_heard":11,"sent_after_waiting":2,"held_answerable":true,"questions_outstanding":3,"gate_accepted":4,"gate_turned_away":5,"turned_away_elsewhere":1,"turned_away_protocol":0,"turned_away_port":0,"datagrams":2,"leases_reread":1,"renewal_forced":true,"gate_cases":7,"gate_as_expected":7,"case_echo_for_us":true,"case_datagram_on_our_port":true,"case_addressed_elsewhere":true,"case_protocol_unhandled":true,"case_port_unhandled":true,"case_not_a_packet":true,"case_refused_by_a_rule":true,"gate_accepted_moved":2,"gate_refused_moved":5,"policy_rules":2,"policy_default_refuses":true,"allowed_by_rule":4,"refused_by_rule":1,"refused_by_default":2}"#,
         )
         .to_string()
@@ -3352,6 +3561,171 @@ mod tests {
             error.contains("two independent sources and they disagree"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_transcript_with_no_opening_rules_is_refused() {
+        let idle = good_idle()
+            .lines()
+            .filter(|line| !line.contains(r#""when":"opening""#))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("not WHICH"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_answered_rules_is_refused() {
+        let idle = good_idle()
+            .lines()
+            .filter(|line| !line.contains(r#""when":"asked""#))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("nothing a reader could show"), "{error}");
+    }
+
+    #[test]
+    fn a_third_opening_rule_is_refused() {
+        // A policy that quietly grew is a policy nobody argued for.
+        let extra = r#"{"schema":1,"event":"bootstrap_shell.firewall.rule","level":"info","when":"opening","at":2,"allows":true,"protocol":6,"to_port":22,"from":null,"from_prefix":null}"#;
+        let idle = format!("{}\n{extra}", good_idle());
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("ADR 0353 argues for exactly"), "{error}");
+    }
+
+    #[test]
+    fn an_opening_rule_that_widened_is_refused() {
+        // The source says what this host was BUILT to open with; the run says
+        // what it DID.
+        let idle = good_idle().replace(
+            r#""when":"opening","at":0,"allows":true,"protocol":1,"to_port":null,"from":"10.0.2.0","from_prefix":24"#,
+            r#""when":"opening","at":0,"allows":true,"protocol":1,"to_port":null,"from":null,"from_prefix":null"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("this host is built"), "{error}");
+    }
+
+    #[test]
+    fn an_opening_rule_that_turned_into_a_refusal_is_refused() {
+        let idle = good_idle().replace(
+            r#""when":"opening","at":1,"allows":true"#,
+            r#""when":"opening","at":1,"allows":false"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("reported `false 17 68"), "{error}");
+    }
+
+    #[test]
+    fn opening_rules_numbered_out_of_order_are_refused() {
+        // First match wins, so the numbers are the policy.
+        let idle = good_idle()
+            .replace(r#""when":"opening","at":0"#, r#""when":"opening","at":5"#)
+            .replace(r#""when":"opening","at":1"#, r#""when":"opening","at":6"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("the numbers are the policy"), "{error}");
+    }
+
+    #[test]
+    fn an_answer_that_differs_from_the_opening_policy_is_refused() {
+        // The surface adds a rule and takes it off again, so by the end the
+        // two agree. One that does not means something was left behind.
+        let idle = good_idle().replace(
+            r#""when":"asked","at":1,"allows":true,"protocol":17,"to_port":68"#,
+            r#""when":"asked","at":1,"allows":true,"protocol":17,"to_port":7"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("leave the policy as it found it"), "{error}");
+    }
+
+    #[test]
+    fn a_null_protocol_is_not_read_as_protocol_zero() {
+        // A reader that turned null into 0 would read "any protocol" as
+        // "protocol 0", which is a real protocol, and the rule would look
+        // narrower than it is.
+        let idle = good_idle().replace(
+            r#""when":"opening","at":0,"allows":true,"protocol":1"#,
+            r#""when":"opening","at":0,"allows":true,"protocol":0"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("reported `true 0 null"), "{error}");
+    }
+
+    #[test]
+    fn a_transcript_with_no_surface_record_is_refused() {
+        let idle = good_idle()
+            .lines()
+            .filter(|line| !line.contains("firewall.surface"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("nothing typed at"), "{error}");
+    }
+
+    #[test]
+    fn a_rule_that_never_reached_the_policy_is_refused() {
+        let idle = good_idle().replace(r#""added":true"#, r#""added":false"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("did not reach the policy"), "{error}");
+    }
+
+    #[test]
+    fn a_rule_that_is_not_the_rule_typed_is_refused() {
+        // The control that mattered: a clause dropped between the words and
+        // the rule leaves `added` true, so counting the rules passes.
+        let idle = good_idle().replace(r#""as_typed":true"#, r#""as_typed":false"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("not the rule that was typed"), "{error}");
+    }
+
+    #[test]
+    fn an_unreadable_line_that_changed_the_policy_is_refused() {
+        let idle = good_idle().replace(
+            r#""unread_changed_nothing":true"#,
+            r#""unread_changed_nothing":false"#,
+        );
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("half-applied"), "{error}");
+    }
+
+    #[test]
+    fn a_rule_that_cannot_be_taken_back_off_is_refused() {
+        let idle = good_idle().replace(r#""forgotten":true"#, r#""forgotten":false"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("taken back off"), "{error}");
+    }
+
+    #[test]
+    fn a_default_that_cannot_be_set_both_ways_is_refused() {
+        for field in ["default_opened", "default_closed_again"] {
+            let idle = good_idle().replace(
+                &format!(r#""{field}":true"#),
+                &format!(r#""{field}":false"#),
+            );
+            let error = verify_idle_transcript(&idle).unwrap_err();
+            assert!(error.contains("both ways"), "{field}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_surface_that_left_the_policy_wider_is_refused() {
+        // A probe that widens the live policy and leaves it widened is a hole
+        // opened by the thing meant to check there was not one.
+        let idle = good_idle().replace(r#""as_found":true"#, r#""as_found":false"#);
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("as it found it"), "{error}");
+    }
+
+    #[test]
+    fn two_surface_records_are_refused() {
+        let surface = good_idle()
+            .lines()
+            .find(|line| line.contains("firewall.surface"))
+            .expect("the surface record")
+            .to_string();
+        let idle = format!("{}\n{surface}", good_idle());
+        let error = verify_idle_transcript(&idle).unwrap_err();
+        assert!(error.contains("more than once"), "{error}");
     }
 
     #[test]
