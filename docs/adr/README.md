@@ -366,6 +366,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0358 — Verify boot reports by profile](0358-verify-boot-reports-by-profile.md) — Check live device reports, preserve archived replay and keep combined Ny and network test builds consistent.
 - [0359 — Widen queued framebuffer transfers](0359-widen-queued-framebuffer-transfers.md) — Transfer eight pixels in three aligned 64-bit words on Q35 and verify every visible byte.
 - [0366 — Protect Bionic's libc globals](0366-protect-bionic-libc-globals.md) — Follow one thread through three protection changes inside its named BSS.
+- [0372 — Expand the reviewed console map](0372-expand-the-reviewed-console-map.md) — Accepted a third fixed post-boot memory layout with a larger stack and a separate whole-file limit.
 
 ### Decision numbers in earlier branches
 
