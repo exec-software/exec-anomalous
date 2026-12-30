@@ -208,6 +208,10 @@ pub(super) fn smoke() -> Result<(), String> {
 enum expected_peer<'a> {
     native,
     echo(u8, u8),
+    stream {
+        inputs: &'a str,
+        deliveries: u64,
+    },
     filter {
         chunks: [&'a str; 3],
         // Complete attempts, including the uncommitted suffix of a short write.
@@ -346,6 +350,24 @@ pub(super) fn verify_live_filter_peer_transcript(
     )
 }
 
+/// The driver records exactly the delivered lines, including the first.
+/// An empty answer ends the exchange without adding an input or a write.
+pub(super) fn verify_stream_transcript(transcript: &str, inputs: &str) -> Result<(), String> {
+    if !inputs.ends_with('\n') {
+        return Err("expected at least one LF-terminated stream input".into());
+    }
+    let mut limit = filter_chunk_bytes;
+    let mut deliveries = 0;
+    for chunk in inputs.split_terminator('\n') {
+        check_filter_text("stream input", chunk, 1, limit)
+            .map_err(|reason| format!("line {}: {reason}", deliveries + 1))?;
+        limit = chunk.len();
+        deliveries += 1;
+    }
+    let expected = expected_peer::stream { inputs, deliveries };
+    verify_records(transcript, expected, expected.image_records(), true)
+}
+
 fn filter_hex(text: &str) -> String {
     text.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -388,6 +410,7 @@ fn verify_peer_write(
     };
     let bytes = match expected {
         expected_peer::native => expected_peer_bytes,
+        expected_peer::stream { .. } => return Err("unexpected deferred stream write".into()),
         expected_peer::echo(input, _) => {
             fields.extend(["input_byte", "output_byte"]);
             require_number(peer, event, "input_byte", u64::from(input))?;
@@ -630,7 +653,9 @@ impl expected_peer<'_> {
     fn image_records(self) -> &'static [&'static str] {
         match self {
             Self::echo(..) => &[accepted_stream, prepared_stream, section_permissions],
-            Self::filter { .. } => &[accepted_filter, prepared_filter, section_permissions],
+            Self::filter { .. } | Self::stream { .. } => {
+                &[accepted_filter, prepared_filter, section_permissions]
+            }
             Self::native => &[],
         }
     }
@@ -639,6 +664,7 @@ impl expected_peer<'_> {
         match self {
             Self::native => 0,
             Self::echo(..) => 1,
+            Self::stream { deliveries, .. } => deliveries,
             Self::filter { chunks, .. } => {
                 chunks.iter().filter(|chunk| !chunk.is_empty()).count() as u64
             }
@@ -776,7 +802,7 @@ fn verify_selection(
     Ok(())
 }
 
-fn verify_ready(ready: &structured_record, recovery: bool) -> Result<(), String> {
+fn verify_ready(ready: &structured_record, exact_template: bool) -> Result<(), String> {
     require_control_header(
         ready,
         expected_events[7],
@@ -805,8 +831,8 @@ fn verify_ready(ready: &structured_record, recovery: bool) -> Result<(), String>
 
     // Both reviewed selectable templates occupy 0x1fe8 bytes. Check the
     // refused one too, since it will never report any prepared sections.
-    if recovery && image_bytes != 0x1fe8 {
-        return Err("unexpected recovery template length".into());
+    if exact_template && image_bytes != 0x1fe8 {
+        return Err("unexpected selectable template length".into());
     }
     Ok(())
 }
@@ -873,6 +899,46 @@ fn verify_wait(
     Ok(())
 }
 
+// A stream publishes each write before requesting the next input. Compare
+// it in place so the shared lifecycle table stays constant in size.
+fn verify_stream_writes(lines: &mut serial_lines<'_>, inputs: &str) -> Result<(), String> {
+    for (index, chunk) in inputs.split_terminator('\n').enumerate() {
+        let delivery = index + 1;
+        let sequence = 2 * delivery;
+        let capacity = chunk.len();
+        let input = filter_hex(chunk);
+        let output = filter_hex(&filter_output(&[chunk]));
+        let expected = format!(
+            r#"{{"schema":1,"event":"kernel.ny_vessel.peer.stream","level":"info","sequence":{sequence},"delivery_sequence":{delivery},"capacity":{capacity},"input_hex":"{input}","output_hex":"{output}","grant":37}}"#
+        );
+        if lines.next().map(|(_, line)| line) != Some(expected.as_str()) {
+            return Err(format!("expected exact ROT13 stream delivery {delivery}"));
+        }
+    }
+    Ok(())
+}
+
+fn verify_stream_close(
+    lines: &mut serial_lines<'_>,
+    inputs: &str,
+    deliveries: u64,
+) -> Result<structured_record, String> {
+    let event = "kernel.ny_vessel.peer.stream_closed";
+    let record = read_record(lines, event)?;
+    require_control_header(
+        &record,
+        event,
+        &["sequence", "status", "bytes", "deliveries", "grant"],
+    )?;
+    require_string(&record, event, "status", "ok")?;
+    require_number(&record, event, "sequence", 2 * deliveries)?;
+    require_number(&record, event, "deliveries", deliveries)?;
+    // Every input line has exactly one LF that never reaches the console.
+    require_number(&record, event, "bytes", inputs.len() as u64 - deliveries)?;
+    require_number(&record, event, "grant", 37)?;
+    Ok(record)
+}
+
 fn verify_speaking(
     lines: &mut serial_lines<'_>,
     records: &mut Vec<structured_record>,
@@ -885,7 +951,7 @@ fn verify_speaking(
     if let Some(prompt) = prompt {
         let confirmation = match expected {
             expected_peer::echo(..) => selected_key,
-            expected_peer::filter { .. } => selected_filter,
+            expected_peer::filter { .. } | expected_peer::stream { .. } => selected_filter,
             expected_peer::native => return Err("native peer has no selectable image".into()),
         };
         verify_selection(lines, prompt, confirmation)?;
@@ -893,6 +959,12 @@ fn verify_speaking(
     let deliveries = expected.deliveries();
     let attempts = deliveries.max(1);
     while records.len() < 18 {
+        if records.len() == 15
+            && let expected_peer::stream { inputs, .. } = expected
+        {
+            records.push(verify_stream_close(lines, inputs, deliveries)?);
+            continue;
+        }
         let event = expected_events[records.len()];
         let record = read_record(lines, event)?;
         if event == "kernel.ny_vessel.peer.committed" {
@@ -921,6 +993,11 @@ fn verify_speaking(
                 }
             }
         }
+        if records.len() == 9
+            && let expected_peer::stream { inputs, .. } = expected
+        {
+            verify_stream_writes(lines, inputs)?;
+        }
         // Live prompts follow task entry, before deferred rite records.
         // Only the committed prefix can set the capacity of the next read.
         if records.len() == 9
@@ -938,7 +1015,10 @@ fn verify_speaking(
             }
         }
     }
-    verify_ready(&records[7], !matches!(run, speaking_run::ordinary))?;
+    verify_ready(
+        &records[7],
+        !matches!(run, speaking_run::ordinary) || matches!(expected, expected_peer::stream { .. }),
+    )?;
     verify_entry(records, 8, "speaking", speaking_grant)?;
 
     // Three committed console writes, all issued from inside Ny. The first
@@ -1032,6 +1112,7 @@ fn verify_speaking(
 
     let peer_exit = match expected {
         expected_peer::native => expected_peer_exit_code,
+        expected_peer::stream { .. } => 0,
         expected_peer::echo(_, code) => u64::from(code),
         expected_peer::filter { .. } => u64::from(matches!(run, speaking_run::failed(_))),
     };
@@ -2465,6 +2546,137 @@ mod tests {
                     &image,
                 );
             }
+        }
+    }
+
+    fn stream_fixture(count: usize) -> (String, String) {
+        let mut records: Vec<_> = fixture().into_iter().map(str::to_owned).collect();
+        records[7] = records[7].replace("6726", "8168");
+        let mut inputs = String::new();
+        let mut writes = Vec::new();
+        let mut bytes = 0;
+        for delivery in 1..=count {
+            let (text, input, output) = match delivery {
+                1 => (
+                    "ABCDEFGHIJKLMNOP",
+                    "4142434445464748494a4b4c4d4e4f50",
+                    "4e4f505152535455565758595a414243",
+                ),
+                2 => ("zM ", "7a4d20", "6d5a20"),
+                _ => ("t", "74", "67"),
+            };
+            let capacity = text.len();
+            bytes += capacity;
+            inputs.push_str(text);
+            inputs.push('\n');
+            writes.push(format!(
+                r#"{{"schema":1,"event":"kernel.ny_vessel.peer.stream","level":"info","sequence":{},"delivery_sequence":{delivery},"capacity":{capacity},"input_hex":"{input}","output_hex":"{output}","grant":37}}"#,
+                delivery * 2
+            ));
+        }
+        records[15] = format!(
+            r#"{{"schema":1,"event":"kernel.ny_vessel.peer.stream_closed","level":"info","sequence":{},"status":"ok","bytes":{bytes},"deliveries":{count},"grant":37}}"#,
+            2 * count
+        );
+        records[16] = format!(
+            r#"{{"schema":1,"event":"kernel.ny_vessel.exited","level":"info","sequence":{},"status":"ok","run":"peering","code":0,"returned_from_ny":false}}"#,
+            2 * count + 1
+        );
+        records[47] = format!(
+            r#"{{"schema":1,"event":"kernel.ny_vessel.passed","level":"info","runs":6,"peer_tasks":1,"calls":{},"commits":{},"console_writes":{},"deliveries":{},"yields":1,"ny_failures":1,"patches":1,"issued_by":"ny","terminal":true,"denials":6,"revocations":1,"link_deliveries":1}}"#,
+            25 + 2 * count,
+            19 + 2 * count,
+            4 + count,
+            1 + count
+        );
+        records.splice(9..9, writes);
+        records.splice(
+            8..8,
+            [accepted_filter, prepared_filter, section_permissions].map(str::to_owned),
+        );
+        records.splice(7..7, [selection_prompt, selected_filter].map(str::to_owned));
+        (records.join("\r\n"), inputs)
+    }
+
+    #[test]
+    fn stream_counts_each_commit_through_eof_without_a_byte_sized_counter() {
+        for count in [1, 2, 3, 4, 255, 256, 257] {
+            let (log, inputs) = stream_fixture(count);
+            verify_stream_transcript(&log, &inputs).unwrap();
+            assert!(verify_stream_transcript(&log, &format!("{inputs}t\n")).is_err());
+            assert!(verify_stream_transcript(&log, &inputs.replace('A', "Z")).is_err());
+            assert!(verify_stream_transcript(&log, &inputs[..inputs.len() - 1]).is_err());
+        }
+    }
+
+    #[test]
+    fn stream_requires_each_prompt_and_the_exact_terminal_accounting() {
+        let (log, inputs) = stream_fixture(3);
+        let reject = |changed: &str| {
+            assert_ne!(changed, log);
+            assert!(verify_stream_transcript(changed, &inputs).is_err());
+        };
+        for (before, after) in [
+            (r#""capacity":3"#, r#""capacity":16"#),
+            (r#""input_hex":"7a4d20""#, r#""input_hex":"7a4d21""#),
+            (r#""output_hex":"6d5a20""#, r#""output_hex":"6d5a21""#),
+            (r#""delivery_sequence":2"#, r#""delivery_sequence":1"#),
+            (
+                r#""sequence":4,"delivery_sequence":2"#,
+                r#""sequence":3,"delivery_sequence":2"#,
+            ),
+            (r#""bytes":20"#, r#""bytes":1"#),
+            (r#""deliveries":3"#, r#""deliveries":2"#),
+            (r#""sequence":7"#, r#""sequence":5"#),
+            (r#""code":0"#, r#""code":1"#),
+            (r#""calls":31"#, r#""calls":29"#),
+            (r#""commits":25"#, r#""commits":23"#),
+            (r#""console_writes":7"#, r#""console_writes":6"#),
+            (r#""deliveries":4"#, r#""deliveries":3"#),
+            (r#""region_wiped":true"#, r#""region_wiped":false"#),
+            ("peer.stream_closed", "peer.committed"),
+            ("peer.stream", "peer.waiting"),
+            ("8168", "6726"),
+        ] {
+            reject(&log.replacen(before, after, 1));
+        }
+        let records: Vec<_> = log.lines().collect();
+        for (index, record) in records.iter().enumerate() {
+            if record.contains("peer.stream") {
+                let mut changed = records.clone();
+                changed.swap(index, index + 1);
+                reject(&changed.join("\r\n"));
+                let mut changed = records.clone();
+                changed.insert(index, record);
+                reject(&changed.join("\r\n"));
+                changed.drain(index..index + 2);
+                reject(&changed.join("\r\n"));
+                reject(&format!("{log}\r\n{record}"));
+            }
+        }
+        reject(&format!("{log}\r\npartial"));
+        assert!(verify_live_filter_peer_transcript(&log, "A", "", "N", true).is_err());
+    }
+
+    #[test]
+    fn stream_input_must_be_nonempty_lf_terminated_and_never_grow() {
+        for bad in [
+            "",
+            "\n",
+            "A",
+            "A\nB",
+            "A\n\n",
+            "A\n\nB\n",
+            "A\r\n",
+            "a\x00\n",
+            "x\t\n",
+            "é\n",
+            "A\nAB\n",
+            "ABCD\nAB\nABC\n",
+            "0123456789abcdefg\n",
+        ] {
+            let error = verify_stream_transcript("", bad).unwrap_err();
+            assert!(error.contains("stream input"), "{bad:?}: {error}");
         }
     }
 

@@ -77,6 +77,7 @@ def dispatch(root: Path, command: str, args: list[str]) -> int:
             "windows-x64-write-failure-smoke",
             "windows-x64-short-write-smoke",
             "windows-x64-short-continue-smoke",
+            "windows-x64-stream-smoke",
             "windows-x64-getkey",
             "windows-x64-getkey-image",
             "windows-x64-getkey-smoke",

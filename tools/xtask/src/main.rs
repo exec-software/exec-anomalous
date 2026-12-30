@@ -2374,6 +2374,16 @@ fn run() -> Result<(), String> {
             let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
             return ny_vessel_smoke::verify_transcript(&transcript);
         }
+        Some("verify-ny-stream-transcript") => {
+            let mut arguments = env::args_os().skip(2);
+            let usage = "verify-ny-stream-transcript requires SERIAL INPUT_FILE";
+            let path = arguments.next().map(PathBuf::from).ok_or(usage)?;
+            let inputs = arguments.next().map(PathBuf::from).ok_or(usage)?;
+            reject_extra_arguments(arguments)?;
+            let transcript = proof_input::transcript(path).map_err(|error| error.to_string())?;
+            let inputs = proof_input::transcript(inputs).map_err(|error| error.to_string())?;
+            return ny_vessel_smoke::verify_stream_transcript(&transcript, &inputs);
+        }
         Some("verify-ny-failover-transcript") => {
             let mut arguments = env::args_os().skip(2);
             let usage = "verify-ny-failover-transcript requires PATH FIRST_TEXT MODE TEXT EXTRA";

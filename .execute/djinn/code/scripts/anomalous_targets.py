@@ -203,6 +203,8 @@ def targets() -> dict[str, str]:
         "windows-x64-write-failure-smoke": "Check failed Windows writes, committed byte counts and relaunch",
         "windows-x64-short-write": "Accept a prefix of the second ROT13 write and launch another program",
         "windows-x64-short-write-smoke": "Check successful partial Windows writes, EOF and relaunch",
+        "windows-x64-stream": "Run ROT13 on the selectable disk and read more lines until EOF",
+        "windows-x64-stream-smoke": "Check continuous ROT13 input, EOF and rejected lines",
         "windows-x64-short-continue": "Read another chunk after a partial ROT13 write and relaunch",
         "windows-x64-short-continue-smoke": "Check live input within a reduced Windows read capacity",
         "windows-x64-recover": "Reject a mismatched Windows image and run a fresh selection in the same boot",
@@ -944,6 +946,7 @@ def run(root: Path, name: str, args: list[str]) -> int:
             )
         elif name in (
             "windows-x64-selectable-launch",
+            "windows-x64-stream",
             "windows-x64-pair",
             "windows-x64-recover",
             "windows-x64-failover",
@@ -998,6 +1001,10 @@ def run(root: Path, name: str, args: list[str]) -> int:
                     )
                     and valid_input(args[-2], args[-1])
                 )
+            elif name == "windows-x64-stream":
+                mode = "stream"
+                usage = "IMAGE_DIR ROT13_EXE FIRST"
+                valid = len(args) == 3 and all(args[:2]) and valid_input("live", args[2])
             elif name == "windows-x64-pair":
                 mode = "pair"
                 usage = "IMAGE_DIR GETKEY_EXE ROT13_EXE MODE1 TEXT1 MODE2 TEXT2 (modes: getkey, rot13, live)"
@@ -1098,6 +1105,7 @@ def run(root: Path, name: str, args: list[str]) -> int:
             "windows-x64-write-failure-smoke",
             "windows-x64-short-write-smoke",
             "windows-x64-short-continue-smoke",
+            "windows-x64-stream-smoke",
         ):
             work.command("tools/windows-x64/selectable.sh", name.removeprefix("windows-x64-"))
         elif name.startswith(

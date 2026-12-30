@@ -246,12 +246,28 @@ pub(super) mod filter {
         refused(&'static str),
     }
 
+    // Each completed read/write pair is verified before the next input
+    // replaces it. No transcript or fixed list of deliveries lives here.
+    #[cfg(any(test, feature = "ny_selectable_peer_test"))]
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum stream_state {
+        open,
+        eof,
+        refused(&'static str),
+    }
+
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum continuation {
         // A key is a single unframed byte. Even a one-byte filter input
         // must keep its distinct write, exit and transcript rules.
         #[cfg(any(test, feature = "ny_selectable_peer_test"))]
         key,
+        #[cfg(any(test, feature = "ny_selectable_peer_test"))]
+        stream {
+            prior_deliveries: usize,
+            prior_bytes: usize,
+            state: stream_state,
+        },
         waiting {
             supervised: bool,
         },
@@ -344,6 +360,86 @@ pub(super) mod filter {
             Ok(self)
         }
 
+        #[cfg(any(test, feature = "ny_selectable_peer_test"))]
+        pub(crate) fn stream(mut self) -> Result<Self, &'static str> {
+            if !matches!(self.second, continuation::waiting { supervised: false }) {
+                return Err("ny_vessel_peer_live_required");
+            }
+            self.second = continuation::stream {
+                prior_deliveries: 0,
+                prior_bytes: 0,
+                state: stream_state::open,
+            };
+            Ok(self)
+        }
+
+        /// Counts exclude the current pair, which still has its own observations.
+        #[cfg(any(test, feature = "ny_selectable_peer_test"))]
+        pub(crate) const fn stream_history(&self) -> Option<(usize, usize)> {
+            match self.second {
+                continuation::stream {
+                    prior_deliveries,
+                    prior_bytes,
+                    ..
+                } => Some((prior_deliveries, prior_bytes)),
+                _ => None,
+            }
+        }
+
+        /// A new line is visible only after validation. EOF or a refusal
+        /// leaves the just-committed pair intact for the final release check.
+        #[cfg(any(test, feature = "ny_selectable_peer_test"))]
+        pub(crate) fn resume_stream(
+            &mut self,
+            mut read: impl FnMut(&mut [u8]) -> Result<(), &'static str>,
+        ) -> Result<bool, &'static str> {
+            let continuation::stream {
+                prior_deliveries,
+                prior_bytes,
+                state: stream_state::open,
+            } = self.second
+            else {
+                return Err("ny_vessel_peer_not_waiting");
+            };
+            let limit = self.first.as_bytes().len();
+            let mut next = || {
+                let mut length = [0];
+                read(&mut length)?;
+                if length[0] == 0 {
+                    return Ok(None);
+                }
+                read_text(&mut read, length[0], limit).map(Some)
+            };
+            let state = match next() {
+                Ok(Some(input)) => {
+                    // Leave room for all request bodies, payloads, exit and
+                    // suite totals in the kernel's machine-sized counters.
+                    let pair_limit =
+                        capacity + size_of::<anomalous_abi::rite_session_input_request_v1>();
+                    let max_pairs = (usize::MAX - size_of::<u64>()) / pair_limit;
+                    if prior_deliveries >= max_pairs - 1 {
+                        stream_state::refused("ny_vessel_stream_count_exhausted")
+                    } else {
+                        self.second = continuation::stream {
+                            prior_deliveries: prior_deliveries + 1,
+                            prior_bytes: prior_bytes + limit,
+                            state: stream_state::open,
+                        };
+                        self.first = input;
+                        return Ok(true);
+                    }
+                }
+                Ok(None) => stream_state::eof,
+                Err(reason) => stream_state::refused(reason),
+            };
+            self.second = continuation::stream {
+                prior_deliveries,
+                prior_bytes,
+                state,
+            };
+            Ok(false)
+        }
+
         pub(crate) const fn read_failed(&self) -> bool {
             matches!(self.second, continuation::read_failed)
         }
@@ -424,6 +520,12 @@ pub(super) mod filter {
 
         pub(crate) fn finish(&self) -> Result<(), &'static str> {
             match self.second {
+                #[cfg(any(test, feature = "ny_selectable_peer_test"))]
+                continuation::stream { state, .. } => match state {
+                    stream_state::open => Err("ny_vessel_peer_unanswered"),
+                    stream_state::eof => Ok(()),
+                    stream_state::refused(reason) => Err(reason),
+                },
                 continuation::waiting { .. }
                 | continuation::write_short {
                     after: after_short::waiting,
@@ -438,6 +540,8 @@ pub(super) mod filter {
             }
         }
 
+        /// Number of deliveries retained for validation. A stream retains
+        /// just the current delivery and counts prior pairs separately.
         pub(crate) const fn delivery_count(&self) -> usize {
             match self.second {
                 continuation::write_short {
@@ -724,6 +828,101 @@ mod frame_tests {
             assert_eq!(resume_filter(&mut rejected, &[first as u8 + 1]), Ok(1));
             assert_eq!(rejected.finish(), Err("ny_vessel_peer_input_length"));
             assert_eq!(rejected.delivery(2), None);
+        }
+    }
+
+    fn feed_stream(
+        frame: &mut filter::frame,
+        mut input: &[u8],
+    ) -> Result<(bool, usize), &'static str> {
+        let length = input.len();
+        let more = frame.resume_stream(|bytes| {
+            let (body, rest) = input.split_at_checked(bytes.len()).ok_or("short_read")?;
+            bytes.copy_from_slice(body);
+            input = rest;
+            Ok(())
+        })?;
+        Ok((more, length - input.len()))
+    }
+
+    #[test]
+    fn stream_counts_are_independent_of_the_retained_pair() {
+        let mut frame = receive_filter(b"\x90abcdefghijklmnop!")
+            .unwrap()
+            .stream()
+            .unwrap();
+        assert_eq!(frame.stream_history(), Some((0, 0)));
+        assert_eq!(frame.waiting_capacity(), None);
+        assert_eq!(frame.supervise(), Err("ny_vessel_peer_live_required"));
+        assert_eq!(frame.stream(), Err("ny_vessel_peer_live_required"));
+        assert_eq!(
+            frame.resume(|_| unreachable!()),
+            Err("ny_vessel_peer_not_waiting")
+        );
+        let mut total = 16;
+        for n in 1..=4096 {
+            let size = 16 - (n - 1) / 256;
+            let mut input = [b'~'; 18];
+            input[0] = size as u8;
+            assert_eq!(feed_stream(&mut frame, &input), Ok((true, size + 1)));
+            assert_eq!(frame.stream_history(), Some((n, total)));
+            assert_eq!(frame.delivery_count(), 1);
+            assert_eq!(frame.len(), size);
+            assert_eq!(frame.delivery(1).unwrap().as_bytes(), &input[1..=size]);
+            assert_eq!(frame.delivery(2), None);
+            assert_eq!(frame.finish(), Err("ny_vessel_peer_unanswered"));
+            total += size;
+        }
+        assert_eq!(feed_stream(&mut frame, b"\x00!"), Ok((false, 1)));
+        assert_eq!(frame.finish(), Ok(()));
+        assert_eq!(frame.stream_history(), Some((4096, total - 1)));
+        assert_eq!(
+            frame.resume_stream(|_| unreachable!()),
+            Err("ny_vessel_peer_not_waiting")
+        );
+    }
+
+    #[test]
+    fn stream_rejects_device_controls_and_never_reopens_after_a_bad_line() {
+        let live = receive_filter(b"\x83ABC!").unwrap();
+        for mut frame in [
+            live,
+            live.supervise().unwrap(),
+            receive_filter(b"\x02AB!").unwrap(),
+            receive_filter(b"\x11abcdefghijklmnopq!").unwrap(),
+        ] {
+            assert_eq!(frame.stream_history(), None);
+            assert_eq!(
+                frame.resume_stream(|_| unreachable!()),
+                Err("ny_vessel_peer_not_waiting")
+            );
+            if frame != live {
+                assert_eq!(frame.stream(), Err("ny_vessel_peer_live_required"));
+            }
+        }
+        let mut start = live.stream().unwrap();
+        assert_eq!(feed_stream(&mut start, b"\x02xy"), Ok((true, 3)));
+        for (bytes, reason) in [
+            (&b""[..], "short_read"),
+            (b"\x02a", "short_read"),
+            (b"\x02a\n", "ny_vessel_peer_input_not_printable"),
+            (b"\x01\x7f", "ny_vessel_peer_input_not_printable"),
+            (b"\x03xyz", "ny_vessel_peer_input_length"),
+            (b"\xfc", "ny_vessel_peer_input_length"),
+            (b"\xfd", "ny_vessel_peer_input_length"),
+            (b"\xfe", "ny_vessel_peer_input_length"),
+            (b"\xff", "ny_vessel_peer_input_length"),
+        ] {
+            let mut frame = start;
+            assert!(!feed_stream(&mut frame, bytes).unwrap().0);
+            assert_eq!(frame.finish(), Err(reason));
+            assert_eq!(frame.stream_history(), Some((1, 3)));
+            assert_eq!(frame.delivery(1).unwrap().as_bytes(), b"xy");
+            assert_eq!(
+                frame.resume_stream(|_| unreachable!()),
+                Err("ny_vessel_peer_not_waiting")
+            );
+            assert_eq!(frame.finish(), Err(reason));
         }
     }
 

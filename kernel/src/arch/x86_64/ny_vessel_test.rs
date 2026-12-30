@@ -286,6 +286,18 @@ impl vessel_mode {
         None
     }
 
+    /// Completed pairs whose evidence was checked and emitted at the gate.
+    /// Only the live stream reuses its current read and write slots.
+    const fn prior_input(&self) -> (usize, usize) {
+        #[cfg(feature = "ny_selectable_peer_test")]
+        if let Self::peering(Some(frame)) = self
+            && let Some(history) = frame.stream_history()
+        {
+            return history;
+        }
+        (0, 0)
+    }
+
     const fn cell_value(self) -> u64 {
         match self {
             #[cfg(feature = "ny_planned_peer_test")]
@@ -556,7 +568,7 @@ impl gate_phase {
 
     fn sequence(self, mode: vessel_mode) -> Option<u64> {
         self.index(mode)
-            .and_then(|index| u64::try_from(index + 1).ok())
+            .and_then(|index| u64::try_from(2 * mode.prior_input().0 + index + 1).ok())
     }
 
     const fn trace_word(self) -> Option<u64> {
@@ -1130,7 +1142,7 @@ fn run_with_allocator(
 
     #[cfg(feature = "ny_selectable_peer_test")]
     let final_launch = match opening.mode {
-        session::recover => session::recover,
+        session::recover | session::stream => opening.mode,
         _ => session::single,
     };
     // Fresh state, mappings and channel on every launch, including the
@@ -1558,6 +1570,18 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
             // console scratch has been reused and cleared.
             gate_phase::peer_console_write(sequence) => {
                 if let vessel_mode::peering(Some(frame)) = &context.mode {
+                    #[cfg(feature = "ny_selectable_peer_test")]
+                    if frame.stream_history().is_some() {
+                        // Each write was already reported before accepting its
+                        // successor. Report the checked totals after retirement.
+                        writeln!(
+                            serial,
+                            r#"{{"schema":1,"event":"kernel.ny_vessel.peer.stream_closed","level":"info","sequence":{},"status":"{}","bytes":{},"deliveries":{},"grant":{}}}"#,
+                            observation.sequence, status, context.console_bytes_committed,
+                            context.deliveries_published, observation.grant,
+                        ).map_err(|_| "ny_vessel_peer_report_failed")?;
+                        continue;
+                    }
                     let input =
                         peer_delivery(frame, sequence).ok_or("ny_vessel_missing_peer_text")?;
                     let output = observation
@@ -1742,6 +1766,13 @@ fn validate_observations(
     if observations.len() != mode.call_count() {
         return Err("ny_vessel_observation_count_invalid");
     }
+    validate_observed_prefix(mode, observations)
+}
+
+fn validate_observed_prefix(
+    mode: vessel_mode,
+    observations: &[vessel_observation],
+) -> Result<(), &'static str> {
     let mut expected = mode.grant();
     for (index, observation) in observations.iter().enumerate() {
         let phase = phase_from_index(mode, index).ok_or("ny_vessel_observation_index_invalid")?;
@@ -2353,6 +2384,64 @@ fn receive_key_text(serial: &mut serial_port) -> Result<peer_input, &'static str
     })
 }
 
+/// Settle one complete stream pair before reusing its two observation
+/// slots. The channel, Win64 caller and accounting remain live throughout.
+#[cfg(feature = "ny_selectable_peer_test")]
+fn resume_stream(context: &mut vessel_context) -> Result<bool, &'static str> {
+    let mode = context.mode;
+    let vessel_mode::peering(Some(frame)) = &mut context.mode else {
+        return Err("ny_vessel_stream_mode_invalid");
+    };
+    let (prior, bytes) = frame
+        .stream_history()
+        .ok_or("ny_vessel_stream_mode_invalid")?;
+    let delivery = prior + 1;
+    let sequence = 2 * delivery;
+    let input = frame.delivery(1).ok_or("ny_vessel_missing_peer_text")?;
+    let write = &context.observations[1];
+    let output = write.peer_output.ok_or("ny_vessel_missing_peer_output")?;
+    let capacity = output.as_bytes().len();
+    let grant = write.grant;
+    if context.observation_count != 2
+        || context.deliveries_published != delivery
+        || context.body_copy_count != sequence
+        || context.body_bytes_copied != delivery * session_input_request_size + bytes + capacity
+        || context.reply_copy_count != sequence - 1
+        || context.console_bytes_committed != bytes + capacity
+        || &context.console_copy[..context.console_copy_length] != output.as_bytes()
+    {
+        return Err("ny_vessel_stream_pair_invalid");
+    }
+    validate_observed_prefix(mode, &context.observations[..2])?;
+
+    let mut serial = serial_port::com1();
+    let more = if !serial.receive_idle() {
+        // Do not consume a response queued before this commit. As with
+        // other late errors, report the refusal only after a clean exit.
+        frame.resume_stream(|_| Err("ny_vessel_peer_input_early"))?
+    } else {
+        writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.ny_vessel.peer.stream","level":"info","sequence":{sequence},"delivery_sequence":{delivery},"capacity":{capacity},"input_hex":"{input:x}","output_hex":"{output:x}","grant":{grant}}}"#
+        ).map_err(|_| "ny_vessel_peer_report_failed")?;
+        let mut polls = 100_000_000;
+        frame.resume_stream(|body| {
+            let budget = mem::replace(&mut polls, peer_polls);
+            serial
+                .receive_bounded(body, budget)
+                .map_err(|_| "ny_vessel_peer_input_failed")
+        })?
+    };
+    // The binding checks the next request against the actual length
+    // returned by WriteFile in either case, including the final EOF.
+    publish_filter_state(context, if more { 5 } else { 6 })?;
+    if more {
+        context.observations[..2].fill(vessel_observation::empty());
+        context.observation_count = 0;
+    }
+    Ok(more)
+}
+
 /// Only the opt-in filter can stop here. The current console rite is settled
 /// and its bytes have been captured. No other task may enter this BSP's gate.
 /// Keep the line wait finite even if the host disappears.
@@ -2589,6 +2678,7 @@ fn check_run_evidence(
     // input request and the exit payload; the failing run copies the runtime's
     // message and the exit payload, and its message length is whatever
     // arrived, so it is taken from the run rather than stated here.
+    let (prior_deliveries, prior_bytes) = mode.prior_input();
     let (expected_body_bytes, expected_console_bytes, expected_deliveries, expected_round_trips) =
         match mode {
             #[cfg(feature = "ny_planned_peer_test")]
@@ -2613,9 +2703,12 @@ fn check_run_evidence(
             ),
             vessel_mode::peering(Some(input)) => {
                 #[cfg(feature = "ny_filter_peer_test")]
-                let (length, count) = (input.len(), input.delivery_count());
+                let (length, count) = (
+                    prior_bytes + input.len(),
+                    prior_deliveries + input.delivery_count(),
+                );
                 #[cfg(not(feature = "ny_filter_peer_test"))]
-                let (length, count) = (peer_bytes(&input).len(), 1);
+                let (length, count) = (prior_bytes + peer_bytes(&input).len(), 1);
                 (
                     count * session_input_request_size + length + mem::size_of::<u64>(),
                     if mode.write_failed() || mode.short_write().is_some() {
@@ -2656,10 +2749,11 @@ fn check_run_evidence(
             // Both denial paths must leave the send body unread.
             vessel_mode::unattended | vessel_mode::revoked => (2 * declaration_size + 8, 0, 0, 0),
         };
-    let call_count = mode.call_count();
+    let retained = mode.call_count();
+    let call_count = 2 * prior_deliveries + retained;
     if exited.state() != task_state::exited
         || context.phase != gate_phase::idle
-        || context.observation_count != call_count
+        || context.observation_count != retained
         || context.body_copy_count
             != call_count - usize::from(mode.phases().contains(&gate_phase::send_refused))
         || context.body_bytes_copied != expected_body_bytes
@@ -2703,7 +2797,8 @@ fn check_run_evidence(
                 }
             }
             // A rejected write may not overwrite the previous console copy.
-            let committed = context.deliveries_published - usize::from(mode.write_failed());
+            let committed =
+                context.deliveries_published - prior_deliveries - usize::from(mode.write_failed());
             let last_write = gate_phase::peer_console_write(committed as u8);
             let expected = last_write
                 .text(&mode)
@@ -2738,7 +2833,7 @@ fn check_run_evidence(
             }
         }
     }
-    validate_observations(mode, &context.observations[..call_count])?;
+    validate_observations(mode, &context.observations[..retained])?;
     if mode.uses_links() {
         let ledger = context
             .channel
@@ -3357,6 +3452,18 @@ fn dispatch_gate(context: &mut vessel_context) -> Result<gate_action, &'static s
     context.observations[index] = observation;
     context.observation_count += 1;
 
+    #[cfg(feature = "ny_selectable_peer_test")]
+    if phase == gate_phase::peer_console_write(1)
+        && let vessel_mode::peering(Some(frame)) = &mode
+        && frame.stream_history().is_some()
+        && resume_stream(context)?
+    {
+        // The current read and write have been checked, reported and
+        // retired. Only the next input may start another pair.
+        context.phase = gate_phase::input_read(1);
+        return Ok(gate_action::return_to_user(reply));
+    }
+
     #[cfg(feature = "ny_filter_peer_test")]
     if phase == gate_phase::peer_console_write(1) {
         resume_filter(context)?;
@@ -3669,7 +3776,7 @@ fn complete_admitted(
             };
             let delivery = rite_session_input_delivery_v1::try_insert_text(
                 rite_session_input_origin::human_text,
-                u64::from(sequence),
+                mode.prior_input().0 as u64 + u64::from(sequence),
                 input,
             )
             .ok_or("ny_vessel_input_delivery_invalid")?;

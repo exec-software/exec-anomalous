@@ -906,9 +906,11 @@ important state depends only on color, depth, animation, or pixels.
   write appears on the console. The [short write test](adr/0276-return-a-short-windows-write.md)
   checks the accepted prefix and the next read capacity.
   [Continued input](adr/0277-read-after-a-short-windows-write.md)
-  now reaches the same program within that capacity. Next, exercise
-  repeated live reads and writes without fixing the number of deliveries
-  in the launch profile.
+  reaches the same program within that capacity.
+  [Stream mode](adr/0278-stream-windows-console-input.md) accepts live
+  input until EOF without a delivery count at launch. Next, start a
+  fresh program after a stream ends in the same boot. Check that the
+  new program inherits no input, reduced capacity or console state.
 - Terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
   and calling conventions in a user-space compatibility veil that translates
   into x86-64 native rites.

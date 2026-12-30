@@ -242,6 +242,7 @@ pub(super) fn receive_peer(
         #[cfg(feature = "ny_selectable_peer_test")]
         let text = match header.profile {
             layout::standard => receive_key_text(serial)?,
+            layout::filter if launch == session::stream => receive_peer_text(serial)?.stream()?,
             layout::filter if launch == session::failover => {
                 receive_peer_text(serial)?.supervise()?
             }

@@ -639,6 +639,10 @@ not a fallback.
   [ADR 0277](../../docs/adr/0277-read-after-a-short-windows-write.md)
   permits one more delivery within that capacity. Check the final
   read against the last write before EOF.
+  [ADR 0278](../../docs/adr/0278-stream-windows-console-input.md)
+  permits repeated live deliveries to one ROT13 task. Validate and
+  report each read and write before reusing its observation slots.
+  Keep cumulative counts and check the final read on EOF.
   General image admission and dynamic library loading remain open.
 
 Credit Apple and the Darwin contributors, the Android Open Source Project, and

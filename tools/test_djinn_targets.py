@@ -60,8 +60,10 @@ class target_tests(unittest.TestCase):
             "windows-x64-write-failure-smoke",
             "windows-x64-short-write-smoke",
             "windows-x64-short-continue-smoke",
+            "windows-x64-stream-smoke",
             "windows-x64-selectable-image",
             "windows-x64-selectable-launch",
+            "windows-x64-stream",
             "windows-x64-selectable-smoke",
             "windows-x64-getkey-inspect",
             "windows-x64-getkey-launch",
@@ -486,6 +488,33 @@ class target_tests(unittest.TestCase):
         for mode, text in (("other", "A"), ("getkey", "AB"), ("live", "x" * 17)):
             invalid.append((*paths, "AB", "CD", "1", mode, text))
         for args in invalid:
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *args), 2)
+            self.process.assert_not_called()
+
+    def test_windows_stream_accepts_only_a_disk_a_filter_and_one_initial_chunk(self):
+        name = "windows-x64-stream"
+        script = "tools/windows-x64/selectable.sh"
+        self.assertEqual(self.invoke(name + "-smoke", "extra"), 2)
+        self.process.assert_not_called()
+        self.assertEqual(self.invoke(name + "-smoke"), 0)
+        self.assertEqual(self.commands(), [(script, "stream-smoke")])
+        paths = ("one disk", "Publisher's $HOME/*.exe")
+        for text in ("A", " ", "Hello, ", "--select", "A" * 16):
+            self.process.reset_mock()
+            self.assertEqual(self.invoke(name, *paths, text), 0)
+            self.assertEqual(self.commands(), [(script, "stream", *paths, text)])
+        for args in (
+            (),
+            paths,
+            ("", paths[1], "AB"),
+            (paths[0], "", "AB"),
+            (*paths, ""),
+            (*paths, "α"),
+            (*paths, "A\n"),
+            (*paths, "A" * 17),
+            (*paths, "AB", "CD"),
+        ):
             self.process.reset_mock()
             self.assertEqual(self.invoke(name, *args), 2)
             self.process.assert_not_called()
