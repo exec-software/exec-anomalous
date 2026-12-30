@@ -39,7 +39,7 @@ UNITS = {
     "grimoire/effigy": unit("e0ed5963ffa77cb14ae43688b2ebc9ab6562ff43", None, False),
     "grimoire/matrix": unit("6fccf42111aaf8a383719dbd8067e9e752416311", None, False),
     "eidolon": unit("7d87b41978b850c72488db1fdcb424e3762e4f7b", "v1-rc.1", True),
-    "oculus": unit("e342b65be6199bb135db89a8538a6086b6b059e3", "v1-rc.1", True),
+    "oculus": unit("d86b8e54ecd5d1826a89990450901f57e2f4e4d3", "v1-rc.2", True),
     "vessels/cleanup": unit("aca96c4455038b35df35363b25922cae7e92fce1", "v1-rc.1", False),
     "vesper/radeon": unit("97f3facd238ed0bfc3003f5d815281db735944e5", "v1-rc.11", False),
     "vesper/edid": unit("0b0fcbd1b4465c3fd26ae667af8aa30c1f9d7d1e", "v1-rc.1", False),
@@ -104,7 +104,7 @@ UNITS = {
     "vessels/supervised-renderer": unit(
         "6135e962d78fdaaa4399513ec016b2d71e2e82de", "v1-rc.1", True
     ),
-    "vessels/workspace-service": unit("cdcad5e71f6188657f491a7b8ef2a38121e534cb", "v1-rc.5", True),
+    "vessels/workspace-service": unit("91aa5e62c8a0007c69bb64a68cba0630872aa684", "v1-rc.6", True),
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),
