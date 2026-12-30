@@ -27,14 +27,19 @@ queue_bytes = 4 * 1024 * 1024
 queue_signature = 0x31515256
 sdma_tag = b"SDM1"
 sdma_va_tag = b"SDM2"
-# Thresholded Settings → Display glyphs over the resized desk in this trace.
-renderer_labels = {
-    # Oculus / CPU vectors
-    "cpu": "d94f98ac814f9eb1d8b3c9f9523607226c815f2c6afb484f840907456bd483d1",
-    # Vesper / Radeon via QEMU
-    "radeon": "82400626e8b93f0d054bdc7129e3f7728a4e01e28c50afd6fc30d213c9af0a78",
-    # Vesper / Mesa reference via QEMU
-    "reference": "dc4960462804d37b47c53d626b234687af6bf3e913009f395e1dd328a0b07b5a",
+# Only the two value pairs and the transfer symbol can vary on Display.
+# Hash these over the resized desk. Blur can affect the edges of dim text.
+display_regions = ((228, 458, 380, 504), (431, 458, 593, 504), (500, 405, 525, 430))
+display_paths = {
+    "cpu": "8e5d5fe81c8a5f8eec4cbdd0c41ce703cb5d11b2921d71486ad9e98c77bdbdab",
+    "radeon": "f02f09d8645a53cda3bb3893e3fa58838cd035044cdb6d41a5800028d8b17ebd",
+    "reference": "b255610478c300cda6a26de15072b4799be41ed7f5083306b4fa96c2a0ebbcb9",
+    "sdm1": "061aa46e1d2488e74ca42d8e406217b9756fe34c29c56ed7b5b6ab1cb5deb441",
+    "sdm2": "c5a66842767b100b769cf77a8d7cd2b4f35ec0563827147f30d59aa8eeea89bf",
+    # Loss occurs over the shader. The later reopened page uses the field.
+    "tide-cpu": "9bedbb626bdb5b32ee58e5be9da5a7faa6e8a64dbc7fef76b7c6ff473dfef2f3",
+    "tide-retired": "40ba702d76eeb2568db536a4db1f1bf23c9dc7868a6281db25aba994e19c62fe",
+    "retired": "d19a65db21c8d30f1d858010426c56a0ab70ae4710c68e092c71ac51b00c8fac",
 }
 
 
@@ -159,24 +164,35 @@ def exec_anomalous_uniscreen_queue_late_reply(fd, completed):
 def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
     def capture(name, *marks):
         pixels = vm.screen(f"queue-{source}-{name}", *marks)
-        if name in ("display", "retired-display"):
-            label = source if name == "display" else "cpu"
-            mask = bytes(pixels[(y * 1024 + x) * 3] >= 160
-                         for y in range(379, 406) for x in range(373, 709))
-            if sha256(mask).hexdigest() != renderer_labels[label]:
-                raise RuntimeError(f"expected {label} renderer in {name}")
+        if name in ("tide-dark", "tide-light", "tide-replayed"):
+            uniscreen.exec_anomalous_uniscreen_tide_pixels(pixels, light=name == "tide-light")
+        display_open = name in ("display", "at-loss", "retired-display")
+        if display_open:
+            path = source
+            if queue is not None:
+                if name != "display":
+                    path = "retired"
+                elif source == "radeon":
+                    tag = os.pread(queue[1], 4, 28)
+                    path = {bytes(4): "radeon", sdma_tag: "sdm1", sdma_va_tag: "sdm2"}[tag]
+            if name == "at-loss":
+                path = "tide-" + path
+            mask = bytes(pixels[(y * 1024 + x) * 3] >= 128
+                         for left, top, right, bottom in display_regions
+                         for y in range(top, bottom) for x in range(left, right))
+            if sha256(mask).hexdigest() != display_paths[path]:
+                raise RuntimeError(f"expected {path} display path in {name}")
         if queue is None:
             cpu[name] = pixels
             return
         expected = cpu[name]
-        if name == "display":
-            # Only the renderer value should change. Adapter and monitor
-            # still belong to the guest, even when the host draws the scene.
+        if display_open:
             expected = bytearray(expected)
-            for y in range(379, 406):
-                start = (y * 1024 + 373) * 3
-                end = (y * 1024 + 709) * 3
-                expected[start:end] = pixels[start:end]
+            for left, top, right, bottom in display_regions:
+                for y in range(top, bottom):
+                    start = (y * 1024 + left) * 3
+                    end = (y * 1024 + right) * 3
+                    expected[start:end] = pixels[start:end]
         if pixels != expected:
             raise RuntimeError(f"{name} scanout differs from CPU")
 
@@ -207,16 +223,37 @@ def exec_anomalous_uniscreen_queue_desktop(vm, source, cpu, queue):
     vm.key("ctrl", "k", frames=2)
     capture("palette", uniscreen.palette_edge, uniscreen.palette_selection)
     vm.key("esc")
+    # Select the opaque canvas behind the resized cards. Include the
+    # blurred inlay, both palettes and a full CPU replay of this shader.
+    for key in ("c", "down", "down", "down", "ret"):
+        vm.key(key)
+    capture("tide-applied", (792, 356, 0xC44E3A))
+    vm.key("esc")
+    capture("tide-dark")
+    vm.key("t")
+    capture("tide-light")
+    vm.key("t")
+    # Lose the renderer on the frame that opens Display. The rejected
+    # scene replays on CPU, then the inlay must update without more input.
+    for key in ("s", "down", "down"):
+        vm.key(key)
     completed = vm.count
     if queue is not None:
         process, fd, _ = queue
         vm.wait('"event":"workspace.queue_complete"', completed)
         with exec_anomalous_uniscreen_queue_renderer_pause(process):
-            vm.key("tab")
+            vm.key("ret", frames=2)
             vm.wait('"event":"workspace.queue_retired"')
+            capture("at-loss")
         exec_anomalous_uniscreen_queue_late_reply(fd, completed)
     else:
-        vm.key("tab")
+        vm.key("ret")
+        capture("at-loss")
+    vm.key("esc")
+    capture("tide-replayed")
+    for key in ("c", "down", "down", "ret", "esc"):
+        vm.key(key)
+    vm.key("tab")
     capture("recovered", (518, 31, 0xAA4635))
     vm.key("tab")
     capture("retained", (381, 501, 0xB74B39))
@@ -302,8 +339,8 @@ def exec_anomalous_uniscreen_queue_check(vm, source, cpu, queue=None, *, wake=Fa
                 raise RuntimeError("unexpected final GPU mapping or command page")
             print(f"Verified {completed} guest GPU command addresses and the late reply")
         print(f"Guest selected alternating SDMA slots for {completed} frames")
-    print(f"{source} completed {completed} frames, ignored a late reply "
-          f"and matched {len(cpu) - 1} full CPU scanouts")
+    print(f"{source} completed {completed} frames, repainted Display on CPU, "
+          f"ignored a late reply and verified {len(cpu)} scanouts")
 
 
 def exec_anomalous_uniscreen_queue_guest_check():

@@ -28,7 +28,7 @@ the resolved `__exit` slot followed by a trap. Check the
 constant section's declared byte or 16-byte alignment against the file
 offset. Require 1 to 256 data bytes and a trailing NUL.
 
-[ADR 0373](../../docs/adr/0373-resume-a-darwin-caller-after-each-write.md)
+[ADR 0375](../../docs/adr/0375-resume-a-darwin-caller-after-each-write.md)
 extends this convention to one through eight writes to descriptor 1.
 Let `L` be the payload length excluding only the final NUL and `C` the
 total number of bytes accepted so far. Start with `C = 0`. Require the

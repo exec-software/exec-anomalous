@@ -121,12 +121,18 @@ Press **Tab** to switch desks or **Ctrl+K** to find commands, settings and
 shortcut bindings. Hover over an icon or press **/** to explore the UNIBAR.
 Use **Tab** on a tooltip to reach a related action such as **Personalize
 canvas** from Settings. **D** opens the drawer. Drag the preview in
-**Settings → Drawer settings** to change its position. Press **M** to
-enable particle motion and click the canvas for a ripple. **Q** from the
+**Settings → Drawer settings** to change its position. **Q** from the
 desk returns to the shell.
 
+To try the [Ember tide shader](docs/adr/0374-render-ember-tide-on-uniscreen.md),
+press **Ctrl+K**, type `shader` and press **Enter**. Press **M** to start
+or pause motion and **T** to switch themes. Click the canvas for a ripple.
+**C** opens the source picker. Both desks share the choice until you
+leave the session. A fresh desktop starts with Particle field paused.
+
 [Oculus](https://github.com/exec-software/exec-anomalous-grimoire-oculus/blob/main/readme.md#boot-the-uniscreen-in-anomalous) composites
-the desktop on the CPU by default. **Settings → Display** shows the PCI adapter
+the desktop on the CPU by default. **Settings → Display** shows the
+active desk in miniature, the PCI adapter
 identified by [Vesper Radeon](https://github.com/exec-software/exec-anomalous-vesper-radeon)
 and the preferred timing reported by [Vesper EDID](https://github.com/exec-software/exec-anomalous-vesper-edid)
 when available. The guest keeps the boot framebuffer. Search the palette
@@ -147,9 +153,11 @@ Vesper [wakes the waiting guest](docs/adr/0357-wake-the-queued-desktop.md)
 when it publishes a result. Anomalous [copies it once into private memory](docs/adr/0293-stage-queued-rgb8-directly.md)
 and rechecks the receipt. On compatible Q35 displays, it
 [writes eight pixels at a time](docs/adr/0359-widen-queued-framebuffer-transfers.md)
-and verifies the full frame. **Settings → Display** shows the renderer
-alongside the guest adapter and Threshold scanout.
-If the renderer stops responding, the guest replays the frame on CPU.
+and verifies the full frame. In **Settings → Display**, follow the
+[display path](docs/adr/0373-show-the-live-uniscreen-display-path.md)
+from Radeon through OpenGL or SDMA to Threshold. If the renderer stops
+responding, the guest replays the frame on CPU. An open Display inlay
+immediately shows **CPU fallback**.
 
 On the reference 8060S, run `./djinn run -- vesper-sdma-probe` to check
 the active device before boot. `./djinn run -- uniscreen-sdma-prefer-run`

@@ -1,4 +1,4 @@
-# ADR 0373 — Resume a Darwin caller after each write
+# ADR 0375 — Resume a Darwin caller after each write
 
 - Status — Proposed
 - Date — 2026-12-30
