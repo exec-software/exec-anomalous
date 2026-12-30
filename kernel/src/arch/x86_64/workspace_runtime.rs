@@ -287,12 +287,15 @@ fn run_owned(
             queue = workspace_queue::attach(&root, framebuffer, state == 1 && id == 0x1111_1234);
             if let Some(link) = &queue {
                 let provider = link.provider;
+                // The launcher reserves the line independently of the renderer.
+                // Never derive hardware ownership from writable queue memory.
+                let irq3 = queue_wake_initialize();
                 // Private selectors 5 and 6 enable logical and guarded
                 // copies respectively. Both keep the Radeon provider.
                 context.register_8 |= u64::from(link.selector()) << 32;
                 let _ = writeln!(
                     serial_port::com1(),
-                    r#"{{"schema":1,"event":"workspace.queue_ready","level":"info","provider":{provider}}}"#
+                    r#"{{"schema":1,"event":"workspace.queue_ready","level":"info","provider":{provider},"irq3":{irq3}}}"#
                 );
             }
         }
@@ -646,6 +649,9 @@ unsafe extern "C" fn x86_64_workspace_rite_dispatch(
     // Return to the bootstrap continuation before reclaiming its resources.
     let exit = match handle_call(state) {
         Ok(exit) => exit,
+        // A preflighted display write failed its device comparison. Keep
+        // the fault teardown, but distinguish it from malformed user input.
+        Err("workspace_frame_readback") => stop(state, "frame_readback", true),
         Err(_) => stop(state, "user_fault", true),
     };
     if exit {
@@ -654,6 +660,27 @@ unsafe extern "C" fn x86_64_workspace_rite_dispatch(
     state.scratch.fill(0);
     gate_active.store(false, Ordering::Release);
     frame
+}
+
+#[cfg(feature = "workspace_gpu_queue")]
+fn queue_wake_initialize() -> bool {
+    use super::fw_cfg::{firmware_ports, hardware_ports, select_file};
+    // This is the first and only queue attachment, on the sole BSP with IF
+    // clear, before entering the task. Older launchers offer no such file.
+    let mut ports = hardware_ports;
+    let mut device = [0; 4];
+    if select_file(
+        &mut ports,
+        device.len() as u64,
+        b"opt/anomalous/uniscreen-wake",
+    )
+    .is_err()
+    {
+        return false;
+    }
+    ports.read_bytes(&mut device);
+    // SAFETY: The fixed Q35 profile explicitly dedicates COM2 to this queue.
+    device == *b"com2" && unsafe { interrupts::queue_wake::initialize() }
 }
 
 #[cfg(feature = "workspace_gpu_queue")]
@@ -671,37 +698,42 @@ fn queue_chunk(
     // do not enter the workspace while its user gate is active.
     let start = unsafe { crate::time::now_if_disabled() }.tick();
     let mut cause = "timeout";
-    let (sequence, chunks) = link
-        .receive(stage, || unsafe {
-            // Keep half of each 64-entry queue available for new input while
-            // the workspace replays its pending frame and resumes draining.
-            if interrupts::pointer::pressure() || crate::input::ps2_delivery_pressure_if_disabled()
-            {
-                cause = "input_backlog";
-                return false;
-            }
-            asm!("sti", "hlt", "cli", options(nostack));
-            crate::time::now_if_disabled().tick().wrapping_sub(start) < 100
-        })
-        .map_err(|error| if error == "timeout" { cause } else { error })?;
+    // Arm before the first receipt check. An early, stale or lost edge
+    // can only change when we check again. The PIT still bounds the wait.
+    // SAFETY: IF stays clear from entry through arm and after each halt.
+    let armed = unsafe { interrupts::queue_wake::arm() };
+    let receipt = link.receive(stage, || unsafe {
+        // Keep half of each 64-entry queue available for new input while
+        // the workspace replays its pending frame and resumes draining.
+        if interrupts::pointer::pressure() || crate::input::ps2_delivery_pressure_if_disabled() {
+            cause = "input_backlog";
+            return false;
+        }
+        asm!("sti", "hlt", "cli", options(nostack));
+        crate::time::now_if_disabled().tick().wrapping_sub(start) < 100
+    });
+    // SAFETY: Close every armed wait before propagating even a bad receipt.
+    let woke = armed && unsafe { interrupts::queue_wake::disarm() };
+    let (sequence, chunks) =
+        receipt.map_err(|error| if error == "timeout" { cause } else { error })?;
     if let Some(mode) = link.sdma {
         let slot = (sequence - 1) & 1;
         if let Some(ib) = mode.command_page(slot) {
             let _ = writeln!(
                 serial_port::com1(),
-                r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"sdma_slot":{slot},"sdma_ib":{ib}}}"#
+                r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"woke":{woke},"sdma_slot":{slot},"sdma_ib":{ib}}}"#
             );
             return Ok(());
         }
         let _ = writeln!(
             serial_port::com1(),
-            r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"sdma_slot":{slot}}}"#
+            r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"woke":{woke},"sdma_slot":{slot}}}"#
         );
         return Ok(());
     }
     let _ = writeln!(
         serial_port::com1(),
-        r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks}}}"#
+        r#"{{"schema":1,"event":"workspace.queue_complete","level":"info","sequence":{sequence},"chunks":{chunks},"woke":{woke}}}"#
     );
     Ok(())
 }

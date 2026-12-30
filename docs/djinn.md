@@ -123,6 +123,17 @@ uninitialized in the image checkout. Audit each child history separately.
 Detailed reports remain private and temporary. To retain local evidence,
 follow the [contributor instructions](../CONTRIBUTING.md).
 
+The parent uses one scanner configuration across mounted sources.
+Beholdd records a public HIP runtime header checksum in two September
+2026 qualification reports. Its [own audit configuration](https://github.com/exec-software/exec-beholdd/blob/acd1a7b4a129d28fe6f8891eb4c7cff2a9e0173e/.gitleaks.toml)
+identifies that checksum. The parent matches only the exact record in
+those two files under the Beholdd mount. To test the scope with the
+pinned scanner, run the following after setup.
+
+```sh
+ANOMALOUS_TEST_GITLEAKS="$PWD/.execute/djinn-runtime/tools/gitleaks" python3 -B tools/test_audit_secrets.py
+```
+
 ## Read the local manual
 
 Install `python3-markdown` for `/usr/bin/python3` on Ubuntu. Run

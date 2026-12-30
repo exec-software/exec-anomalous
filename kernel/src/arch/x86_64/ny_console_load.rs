@@ -5,7 +5,9 @@
 use super::ny_vessel_layout::{page_size, vessel_layout};
 use sha2::{Digest, Sha256};
 
-pub(super) const max_file_bytes: usize = 65_536;
+pub(super) const max_input_bytes: usize = 65_536;
+const legacy_file_bytes: usize = 65_536;
+const expanded_file_bytes: usize = 262_144;
 const max_entries: usize = 8;
 const rx_offset: usize = 4096;
 const record_bytes: usize = 32 + 8 + 14 * 8;
@@ -25,16 +27,31 @@ fn metadata(record: &[u8; record_bytes]) -> (u64, [u64; 14]) {
     (u64::from_le_bytes(fields[0]), words)
 }
 
-pub(super) fn validate_catalog(catalog: &[u8]) -> Result<usize, &'static str> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct catalog_limits {
+    pub(super) approved: usize,
+    pub(super) max_file_bytes: usize,
+}
+
+pub(super) fn validate_catalog(catalog: &[u8]) -> Result<catalog_limits, &'static str> {
     let (records, tail) = catalog.as_chunks::<record_bytes>();
     if !tail.is_empty() || !(1..=max_entries).contains(&records.len()) {
         return Err("console_loader_catalog");
     }
+    let mut max_file_bytes = legacy_file_bytes;
     for (i, record) in records.iter().enumerate() {
         let (file_bytes, words) = metadata(record);
         let layout = vessel_layout::from_magic(words[0])?;
+        // The serial transfer must accommodate the largest approved layout.
+        // Each record still obeys its own limit in a mixed catalog.
+        let limit = if layout == vessel_layout::expanded {
+            expanded_file_bytes
+        } else {
+            legacy_file_bytes
+        };
+        max_file_bytes = max_file_bytes.max(limit);
         if !(1..=layout.code_pages * page_size).contains(&words[1])
-            || file_bytes > max_file_bytes as u64
+            || file_bytes > limit as u64
             || file_bytes < rx_offset as u64 + words[1]
         {
             return Err("console_loader_extent");
@@ -43,7 +60,10 @@ pub(super) fn validate_catalog(catalog: &[u8]) -> Result<usize, &'static str> {
             return Err("console_loader_duplicate");
         }
     }
-    Ok(records.len())
+    Ok(catalog_limits {
+        approved: records.len(),
+        max_file_bytes,
+    })
 }
 
 fn prefix(
@@ -72,14 +92,14 @@ pub(super) fn receive<'a>(
     buffer: &'a mut [u8],
     mut read: impl FnMut(&mut [u8]) -> Result<(), &'static str>,
 ) -> Result<approved<'a>, &'static str> {
-    validate_catalog(catalog)?;
+    let limits = validate_catalog(catalog)?;
     let (magic, file_bytes) = prefix(&mut read)?;
     let requests_input = match &magic {
         b"ELF1" => false,
         b"ELF2" => true,
         _ => return Err("console_loader_frame"),
     };
-    if !(rx_offset + 1..=max_file_bytes).contains(&file_bytes) || file_bytes > buffer.len() {
+    if !(rx_offset + 1..=limits.max_file_bytes).contains(&file_bytes) || file_bytes > buffer.len() {
         return Err("console_loader_length");
     }
     let file = &mut buffer[..file_bytes];
@@ -129,7 +149,7 @@ pub(super) fn receive_input<'a>(
     if &magic != b"INP1" {
         return Err("console_input_frame");
     }
-    if length > max_file_bytes || length > buffer.len() {
+    if length > max_input_bytes || length > buffer.len() {
         return Err("console_input_length");
     }
     let mut binding = [0; 36];
@@ -221,8 +241,8 @@ mod tests {
 
     #[test]
     fn accepts_exact_file_and_code_bounds() {
-        let mut buffer = [0; max_file_bytes];
-        let mut frame = [0x5a; max_file_bytes + 12];
+        let mut buffer = [0; legacy_file_bytes];
+        let mut frame = [0x5a; legacy_file_bytes + 12];
         for (size, rx) in [(4097, 1), (12_288, 8192), (65_536, 8192)] {
             frame[..4].copy_from_slice(b"ELF1");
             frame[4..8].copy_from_slice(&(size as u32).to_le_bytes());
@@ -244,7 +264,13 @@ mod tests {
         large[40..48].copy_from_slice(&0x4e59_5f56_4553_5332u64.to_le_bytes());
         for size in [1u64, 8192, 8193, 32768] {
             large[48..56].copy_from_slice(&size.to_le_bytes());
-            assert_eq!(validate_catalog([compact, large].as_flattened()), Ok(2));
+            assert_eq!(
+                validate_catalog([compact, large].as_flattened()),
+                Ok(catalog_limits {
+                    approved: 2,
+                    max_file_bytes: legacy_file_bytes
+                })
+            );
         }
         compact[48..56].copy_from_slice(&8193u64.to_le_bytes());
         assert_eq!(validate_catalog(&compact), Err("console_loader_extent"));
@@ -258,10 +284,81 @@ mod tests {
     }
 
     #[test]
+    fn mixed_catalog_keeps_each_file_limit_and_accepts_the_last_expanded_byte() {
+        let compact = record(&frame(1));
+        let mut large = record(&frame(2));
+        large[40..48].copy_from_slice(&0x4e59_5f56_4553_5332u64.to_le_bytes());
+        let mut bytes = [0x5a; expanded_file_bytes + 12];
+        bytes[..4].copy_from_slice(b"ELF2");
+        bytes[4..8].copy_from_slice(&(expanded_file_bytes as u32).to_le_bytes());
+        bytes[8 + expanded_file_bytes..].copy_from_slice(b"END1");
+        let mut expanded = approval(&bytes[8..8 + expanded_file_bytes], 131_072);
+        expanded[40..48].copy_from_slice(&0x4e59_5f56_4553_5333u64.to_le_bytes());
+        let records = [expanded, large, compact];
+        let catalog = records.as_flattened();
+        assert_eq!(
+            validate_catalog(catalog),
+            Ok(catalog_limits {
+                approved: 3,
+                max_file_bytes: expanded_file_bytes
+            })
+        );
+
+        let mut buffer = [0; expanded_file_bytes];
+        let mut src = bytes.as_slice();
+        let file = receive(catalog, &mut buffer, |part| read(&mut src, part)).unwrap();
+        assert!(src.is_empty() && file.requests_input);
+        assert_eq!(file.rx.len(), 131_072);
+        assert_eq!(file.file_bytes, expanded_file_bytes);
+        assert_eq!(file.digest, expanded[..32]);
+
+        // The same length must be refused before reading any body on an
+        // older catalog, even when the caller provided a larger buffer.
+        let mut src = bytes.as_slice();
+        assert_eq!(
+            receive(&compact, &mut buffer, |part| read(&mut src, part)).err(),
+            Some("console_loader_length")
+        );
+        assert_eq!(src.len(), bytes.len() - 8);
+
+        bytes[8 + expanded_file_bytes - 1] ^= 1;
+        let mut src = bytes.as_slice();
+        assert_eq!(
+            receive(catalog, &mut buffer, |part| read(&mut src, part)).err(),
+            Some("console_loader_unapproved")
+        );
+        for mut legacy in [compact, large] {
+            legacy[32..40].copy_from_slice(&65_537u64.to_le_bytes());
+            assert_eq!(
+                validate_catalog([expanded, legacy].as_flattened()),
+                Err("console_loader_extent")
+            );
+        }
+        for (offset, value) in [(32, 262_145u64), (48, 131_073)] {
+            let mut bad = expanded;
+            bad[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+            assert_eq!(validate_catalog(&bad), Err("console_loader_extent"));
+        }
+        bytes[4..8].copy_from_slice(&262_145u32.to_le_bytes());
+        let mut src = bytes.as_slice();
+        assert_eq!(
+            receive(catalog, &mut buffer, |part| read(&mut src, part)).err(),
+            Some("console_loader_length")
+        );
+        assert_eq!(src.len(), bytes.len() - 8);
+    }
+
+    #[test]
     fn refuses_partial_duplicate_and_out_of_range_records() {
         let mut entries = core::array::from_fn::<_, 9, _>(|i| record(&frame(i as u8)));
         let catalog = entries.as_flattened();
-        assert_eq!(validate_catalog(&catalog[..8 * record_bytes]), Ok(8));
+        assert_eq!(
+            validate_catalog(&catalog[..8 * record_bytes]),
+            Ok(catalog_limits {
+                approved: 8,
+                max_file_bytes: legacy_file_bytes
+            })
+        );
         for n in [0, 1, record_bytes - 1, record_bytes + 1, catalog.len()] {
             assert_eq!(
                 validate_catalog(&catalog[..n]),
@@ -306,7 +403,7 @@ mod tests {
             Err("console_loader_frame")
         );
         let catalog = record(&frame(1));
-        let mut buffer = [0; max_file_bytes + 1];
+        let mut buffer = [0; legacy_file_bytes + 1];
         for length in [0u32, 4096, 65537, u32::MAX] {
             let mut header = *b"ELF1\0\0\0\0";
             header[4..].copy_from_slice(&length.to_le_bytes());
@@ -392,9 +489,9 @@ mod tests {
 
     #[test]
     fn input_accepts_empty_binary_and_exact_capacity_without_consuming_another_frame() {
-        let full = [0x5a; max_file_bytes];
-        let mut framed = [0; max_file_bytes + 81];
-        let mut buffer = [0; max_file_bytes + 1];
+        let full = [0x5a; max_input_bytes];
+        let mut framed = [0; max_input_bytes + 81];
+        let mut buffer = [0; max_input_bytes + 1];
         for data in [b"".as_slice(), b"\x00\xffEND1\n", full.as_slice()] {
             buffer.fill(0xb2);
             input_frame(data, &mut framed);
@@ -436,7 +533,7 @@ mod tests {
             frame[4..8].copy_from_slice(&length.to_le_bytes());
             let mut src = &frame[..8];
             assert_eq!(
-                receive_input(2, &[0xa1; 32], &mut [0; max_file_bytes + 1], |part| read(
+                receive_input(2, &[0xa1; 32], &mut [0; max_input_bytes + 1], |part| read(
                     &mut src, part
                 ))
                 .err(),

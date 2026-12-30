@@ -696,7 +696,7 @@ impl vessel_header {
     }
 
     const fn mailbox_address(&self) -> u64 {
-        writable_address + (self.writable_pages() - 1) * page_size
+        self.layout.writable_address() + (self.writable_pages() - 1) * page_size
     }
 }
 
@@ -1265,12 +1265,14 @@ fn console_ready(serial: &mut serial_port, header: &vessel_header) -> Result<(),
     if header.console_return == header.exit_return {
         return Err("console_vessel_profile_invalid");
     }
-    // The compact receipt stays byte-for-byte compatible. A small RX
-    // image can also use the large map, so report it explicitly.
-    let layout = if header.layout == vessel_layout::compact {
-        ""
-    } else {
-        r#","layout":"large""#
+    // A small image can use any map. Keep the original compact receipt.
+    let layout = match header.layout {
+        vessel_layout::compact => "",
+        #[cfg(feature = "ny_console_loader_test")]
+        vessel_layout::large => r#","layout":"large""#,
+        #[cfg(feature = "ny_console_loader_test")]
+        vessel_layout::expanded => r#","layout":"expanded""#,
+        _ => return Err("console_vessel_layout_invalid"),
     };
     writeln!(
             serial,
@@ -1383,7 +1385,6 @@ fn run_once(
 // context only after the planner's stack frame has been released. Keep
 // the peer and console in their original slots for the entire dispatch.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn run_prepared(
     allocator: &mut frame_allocator<'_>,
@@ -2005,7 +2006,7 @@ fn create_task(
     space: &task_space,
 ) -> Result<task_identity, &'static str> {
     let stack_address = space.stack_address;
-    let stack_top = stack_address + page_size;
+    let stack_top = space.layout.stack_top(stack_address);
     let code_length =
         u64::try_from(space.payload_length).map_err(|_| "ny_vessel_code_length_invalid")?;
     let code_end = code_address
@@ -2054,7 +2055,7 @@ fn prepare_task_space(
     #[cfg(feature = "ny_console_loader_test")]
     let writable_pages = writable_pages + loader::extra_pages(input);
     let stack_address = image_writable_address + (writable_pages + 1) * page_size;
-    let stack_top = stack_address + page_size;
+    let stack_top = layout.stack_top(stack_address);
     let code = allocate_pages(
         allocator,
         image_code_pages,
@@ -2071,7 +2072,11 @@ fn prepare_task_space(
         writable_pages,
         "ny_vessel_writable_frame_allocation_failed",
     )?;
-    let stack = allocate_pages(allocator, 1, "ny_vessel_stack_frame_allocation_failed")?;
+    let stack = allocate_pages(
+        allocator,
+        layout.stack_pages,
+        "ny_vessel_stack_frame_allocation_failed",
+    )?;
     let code_range = code.range().ok_or("ny_vessel_code_frame_extent_missing")?;
     let writable_range = writable
         .range()
@@ -2084,7 +2089,7 @@ fn prepare_task_space(
         || writable_range == stack_range
         || !range_is_zero(code_range, image_code_pages * page_size)
         || !range_is_zero(writable_range, writable_pages * page_size)
-        || !range_is_zero(stack_range, page_size)
+        || !range_is_zero(stack_range, layout.stack_pages * page_size)
     {
         return Err("ny_vessel_private_frames_not_distinct_and_clear");
     }
@@ -2149,7 +2154,7 @@ fn prepare_task_space(
         },
     )
     .map_err(|_| "ny_vessel_writable_mapping_failed")?;
-    root.map_owned(
+    root.map_owned_extent(
         allocator,
         stack_address,
         stack,
@@ -2162,7 +2167,7 @@ fn prepare_task_space(
     .map_err(|_| "ny_vessel_stack_mapping_failed")?;
     root.validate_all_mappings()
         .map_err(|_| "ny_vessel_address_space_validation_failed")?;
-    for page in 0..code_pages {
+    for page in 0..image_code_pages {
         validate_mapping(
             root.validate_mapping(code_address + page * page_size)
                 .map_err(|_| "ny_vessel_code_mapping_walk_failed")?,
@@ -2180,13 +2185,15 @@ fn prepare_task_space(
             false,
         )?;
     }
-    validate_mapping(
-        root.validate_mapping(stack_address)
-            .map_err(|_| "ny_vessel_stack_mapping_walk_failed")?,
-        stack_range.base,
-        true,
-        false,
-    )?;
+    for page in 0..layout.stack_pages {
+        validate_mapping(
+            root.validate_mapping(stack_address + page * page_size)
+                .map_err(|_| "ny_vessel_stack_mapping_walk_failed")?,
+            stack_range.base + page * page_size,
+            true,
+            false,
+        )?;
+    }
     // The gaps, not the neighbours: the code extent is followed immediately by
     // the writable extent, and the extent is followed by the stack's guard.
     // The window base below the code and the page above the stack complete it.
@@ -3076,7 +3083,7 @@ fn execute_task(
     let status = unsafe {
         x86_64_enter_ny_vessel_task(
             entry,
-            space.stack_address + page_size,
+            space.layout.stack_top(space.stack_address),
             u64::from(descriptors::user_data_selector),
             u64::from(descriptors::user_code_selector),
             ptr::addr_of_mut!(saved_kernel_stack),

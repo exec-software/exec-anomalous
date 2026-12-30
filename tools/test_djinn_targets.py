@@ -92,6 +92,7 @@ class target_tests(unittest.TestCase):
             "uniscreen-queue-run",
             "uniscreen-queue-smoke",
             "uniscreen-queue-reference",
+            "uniscreen-sdma-prefer-run",
             "uniscreen-sdma-run",
             "uniscreen-sdma-va-run",
             "uniscreen-sdma-va-smoke",
@@ -106,6 +107,8 @@ class target_tests(unittest.TestCase):
             "vesper-smoke",
             "vesper-edid-probe",
             "vesper-edid-smoke",
+            "vesper-sdma-smoke",
+            "vesper-sdma-probe",
             "vesper-sdma-policy-smoke",
             "vesper-sdma-memory-smoke",
             "branches",
@@ -130,6 +133,9 @@ class target_tests(unittest.TestCase):
             ("image", "image"),
             ("run", "qemu"),
             ("workspace-run", "workspace-run"),
+            ("network-device-smoke", "network-device-smoke"),
+            ("network-idle-image", "network-idle-image"),
+            ("network-idle-smoke", "network-idle-smoke"),
             ("uniscreen-image", "uniscreen-image"),
             ("uniscreen-run", "uniscreen-run"),
             ("native-setup-state-image", "build-native-setup-state"),
@@ -210,6 +216,10 @@ class target_tests(unittest.TestCase):
             ("vesper-sdma-policy-probe", []),
             ("vesper-sdma-memory-smoke", ["extra"]),
             ("vesper-sdma-memory-probe", []),
+            ("vesper-sdma-probe", ["extra"]),
+            ("vesper-sdma-smoke", ["extra"]),
+            ("uniscreen-sdma-prefer-run", ["extra"]),
+            ("uniscreen-sdma-prefer-smoke", []),
             ("uniscreen-sdma-run", ["extra"]),
             ("uniscreen-sdma-va-run", ["extra"]),
             ("uniscreen-sdma-va-smoke", ["extra"]),
@@ -293,10 +303,13 @@ class target_tests(unittest.TestCase):
             for target in ("image", "smoke"):
                 self.assertNotIn((*xtask, f"darwin-{profile}-{target}"), commands)
             for action in ("test", "clippy"):
-                self.assertTrue(any(
-                    args[:5] == ("cargo", action, "--locked", "--package", "kernel")
-                    and f"darwin_{profile}_test" in args for args in commands
-                ))
+                self.assertTrue(
+                    any(
+                        args[:5] == ("cargo", action, "--locked", "--package", "kernel")
+                        and f"darwin_{profile}_test" in args
+                        for args in commands
+                    )
+                )
         loader = next(i for i, args in enumerate(commands) if "anomalous-elf-loader" in args)
         self.assertLess(commands.index((*xtask, "elf-application-image")), loader)
         env = self.process.call_args_list[loader].kwargs["env"]
@@ -646,6 +659,7 @@ class target_tests(unittest.TestCase):
             "queue-run",
             "queue-smoke",
             "queue-reference",
+            "sdma-prefer-run",
             "sdma-run",
             "sdma-smoke",
             "sdma-va-run",
@@ -663,6 +677,7 @@ class target_tests(unittest.TestCase):
         self.process.side_effect = subprocess.CalledProcessError(19, "cargo")
         for target in (
             "uniscreen-queue-run",
+            "uniscreen-sdma-prefer-run",
             "uniscreen-sdma-run",
             "uniscreen-sdma-smoke",
             "uniscreen-sdma-va-run",
@@ -685,6 +700,24 @@ class target_tests(unittest.TestCase):
         self.process.side_effect = subprocess.CalledProcessError(19, "cargo")
         self.assertEqual(self.invoke("uniscreen-sdma-guest-smoke"), 19)
         self.assertEqual(self.commands(), [(*xtask, "uniscreen-queue-image")])
+
+    def test_sdma_profile_checks_do_not_build_an_image_or_start_qemu(self):
+        script = "vesper/radeon/scripts/sdma-probe.sh"
+        self.assertEqual(self.invoke("vesper-sdma-probe"), 1)
+        self.process.assert_not_called()
+        entry = self.root / script
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.touch(mode=0o755)
+        for action in ("smoke", "probe"):
+            self.process.reset_mock()
+            with patch.dict(os.environ, NIL_SDK="/custom sdk"):
+                self.assertEqual(self.invoke(f"vesper-sdma-{action}"), 0)
+            self.assertEqual(self.commands(), [(script, action)])
+            self.assertEqual(self.process.call_args.kwargs["env"]["NIL_SDK"], "/custom sdk")
+        self.process.reset_mock()
+        self.process.side_effect = subprocess.CalledProcessError(3, "sdma-probe")
+        self.assertEqual(self.invoke("vesper-sdma-probe"), 3)
+        self.assertEqual(self.commands(), [(script, "probe")])
 
     def test_sdma_checks_use_only_the_driver_and_selected_sdk(self):
         for check, file in (("policy", "sdma-policy.sh"), ("memory", "sdma-test.sh")):

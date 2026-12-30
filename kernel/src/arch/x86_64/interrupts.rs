@@ -1,6 +1,9 @@
 #[cfg(feature = "workspace_dev")]
 #[path = "ps2_pointer.rs"]
 pub(super) mod pointer;
+#[cfg(any(test, feature = "workspace_gpu_queue"))]
+#[path = "queue_wake.rs"]
+pub(super) mod queue_wake;
 
 use core::arch::asm;
 use core::fmt::Write;
@@ -1371,6 +1374,18 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
             handle_keyboard_interrupt();
             acknowledge(interrupt_acknowledgement::master);
         }
+        #[cfg(feature = "workspace_gpu_queue")]
+        queue_wake::irq if origin == interrupt_origin::kernel && queue_wake::armed() => {
+            if !pic_source_is_unmasked(
+                irq,
+                master_mask.load(Ordering::Relaxed),
+                slave_mask.load(Ordering::Relaxed),
+            ) {
+                interrupt_fatal(interrupt_fatal_reason::source_not_armed);
+            }
+            queue_wake::interrupt();
+            acknowledge(interrupt_acknowledgement::master);
+        }
         #[cfg(feature = "workspace_dev")]
         12 if pointer::session_active() => {
             // A previously latched IRQ12 can arrive after source loss masks
@@ -2083,8 +2098,12 @@ pub(super) fn network_line_is_unmasked(line: u8) -> bool {
 }
 
 fn write_master_mask(mask: u8) {
-    master_mask.store(mask, Ordering::Relaxed);
-    write_port(pic_master_data_port, mask);
+    write_master_mask_with(&mut hardware_pic_ports, &master_mask, mask);
+}
+
+fn write_master_mask_with(ports: &mut impl pic_ports, shadow: &AtomicU8, mask: u8) {
+    shadow.store(mask, Ordering::Relaxed);
+    ports.write(pic_master_data_port, mask);
 }
 
 fn write_slave_mask(mask: u8) {
