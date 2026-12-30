@@ -12,7 +12,7 @@ pub use x86_64::{probe_virtio_network, virtio_network_report};
 #[cfg(feature = "network_idle_probe")]
 pub use x86_64::{
     force_one_renewal, hold_one_for_the_idle_loop, hold_one_that_can_be_answered,
-    idle_probe_is_over, report_what_attention_has_done,
+    idle_probe_is_over, report_what_attention_has_done, test_the_gate,
 };
 
 // Brought up by the kernel proper and behind no feature, so re-exported

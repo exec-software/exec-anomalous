@@ -1789,6 +1789,200 @@ pub fn hold_one_for_the_idle_loop() -> bool {
     matches!(offered, Err(send_to_neighbour::unsent::address_unknown))
 }
 
+/// What a battery of made-up arrivals did at the gate.
+#[cfg(feature = "network_idle_probe")]
+pub struct network_gate_report {
+    /// How many cases ran, and how many ended as the case expected.
+    pub cases: u32,
+    pub as_expected: u32,
+    /// Each case by name, so a failure says which one.
+    pub echo_for_us: bool,
+    pub datagram_on_our_port: bool,
+    pub addressed_elsewhere: bool,
+    pub protocol_unhandled: bool,
+    pub port_unhandled: bool,
+    pub not_a_packet: bool,
+    /// What the gate counted while the battery ran. A battery that changed no
+    /// counter did not reach the gate at all.
+    pub accepted_moved: u32,
+    pub refused_moved: u32,
+}
+
+/// Hand this kernel a frame as though it had arrived, and see what becomes of it.
+///
+/// # What is faked, and what is not
+///
+/// **Only `receive`.** The frame goes into the same delivery table the idle
+/// loop builds, through the same ethernet reader, the same gate and the same
+/// handlers. The device never touched it, so this says nothing about whether
+/// such a frame would be *delivered by the device* -- and that is the whole of
+/// what it does not say.
+///
+/// # Why this exists
+///
+/// [ADR 0351](../../../docs/adr/0351-the-gate-an-arrival-passes.md) measured a
+/// gate that always said yes and got a run identical to the real one, field
+/// for field: on a restricted segment **nothing refusable ever arrives**. A
+/// policy written against such a segment would be tested by its own unit tests
+/// and by nothing a run can see. This is the tool that was missing, and it is
+/// a tool rather than a feature: no shipped image builds it.
+#[cfg(feature = "network_idle_probe")]
+fn hand_over_a_frame(frame: &[u8], mac: [u8; 6]) -> deliveries::delivery {
+    use deliveries::deliveries as delivery_table;
+    use ethernet_arrival::{address_resolution as carries_resolution, internet};
+
+    let mut table = delivery_table::new();
+    if table
+        .register(carries_resolution, resolution_arrived)
+        .is_err()
+        || table.register(internet, internet_arrived).is_err()
+    {
+        return deliveries::delivery::unreadable;
+    }
+    table.deliver(frame, mac)
+}
+
+/// Put one made-up packet in front of the gate and say whether it got through.
+///
+/// `delivered` means a handler took it, which for an internet frame means the
+/// gate allowed it: the handler returns without calling one when it does not.
+/// So "did a handler act" is not the same as "was it accepted", and the gate's
+/// own counters are read around each case to tell the two apart.
+#[cfg(feature = "network_idle_probe")]
+fn offer_to_the_gate(
+    mac: [u8; 6],
+    to: [u8; 4],
+    protocol: u8,
+    payload: &[u8],
+    well_formed: bool,
+) -> bool {
+    use send_to_neighbour::frame_to;
+
+    // FROM somewhere else, which is what an arrival is. Built from this host's
+    // own address at first, and the echo case then answered itself: the reply
+    // went to an address needing resolution, held a packet, and the sweep
+    // gave up on it -- one more `given_up_on` than the run had any business
+    // showing. An injected frame has to look like it came from another host.
+    let from = [10, 0, 2, 2];
+    let mut packet = [0u8; 128];
+    let packet_bytes = if well_formed {
+        let Ok(header_bytes) =
+            internet_header::write(&mut packet, from, to, protocol, payload.len(), 0x4e49)
+        else {
+            return false;
+        };
+        packet[header_bytes..header_bytes + payload.len()].copy_from_slice(payload);
+        header_bytes + payload.len()
+    } else {
+        // Too short to be a packet at all, which is its own refusal.
+        packet[..3].copy_from_slice(&[0x45, 0, 0]);
+        3
+    };
+
+    let was = arrival_gate::accepted();
+    let mut frame = [0u8; 160];
+    let Ok(frame_bytes) = frame_to(
+        &mut frame,
+        mac,
+        [0x52, 0x55, 0x00, 0x00, 0x00, 0x01],
+        ethernet_arrival::internet,
+        &packet[..packet_bytes],
+    ) else {
+        return false;
+    };
+    let _ = hand_over_a_frame(&frame[..frame_bytes], mac);
+    arrival_gate::accepted() > was
+}
+
+/// Run every verdict the gate can reach past it, and check each one.
+#[cfg(feature = "network_idle_probe")]
+pub fn test_the_gate() -> network_gate_report {
+    let ours = own_address::address_or_unassigned();
+    let elsewhere = [10, 0, 2, 99];
+    let accepted_before = arrival_gate::accepted();
+    let refused_before = arrival_gate::turned_away();
+
+    let Ok(mac) = published_network_device::with_network_device(|device| device.mac()) else {
+        return network_gate_report {
+            cases: 0,
+            as_expected: 0,
+            echo_for_us: false,
+            datagram_on_our_port: false,
+            addressed_elsewhere: false,
+            protocol_unhandled: false,
+            port_unhandled: false,
+            not_a_packet: false,
+            accepted_moved: 0,
+            refused_moved: 0,
+        };
+    };
+
+    // An echo request to this host: allowed, and the one case that also sends
+    // something back.
+    let mut echo = [0u8; 12];
+    echo[0] = 8;
+    let echo_sum = control_sum(&echo);
+    echo[2..4].copy_from_slice(&echo_sum.to_be_bytes());
+    let echo_for_us = offer_to_the_gate(mac, ours, 1, &echo, true);
+
+    // A datagram on the port this host answers: allowed. Its body is not a
+    // readable address reply, so nothing is re-recorded from it -- the gate is
+    // what is under test here, not the consumer.
+    let mut datagram = [0u8; 16];
+    datagram[..2].copy_from_slice(&67u16.to_be_bytes());
+    datagram[2..4].copy_from_slice(&dynamic_address::client_port.to_be_bytes());
+    let datagram_on_our_port = offer_to_the_gate(mac, ours, 17, &datagram, true);
+
+    // And the refusals, each of which a run on this segment has never once
+    // produced on its own.
+    let addressed_elsewhere = !offer_to_the_gate(mac, elsewhere, 1, &echo, true);
+    let protocol_unhandled = !offer_to_the_gate(mac, ours, 6, &[0u8; 20], true);
+    let mut wrong_port = [0u8; 16];
+    wrong_port[..2].copy_from_slice(&1234u16.to_be_bytes());
+    wrong_port[2..4].copy_from_slice(&9999u16.to_be_bytes());
+    let port_unhandled = !offer_to_the_gate(mac, ours, 17, &wrong_port, true);
+    let not_a_packet = !offer_to_the_gate(mac, ours, 1, &echo, false);
+
+    let cases = [
+        echo_for_us,
+        datagram_on_our_port,
+        addressed_elsewhere,
+        protocol_unhandled,
+        port_unhandled,
+        not_a_packet,
+    ];
+    network_gate_report {
+        cases: cases.len() as u32,
+        as_expected: cases.iter().filter(|held| **held).count() as u32,
+        echo_for_us,
+        datagram_on_our_port,
+        addressed_elsewhere,
+        protocol_unhandled,
+        port_unhandled,
+        not_a_packet,
+        accepted_moved: arrival_gate::accepted().saturating_sub(accepted_before),
+        refused_moved: arrival_gate::turned_away().saturating_sub(refused_before),
+    }
+}
+
+/// The checksum a control message carries over itself.
+#[cfg(feature = "network_idle_probe")]
+fn control_sum(message: &[u8]) -> u16 {
+    let mut total: u32 = 0;
+    for pair in message.chunks(2) {
+        let half = match pair {
+            [high, low] => u16::from_be_bytes([*high, *low]),
+            [high] => u16::from_be_bytes([*high, 0]),
+            _ => 0,
+        };
+        total += u32::from(half);
+    }
+    while total >> 16 != 0 {
+        total = (total & 0xffff) + (total >> 16);
+    }
+    !(total as u16)
+}
+
 /// Send one renewal now, whatever the lease says, and do not wait.
 ///
 /// The moment a renewal truly falls due is a day away, so the loop will not
@@ -1857,6 +2051,7 @@ pub fn report_what_attention_has_done(
     held_for_the_loop: bool,
     held_answerable: bool,
     renewal_forced: bool,
+    gate: &network_gate_report,
 ) {
     use core::fmt::Write;
 
@@ -1865,7 +2060,7 @@ pub fn report_what_attention_has_done(
         .unwrap_or_default();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{},"asked_again":{},"asked_times":{},"ask_again_after":{},"asks_at_most":{},"renewals_sent":{},"renewals_refused":{},"lease_seconds":{},"renewal_moment_known":{},"frames_read":{},"frames_acted_on":{},"answers_heard":{},"sent_after_waiting":{},"held_answerable":{},"questions_outstanding":{},"gate_accepted":{},"gate_turned_away":{},"turned_away_elsewhere":{},"turned_away_protocol":{},"turned_away_port":{},"datagrams":{},"leases_reread":{},"renewal_forced":{}}}"#,
+        r#"{{"schema":1,"event":"kernel.network_device.attention","level":"info","passes":{},"rounds":{},"declined":{},"unreadable":{},"given_up_on":{},"interval":{},"waiting_now":{},"held_for_the_loop":{},"asked_again":{},"asked_times":{},"ask_again_after":{},"asks_at_most":{},"renewals_sent":{},"renewals_refused":{},"lease_seconds":{},"renewal_moment_known":{},"frames_read":{},"frames_acted_on":{},"answers_heard":{},"sent_after_waiting":{},"held_answerable":{},"questions_outstanding":{},"gate_accepted":{},"gate_turned_away":{},"turned_away_elsewhere":{},"turned_away_protocol":{},"turned_away_port":{},"datagrams":{},"leases_reread":{},"renewal_forced":{},"gate_cases":{},"gate_as_expected":{},"case_echo_for_us":{},"case_datagram_on_our_port":{},"case_addressed_elsewhere":{},"case_protocol_unhandled":{},"case_port_unhandled":{},"case_not_a_packet":{},"gate_accepted_moved":{},"gate_refused_moved":{}}}"#,
         passes,
         done.rounds,
         done.declined,
@@ -1895,7 +2090,17 @@ pub fn report_what_attention_has_done(
         done.turned_away_port,
         done.datagrams,
         done.leases_reread,
-        renewal_forced
+        renewal_forced,
+        gate.cases,
+        gate.as_expected,
+        gate.echo_for_us,
+        gate.datagram_on_our_port,
+        gate.addressed_elsewhere,
+        gate.protocol_unhandled,
+        gate.port_unhandled,
+        gate.not_a_packet,
+        gate.accepted_moved,
+        gate.refused_moved
     );
 }
 
