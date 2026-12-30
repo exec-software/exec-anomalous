@@ -166,7 +166,13 @@ impl event {
             (Self::refused(original), Some(range)) if original == ticket => {
                 check.compare(execution, prepared, false);
                 memory::with_frame_allocator(|allocator| {
-                    execution.protect_android_relro(allocator, check.circles, prepared, range);
+                    execution.protect_android_image(
+                        allocator,
+                        check.circles,
+                        prepared,
+                        range,
+                        None,
+                    );
                 })
                 .unwrap_or_else(|e| fail(e.reason()));
                 check.compare(execution, prepared, true);
@@ -205,17 +211,29 @@ impl event {
     }
 }
 
-pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
+pub(super) fn emit(state: &runtime, serial: &mut serial_port, index: usize) {
     if !matches!(state.android.relro, event::active(first, last) if first != last)
         || state.execution.has_android_mapping()
+        || state.execution.android_globals().is_some()
         || state.execution.android_relro_ticket().is_some()
     {
         fail("android_relro_not_retired");
     }
-    let call = &state.boundaries[15];
+    let call = &state.boundaries[index];
+    let (event, field, pages, extra) = if index == 15 {
+        ("relro_reply", "protected_pages", 10, "")
+    } else {
+        (
+            "globals_reply",
+            "affected_pages",
+            4,
+            r#","relro_preserved":true"#,
+        )
+    };
+    let denied = call.arguments[2] == 1;
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.android_linker_test.relro_reply","level":"info","scenario":{},"sequence":{},"result_bits":{},"address":{},"byte_length":{},"protection":{},"protected_pages":10,"rejected_result":1,"completion_rejections":1,"retired_sequence":{},"fs_base":{}"#,
+        r#"{{"schema":1,"event":"kernel.android_linker_test.{event}","level":"info","scenario":{},"sequence":{},"result_bits":{},"address":{},"byte_length":{},"protection":{},"{field}":{pages},"rejected_result":1,"completion_rejections":1,"retired_sequence":{},"fs_base":{}"#,
         state.scenario,
         call.sequence,
         call.result_bits,
@@ -228,18 +246,18 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     registration::emit_field(serial, "request_hex", &invocation_bytes(call));
     for (key, words) in ["frame_before_hex", "frame_after_hex"]
         .into_iter()
-        .zip(&state.reply_frames[15])
+        .zip(&state.reply_frames[index])
     {
         relro::emit_words(serial, key, &projection::frame(words, call.sequence));
     }
-    relro::emit_words(serial, "correlation_hex", &state.reply_correlations[15]);
+    relro::emit_words(serial, "correlation_hex", &state.reply_correlations[index]);
     relro::emit_words(
         serial,
         "next_correlation_hex",
-        &state.reply_correlations[16],
+        &state.reply_correlations[index + 1],
     );
     let _ = writeln!(
         serial,
-        r#","argument_count":3,"frame_projected":true,"pending_preserved":true,"owner_verified":true,"contents_preserved":true,"write_denied":true,"adjacent_writable":true,"names_preserved":true,"registration_preserved":true,"guard_preserved":true,"permissions_restored":true,"resources_restored":true}}"#
+        r#","argument_count":3,"frame_projected":true,"pending_preserved":true,"owner_verified":true,"contents_preserved":true,"write_denied":{denied},"adjacent_writable":true,"names_preserved":true,"registration_preserved":true,"guard_preserved":true,"permissions_restored":true,"resources_restored":true{extra}}}"#
     );
 }

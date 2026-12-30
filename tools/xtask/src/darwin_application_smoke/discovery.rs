@@ -1,4 +1,4 @@
-//! ADR 0278. Boot the same catalog disk with separate, unmodified C clients.
+//! ADR 0314. Boot the same catalog disk with separate, unmodified C clients.
 //! The firmware descriptor never contains a mapping, symbol or import list.
 use super::*;
 use anomalous_macho_adapter::{
@@ -18,7 +18,8 @@ pub(super) struct observations {
     pub buffer: String,
     pub write: String,
     pub exit: String,
-    pub message: [u8; 10],
+    pub message: Vec<u8>,
+    pub main_return: Option<u64>,
 }
 
 fn directory() -> Result<PathBuf, String> {
@@ -57,7 +58,7 @@ impl program {
         Ok(plan)
     }
 
-    fn message(&self, plan: &discovery_plan) -> Result<(u64, [u8; 10]), String> {
+    fn message(&self, plan: &discovery_plan) -> Result<(u64, Vec<u8>), String> {
         let app = plan.images[0];
         let span = app.constant.ok_or("missing Darwin client constant")?;
         let range = (span.start - app.base) as usize..(span.end - app.base) as usize;
@@ -65,9 +66,16 @@ impl program {
             .bytes
             .get(range)
             .and_then(|s| s.strip_suffix(&[0]))
-            .and_then(|bytes| bytes.try_into().ok())
-            .ok_or("expected ten Darwin output bytes followed by NUL")?;
-        Ok((span.start, message))
+            .ok_or("expected Darwin output followed by NUL")?;
+        let bounds = if plan.main_return(&self.bytes).is_some() {
+            1..=256
+        } else {
+            10..=10
+        };
+        if !bounds.contains(&message.len()) {
+            return Err("Darwin output length does not match the startup contract".into());
+        }
+        Ok((span.start, message.to_vec()))
     }
 
     fn descriptor(&self) -> Result<Vec<u8>, String> {
@@ -87,7 +95,7 @@ impl program {
     pub(super) fn attach(&self, command: &mut Command) -> Result<(), String> {
         // Use the bounded snapshot, even if the caller's file changes during
         // the build. QEMU reads only these two files, never a caller's path.
-        command.args(["-snapshot", "-nic", "none"]);
+        command.arg("-snapshot");
         let info = self.descriptor()?;
         for (name, data) in [("info", &info), ("client", &self.bytes)] {
             let path = directory()?.join(format!("{}.{name}", self.digest));
@@ -216,6 +224,7 @@ impl program {
             write: format!("{:#x}", calls.base + 0x38d),
             exit: format!("{:#x}", calls.base + 0x3bd),
             message,
+            main_return: plan.main_return(&self.bytes),
         })
     }
 }
@@ -224,7 +233,13 @@ pub(crate) fn replay(path: &Path, log: &Path) -> Result<(), String> {
     let program = program::new(linux_process::read_bounded(path, limit)?)?;
     let bytes = linux_process::read_bounded(log, transcript_limit as u64)?;
     let transcript = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8 in Darwin log")?;
-    verify_evidence(profile::discovery, transcript, Some(&program)).map(|_| ())
+    verify_evidence(
+        profile::discovery,
+        transcript,
+        Some(&program),
+        boot::source::replay,
+    )
+    .map(|_| ())
 }
 
 fn logs(label: &str) -> Result<[PathBuf; 2], String> {

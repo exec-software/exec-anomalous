@@ -769,6 +769,9 @@ unsafe extern "C" fn x86_64_workspace_rite_dispatch(
     // Return to the bootstrap continuation before reclaiming its resources.
     let exit = match handle_call(state) {
         Ok(exit) => exit,
+        // A preflighted display write failed its device comparison. Keep
+        // the fault teardown, but distinguish it from malformed user input.
+        Err("workspace_frame_readback") => stop(state, "frame_readback", true),
         Err(_) => stop(state, "user_fault", true),
     };
     if exit {

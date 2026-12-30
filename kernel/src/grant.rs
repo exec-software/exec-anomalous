@@ -6,12 +6,12 @@
 
 //! A grant, and every check on one that can be made today.
 //!
-//! [ADR 0357] gives the model: authority attaches to **acts** rather than to
+//! [ADR 0370] gives the model: authority attaches to **acts** rather than to
 //! parties, because root's fault was never power but that power was ambient.
 //! A grant names an act class, a scope, and an expiry, and anything done under
 //! it is attributable to it.
 //!
-//! [ADR 0357]: ../../docs/adr/0357-who-is-asking.md
+//! [ADR 0370]: ../../docs/adr/0370-who-is-asking.md
 //!
 //! # Nothing here honours a grant, and that is the point
 //!

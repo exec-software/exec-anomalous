@@ -1,4 +1,4 @@
-# ADR 0357 — Who is asking
+# ADR 0370 — Who is asking
 
 - Status: Accepted as the model; built in pieces, and most of it is not built
 - Date: 2026-12-29
@@ -231,4 +231,4 @@ Most of this. Named so the model is not mistaken for a mechanism:
 The first piece that can be built honestly without any of the above: **a grant
 document and every check on it that is not the signature.** The signature is a
 boundary that refuses, so nothing can mistake an unchecked grant for a checked
-one. See [ADR 0358](0358-a-grant-that-refuses-itself.md).
+one. See [ADR 0371](0371-a-grant-that-refuses-itself.md).

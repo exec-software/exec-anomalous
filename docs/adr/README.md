@@ -362,8 +362,15 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0354 — A surface for the policy](0354-a-surface-for-the-policy.md) — Accepted a `firewall` command in the shell, a grammar that refuses rather than guesses, and a probe that types at it through `dispatch`, because the grammar's tests and the policy's tests both pass while the word reaches neither.
 - [0355 — The rules as data](0355-the-rules-as-data.md) — Accepted one flat record per rule, `null` meaning any, and a pin on the opening policy's content; the control widened a rule to every sender on earth and every other field in the run stayed identical.
 - [0356 — Half a channel](0356-half-a-channel.md) — Accepted `xtask firewall-rules`, carrying the rules out and nothing back in, saying `writable: false` so a reader shows a policy without offering controls that do nothing; a serial port that accepted commands would be an unauthenticated way to set a firewall.
-- [0357 — Who is asking](0357-who-is-asking.md) — Accepted the identity model: every way in has a party, owner/agent/guest as grant-sets, root dissolved into three answers, signed grants on a presented token rather than bearer ones, and no silent fallback in either recovery posture.
-- [0358 — A grant that refuses itself](0358-a-grant-that-refuses-itself.md) — Accepted the grant document and every check that can be made; the signature and the expiry both refuse because this kernel has neither primitive nor wall clock, so no grant is honoured and the control names the remaining hole.
+- [0357 — Wake the queued desktop on renderer completion](0357-wake-the-queued-desktop.md) — Allow one optional Q35 receive interrupt per frame while preserving the timer and receipt checks.
+- [0358 — Verify boot reports by profile](0358-verify-boot-reports-by-profile.md) — Check live device reports, preserve archived replay and keep combined Ny and network test builds consistent.
+- [0359 — Widen queued framebuffer transfers](0359-widen-queued-framebuffer-transfers.md) — Transfer eight pixels in three aligned 64-bit words on Q35 and verify every visible byte.
+- [0366 — Protect Bionic's libc globals](0366-protect-bionic-libc-globals.md) — Follow one thread through three protection changes inside its named BSS.
+- [0368 — Run a returning Darwin C main](0368-run-a-returning-darwin-c-main.md) — Let the runtime call C, capture one bounded write and check the return to the exit shim.
+- [0369 — Select hosted Radeon readback before launch](0369-select-hosted-radeon-readback-before-launch.md) — Keep strict copy modes and allow explicit OpenGL selection after a clean profile refusal.
+- [0370 — Who is asking](0370-who-is-asking.md) — Accepted the identity model: every way in has a party, owner/agent/guest as grant-sets, root dissolved into three answers, signed grants on a presented token rather than bearer ones, and no silent fallback in either recovery posture.
+- [0371 — A grant that refuses itself](0371-a-grant-that-refuses-itself.md) — Accepted the grant document and every check that can be made; the signature and the expiry both refuse because this kernel has neither primitive nor wall clock, so no grant is honoured and the control names the remaining hole.
+- [0372 — Expand the reviewed console map](0372-expand-the-reviewed-console-map.md) — Accepted a third fixed post-boot memory layout with a larger stack and a separate whole-file limit.
 
 ### Decision numbers in earlier branches
 

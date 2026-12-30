@@ -1,5 +1,51 @@
 # Native execution and compatibility readiness
 
+## Darwin x86-64 boot evidence (2026-12-29)
+
+All six Darwin profiles boot without a NIC. Require 14 boot records.
+After `kernel.memory.ready`, the network probe must report an absent
+device. Between `boot.ready` and `kernel.interrupts.ready`, require
+the armed, question, clock, expiry and renewal reports in that order.
+No line is published and no address or lease is acquired. The clock
+must advance and the single timed packet must expire after its wait
+budget. Check these records before verifying the eight shared boot
+records and the profile-specific application events.
+
+For profiles that predate the network reports, offline replay also
+accepts archived logs with exactly the earlier eight-record boot
+sequence. A partial network sequence is invalid. Returning C programs
+always require all 14 boot records.
+
+## Returning Darwin C main (2026-12-29)
+
+[ADR 0368](../../docs/adr/0368-run-a-returning-darwin-c-main.md) adds
+a second entry convention to image discovery. Select it from the
+resolved initializer and call instructions before execution. Require
+the shim to clear R12 and R13 after the initializers and before the
+direct call into C. The compiler can use these registers inside main.
+Require a transfer of EAX into EDI after main returns and a call via
+the resolved `__exit` slot followed by a trap. Check the
+constant section's declared byte or 16-byte alignment against the file
+offset. Require 1 to 256 data bytes and a trailing NUL.
+
+After initialization accept exactly one complete write to descriptor 1.
+Compare the address, count and captured bytes against the constant
+section excluding only the terminator. Require the write result to
+equal the count with zero secondary value and clear carry. Check the
+call through the write stub, live bindings, guard, initializer marker
+and zero errno. The write stack pointer
+must lie below the shim slot 40 bytes below the initial stack top.
+That slot holds the address following the call to main. At exit the
+stack pointer must equal the slot address and the slot must hold the
+address following the exit call, seven bytes later. Require status zero.
+
+After the 14 boot records require `ready`, `discovered`, `bound`,
+`initialized`, `held`, `write`, `returned`, `exit`, `runtime` and `passed`
+in order. Resolve both return addresses from the supplied file for
+replay. Require caller `c11-main`, zero errno before and after the
+write, no error sample, two traps, one reply, one exit and full
+resource restoration.
+
 ## Darwin x86-64 image discovery (2026-12-28)
 
 The opt-in profile from [ADR 0314](../../docs/adr/0314-discover-darwin-images-at-boot.md)
@@ -30,13 +76,14 @@ groups of 2,048. In pages above 4 GiB the offsets are
 | 96 MiB | `0x100061000` | `0x100128000` | `0x10015e000` |
 | 320 MiB | `0x10009a000` | `0x10013c000` | `0x100173000` |
 
-Run reply before bindings. At all three traps validate the live fixups,
-cleared initializer registers, shim words, aligned stack and saved
-call site through the expected stub and slot. The observed errno sequence
+Run reply before bindings. For the original refusal and retry clients,
+validate the live fixups, shim words, aligned stack and saved call
+site through the expected stub and slot at all three traps.
+The observed errno sequence
 must be 0, 9, 9. Compare stdout to the ten bytes preceding the single
 terminating NUL in the client constant. Require status zero and full
 resource restoration. Log replay requires the original program and the
-two providers. The 18 records include the client digest, placements,
+two providers. The 24 records include the client digest, placements,
 dependency and import counts, exact bindings and initialized addresses.
 Reject a swapped program, a stale placement or any missing or extra field.
 
@@ -75,7 +122,7 @@ with R12 and R13 clear. The C frame continuations are `0x10000046b`,
 `0x1000004de` and resume at `0x10000338d`. Exit saves `0x1000033bd`
 and never returns.
 
-Require 17 records. The `bound` event follows `ready`. The
+Require 23 records. The `bound` event follows `ready`. The
 `initialized` event reports the observed marker and checked library
 addresses before the first write result. The `runtime` event identifies
 `c11-startup` with the same signed results and errno sequence as the
@@ -186,9 +233,9 @@ defines the guest boundary and [ADR 0309](../../docs/adr/0309-check-darwin-bsd-r
 defines the two replies. General descriptor handling, external program
 loading and dynamic linking remain open.
 
-## Android 16 linker BSS name (2026-12-28)
+## Android 16 linker globals (2026-12-29)
 
-The pinned x86-64 `linker64` runs seventeen times per boot at 96 and 320 MiB
+The pinned x86-64 `linker64` runs eighteen times per boot at 96 and 320 MiB
 with the API 35 PIE mapped alongside it. The first four launches hold
 `ARCH_SET_FS`, `getpid`, `mmap` and `set_tid_address` respectively.
 
@@ -301,6 +348,21 @@ word, alternate stack, guard and protected RELRO contents. All 29
 data pages still accept write preflight. Retirement removes the BSS
 name before restoring the earlier RELRO permissions.
 
+The eighteenth launch applies three changes to the same four pages at
+`0x60198000`. Sequences 18, 19 and 20 require `PROT_READ`, then
+`PROT_READ | PROT_WRITE`, then `PROT_READ` again. Each time, the
+supervisor refuses result 1 and commits zero on the same ticket. The
+entire 29-page load must remain byte-identical while the caller is
+suspended. After resumption only the protected ranges must retain the
+saved contents. Initialization during the writable interval establishes
+the new reference bytes for the final read-only interval.
+
+The ten RELRO pages retain their separate protection. The twelve pages
+below the globals and thirteen above them remain writable, including
+the registered word at `0x6019d098`. The observer holds sequence 21,
+`gettid()` (186), with all six argument slots zero in the request and
+the projected frame. Retirement restores the globals before RELRO.
+
 From the fifth launch onward the caller retains its thread pointer and
 both links to the separate 12 KiB allocation. The registered word remains 1 until
 the supervisor retires the registration. All three tasks retire and the
@@ -329,8 +391,9 @@ loading, APKs and framework services remain open.
 [ADR 0272](../../docs/adr/0272-name-the-android-linker-signal-stack.md) ·
 [ADR 0277](../../docs/adr/0277-protect-the-android-linker-relro-pages.md) ·
 [ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
-[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/07d955be9f6b02e77925b11c25dabd9ea0e8d0ed/README.md) ·
-[Measurements](../../notebook/Development/2026-12-28%20Android%20Linker%20BSS.md)
+[ADR 0366](../../docs/adr/0366-protect-bionic-libc-globals.md) ·
+[Reproduction](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) ·
+[Measurements](../../notebook/Development/2026-12-29%20Android%20Linker%20Globals.md)
 
 ## Pinned Linux cat input and output (2026-12-25)
 

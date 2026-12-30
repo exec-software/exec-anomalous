@@ -1,12 +1,12 @@
-# ADR 0358 — A grant that refuses itself
+# ADR 0371 — A grant that refuses itself
 
 - Status: Accepted; the document and every check that can be made, and no grant is honoured
 - Date: 2026-12-29
-- Follows: [ADR 0357](0357-who-is-asking.md)
+- Follows: [ADR 0370](0370-who-is-asking.md)
 
 ## Context
 
-[ADR 0357](0357-who-is-asking.md) is a model with almost nothing built under
+[ADR 0370](0370-who-is-asking.md) is a model with almost nothing built under
 it. This is the first piece that can be built honestly: a grant document, and
 every check on one that does not need machinery this kernel lacks.
 
@@ -88,7 +88,7 @@ mean something read a field this kernel cannot judge.
 
 ## What is not built
 
-Everything else in [ADR 0357](0357-who-is-asking.md): no store, no presentation,
+Everything else in [ADR 0370](0370-who-is-asking.md): no store, no presentation,
 no persistence, no enrolment, no boot menu, no first-run wizard. Nothing reads a
 grant from anywhere, and nothing constructs one outside a test — `honour` is
 called by no shipped path, which is why the module carries no live counters.
