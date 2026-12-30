@@ -1,4 +1,4 @@
-# ADR 0362 — Run a returning Darwin C main
+# ADR 0368 — Run a returning Darwin C main
 
 - Status — Proposed
 - Date — 2026-12-29

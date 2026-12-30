@@ -311,7 +311,7 @@ Use one static constant array containing 1 to 256 output bytes plus a
 trailing NUL. Write the entire payload to descriptor 1, excluding the
 terminator, and return zero. This test supplies no arguments, environment
 or general libc. Use only programs you intend to execute.
-[ADR 0362](adr/0362-run-a-returning-darwin-c-main.md) describes the
+[ADR 0368](adr/0368-run-a-returning-darwin-c-main.md) describes the
 two stack observations and the limits of the check.
 
 ## Uniscreen guest

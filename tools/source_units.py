@@ -70,7 +70,7 @@ UNITS = {
     "vessels/darwin-veil": unit("31c4b742bfe8675fec6a3765b21cffabd4b609a1", "v1-rc.4", True),
     "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
     "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
-    "vessels/linux-veil": unit("c8f07f40e845fbb09fa5d63dca22dee135d67361", "v1-rc.6", True),
+    "vessels/linux-veil": unit("04f47ddf67a7a721d4aa9755eafad2c4177eb8e5", "v1-rc.7", True),
     "vessels/native-client": unit("3d269dfcba391c6c1f457d717ffc4c48b6d11f31", "v1-rc.1", True),
     "vessels/native-document-client": unit(
         "b3e4ebcc8545f3c0490c1f6f687d93109ef0bd19", "v1-rc.1", True
@@ -91,7 +91,7 @@ UNITS = {
         "0f3c378689a6c57c35558df549af2d7d44f646f1", "v1-rc.1", True
     ),
     "vessels/ny-probe": unit("afb3c58decf8d1e297b2774e51fcf168cbaafa6d", "v1-rc.1", True),
-    "vessels/ny-vessel": unit("5c64ec041aa8e7bae878f9b207f40f59a0f746a3", "v1-rc.1", True),
+    "vessels/ny-vessel": unit("12a7ab669c9357ac46f907dbdef0cb810af482fe", "v1-rc.1", True),
     "vessels/semantic-surface-consumer": unit(
         "2532af3aab953b96bd264a86a95b3622eef9e762", "v1-rc.1", True
     ),
@@ -108,9 +108,7 @@ UNITS = {
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),
-    # Each shared pin takes the higher rolling version of the two sides:
-    # main advanced the NDK to v1-rc.6, this branch advanced Darwin to v1-rc.4.
-    "tools/android-ndk": unit("07d955be9f6b02e77925b11c25dabd9ea0e8d0ed", "v1-rc.6", True),
+    "tools/android-ndk": unit("a04c0371644f5ae6dec5b1510bfdc76171f9d9dd", "v1-rc.7", True),
     # Higher rolling version of each side: main advanced Darwin to v1-rc.4,
     # this branch advanced the Windows tools to v1-rc.10.
     "tools/darwin": unit("6185e6610318c714295665de7a0156e5f7b68fb4", "v1-rc.4", True),
