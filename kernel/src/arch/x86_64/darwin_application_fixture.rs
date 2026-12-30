@@ -195,6 +195,8 @@ const retry_carry: u64 = if cfg!(feature = "darwin_c_test") {
     1
 };
 const invalid_fd: u64 = u32::MAX as u64; // MOV -1 into EDI zero-extends into RDI.
+/// Only a returning discovery client may vary its single write.
+pub(super) const output_capacity: usize = 256;
 pub(super) const message: &[u8; 10] = b"anomalous\n";
 
 #[cfg(feature = "darwin_runtime_test")]
@@ -345,10 +347,10 @@ pub(super) enum write_site {
 }
 
 impl write_site {
-    pub(super) fn matches_reply(self, value: u64, secondary: u64, carry: u64) -> bool {
+    pub(super) fn matches_reply(self, count: u64, value: u64, secondary: u64, carry: u64) -> bool {
         let expected = match self {
             Self::invalid_descriptor => (9, 0, 1),
-            Self::standard_output => (message.len() as u64, 0, 0),
+            Self::standard_output => (count, 0, 0),
         };
         (value, secondary, carry) == expected
     }
@@ -463,16 +465,20 @@ mod reply_tests {
             (write_site::invalid_descriptor, 9, 1),
             (write_site::standard_output, 10, 0),
         ] {
-            assert!(site.matches_reply(value, 0, carry));
+            assert!(site.matches_reply(10, value, 0, carry));
             for bit in 0..64 {
                 let mask = 1u64 << bit;
-                assert!(!site.matches_reply(value ^ mask, 0, carry));
-                assert!(!site.matches_reply(value, mask, carry));
-                assert!(!site.matches_reply(value, 0, carry ^ mask));
+                assert!(!site.matches_reply(10, value ^ mask, 0, carry));
+                assert!(!site.matches_reply(10, value, mask, carry));
+                assert!(!site.matches_reply(10, value, 0, carry ^ mask));
             }
         }
-        assert!(!write_site::invalid_descriptor.matches_reply(10, 0, 0));
-        assert!(!write_site::standard_output.matches_reply(9, 0, 1));
+        for count in [1, 15, 256] {
+            assert!(write_site::standard_output.matches_reply(count, count, 0, 0));
+            assert!(!write_site::standard_output.matches_reply(count, 10, 0, 0));
+        }
+        assert!(!write_site::invalid_descriptor.matches_reply(10, 10, 0, 0));
+        assert!(!write_site::standard_output.matches_reply(10, 9, 0, 1));
     }
 
     #[test]

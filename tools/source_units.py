@@ -58,7 +58,7 @@ UNITS = {
     "crates/document-protocol": unit("1dcd0934a432a27034507932db12d0968e4d5183", "v1-rc.1", True),
     "crates/editor-contract": unit("82668bd8495b3ffb3b30397d9ad78a4cc2c6de79", "v1-rc.1", True),
     "crates/elf-adapter": unit("36a6c808fd56de542ca050040617d95107aacd5b", "v1-rc.1", True),
-    "crates/macho-adapter": unit("6adc97c6700606a3ca9848e302c12ba031b5fca9", "v1-rc.4", True),
+    "crates/macho-adapter": unit("bbdab3bcdc2cea1c1fe5839719d1a082c5200e1a", "v1-rc.5", True),
     "crates/native-runtime": unit("e87ae9e5098214640ce930055f8fccd0bef1cb9c", "v1-rc.1", True),
     "crates/program-executor": unit("f435f044c42543aacfc8cce5c7ea88701ee5e2ee", "v1-rc.1", True),
     "crates/program-flow": unit("13dc368b237f6973f5359ed127d22f481c56eacc", "v1-rc.1", True),
@@ -67,10 +67,10 @@ UNITS = {
     "crates/session": unit("60234de27f5c57df37dbb6d8743f479831da8e39", "v1-rc.1", True),
     "crates/veil-protocol": unit("c958b407341bb0b73374be5add96fc24f36c81aa", "v1-rc.1", True),
     "crates/window-surface": unit("0c33515c4a3a7d282a05805ff02265f304731393", "v1-rc.1", True),
-    "vessels/darwin-veil": unit("321999e9ec04a32c478c12a4feb7c7ff2a7a5ba8", "v1-rc.3", True),
+    "vessels/darwin-veil": unit("31c4b742bfe8675fec6a3765b21cffabd4b609a1", "v1-rc.4", True),
     "vessels/elf-loader": unit("a891fcabe9988ae05ca7ae8a7d5923c3f15b05d6", "v1-rc.1", True),
     "vessels/linux-client": unit("8e75097a45b4eeb433ef765753fa0e228c682412", "v1-rc.1", True),
-    "vessels/linux-veil": unit("c8f07f40e845fbb09fa5d63dca22dee135d67361", "v1-rc.6", True),
+    "vessels/linux-veil": unit("04f47ddf67a7a721d4aa9755eafad2c4177eb8e5", "v1-rc.7", True),
     "vessels/native-client": unit("3d269dfcba391c6c1f457d717ffc4c48b6d11f31", "v1-rc.1", True),
     "vessels/native-document-client": unit(
         "b3e4ebcc8545f3c0490c1f6f687d93109ef0bd19", "v1-rc.1", True
@@ -91,7 +91,7 @@ UNITS = {
         "0f3c378689a6c57c35558df549af2d7d44f646f1", "v1-rc.1", True
     ),
     "vessels/ny-probe": unit("afb3c58decf8d1e297b2774e51fcf168cbaafa6d", "v1-rc.1", True),
-    "vessels/ny-vessel": unit("5c64ec041aa8e7bae878f9b207f40f59a0f746a3", "v1-rc.1", True),
+    "vessels/ny-vessel": unit("12a7ab669c9357ac46f907dbdef0cb810af482fe", "v1-rc.1", True),
     "vessels/semantic-surface-consumer": unit(
         "2532af3aab953b96bd264a86a95b3622eef9e762", "v1-rc.1", True
     ),
@@ -108,16 +108,14 @@ UNITS = {
     "vessels/desktop-preferences-probe": unit(
         "5db433b791b3337e62d3e856d4b6ae08ac178052", "v1-rc.1", True
     ),
-    # Each shared pin takes the higher rolling version of the two sides:
-    # main advanced the NDK to v1-rc.6, this branch advanced Darwin to v1-rc.4.
-    "tools/android-ndk": unit("07d955be9f6b02e77925b11c25dabd9ea0e8d0ed", "v1-rc.6", True),
+    "tools/android-ndk": unit("a04c0371644f5ae6dec5b1510bfdc76171f9d9dd", "v1-rc.7", True),
     # Higher rolling version of each side: main advanced Darwin to v1-rc.4,
     # this branch advanced the Windows tools to v1-rc.10.
     "tools/darwin": unit("6185e6610318c714295665de7a0156e5f7b68fb4", "v1-rc.4", True),
     "tools/windows-x64": unit("922a25c42ecd379f3921da2ad6846f41ed09176c", "v1-rc.10", True),
     "tools/lambda-gestures": unit("d317ab4ac425f46c51895a621ac4b0097bbf21a7", "v1-rc.2", True),
     "assets/frames": unit("c82f5c85d08633f5013644f3d11c851b36763cfe", "v1-rc.1", True),
-    "grimoire/darwin": unit("93e2377574ffc3664dea39d24b6873d5b6e8182c", "v1-rc.6", True),
+    "grimoire/darwin": unit("8cd88102d9f132937c26bdab2eb15c2213c7ec14", "v1-rc.7", True),
     # Guest projects that predate the gigarepo naming scheme. Both are pinned
     # from the repositories their consumers already reference, so `repo` names
     # each one rather than deriving it from the mount path. See ADR 0284.

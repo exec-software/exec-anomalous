@@ -1,4 +1,4 @@
-# ADR 0360 — Select hosted Radeon readback before launch
+# ADR 0369 — Select hosted Radeon readback before launch
 
 Accepted 2026-12-29 for Linux development with the Q35 Uniscreen queue.
 

@@ -71,26 +71,25 @@ its first write. ROT13 exits 1. After full retirement, the guest can
 [launch another program](../../docs/djinn.md#launch-another-program-after-a-failed-read)
 in the same boot. Recovery from a processor exception remains open.
 
-## Current Android checkpoint — Bionic names the linker's BSS
+## Current Android checkpoint — Bionic initializes its libc globals
 
-`./djinn run -- android-linker-smoke` runs seventeen launches. Launch
-sixteen protects the linker's RELRO pages. Launch seventeen names the
-112 KiB zero-fill suffix of the following writable load `.bss`. Its
-initialized first page stays outside the name. The registered thread
-word and all other live data survive the naming call.
+`./djinn run -- android-linker-smoke` runs eighteen launches. The last
+launch protects four pages inside the named `.bss`, allows Bionic to
+initialize them, then makes them read-only again. The ten RELRO pages
+stay read-only throughout. Both guest sizes preserve the thread word
+and the alternate signal stack.
 
-The guest holds `mprotect(0x60198000, 16384, PROT_READ)` for the
-linker's libc globals. All four pages remain writable. No signal has
-been delivered. The dynamic API 35 program has only printed its 21
-bytes on the stock emulator.
+The guest holds `gettid()` at sequence 21. Signal delivery remains
+untested. The dynamic API 35 program has only printed its 21 bytes
+on the stock emulator.
 
 Keep `./djinn run -- android-ndk-guest-smoke` for the freestanding NDK entry and
 Rust editor comparison. Use `./djinn run -- android-ndk-inspect` for the separate
 four-image process plan.
 
-[ADR 0279](../../docs/adr/0279-name-the-android-linker-bss.md) ·
-[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/07d955be9f6b02e77925b11c25dabd9ea0e8d0ed/README.md) ·
-[Linker measurements](../Development/2026-12-28%20Android%20Linker%20BSS.md)
+[ADR 0366](../../docs/adr/0366-protect-bionic-libc-globals.md) ·
+[Run the checks](https://github.com/exec-software/exec-anomalous-tools-android-ndk/blob/a04c0371644f5ae6dec5b1510bfdc76171f9d9dd/README.md) ·
+[Linker measurements](../Development/2026-12-29%20Android%20Linker%20Globals.md)
 
 Keep Linux as a regression while Android work continues. The Windows
 console experiment runs independently of Android and the Apple work.
@@ -110,10 +109,11 @@ passed under TCG and KVM. Its compiler checks cover six optimization
 levels and both orders of the library arguments.
 
 Use `./djinn run -- darwin-discovery-run PROGRAM` for another client
-that follows the private startup and call contract. The test still
-expects a failed write, a ten-byte retry and a clean exit. Open work
-includes a general process entry stack, variable-length output and
-additional runtime services.
+that follows either startup contract. The earlier clients exercise
+a failed write and a ten-byte retry. The [returning C example](../../docs/optional-runtime.md#returning-from-darwin-c-main)
+wrote 15 bytes and returned zero at both memory sizes. Its runtime
+can handle one complete stdout write of 1 to 256 bytes. Process
+arguments, the environment and multiple writes remain open.
 [Build and run](../../docs/optional-runtime.md#darwin-image-discovery) ·
 [ADR 0314](../../docs/adr/0314-discover-darwin-images-at-boot.md)
 
