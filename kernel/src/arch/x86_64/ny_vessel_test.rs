@@ -728,7 +728,14 @@ impl vessel_observation {
     }
 }
 
+#[cfg(feature = "ny_console_fp_loader_test")]
+type console_cpu = super::application_cpu::cpu_session_group<1>;
+
 struct vessel_context {
+    // The published context stays on the resident supervisor stack until
+    // the gate has restored the bootstrap CPU and wiped all three images.
+    #[cfg(feature = "ny_console_fp_loader_test")]
+    cpu: console_cpu,
     circles: circle_table,
     tasks: task_table,
     channel: Option<rite_channel>,
@@ -1467,6 +1474,8 @@ fn run_prepared(
     );
 
     let mut context = vessel_context {
+        #[cfg(feature = "ny_console_fp_loader_test")]
+        cpu: console_cpu::new(),
         circles,
         tasks,
         channel: Some(channel),
@@ -2638,6 +2647,8 @@ fn prepare_peer(
         return Err("ny_vessel_peer_privilege_stack_misaligned");
     }
     let context = vessel_context {
+        #[cfg(feature = "ny_console_fp_loader_test")]
+        cpu: console_cpu::new(),
         circles,
         tasks,
         channel: Some(channel),
@@ -3077,6 +3088,24 @@ fn execute_task(
         return Err("ny_vessel_context_publication_failed");
     }
 
+    #[cfg(feature = "ny_console_fp_loader_test")]
+    {
+        // SAFETY: Only this nonnested console profile reaches the FP entry.
+        // IF and NMI are masked. The published owner remains resident in the
+        // borrowed kernel branch. No gate can run until the following IRETQ.
+        let cpu = unsafe { &mut (*context_pointer).cpu };
+        if let Err(reason) = unsafe { cpu.prepare() } {
+            fail(reason);
+        }
+        if !cpu
+            .task_image(0)
+            .is_some_and(|image| image.is_initial_clean())
+            || !unsafe { cpu.restore_task(0) }
+        {
+            fail("console_loader_initial_cpu_restore");
+        }
+    }
+
     // SAFETY: Task identity, root, selectors, the vessel's own mailbox page,
     // TSS RSP0, and the feature-local gate were validated before this one BSP
     // enters CPL3.
@@ -3184,6 +3213,12 @@ unsafe extern "C" fn x86_64_ny_vessel_gate_dispatch(frame: *mut rite_gate_frame)
     // SAFETY: Publication names the unique live kernel-stack context. IF is
     // clear, NMI is masked, and the latch provides exclusive mutable access.
     let context = unsafe { &mut *context_pointer };
+    // SAFETY: The latch grants sole access to this task's published image.
+    // Install clean handler state before inspecting the frame or payload.
+    #[cfg(feature = "ny_console_fp_loader_test")]
+    if !unsafe { context.cpu.save_current(0) } {
+        fail("console_loader_cpu_capture");
+    }
     // SAFETY: Assembly supplies exactly 22 naturally aligned qwords whose
     // lifetime covers this dispatch.
     let frame = unsafe { &mut *frame };
@@ -3209,15 +3244,11 @@ unsafe extern "C" fn x86_64_ny_vessel_gate_dispatch(frame: *mut rite_gate_frame)
                 fail("ny_vessel_reply_copy_failed");
             }
             context.reply_copy_count += 1;
-            compiler_fence(Ordering::SeqCst);
-            gate_active.store(false, Ordering::Release);
         }
         Ok(gate_action::return_published) => {
             if context.reply_copy_count != reply_copies_before + 1 {
                 fail("ny_vessel_published_reply_not_counted");
             }
-            compiler_fence(Ordering::SeqCst);
-            gate_active.store(false, Ordering::Release);
         }
         Ok(gate_action::complete) => {
             context.terminal_reply_copied = context.reply_copy_count != reply_copies_before;
@@ -3230,10 +3261,22 @@ unsafe extern "C" fn x86_64_ny_vessel_gate_dispatch(frame: *mut rite_gate_frame)
             // SAFETY: The same single-BSP publication contract protects TS.
             let original_task_switched =
                 unsafe { ptr::read_volatile(ptr::addr_of!(saved_task_switched)) };
+            // SAFETY: The final gate already captured the only user. No
+            // further return can access its state. Finish verifies the
+            // bootstrap image, control registers and volatile image wipe.
+            #[cfg(feature = "ny_console_fp_loader_test")]
+            if !unsafe { context.cpu.finish() } {
+                fail("console_loader_cpu_finish");
+            }
+            let expected_ts = if cfg!(feature = "ny_console_fp_loader_test") {
+                original_task_switched
+            } else {
+                cr0_task_switched
+            };
             if saved_stack == 0
                 || saved_stack & (mem::align_of::<u64>() as u64 - 1) != 0
                 || !matches!(original_task_switched, 0 | cr0_task_switched)
-                || paging::read_cr0() & cr0_task_switched == 0
+                || paging::read_cr0() & cr0_task_switched != expected_ts
             {
                 fail("ny_vessel_completion_continuation_invalid");
             }
@@ -3248,6 +3291,14 @@ unsafe extern "C" fn x86_64_ny_vessel_gate_dispatch(frame: *mut rite_gate_frame)
         }
         Err(reason) => fail(reason),
     }
+    // SAFETY: Only a nonterminal gate reaches this point. All remaining
+    // kernel instructions through IRETQ use general registers alone.
+    #[cfg(feature = "ny_console_fp_loader_test")]
+    if !unsafe { context.cpu.restore_task(0) } {
+        fail("console_loader_cpu_resume");
+    }
+    compiler_fence(Ordering::SeqCst);
+    gate_active.store(false, Ordering::Release);
 }
 
 enum gate_action {

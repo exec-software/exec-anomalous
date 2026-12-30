@@ -3499,7 +3499,7 @@ fn run() -> Result<(), String> {
             let root = repository_root()?;
             let catalog = ny_vessel_artifact::console::package_catalog(&root, arguments)?;
             let image = build_image_for_service(
-                &ny_vessel_artifact::console::loader_features,
+                catalog.profile(),
                 None,
                 workspace_dev::service::workspace,
                 None,
@@ -5007,7 +5007,9 @@ fn build_image_for_service(
         "native-runtime-test.img"
     } else if native_application_smoke::selected(kernel_features) {
         "native-application-test.img"
-    } else if kernel_features == ny_vessel_artifact::console::loader_features {
+    } else if kernel_features == ny_vessel_artifact::console::loader_features
+        || kernel_features == ny_vessel_artifact::console::fp_loader_features
+    {
         "console-loader-test.img"
     } else if kernel_features == ny_vessel_artifact::console::features {
         "console-vessel-test.img"
@@ -17649,7 +17651,7 @@ fn print_help() {
     println!(
         "Anomalous development tasks\n\n\
 Usage:\n\
-  cargo xtask console-loader-image ELF SHA256 [ELF SHA256 ...] approve 1-8 post-boot console programs\n\
+  cargo xtask console-loader-image ELF SHA256 [ELF SHA256 ...] approve 1-8 post-boot programs with one CPU profile\n\
   cargo xtask console-vessel-inspect ELF SHA256 check and wrap a pinned Dimension vessel\n\
   cargo xtask console-vessel-image ELF SHA256 build the opt-in console vessel image\n\
   cargo xtask program-manifest-pack INPUT_NIL OUTPUT.re package a bounded unsigned program image\n\

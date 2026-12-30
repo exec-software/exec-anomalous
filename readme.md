@@ -298,7 +298,14 @@ provides 32 KiB for code and constants, 8 KiB of zeroed state and a
 16 KiB arena. The [expanded map](docs/adr/0372-expand-the-reviewed-console-map.md)
 adds `--expanded` with 128 KiB of code and constants, 640 KiB of state,
 a 256 KiB arena and a 64 KiB stack. Only the post-boot loader accepts
-these two options. All three layouts can share one catalog.
+these two options. All three general-register layouts can share one catalog.
+
+To run a C or C++ program with floating-point arguments and results, compile
+with Dimension's `--x87-sse2` option and use the large or expanded layout.
+The same loader command selects the [eager CPU profile](docs/adr/0373-own-console-floating-point-state.md)
+from the approved files. Keep floating-point programs together on a
+separate disk. The launcher checks the kernel's CPU profile before sending
+a program. This pre-alpha profile excludes AVX and threading.
 
 Put `--input FILE` immediately before an ELF in Dimension to supply that
 launch with a [private snapshot](docs/adr/0296-bind-a-snapshot-to-one-console-launch.md)

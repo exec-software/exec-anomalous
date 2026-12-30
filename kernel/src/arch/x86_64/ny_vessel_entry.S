@@ -35,14 +35,13 @@ x86_64_enter_ny_vessel_task:
     pushq %rcx
     pushq %rdi
 
-    # The vessel has no floating-point ABI. Its Ny object and the freestanding
-    # runtime it links are both general-register only, which is checked at
-    # build time, so TS may deny inherited x87, MMX and SIMD state outright.
-    # Clearing every GPR leaves only mapped code and the vessel's own writable
-    # pages as feature-local inputs.
+    # Only the FP loader has already restored a clean user CPU image.
+    # Keep TS set for every other vessel so it cannot inherit kernel state.
+    .if {eager_console_cpu} == 0
     movq %cr0, %rax
     orq $0x08, %rax
     movq %rax, %cr0
+    .endif
     xorq %rax, %rax
     xorq %rbx, %rbx
     xorq %rcx, %rcx
@@ -68,10 +67,13 @@ x86_64_enter_ny_vessel_task:
 # stack and returns through the original Rust call frame. It is valid only on
 # the bootstrap processor while IF and NMI remain masked.
 x86_64_resume_ny_vessel_task:
+    # The eager owner restored and checked the complete original CR0.
+    .if {eager_console_cpu} == 0
     testq %rdx, %rdx
     jnz .Lny_vessel_task_switched_restored
     clts
 .Lny_vessel_task_switched_restored:
+    .endif
     movw $ny_vessel_kernel_data_selector, %ax
     movw %ax, %ds
     movw %ax, %es
